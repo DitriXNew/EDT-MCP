@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IMarker;
@@ -291,6 +292,14 @@ public class SetBreakpointTool implements IMcpTool
                 }
                 throw configurationFailure;
             }
+        }
+        catch (BreakpointProjectNotReady e)
+        {
+            return projectNotReadyResponse(e, Activator::logInfo);
+        }
+        catch (BreakpointRequestInterrupted e)
+        {
+            return ToolResult.error(e.getMessage()).toJson();
         }
         catch (Exception e)
         {
@@ -587,13 +596,39 @@ public class SetBreakpointTool implements IMcpTool
             catch (InterruptedException e)
             {
                 Thread.currentThread().interrupt();
-                throw e;
+                throw new BreakpointRequestInterrupted(project.getName());
             }
         }
         requireActiveCall(project, responseDelivered);
-        throw new IllegalStateException("EDT breakpoint project is not ready: " + project.getName() //$NON-NLS-1$
-            + ". Its context and BM model must be available before registering a breakpoint.", //$NON-NLS-1$
-            lastProbeFailure);
+        throw new BreakpointProjectNotReady(project.getName(), lastProbeFailure);
+    }
+
+    static final class BreakpointProjectNotReady extends IllegalStateException
+    {
+        private static final long serialVersionUID = 1L;
+
+        BreakpointProjectNotReady(String projectName, Throwable cause)
+        {
+            super("EDT breakpoint project is not ready: " + projectName //$NON-NLS-1$
+                + ". No breakpoint changed. Check list_projects and retry when the project is ready.", cause); //$NON-NLS-1$
+        }
+    }
+
+    static String projectNotReadyResponse(BreakpointProjectNotReady refusal, Consumer<String> infoLog)
+    {
+        infoLog.accept(refusal.getMessage());
+        return ToolResult.error(refusal.getMessage()).toJson();
+    }
+
+    private static final class BreakpointRequestInterrupted extends InterruptedException
+    {
+        private static final long serialVersionUID = 1L;
+
+        BreakpointRequestInterrupted(String projectName)
+        {
+            super("Breakpoint request interrupted for project " + projectName //$NON-NLS-1$
+                + ". No breakpoint changed."); //$NON-NLS-1$
+        }
     }
 
     private static void requireActiveCall(IProject project, BooleanSupplier responseDelivered)
@@ -601,8 +636,7 @@ public class SetBreakpointTool implements IMcpTool
     {
         if (Thread.currentThread().isInterrupted() || responseDelivered.getAsBoolean())
         {
-            throw new InterruptedException("Breakpoint request interrupted for project " //$NON-NLS-1$
-                + project.getName());
+            throw new BreakpointRequestInterrupted(project.getName());
         }
     }
 

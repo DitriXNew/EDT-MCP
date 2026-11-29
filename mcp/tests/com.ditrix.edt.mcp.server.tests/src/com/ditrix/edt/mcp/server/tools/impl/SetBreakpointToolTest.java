@@ -56,9 +56,14 @@ public class SetBreakpointToolTest
         IProject project = mock(IProject.class);
         when(project.isAccessible()).thenReturn(true);
         when(project.getName()).thenReturn("Extension"); //$NON-NLS-1$
-        IllegalStateException failure = assertThrows(IllegalStateException.class,
+        var failure = assertThrows(SetBreakpointTool.BreakpointProjectNotReady.class,
             () -> SetBreakpointTool.awaitBreakpointProject(project, () -> false, () -> false, 0));
-        assertTrue(failure.getMessage().contains("Extension")); //$NON-NLS-1$
+        var infoLog = new java.util.ArrayList<String>();
+        String response = SetBreakpointTool.projectNotReadyResponse(failure, infoLog::add);
+        assertTrue(response, response.contains("Extension")); //$NON-NLS-1$
+        assertTrue(response, response.contains("list_projects")); //$NON-NLS-1$
+        assertTrue(response, response.contains("No breakpoint changed")); //$NON-NLS-1$
+        assertEquals(java.util.List.of(failure.getMessage()), infoLog);
     }
 
     @Test
