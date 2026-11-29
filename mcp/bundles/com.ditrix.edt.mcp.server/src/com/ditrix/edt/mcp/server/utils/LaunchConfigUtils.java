@@ -138,6 +138,8 @@ public final class LaunchConfigUtils
     /** Attach configs: infobase UUID (alternative to alias). */
     public static final String ATTR_INFOBASE_UUID = "com._1c.g5.v8.dt.debug.core.ATTR_INFOBASE_UUID"; //$NON-NLS-1$
 
+    public static final String ATTR_MCP_MANAGED_ATTACH = "com.ditrix.edt.mcp.managedRemoteAttach"; //$NON-NLS-1$
+
     /** Remote attach: URL of the HTTP debug server (e.g. "http://localhost:1550"). */
     public static final String ATTR_DEBUG_SERVER_URL = "com._1c.g5.v8.dt.debug.core.ATTR_DEBUG_SERVER_URL"; //$NON-NLS-1$
 

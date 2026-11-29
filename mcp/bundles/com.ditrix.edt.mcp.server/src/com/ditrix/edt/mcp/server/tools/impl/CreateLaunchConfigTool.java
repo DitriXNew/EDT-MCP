@@ -409,6 +409,7 @@ public class CreateLaunchConfigTool implements IMcpTool
                 wc.setAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, applicationId);
                 wc.setAttribute(LaunchConfigUtils.ATTR_DEBUG_INFOBASE_ALIAS, alias);
                 wc.setAttribute(LaunchConfigUtils.ATTR_DEBUG_SERVER_URL, url);
+                wc.setAttribute(LaunchConfigUtils.ATTR_MCP_MANAGED_ATTACH, true);
                 wc.setMappedResources(new IProject[] {resolved.project});
                 ILaunchConfiguration saved = wc.doSave();
                 return ToolResult.success().put("action", "created").put("name", saved.getName())

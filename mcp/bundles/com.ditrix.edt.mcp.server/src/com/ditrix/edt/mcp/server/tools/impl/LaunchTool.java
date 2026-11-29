@@ -600,15 +600,14 @@ public class LaunchTool implements IMcpTool
     static String savedAttachBindingError(ILaunchConfiguration config, String typeId, String projectName,
         AttachBindingCheck bindingCheck) throws CoreException
     {
-        if (!LaunchConfigUtils.TYPE_REMOTE_RUNTIME.equals(typeId))
+        if (!isManagedRemoteAttach(config, typeId))
         {
             return null;
         }
         String applicationId = config.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String) null);
         if (applicationId == null || applicationId.isBlank())
         {
-            // EDT can also create an unbound RemoteRuntime configuration.
-            return null;
+            return ToolResult.error("The MCP Attach configuration has no saved application. Recreate it for the current branch.").toJson(); //$NON-NLS-1$
         }
         if (projectName.isBlank())
         {
@@ -625,6 +624,22 @@ public class LaunchTool implements IMcpTool
             : CreateLaunchConfigTool.validateAttachBinding(project, applicationId, alias);
     }
 
+    private static boolean isManagedRemoteAttach(ILaunchConfiguration config, String typeId) throws CoreException
+    {
+        return LaunchConfigUtils.TYPE_REMOTE_RUNTIME.equals(typeId)
+            && config.getAttribute(LaunchConfigUtils.ATTR_MCP_MANAGED_ATTACH, false);
+    }
+
+    private static final class AttachRefusal extends CoreException
+    {
+        private static final long serialVersionUID = 1L;
+
+        AttachRefusal(String message)
+        {
+            super(new Status(IStatus.INFO, Activator.PLUGIN_ID, message));
+        }
+    }
+
     @FunctionalInterface
     interface LaunchDispatch
     {
@@ -637,9 +652,7 @@ public class LaunchTool implements IMcpTool
         AttachBindingCheck bindingCheck, LaunchDispatch dispatch) throws CoreException
     {
         String typeId = LaunchConfigUtils.getConfigTypeId(config);
-        String applicationId = LaunchConfigUtils.TYPE_REMOTE_RUNTIME.equals(typeId)
-            ? config.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String) null) : null;
-        if (applicationId == null || applicationId.isBlank())
+        if (!isManagedRemoteAttach(config, typeId))
         {
             dispatch.run();
             return;
@@ -647,8 +660,7 @@ public class LaunchTool implements IMcpTool
 
         if (!BranchBindingLock.tryLock())
         {
-            throw new CoreException(new Status(IStatus.ERROR, Activator.PLUGIN_ID,
-                "Refusing Attach: " + BranchBindingLock.busyReason())); //$NON-NLS-1$
+            throw new AttachRefusal("Refusing Attach: " + BranchBindingLock.busyReason()); //$NON-NLS-1$
         }
 
         try
@@ -657,13 +669,13 @@ public class LaunchTool implements IMcpTool
             String branchTransition = BranchInfobaseBinding.attachBranchTransitionError(projectName, checkoutReloadCheck);
             if (branchTransition != null)
             {
-                throw new CoreException(new Status(IStatus.ERROR, Activator.PLUGIN_ID, branchTransition));
+                throw new AttachRefusal(branchTransition);
             }
             String refusal = savedAttachBindingError(config, typeId, projectName, bindingCheck);
             if (refusal != null)
             {
                 String message = JsonParser.parseString(refusal).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
-                throw new CoreException(new Status(IStatus.ERROR, Activator.PLUGIN_ID, message));
+                throw new AttachRefusal(message);
             }
             dispatch.run();
         }
@@ -2853,6 +2865,11 @@ public class LaunchTool implements IMcpTool
                 () -> recordFinishedLaunch(StandaloneServerStateRecovery.launchWithRecovery(config, launchMode, null)));
             return null;
         }
+        catch (AttachRefusal e)
+        {
+            Activator.logInfo(e.getMessage());
+            return e.getMessage();
+        }
         catch (CoreException e)
         {
             Activator.logError("Error launching " + launchMode + " session", e); //$NON-NLS-1$ //$NON-NLS-2$
@@ -3021,6 +3038,12 @@ public class LaunchTool implements IMcpTool
                 return new Status(IStatus.ERROR, Activator.PLUGIN_ID, declined);
             }
             return Status.OK_STATUS;
+        }
+        catch (AttachRefusal e)
+        {
+            recordAsyncFailure(config, e.getMessage());
+            Activator.logInfo(e.getMessage());
+            return e.getStatus();
         }
         catch (CoreException e)
         {

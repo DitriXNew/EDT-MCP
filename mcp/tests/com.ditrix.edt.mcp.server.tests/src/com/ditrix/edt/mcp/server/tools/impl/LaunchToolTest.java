@@ -119,9 +119,30 @@ public class LaunchToolTest
     }
 
     @Test
+    public void nativeBoundRemoteAttachBypassesMcpBindingChecks() throws Exception
+    {
+        ILaunchConfiguration config = mock(ILaunchConfiguration.class);
+        ILaunchConfigurationType type = mock(ILaunchConfigurationType.class);
+        when(type.getIdentifier()).thenReturn(LaunchConfigUtils.TYPE_REMOTE_RUNTIME);
+        when(config.getType()).thenReturn(type);
+        when(config.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String) null))
+            .thenReturn("f6d311a3-7b9a-4f7d-a8af-c8d8f11ae649"); //$NON-NLS-1$
+        when(config.getAttribute(LaunchConfigUtils.ATTR_DEBUG_SERVER_URL, (String) null))
+            .thenReturn("http://debug.example.test:1550"); //$NON-NLS-1$
+        Runnable dispatch = mock(Runnable.class);
+        LaunchTool.dispatchWithAttachBinding(config, project -> {
+            throw new AssertionError("Native Attach must not check reload state"); //$NON-NLS-1$
+        }, (project, application, alias) -> {
+            throw new AssertionError("Native Attach must not check the saved binding"); //$NON-NLS-1$
+        }, dispatch::run);
+        verify(dispatch).run();
+    }
+
+    @Test
     public void boundRemoteAttachRevalidatesUnderTheCheckoutLockAtDispatch() throws Exception
     {
         ILaunchConfiguration config = mock(ILaunchConfiguration.class);
+        when(config.getAttribute(LaunchConfigUtils.ATTR_MCP_MANAGED_ATTACH, false)).thenReturn(true);
         ILaunchConfigurationType type = mock(ILaunchConfigurationType.class);
         when(type.getIdentifier()).thenReturn(LaunchConfigUtils.TYPE_REMOTE_RUNTIME);
         when(config.getType()).thenReturn(type);
@@ -139,6 +160,7 @@ public class LaunchToolTest
             () -> LaunchTool.dispatchWithAttachBinding(config, project -> null, (project, app, alias) ->
                 "{\"success\":false,\"error\":\"Branch changed before dispatch\"}", //$NON-NLS-1$
                 () -> { throw new AssertionError("Refused Attach must not dispatch"); })); //$NON-NLS-1$
+        assertEquals(org.eclipse.core.runtime.IStatus.INFO, failure.getStatus().getSeverity());
         assertEquals("Branch changed before dispatch", failure.getStatus().getMessage()); //$NON-NLS-1$
         assertFalse(BranchBindingLock.isHeldByCurrentThread());
 
@@ -179,6 +201,7 @@ public class LaunchToolTest
     public void boundRemoteAttachRevalidatesSavedApplicationAndAliasBeforeLaunch() throws Exception
     {
         ILaunchConfiguration config = mock(ILaunchConfiguration.class);
+        when(config.getAttribute(LaunchConfigUtils.ATTR_MCP_MANAGED_ATTACH, false)).thenReturn(true);
         when(config.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String) null))
             .thenReturn("previous-branch-id"); //$NON-NLS-1$
         when(config.getAttribute(LaunchConfigUtils.ATTR_DEBUG_INFOBASE_ALIAS, (String) null))
