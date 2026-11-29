@@ -116,6 +116,61 @@ public class InterruptibleToolExecutorTest
     }
 
     @Test
+    public void clientCancellationReleasesTheWaiterWithoutAResponse() throws Exception
+    {
+        try (Call call = new Call())
+        {
+            call.start();
+            HttpExchange cancel = notification(call.sessionId, 7);
+            call.http.handle(cancel);
+            verify(cancel).sendResponseHeaders(202, -1);
+            call.awaitRequest();
+            verify(call.exchange, never()).sendResponseHeaders(anyInt(), anyLong());
+            verify(call.exchange, atLeastOnce()).close();
+            assertFalse(call.completed.get());
+            assertTrue(call.operationThread.get().isAlive());
+            assertFalse(call.monitor.isCanceled());
+            call.release.countDown();
+            call.awaitOperation();
+            assertTrue(call.completed.get());
+            assertFalse(call.interrupted.get());
+            verify(call.exchange, never()).sendResponseHeaders(anyInt(), anyLong());
+        }
+    }
+
+    @Test
+    public void cancellationFromAnotherSessionDoesNotReachTheCall() throws Exception
+    {
+        try (Call call = new Call())
+        {
+            call.start();
+            String otherSession = call.http.getSessions().create(ClientCapabilities.ABSENT);
+            call.http.handle(notification(otherSession, 7));
+            call.requestThread.join(300);
+            assertTrue("a foreign session must not end the wait", call.requestThread.isAlive());
+            call.release.countDown();
+            call.awaitRequest();
+            verify(call.exchange).sendResponseHeaders(eq(200), anyLong());
+        }
+    }
+
+    /** A {@code notifications/cancelled} POST for {@code requestId} on {@code sessionId}. */
+    private static HttpExchange notification(String sessionId, int requestId) throws IOException
+    {
+        String body = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":"
+            + requestId + ",\"reason\":\"timeout\"}}";
+        HttpExchange exchange = mock(HttpExchange.class);
+        Headers headers = new Headers();
+        headers.add(McpConstants.HEADER_SESSION_ID, sessionId);
+        when(exchange.getRequestMethod()).thenReturn("POST");
+        when(exchange.getRequestHeaders()).thenReturn(headers);
+        when(exchange.getResponseHeaders()).thenReturn(new Headers());
+        when(exchange.getRequestBody()).thenReturn(new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)));
+        when(exchange.getResponseBody()).thenReturn(new ByteArrayOutputStream());
+        return exchange;
+    }
+
+    @Test
     public void explicitUiSignalStillReturnsBeforeOperationCompletes() throws Exception
     {
         try (Call call = new Call())
@@ -179,7 +234,8 @@ public class InterruptibleToolExecutorTest
         Call() throws Exception
         {
             McpProtocolHandler protocol = mock(McpProtocolHandler.class);
-            when(protocol.parse(BODY)).thenReturn(new McpProtocolHandler().parse(BODY));
+            McpProtocolHandler parser = new McpProtocolHandler();
+            when(protocol.parse(anyString())).thenAnswer(invocation -> parser.parse(invocation.getArgument(0)));
             when(protocol.processRequest(eq(BODY), any(), anyLong(), any(), any())).thenAnswer(invocation -> {
                 operationThread.set(Thread.currentThread());
                 entered.countDown();

@@ -440,6 +440,12 @@ public class McpProtocolHandler
                 return GsonProvider.toJson(JsonRpcResponse.success(requestId, new JsonObject()));
             }
 
+            // A notification is never answered, not even with an error (JSON-RPC 2.0, section 4.1).
+            if (request.getId() == null)
+            {
+                return null;
+            }
+
             // Method not found
             return buildErrorResponse(McpConstants.ERROR_METHOD_NOT_FOUND, "Method not found", requestId); //$NON-NLS-1$
         }

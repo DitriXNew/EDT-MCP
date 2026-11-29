@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.transport;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -395,9 +396,10 @@ public class McpHttpHandler implements HttpHandler
         // request it is, exactly as before. Everything else must present the id this listener
         // issued, and is answered with the capabilities THAT client declared.
         ClientCapabilities sessionCapabilities = null;
+        String presentedSessionId = null;
         if (!isInitialize && request != null)
         {
-            String presentedSessionId =
+            presentedSessionId =
                 exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID);
             // Looked up ONCE: the same lookup answers "is it open?" and "what did it declare?",
             // so a concurrent DELETE cannot pass the check and then be read as an unknown
@@ -410,6 +412,15 @@ public class McpHttpHandler implements HttpHandler
             sessionCapabilities = sessionCapabilities.withPlainTextMode(plainTextMode);
         }
 
+        if (request != null && McpConstants.METHOD_CANCELLED.equals(request.getMethod()))
+        {
+            // Only a call of the presenting session can be cancelled: its request ids are its own.
+            Map<String, Object> params = request.getParams();
+            server.cancelToolCall(presentedSessionId, params != null ? params.get("requestId") : null); //$NON-NLS-1$
+            exchange.sendResponseHeaders(202, -1);
+            return;
+        }
+
         String issuedSessionId = null;
         try
         {
@@ -417,7 +428,8 @@ public class McpHttpHandler implements HttpHandler
             {
                 // Handle tool calls with interruptible execution
                 response =
-                    interruptibleExecutor.execute(exchange, requestBody, request, startNanos, sessionCapabilities);
+                    interruptibleExecutor.execute(exchange, requestBody, request, startNanos, sessionCapabilities,
+                        presentedSessionId);
                 if (response == null)
                 {
                     // Response was already sent (user interrupted)

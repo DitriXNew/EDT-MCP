@@ -9,6 +9,9 @@ package com.ditrix.edt.mcp.server;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.SynchronousQueue;
@@ -58,6 +61,13 @@ public class McpServer
 
     /** Currently active tool call that can be interrupted */
     private final AtomicReference<ActiveToolCall> activeToolCall = new AtomicReference<>();
+
+    /**
+     * Tool calls in progress by the session that issued them and their request id, so that
+     * {@code notifications/cancelled} reaches the call it names. A request id is unique only
+     * within its session, hence the pair.
+     */
+    private final Map<List<Object>, ActiveToolCall> callsByRequest = new ConcurrentHashMap<>();
 
     /**
      * The host's shutdown channel, or {@code null} when this host has none. Armed only by the
@@ -569,6 +579,57 @@ public class McpServer
     public synchronized boolean interruptToolCall(UserSignal signal)
     {
         return interruptToolCall(this.activeToolCall.get(), signal);
+    }
+
+    /**
+     * Makes a call reachable by {@code notifications/cancelled} from its session.
+     *
+     * @param session the HTTP session id or the IPC connection; {@code null} leaves the call unregistered
+     * @param call the call, unregistered when it has no request id
+     */
+    public void registerToolCall(Object session, ActiveToolCall call)
+    {
+        List<Object> key = callKey(session, call.getRequestId());
+        if (key != null)
+        {
+            callsByRequest.put(key, call);
+        }
+    }
+
+    /** Removes the call registered by {@link #registerToolCall}, leaving a newer call with the same key. */
+    public void unregisterToolCall(Object session, ActiveToolCall call)
+    {
+        List<Object> key = callKey(session, call.getRequestId());
+        if (key != null)
+        {
+            callsByRequest.remove(key, call);
+        }
+    }
+
+    /**
+     * Handles {@code notifications/cancelled}: stops waiting for the named call and releases its
+     * transport slot without a response. The EDT operation itself is not stopped.
+     *
+     * @param session the session the notification arrived on
+     * @param requestId {@code params.requestId} of the notification
+     * @return true if a call in progress was found and its wait ended
+     */
+    public boolean cancelToolCall(Object session, Object requestId)
+    {
+        List<Object> key = callKey(session, requestId);
+        ActiveToolCall call = key != null ? callsByRequest.get(key) : null;
+        if (call == null || !call.cancelByClient())
+        {
+            return false;
+        }
+        clearActiveToolCall(call);
+        return true;
+    }
+
+    private static List<Object> callKey(Object session, Object requestId)
+    {
+        Object id = McpProtocolHandler.normalizeId(requestId);
+        return session != null && id != null ? List.of(session, id) : null;
     }
 
     /** Interrupts the selected invocation, even if another call has since started. */

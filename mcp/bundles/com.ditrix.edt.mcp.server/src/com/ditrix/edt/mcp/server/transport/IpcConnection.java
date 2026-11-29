@@ -127,6 +127,13 @@ public final class IpcConnection implements AutoCloseable
             }
             return;
         }
+        if (McpConstants.METHOD_CANCELLED.equals(request.getMethod()))
+        {
+            // This connection is the session: only its own calls can be cancelled.
+            var params = request.getParams();
+            server.cancelToolCall(this, params != null ? params.get("requestId") : null); //$NON-NLS-1$
+            return;
+        }
         if ("tools/call".equals(request.getMethod()))
         { startToolCall(frame, request, start, id); return; }
         String response = dispatcher.processRequest(frame, request, start, capabilities);
@@ -159,7 +166,7 @@ public final class IpcConnection implements AutoCloseable
                 try (delivery)
                 {
                     String response;
-                    try { response = executor.execute(responder, frame, request, start, client, execution); }
+                    try { response = executor.execute(responder, frame, request, start, client, execution, this); }
                     catch (Exception e)
                     { Activator.logError("IPC tool execution failed", e);
                       response = StdioBootstrap.error(id, -32603, "EDT tool execution failed; its outcome may be unknown. Inspect EDT before retrying."); }

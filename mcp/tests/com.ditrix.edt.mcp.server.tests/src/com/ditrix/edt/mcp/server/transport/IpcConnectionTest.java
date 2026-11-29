@@ -48,6 +48,22 @@ public class IpcConnectionTest extends StdioTestSupport
         }
     }
 
+    @Test public void clientCancellationSuppressesTheResponseOfItsOwnCall() throws Exception
+    {
+        try (var fixture = new DrainFixture())
+        {
+            fixture.startCall();
+            fixture.dispatch.countDown();
+            assertTrue("the tool must start", fixture.executed.await(5, TimeUnit.SECONDS));
+            fixture.connection.accept(
+                "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}");
+            DrainFixture.join(fixture.waiter.get());
+            fixture.finishTool.countDown();
+            DrainFixture.join(fixture.worker.get());
+            assertNull("a cancelled request is never answered", fixture.frames.poll(300, TimeUnit.MILLISECONDS));
+        }
+    }
+
     @Test public void aDetachedWaiterDoesNotReleaseThePendingExecution() throws Exception
     {
         try (var fixture = new DrainFixture())

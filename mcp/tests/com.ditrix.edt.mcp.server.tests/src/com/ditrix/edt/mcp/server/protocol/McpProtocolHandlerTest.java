@@ -583,6 +583,13 @@ public class McpProtocolHandlerTest
         assertNull("notifications/initialized should return null (202 Accepted)", response);
     }
 
+    @Test
+    public void testUnknownNotificationIsNotAnswered()
+    {
+        String response = handler.processRequest("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/unknown\"}");
+        assertNull("a notification is never answered, not even with Method not found", response);
+    }
+
     // === Tools/List ===
 
     @Test

@@ -105,6 +105,9 @@ wait** — 45 s by default, set in **Window > Preferences > MCP Server > General
 level — so its refusal reaches the client in time. When a human needs longer, raise the client's
 timeout together with the wait rather than the wait alone. A call the client gave up on still runs
 to its end in EDT: before repeating it, check its outcome with `get_mcp_history` (`tool` filter).
+When the client reports the give-up with `notifications/cancelled` (Claude Code does on a timeout and
+on Esc), the server stops waiting for that call at once and frees its request slot, so abandoned
+calls no longer hold up the next ones; the call is listed as interrupted in `get_mcp_history`.
 See [destructive-operation consent](security.md#destructive-operation-consent).
 
 ## Multi-EDT Proxy

@@ -76,16 +76,29 @@ public class InterruptibleToolExecutor
         throws Exception
     { return execute(new ToolCallResponder.Http(exchange), requestBody, request, startNanos, sessionCapabilities); }
 
+    /** Same, registered under its HTTP session so {@code notifications/cancelled} can end the wait. */
+    public String execute(HttpExchange exchange, String requestBody, JsonRpcRequest request, long startNanos, // NOSONAR propagates checked exceptions across the reflective boundary by design
+        ClientCapabilities sessionCapabilities, String sessionId)
+        throws Exception
+    {
+        return execute(new ToolCallResponder.Http(exchange), requestBody, request, startNanos, sessionCapabilities,
+            null, sessionId);
+    }
+
     /** Shares response selection, history and identity-based slot cleanup across transports. */
     public String execute(ToolCallResponder responder, String requestBody, JsonRpcRequest request, long startNanos,
         ClientCapabilities sessionCapabilities) throws Exception // NOSONAR shares the HTTP exception boundary
     {
-        return execute(responder, requestBody, request, startNanos, sessionCapabilities, null);
+        return execute(responder, requestBody, request, startNanos, sessionCapabilities, null, null);
     }
 
-    /** Takes ownership of an IPC execution lease; the waiter has a separate delivery lease. */
+    /**
+     * Takes ownership of an IPC execution lease; the waiter has a separate delivery lease. A non-null
+     * {@code session} registers the call so that {@code notifications/cancelled} from that session
+     * ends the wait.
+     */
     String execute(ToolCallResponder responder, String requestBody, JsonRpcRequest request, long startNanos,
-        ClientCapabilities sessionCapabilities, HeadlessLifetime.Lease execution) throws Exception
+        ClientCapabilities sessionCapabilities, HeadlessLifetime.Lease execution, Object session) throws Exception
     {
         final String[] resultContainer = new String[1];
         final Exception[] errorContainer = new Exception[1];
@@ -127,14 +140,34 @@ public class InterruptibleToolExecutor
             // A stuck tool must not keep the JVM alive after the workbench closes (#135).
             executionThread.setDaemon(true);
             server.setActiveToolCall(activeCall);
+            server.registerToolCall(session, activeCall);
             try { executionThread.start(); started = true; }
-            catch (RuntimeException | Error e) { server.clearActiveToolCall(activeCall); throw e; }
+            catch (RuntimeException | Error e)
+            {
+                server.unregisterToolCall(session, activeCall);
+                server.clearActiveToolCall(activeCall);
+                throw e;
+            }
         }
         finally
         {
             if (!started && execution != null) { execution.close(); }
         }
 
+        try
+        {
+            return awaitResponse(activeCall, resultContainer, errorContainer, completedFlag);
+        }
+        finally
+        {
+            server.unregisterToolCall(session, activeCall);
+        }
+    }
+
+    /** Waits for the operation or for a signal or cancellation that already selected the outcome. */
+    private String awaitResponse(ActiveToolCall activeCall, String[] resultContainer, Exception[] errorContainer,
+        boolean[] completedFlag) throws Exception
+    {
         // Wait for completion or user signal
         synchronized (completedFlag)
         {

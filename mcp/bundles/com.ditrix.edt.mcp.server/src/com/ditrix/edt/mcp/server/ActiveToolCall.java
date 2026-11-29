@@ -131,6 +131,32 @@ public class ActiveToolCall
         return delivered;
     }
 
+    /**
+     * Ends the wait for this call because its client sent {@code notifications/cancelled}. Nothing is
+     * written: the client no longer waits for a response, and MCP forbids one for a cancelled
+     * request. The transport slot is released at once; the EDT operation keeps running, as after a
+     * UI interrupt.
+     *
+     * @return true if this cancellation selected the outcome; false if a response was selected first
+     */
+    public synchronized boolean cancelByClient()
+    {
+        if (responded.getAndSet(true))
+        {
+            return false;
+        }
+        try
+        {
+            recordResponse(null, true);
+            Activator.logInfo("Client cancelled tool call: " + toolName); //$NON-NLS-1$
+            return true;
+        }
+        finally
+        {
+            responder.close();
+        }
+    }
+
     /** Sends the signal immediately if no response has been selected, returning control to the agent. */
     public synchronized boolean sendSignalResponse(UserSignal signal)
     {

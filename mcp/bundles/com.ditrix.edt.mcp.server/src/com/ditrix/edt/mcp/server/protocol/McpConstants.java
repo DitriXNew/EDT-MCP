@@ -105,6 +105,12 @@ public final class McpConstants
     public static final String METHOD_INITIALIZED = "notifications/initialized"; //$NON-NLS-1$
 
     /**
+     * The client stopped waiting for one of its requests ({@code params.requestId}). A notification:
+     * nothing is sent back, neither for it nor for the cancelled request.
+     */
+    public static final String METHOD_CANCELLED = "notifications/cancelled"; //$NON-NLS-1$
+
+    /**
      * Client-requested host shutdown. A plugin extension to MCP, not a protocol method: it is
      * accepted only by a host that armed a shutdown channel ({@code StdioHostApplication}), and it
      * is answered with {@link #METHOD_HOST_SHUTDOWN_ACCEPTED} or {@link #METHOD_HOST_SHUTDOWN_REFUSED}
