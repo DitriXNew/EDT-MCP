@@ -149,8 +149,10 @@ def test_http_service_url_templates_show_template_strings_methods_and_handlers_1
                                        "properties": [{"name": "httpMethod", "value": "POST"},
                                                       {"name": "handler", "value": "RegisterPOST"}]}))
 
-    # On-disk truth first (the last modify drained its own export), then the read-back through the tool.
-    root = ET.fromstring(read_disk(mdo))
+    # On-disk truth first: the export is asynchronous, so poll one snapshot holding all three values.
+    text = poll_disk_contains_all(mdo, ["<template>/files/register</template>", "<httpMethod>POST</httpMethod>",
+                                        "<handler>RegisterPOST</handler>"], ctx="url template and method export")
+    root = ET.fromstring(text)
     assert root.findtext("urlTemplates[name='Register']/template") == "/files/register"
     assert root.findtext("urlTemplates[name='Register']/methods/httpMethod") == "POST"
     assert root.findtext("urlTemplates[name='Register']/methods/handler") == "RegisterPOST"
@@ -166,6 +168,13 @@ def test_http_service_url_templates_show_template_strings_methods_and_handlers_1
     # A template without methods is listed explicitly, not silently dropped.
     assert_contains(details.text, "| Bare | (no methods) | - | - | - |")
     assert_not_contains(details.text, "| Name | Synonym | Type |")
+
+    # The template addressed directly lists its methods with the HTTP method and handler, not a bare Name/Type table.
+    tmpl = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": ["%s.URLTemplate.Register" % base],
+                                         "full": True})
+    assert_ok(tmpl)
+    assert_contains(tmpl.text, "| Method | HTTP Method | Handler | FQN |")
+    assert_contains(tmpl.text, "| Post | POST | RegisterPOST | %s.UrlTemplate.Register.Method.Post |" % base)
 
     compact = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [base]})
     assert_ok(compact)

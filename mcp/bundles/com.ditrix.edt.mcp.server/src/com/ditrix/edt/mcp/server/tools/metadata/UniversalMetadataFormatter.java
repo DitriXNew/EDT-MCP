@@ -361,6 +361,10 @@ public class UniversalMetadataFormatter extends AbstractMetadataFormatter
         {
             formatUrlTemplatesCollection(sb, collectionName, collection, full, language);
         }
+        else if (firstItem instanceof Method)
+        {
+            formatUrlTemplateMethodsCollection(sb, collectionName, collection, full);
+        }
         else if (firstItem instanceof MdObject)
         {
             formatMdObjectCollection(sb, collectionName, collection, full, language);
@@ -965,14 +969,7 @@ public class UniversalMetadataFormatter extends AbstractMetadataFormatter
         }
 
         addSectionHeader(sb, "Url Template Methods"); //$NON-NLS-1$
-        if (full)
-        {
-            startTable(sb, "Url Template", "Method", "HTTP Method", "Handler", "FQN"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-        }
-        else
-        {
-            startTable(sb, "Url Template", "Method", "HTTP Method", "Handler"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        }
+        startMethodsTable(sb, true, full);
         for (Object item : items)
         {
             if (item instanceof URLTemplate urlTemplate)
@@ -980,6 +977,42 @@ public class UniversalMetadataFormatter extends AbstractMetadataFormatter
                 formatUrlTemplateMethods(sb, urlTemplate, full);
             }
         }
+    }
+
+    /**
+     * Lists the methods of one URL template (a template addressed directly): method Name, HTTP method
+     * and handler procedure; in full mode the canonical member addresses are added.
+     */
+    private void formatUrlTemplateMethodsCollection(StringBuilder sb, String name, Collection<?> items,
+        boolean full)
+    {
+        addSectionHeader(sb, name);
+        startMethodsTable(sb, false, full);
+        for (Object item : items)
+        {
+            if (item instanceof Method method)
+            {
+                addMethodRow(sb, null, method, full);
+            }
+        }
+    }
+
+    /** Header of a methods table; the leading "Url Template" column is only present in the flat per-service table. */
+    private void startMethodsTable(StringBuilder sb, boolean withTemplate, boolean full)
+    {
+        java.util.List<String> headers = new java.util.ArrayList<>();
+        if (withTemplate)
+        {
+            headers.add("Url Template"); //$NON-NLS-1$
+        }
+        headers.add("Method"); //$NON-NLS-1$
+        headers.add("HTTP Method"); //$NON-NLS-1$
+        headers.add("Handler"); //$NON-NLS-1$
+        if (full)
+        {
+            headers.add("FQN"); //$NON-NLS-1$
+        }
+        startTable(sb, headers.toArray(new String[0]));
     }
 
     /** One row per method of the template; a single "no methods" row when it has none. */
@@ -999,22 +1032,31 @@ public class UniversalMetadataFormatter extends AbstractMetadataFormatter
         }
         for (Method method : urlTemplate.getMethods())
         {
-            String httpMethod = formatEnum(method.getHttpMethod());
-            String handler = method.getHandler();
-            if (handler == null || handler.isEmpty())
-            {
-                handler = DASH;
-            }
-            if (full)
-            {
-                addTableRow(sb, urlTemplate.getName(), method.getName(), httpMethod, handler,
-                    MetadataNodeResolver.addressOf(method));
-            }
-            else
-            {
-                addTableRow(sb, urlTemplate.getName(), method.getName(), httpMethod, handler);
-            }
+            addMethodRow(sb, urlTemplate.getName(), method, full);
         }
+    }
+
+    /** A method row; {@code templateName} is {@code null} when the table has no "Url Template" column. */
+    private void addMethodRow(StringBuilder sb, String templateName, Method method, boolean full)
+    {
+        String handler = method.getHandler();
+        if (handler == null || handler.isEmpty())
+        {
+            handler = DASH;
+        }
+        java.util.List<String> cells = new java.util.ArrayList<>();
+        if (templateName != null)
+        {
+            cells.add(templateName);
+        }
+        cells.add(method.getName());
+        cells.add(formatEnum(method.getHttpMethod()));
+        cells.add(handler);
+        if (full)
+        {
+            cells.add(MetadataNodeResolver.addressOf(method));
+        }
+        addTableRow(sb, cells.toArray(new String[0]));
     }
 
     /**

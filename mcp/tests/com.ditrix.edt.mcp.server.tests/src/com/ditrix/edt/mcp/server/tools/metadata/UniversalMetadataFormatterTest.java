@@ -523,9 +523,9 @@ public class UniversalMetadataFormatterTest
             "| Register | Post | POST | RegisterPOST | HTTPService.Files.UrlTemplate.Register.Method.Post |")); //$NON-NLS-1$
         assertTrue(md, md.contains( //$NON-NLS-1$
             "| Result | Get | GET | ResultGET | HTTPService.Files.UrlTemplate.Result.Method.Get |")); //$NON-NLS-1$
-        // A method without a handler and the ANY literal are printed as stored.
+        // A method without a handler and the ANY method (EDT literal "Any") are printed as stored.
         assertTrue(md, md.contains( //$NON-NLS-1$
-            "| Result | Fallback | ANY | - | HTTPService.Files.UrlTemplate.Result.Method.Fallback |")); //$NON-NLS-1$
+            "| Result | Fallback | Any | - | HTTPService.Files.UrlTemplate.Result.Method.Fallback |")); //$NON-NLS-1$
     }
 
     @Test
@@ -535,6 +535,23 @@ public class UniversalMetadataFormatterTest
 
         assertTrue(md, md.contains("| Bare | (no methods) | - | - | - |")); //$NON-NLS-1$
         assertTrue(md, md.contains("| Bare |  | /bare | HTTPService.Files.UrlTemplate.Bare |")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testUrlTemplateMethodsAddressedDirectlyShowHttpMethodAndHandler()
+    {
+        URLTemplate result = newHttpService().getUrlTemplates().get(1);
+
+        String full = f.format(result, true, EN);
+        assertTrue(full, full.contains("| Method | HTTP Method | Handler | FQN |")); //$NON-NLS-1$
+        assertTrue(full, full.contains( //$NON-NLS-1$
+            "| Get | GET | ResultGET | HTTPService.Files.UrlTemplate.Result.Method.Get |")); //$NON-NLS-1$
+        assertTrue(full, full.contains( //$NON-NLS-1$
+            "| Fallback | Any | - | HTTPService.Files.UrlTemplate.Result.Method.Fallback |")); //$NON-NLS-1$
+
+        String compact = f.format(result, false, EN);
+        assertTrue(compact, compact.contains("| Method | HTTP Method | Handler |")); //$NON-NLS-1$
+        assertTrue(compact, compact.contains("| Get | GET | ResultGET |")); //$NON-NLS-1$
     }
 
     @Test
