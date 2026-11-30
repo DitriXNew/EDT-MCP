@@ -2000,12 +2000,10 @@ public class UpdateDatabaseToolTest
     }
 
     @Test
-    public void testNoApplicationsIsRefusedWithTheOwningProjectHint() throws ApplicationException
+    public void testNoApplicationsIsRefusedNamingTheProject() throws ApplicationException
     {
-        // EDT resolves an application id ONLY through the project that owns it
-        // (ApplicationManager.getApplication filters getApplications(project)), so for a
-        // dependent/extension project the refusal must send the caller to the owning project
-        // instead of promising that get_applications hands back a usable id for this one.
+        // An extension project is redirected to its base project's application BEFORE this fallback
+        // runs (route), so the refusal no longer sends the caller to the base project; it names the project.
         IProject project = mock(IProject.class);
         IApplicationManager mgr = mock(IApplicationManager.class);
         when(mgr.getApplications(project)).thenReturn(Collections.emptyList());
@@ -2016,8 +2014,8 @@ public class UpdateDatabaseToolTest
         assertNull(result.applicationId);
         assertNotNull("a project with no applications must be refused", result.errorJson); //$NON-NLS-1$
         assertTrue("the refusal must name the project", result.errorJson.contains(PROJECT)); //$NON-NLS-1$
-        assertTrue("the refusal must explain the extension/base-project ownership", //$NON-NLS-1$
-            result.errorJson.contains("base configuration")); //$NON-NLS-1$
+        assertTrue("the refusal must say there is nothing to update", //$NON-NLS-1$
+            result.errorJson.contains("nothing to update")); //$NON-NLS-1$
     }
 
     @Test

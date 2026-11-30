@@ -553,7 +553,8 @@ public class UpdateDatabaseTool implements IMcpTool
         // (#922). For an extension both it and its base are checked BEFORE any application is read.
         ApplicationSupport.DependentProjects dependents = ApplicationSupport.EDT_DEPENDENT_PROJECTS;
         Route route = route(projectName, openProjectOrNull(projectName), dependents,
-            ProjectStateChecker::strictWriteErrorOrNull, p -> resolveUpdateOwner(p, dependents), redirect);
+            name -> ProjectStateChecker.strictWriteErrorOrNull(name),
+            p -> resolveUpdateOwner(p, dependents), redirect);
         if (route.errorJson != null)
         {
             return route.errorJson;
@@ -1217,8 +1218,9 @@ public class UpdateDatabaseTool implements IMcpTool
             {
                 // Consent, the job queue and the lock can wait long: re-check before the first side effect.
                 String notReady = requestedProject == null
-                    ? notReadyRefusal(projectName, null, ProjectStateChecker::strictWriteErrorOrNull)
-                    : notReadyRefusal(requestedProject, projectName, ProjectStateChecker::strictWriteErrorOrNull);
+                    ? ProjectStateChecker.strictWriteErrorOrNull(projectName)
+                    : notReadyRefusal(requestedProject, projectName,
+                        name -> ProjectStateChecker.strictWriteErrorOrNull(name));
                 if (notReady != null)
                 {
                     return ToolResult.error(notReady + " The infobase was not updated and no client was " //$NON-NLS-1$

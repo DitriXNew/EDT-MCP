@@ -273,7 +273,8 @@ public class EventLogLocatorTest
         IProject trade = namedProject("Trade"); //$NON-NLS-1$
         IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
         IInfobaseApplication infobase = infobaseApp("ib-1"); //$NON-NLS-1$
-        when(infobase.getInfobase()).thenReturn(fileRef(infobaseDir.toString()));
+        InfobaseReference infobaseRef = fileRef(infobaseDir.toString());
+        when(infobase.getInfobase()).thenReturn(infobaseRef);
         when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
         when(manager.getApplications(trade)).thenReturn(List.of(infobase));
 
@@ -293,7 +294,8 @@ public class EventLogLocatorTest
         IApplicationManager manager = mock(IApplicationManager.class);
         IProject trade = namedProject("Trade"); //$NON-NLS-1$
         IInfobaseApplication infobase = infobaseApp("ib-1"); //$NON-NLS-1$
-        when(infobase.getInfobase()).thenReturn(fileRef(infobaseDir.toString()));
+        InfobaseReference infobaseRef = fileRef(infobaseDir.toString());
+        when(infobase.getInfobase()).thenReturn(infobaseRef);
         when(manager.getApplications(trade)).thenReturn(List.of(infobase));
 
         Resolution res = EventLogLocator.resolveFromProject(manager, trade, "Trade", null, 60_000L, //$NON-NLS-1$
@@ -329,7 +331,9 @@ public class EventLogLocatorTest
         IProject trade = namedProject("Trade"); //$NON-NLS-1$
         IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
         when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
-        when(manager.getApplications(trade)).thenReturn(List.of(infobaseApp("ib-1"), infobaseApp("ib-2"))); //$NON-NLS-1$ //$NON-NLS-2$
+        IInfobaseApplication first = infobaseApp("ib-1"); //$NON-NLS-1$
+        IInfobaseApplication second = infobaseApp("ib-2"); //$NON-NLS-1$
+        when(manager.getApplications(trade)).thenReturn(List.of(first, second));
 
         Resolution res = EventLogLocator.resolveFromProject(manager, extension, "Trade.Helper", null, //$NON-NLS-1$
             60_000L, new FakeDependentProjects().dependent(extension, trade));
