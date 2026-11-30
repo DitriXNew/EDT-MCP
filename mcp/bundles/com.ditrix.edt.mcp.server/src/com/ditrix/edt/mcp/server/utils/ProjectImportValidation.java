@@ -175,6 +175,20 @@ public final class ProjectImportValidation
      */
     public static String validateRuntimeVersion(String platformVersion)
     {
+        return validateRuntimeVersion(platformVersion, "platformVersion", //$NON-NLS-1$
+            "Omit platformVersion to derive it from the dump, or pass a supported version."); //$NON-NLS-1$
+    }
+
+    /**
+     * The same check for a runtime that does not come from a {@code platformVersion} argument.
+     *
+     * @param platformVersion the trimmed three-part runtime, or {@code null} to skip the check
+     * @param label what the value is called in the refusal
+     * @param advice the closing sentence of the refusal for an unsupported runtime
+     * @return an actionable refusal, or {@code null} when valid
+     */
+    public static String validateRuntimeVersion(String platformVersion, String label, String advice)
+    {
         if (platformVersion == null)
         {
             return null;
@@ -191,7 +205,7 @@ public final class ProjectImportValidation
         }
         catch (IllegalArgumentException e)
         {
-            return "Invalid platformVersion '" + platformVersion //$NON-NLS-1$
+            return "Invalid " + label + " '" + platformVersion //$NON-NLS-1$ //$NON-NLS-2$
                 + "'. Use a three-part runtime version such as '8.3.27', without a build number."; //$NON-NLS-1$
         }
         Activator activator = Activator.getDefault();
@@ -205,9 +219,9 @@ public final class ProjectImportValidation
         {
             supported.add(runtime.getVersion().toString());
         }
-        return "platformVersion '" + platformVersion + "' is not supported by this EDT; supported: " //$NON-NLS-1$ //$NON-NLS-2$
+        return label + " '" + platformVersion + "' is not supported by this EDT; supported: " //$NON-NLS-1$ //$NON-NLS-2$
             + (supported.isEmpty() ? "(none)" : String.join(", ", supported)) //$NON-NLS-1$ //$NON-NLS-2$
-            + ". Omit platformVersion to derive it from the dump, or pass a supported version."; //$NON-NLS-1$
+            + ". " + advice; //$NON-NLS-1$
     }
 
     /**

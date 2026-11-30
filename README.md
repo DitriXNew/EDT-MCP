@@ -145,7 +145,7 @@ Codex and Claude Code already load MCP tools on demand, so it saves them nothing
 | `forms` | Inspect form layouts, screenshots and templates | [Forms](docs/tools/README.md#forms) |
 | `tags` | Read and filter metadata tags | [Tags](docs/tools/README.md#tags) |
 | `translation` | Generate and synchronize translation strings | [Translation](docs/tools/README.md#translation) |
-| `project` | Diagnostics, applications, infobases and database updates | [Project](docs/tools/README.md#project) |
+| `project` | Diagnostics, applications, infobases, database updates and import of existing project folders | [Project](docs/tools/README.md#project) |
 | `comparison` | Three-way configuration comparison and merge rules | [Comparison](docs/tools/README.md#comparison) |
 | `git` | Git commands and branch/infobase bindings | [Git](docs/tools/README.md#git) |
 

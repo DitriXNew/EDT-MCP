@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
@@ -906,11 +907,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             // Until the project is READY, not merely started: STARTED needs the DtProject too,
             // and a loop that stopped at isStarted would answer 'importing' milliseconds later
             // while claiming the whole budget ran out.
-            while (!monitor.isCanceled() && System.nanoTime() - pollDeadline < 0
-                && !(lifecycle.isStarted(project) && lifecycle.hasDtProject(project)))
-            {
-                Thread.sleep(START_POLL_PERIOD_MS);
-            }
+            pollUntilReady(project, lifecycle, pollDeadline, monitor::isCanceled);
         }
         catch (Throwable t) // NOSONAR rethrown unchanged; caught only to log the late case
         {
@@ -925,6 +922,32 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             }
             throw t;
         }
+    }
+
+    /**
+     * Polls until EDT reports the project started AND knows its DtProject, the deadline passes,
+     * or the caller cancels. Shared with {@code import_existing_project}, whose project needs no
+     * start request of ours: opening it is what makes EDT start it.
+     *
+     * @param project the project to watch
+     * @param lifecycle the platform lifecycle to ask
+     * @param deadlineNanos the {@link System#nanoTime()} value at which to stop waiting
+     * @param cancelled whether the wait has been cancelled
+     * @return {@code true} when the project is ready, {@code false} when the wait ended first
+     * @throws InterruptedException when the waiting thread is interrupted
+     */
+    static boolean pollUntilReady(IProject project, IImportLifecycle lifecycle, long deadlineNanos,
+        BooleanSupplier cancelled) throws InterruptedException
+    {
+        while (!cancelled.getAsBoolean() && System.nanoTime() - deadlineNanos < 0)
+        {
+            if (lifecycle.isStarted(project) && lifecycle.hasDtProject(project))
+            {
+                return true;
+            }
+            Thread.sleep(START_POLL_PERIOD_MS);
+        }
+        return false;
     }
 
     /**

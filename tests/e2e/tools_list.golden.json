@@ -4048,6 +4048,27 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
+    "description": "Add an EXISTING EDT project folder (.project, DT-INF/PROJECT.PMF, src) to the workspace in place, like Import > Existing Projects into Workspace; nothing is copied. For projects of a git clone. The name comes from .project; an extension needs its base project imported first. Parameters and examples: get_tool_guide('import_existing_project').",
+    "inputSchema": {
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "import_existing_project",
+    "outputSchema": null
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
     "description": "Create a NEW EDT project from a 1C binary file: .cf (configuration), .cfe (extension; baseProjectName required) or .epf/.erf (external data processor/report). Needs an installed 1C:Enterprise platform. Runs in background: an unfinished call returns a jobId - poll get_job_status, do not call again. Parameters and examples: get_tool_guide('import_project_from_file').",
     "inputSchema": {
       "properties": {
