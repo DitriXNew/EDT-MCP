@@ -75,6 +75,12 @@ public final class BuildUtils
     private static final String MARKER_READ_SLOT_PREFIX = "markers:"; //$NON-NLS-1$
 
     /**
+     * Slot-key prefix of the bounded lookups and reads of a module write's markers (#1067), a key of its own so the
+     * module-object search never takes the marker-read slot a metadata write (modify_metadata) is using.
+     */
+    private static final String MODULE_MARKER_SLOT_PREFIX = "module-markers:"; //$NON-NLS-1$
+
+    /**
      * Slot-key prefix of a bounded read of a project's files - a module's state line read back from a {@code .mdo},
      * and each read of the new-extension root look, of the root file and of each file beside it - apart from both
      * waits and the marker read.
@@ -925,6 +931,20 @@ public final class BuildUtils
     static AtomicBoolean beginMarkerRead(String projectName, long timeoutMs)
     {
         return beginWait(MARKER_READ_SLOT_PREFIX + projectName, timeoutMs);
+    }
+
+    /**
+     * Claims the single slot for the bounded top-object lookup and marker reads of a module write
+     * ({@code write_module_source}), apart from {@link #beginMarkerRead}.
+     *
+     * @param projectName the project whose slot to claim
+     * @param timeoutMs the job's deadline, which also sizes how long an unreturned claim holds
+     * @return the flag the job must set when it returns, or {@code null} when a previous one for this project has
+     *     not come back yet
+     */
+    static AtomicBoolean beginModuleMarkerRead(String projectName, long timeoutMs)
+    {
+        return beginWait(MODULE_MARKER_SLOT_PREFIX + projectName, timeoutMs);
     }
 
     /**

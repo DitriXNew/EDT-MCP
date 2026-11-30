@@ -60,11 +60,20 @@ def _module_errors():
     return rows
 
 
-def _write(mode, **args):
-    r = call("write_module_source", dict({"projectName": PROJECT, "modulePath": MODULE, "mode": mode}, **args))
+def _write(mode, must_finish=False, module=MODULE, **args):
+    """Writes and returns the response once the markers are confirmed complete.
+
+    A validation that did not finish (validationPending) SKIPS the test with the reason - unless `must_finish`,
+    which is for a claim the build alone must already prove (a syntax error appears on the build the write
+    schedules, which the call waits for): there a pending validation is a failure of the tool, never a skip.
+    """
+    r = call("write_module_source", dict({"projectName": PROJECT, "modulePath": module, "mode": mode}, **args))
     assert_ok(r, "write_module_source %s" % mode)
     if _field(r.text, "markersIncomplete") != "false":
         reason = _field(r.text, "markersIncompleteReason")
+        if reason == "validationPending" and must_finish:
+            raise E2EAssertion("a syntax error must be confirmed within the budget (the build alone shows it), but "
+                               "the call answered validationPending:\n%s" % r.text[:800])
         if reason == "validationPending":
             raise E2ESkip("EDT did not finish validating the module within the budget (%s)" % reason)
         raise E2EAssertion("the validation of a plain write must be confirmed; markersIncomplete=%s reason=%s:\n%s"
@@ -76,7 +85,7 @@ def _write(mode, **args):
 def test_a_write_that_adds_a_syntax_error_reports_it_as_a_new_marker():
     """Scenarios A and F: the added marker is in newMarkers and agrees with get_project_errors."""
     before = _module_errors()
-    r = _write("append", source=BAD)
+    r = _write("append", must_finish=True, source=BAD)
     new_rows = _table(r.text, "New markers")
     if not new_rows:
         raise E2EAssertion("a syntax error was written but no New markers table came back:\n%s" % r.text[:800])
@@ -122,11 +131,43 @@ def test_a_write_that_fixes_the_marker_has_no_new_markers_and_fewer_markers():
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_a_harmless_write_does_not_turn_the_modules_old_markers_into_new_ones():
-    """Lines shift but the markers are the same: nothing is new, and the module's count is unchanged."""
+    """A line inserted BEFORE the marker shifts its line; matching by checkId + message still sees nothing new."""
     _write("append", source=BAD)           # the module now has a marker the next write must not re-report
     before = _module_errors()
-    r = _write("append", source="\n// a comment that shifts nothing but the end\n")
+    r = _write("searchReplace", oldSource="E2eMarkersProbeXyz\n",
+               source="// shifts the marker down\nE2eMarkersProbeXyz\n")
+    after = _module_errors()
+    if sorted(line for _, line in before) == sorted(line for _, line in after):
+        raise E2EAssertion("the inserted line did not move the old marker (%s -> %s): the test proves nothing about "
+                           "matching without a line number" % (before, after))
     if _field(r.text, "newMarkerCount") != "0":
         raise E2EAssertion("a comment-only write reported new markers:\n%s" % r.text[:800])
     if int(_field(r.text, "markerCount")) != len(before):
         raise E2EAssertion("markerCount %s != %d markers before the write" % (_field(r.text, "markerCount"), len(before)))
+
+
+CALC = "CommonModules/Calc/Module.bsl"
+SECOND_ADD = "\n\u0424\u0443\u043d\u043a\u0446\u0438\u044f add(A, B)\n\t\u0412\u043e\u0437\u0432\u0440\u0430\u0442 0;\n" \
+             "\u041a\u043e\u043d\u0435\u0446\u0424\u0443\u043d\u043a\u0446\u0438\u0438\n"
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_a_validation_marker_that_is_not_a_syntax_error_is_reported_as_new():
+    """A validation CHECK, not the parser: a second declaration of Add (forced with skipSyntaxCheck) is marked
+    method-already-defined by EDT's validator after the build (test_duplicate_method_names pins that marker)."""
+    r = _write("append", module=CALC, skipSyntaxCheck=True, source=SECOND_ADD)
+    checks = [row[1] for row in _table(r.text, "New markers")]
+    if not any("method-already-defined" in check for check in checks):
+        raise E2EAssertion("the validation finished but New markers has no method-already-defined (got %s):\n%s"
+                           % (checks, r.text[:800]))
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_await_markers_false_returns_without_reading_markers():
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "append",
+                                     "source": BAD, "awaitMarkers": False})
+    assert_ok(r, "write with awaitMarkers=false")
+    assert_contains(r.text, "markersSkipped: true", "the response says the markers were skipped")
+    for key in ("markerCount", "newMarkerCount", "markersIncomplete"):
+        if _field(r.text, key) is not None:
+            raise E2EAssertion("%s must be absent when awaitMarkers=false:\n%s" % (key, r.text[:800]))

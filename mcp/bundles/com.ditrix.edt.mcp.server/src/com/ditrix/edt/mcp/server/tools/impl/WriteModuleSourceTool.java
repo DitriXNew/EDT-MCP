@@ -85,6 +85,7 @@ public class WriteModuleSourceTool implements IMcpTool
     /** The module of the same project the methods named in {@code methodNames} are copied from (#978). */
     private static final String FROM_MODULE_PATH = "fromModulePath"; //$NON-NLS-1$
     private static final String METHOD_NAMES = "methodNames"; //$NON-NLS-1$
+    private static final String AWAIT_MARKERS = "awaitMarkers"; //$NON-NLS-1$
     /** The revision token read_module_source reports; a write answers it for the text it wrote (#978). */
     private static final String CONTENT_HASH = "contentHash"; //$NON-NLS-1$
 
@@ -168,6 +169,8 @@ public class WriteModuleSourceTool implements IMcpTool
                 "Lost-update guard: the hash from the read that produced your edit. The write is " //$NON-NLS-1$
                 + "rejected if the module changed since; required for every method-targeted mode " //$NON-NLS-1$
                 + "and deleteMethods/deleteModule.") //$NON-NLS-1$
+            .booleanProperty(AWAIT_MARKERS,
+                "Wait for EDT's validation and return the module's markers (default true); false returns at once.") //$NON-NLS-1$
             .build();
     }
 
@@ -456,6 +459,8 @@ public class WriteModuleSourceTool implements IMcpTool
         final String expectedSource;
         final boolean overwrite;
         final String expectedHash;
+        /** Whether to wait for EDT's validation and report the module's markers (#1067). */
+        final boolean awaitMarkers;
         /** The module the methods are copied from, or {@code null} (#978). */
         final String fromModulePath;
         /** The names sent in {@code methodNames}, trimmed (blank entries kept, to be refused), or {@code null}. */
@@ -490,6 +495,7 @@ public class WriteModuleSourceTool implements IMcpTool
             this.expectedSource = JsonUtils.extractStringArgument(params, "expectedSource"); //$NON-NLS-1$
             this.overwrite = JsonUtils.extractBooleanArgument(params, "overwrite", false); //$NON-NLS-1$
             this.expectedHash = JsonUtils.extractStringArgument(params, "expectedHash"); //$NON-NLS-1$
+            this.awaitMarkers = JsonUtils.extractBooleanArgument(params, AWAIT_MARKERS, true);
         }
 
         static WriteRequest from(Map<String, String> params)
@@ -605,8 +611,10 @@ public class WriteModuleSourceTool implements IMcpTool
 
         // The module's markers BEFORE the write (#1067), read without waiting: the base of newMarkers. A refusal
         // above has already returned, so a refused write costs nothing here.
-        List<ModuleMarkers.Entry> markersBefore = ModuleMarkers.baseline(ModuleMarkers.PLATFORM, req.projectName,
-            req.modulePath, fileExists);
+        List<String> markerObjects = ModuleMarkers.topObjectCandidates(file.getProjectRelativePath().toString());
+        List<ModuleMarkers.Entry> markersBefore = !req.awaitMarkers ? null
+            : ModuleMarkers.baseline(ModuleMarkers.PLATFORM, req.projectName, req.modulePath, markerObjects,
+                fileExists);
 
         // Method-targeted writes always carry a hash and build a whole replacement module in
         // memory, so a concurrent change must not be overwritten. Re-reading the hash and then
@@ -702,9 +710,10 @@ public class WriteModuleSourceTool implements IMcpTool
                 methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll),
                 // The wait for EDT's validation runs here: after the write and the adopted-module step, outside
                 // the modify rule and every transaction.
-                ModuleMarkers.collect(ModuleMarkers.PLATFORM, req.projectName, req.modulePath,
-                    ModuleMarkers.topObjectCandidates(file.getProjectRelativePath().toString()), markersBefore,
-                    WrittenObjectMarkers.VALIDATION_BUDGET_MS)));
+                req.awaitMarkers
+                    ? ModuleMarkers.collect(ModuleMarkers.PLATFORM, req.projectName, req.modulePath, markerObjects,
+                        markersBefore, WrittenObjectMarkers.VALIDATION_BUDGET_MS)
+                    : ModuleMarkers.Report.skipped(req.modulePath)));
     }
 
     private static String deleteModule(WriteRequest req, IFile file, MetadataScope scope,

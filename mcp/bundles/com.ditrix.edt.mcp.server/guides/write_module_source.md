@@ -41,6 +41,7 @@ Passing both is rejected; passing neither is rejected. `moduleType` is meaningfu
 | `expectedSource` | mode=replace | lost-update guard. |
 | `overwrite` | mode=replace | force without expectedSource. |
 | `expectedHash` | any mode | cheap lost-update guard; REQUIRED for all method-targeted modes, deleteMethods and deleteModule. |
+| `awaitMarkers` | optional | default true: wait for EDT's validation and return the module's markers (see EDT markers of the written module); false returns at once without reading them. |
 
 ## moduleType to path
 
@@ -182,11 +183,11 @@ Insert a new method before an existing anchor:
 
 ## EDT markers of the written module
 
-After a successful write (every mode except `deleteModule`) the call waits, within about 10 s, for EDT to validate the written module and reports:
+After a successful write (every mode except `deleteModule`) the call waits for EDT to validate the written module and reports its markers. The wait is bounded: about 10 s in total for the workspace build and the validation, plus at most one more bounded marker read. The build wait covers the whole workspace's automatic build - Eclipse has no per-project build wait - so on a busy workspace it can run out the budget. Pass `awaitMarkers=false` to skip all of it: the call returns as soon as the write is done, nothing is read, and the frontmatter carries `markersSkipped: true` instead of the keys below.
 
-- Frontmatter: `markerCount` (all markers of the module after the write), `newMarkerCount` (markers the write added), `markersIncomplete` (`true` when EDT's validation was not confirmed finished) and, when incomplete, `markersIncompleteReason`: `validationPending` (not finished within the budget), `validationUnobservable`, `autoBuildDisabled` (Eclipse automatic build is off, so EDT has not seen the write yet), `checksDisabled`, `readFailed`.
-- Body: the sentence `EDT validation of the written module finished: N markers (M new).`, then a `New markers` table and a `Markers` table (Severity, Check, Line, Message; most severe first, at most 50 rows each).
-- `New markers` are matched by `checkId` + `message` as a multiset against the module's markers read just before the write; the line number is not compared, because the edit shifts lines. A marker the edit fixed is in neither table. A message that quotes a line or a name the edit changed reads as one fixed marker plus one new one.
+- Frontmatter: `markerCount` (all markers of the module after the write), `newMarkerCount` (markers the write added), `markersIncomplete` (`true` when EDT's validation was not confirmed finished) and, when incomplete, `markersIncompleteReason`: `validationPending` (not finished within the budget, or the model was busy), `validationUnobservable`, `autoBuildDisabled` (Eclipse automatic build is off, so EDT has not seen the write yet), `checksDisabled`, `readFailed`.
+- Body: the sentence `EDT validation of the written module finished: N markers (M new).`, then a `New markers` table and a `Markers` table (Severity, Check, Line, Message; most severe first, at most 20 rows each).
+- `New markers` are matched by `checkId` + `message` as a multiset against the module's markers read just before the write; the line number is not compared, because the edit shifts lines. Being a multiset, a marker the edit removed and a marker the edit added with the same `checkId` and `message` cancel each other: neither is reported. A marker the edit fixed is in neither table. A message that quotes a line or a name the edit changed reads as one fixed marker plus one new one.
 - When the markers before the write could not be read, `newMarkerCount` is absent and the sentence says the new ones are unknown; `Markers` is still reported.
 - `markersIncomplete: true` means an empty or short list is NOT clean: re-check with `get_project_errors` `modulePaths`.
 - The write is never blocked or rolled back by markers. They are the module's own markers only; problems the edit causes in other modules or objects are not included.

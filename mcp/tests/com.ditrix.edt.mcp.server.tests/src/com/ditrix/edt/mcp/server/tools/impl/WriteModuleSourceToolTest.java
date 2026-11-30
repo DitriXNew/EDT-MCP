@@ -3050,7 +3050,8 @@ public class WriteModuleSourceToolTest
             }
 
             @Override
-            public List<ModuleMarkers.Entry> read(String projectName, String modulePath)
+            public List<ModuleMarkers.Entry> read(String projectName, String modulePath,
+                java.util.Collection<Long> topObjectIds, long timeoutMs)
             {
                 return Arrays.asList(new ModuleMarkers.Entry(
                     com._1c.g5.v8.dt.validation.marker.MarkerSeverity.MINOR, "doc-comment-type", "msg", 4)); //$NON-NLS-1$ //$NON-NLS-2$
@@ -3085,6 +3086,25 @@ public class WriteModuleSourceToolTest
             false, twoLines(), true, 1, null, null, AdoptedModuleState.Result.notApplicable(), null, markersReport(false));
         assertTrue(response, response.contains("markersIncomplete: true\nmarkersIncompleteReason: validationPending\n")); //$NON-NLS-1$
         assertTrue(response, response.contains("do not treat it as clean")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnAwaitMarkersFalseResponseSaysTheMarkersWereSkipped()
+    {
+        String response = WriteModuleSourceTool.buildSuccessResponse("P", "CommonModules/OK/Module.bsl", "append", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            false, twoLines(), true, 1, null, null, AdoptedModuleState.Result.notApplicable(), null,
+            ModuleMarkers.Report.skipped("CommonModules/OK/Module.bsl")); //$NON-NLS-1$
+        assertTrue(response, response.contains("markersSkipped: true\n")); //$NON-NLS-1$
+        assertFalse(response, response.contains("markerCount")); //$NON-NLS-1$
+        assertTrue(response, response.contains("awaitMarkers=false")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAwaitMarkersIsDeclaredInTheSchemaAsABoolean()
+    {
+        JsonObject property = JsonParser.parseString(new WriteModuleSourceTool().getInputSchema())
+            .getAsJsonObject().getAsJsonObject("properties").getAsJsonObject("awaitMarkers"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("boolean", property.get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test

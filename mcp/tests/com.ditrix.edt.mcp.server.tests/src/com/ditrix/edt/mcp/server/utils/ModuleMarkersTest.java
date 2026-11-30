@@ -37,6 +37,7 @@ public class ModuleMarkersTest
     private static final String PROJECT = "TestConfiguration"; //$NON-NLS-1$
     private static final String MODULE = "CommonModules/OK/Module.bsl"; //$NON-NLS-1$
     private static final long BUDGET_MS = 10_000L;
+    private static final List<String> CANDIDATES = Arrays.asList("CommonModule.OK.Module"); //$NON-NLS-1$
 
     private static Entry entry(String checkId, String message, int line)
     {
@@ -56,6 +57,10 @@ public class ModuleMarkersTest
         boolean checksDisabled;
         int validationWaits;
         int derivedDataWaits;
+        final List<Long> lookupTimeouts = new ArrayList<>();
+        final List<Collection<Long>> readIds = new ArrayList<>();
+        final List<Long> readTimeouts = new ArrayList<>();
+        boolean readTimesOut;
 
         @Override
         public boolean autoBuilding()
@@ -72,6 +77,7 @@ public class ModuleMarkersTest
         @Override
         public Map<String, Long> resolveTopObjects(String projectName, List<String> fqns, long timeoutMs)
         {
+            lookupTimeouts.add(Long.valueOf(timeoutMs));
             return ids;
         }
 
@@ -91,8 +97,15 @@ public class ModuleMarkersTest
         }
 
         @Override
-        public List<Entry> read(String projectName, String modulePath)
+        public List<Entry> read(String projectName, String modulePath, Collection<Long> topObjectIds,
+            long timeoutMs)
         {
+            readIds.add(new ArrayList<>(topObjectIds));
+            readTimeouts.add(Long.valueOf(timeoutMs));
+            if (readTimesOut)
+            {
+                throw new WrittenObjectMarkers.ReadTimedOut("busy"); //$NON-NLS-1$
+            }
             if (readFailure != null)
             {
                 throw readFailure;
@@ -276,9 +289,9 @@ public class ModuleMarkersTest
     public void baselineOfAMissingModuleIsEmptyAndAFailedReadIsNull()
     {
         Scripted env = new Scripted();
-        assertTrue(ModuleMarkers.baseline(env, PROJECT, MODULE, false).isEmpty());
+        assertTrue(ModuleMarkers.baseline(env, PROJECT, MODULE, CANDIDATES, false).isEmpty());
         env.readFailure = new IllegalStateException("boom"); //$NON-NLS-1$
-        assertNull(ModuleMarkers.baseline(env, PROJECT, MODULE, true));
+        assertNull(ModuleMarkers.baseline(env, PROJECT, MODULE, CANDIDATES, true));
     }
 
     @Test
@@ -321,10 +334,129 @@ public class ModuleMarkersTest
     }
 
     @Test
-    public void aFormModuleHasNoTopObjectCandidateAndTheOwnerModuleHasOne()
+    public void theTopObjectCandidateIsTheOwnerPlusTheFileStem()
     {
         assertEquals(Arrays.asList("CommonModule.OK.Module"), //$NON-NLS-1$
             ModuleMarkers.topObjectCandidates("src/CommonModules/OK/Module.bsl")); //$NON-NLS-1$
-        assertTrue(ModuleMarkers.topObjectCandidates("src/Catalogs/C/Forms/F/Module.bsl").isEmpty()); //$NON-NLS-1$
+        assertEquals(Arrays.asList("Catalog.C.ObjectModule"), //$NON-NLS-1$
+            ModuleMarkers.topObjectCandidates("src/Catalogs/C/ObjectModule.bsl")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aFormOrCommandModuleHasACandidateOfItsOwn()
+    {
+        assertEquals(Arrays.asList("Catalog.C.Form.F.Module"), //$NON-NLS-1$
+            ModuleMarkers.topObjectCandidates("src/Catalogs/C/Forms/F/Module.bsl")); //$NON-NLS-1$
+        assertEquals(Arrays.asList("Catalog.C.Command.K.CommandModule"), //$NON-NLS-1$
+            ModuleMarkers.topObjectCandidates("src/Catalogs/C/Commands/K/CommandModule.bsl")); //$NON-NLS-1$
+        assertEquals(Arrays.asList("Configuration.ManagedApplicationModule"), //$NON-NLS-1$
+            ModuleMarkers.topObjectCandidates("src/Configuration/ManagedApplicationModule.bsl")); //$NON-NLS-1$
+        assertTrue(ModuleMarkers.topObjectCandidates("src/Unknown/X/Module.bsl").isEmpty()); //$NON-NLS-1$
+        assertTrue(ModuleMarkers.topObjectCandidates("src/CommonModules/OK/Notes.txt").isEmpty()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theReadIsAskedForTheResolvedTopObject()
+    {
+        Scripted env = new Scripted();
+        env.ids.put("CommonModule.OK.Module", Long.valueOf(7)); //$NON-NLS-1$
+        collect(env, Collections.<Entry> emptyList());
+        assertEquals(1, env.readIds.size());
+        assertEquals(Arrays.asList(Long.valueOf(7)), env.readIds.get(0));
+    }
+
+    @Test
+    public void anUnresolvedObjectReadsWithNoIdsSoThePlatformPassesTheProject()
+    {
+        Scripted env = new Scripted();
+        collect(env, Collections.<Entry> emptyList());
+        assertTrue(env.readIds.get(0).isEmpty());
+    }
+
+    @Test
+    public void theBaselineLooksTheObjectUpAndReadsItWithinTwoSeconds()
+    {
+        Scripted env = new Scripted();
+        env.ids.put("CommonModule.OK.Module", Long.valueOf(7)); //$NON-NLS-1$
+        assertTrue(ModuleMarkers.baseline(env, PROJECT, MODULE, CANDIDATES, true).isEmpty());
+        assertEquals(Arrays.asList(Long.valueOf(2_000L)), env.lookupTimeouts);
+        assertEquals(Arrays.asList(Arrays.asList(Long.valueOf(7))), env.readIds);
+        assertEquals(Arrays.asList(Long.valueOf(2_000L)), env.readTimeouts);
+    }
+
+    @Test
+    public void theLookupIsCappedAtTwoSecondsAndByWhatIsLeftOfTheBudget()
+    {
+        Scripted env = new Scripted();
+        collect(env, Collections.<Entry> emptyList());
+        assertEquals(1, env.lookupTimeouts.size());
+        assertEquals(2_000L, env.lookupTimeouts.get(0).longValue());
+        Scripted small = new Scripted();
+        ModuleMarkers.collect(small, PROJECT, MODULE, CANDIDATES, Collections.<Entry> emptyList(), 1_500L);
+        assertTrue(small.lookupTimeouts.get(0).longValue() <= 1_500L);
+    }
+
+    @Test
+    public void aSpentBudgetStillReadsAndIsPendingWithoutAnyWait()
+    {
+        Scripted env = new Scripted();
+        env.ids.put("CommonModule.OK.Module", Long.valueOf(7)); //$NON-NLS-1$
+        Report report = ModuleMarkers.collect(env, PROJECT, MODULE, CANDIDATES, Collections.<Entry> emptyList(), 0L);
+        assertEquals(Reason.VALIDATION_PENDING, report.reason());
+        assertEquals(0, env.lookupTimeouts.size());
+        assertEquals(0, env.validationWaits);
+        assertEquals(0, env.derivedDataWaits);
+        assertEquals(1, env.readIds.size());
+        assertEquals(2_000L, env.readTimeouts.get(0).longValue());
+    }
+
+    @Test
+    public void theClosingReadNeverGetsLessThanTwoSecondsAndNeverMoreThanTheBudget()
+    {
+        Scripted env = new Scripted();
+        collect(env, Collections.<Entry> emptyList());
+        long read = env.readTimeouts.get(0).longValue();
+        assertTrue(read >= 2_000L && read <= BUDGET_MS);
+    }
+
+    @Test
+    public void aReadThatTimesOutIsPendingAndOffersNoNewMarkers()
+    {
+        Scripted env = new Scripted();
+        env.readTimesOut = true;
+        Report report = collect(env, Collections.<Entry> emptyList());
+        assertEquals(Reason.VALIDATION_PENDING, report.reason());
+        assertEquals(-1, report.newMarkerCount());
+    }
+
+    @Test
+    public void aSkippedReportWaitsForAndReadsNothingAndSaysSo()
+    {
+        Report report = Report.skipped(MODULE);
+        assertTrue(report.isSkipped());
+        FrontMatter fm = FrontMatter.create();
+        ModuleMarkers.putFrontMatter(fm, report);
+        String front = fm.build();
+        assertTrue(front.contains("markersSkipped: true\n")); //$NON-NLS-1$
+        assertFalse(front.contains("markerCount")); //$NON-NLS-1$
+        assertFalse(front.contains("markersIncomplete")); //$NON-NLS-1$
+        String md = ModuleMarkers.markdown(report);
+        assertTrue(md.contains("awaitMarkers=false")); //$NON-NLS-1$
+        assertTrue(md.contains("modulePaths=[\"" + MODULE + "\"]")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void aMarkerRemovedAndOneAddedWithTheSameCheckAndMessageCancelOut()
+    {
+        List<Entry> added = ModuleMarkers.newEntries(Arrays.asList(entry("a", "same", 3)), //$NON-NLS-1$ //$NON-NLS-2$
+            Arrays.asList(entry("a", "same", 40))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(added.isEmpty());
+    }
+
+    @Test
+    public void theRowCapIsTheOneOfTheMetadataWrites()
+    {
+        assertEquals(WrittenObjectMarkers.MAX_ROWS, ModuleMarkers.MAX_ROWS);
+        assertEquals(20, ModuleMarkers.MAX_ROWS);
     }
 }
