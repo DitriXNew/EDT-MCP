@@ -7,22 +7,18 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
-import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com._1c.g5.v8.dt.validation.marker.Marker;
 import com._1c.g5.v8.dt.validation.marker.MarkerFilter;
-import com._1c.g5.v8.dt.validation.marker.MarkerIndex;
 import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
 import com.ditrix.edt.mcp.server.Activator;
 
@@ -43,8 +39,13 @@ import com.ditrix.edt.mcp.server.Activator;
  * fixed marker plus a new one.
  * <p>
  * The wait happens outside any transaction and lock: the write has already returned. It is the workspace
- * build first (writing a file only SCHEDULES the build that makes EDT see the change), then the validation of
- * the module's top object, or - when that object cannot be resolved - the project's derived data.
+ * build first (writing a file only SCHEDULES the build that makes EDT see the change), then ALL the project's
+ * derived data. The per-object validation wait ({@code BuildUtils.waitForObjectValidation}) is deliberately not
+ * used: it covers only the BM-keyed check segments and excludes the BSL language checks, whose markers are keyed
+ * by the module URI - exactly the markers of a module - so it could return while they are still pending.
+ * <p>
+ * The marker read is always a complete pass over the project's markers filtered by the module path; it is the
+ * only slice that cannot miss a marker, so a complete report is published only after it.
  */
 public final class ModuleMarkers
 {
@@ -59,9 +60,6 @@ public final class ModuleMarkers
 
     /** Below this a slice of the budget cannot observe a validation; not started. */
     private static final long MIN_USEFUL_WAIT_MS = 1_000L;
-
-    /** The most a bounded top-object lookup gets, however much of the budget is left (as in WrittenObjectMarkers). */
-    private static final long MAX_LOOKUP_MS = 2_000L;
 
     /** The least a bounded marker read gets, so a spent budget still reads the snapshot. */
     private static final long MIN_READ_MS = WrittenObjectMarkers.MIN_READ_MS;
@@ -78,7 +76,9 @@ public final class ModuleMarkers
         /** The build or validation was not confirmed finished within the budget. */
         VALIDATION_PENDING("validationPending"), //$NON-NLS-1$
         /** EDT runs with {@code -DdisableProjectChecks=true}. */
-        CHECKS_DISABLED("checksDisabled"); //$NON-NLS-1$
+        CHECKS_DISABLED("checksDisabled"), //$NON-NLS-1$
+        /** The call came on the SWT thread: waiting there could stall EDT, so nothing was waited for or read. */
+        UI_THREAD("uiThread"); //$NON-NLS-1$
 
         private final String wire;
 
@@ -138,29 +138,8 @@ public final class ModuleMarkers
         BuildUtils.BuildWait awaitBuild(long timeoutMs);
 
         /**
-         * Resolves top-object FQNs to BM ids, bounded, on a slot of its own; an unresolved FQN is absent.
-         *
-         * @param projectName the project
-         * @param fqns the candidate FQNs
-         * @param timeoutMs the deadline
-         * @return FQN to BM id
-         */
-        Map<String, Long> resolveTopObjects(String projectName, List<String> fqns, long timeoutMs);
-
-        /**
-         * Waits, outside any transaction, for EDT to validate the objects.
-         *
-         * @param projectName the project
-         * @param topObjectIds the BM ids
-         * @param timeoutMs the deadline
-         * @return how the wait ended
-         */
-        BuildUtils.ValidationState awaitValidation(String projectName, Collection<Long> topObjectIds,
-            long timeoutMs);
-
-        /**
-         * Waits for ALL the project's derived data: the fallback when the module's top object cannot be
-         * resolved.
+         * Waits for ALL the project's derived data, outside any transaction: the barrier that also covers the
+         * BSL checks keyed by module URI.
          *
          * @param projectName the project
          * @param timeoutMs the deadline
@@ -169,18 +148,16 @@ public final class ModuleMarkers
         boolean awaitDerivedData(String projectName, long timeoutMs);
 
         /**
-         * Reads the module's markers, bounded. With top-object ids the marker index is asked for those objects
-         * first and the module's path picks among them; with none, or when they hold no marker of the module,
-         * the project's markers are passed once.
+         * Reads the module's markers, bounded: a complete pass over the project's markers, filtered by the
+         * module path.
          *
          * @param projectName the project
          * @param modulePath the src/-relative module path
-         * @param topObjectIds the BM ids of the module's top object; empty when it was not resolved
          * @param timeoutMs the deadline
          * @return the markers; never {@code null}
          * @throws WrittenObjectMarkers.ReadTimedOut when the deadline elapsed or a previous read is still out
          */
-        List<Entry> read(String projectName, String modulePath, Collection<Long> topObjectIds, long timeoutMs);
+        List<Entry> read(String projectName, String modulePath, long timeoutMs);
 
         /** @return whether the check framework is disabled globally */
         boolean checksDisabled();
@@ -197,15 +174,18 @@ public final class ModuleMarkers
         final long budgetMs;
         /** The caller asked not to wait for or read the markers. */
         final boolean skipped;
+        /** The markers were not read at all (skipped, or the call came on the SWT thread). */
+        final boolean unread;
 
         Report(String modulePath, Reason reason, List<Entry> markers, List<Entry> newMarkers, long budgetMs)
         {
-            this(modulePath, reason, markers, newMarkers, budgetMs, false);
+            this(modulePath, reason, markers, newMarkers, budgetMs, false, false);
         }
 
         private Report(String modulePath, Reason reason, List<Entry> markers, List<Entry> newMarkers, long budgetMs,
-            boolean skipped)
+            boolean skipped, boolean unread)
         {
+            this.unread = unread;
             this.modulePath = modulePath;
             this.reason = reason;
             this.markers = markers;
@@ -222,7 +202,25 @@ public final class ModuleMarkers
          */
         public static Report skipped(String modulePath)
         {
-            return new Report(modulePath, null, Collections.<Entry> emptyList(), null, 0L, true);
+            return new Report(modulePath, null, Collections.<Entry> emptyList(), null, 0L, true, true);
+        }
+
+        /**
+         * The report of a write that came on the SWT thread: waiting for the build and validation there could
+         * stall EDT, so nothing was waited for or read.
+         *
+         * @param modulePath the src/-relative module path
+         * @return the report, incomplete with reason {@code uiThread}
+         */
+        public static Report uiThread(String modulePath)
+        {
+            return new Report(modulePath, Reason.UI_THREAD, Collections.<Entry> emptyList(), null, 0L, false, true);
+        }
+
+        /** @return whether the markers were not read at all (skipped, or the SWT thread) */
+        public boolean isUnread()
+        {
+            return unread;
         }
 
         /** @return whether the markers were deliberately not read ({@code awaitMarkers=false}) */
@@ -263,19 +261,18 @@ public final class ModuleMarkers
 
     /**
      * The module's markers BEFORE a write; read without waiting, so it is free when the module was already
-     * validated. The module's top object is looked up (bounded to 2 s) so the read can
-     * ask the marker index for it; the read is bounded too. A module that does not exist yet has none. Never
-     * throws.
+     * validated. The read is bounded. A module that does not exist yet has none. Never throws. Call it
+     * immediately before the write, after the write's final plan has passed (so a marker a concurrent editor save
+     * brought is part of the base, not reported as new).
      *
      * @param env the platform seam
      * @param projectName the project
      * @param modulePath the src/-relative module path
-     * @param topObjectCandidates the BM top-object FQNs the module may have; may be empty
      * @param moduleExists whether the module file exists now
      * @return the snapshot, or {@code null} when it could not be read (then {@code newMarkers} is not offered)
      */
     public static List<Entry> baseline(Environment env, String projectName, String modulePath,
-        List<String> topObjectCandidates, boolean moduleExists)
+        boolean moduleExists)
     {
         if (!moduleExists)
         {
@@ -283,8 +280,7 @@ public final class ModuleMarkers
         }
         try
         {
-            Map<String, Long> ids = resolve(env, projectName, topObjectCandidates, MAX_LOOKUP_MS);
-            return env.read(projectName, modulePath, ids.values(), MIN_READ_MS);
+            return env.read(projectName, modulePath, MIN_READ_MS);
         }
         catch (RuntimeException e)
         {
@@ -297,27 +293,25 @@ public final class ModuleMarkers
      * Waits for EDT to validate the written module and reads its markers. Never throws: a failure becomes an
      * incomplete report.
      * <p>
-     * One budget covers everything: the build wait takes what it needs, the top-object lookup gets
-     * {@code min(what is left, 2 s)}, the validation wait what is left after that, and the closing read gets
-     * what is left but never less than 2 s, so the whole call stays within the budget plus one bounded read.
+     * One budget covers everything: the build wait takes what it needs, the derived-data wait what is left,
+     * and the closing read gets what is left but never less than 2 s, so the whole call stays within the budget
+     * plus one bounded read.
      *
      * @param env the platform seam
      * @param projectName the project
      * @param modulePath the src/-relative module path
-     * @param topObjectCandidates the BM top-object FQNs the module may have, best guess first; may be empty
      * @param before the snapshot of {@link #baseline}, or {@code null} when it is unknown
      * @param budgetMs the time to wait for the build and the validation together
      * @return the report
      */
-    public static Report collect(Environment env, String projectName, String modulePath,
-        List<String> topObjectCandidates, List<Entry> before, long budgetMs)
+    public static Report collect(Environment env, String projectName, String modulePath, List<Entry> before,
+        long budgetMs)
     {
         long deadlineAtMs = nowMs() + budgetMs;
         boolean pending = false;
         boolean unobservable = false;
         boolean readFailed = false;
         boolean autoBuildOff = !safeAutoBuilding(env);
-        Map<String, Long> ids = Collections.emptyMap();
         try
         {
             if (!autoBuildOff)
@@ -332,14 +326,10 @@ public final class ModuleMarkers
                     pending = true;
                 }
             }
-            // The lookup is capped by what is left; its failure only costs the index query and the object wait.
-            ids = resolve(env, projectName, topObjectCandidates, deadlineAtMs - nowMs());
             if (!autoBuildOff && !pending && !unobservable)
             {
-                BuildUtils.ValidationState state = awaitValidation(env, projectName, ids,
-                    deadlineAtMs - nowMs());
-                pending = state == BuildUtils.ValidationState.PENDING;
-                unobservable = state == BuildUtils.ValidationState.UNOBSERVABLE;
+                long remainingMs = deadlineAtMs - nowMs();
+                pending = remainingMs < MIN_USEFUL_WAIT_MS || !env.awaitDerivedData(projectName, remainingMs);
             }
         }
         catch (RuntimeException e)
@@ -352,8 +342,7 @@ public final class ModuleMarkers
         boolean afterKnown = true;
         try
         {
-            after = env.read(projectName, modulePath, ids.values(),
-                Math.max(MIN_READ_MS, deadlineAtMs - nowMs()));
+            after = env.read(projectName, modulePath, Math.max(MIN_READ_MS, deadlineAtMs - nowMs()));
         }
         catch (WrittenObjectMarkers.ReadTimedOut e)
         {
@@ -374,43 +363,6 @@ public final class ModuleMarkers
             + (reason == null ? "complete" : reason.wire()) + ", " + after.size() + " marker(s) (budget " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + budgetMs + "ms)"); //$NON-NLS-1$
         return new Report(modulePath, reason, sorted(after), added == null ? null : sorted(added), budgetMs);
-    }
-
-    /** The BM ids of the module's top objects; none when there is no candidate or no time. Never {@code null}. */
-    private static Map<String, Long> resolve(Environment env, String projectName, List<String> candidates,
-        long remainingMs)
-    {
-        long lookupMs = Math.min(remainingMs, MAX_LOOKUP_MS);
-        if (candidates == null || candidates.isEmpty() || lookupMs <= 0L)
-        {
-            return Collections.emptyMap();
-        }
-        try
-        {
-            Map<String, Long> ids = env.resolveTopObjects(projectName, candidates, lookupMs);
-            return ids == null ? Collections.<String, Long> emptyMap() : ids;
-        }
-        catch (RuntimeException e)
-        {
-            // Not resolvable now: the project-wide wait and the project pass still answer honestly.
-            Activator.logInfo("Module top object not resolved: " + e); //$NON-NLS-1$
-            return Collections.emptyMap();
-        }
-    }
-
-    private static BuildUtils.ValidationState awaitValidation(Environment env, String projectName,
-        Map<String, Long> ids, long remainingMs)
-    {
-        if (remainingMs < MIN_USEFUL_WAIT_MS)
-        {
-            return BuildUtils.ValidationState.PENDING;
-        }
-        if (!ids.isEmpty())
-        {
-            return env.awaitValidation(projectName, new ArrayList<>(ids.values()), remainingMs);
-        }
-        return env.awaitDerivedData(projectName, remainingMs) ? BuildUtils.ValidationState.COMPLETE
-            : BuildUtils.ValidationState.PENDING;
     }
 
     /**
@@ -527,6 +479,12 @@ public final class ModuleMarkers
             return "Markers of the written module were not read (awaitMarkers=false); check them with " //$NON-NLS-1$
                 + "get_project_errors modulePaths=[\"" + report.modulePath + "\"]."; //$NON-NLS-1$ //$NON-NLS-2$
         }
+        if (report.unread)
+        {
+            return "Markers of the written module were not read: the call came on the EDT UI thread, where " //$NON-NLS-1$
+                + "waiting for validation could stall EDT; do not treat the module as clean - check it with " //$NON-NLS-1$
+                + "get_project_errors modulePaths=[\"" + report.modulePath + "\"]."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
         String counts = report.markers.size() + " markers (" //$NON-NLS-1$
             + (report.newMarkers == null ? "new ones unknown: the markers before the write could not be read" //$NON-NLS-1$
                 : report.newMarkers.size() + " new") //$NON-NLS-1$
@@ -550,6 +508,8 @@ public final class ModuleMarkers
             return "could not be observed"; //$NON-NLS-1$
         case AUTO_BUILD_DISABLED:
             return "was not run: Eclipse automatic build is off, so EDT sees the write only after the next build"; //$NON-NLS-1$
+        case UI_THREAD:
+            return "was not waited for on the UI thread"; //$NON-NLS-1$
         case CHECKS_DISABLED:
             return "ran with project checks disabled (-DdisableProjectChecks)"; //$NON-NLS-1$
         case READ_FAILED:
@@ -579,6 +539,10 @@ public final class ModuleMarkers
         {
             frontMatter.put(WrittenObjectMarkers.KEY_REASON, report.reason.wire());
         }
+        if (report.unread)
+        {
+            return;
+        }
         frontMatter.put(WrittenObjectMarkers.KEY_COUNT, report.markers.size());
         if (report.newMarkers != null)
         {
@@ -597,7 +561,7 @@ public final class ModuleMarkers
     public static String markdown(Report report)
     {
         StringBuilder md = new StringBuilder(sentence(report));
-        if (report.skipped)
+        if (report.unread)
         {
             return md.toString();
         }
@@ -646,40 +610,6 @@ public final class ModuleMarkers
         }
 
         @Override
-        public Map<String, Long> resolveTopObjects(String projectName, List<String> fqns, long timeoutMs)
-        {
-            // Its own slot: the search never holds the marker-read slot modify_metadata uses.
-            return WrittenObjectMarkers.bounded(projectName, "Resolving the written module's object", timeoutMs, //$NON-NLS-1$
-                () -> {
-                    BmModelResolver.Resolution resolution =
-                        BmModelResolver.resolve(ProjectContext.of(projectName).project());
-                    if (!resolution.isAvailable())
-                    {
-                        throw new IllegalStateException("no BM model for project " + projectName); //$NON-NLS-1$
-                    }
-                    return BmTransactions.read(resolution.getModel(), "ResolveWrittenModuleObject", (tx, pm) -> { //$NON-NLS-1$
-                        Map<String, Long> ids = new LinkedHashMap<>();
-                        for (String fqn : fqns)
-                        {
-                            IBmObject object = tx.getTopObjectByFqn(fqn);
-                            if (object != null)
-                            {
-                                ids.put(fqn, Long.valueOf(object.bmGetId()));
-                            }
-                        }
-                        return ids;
-                    });
-                }, BuildUtils::beginModuleMarkerRead);
-        }
-
-        @Override
-        public BuildUtils.ValidationState awaitValidation(String projectName, Collection<Long> topObjectIds,
-            long timeoutMs)
-        {
-            return WrittenObjectMarkers.PLATFORM.awaitValidation(projectName, topObjectIds, timeoutMs);
-        }
-
-        @Override
         public boolean awaitDerivedData(String projectName, long timeoutMs)
         {
             ProjectContext context = ProjectContext.of(projectName);
@@ -714,14 +644,13 @@ public final class ModuleMarkers
         }
 
         @Override
-        public List<Entry> read(String projectName, String modulePath, Collection<Long> topObjectIds,
-            long timeoutMs)
+        public List<Entry> read(String projectName, String modulePath, long timeoutMs)
         {
             return WrittenObjectMarkers.bounded(projectName, "Reading the markers of the written module", timeoutMs, //$NON-NLS-1$
-                () -> readNow(projectName, modulePath, topObjectIds), BuildUtils::beginModuleMarkerRead);
+                () -> readNow(projectName, modulePath), BuildUtils::beginModuleMarkerRead);
         }
 
-        private List<Entry> readNow(String projectName, String modulePath, Collection<Long> topObjectIds)
+        private List<Entry> readNow(String projectName, String modulePath)
         {
             ProjectContext context = ProjectContext.of(projectName);
             IMarkerManager markerManager = Activator.getDefault().getMarkerManager();
@@ -731,9 +660,11 @@ public final class ModuleMarkers
             }
             Set<String> moduleKeys = MarkerRows.modulePathKeys(List.of(modulePath));
             List<Entry> entries = new ArrayList<>();
-            // Index queries outside a transaction, then the module slice get_project_errors modulePaths uses; the
-            // object presentation (the only model read of a row) is not requested.
-            Consumer<Marker> keep = marker -> {
+            // One complete pass over the project's markers filtered by the module path (the slice
+            // get_project_errors modulePaths uses): no TOP_OBJECT_ID shortcut, which could miss a marker of the
+            // module indexed under another object. Outside a transaction; the object presentation (the only
+            // model read of a row) is not requested.
+            markerManager.markers(MarkerFilter.createProjectFilter(context.project())).forEach(marker -> {
                 MarkerRows.Row row = MarkerRows.buildIfMatches(marker, null, null, Collections.<String> emptySet(),
                     moduleKeys, Activator.getDefault().getCheckRepository(), null, new int[1], new int[1], false,
                     false, MarkerRows.Row::new);
@@ -742,18 +673,7 @@ public final class ModuleMarkers
                     String checkId = row.checkId != null && !row.checkId.isEmpty() ? row.checkId : row.checkCode;
                     entries.add(new Entry(marker.getSeverity(), checkId, row.message, row.line));
                 }
-            };
-            for (Long id : topObjectIds)
-            {
-                markerManager.markers(MarkerFilter.createProjectFilter(context.project())
-                    .addValue(MarkerIndex.TOP_OBJECT_ID, id)).forEach(keep);
-            }
-            if (entries.isEmpty())
-            {
-                // No object resolved, or none of its markers carry the module's path: the project pass is the
-                // fallback that cannot miss a marker.
-                markerManager.markers(MarkerFilter.createProjectFilter(context.project())).forEach(keep);
-            }
+            });
             return entries;
         }
 
@@ -763,29 +683,4 @@ public final class ModuleMarkers
             return WrittenObjectMarkers.PLATFORM.checksDisabled();
         }
     };
-
-    /**
-     * The BM top-object FQNs a module file may have, best guess first: the owner's FQN read off the path plus the
-     * file stem - {@code CommonModule.Name.Module}, {@code Catalog.Name.ObjectModule}, a form's
-     * {@code Catalog.Name.Form.F.Module}, a command's {@code Catalog.Name.Command.C.CommandModule}. A module whose
-     * object cannot be resolved falls back to the project's derived data and a project pass over the markers.
-     *
-     * @param projectRelativePath the module file's project-relative path
-     * @return the candidates; empty when the path names no metadata directory
-     */
-    public static List<String> topObjectCandidates(String projectRelativePath)
-    {
-        String owner = VendorSupportGuard.moduleOwnerFqn(projectRelativePath);
-        if (owner == null)
-        {
-            return Collections.emptyList();
-        }
-        String path = projectRelativePath.replace('\\', '/');
-        String file = path.substring(path.lastIndexOf('/') + 1);
-        if (!file.toLowerCase(java.util.Locale.ROOT).endsWith(".bsl") || file.length() <= ".bsl".length()) //$NON-NLS-1$ //$NON-NLS-2$
-        {
-            return Collections.emptyList();
-        }
-        return List.of(owner + '.' + file.substring(0, file.length() - ".bsl".length())); //$NON-NLS-1$
-    }
 }

@@ -31,6 +31,7 @@ import org.eclipse.core.runtime.preferences.IScopeContext;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EReference;
+import org.eclipse.swt.widgets.Display;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -609,12 +610,13 @@ public class WriteModuleSourceTool implements IMcpTool
             return plan.error;
         }
 
-        // The module's markers BEFORE the write (#1067), read without waiting: the base of newMarkers. A refusal
-        // above has already returned, so a refused write costs nothing here.
-        List<String> markerObjects = ModuleMarkers.topObjectCandidates(file.getProjectRelativePath().toString());
-        List<ModuleMarkers.Entry> markersBefore = !req.awaitMarkers ? null
-            : ModuleMarkers.baseline(ModuleMarkers.PLATFORM, req.projectName, req.modulePath, markerObjects,
-                fileExists);
+        // The module's markers BEFORE the write (#1067) are the base of newMarkers. They are read without waiting,
+        // and only at the last moment: after the write's FINAL plan has passed (for an existing module that is the
+        // plan under the modify rule below) and immediately before the file is written, so a marker a concurrent
+        // editor save brought is part of the base and a refused write reads nothing. On the SWT thread nothing is
+        // read or waited for at all.
+        boolean readMarkers = req.awaitMarkers && !onUiThread();
+        List<ModuleMarkers.Entry>[] markersBefore = newBaselineHolder();
 
         // Method-targeted writes always carry a hash and build a whole replacement module in
         // memory, so a concurrent change must not be overwritten. Re-reading the hash and then
@@ -656,6 +658,14 @@ public class WriteModuleSourceTool implements IMcpTool
                             + "read_module_source and repeat the call.").toJson()); //$NON-NLS-1$
                         return;
                     }
+                    // A bounded read of ready markers (no wait, at most 2 s, on a job of its own), taken under the
+                    // rule right before setContents: the rule excludes other workspace writers, so no save can
+                    // land between this snapshot and the write. It needs no BM transaction and no UI thread.
+                    if (readMarkers)
+                    {
+                        markersBefore[0] = ModuleMarkers.baseline(ModuleMarkers.PLATFORM, req.projectName,
+                            req.modulePath, true);
+                    }
                     mutationEntered.set(true);
                     writtenHash.set(writeFile(file, current.newLines, current.hasBom, fileExists, current.lineDelimiter));
                     mutationCommitted.set(true);
@@ -683,6 +693,11 @@ public class WriteModuleSourceTool implements IMcpTool
         else
         {
             // Write file (the mutating step — kept inline under the passed guards)
+            if (readMarkers)
+            {
+                markersBefore[0] = ModuleMarkers.baseline(ModuleMarkers.PLATFORM, req.projectName, req.modulePath,
+                    false);
+            }
             mutationEntered.set(true);
             writtenHash.set(writeFile(file, plan.newLines, plan.hasBom, fileExists, plan.lineDelimiter));
             // IFile.setContents/create has returned: any later exception is response work after the
@@ -710,10 +725,35 @@ public class WriteModuleSourceTool implements IMcpTool
                 methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll),
                 // The wait for EDT's validation runs here: after the write and the adopted-module step, outside
                 // the modify rule and every transaction.
-                req.awaitMarkers
-                    ? ModuleMarkers.collect(ModuleMarkers.PLATFORM, req.projectName, req.modulePath, markerObjects,
-                        markersBefore, WrittenObjectMarkers.VALIDATION_BUDGET_MS)
-                    : ModuleMarkers.Report.skipped(req.modulePath)));
+                markerReport(req.awaitMarkers, !readMarkers && req.awaitMarkers, req.modulePath,
+                    () -> ModuleMarkers.collect(ModuleMarkers.PLATFORM, req.projectName, req.modulePath,
+                        markersBefore[0], WrittenObjectMarkers.VALIDATION_BUDGET_MS))));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<ModuleMarkers.Entry>[] newBaselineHolder()
+    {
+        return (List<ModuleMarkers.Entry>[]) new List<?>[1];
+    }
+
+    /** Whether the calling thread is the SWT thread (the in-process bridge runs on its caller's thread). */
+    private static boolean onUiThread()
+    {
+        return Display.getCurrent() != null;
+    }
+
+    /**
+     * The marker report of a write: skipped for {@code awaitMarkers=false}, "not read" on the SWT thread (waiting
+     * there could stall EDT), else the bounded wait and read.
+     */
+    static ModuleMarkers.Report markerReport(boolean awaitMarkers, boolean uiThread, String modulePath,
+        Supplier<ModuleMarkers.Report> collect)
+    {
+        if (!awaitMarkers)
+        {
+            return ModuleMarkers.Report.skipped(modulePath);
+        }
+        return uiThread ? ModuleMarkers.Report.uiThread(modulePath) : collect.get();
     }
 
     private static String deleteModule(WriteRequest req, IFile file, MetadataScope scope,
@@ -1984,7 +2024,8 @@ public class WriteModuleSourceTool implements IMcpTool
             body += "\n\nTo finish a move, call mode=deleteMethods on fromModulePath with the same methodNames and " //$NON-NLS-1$
                 + "expectedHash=" + facts.fromContentHash + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
-        if (markers != null)
+        // awaitMarkers=false keeps the body of a write without markers: the frontmatter flag alone says it.
+        if (markers != null && !markers.isSkipped())
         {
             body += "\n\n" + ModuleMarkers.markdown(markers); //$NON-NLS-1$
         }

@@ -3031,27 +3031,13 @@ public class WriteModuleSourceToolTest
             }
 
             @Override
-            public Map<String, Long> resolveTopObjects(String projectName, List<String> fqns, long timeoutMs)
-            {
-                return new HashMap<>();
-            }
-
-            @Override
-            public BuildUtils.ValidationState awaitValidation(String projectName, java.util.Collection<Long> ids,
-                long timeoutMs)
-            {
-                return BuildUtils.ValidationState.COMPLETE;
-            }
-
-            @Override
             public boolean awaitDerivedData(String projectName, long timeoutMs)
             {
                 return validationFinishes;
             }
 
             @Override
-            public List<ModuleMarkers.Entry> read(String projectName, String modulePath,
-                java.util.Collection<Long> topObjectIds, long timeoutMs)
+            public List<ModuleMarkers.Entry> read(String projectName, String modulePath, long timeoutMs)
             {
                 return Arrays.asList(new ModuleMarkers.Entry(
                     com._1c.g5.v8.dt.validation.marker.MarkerSeverity.MINOR, "doc-comment-type", "msg", 4)); //$NON-NLS-1$ //$NON-NLS-2$
@@ -3063,7 +3049,7 @@ public class WriteModuleSourceToolTest
                 return false;
             }
         };
-        return ModuleMarkers.collect(env, "P", "CommonModules/OK/Module.bsl", new ArrayList<String>(), //$NON-NLS-1$ //$NON-NLS-2$
+        return ModuleMarkers.collect(env, "P", "CommonModules/OK/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
             new ArrayList<ModuleMarkers.Entry>(), 10_000L);
     }
 
@@ -3096,7 +3082,33 @@ public class WriteModuleSourceToolTest
             ModuleMarkers.Report.skipped("CommonModules/OK/Module.bsl")); //$NON-NLS-1$
         assertTrue(response, response.contains("markersSkipped: true\n")); //$NON-NLS-1$
         assertFalse(response, response.contains("markerCount")); //$NON-NLS-1$
-        assertTrue(response, response.contains("awaitMarkers=false")); //$NON-NLS-1$
+        // The body is the one of a write without markers: only the frontmatter flag says it.
+        assertFalse(response, response.contains("awaitMarkers=false")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnSwtThreadCallReadsAndWaitsForNothing()
+    {
+        boolean[] collected = new boolean[1];
+        ModuleMarkers.Report report = WriteModuleSourceTool.markerReport(true, true, "CommonModules/OK/Module.bsl", //$NON-NLS-1$
+            () -> {
+                collected[0] = true;
+                return null;
+            });
+        assertFalse(collected[0]);
+        String response = WriteModuleSourceTool.buildSuccessResponse("P", "CommonModules/OK/Module.bsl", "append", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            false, twoLines(), true, 1, null, null, AdoptedModuleState.Result.notApplicable(), null, report);
+        assertTrue(response, response.contains("markersIncomplete: true\nmarkersIncompleteReason: uiThread\n")); //$NON-NLS-1$
+        assertFalse(response, response.contains("markerCount")); //$NON-NLS-1$
+        assertTrue(response, response.contains("UI thread")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnOffUiThreadCallCollectsAndAnOptOutNeverDoes()
+    {
+        ModuleMarkers.Report collected = markersReport(true);
+        assertSame(collected, WriteModuleSourceTool.markerReport(true, false, "m", () -> collected)); //$NON-NLS-1$
+        assertTrue(WriteModuleSourceTool.markerReport(false, true, "m", () -> collected).isSkipped()); //$NON-NLS-1$
     }
 
     @Test
