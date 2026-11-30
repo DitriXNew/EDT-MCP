@@ -20,6 +20,7 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.StandardAttribute;
+import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com._1c.g5.v8.dt.mcore.CommandGroup;
 import com._1c.g5.v8.dt.mcore.Field;
 import com._1c.g5.v8.dt.mcore.McorePackage;
@@ -674,9 +675,22 @@ public abstract class AbstractMetadataFormatter implements IMetadataFormatter
      */
     private void appendMdObjectRow(StringBuilder sb, MdObject mdObj, String language)
     {
-        // Show full FQN: Type.Name (e.g. Catalog.Products)
-        String fqn = mdObj.eClass().getName() + "." + mdObj.getName(); //$NON-NLS-1$
-        addTableRow(sb, fqn, getSynonym(mdObj.getSynonym(), language));
+        addTableRow(sb, mdObjectFqn(mdObj), getSynonym(mdObj.getSynonym(), language));
+    }
+
+    /**
+     * The address a referenced {@link MdObject} is shown by: {@code Type.Name} (e.g.
+     * {@code Catalog.Products}); a nested subsystem is shown by its whole chain
+     * ({@code Subsystem.A.Subsystem.B}), since {@code Subsystem.B} alone names a top-level one
+     * (issue #1053).
+     *
+     * @param mdObj the referenced metadata object
+     * @return the address to show
+     */
+    private static String mdObjectFqn(MdObject mdObj)
+    {
+        return mdObj instanceof Subsystem ? EObjectInspector.formatReference(mdObj)
+            : mdObj.eClass().getName() + "." + mdObj.getName(); //$NON-NLS-1$
     }
 
     /**
@@ -871,9 +885,8 @@ public abstract class AbstractMetadataFormatter implements IMetadataFormatter
         }
         else if (item instanceof MdObject)
         {
-            // Show full FQN: Type.Name (e.g. Catalog.Products)
-            MdObject mdObj = (MdObject) item;
-            sb.append(mdObj.eClass().getName()).append(".").append(mdObj.getName()); //$NON-NLS-1$
+            // Show full FQN: Type.Name (e.g. Catalog.Products); a nested subsystem by its whole chain
+            sb.append(mdObjectFqn((MdObject) item));
         }
         else if (item instanceof Field)
         {

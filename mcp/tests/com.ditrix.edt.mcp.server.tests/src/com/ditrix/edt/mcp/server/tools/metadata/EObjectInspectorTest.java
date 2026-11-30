@@ -93,6 +93,34 @@ public class EObjectInspectorTest
         assertEquals("", EObjectInspector.formatReference(rv)); //$NON-NLS-1$
     }
 
+    @Test
+    public void testFormatReferenceNestedSubsystemShowsTheWholeChain()
+    {
+        com._1c.g5.v8.dt.metadata.mdclass.Subsystem top = MdClassFactory.eINSTANCE.createSubsystem();
+        top.setName("Sales"); //$NON-NLS-1$
+        com._1c.g5.v8.dt.metadata.mdclass.Subsystem child = MdClassFactory.eINSTANCE.createSubsystem();
+        child.setName("Orders"); //$NON-NLS-1$
+        top.getSubsystems().add(child);
+        child.setParentSubsystem(top);
+        assertEquals("Subsystem.Sales.Subsystem.Orders", EObjectInspector.formatReference(child)); //$NON-NLS-1$
+        assertEquals("Subsystem.Sales", EObjectInspector.formatReference(top)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testFormatReferenceInconsistentSubsystemLinksDoNotInventAChain()
+    {
+        com._1c.g5.v8.dt.metadata.mdclass.Subsystem sales = MdClassFactory.eINSTANCE.createSubsystem();
+        sales.setName("Sales"); //$NON-NLS-1$
+        com._1c.g5.v8.dt.metadata.mdclass.Subsystem planning = MdClassFactory.eINSTANCE.createSubsystem();
+        planning.setName("Planning"); //$NON-NLS-1$
+        com._1c.g5.v8.dt.metadata.mdclass.Subsystem stray = MdClassFactory.eINSTANCE.createSubsystem();
+        stray.setName("Stray"); //$NON-NLS-1$
+        // Sales lists Stray, but Stray's back-reference names Planning, which does not list it.
+        sales.getSubsystems().add(stray);
+        stray.setParentSubsystem(planning);
+        assertEquals("Subsystem.Stray", EObjectInspector.formatReference(stray)); //$NON-NLS-1$
+    }
+
     // ==================== getCleanClassName ====================
 
     @Test

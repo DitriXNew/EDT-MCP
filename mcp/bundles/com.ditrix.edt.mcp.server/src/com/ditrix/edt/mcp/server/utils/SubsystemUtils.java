@@ -586,6 +586,36 @@ public final class SubsystemUtils
     }
 
     /**
+     * The canonical chain of a subsystem, but only when it is confirmed from the top DOWN: every
+     * ancestor on the {@code parentSubsystem} walk really holds the next level in its own
+     * {@code subsystems} list, the way an address is resolved. {@link #lineage} alone reads only the
+     * back-references, so in a broken model ({@code Sales} lists {@code Stray}, whose parent link is
+     * {@code Planning}) its chain names an address this subsystem does not have.
+     *
+     * @param leaf the subsystem (may be {@code null})
+     * @return the chain FQN, or {@code null} when the walk was cut short or a parent does not list the
+     *     level below it
+     */
+    public static String confirmedChainFqn(Subsystem leaf)
+    {
+        Lineage lineage = lineage(leaf);
+        if (lineage.chainFqn() == null)
+        {
+            return null; // NOSONAR null is a deliberate signal (no chain), not an empty collection
+        }
+        Subsystem child = leaf;
+        for (Subsystem parent : lineage.ancestors())
+        {
+            if (!parent.getSubsystems().contains(child))
+            {
+                return null; // NOSONAR null is a deliberate signal (no chain), not an empty collection
+            }
+            child = parent;
+        }
+        return lineage.chainFqn();
+    }
+
+    /**
      * Resolves a subsystem chain SEGMENT BY SEGMENT, tolerating the yo (U+0451) spelling at each
      * level independently, and returns the chain of STORED names.
      *

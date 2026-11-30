@@ -16,6 +16,10 @@ intent). Adding is idempotent; removing detaches by FQN. Each change goes throug
 transaction and force-exports the top object's `.mdo`. The success payload carries the same
 `content` counts object {added, updated, removed} + action="modified" as the v1 CommonAttribute path.
 
+  * FunctionalOption.content - a plain `properties` list reference (not the `content[]` payload, which
+                               a functional option does not take): it also takes a NESTED subsystem by
+                               its whole chain (#1053).
+
 reset: kind="write-metadata" -> reset_fixture()+reset_model() after each test.
 
 FIXTURE NOTE: the shipped TestConfiguration has NO ExchangePlan, no subordinate Catalog and no
@@ -37,6 +41,7 @@ from harness import (
     assert_tree_unchanged,
     tree_snapshot,
     poll_diff_contains,
+    poll_disk_contains,
     poll_disk_lacks,
     read_disk,
     wait_for_project_ready,
@@ -424,3 +429,83 @@ def test_membership_content_mixed_with_properties_is_error():
     assert_error_quality(e, suggests=["cannot be combined", "separately"],
                          ctx="a content change cannot be combined with a generic properties change")
     assert_no_diff("a rejected mixed content+properties call must change nothing")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# FunctionalOption.content - a nested subsystem by its whole chain (#1053)
+# ══════════════════════════════════════════════════════════════════════════════
+
+# The fixture's top-level subsystem; the tests create the nested one below it.
+_FO_PARENT_SUBSYSTEM = "Subsystem"
+
+
+def _fo_mdo(option):
+    return "src/FunctionalOptions/%s/%s.mdo" % (option, option)
+
+
+def _set_fo_content(option_fqn, members):
+    return call("modify_metadata", {
+        "projectName": PROJECT, "fqn": option_fqn,
+        "properties": [{"name": "content", "value": members}],
+    })
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_functional_option_content_takes_a_nested_subsystem_by_its_whole_chain():
+    option, child = "E2E1053Option", "E2E1053Nested"
+    option_fqn = "FunctionalOption." + option
+    chain = "Subsystem.%s.Subsystem.%s" % (_FO_PARENT_SUBSYSTEM, child)
+    _create_ok(chain, "seed the nested subsystem")
+    _create_ok(option_fqn, "seed the functional option")
+
+    # Precondition (anti-cheat): the option starts without the subsystem, so a no-op FAILS below.
+    assert chain not in _details_text(option_fqn), "the fresh option must not hold the subsystem"
+
+    r = _set_fo_content(option_fqn, [chain])
+    assert_ok(r, "a nested subsystem in the functional option's content, by its whole chain")
+
+    # DISK: the option's own .mdo stores the nested reference with its parent in it; the bare
+    # 'Subsystem.<child>' would also match a top-level subsystem, so the doubled token is what proves it.
+    stored = poll_disk_contains(_fo_mdo(option), "Subsystem.%s.Subsystem.%s" % (_FO_PARENT_SUBSYSTEM, child),
+                                ctx="the nested subsystem reaches the option's .mdo by its chain")
+    assert stored.count(child) == 1, "the option must hold the subsystem exactly once:\n%s" % stored[:1500]
+    # MODEL read-back: the whole chain, not the bare name or a name without its parent.
+    read_back = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [option_fqn], "full": True})
+    assert_ok(read_back, "read the functional option back")
+    # The chain must sit on the 'content' row itself, not merely somewhere in the text.
+    content_rows = [ln for ln in read_back.text.splitlines() if "content" in ln.lower() and chain in ln]
+    assert content_rows, "the 'content' row must name the nested subsystem by its whole chain:\n%s" % \
+        read_back.text[:2000]
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_functional_option_content_refuses_a_short_nested_subsystem_name_with_its_chain():
+    option, child = "E2E1053ShortOpt", "E2E1053Short"
+    option_fqn = "FunctionalOption." + option
+    chain = "Subsystem.%s.Subsystem.%s" % (_FO_PARENT_SUBSYSTEM, child)
+    _create_ok(chain, "seed the nested subsystem")
+    _create_ok(option_fqn, "seed the functional option")
+    before = tree_snapshot()
+
+    r = _set_fo_content(option_fqn, ["Subsystem." + child])
+
+    e = assert_error(r, "a bare nested-subsystem name is not guessed")
+    assert_error_quality(e, names=["Subsystem." + child, "content"], suggests=[chain, "whole chain"],
+                         ctx="the refusal names the full FQN of the nested subsystem")
+    assert_tree_unchanged(before, "a refused short name must change nothing")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_functional_option_content_refuses_a_missing_nested_chain():
+    option = "E2E1053MissingOpt"
+    option_fqn = "FunctionalOption." + option
+    missing = "Subsystem.%s.Subsystem.E2E1053NoSuch" % _FO_PARENT_SUBSYSTEM
+    _create_ok(option_fqn, "seed the functional option")
+    before = tree_snapshot()
+
+    r = _set_fo_content(option_fqn, [missing])
+
+    e = assert_error(r, "a nested chain that names no subsystem")
+    assert_error_quality(e, names=[missing, "content"], suggests=["was not found", "FQN"],
+                         ctx="the refusal names the unresolved chain")
+    assert_tree_unchanged(before, "a refused chain must change nothing")
