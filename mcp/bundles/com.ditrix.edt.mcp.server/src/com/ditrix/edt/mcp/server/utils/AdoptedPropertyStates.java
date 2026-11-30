@@ -676,6 +676,18 @@ public final class AdoptedPropertyStates
                 throw new ConcurrentChangeException("the base value of '" + step.property() //$NON-NLS-1$
                     + "' changed concurrently, nothing changed"); //$NON-NLS-1$
             }
+            if (!step.copyValue())
+            {
+                // no copy: the control holds only while the extension's own value equals the reread base's
+                Snap own = snapshot(owner, feature);
+                boolean equal = own.comparable() && (feature instanceof EReference
+                    ? Objects.equals(own.text(), base.text()) : Objects.equals(own.value(), base.value()));
+                if (!equal)
+                {
+                    throw new ConcurrentChangeException("the value of '" + step.property() //$NON-NLS-1$
+                        + "' changed concurrently, nothing changed"); //$NON-NLS-1$
+                }
+            }
         }
     }
 

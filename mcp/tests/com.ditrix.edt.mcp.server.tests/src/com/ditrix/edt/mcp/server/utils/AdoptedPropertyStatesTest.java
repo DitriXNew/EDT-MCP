@@ -475,6 +475,31 @@ public class AdoptedPropertyStatesTest
     }
 
     @Test
+    public void testApplyRefusesAChangedOwnValueForACheckedStepThatCopiesNothing()
+    {
+        Configuration root = root(MdPropertyState.NONE);
+        AdoptedPropertyStates.Plan plan = plan(root, platform(), baseHolding(literal(COMPAT, 1)),
+            "compatibilityMode", "Checked"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(plan.error(), plan.error());
+        assertFalse(plan.steps().get(0).copyValue());
+        // the extension's value changes after planning; the base and the state stay as planned
+        root.eSet(COMPAT, literal(COMPAT, 2));
+        FakeAccess access = new FakeAccess();
+        try
+        {
+            AdoptedPropertyStates.apply(null, root, plan, access, baseHolding(literal(COMPAT, 1)));
+            org.junit.Assert.fail("an extension value that changed since the plan must be refused"); //$NON-NLS-1$
+        }
+        catch (AdoptedPropertyStates.ConcurrentChangeException e)
+        {
+            assertTrue(e.getMessage(), e.getMessage().contains("changed concurrently, nothing changed")); //$NON-NLS-1$
+        }
+        assertTrue(access.calls.isEmpty());
+        assertEquals(MdPropertyState.NONE, AdoptedPropertyRouter.stateOf(root, COMPAT));
+        assertEquals(literal(COMPAT, 2), root.eGet(COMPAT));
+    }
+
+    @Test
     public void testApplyRefusesAChangedBaseForACheckedStepThatCopiesNothing()
     {
         Configuration root = root(MdPropertyState.NONE);
