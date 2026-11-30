@@ -488,6 +488,78 @@ public class FormModelValidatorTest
             codes(form).contains("stale-ext-info")); //$NON-NLS-1$
     }
 
+    // --- a size EDT requires to be positive (issue #1050) ------------------------------------------
+
+    private static final String[] WIDTH_HEIGHT = {"width", "height"}; //$NON-NLS-1$ //$NON-NLS-2$
+
+    @Test
+    public void testAZeroSizedHtmlFieldIsReportedPerPropertyAndNamesTheElement()
+    {
+        Form form = new Form();
+        form.attribute("Object", 1, true); //$NON-NLS-1$
+        EObject field = form.field("Html", "Object", "Data"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        form.giveSizedFieldExtInfo(field, "HtmlFieldExtInfo", WIDTH_HEIGHT, 0, 0); //$NON-NLS-1$
+
+        List<FormModelValidator.Finding> found =
+            findings(form, FormModelValidator.CODE_NON_POSITIVE_EXT_INFO_SIZE);
+
+        assertEquals("one finding per property: " + codes(form), 2, found.size()); //$NON-NLS-1$
+        assertEquals(FormModelValidator.SEVERITY_ERROR, found.get(0).severity);
+        assertEquals("Field.Html", found.get(0).path); //$NON-NLS-1$
+        assertTrue(found.get(0).message, found.get(0).message.contains("'width'")); //$NON-NLS-1$
+        assertTrue(found.get(0).message, found.get(0).message.contains("HtmlFieldExtInfo")); //$NON-NLS-1$
+        assertTrue(found.get(1).message, found.get(1).message.contains("'height'")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testOnlyTheZeroPropertyIsNamedWhenTheOtherIsPositive()
+    {
+        Form form = new Form();
+        form.attribute("Object", 1, true); //$NON-NLS-1$
+        EObject field = form.field("Html", "Object", "Data"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        form.giveSizedFieldExtInfo(field, "HtmlFieldExtInfo", WIDTH_HEIGHT, 50, 0); //$NON-NLS-1$
+
+        List<FormModelValidator.Finding> found =
+            findings(form, FormModelValidator.CODE_NON_POSITIVE_EXT_INFO_SIZE);
+
+        assertEquals(1, found.size());
+        assertTrue(found.get(0).message, found.get(0).message.contains("'height'")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnHtmlFieldWithEdtDefaultSizesAndAnInputFieldWithNoSizeAreNotReported()
+    {
+        Form form = new Form();
+        form.attribute("Object", 1, true); //$NON-NLS-1$
+        EObject html = form.field("Html", "Object", "Data"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        form.giveSizedFieldExtInfo(html, "HtmlFieldExtInfo", WIDTH_HEIGHT, 50, 10); //$NON-NLS-1$
+        EObject input = form.field("Plain", "Object", "Data"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        // 0 x 0 is the normal state of an input field: EDT sets no size for it and accepts zero.
+        form.giveSizedFieldExtInfo(input, "InputFieldExtInfo", WIDTH_HEIGHT, 0, 0); //$NON-NLS-1$
+
+        assertEquals(List.of(), findings(form, FormModelValidator.CODE_NON_POSITIVE_EXT_INFO_SIZE));
+    }
+
+    @Test
+    public void testATrackBarStepOfZeroIsReportedButAZeroCalendarMonthCountIsNot()
+    {
+        Form form = new Form();
+        form.attribute("Object", 1, true); //$NON-NLS-1$
+        EObject bar = form.field("Bar", "Object", "Data"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        form.giveSizedFieldExtInfo(bar, "TrackBarFieldExtInfo", //$NON-NLS-1$
+            new String[] {"width", "height", "step", "largeStep", "markingStep"}, 32, 2, 0, 10, 5); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        EObject calendar = form.field("Cal", "Object", "Data"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        form.giveSizedFieldExtInfo(calendar, "CalendarFieldExtInfo", //$NON-NLS-1$
+            new String[] {"width", "height", "widthInMonths", "heightInMonths"}, 16, 9, 0, 0); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+
+        List<FormModelValidator.Finding> found =
+            findings(form, FormModelValidator.CODE_NON_POSITIVE_EXT_INFO_SIZE);
+
+        assertEquals(codes(form).toString(), 1, found.size());
+        assertEquals("Field.Bar", found.get(0).path); //$NON-NLS-1$
+        assertTrue(found.get(0).message, found.get(0).message.contains("'step'")); //$NON-NLS-1$
+    }
+
     /**
      * The BOUNDARY of the command check, pinned deliberately: a standard command is never reported,
      * wherever it is rooted. Containment cannot tell this form's inferred set from a peer's - an
@@ -1223,6 +1295,23 @@ public class FormModelValidatorTest
         void giveItemExtInfo(EObject item)
         {
             set(item, "extInfo", create(extInfoType)); //$NON-NLS-1$
+        }
+
+        /** A field ext-info of the named class carrying the given int features (a sub-type of the item node). */
+        void giveSizedFieldExtInfo(EObject item, String extInfoClass, String[] features, int... values)
+        {
+            EClass type = eClass(extInfoClass);
+            type.getESuperTypes().add(extInfoType);
+            for (String feature : features)
+            {
+                type.getEStructuralFeatures().add(attribute(feature, EcorePackage.Literals.EINT, false));
+            }
+            EObject extInfo = create(type);
+            for (int i = 0; i < features.length; i++)
+            {
+                set(extInfo, features[i], Integer.valueOf(values[i]));
+            }
+            set(item, "extInfo", extInfo); //$NON-NLS-1$
         }
 
         void giveTableExtInfo(EObject table)

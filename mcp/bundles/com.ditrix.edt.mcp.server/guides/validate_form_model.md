@@ -41,6 +41,7 @@ modify_metadata … → validate_form_model → read findings → fix → valida
 | `invalid-extension-call-type` | error | An extension handler uses `ChangeAndValidate`, which intercepts a method rather than a form event. |
 | `invalid-extended-tooltip-type` | error | An extended tooltip is typed anything but `Label`, which the platform rejects outright. |
 | `missing-ext-info` / `stale-ext-info` | error | A form root, attribute, or element lacks required ext-info or carries a node that does not match its main-attribute, value-type, or kind pairing. |
+| `non-positive-ext-info-size` | error | A field's ext-info holds a size or step of zero where EDT requires a value greater than zero (HTML, spreadsheet, text, formatted or PDF document, chart, Gantt, dendrogram, flowchart, geographical map, calendar, progress bar and track bar fields); the message names the element and the property (`width`, `height`, `step`, ...). EDT reports it unnamed as `form-legacy-emf-check` "The value must be greater than zero". |
 | `missing-presentation-flag` | error | A form attribute or attribute column lacks its required `view` or `edit` AdjustableBoolean holder. |
 | `empty-command-action` | error | A command has an action but names no BSL procedure to run. |
 | `extension-handler-without-call-type` | error | An extension handler does not say how it intercepts the base event. |

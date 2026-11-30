@@ -7307,6 +7307,172 @@ public class FormElementWriterTest
         assertItemMatrix("Addition", ADDITION_EXT_INFO_MATRIX); //$NON-NLS-1$
     }
 
+    // ============ the sizes EDT requires to be positive (issue #1050) ============
+    //
+    // A retyped field gets a bare EMF ext-info whose width / height are 0, which EDT's per-class
+    // validators reject ("The value must be greater than zero"). These run on the SHIPPED form model,
+    // because the synthetic matrix above has no size features to default.
+
+    /** Sets an enum attribute of a REAL (generated) model object: it takes the Java enum constant, not the EEnumLiteral. */
+    private static void setRealLiteral(EObject object, String featureName, String literal)
+    {
+        EAttribute attribute = (EAttribute)feature(object, featureName);
+        EEnum eEnum = (EEnum)attribute.getEAttributeType();
+        object.eSet(attribute, eEnum.getEEnumLiteralByLiteral(literal).getInstance());
+    }
+
+    /** A real FormField typed {@code fromType}, carrying a fresh ext-info of {@code fromExtInfo}. */
+    private static EObject realFieldWithExtInfo(EObject form, String fromType, String fromExtInfo)
+    {
+        EObject field = realFormObject("FormField", "F"); //$NON-NLS-1$ //$NON-NLS-2$
+        addTo(form, "items", field); //$NON-NLS-1$
+        setRealLiteral(field, "type", fromType); //$NON-NLS-1$
+        EClass extInfoClass = (EClass)realFormPackage().getEClassifier(fromExtInfo);
+        field.eSet(feature(field, "extInfo"), realFormPackage().getEFactoryInstance().create(extInfoClass)); //$NON-NLS-1$
+        return field;
+    }
+
+    private static int intOf(EObject owner, String featureName)
+    {
+        return ((Integer)owner.eGet(feature(owner, featureName))).intValue();
+    }
+
+    @Test
+    public void testRetypingAnInputFieldToHtmlGivesEdtsDefaultSize()
+    {
+        EObject form = FormElementWriter.createContentForm(null, null, null, false);
+        EObject field = realFieldWithExtInfo(form, "InputField", "InputFieldExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
+        setRealLiteral(field, "type", "HTMLDocumentField"); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> defaults = new ArrayList<>();
+
+        String applied = FormElementWriter.syncItemExtInfo(form, field, null, defaults);
+
+        assertEquals("HtmlFieldExtInfo", applied); //$NON-NLS-1$
+        EObject extInfo = (EObject)field.eGet(feature(field, "extInfo")); //$NON-NLS-1$
+        assertEquals(50, intOf(extInfo, "width")); //$NON-NLS-1$
+        assertEquals(10, intOf(extInfo, "height")); //$NON-NLS-1$
+        assertEquals(List.of("width=50", "height=10"), defaults); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("nothing EDT validates is left at zero", //$NON-NLS-1$
+            FormFieldExtInfoDefaults.nonPositiveRequired(extInfo).isEmpty());
+    }
+
+    @Test
+    public void testTheDefaultsOfEveryValidatedFieldTypeMatchEdtsFactory()
+    {
+        // type -> {ext-info, then feature=value pairs EDT's FormObjectFactory.newXxxFieldExtInfo sets}.
+        String[][] expected = {
+            {"HTMLDocumentField", "HtmlFieldExtInfo", "width=50", "height=10"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            {"SpreadsheetDocumentField", "SpreadSheetDocFieldExtInfo", "width=50", "height=10"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            {"TextDocumentField", "TextDocFieldExtInfo", "width=50", "height=10"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            {"ChartField", "ChartFieldExtInfo", "width=50", "height=10"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            {"GanttChartField", "GanttChartFieldExtInfo", "width=50", "height=10"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            {"DendrogramField", "DendrogramFieldExtInfo", "width=50", "height=10"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            {"GraphicalSchemaField", "FlowchartFieldExtInfo", "width=50", "height=10"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            {"GeographicalSchemaField", "GeographicalMapFieldExtInfo", "width=50", "height=10"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            {"FormattedDocumentField", "FormattedDocFieldExtInfo", "width=50", "height=10"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            {"PDFDocumentField", "PDFDocumentFieldExtInfo", "width=50", "height=10", "scale=100", "currentPageNumber=1"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            {"CalendarField", "CalendarFieldExtInfo", "width=16", "height=9", "widthInMonths=1", "heightInMonths=1"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            {"ProgressBarField", "ProgressBarFieldExtInfo", "width=32", "height=1", "maxValue=100"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            {"TrackBarField", "TrackBarFieldExtInfo", "width=32", "height=2", "maxValue=100", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+                "step=1", "largeStep=10", "markingStep=5"}}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (String[] row : expected)
+        {
+            EObject form = FormElementWriter.createContentForm(null, null, null, false);
+            EObject field = realFieldWithExtInfo(form, "InputField", "InputFieldExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
+            setRealLiteral(field, "type", row[0]); //$NON-NLS-1$
+            List<String> defaults = new ArrayList<>();
+
+            assertEquals(row[0], row[1], FormElementWriter.syncItemExtInfo(form, field, null, defaults));
+
+            assertEquals(row[0], Arrays.asList(row).subList(2, row.length), defaults);
+            EObject extInfo = (EObject)field.eGet(feature(field, "extInfo")); //$NON-NLS-1$
+            for (String pair : defaults)
+            {
+                String[] kv = pair.split("="); //$NON-NLS-1$
+                assertEquals(row[0] + " " + kv[0], Integer.parseInt(kv[1]), intOf(extInfo, kv[0])); //$NON-NLS-1$
+            }
+            assertTrue(row[0], FormFieldExtInfoDefaults.nonPositiveRequired(extInfo).isEmpty());
+        }
+    }
+
+    @Test
+    public void testASizeCarriedOverFromTheOldNodeBeatsTheDefault()
+    {
+        EObject form = FormElementWriter.createContentForm(null, null, null, false);
+        EObject field = realFieldWithExtInfo(form, "HTMLDocumentField", "HtmlFieldExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
+        EObject html = (EObject)field.eGet(feature(field, "extInfo")); //$NON-NLS-1$
+        html.eSet(feature(html, "width"), Integer.valueOf(70)); //$NON-NLS-1$
+        setRealLiteral(field, "type", "SpreadsheetDocumentField"); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> defaults = new ArrayList<>();
+
+        FormElementWriter.syncItemExtInfo(form, field, null, defaults);
+
+        EObject sheet = (EObject)field.eGet(feature(field, "extInfo")); //$NON-NLS-1$
+        assertEquals("the caller's width survives the retype", 70, intOf(sheet, "width")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("only the missing height is defaulted", 10, intOf(sheet, "height")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(List.of("height=10"), defaults); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testEnsureExtInfoOnAnHtmlFieldWithAnEmptySlotGivesEdtsDefaultSize()
+    {
+        EObject form = FormElementWriter.createContentForm(null, null, null, false);
+        EObject field = realFormObject("FormField", "F"); //$NON-NLS-1$ //$NON-NLS-2$
+        addTo(form, "items", field); //$NON-NLS-1$
+        setRealLiteral(field, "type", "HTMLDocumentField"); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> defaults = new ArrayList<>();
+
+        EObject extInfo = FormElementWriter.ensureExtInfo(form, field, defaults);
+
+        assertEquals("HtmlFieldExtInfo", extInfo.eClass().getName()); //$NON-NLS-1$
+        assertEquals(50, intOf(extInfo, "width")); //$NON-NLS-1$
+        assertEquals(10, intOf(extInfo, "height")); //$NON-NLS-1$
+        assertEquals(List.of("width=50", "height=10"), defaults); //$NON-NLS-1$ //$NON-NLS-2$
+        // A second call reuses the node and reports nothing new.
+        List<String> again = new ArrayList<>();
+        assertSame(extInfo, FormElementWriter.ensureExtInfo(form, field, again));
+        assertTrue(again.isEmpty());
+    }
+
+    @Test
+    public void testEnsureExtInfoReplacingAStaleHolderKeepsItsPositiveSize()
+    {
+        EObject form = FormElementWriter.createContentForm(null, null, null, false);
+        EObject field = realFieldWithExtInfo(form, "HTMLDocumentField", "SpreadSheetDocFieldExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
+        EObject stale = (EObject)field.eGet(feature(field, "extInfo")); //$NON-NLS-1$
+        stale.eSet(feature(stale, "width"), Integer.valueOf(70)); //$NON-NLS-1$
+        List<String> defaults = new ArrayList<>();
+
+        EObject extInfo = FormElementWriter.ensureExtInfo(form, field, defaults);
+
+        assertEquals("HtmlFieldExtInfo", extInfo.eClass().getName()); //$NON-NLS-1$
+        assertEquals("the size the stale holder carried survives", 70, intOf(extInfo, "width")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("only the missing height is defaulted", 10, intOf(extInfo, "height")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(List.of("height=10"), defaults); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testATypeWithoutRequiredSizesIsLeftAlone()
+    {
+        for (String type : new String[] {"LabelField", "CheckBoxField", "RadioButtonField", "PictureField", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "PeriodField", "PlannerField"}) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            EObject form = FormElementWriter.createContentForm(null, null, null, false);
+            EObject field = realFieldWithExtInfo(form, "InputField", "InputFieldExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
+            setRealLiteral(field, "type", type); //$NON-NLS-1$
+            List<String> defaults = new ArrayList<>();
+
+            assertNotNull(type, FormElementWriter.syncItemExtInfo(form, field, null, defaults));
+
+            assertEquals(type + " gets no size", List.of(), defaults); //$NON-NLS-1$
+            EObject extInfo = (EObject)field.eGet(feature(field, "extInfo")); //$NON-NLS-1$
+            if (extInfo.eClass().getEStructuralFeature("width") != null) //$NON-NLS-1$
+            {
+                assertEquals(type, 0, intOf(extInfo, "width")); //$NON-NLS-1$
+            }
+        }
+    }
+
     /** Sets each literal on a fresh item of {@code eClassName} and checks the extInfo it produces. */
     private static void assertItemMatrix(String eClassName, String[][] matrix)
     {

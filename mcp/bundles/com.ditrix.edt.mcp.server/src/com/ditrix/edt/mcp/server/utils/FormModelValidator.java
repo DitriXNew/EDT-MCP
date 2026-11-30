@@ -104,6 +104,7 @@ public final class FormModelValidator
     public static final String CODE_INVALID_EXTENDED_TOOLTIP_TYPE = "invalid-extended-tooltip-type"; //$NON-NLS-1$
     public static final String CODE_MISSING_EXT_INFO = "missing-ext-info"; //$NON-NLS-1$
     public static final String CODE_STALE_EXT_INFO = "stale-ext-info"; //$NON-NLS-1$
+    public static final String CODE_NON_POSITIVE_EXT_INFO_SIZE = "non-positive-ext-info-size"; //$NON-NLS-1$
     public static final String CODE_MISSING_PRESENTATION_FLAG = "missing-presentation-flag"; //$NON-NLS-1$
     public static final String CODE_EMPTY_COMMAND_ACTION = "empty-command-action"; //$NON-NLS-1$
     public static final String CODE_EXTENSION_HANDLER_WITHOUT_CALL_TYPE =
@@ -132,7 +133,7 @@ public final class FormModelValidator
         CODE_MISSING_ID, CODE_DUPLICATE_ID, CODE_MISSING_DATA_PATH,
         CODE_EMPTY_DATA_PATH, CODE_UNRESOLVED_DATA_PATH, CODE_MISSING_COMMAND_REFERENCE,
         CODE_UNRESOLVED_COMMAND_REFERENCE, CODE_INVALID_EXTENDED_TOOLTIP_TYPE, CODE_MISSING_EXT_INFO,
-        CODE_STALE_EXT_INFO, CODE_MISSING_PRESENTATION_FLAG, CODE_EMPTY_COMMAND_ACTION,
+        CODE_STALE_EXT_INFO, CODE_NON_POSITIVE_EXT_INFO_SIZE, CODE_MISSING_PRESENTATION_FLAG, CODE_EMPTY_COMMAND_ACTION,
         CODE_EXTENSION_HANDLER_WITHOUT_CALL_TYPE, CODE_INVALID_EXTENSION_CALL_TYPE,
         CODE_DUPLICATE_HANDLER_BINDING, CODE_EMPTY_HANDLER_NAME, CODE_UNRESOLVED_EVENT_REFERENCE,
         CODE_FOREIGN_EVENT_REFERENCE, CODE_INVALID_FORM_VALUE_TYPE, CODE_UNAVAILABLE_FORM_VALUE_TYPES,
@@ -559,6 +560,7 @@ public final class FormModelValidator
             checkDataPath(item, dataRoots, path, findings);
             checkButtonCommand(formModel, item, path, findings);
             checkItemExtInfo(formModel, item, path, findings);
+            checkExtInfoSizes(item, path, findings);
         }
     }
 
@@ -691,6 +693,30 @@ public final class FormModelValidator
             findings.add(new Finding(SEVERITY_ERROR, CODE_STALE_EXT_INFO, path,
                 "This element carries a '" + actual.eClass().getName() + "' but its kind calls for a '" //$NON-NLS-1$ //$NON-NLS-2$
                     + expected + "'; the type changed and the node did not follow.")); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * A field whose ext-info EDT validates as "greater than zero" (an HTML, spreadsheet, chart ...
+     * field, a calendar, a progress or track bar) and that holds a zero there. EDT reports it as an
+     * unnamed {@code form-legacy-emf-check} "The value must be greater than zero"; this names the
+     * element and the property. Read off the ext-info the element actually carries, so it also
+     * catches a node left behind by a retype, whatever the pairing check says.
+     */
+    private static void checkExtInfoSizes(EObject element, String path, List<Finding> findings)
+    {
+        EObject extInfo = FormElementWriter.extInfoInstance(element);
+        if (extInfo == null)
+        {
+            return;
+        }
+        for (Map.Entry<String, Integer> broken : FormFieldExtInfoDefaults.nonPositiveRequired(extInfo).entrySet())
+        {
+            findings.add(new Finding(SEVERITY_ERROR, CODE_NON_POSITIVE_EXT_INFO_SIZE, path,
+                "The '" + broken.getKey() + "' of this element's '" + extInfo.eClass().getName() //$NON-NLS-1$ //$NON-NLS-2$
+                    + "' is " + broken.getValue() + ", but EDT requires a value greater than zero " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "(its check reports 'The value must be greater than zero'). Set '" //$NON-NLS-1$
+                    + broken.getKey() + "' with modify_metadata.")); //$NON-NLS-1$
         }
     }
 
