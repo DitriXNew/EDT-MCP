@@ -115,6 +115,9 @@ public final class InfobaseExtensionLifecycle
     static final String FLAGS_ONLY_REASON = "The requested runtime flags were confirmed by read-back, but the update "
         + "has no version transition to prove that the .cfe content was applied; check the content separately if it matters.";
 
+    static final String HASH_CHANGED_NOTE = "The inventory content hash differs from before the update, which suggests "
+        + "the content may have changed, but the hash is not binary identity and the verdict is unchanged.";
+
     /** Every uninstall, whatever the agent reported about versions. */
     static final String SCOPE_UNINSTALL = "Prior presence, resulting absence and unchanged other extensions; "
         + "not binary file identity.";
@@ -306,8 +309,14 @@ public final class InfobaseExtensionLifecycle
                 // Update that changed a runtime flag: the read-back of the new flag values is the only evidence (#1051).
                 boolean flagsChanged = !install && !uninstall && previous != null
                     && (previous.safeMode() != safe || previous.protectionFromDangerousActions() != protection);
-                boolean flagsOnly = !verified && matches && othersUnchanged && flagsChanged;
-                ToolResult result = flagsOnly ? ToolResult.success().put("verificationReason", FLAGS_ONLY_REASON)
+                // Flag-only evidence is allowed only when the caller claims no new version.
+                boolean noVersionClaim = request.expectedVersion() == null
+                    || request.expectedVersion().equals(previous == null ? null : previous.version());
+                boolean flagsOnly = !verified && matches && othersUnchanged && flagsChanged && noVersionClaim;
+                boolean hashChanged = flagsOnly && actual != null && previous.hash() != null && actual.hash() != null
+                    && !previous.hash().equals(actual.hash());
+                ToolResult result = flagsOnly ? ToolResult.success().put("verificationReason", hashChanged
+                        ? FLAGS_ONLY_REASON + " " + HASH_CHANGED_NOTE : FLAGS_ONLY_REASON)
                     : verified ? ToolResult.success()
                     : matches && othersUnchanged && versionUnreported ? ToolResult.error("The Designer operation returned, "
                         + "but expectedVersion cannot be checked: the infobase's Designer agent did not report extension "
