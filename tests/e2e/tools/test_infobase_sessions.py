@@ -11,9 +11,11 @@ from harness import (
     assert_error,
     assert_error_quality,
     assert_contains,
+    assert_not_contains,
     assert_no_diff,
     e2e_test,
     PROJECT,
+    TESTS_PROJECT,
 )
 
 
@@ -134,4 +136,38 @@ def test_real_application_list_preserves_reachability_shape():
         if "sessions" in sc:
             raise AssertionError("unreachable result must not masquerade as a session list: %r" % sc)
 
+    assert_no_diff("session listing must not touch project sources")
+
+
+@e2e_test(tool="infobase_sessions", kind="action")
+def test_extension_project_resolves_to_its_base_project_like_get_applications():
+    """An extension project owns no applications; get_applications resolves it to the base
+    project's, and infobase_sessions must do the same (issue #1056) instead of refusing with
+    "has no default application" about the extension.
+
+    The fixtures carry no infobase application (they live in the workspace and need the 1C
+    platform), so the CI-safe branch is the refusal: it must name the BASE project and the
+    discovery route, not the extension's missing default. When the environment does have
+    applications, the call must succeed through the base project and echo it."""
+    listed = call("get_applications", {"projectName": TESTS_PROJECT})
+    assert_ok(listed, "get_applications on the extension fixture")
+    inherited = listed.structured or {}
+    applications = inherited.get("applications") or []
+
+    r = call("infobase_sessions", {"projectName": TESTS_PROJECT})
+    if not applications:
+        e = assert_error(r, "extension project with no inherited application")
+        assert_error_quality(e, names=[PROJECT], ctx="the refusal names the base project")
+        assert_contains(e, "No session was listed or terminated", "the refusal says nothing was touched")
+        assert_not_contains(e, "has no default application",
+                            "the extension's own missing default is not the cause")
+        assert_no_diff("a refused session lookup must not touch project sources")
+        return
+
+    assert_ok(r, "extension project with an inherited application")
+    sc = r.structured
+    if not isinstance(sc, dict) or sc.get("inheritedFromProject") != PROJECT:
+        raise AssertionError("the result must name the base project it used: %r" % sc)
+    if sc.get("project") != TESTS_PROJECT:
+        raise AssertionError("the result must echo the REQUESTED project: %r" % sc)
     assert_no_diff("session listing must not touch project sources")

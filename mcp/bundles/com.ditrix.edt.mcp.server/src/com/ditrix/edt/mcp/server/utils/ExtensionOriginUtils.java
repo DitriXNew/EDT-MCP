@@ -113,6 +113,29 @@ public final class ExtensionOriginUtils
     }
 
     /**
+     * Whether the project is an EDT dependent project - a configuration extension or an
+     * external-objects project ({@link IDependentProject}). Configuration projects are never
+     * dependent.
+     *
+     * @param project the workspace project (may be {@code null})
+     * @return {@code true} for a dependent project; {@code false} for a configuration project, a
+     *         non-1C project, or when the project managers are unavailable
+     */
+    public static boolean isDependentProject(IProject project)
+    {
+        try
+        {
+            return resolveV8Project(project) instanceof IDependentProject;
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logError("Error checking whether a project is dependent: " //$NON-NLS-1$
+                + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
+            return false;
+        }
+    }
+
+    /**
      * Whether a dependent project PERMANENTLY declares a base project, read from its
      * {@code DT-INF/PROJECT.PMF} manifest. See {@link #readDeclaredBaseProject(IProject)} for why the
      * runtime parent cannot answer this.

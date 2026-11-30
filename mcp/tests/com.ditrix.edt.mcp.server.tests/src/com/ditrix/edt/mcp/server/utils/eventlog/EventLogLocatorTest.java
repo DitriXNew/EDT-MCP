@@ -20,14 +20,19 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
+import org.eclipse.core.resources.IProject;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.platform.services.model.FileConnectionString;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com._1c.g5.v8.dt.platform.services.model.ServerConnectionString;
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject;
+import com.ditrix.edt.mcp.server.utils.FakeDependentProjects;
 import com.ditrix.edt.mcp.server.utils.eventlog.EventLogLocator.Resolution;
 import com.ditrix.edt.mcp.server.utils.eventlog.EventLogLocator.SelectResult;
+import com.e1c.g5.dt.applications.IApplicationManager;
 import com.e1c.g5.dt.applications.infobases.IInfobaseApplication;
 
 /**
@@ -245,6 +250,116 @@ public class EventLogLocatorTest
         assertTrue("must explain no infobase", //$NON-NLS-1$
             res.errorJson.contains("No infobase applications")); //$NON-NLS-1$
         assertTrue("must offer the logDir escape hatch", res.errorJson.contains("logDir")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    // ==================== #1056: an extension project resolves to its base project ====================
+
+    private static IProject namedProject(String name)
+    {
+        IProject project = mock(IProject.class);
+        when(project.getName()).thenReturn(name);
+        when(project.exists()).thenReturn(true);
+        when(project.isOpen()).thenReturn(true);
+        return project;
+    }
+
+    @Test
+    public void testAnExtensionReadsTheLogOfItsBaseProjectInfobase() throws IOException
+    {
+        Path infobaseDir = Files.createTempDirectory("evlog-ext"); //$NON-NLS-1$
+        Path logDir = infobaseDir.resolve(EventLogLocator.LOG_DIR_NAME);
+        Files.createDirectories(logDir);
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IInfobaseApplication infobase = infobaseApp("ib-1"); //$NON-NLS-1$
+        when(infobase.getInfobase()).thenReturn(fileRef(infobaseDir.toString()));
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+        when(manager.getApplications(trade)).thenReturn(List.of(infobase));
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, extension, "Trade.Helper", null, //$NON-NLS-1$
+            60_000L, new FakeDependentProjects().dependent(extension, trade));
+
+        assertNull("the base project's infobase must be read through the extension name", res.getError()); //$NON-NLS-1$
+        assertEquals(logDir.toAbsolutePath(), res.getLogDir().toAbsolutePath());
+        assertEquals("Trade", res.getInheritedFromProject()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAProjectWithItsOwnInfobaseDoesNotInherit() throws IOException
+    {
+        Path infobaseDir = Files.createTempDirectory("evlog-own"); //$NON-NLS-1$
+        Files.createDirectories(infobaseDir.resolve(EventLogLocator.LOG_DIR_NAME));
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IInfobaseApplication infobase = infobaseApp("ib-1"); //$NON-NLS-1$
+        when(infobase.getInfobase()).thenReturn(fileRef(infobaseDir.toString()));
+        when(manager.getApplications(trade)).thenReturn(List.of(infobase));
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, trade, "Trade", null, 60_000L, //$NON-NLS-1$
+            new FakeDependentProjects());
+
+        assertNull(res.getError());
+        assertNull(res.getInheritedFromProject());
+    }
+
+    @Test
+    public void testAnUnlinkedExtensionIsRefusedNamingWhatWasNotRead()
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject extension = namedProject("Orphan.Ext"); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, extension, "Orphan.Ext", null, //$NON-NLS-1$
+            60_000L, new FakeDependentProjects().dependent(extension, null)
+                .manifest(extension, DeclaredBaseProject.NONE, null));
+
+        assertError(res);
+        assertContains(res, "not linked to any base configuration project"); //$NON-NLS-1$
+        assertContains(res, "No event log was read"); //$NON-NLS-1$
+        assertContains(res, "logDir"); //$NON-NLS-1$
+        assertFalse("the extension's empty own list is not the cause", //$NON-NLS-1$
+            res.getError().contains("No infobase applications found")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testASelectionFailureThroughTheExtensionNamesTheBaseProject()
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+        when(manager.getApplications(trade)).thenReturn(List.of(infobaseApp("ib-1"), infobaseApp("ib-2"))); //$NON-NLS-1$ //$NON-NLS-2$
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, extension, "Trade.Helper", null, //$NON-NLS-1$
+            60_000L, new FakeDependentProjects().dependent(extension, trade));
+
+        assertError(res);
+        assertContains(res, "Project 'Trade' has 2 infobase applications"); //$NON-NLS-1$
+        assertContains(res, "\"inheritedFromProject\":\"Trade\""); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAServerInfobaseFailureThroughTheExtensionNamesTheBaseProject()
+    {
+        ServerConnectionString scs = mock(ServerConnectionString.class);
+        when(scs.getReference()).thenReturn("Accounting"); //$NON-NLS-1$
+        InfobaseReference ref = mock(InfobaseReference.class);
+        when(ref.getConnectionString()).thenReturn(scs);
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IInfobaseApplication infobase = infobaseApp("ib-1"); //$NON-NLS-1$
+        when(infobase.getInfobase()).thenReturn(ref);
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+        when(manager.getApplications(trade)).thenReturn(List.of(infobase));
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, extension, "Trade.Helper", null, //$NON-NLS-1$
+            60_000L, new FakeDependentProjects().dependent(extension, trade));
+
+        assertError(res);
+        assertContains(res, "SERVER"); //$NON-NLS-1$
+        assertContains(res, "\"inheritedFromProject\":\"Trade\""); //$NON-NLS-1$
     }
 
     // ==================== helpers ====================

@@ -6,7 +6,7 @@ Apply the current EDT configuration to an infobase. Before applying, call infoba
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | launchConfigurationName | — | string | Exact runtime-client config name from list_configurations (preferred target). |
-| projectName | — | string | EDT project name; required if launchConfigurationName is omitted. |
+| projectName | — | string | EDT project name; required if launchConfigurationName is omitted. An extension/external-objects project without applications of its own targets its base project's application (the whole infobase is updated). |
 | applicationId | — | string | Application ID from get_applications; required if launchConfigurationName is omitted. |
 | fullUpdate | — | boolean | true = full reload, false = incremental (default false). |
 | confirm | — | boolean | true = apply the update; default false = preview only (resolves the target and reports what would change WITHOUT mutating the infobase). |
@@ -45,7 +45,7 @@ A runtime-client configuration can be created without being bound to an applicat
 
 - the project has **exactly one** application → that application is the target, and it is the same one `run_yaxunit_tests` / `launch` would have used for this configuration;
 - the project has **several** → the call is REFUSED and lists the candidates. Pick one and re-call with `projectName` + `applicationId`; updating the wrong database is not something this tool will guess at;
-- the project has **none of its own** → refused. For an extension project the applications belong to its base configuration project, and `update_database` must target THAT project (an application id is only resolvable through the project that owns it).
+- the project has **none of its own** → refused (an extension project is resolved through its base project first, see "Extension and external-objects projects" below).
 
 If you pass `launchConfigurationName` **and** an explicit `applicationId`, the configuration's own binding still wins when it has one; your value is used only when the configuration has none (instead of falling back to the project).
 
@@ -53,10 +53,18 @@ If you pass `launchConfigurationName` **and** an explicit `applicationId`, the c
 
 `list_configurations` reports `applicationId: "launch:<name>"` (or `"attach:<name>"`) for a configuration whose application binding is absent or unreadable — a launch identifier for debug tracking, minted from the configuration name. It is **not** an application id and `update_database` cannot resolve it ("Application not found"). Use the entry's `name` as `launchConfigurationName` (runtime-client configs only — an Attach config is rejected by type), or take a real id from `get_applications`. If targeting by name then reports that the configuration *could not be read*, one of its attributes is unreadable — do NOT conclude the binding is absent: repair or recreate the configuration in EDT, or target the update with `projectName` + a real `applicationId`.
 
+## Extension and external-objects projects
+
+An extension or external-objects project owns no applications; its applications are those of its base configuration project, as `get_applications` shows (`inheritedFromProject`). `update_database` accepts either name: the extension's name resolves to the base project's application and the call acts on the base project. The result's `project` is the name you passed, `inheritedFromProject` names the base project, and the preview/result message says so.
+
+- The target is the application's WHOLE infobase, not only the extension: EDT's `updateInfobase`/`reloadInfobase` run for the base project together with the extension projects that depend on it. A call by the base project's name does exactly the same.
+- The per-infobase lock, the project-state check and the branch-binding check are all keyed by the base project, so a call by the base name and one by the extension name exclude each other.
+- A refusal says which case it is: the extension is not linked to any base project, its base project is closed or not loaded yet, or the base project has no applications (create one with `create_infobase` on the base project).
+
 ## Parameter details
 
 - **launchConfigurationName** (string) — preferred target; see above.
-- **projectName** (string) — required if launchConfigurationName is omitted.
+- **projectName** (string) — required if launchConfigurationName is omitted. An extension/external-objects project without applications of its own targets its base project's application.
 - **applicationId** (string) — from `get_applications`; required if launchConfigurationName is omitted.
 - **fullUpdate** (boolean, default false) — true performs a FULL reload (complete rebuild), false performs an INCREMENTAL update (changed objects only). Incremental is faster; use full when the structure changed substantially or an incremental update fails.
 - **confirm** (boolean, default false) — false previews the resolved update without touching the infobase; true applies it.

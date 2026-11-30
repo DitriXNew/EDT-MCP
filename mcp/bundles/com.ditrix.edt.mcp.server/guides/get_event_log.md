@@ -7,7 +7,7 @@ Read a 1C infobase **event log** (журнал регистрации) WITHOUT a
 
 ## How the log is located
 Provide **one** of:
-- `projectName` (+ optional `applicationId`) — resolves a **FILE** infobase's `<db>/1Cv8Log` directory from the EDT project model. If the project has several infobases, pass `applicationId` (from `get_applications`) to disambiguate; the error lists the candidate ids when it is ambiguous.
+- `projectName` (+ optional `applicationId`) — resolves a **FILE** infobase's `<db>/1Cv8Log` directory from the EDT project model. If the project has several infobases, pass `applicationId` (from `get_applications`) to disambiguate; the error lists the candidate ids when it is ambiguous. An extension/external-objects project without applications of its own resolves to its base project's infobase (as `get_applications` shows) and the result carries `inheritedFromProject`; a refusal says whether the project is not linked to a base project, its base project is closed or not loaded, or the base has no applications.
 - `logDir` — an absolute path to a `1Cv8Log` directory, read directly. Use it for an **offline / off-host copy** of a log, or for a **SERVER-mode** infobase (the cluster log path is not derivable from the EDT model, so `logDir` is required there). `logDir` overrides `projectName`/`applicationId`.
 
 The resolved directory is echoed back as `resolvedLogDir`, and `infobaseType` reports how it was found (`FILE` / `SERVER` / `OVERRIDE`).

@@ -11,7 +11,10 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -25,6 +28,9 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.impl.InfobaseSessionsTool.ResolvedApplication;
+import com.ditrix.edt.mcp.server.utils.FakeDependentProjects;
+import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport.ReadResult;
@@ -935,6 +941,144 @@ public class InfobaseSessionsToolTest
             release.countDown();
             assertTrue(finished.await(5, TimeUnit.SECONDS));
         }
+    }
+
+    // ==================== #1056: an extension project resolves to its base project ====================
+
+    private static IProject namedProject(String name)
+    {
+        IProject project = mock(IProject.class);
+        when(project.getName()).thenReturn(name);
+        when(project.exists()).thenReturn(true);
+        when(project.isOpen()).thenReturn(true);
+        return project;
+    }
+
+    @Test
+    public void testOutputSchemaDeclaresTheInheritedFromProjectEcho()
+    {
+        assertTrue(new InfobaseSessionsTool().getOutputSchema().contains("\"inheritedFromProject\"")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnExtensionResolvesItsDefaultApplicationThroughTheBaseProject() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication application = mock(IApplication.class);
+        when(application.getId()).thenReturn("Infobase.Trade"); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(List.of());
+        when(manager.getApplications(trade)).thenReturn(List.of(application));
+        when(manager.getDefaultApplication(trade)).thenReturn(Optional.of(application));
+
+        ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
+            "Trade.Helper", null, 60_000L, new FakeDependentProjects().dependent(extension, trade)); //$NON-NLS-1$
+
+        assertNull(resolved.errorJson);
+        assertEquals(application, resolved.application);
+        assertEquals("Trade", resolved.inheritedFromProject); //$NON-NLS-1$
+        assertEquals("the lock must be keyed by the project that owns the application", //$NON-NLS-1$
+            "Trade", resolved.ownerProjectName); //$NON-NLS-1$
+        verify(manager, never()).getDefaultApplication(extension);
+    }
+
+    @Test
+    public void testAnExtensionResolvesAnExplicitApplicationIdThroughTheBaseProject() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication application = mock(IApplication.class);
+        when(manager.getApplications(extension)).thenReturn(List.of());
+        when(manager.getApplications(trade)).thenReturn(List.of(application));
+        when(manager.getApplication(trade, "Infobase.Trade")).thenReturn(Optional.of(application)); //$NON-NLS-1$
+
+        ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
+            "Trade.Helper", "Infobase.Trade", 60_000L, //$NON-NLS-1$ //$NON-NLS-2$
+            new FakeDependentProjects().dependent(extension, trade));
+
+        assertNull(resolved.errorJson);
+        assertEquals(application, resolved.application);
+        verify(manager, never()).getApplication(extension, "Infobase.Trade"); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheExtensionAndTheBaseNameShareOneLockKey() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication application = mock(IApplication.class);
+        when(application.getId()).thenReturn("Infobase.Trade"); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(List.of());
+        when(manager.getApplications(trade)).thenReturn(List.of(application));
+        when(manager.getApplication(any(IProject.class), any(String.class))).thenReturn(Optional.of(application));
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+
+        ResolvedApplication byExtension = InfobaseSessionsTool.resolveApplication(manager, extension,
+            "Trade.Helper", "Infobase.Trade", 60_000L, dependents); //$NON-NLS-1$ //$NON-NLS-2$
+        ResolvedApplication byBase = InfobaseSessionsTool.resolveApplication(manager, trade,
+            "Trade", "Infobase.Trade", 60_000L, dependents); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals("Trade", byBase.ownerProjectName); //$NON-NLS-1$
+        assertNull("a call by the base name is not a redirect", byBase.inheritedFromProject); //$NON-NLS-1$
+        assertTrue("both names must serialize on the same per-infobase lock", //$NON-NLS-1$
+            LaunchLifecycleUtils.lockFor(byExtension.ownerProjectName, "Infobase.Trade") //$NON-NLS-1$
+                == LaunchLifecycleUtils.lockFor(byBase.ownerProjectName, "Infobase.Trade")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnUnlinkedExtensionIsNotToldItHasNoDefaultApplication() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject extension = namedProject("Orphan.Ext"); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(List.of());
+
+        String error = errorOf(InfobaseSessionsTool.resolveApplication(manager, extension, "Orphan.Ext", //$NON-NLS-1$
+            null, 60_000L, new FakeDependentProjects().dependent(extension, null)
+                .manifest(extension, DeclaredBaseProject.NONE, null)));
+
+        assertTrue(error, error.contains("not linked to any base configuration project")); //$NON-NLS-1$
+        assertTrue(error, error.contains("No session was listed or terminated")); //$NON-NLS-1$
+        assertFalse(error, error.contains("has no default application")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testARefusalAfterTheRedirectNamesTheBaseProject() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication application = mock(IApplication.class);
+        when(manager.getApplications(extension)).thenReturn(List.of());
+        when(manager.getApplications(trade)).thenReturn(List.of(application));
+        when(manager.getApplication(trade, "Infobase.Gone")).thenReturn(Optional.empty()); //$NON-NLS-1$
+
+        ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
+            "Trade.Helper", "Infobase.Gone", 60_000L, //$NON-NLS-1$ //$NON-NLS-2$
+            new FakeDependentProjects().dependent(extension, trade));
+
+        JsonObject json = JsonParser.parseString(resolved.errorJson).getAsJsonObject();
+        assertEquals("Trade", json.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(json.get("error").getAsString().contains("Application not found: Infobase.Gone")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testAConfigurationProjectKeepsItsOwnResolution() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IApplication application = mock(IApplication.class);
+        when(manager.getDefaultApplication(trade)).thenReturn(Optional.of(application));
+
+        ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, trade, "Trade", //$NON-NLS-1$
+            null, 60_000L, new FakeDependentProjects());
+
+        assertNull(resolved.errorJson);
+        assertNull(resolved.inheritedFromProject);
+        assertEquals("Trade", resolved.ownerProjectName); //$NON-NLS-1$
+        verify(manager, never()).getApplications(any(IProject.class));
     }
 
     private static String errorOf(ResolvedApplication resolved)

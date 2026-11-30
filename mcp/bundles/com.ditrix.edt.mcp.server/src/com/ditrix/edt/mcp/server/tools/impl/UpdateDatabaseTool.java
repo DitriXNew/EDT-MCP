@@ -48,6 +48,7 @@ import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.LaunchUpdateDialogAutoConfirmer;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerPortConflictPolicy;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery;
@@ -81,6 +82,9 @@ public class UpdateDatabaseTool implements IMcpTool
         this.jobs = jobs;
         this.updates = updates;
     }
+
+    /** What every refusal before the update ran says was NOT done. */
+    private static final String NOT_UPDATED = "The database was NOT updated"; //$NON-NLS-1$
 
     /** Output key: whether a running 1C client was terminated to free the infobase. */
     private static final String KEY_TERMINATED_CLIENT = "terminatedClient"; //$NON-NLS-1$
@@ -133,7 +137,9 @@ public class UpdateDatabaseTool implements IMcpTool
             .stringProperty("launchConfigurationName", //$NON-NLS-1$
                 "Exact runtime-client config name from list_configurations (preferred target).") //$NON-NLS-1$
             .stringProperty("projectName", //$NON-NLS-1$
-                "EDT project name; required if launchConfigurationName is omitted.") //$NON-NLS-1$
+                "EDT project name; required if launchConfigurationName is omitted. An extension/" //$NON-NLS-1$
+                + "external-objects project without applications of its own targets its base " //$NON-NLS-1$
+                + "project's application (the whole infobase is updated).") //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID,
                 "Application ID from get_applications; required if launchConfigurationName is omitted.") //$NON-NLS-1$
             .booleanProperty("fullUpdate", //$NON-NLS-1$
@@ -171,7 +177,10 @@ public class UpdateDatabaseTool implements IMcpTool
             .stringProperty(McpKeys.ACTION, "Either 'preview' (nothing changed) or 'updated' (applied).") //$NON-NLS-1$
             .booleanProperty("confirmationRequired", //$NON-NLS-1$
                 "true on a preview (no infobase change made); absent/false once updated.") //$NON-NLS-1$
-            .stringProperty(McpKeys.PROJECT, "Target EDT project name.") //$NON-NLS-1$
+            .stringProperty(McpKeys.PROJECT, "Requested EDT project name.") //$NON-NLS-1$
+            .stringProperty(ApplicationSupport.KEY_INHERITED_FROM_PROJECT,
+                "Base project whose application is updated; present only when the requested " //$NON-NLS-1$
+                    + "extension/external-objects project has no applications of its own.") //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID, "Target application ID.") //$NON-NLS-1$
             .stringProperty(KEY_APPLICATION_NAME, "Display name of the target application.") //$NON-NLS-1$
             .stringProperty(KEY_UPDATE_TYPE, "Update mode applied: FULL or INCREMENTAL.") //$NON-NLS-1$
@@ -236,6 +245,97 @@ public class UpdateDatabaseTool implements IMcpTool
     }
 
     private String executeRequest(Map<String, String> params)
+    {
+        Redirect redirect = new Redirect();
+        return redirect.annotate(executeRequest(params, redirect));
+    }
+
+    /**
+     * The base project a request through a dependent project was redirected to. Every result of
+     * such a call - preview, applied update, refusal, background-job result - names it, so the
+     * caller sees which project and which infobase were acted on.
+     */
+    static final class Redirect
+    {
+        private String requestedProject;
+        private String baseProject;
+
+        void set(String requestedProject, String baseProject)
+        {
+            this.requestedProject = requestedProject;
+            this.baseProject = baseProject;
+        }
+
+        /** @return the project the caller named when it was redirected, otherwise {@code null} */
+        String requestedProject()
+        {
+            return requestedProject;
+        }
+
+        String annotate(String json)
+        {
+            return ApplicationSupport.markInherited(json, requestedProject, baseProject, note());
+        }
+
+        private String note()
+        {
+            return requestedProject == null ? null : redirectNote(requestedProject, baseProject);
+        }
+    }
+
+    /**
+     * What a redirected call acts on. Confirmed in EDT's own {@code IInfobaseSynchronizationManager}:
+     * {@code updateInfobase}/{@code reloadInfobase} of a project also process the extension projects
+     * that depend on it, so the update covers the whole infobase - not the requested project alone.
+     */
+    static String redirectNote(String requestedProject, String baseProject)
+    {
+        return "NOTE: project '" + requestedProject + "' has no applications of its own, so this " //$NON-NLS-1$ //$NON-NLS-2$
+            + "targets the application of its base project '" + baseProject + "'. EDT updates that " //$NON-NLS-1$ //$NON-NLS-2$
+            + "infobase as a whole through '" + baseProject + "' - the base configuration and the " //$NON-NLS-1$ //$NON-NLS-2$
+            + "extension projects it synchronizes - exactly as update_database on '" + baseProject //$NON-NLS-1$
+            + "' would, not '" + requestedProject + "' alone."; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Finds the project that owns the application a dependent project is updated through. Only a
+     * dependent (extension / external-objects) project is looked at: a configuration project is
+     * returned as {@code null} so its flow is untouched.
+     *
+     * @param projectName the project the call names
+     * @param dependents how dependent projects and their base are found
+     * @return {@code null} when the project needs no redirect check, else the owner or its refusal
+     */
+    private static ApplicationSupport.ApplicationOwner resolveUpdateOwner(String projectName,
+        ApplicationSupport.DependentProjects dependents)
+    {
+        try
+        {
+            ProjectContext ctx = ProjectContext.of(projectName);
+            if (!ctx.isOpen() || !dependents.isDependent(ctx.project()))
+            {
+                // A missing or closed project is named by the checks that follow.
+                return null;
+            }
+            ApplicationSupport.ManagerResult mr = ApplicationSupport.resolveManager(projectName);
+            if (!mr.ok())
+            {
+                return new ApplicationSupport.ApplicationOwner(null, null, mr.errorJson());
+            }
+            return ApplicationSupport.resolveApplicationOwner(mr.manager(), mr.project(),
+                ApplicationSupport.LOOKUP_TIMEOUT_MS, NOT_UPDATED, dependents);
+        }
+        catch (Exception e)
+        {
+            Activator.logError("Error resolving the update target of project " + projectName, e); //$NON-NLS-1$
+            return new ApplicationSupport.ApplicationOwner(null, null, ToolResult.error(
+                "Could not resolve the applications of project '" + projectName + "': " //$NON-NLS-1$ //$NON-NLS-2$
+                + PlatformFailures.describe(e) + ". " + NOT_UPDATED + ". Retry, or pass the base " //$NON-NLS-1$ //$NON-NLS-2$
+                + "configuration project name (get_applications lists the applications).").toJson()); //$NON-NLS-1$
+        }
+    }
+
+    private String executeRequest(Map<String, String> params, Redirect redirect)
     {
         Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, "waitSeconds", //$NON-NLS-1$
             DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
@@ -305,6 +405,26 @@ public class UpdateDatabaseTool implements IMcpTool
             applicationId = target.applicationId;
         }
 
+        // An extension / external-objects project has no applications of its own: its update goes
+        // through its base project's application. From here on projectName is the project that
+        // OWNS the application, so the state check, the per-infobase lock and the branch binding
+        // are all keyed by it - a call named after the base and one named after the extension
+        // exclude each other and are guarded by the same project.
+        ApplicationSupport.ApplicationOwner owner =
+            resolveUpdateOwner(projectName, ApplicationSupport.EDT_DEPENDENT_PROJECTS);
+        if (owner != null)
+        {
+            if (!owner.ok())
+            {
+                return owner.errorJson();
+            }
+            if (owner.inheritedFromProject() != null)
+            {
+                redirect.set(projectName, owner.inheritedFromProject());
+                projectName = owner.inheritedFromProject();
+            }
+        }
+
         // Refuse only the transient BUILDING state; a missing/closed project falls through
         // to the value-naming "Project not found" below.
         // A project this server just switched still holds the previous branch's model; an update now would load that
@@ -354,14 +474,15 @@ public class UpdateDatabaseTool implements IMcpTool
         {
             String targetProject = projectName;
             String targetApplication = applicationId;
+            // The job stores its own result, so the redirect is stated inside it too.
             return startUpdateJob(projectName, applicationId, waitSeconds,
-                () -> updateDatabase(targetProject, targetApplication, fullUpdate, true,
+                () -> redirect.annotate(updateDatabase(targetProject, targetApplication, fullUpdate, true,
                     terminateRunningClients, checkInfobaseSessions, ignoreBranchBinding,
-                    externalChanges, portPolicy));
+                    externalChanges, portPolicy, redirect.requestedProject())));
         }
         return updateDatabase(projectName, applicationId, fullUpdate, false,
             terminateRunningClients, checkInfobaseSessions, ignoreBranchBinding, externalChanges,
-            portPolicy);
+            portPolicy, redirect.requestedProject());
     }
 
     String startUpdateJob(String projectName, String applicationId, int waitSeconds,
@@ -605,9 +726,7 @@ public class UpdateDatabaseTool implements IMcpTool
             return ApplicationFallback.error(noBindingPrefix(configName)
                 + "and project '" + projectName + "' has no applications of its own — nothing to " //$NON-NLS-1$ //$NON-NLS-2$
                 + "update. Bind the configuration to an application in EDT, or create an infobase " //$NON-NLS-1$
-                + "for the project. Use get_applications to see which project owns the " //$NON-NLS-1$
-                + "applications: for an extension project they belong to its base configuration " //$NON-NLS-1$
-                + "project, and update_database must then target THAT project."); //$NON-NLS-1$
+                + "for the project. Use get_applications to see the project's applications."); //$NON-NLS-1$
         }
         if (applications.size() > 1)
         {
@@ -837,13 +956,15 @@ public class UpdateDatabaseTool implements IMcpTool
      * @param ignoreBranchBinding true skips the current-branch binding check of the target infobase
      * @param externalChanges how to answer EDT's "Infobase configuration changes" modal when the
      *            infobase was changed outside EDT since the last EDT interaction
+     * @param requestedProject the dependent project the caller named when {@code projectName} is its
+     *            base project, otherwise {@code null}
      * @return JSON string with result
      */
     private String updateDatabase(String projectName, String applicationId, // NOSONAR one resolved plan, not a bag of concerns
             boolean fullUpdate, boolean confirm,
             boolean terminateRunningClients, boolean checkInfobaseSessions, boolean ignoreBranchBinding,
             ExternalInfobaseChangesPolicy externalChanges,
-            StandaloneServerPortConflictPolicy portPolicy)
+            StandaloneServerPortConflictPolicy portPolicy, String requestedProject)
     {
         boolean terminatedClient = false;
         boolean portsReassigned = false;
@@ -917,6 +1038,7 @@ public class UpdateDatabaseTool implements IMcpTool
                 "This applies a " + updateType.name() //$NON-NLS-1$
                     + " configuration update to the database of application '" + application.getName() //$NON-NLS-1$
                     + "' (project " + projectName + "). This mutates the infobase and is irreversible." //$NON-NLS-1$ //$NON-NLS-2$
+                    + (requestedProject == null ? "" : " " + redirectNote(requestedProject, projectName)) //$NON-NLS-1$ //$NON-NLS-2$
                     + externalChangesConsentNote(externalChanges)
                     + portConflictConsentNote(portPolicy),
                 1, java.util.Collections.singletonList(application.getName()));

@@ -26,7 +26,7 @@ Treating every Designer session as a blocker would refuse every normal EDT updat
 
 ## Parameters
 
-- `projectName` (required) — the EDT configuration project.
+- `projectName` (required) — the EDT project. An extension/external-objects project that has no applications of its own uses its base project's application (the same resolution `get_applications` reports with `inheritedFromProject`): sessions are those of the base infobase, and the result carries `inheritedFromProject`. The terminate consent preview names the base project. A refusal says whether the project is not linked to a base project, its base project is closed or not loaded, or the base has no applications.
 - `applicationId` — an ID from `get_applications`; omitted means the project's default application.
 - `action` — `list` (default) or `terminate`.
 - `sessionId` — for `terminate`, either the full UUID or numeric session number returned by `list`. A Designer session requires its exact full UUID.

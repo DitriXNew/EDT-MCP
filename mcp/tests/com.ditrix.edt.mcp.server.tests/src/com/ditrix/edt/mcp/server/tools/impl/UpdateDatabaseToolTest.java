@@ -37,15 +37,19 @@ import org.eclipse.debug.core.ILaunchConfiguration;
 import org.eclipse.debug.core.ILaunchConfigurationType;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.impl.UpdateDatabaseTool.ApplicationFallback; // same package: explicit for the nested seam type
+import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
 import com.ditrix.edt.mcp.server.utils.ExternalInfobaseChangesPolicy;
+import com.ditrix.edt.mcp.server.utils.FakeDependentProjects;
 import com.ditrix.edt.mcp.server.utils.ApplicationUpdateJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport.SessionInfo;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
+import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.LaunchUpdateDialogAutoConfirmer;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerSupport;
 import com.e1c.g5.dt.applications.ApplicationException;
@@ -2205,6 +2209,125 @@ public class UpdateDatabaseToolTest
             json.get("willCheckInfobaseSessions").getAsBoolean()); //$NON-NLS-1$
         assertTrue(json.get("message").getAsString() //$NON-NLS-1$
             .contains("clear those with infobase_sessions")); //$NON-NLS-1$
+    }
+
+    // ==================== #1056: an extension project is updated through its base project ====================
+
+    private static IProject namedProject(String name)
+    {
+        IProject project = mock(IProject.class);
+        when(project.getName()).thenReturn(name);
+        when(project.exists()).thenReturn(true);
+        when(project.isOpen()).thenReturn(true);
+        return project;
+    }
+
+    @Test
+    public void testOutputSchemaDeclaresTheInheritedFromProjectEcho()
+    {
+        assertTrue(new UpdateDatabaseTool().getOutputSchema().contains("\"inheritedFromProject\"")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testExtensionAndBaseNamesTargetOneProjectAndOneLock() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication application = mock(IApplication.class);
+        when(manager.getApplications(extension)).thenReturn(List.of());
+        when(manager.getApplications(trade)).thenReturn(List.of(application));
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+
+        ApplicationSupport.ApplicationOwner owner = ApplicationSupport.resolveApplicationOwner(manager,
+            extension, 60_000L, "The database was NOT updated", dependents); //$NON-NLS-1$
+        ApplicationSupport.ApplicationOwner byBase = ApplicationSupport.resolveApplicationOwner(manager,
+            trade, 60_000L, "The database was NOT updated", dependents); //$NON-NLS-1$
+
+        // execute() continues with the owner's name: the state check, the update job key, the
+        // per-infobase lock and the branch binding all see the base project for both names.
+        assertEquals("Trade", owner.project().getName()); //$NON-NLS-1$
+        assertEquals("Trade", owner.inheritedFromProject()); //$NON-NLS-1$
+        assertEquals("Trade", byBase.project().getName()); //$NON-NLS-1$
+        assertNull(byBase.inheritedFromProject());
+        assertTrue("a call by the extension name and one by the base name must exclude each other", //$NON-NLS-1$
+            LaunchLifecycleUtils.lockFor(owner.project().getName(), "Infobase.Trade") //$NON-NLS-1$
+                == LaunchLifecycleUtils.lockFor(byBase.project().getName(), "Infobase.Trade")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnUnlinkedExtensionIsRefusedNamingWhatWasNotDone() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject extension = namedProject("Orphan.Ext"); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(List.of());
+
+        ApplicationSupport.ApplicationOwner owner = ApplicationSupport.resolveApplicationOwner(manager,
+            extension, 60_000L, "The database was NOT updated", //$NON-NLS-1$
+            new FakeDependentProjects().dependent(extension, null));
+
+        String error = JsonParser.parseString(owner.errorJson()).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
+        assertTrue(error, error.endsWith("The database was NOT updated.")); //$NON-NLS-1$
+        assertFalse(error, error.contains("has no default application")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testRedirectNoteNamesBothProjectsAndTheWholeInfobase()
+    {
+        String note = UpdateDatabaseTool.redirectNote("Trade.Helper", "Trade"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertTrue(note, note.contains("'Trade.Helper'")); //$NON-NLS-1$
+        assertTrue(note, note.contains("base project 'Trade'")); //$NON-NLS-1$
+        assertTrue("the note must not promise an extension-only update: " + note, //$NON-NLS-1$
+            note.contains("as a whole") && note.contains("not 'Trade.Helper' alone")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testARedirectedPreviewEchoesTheRequestedProjectAndStatesTheTarget()
+    {
+        IApplication application = applicationWithType(
+            StandaloneServerSupport.WST_SERVER_APP_TYPE);
+        when(application.getName()).thenReturn("Server"); //$NON-NLS-1$
+        // execute() builds the preview for the OWNING project; the wrapper then restates it.
+        String preview = UpdateDatabaseTool.buildPreviewResult("Trade", "App", application, //$NON-NLS-1$ //$NON-NLS-2$
+            ApplicationUpdateType.INCREMENTAL, ApplicationUpdateState.UNKNOWN, false, true, null, null);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+        redirect.set("Trade.Helper", "Trade"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        JsonObject json = JsonParser.parseString(redirect.annotate(preview)).getAsJsonObject();
+
+        assertEquals("preview", json.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Trade.Helper", json.get("project").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Trade", json.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        String message = json.get("message").getAsString(); //$NON-NLS-1$
+        assertTrue(message, message.contains("(project Trade)")); //$NON-NLS-1$
+        assertTrue(message, message.contains("base project 'Trade'")); //$NON-NLS-1$
+        assertEquals("annotating twice (job result, then the call's return) must not repeat the note", //$NON-NLS-1$
+            redirect.annotate(preview), redirect.annotate(redirect.annotate(preview)));
+    }
+
+    @Test
+    public void testAnUnredirectedResultIsLeftByteForByte()
+    {
+        String result = ToolResult.success().put("project", "Trade").put("message", "Done").toJson(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+
+        assertEquals(result, new UpdateDatabaseTool.Redirect().annotate(result));
+    }
+
+    @Test
+    public void testTheNoApplicationRefusalNoLongerSendsTheCallerAwayFromTheExtension() throws Exception
+    {
+        IProject project = mock(IProject.class);
+        IApplicationManager manager = mock(IApplicationManager.class);
+        when(manager.getApplications(project)).thenReturn(Collections.emptyList());
+
+        ApplicationFallback fallback = UpdateDatabaseTool.resolveSoleApplicationId(project, manager,
+            "Trade", "Config"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertNotNull(fallback.errorJson);
+        assertFalse("the extension no longer has to be retargeted by hand", //$NON-NLS-1$
+            fallback.errorJson.contains("THAT project")); //$NON-NLS-1$
+        assertTrue(fallback.errorJson.contains("has no applications of its own")); //$NON-NLS-1$
     }
 
     // ==================== #622: a wedged listing refuses, it does not guess ====================

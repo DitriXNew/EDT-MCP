@@ -21,7 +21,6 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
-import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.InfobaseAuthDialogSuppressor;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
@@ -140,7 +139,7 @@ public class GetApplicationsTool implements IMcpTool
             .stringProperty(KEY_DEFAULT_APPLICATION_ID,
                 "Id of the project's default application (present only with " //$NON-NLS-1$
                     + "defaultApplication='resolved').") //$NON-NLS-1$
-            .stringProperty("inheritedFromProject", //$NON-NLS-1$
+            .stringProperty(ApplicationSupport.KEY_INHERITED_FROM_PROJECT,
                 "Base/parent project the applications are inherited from (present only for " //$NON-NLS-1$
                     + "external-objects/extension projects whose applications come from their base project).") //$NON-NLS-1$
             .build();
@@ -231,7 +230,7 @@ public class GetApplicationsTool implements IMcpTool
             // come from its base configuration project).
             if (resolved.baseProjectName != null)
             {
-                result.put("inheritedFromProject", resolved.baseProjectName); //$NON-NLS-1$
+                result.put(ApplicationSupport.KEY_INHERITED_FROM_PROJECT, resolved.baseProjectName);
             }
 
             return result.toJson();
@@ -327,25 +326,18 @@ public class GetApplicationsTool implements IMcpTool
     private ResolvedApplications resolveApplications(IApplicationManager appManager, IProject project)
         throws ApplicationException
     {
-        List<IApplication> applications =
-            listBounded(appManager, project, ApplicationSupport.LOOKUP_TIMEOUT_MS);
-        if (applications != null && !applications.isEmpty())
+        // The own-first, base-second rule is shared with infobase_sessions, update_database and
+        // get_event_log (ApplicationSupport), so the four tools cannot disagree about which
+        // project's applications a dependent project resolves to.
+        ApplicationSupport.InheritedApplications found = ApplicationSupport.listApplicationsInheriting(
+            appManager, project, ApplicationSupport.LOOKUP_TIMEOUT_MS,
+            ApplicationSupport.EDT_DEPENDENT_PROJECTS);
+        if (!found.concluded())
         {
-            return new ResolvedApplications(applications, project, null);
+            throw new ApplicationListDeadline(found.deadlineFailure());
         }
-
-        IProject base = ExtensionOriginUtils.resolveBaseProject(project);
-        if (base != null && base.exists() && base.isOpen())
-        {
-            List<IApplication> baseApplications =
-                listBounded(appManager, base, ApplicationSupport.LOOKUP_TIMEOUT_MS);
-            if (baseApplications != null && !baseApplications.isEmpty())
-            {
-                return new ResolvedApplications(baseApplications, base, base.getName());
-            }
-        }
-
-        return new ResolvedApplications(applications, project, null);
+        return new ResolvedApplications(found.applications(), found.applicationsProject(),
+            found.inheritedFromProject());
     }
 
     /**

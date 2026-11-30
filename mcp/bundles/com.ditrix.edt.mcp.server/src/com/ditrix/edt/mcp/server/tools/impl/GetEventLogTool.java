@@ -17,6 +17,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.eventlog.EventLogLocator;
 import com.ditrix.edt.mcp.server.utils.eventlog.EventLogQuery;
@@ -191,7 +192,8 @@ public class GetEventLogTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
-                "EDT configuration project whose infobase event log to read. Provide this (optionally " //$NON-NLS-1$
+                "EDT project whose infobase event log to read; an extension/external-objects project " //$NON-NLS-1$
+                + "without applications of its own uses its base project's. Provide this (optionally " //$NON-NLS-1$
                 + "with applicationId) OR logDir.") //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID,
                 "Application id from get_applications, to pick ONE infobase when the project has " //$NON-NLS-1$
@@ -241,6 +243,9 @@ public class GetEventLogTool implements IMcpTool
             .stringProperty(KEY_RESOLVED_LOG_DIR, "The 1Cv8Log directory that was actually read.") //$NON-NLS-1$
             .stringProperty(KEY_INFOBASE_TYPE,
                 "How the log was located: FILE (resolved from the project), SERVER, or OVERRIDE (logDir).") //$NON-NLS-1$
+            .stringProperty(ApplicationSupport.KEY_INHERITED_FROM_PROJECT,
+                "Base project whose infobase was read; present only when the requested " //$NON-NLS-1$
+                + "extension/external-objects project has no applications of its own.") //$NON-NLS-1$
             .stringProperty(KEY_FORMAT, "The detected log format (e.g. text-2.0).") //$NON-NLS-1$
             .integerProperty(KEY_MATCHED, "Total records matching the filters across scanned partitions.") //$NON-NLS-1$
             .integerProperty(KEY_SCANNED, "Total records scanned before filtering.") //$NON-NLS-1$
@@ -330,7 +335,12 @@ public class GetEventLogTool implements IMcpTool
 
         ToolResult result = ToolResult.success()
             .put(KEY_RESOLVED_LOG_DIR, resolvedDir.toString())
-            .put(KEY_INFOBASE_TYPE, infobaseType)
+            .put(KEY_INFOBASE_TYPE, infobaseType);
+        if (resolution.getInheritedFromProject() != null)
+        {
+            result.put(ApplicationSupport.KEY_INHERITED_FROM_PROJECT, resolution.getInheritedFromProject());
+        }
+        return result
             .put(KEY_FORMAT, FORMAT_TEXT_2_0)
             .put(KEY_MATCHED, page.matchedTotal)
             .put(KEY_SCANNED, page.scanned)

@@ -84,6 +84,7 @@ from harness import (
     assert_no_diff,
     e2e_test,
     PROJECT,
+    TESTS_PROJECT,
 )
 
 
@@ -444,3 +445,35 @@ def test_unknown_standalone_server_port_conflict_value_is_rejected():
     e = assert_error(r, "unknown standaloneServerPortConflict value")
     assert_error_quality(e, names=[bad], suggests=["cancel", "reassign"],
                          ctx="unknown standaloneServerPortConflict names the bad value and lists the accepted ones")
+
+
+@e2e_test(tool="update_database", kind="action")
+def test_extension_project_is_resolved_to_its_base_project_and_rejected_without_mutating():
+    """update_database accepts an extension project's name (issue #1056): it resolves to the base
+    project's application exactly as get_applications does. The fixtures have no infobase
+    application, so the call stops before any update:
+      * with no inherited application the refusal names the BASE project and says the database
+        was NOT updated - never the extension's own "no default application";
+      * with inherited applications the bogus id is rejected at the application lookup and the
+        refusal still names the base project it looked in.
+    Preview only (no confirm), so nothing can be applied either way."""
+    listed = call("get_applications", {"projectName": TESTS_PROJECT})
+    assert_ok(listed, "get_applications on the extension fixture")
+    applications = (listed.structured or {}).get("applications") or []
+
+    r = call("update_database", {"projectName": TESTS_PROJECT, "applicationId": BOGUS_APP_ID})
+    e = assert_error(r, "extension project + non-existent applicationId")
+    if not applications:
+        assert_error_quality(e, names=[PROJECT], ctx="the refusal names the base project")
+        assert_contains(e, "The database was NOT updated", "the refusal says nothing was updated")
+        assert_not_contains(e, "Application not found",
+                            "refused at the owner resolution, before the application lookup")
+    else:
+        assert_error_quality(e, names=[BOGUS_APP_ID], suggests=["get_applications"],
+                             ctx="inherited lookup names the bad id")
+        assert_contains(e, "Application not found", "rejected at the application lookup")
+        sc = r.structured
+        if isinstance(sc, dict) and sc.get("inheritedFromProject") != PROJECT:
+            raise AssertionError("the refusal must name the base project it looked in: %r" % sc)
+    assert_not_contains(e, "has no default application", "the extension's missing default is not the cause")
+    assert_no_diff("a rejected update must not touch the project source on disk")

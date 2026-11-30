@@ -14,10 +14,15 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.e1c.g5.dt.applications.ApplicationException;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /**
  * Shared resolution for the application/infobase tools ({@code get_applications},
@@ -690,6 +695,290 @@ public final class ApplicationSupport
                 throw new IllegalStateException(failure);
             }
             return value;
+        }
+    }
+
+    /**
+     * The dependent-project queries the application tools need, behind a seam so a test can drive
+     * the resolution without a live EDT. The production instance is {@link #EDT_DEPENDENT_PROJECTS}.
+     */
+    public interface DependentProjects
+    {
+        /** @return whether the project is an extension or external-objects project */
+        boolean isDependent(IProject project);
+
+        /** @return the runtime base project, or {@code null} when it does not resolve */
+        IProject baseOf(IProject project);
+
+        /** @return whether the project's manifest declares a base project */
+        ExtensionOriginUtils.DeclaredBaseProject declaredBase(IProject project);
+
+        /** @return the base project name the manifest declares, or {@code null} */
+        String declaredBaseName(IProject project);
+    }
+
+    /** {@link DependentProjects} backed by {@link ExtensionOriginUtils}. */
+    public static final DependentProjects EDT_DEPENDENT_PROJECTS = new DependentProjects()
+    {
+        @Override
+        public boolean isDependent(IProject project)
+        {
+            return ExtensionOriginUtils.isDependentProject(project);
+        }
+
+        @Override
+        public IProject baseOf(IProject project)
+        {
+            return ExtensionOriginUtils.resolveBaseProject(project);
+        }
+
+        @Override
+        public ExtensionOriginUtils.DeclaredBaseProject declaredBase(IProject project)
+        {
+            return ExtensionOriginUtils.readDeclaredBaseProject(project);
+        }
+
+        @Override
+        public String declaredBaseName(IProject project)
+        {
+            return ExtensionOriginUtils.declaredBaseProjectName(project);
+        }
+    };
+
+    /** Output key naming the base project whose applications a dependent project resolved to. */
+    public static final String KEY_INHERITED_FROM_PROJECT = "inheritedFromProject"; //$NON-NLS-1$
+
+    /**
+     * The applications a project resolves to: its own, or - for a dependent project that has none -
+     * those of its base project. This is the one rule {@code get_applications} and the tools that
+     * address an application ({@code infobase_sessions}, {@code update_database},
+     * {@code get_event_log}) share.
+     *
+     * @param applications the listing; {@code null} when the read did not conclude
+     * @param applicationsProject the project that supplied {@code applications}
+     * @param inheritedFromProject the base project name when inherited, otherwise {@code null}
+     * @param deadlineFailure the deadline diagnosis, or {@code null} when both listings concluded
+     */
+    public static record InheritedApplications(List<IApplication> applications,
+        IProject applicationsProject, String inheritedFromProject, String deadlineFailure)
+    {
+        /** @return {@code true} when every listing concluded inside its deadline */
+        public boolean concluded()
+        {
+            return deadlineFailure == null;
+        }
+    }
+
+    /**
+     * Lists the project's own applications and, when it has none and has an open base project, the
+     * base project's. Each listing is bounded separately; an unconcluded one is reported through
+     * {@link InheritedApplications#deadlineFailure()}, never as an empty list.
+     *
+     * @param manager the application manager (never {@code null})
+     * @param project the named project
+     * @param timeoutMs the caller-side deadline of each listing
+     * @param dependents how the base project is found
+     * @return the resolved applications; for no applications at all, the named project's empty list
+     */
+    public static InheritedApplications listApplicationsInheriting(IApplicationManager manager,
+        IProject project, long timeoutMs, DependentProjects dependents)
+    {
+        BoundedRead<List<IApplication>> own = getApplicationsBounded(manager, project, timeoutMs);
+        if (!own.concluded())
+        {
+            return new InheritedApplications(null, project, null, own.deadlineFailure());
+        }
+        List<IApplication> ownApplications = own.valueOrRethrow();
+        if (ownApplications != null && !ownApplications.isEmpty())
+        {
+            return new InheritedApplications(ownApplications, project, null, null);
+        }
+        IProject base = dependents.baseOf(project);
+        if (base != null && base.exists() && base.isOpen())
+        {
+            BoundedRead<List<IApplication>> inherited = getApplicationsBounded(manager, base, timeoutMs);
+            if (!inherited.concluded())
+            {
+                return new InheritedApplications(null, base, null, inherited.deadlineFailure());
+            }
+            List<IApplication> baseApplications = inherited.valueOrRethrow();
+            if (baseApplications != null && !baseApplications.isEmpty())
+            {
+                return new InheritedApplications(baseApplications, base, base.getName(), null);
+            }
+        }
+        return new InheritedApplications(ownApplications, project, null, null);
+    }
+
+    /**
+     * The project that owns the applications of the requested project.
+     *
+     * @param project the project whose applications are addressed; the base project on inheritance
+     * @param inheritedFromProject the base project name when the request was redirected, else {@code null}
+     * @param errorJson the refusal to return verbatim, or {@code null} on success
+     */
+    public static record ApplicationOwner(IProject project, String inheritedFromProject, String errorJson)
+    {
+        /** @return {@code true} when an owner resolved */
+        public boolean ok()
+        {
+            return errorJson == null;
+        }
+    }
+
+    /**
+     * Finds the project that owns the applications a request addresses. A configuration project
+     * owns its own, with no read. A dependent project (extension, external objects) that has none
+     * resolves to its base project - the rule {@code get_applications} applies - and a dependent
+     * project whose base cannot supply applications is refused with the reason, so the caller never
+     * meets a bare "no default application" about a project that cannot have one.
+     *
+     * @param manager the application manager (never {@code null})
+     * @param project the requested open project
+     * @param timeoutMs the caller-side deadline of each listing
+     * @param nothingDone the caller's sentence saying what it did NOT do (no trailing period)
+     * @param dependents how dependent projects and their base are found
+     * @return the owner, or the refusal to return verbatim
+     */
+    public static ApplicationOwner resolveApplicationOwner(IApplicationManager manager, IProject project,
+        long timeoutMs, String nothingDone, DependentProjects dependents)
+    {
+        if (!dependents.isDependent(project))
+        {
+            return new ApplicationOwner(project, null, null);
+        }
+        String name = projectName(project);
+        InheritedApplications found;
+        try
+        {
+            found = listApplicationsInheriting(manager, project, timeoutMs, dependents);
+        }
+        catch (ApplicationException e)
+        {
+            Activator.logError("Could not list the applications of dependent project " + name, e); //$NON-NLS-1$
+            return refusedOwner("Could not list the applications of project '" + name //$NON-NLS-1$
+                + "' or of its base project: " + e.getMessage() + ". " + nothingDone //$NON-NLS-1$ //$NON-NLS-2$
+                + ". Retry once EDT is responsive."); //$NON-NLS-1$
+        }
+        if (!found.concluded())
+        {
+            return refusedOwner(found.deadlineFailure() + ". " + nothingDone //$NON-NLS-1$
+                + ", and this says nothing about whether project '" + name //$NON-NLS-1$
+                + "' or its base project has applications. Retry once EDT is responsive."); //$NON-NLS-1$
+        }
+        if (found.inheritedFromProject() != null)
+        {
+            return new ApplicationOwner(found.applicationsProject(), found.inheritedFromProject(), null);
+        }
+        if (found.applications() != null && !found.applications().isEmpty())
+        {
+            return new ApplicationOwner(project, null, null);
+        }
+        return refusedOwner(noApplicationsReason(project, dependents) + " " + nothingDone + "."); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The refusal for a dependent project whose own listing and base listing both concluded empty,
+     * for a caller that already holds those listings ({@link #listApplicationsInheriting}) and must
+     * not read them a second time.
+     *
+     * @param project the requested dependent project
+     * @param nothingDone the caller's sentence saying what it did NOT do (no trailing period)
+     * @param dependents how the base project is found
+     * @return the error JSON to return verbatim
+     */
+    public static String noApplicationsRefusal(IProject project, String nothingDone,
+        DependentProjects dependents)
+    {
+        return refusedOwner(noApplicationsReason(project, dependents) + " " + nothingDone + ".").errorJson(); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static ApplicationOwner refusedOwner(String message)
+    {
+        return new ApplicationOwner(null, null, ToolResult.error(message).toJson());
+    }
+
+    /** Why a dependent project with no applications of its own resolved none through its base. */
+    private static String noApplicationsReason(IProject project, DependentProjects dependents)
+    {
+        String name = projectName(project);
+        IProject base = dependents.baseOf(project);
+        if (base == null)
+        {
+            ExtensionOriginUtils.DeclaredBaseProject declaration = dependents.declaredBase(project);
+            switch (declaration == null ? ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE : declaration)
+            {
+                case NONE:
+                    return "Project '" + name + "' is an extension/external-objects project that is not " //$NON-NLS-1$ //$NON-NLS-2$
+                        + "linked to any base configuration project and has no applications of its own. " //$NON-NLS-1$
+                        + "Link it to a base project in EDT, or pass the base configuration project name."; //$NON-NLS-1$
+                case DECLARED:
+                    String declared = dependents.declaredBaseName(project);
+                    return "Project '" + name + "' is linked to base project " //$NON-NLS-1$ //$NON-NLS-2$
+                        + (declared == null ? "(named in its manifest)" : "'" + declared + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        + " but EDT has not resolved it: that project is closed, missing from the " //$NON-NLS-1$
+                        + "workspace, or still loading (for example while EDT restarts). Open it or " //$NON-NLS-1$
+                        + "retry once it is loaded."; //$NON-NLS-1$
+                default:
+                    return "The base project of '" + name + "' could not be determined (its " //$NON-NLS-1$ //$NON-NLS-2$
+                        + "DT-INF/PROJECT.PMF manifest is missing or unreadable) and the project has no " //$NON-NLS-1$
+                        + "applications of its own. Retry once the project has settled, or pass the " //$NON-NLS-1$
+                        + "base configuration project name."; //$NON-NLS-1$
+            }
+        }
+        if (!base.exists() || !base.isOpen())
+        {
+            return "Base project '" + base.getName() + "' of '" + name + "' is " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + (base.exists() ? "closed" : "missing from the workspace") //$NON-NLS-1$ //$NON-NLS-2$
+                + ", so its applications cannot be read. Open it and retry."; //$NON-NLS-1$
+        }
+        return "Neither project '" + name + "' nor its base project '" + base.getName() //$NON-NLS-1$ //$NON-NLS-2$
+            + "' has applications. get_applications lists them; create_infobase on '" //$NON-NLS-1$
+            + base.getName() + "' adds one."; //$NON-NLS-1$
+    }
+
+    /**
+     * Marks a tool result that was produced for the base project on behalf of a dependent project:
+     * names the base project under {@code inheritedFromProject}, echoes the REQUESTED project under
+     * {@code project} when the result carries one, and appends {@code messageNote} to a success
+     * {@code message} (once: marking a marked result again changes nothing). A {@code null} base
+     * project, or a payload that is not a JSON object, passes through unchanged.
+     *
+     * @param json the tool result
+     * @param requestedProject the project name the caller passed
+     * @param baseProject the base project the applications came from, or {@code null}
+     * @param messageNote text appended to a success {@code message}, or {@code null}
+     * @return the annotated result
+     */
+    public static String markInherited(String json, String requestedProject, String baseProject,
+        String messageNote)
+    {
+        if (baseProject == null || json == null)
+        {
+            return json;
+        }
+        try
+        {
+            JsonObject object = JsonParser.parseString(json).getAsJsonObject();
+            if (object.has(McpKeys.PROJECT))
+            {
+                object.addProperty(McpKeys.PROJECT, requestedProject);
+            }
+            object.addProperty(KEY_INHERITED_FROM_PROJECT, baseProject);
+            JsonElement success = object.get("success"); //$NON-NLS-1$
+            JsonElement message = object.get(McpKeys.MESSAGE);
+            if (messageNote != null && success != null && success.isJsonPrimitive()
+                && success.getAsJsonPrimitive().isBoolean() && success.getAsBoolean()
+                && message != null && message.isJsonPrimitive()
+                && !message.getAsString().contains(messageNote))
+            {
+                object.addProperty(McpKeys.MESSAGE, message.getAsString() + " " + messageNote); //$NON-NLS-1$
+            }
+            return GsonProvider.toJson(object);
+        }
+        catch (RuntimeException e) // NOSONAR a result that cannot be annotated is still returned as it was
+        {
+            return json;
         }
     }
 

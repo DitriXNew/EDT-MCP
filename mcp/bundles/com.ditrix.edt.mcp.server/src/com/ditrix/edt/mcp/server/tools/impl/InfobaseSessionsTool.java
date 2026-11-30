@@ -68,6 +68,9 @@ public class InfobaseSessionsTool implements IMcpTool
      */
     static final long APPLICATION_LOOKUP_TIMEOUT_MS = 15_000L;
 
+    /** What every refusal before the sessions are touched says was NOT done. */
+    private static final String NOTHING_DONE = "No session was listed or terminated"; //$NON-NLS-1$
+
     @Override
     public String getName()
     {
@@ -88,7 +91,9 @@ public class InfobaseSessionsTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
-                "EDT project whose standalone-server application owns the sessions (required).", true) //$NON-NLS-1$
+                "EDT project whose standalone-server application owns the sessions (required). An " //$NON-NLS-1$
+                    + "extension/external-objects project without applications of its own uses its " //$NON-NLS-1$
+                    + "base project's application.", true) //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID,
                 "Application ID from get_applications; defaults to the project's default application.") //$NON-NLS-1$
             .enumProperty(McpKeys.ACTION,
@@ -114,7 +119,10 @@ public class InfobaseSessionsTool implements IMcpTool
             .stringProperty("error", "Human-readable failure message when success=false.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.ACTION,
                 "The requested action that this result refers to: list or terminate.") //$NON-NLS-1$
-            .stringProperty(McpKeys.PROJECT, "Target EDT project name.") //$NON-NLS-1$
+            .stringProperty(McpKeys.PROJECT, "Requested EDT project name.") //$NON-NLS-1$
+            .stringProperty(ApplicationSupport.KEY_INHERITED_FROM_PROJECT,
+                "Base project whose application was used; present only when the requested " //$NON-NLS-1$
+                    + "extension/external-objects project has no applications of its own.") //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID, "Resolved standalone-server application ID.") //$NON-NLS-1$
             .booleanProperty(KEY_REACHABLE,
                 "true only when ibcmd produced a real result; false never means an empty list.") //$NON-NLS-1$
@@ -200,23 +208,28 @@ public class InfobaseSessionsTool implements IMcpTool
             }
             // Bounded, and short: this tool advertises an answer in seconds, so queueing behind a
             // publish would break its own contract - it refuses with the reason instead.
+            // Keyed by the project that OWNS the application, so a call through an extension
+            // project and one through its base project exclude each other.
             LaunchLifecycleUtils.LaunchLock lock =
-                LaunchLifecycleUtils.lockFor(projectName, resolved.application.getId());
+                LaunchLifecycleUtils.lockFor(resolved.ownerProjectName, resolved.application.getId());
             LaunchLifecycleUtils.Acquisition acquisition =
                 lock.tryAcquire(LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS, null);
             if (!acquisition.acquired())
             {
-                return ToolResult.error(LaunchLifecycleUtils.lockNotAcquiredMessage(acquisition,
-                    projectName, resolved.application.getId(),
-                    LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS)
+                return ApplicationSupport.markInherited(ToolResult.error(
+                    LaunchLifecycleUtils.lockNotAcquiredMessage(acquisition,
+                        resolved.ownerProjectName, resolved.application.getId(),
+                        LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS)
                     + " No session was listed or terminated. Wait for that operation to finish " //$NON-NLS-1$
-                    + "and call infobase_sessions again.").toJson(); //$NON-NLS-1$
+                    + "and call infobase_sessions again.").toJson(), //$NON-NLS-1$
+                    projectName, resolved.inheritedFromProject, null);
             }
             try
             {
-                return ACTION_LIST.equals(action)
+                return ApplicationSupport.markInherited(ACTION_LIST.equals(action)
                     ? list(projectName, resolved.application) : terminate(projectName,
-                        resolved.application, sessionId, all, message);
+                        resolved.application, sessionId, all, message, resolved.inheritedFromProject),
+                    projectName, resolved.inheritedFromProject, null);
             }
             finally
             {
@@ -286,7 +299,43 @@ public class InfobaseSessionsTool implements IMcpTool
             return ResolvedApplication.error(managerResult.errorJson());
         }
         return resolveApplication(managerResult.manager(), managerResult.project(), projectName,
-            applicationId, APPLICATION_LOOKUP_TIMEOUT_MS);
+            applicationId, APPLICATION_LOOKUP_TIMEOUT_MS, ApplicationSupport.EDT_DEPENDENT_PROJECTS);
+    }
+
+    /**
+     * Resolution through the project that OWNS the applications: an extension or external-objects
+     * project that has none of its own addresses its base project's application, exactly as
+     * {@code get_applications} lists it. A refusal for such a project says which base project the
+     * lookup went to.
+     *
+     * @param manager the resolved application manager
+     * @param project the requested open project
+     * @param projectName the requested project name
+     * @param applicationId the explicit application id, or {@code null}/blank for the default
+     * @param timeoutMs the caller-side deadline of each application read
+     * @param dependents how dependent projects and their base are found
+     * @return the resolved application with its owning project, or the error JSON
+     */
+    static ResolvedApplication resolveApplication(IApplicationManager manager, IProject project,
+        String projectName, String applicationId, long timeoutMs,
+        ApplicationSupport.DependentProjects dependents)
+    {
+        ApplicationSupport.ApplicationOwner owner = ApplicationSupport.resolveApplicationOwner(manager,
+            project, timeoutMs, NOTHING_DONE, dependents);
+        if (!owner.ok())
+        {
+            return ResolvedApplication.error(owner.errorJson());
+        }
+        String inheritedFrom = owner.inheritedFromProject();
+        String ownerName = inheritedFrom == null ? projectName : owner.project().getName();
+        ResolvedApplication resolved =
+            resolveApplication(manager, owner.project(), ownerName, applicationId, timeoutMs);
+        if (resolved.errorJson != null)
+        {
+            return ResolvedApplication.error(
+                ApplicationSupport.markInherited(resolved.errorJson, projectName, inheritedFrom, null));
+        }
+        return ResolvedApplication.of(resolved.application, ownerName, inheritedFrom);
     }
 
     /**
@@ -304,7 +353,7 @@ public class InfobaseSessionsTool implements IMcpTool
     {
         ApplicationSupport.ApplicationResolution resolution = ApplicationSupport.resolveApplication(
             manager, project, projectName, applicationId, timeoutMs,
-            "No session was listed or terminated"); //$NON-NLS-1$
+            NOTHING_DONE);
         return resolution.errorJson() != null ? ResolvedApplication.error(resolution.errorJson())
             : ResolvedApplication.of(resolution.application());
     }
@@ -332,7 +381,7 @@ public class InfobaseSessionsTool implements IMcpTool
 
     /** Lists first, applies Designer selection rules, obtains consent, and terminates the selection. */
     private static String terminate(String projectName, IApplication application,
-        String requestedSessionId, boolean all, String message)
+        String requestedSessionId, boolean all, String message, String inheritedFromProject)
     {
         ReadResult current = InfobaseSessionSupport.listSessions(application);
         if (!current.isReadable())
@@ -368,7 +417,11 @@ public class InfobaseSessionsTool implements IMcpTool
             "This terminates " + (designerSelected
                 ? "the exact Designer/configurator session" //$NON-NLS-1$
                 : selection.sessions.size() + " live non-agent session(s)") + " on " //$NON-NLS-1$ //$NON-NLS-2$
-                + "application '" + application.getName() + "'.", //$NON-NLS-1$ //$NON-NLS-2$
+                + "application '" + application.getName() + "'" //$NON-NLS-1$ //$NON-NLS-2$
+                + (inheritedFromProject == null ? "" //$NON-NLS-1$
+                    : " of base project '" + inheritedFromProject + "' (project '" + projectName //$NON-NLS-1$ //$NON-NLS-2$
+                        + "' has no applications of its own, so this is the base infobase's session list)") //$NON-NLS-1$
+                + ".", //$NON-NLS-1$
             selection.sessions.size(), targets);
         DestructiveConsentGate.ConsentDecision decision =
             DestructiveConsentGate.getInstance().requireConsent(NAME, preview);
@@ -861,21 +914,34 @@ public class InfobaseSessionsTool implements IMcpTool
     {
         final IApplication application;
         final String errorJson;
+        /** The project that owns the application: the requested one, or its base project. */
+        final String ownerProjectName;
+        /** The base project name when the request was redirected to it, otherwise {@code null}. */
+        final String inheritedFromProject;
 
-        private ResolvedApplication(IApplication application, String errorJson)
+        private ResolvedApplication(IApplication application, String errorJson, String ownerProjectName,
+            String inheritedFromProject)
         {
             this.application = application;
             this.errorJson = errorJson;
+            this.ownerProjectName = ownerProjectName;
+            this.inheritedFromProject = inheritedFromProject;
         }
 
         static ResolvedApplication of(IApplication application)
         {
-            return new ResolvedApplication(application, null);
+            return new ResolvedApplication(application, null, null, null);
+        }
+
+        static ResolvedApplication of(IApplication application, String ownerProjectName,
+            String inheritedFromProject)
+        {
+            return new ResolvedApplication(application, null, ownerProjectName, inheritedFromProject);
         }
 
         static ResolvedApplication error(String errorJson)
         {
-            return new ResolvedApplication(null, errorJson);
+            return new ResolvedApplication(null, errorJson, null, null);
         }
     }
 

@@ -1,0 +1,333 @@
+/**
+ * MCP Server for EDT - Tests
+ * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+
+package com.ditrix.edt.mcp.server.utils;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import org.eclipse.core.resources.IProject;
+import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner;
+import com.ditrix.edt.mcp.server.utils.ApplicationSupport.InheritedApplications;
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject;
+import com.e1c.g5.dt.applications.ApplicationException;
+import com.e1c.g5.dt.applications.IApplication;
+import com.e1c.g5.dt.applications.IApplicationManager;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+/**
+ * The shared "which project's applications does this project resolve to" rule behind
+ * {@code get_applications}, {@code infobase_sessions}, {@code update_database} and
+ * {@code get_event_log} (issue #1056). The dependent-project queries are scripted through
+ * {@link FakeDependentProjects}; the application manager is a mock, so these tests prove the routing
+ * and the refusal texts, not the behaviour of a real {@code IApplicationManager}.
+ */
+public class ApplicationSupportInheritanceTest
+{
+    private static final long GENEROUS_MS = 60_000L;
+    private static final String NOTHING_DONE = "Nothing was done"; //$NON-NLS-1$
+
+    private static IProject project(String name, boolean open)
+    {
+        IProject project = mock(IProject.class);
+        when(project.getName()).thenReturn(name);
+        when(project.exists()).thenReturn(true);
+        when(project.isOpen()).thenReturn(open);
+        return project;
+    }
+
+    private static String error(ApplicationOwner owner)
+    {
+        assertNotNull("a refusal was expected", owner.errorJson()); //$NON-NLS-1$
+        JsonObject json = JsonParser.parseString(owner.errorJson()).getAsJsonObject();
+        assertFalse(json.get("success").getAsBoolean()); //$NON-NLS-1$
+        return json.get("error").getAsString(); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aConfigurationProjectOwnsItsApplicationsWithoutAnyRead() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+
+        ApplicationOwner owner = ApplicationSupport.resolveApplicationOwner(manager, trade, GENEROUS_MS,
+            NOTHING_DONE, new FakeDependentProjects());
+
+        assertTrue(owner.ok());
+        assertSame(trade, owner.project());
+        assertNull(owner.inheritedFromProject());
+        verifyNoInteractions(manager);
+    }
+
+    @Test
+    public void anExtensionWithoutApplicationsResolvesToTheOpenBaseProject() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        IApplication application = mock(IApplication.class);
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+        when(manager.getApplications(trade)).thenReturn(List.of(application));
+
+        ApplicationOwner owner = ApplicationSupport.resolveApplicationOwner(manager, extension, GENEROUS_MS,
+            NOTHING_DONE, new FakeDependentProjects().dependent(extension, trade));
+
+        assertTrue(owner.ok());
+        assertSame("applications must be addressed through the BASE project", trade, owner.project()); //$NON-NLS-1$
+        assertEquals("Trade", owner.inheritedFromProject()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aDependentProjectWithItsOwnApplicationsDoesNotInherit() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        IApplication own = mock(IApplication.class);
+        when(manager.getApplications(extension)).thenReturn(List.of(own));
+
+        ApplicationOwner owner = ApplicationSupport.resolveApplicationOwner(manager, extension, GENEROUS_MS,
+            NOTHING_DONE, new FakeDependentProjects().dependent(extension, trade));
+
+        assertTrue(owner.ok());
+        assertSame(extension, owner.project());
+        assertNull(owner.inheritedFromProject());
+        verify(manager, never()).getApplications(trade);
+    }
+
+    @Test
+    public void listingInheritsExactlyWhatGetApplicationsReports() throws Exception
+    {
+        // get_applications delegates to this very method: own list first, base list only when
+        // the own list is empty, the base project only when it exists and is open.
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        IApplication application = mock(IApplication.class);
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+        when(manager.getApplications(trade)).thenReturn(List.of(application));
+
+        InheritedApplications found = ApplicationSupport.listApplicationsInheriting(manager, extension,
+            GENEROUS_MS, new FakeDependentProjects().dependent(extension, trade));
+
+        assertTrue(found.concluded());
+        assertEquals(List.of(application), found.applications());
+        assertSame(trade, found.applicationsProject());
+        assertEquals("Trade", found.inheritedFromProject()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void listingKeepsTheNamedProjectsEmptyAnswerWhenTheBaseHasNothingEither() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        when(manager.getApplications(any(IProject.class))).thenReturn(Collections.emptyList());
+
+        InheritedApplications found = ApplicationSupport.listApplicationsInheriting(manager, extension,
+            GENEROUS_MS, new FakeDependentProjects().dependent(extension, trade));
+
+        assertTrue(found.concluded());
+        assertTrue(found.applications().isEmpty());
+        assertSame(extension, found.applicationsProject());
+        assertNull(found.inheritedFromProject());
+    }
+
+    @Test
+    public void aClosedBaseIsNotListedAndIsNamedInTheRefusal() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = project("Trade", false); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+
+        ApplicationOwner owner = ApplicationSupport.resolveApplicationOwner(manager, extension, GENEROUS_MS,
+            NOTHING_DONE, new FakeDependentProjects().dependent(extension, trade));
+
+        String error = error(owner);
+        assertTrue(error, error.contains("Base project 'Trade' of 'Trade.Helper' is closed")); //$NON-NLS-1$
+        assertTrue("the refusal must say what was not done: " + error, error.endsWith(NOTHING_DONE + ".")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(error, error.contains("no default application")); //$NON-NLS-1$
+        verify(manager, never()).getApplications(trade);
+    }
+
+    @Test
+    public void aBaseWithoutApplicationsIsRefusedNamingBothProjectsAndTheRoute() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        when(manager.getApplications(any(IProject.class))).thenReturn(Collections.emptyList());
+
+        String error = error(ApplicationSupport.resolveApplicationOwner(manager, extension, GENEROUS_MS,
+            NOTHING_DONE, new FakeDependentProjects().dependent(extension, trade)));
+
+        assertTrue(error, error.contains("Neither project 'Trade.Helper' nor its base project 'Trade' has applications")); //$NON-NLS-1$
+        assertTrue(error, error.contains("get_applications")); //$NON-NLS-1$
+        assertTrue(error, error.contains("create_infobase")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anUnlinkedExtensionIsToldItHasNoBaseProject() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject extension = project("Orphan.Ext", true); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+
+        String error = error(ApplicationSupport.resolveApplicationOwner(manager, extension, GENEROUS_MS,
+            NOTHING_DONE, new FakeDependentProjects().dependent(extension, null)
+                .manifest(extension, DeclaredBaseProject.NONE, null)));
+
+        assertTrue(error, error.contains("not linked to any base configuration project")); //$NON-NLS-1$
+        assertFalse(error, error.contains("no default application")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aDeclaredButUnresolvedBaseIsRetryableNotUnlinked() throws Exception
+    {
+        // The runtime parent is null while the base is closed or still opening (EDT restart):
+        // that must not be reported as "not linked".
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+
+        String error = error(ApplicationSupport.resolveApplicationOwner(manager, extension, GENEROUS_MS,
+            NOTHING_DONE, new FakeDependentProjects().dependent(extension, null)
+                .manifest(extension, DeclaredBaseProject.DECLARED, "Trade"))); //$NON-NLS-1$
+
+        assertTrue(error, error.contains("linked to base project 'Trade' but EDT has not resolved it")); //$NON-NLS-1$
+        assertFalse(error, error.contains("not linked to any")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anUnreadableManifestIsNeitherLinkedNorUnlinked() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+
+        String error = error(ApplicationSupport.resolveApplicationOwner(manager, extension, GENEROUS_MS,
+            NOTHING_DONE, new FakeDependentProjects().dependent(extension, null)));
+
+        assertTrue(error, error.contains("could not be determined")); //$NON-NLS-1$
+        assertFalse(error, error.contains("not linked to any")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aFailedListingIsReportedNotReadAsNoApplications() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenThrow(new ApplicationException("provider down")); //$NON-NLS-1$
+
+        String error = error(ApplicationSupport.resolveApplicationOwner(manager, extension, GENEROUS_MS,
+            NOTHING_DONE, new FakeDependentProjects().dependent(extension, null)));
+
+        assertTrue(error, error.contains("provider down")); //$NON-NLS-1$
+        assertTrue(error, error.contains("Retry once EDT is responsive")); //$NON-NLS-1$
+        assertFalse(error, error.contains("not linked")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aWedgedBaseListingIsADeadlineNotAnAbsence() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch finished = new CountDownLatch(1);
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+        when(manager.getApplications(trade)).thenAnswer(invocation -> {
+            try
+            {
+                release.await(30, TimeUnit.SECONDS);
+                return Collections.emptyList();
+            }
+            finally
+            {
+                finished.countDown();
+            }
+        });
+        try
+        {
+            String error = error(ApplicationSupport.resolveApplicationOwner(manager, extension, 250L,
+                NOTHING_DONE, new FakeDependentProjects().dependent(extension, trade)));
+
+            assertTrue(error, error.contains("the EDT application list for project 'Trade'")); //$NON-NLS-1$
+            assertTrue(error, error.contains("says nothing about whether project 'Trade.Helper'")); //$NON-NLS-1$
+            assertFalse(error, error.contains("Neither project")); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+            assertTrue(finished.await(5, TimeUnit.SECONDS));
+        }
+    }
+
+    // ---- markInherited ----
+
+    @Test
+    public void markInheritedEchoesTheRequestedProjectAndNamesTheBase()
+    {
+        String preview = "{\"success\":true,\"project\":\"Trade\",\"message\":\"PREVIEW: x\",\"action\":\"preview\"}"; //$NON-NLS-1$
+
+        JsonObject json = JsonParser.parseString(ApplicationSupport.markInherited(preview, "Trade.Helper", //$NON-NLS-1$
+            "Trade", "NOTE: base.")).getAsJsonObject(); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals("Trade.Helper", json.get("project").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Trade", json.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("PREVIEW: x NOTE: base.", json.get("message").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("preview", json.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void markInheritedIsIdempotent()
+    {
+        String once = ApplicationSupport.markInherited(
+            "{\"success\":true,\"project\":\"Trade\",\"message\":\"Done\"}", "Trade.Helper", "Trade", "NOTE."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+
+        assertEquals(once, ApplicationSupport.markInherited(once, "Trade.Helper", "Trade", "NOTE.")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
+    public void markInheritedLeavesAnErrorMessageAloneAndAddsNoProjectKey()
+    {
+        String refusal = "{\"success\":false,\"error\":\"boom\"}"; //$NON-NLS-1$
+
+        JsonObject json = JsonParser.parseString(ApplicationSupport.markInherited(refusal, "Trade.Helper", //$NON-NLS-1$
+            "Trade", "NOTE.")).getAsJsonObject(); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals("boom", json.get("error").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Trade", json.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(json.has("project")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void markInheritedPassesThroughWithoutABaseOrWithAPayloadThatIsNoObject()
+    {
+        String json = "{\"success\":true,\"project\":\"Trade\"}"; //$NON-NLS-1$
+        assertSame(json, ApplicationSupport.markInherited(json, "Trade", null, "NOTE.")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("not json", ApplicationSupport.markInherited("not json", "Trade.Helper", "Trade", null)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+}
