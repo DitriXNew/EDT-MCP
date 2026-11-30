@@ -16,6 +16,8 @@ RESPONSE SHAPE
 JSON tool (getResponseType() == JSON); payload in r.structured:
   success:  {"success": true, "resolvedLogDir", "infobaseType", "format",
              "matched", "scanned", "returned", "limit", "offset", "truncated",
+             "newestEventIso", "logModifiedIso",           # always when a record was decoded
+             "skippedRecords", "incompleteTail", "warnings": [...],  # only when non-zero/true/non-empty
              "events": [{"date","severity","severityPresentation","user","computer",
                          "application","event","comment","metadata",
                          "metadataUuid","session","data"}]}
@@ -27,6 +29,10 @@ The negative matrix is CI-safe: those branches validate/resolve BEFORE reading a
 (no live infobase, no real 1Cv8Log needed) and are the primary assertions here. A REAL
 query needs an actual 1Cv8Log directory, so it is gated behind EDT_MCP_EVENT_LOG_DIR
 (a path to a text-format 1Cv8Log) and SKIPPED otherwise — an attended/live check.
+
+The #1052 staleness/incompleteness diagnostics (newestEventIso, warnings, incompleteTail,
+skippedRecords) need a log with a controlled end; no fixture log exists in CI, so they are
+covered by unit tests (EventLogReaderTest, GetEventLogToolTest) and only sanity-checked live here.
 
 get_event_log is read-only and never writes the project tree: assert_no_diff() on all
 CI-safe paths.
@@ -110,6 +116,10 @@ def test_live_query_returns_events_from_a_real_log():
                 "returned", "limit", "offset", "truncated", "events"):
         if key not in s:
             raise AssertionError("structuredContent missing %r: %r" % (key, s))
+    if s.get("scanned") and "newestEventIso" not in s:
+        raise AssertionError("scanned records but no newestEventIso: %r" % (s,))
+    if "warnings" in s and not (isinstance(s["warnings"], list) and s["warnings"]):
+        raise AssertionError("warnings must be a non-empty list when present: %r" % (s,))
     events = s.get("events") or []
     if len(events) > 5:
         raise AssertionError("limit=5 must cap the page, got %d events" % len(events))

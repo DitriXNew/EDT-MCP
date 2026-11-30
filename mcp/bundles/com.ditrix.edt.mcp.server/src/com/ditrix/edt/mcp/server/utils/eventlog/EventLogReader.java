@@ -9,6 +9,9 @@ package com.ditrix.edt.mcp.server.utils.eventlog;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -50,6 +53,9 @@ public final class EventLogReader
     /** Default ceiling on the number of records scanned before the read is truncated. */
     public static final int DEFAULT_TOTAL_SCAN_CAP = 1_000_000;
 
+    /** ISO local date-time with seconds always present (the ISO_* constants drop zero seconds). */
+    private static final DateTimeFormatter MODIFIED_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+
     /** The reference dictionary file name every legacy text-format log carries. */
     public static final String LGF_NAME = "1Cv8.lgf";
 
@@ -88,12 +94,45 @@ public final class EventLogReader
         /** {@code true} when the scan cap was hit and the result may be incomplete. */
         public final boolean truncated;
 
+        /**
+         * Date of the newest record decoded from the files read, ISO {@code YYYY-MM-DDThh:mm:ss},
+         * independent of the filters; {@code null} when no record was decoded.
+         */
+        public final String newestEventIso;
+
+        /**
+         * Last-modified time of the newest {@code *.lgp} in the directory, ISO, in the local time
+         * zone of the host running the plugin; {@code null} when there is no partition.
+         */
+        public final String logModifiedIso;
+
+        /** Complete records that could not be decoded (short, non-list, bad date) and were dropped. */
+        public final long skippedRecords;
+
+        /** {@code true} when a partition ended inside a record (a live-write or truncated file). */
+        public final boolean incompleteTail;
+
+        /** Human-readable notes on a log that looks stale, cut short or partly undecodable; may be empty. */
+        public final List<String> warnings;
+
         public Page(List<EventRecord> records, long matchedTotal, long scanned, boolean truncated)
+        {
+            this(records, matchedTotal, scanned, truncated, null, null, 0L, false, Collections.emptyList());
+        }
+
+        public Page(List<EventRecord> records, long matchedTotal, long scanned, boolean truncated,
+            String newestEventIso, String logModifiedIso, long skippedRecords, boolean incompleteTail,
+            List<String> warnings)
         {
             this.records = records;
             this.matchedTotal = matchedTotal;
             this.scanned = scanned;
             this.truncated = truncated;
+            this.newestEventIso = newestEventIso;
+            this.logModifiedIso = logModifiedIso;
+            this.skippedRecords = skippedRecords;
+            this.incompleteTail = incompleteTail;
+            this.warnings = warnings;
         }
     }
 
@@ -132,6 +171,15 @@ public final class EventLogReader
 
         /** Whether the scan cap stopped the walk early. */
         boolean truncated;
+
+        /** Complete records dropped at decoding, across the partitions read. */
+        long skipped;
+
+        /** Whether any partition ended inside a record. */
+        boolean incompleteTail;
+
+        /** Newest decoded record date across the partitions read ({@code 0} = none). */
+        long newestDateRaw;
     }
 
     private final LgfParser lgfParser;
@@ -171,7 +219,87 @@ public final class EventLogReader
 
         ScanState state = scanPartitions(partitions, lgp, filter, q.descending, window);
         List<EventRecord> pageRecords = slicePage(state.buffer, q.descending, window);
-        return new Page(pageRecords, state.matched, state.scanned, state.truncated);
+        String newestIso = state.newestDateRaw > 0 ? LgpParser.toIso(state.newestDateRaw) : null;
+        Path newestPartition = newestPartition(logDir);
+        String modifiedIso = newestPartition == null ? null : modifiedIso(newestPartition);
+        List<String> warnings = buildWarnings(q, state, newestIso, modifiedIso,
+            newestPartition != null && partitions.contains(newestPartition));
+        return new Page(pageRecords, state.matched, state.scanned, state.truncated, newestIso, modifiedIso,
+            state.skipped, state.incompleteTail, warnings);
+    }
+
+    /**
+     * Builds the warnings that keep a stale, cut-short or partly undecodable log from reading as
+     * "no events". Silent when the requested window lies inside the log.
+     *
+     * @param q the query
+     * @param state the scan accumulator
+     * @param newestIso the newest decoded record date, or {@code null}
+     * @param modifiedIso the last-modified time of the newest partition, or {@code null}
+     * @param newestPartitionRead whether the directory's newest partition was among those read
+     * @return the warnings (possibly empty)
+     */
+    private static List<String> buildWarnings(EventLogQuery q, ScanState state, String newestIso,
+        String modifiedIso, boolean newestPartitionRead)
+    {
+        List<String> warnings = new ArrayList<>();
+        if (newestIso == null)
+        {
+            warnings.add("No decodable events were found in the log files read.");
+        }
+        else if (!state.truncated && newestPartitionRead && q.dateFromRaw > 0
+            && q.dateFromRaw > state.newestDateRaw)
+        {
+            // The log ends before the requested window: either nothing happened or the files
+            // lack the recent tail (not flushed by 1C yet, or an outdated copy).
+            warnings.add("The log ends at " + newestIso
+                + (modifiedIso == null ? "" : " (file modified " + modifiedIso + ")")
+                + "; there are no events after it in the files read. 1C may not have flushed"
+                + " newer events to disk yet, or logDir holds an outdated copy.");
+        }
+        if (state.incompleteTail)
+        {
+            warnings.add("A log file ends in the middle of a record (still being written or"
+                + " truncated); the last event may be missing or incomplete.");
+        }
+        if (state.skipped > 0)
+        {
+            warnings.add(state.skipped + " record(s) could not be decoded and were skipped.");
+        }
+        return warnings;
+    }
+
+    /**
+     * Finds the newest {@code *.lgp} of the directory (the file the log is appended to).
+     *
+     * @param logDir the log directory
+     * @return the newest partition, or {@code null} when there is none
+     * @throws EventLogException if the directory cannot be listed
+     */
+    private static Path newestPartition(Path logDir) throws EventLogException
+    {
+        List<Path> all = listPartitionsInRange(logDir, 0L, 99999999999999L, true);
+        return all.isEmpty() ? null : all.get(0);
+    }
+
+    /**
+     * Formats a file's last-modified time as local ISO, or {@code null} when it cannot be read.
+     *
+     * @param file the file
+     * @return the {@code YYYY-MM-DDThh:mm:ss} time in the host's zone, or {@code null}
+     */
+    private static String modifiedIso(Path file)
+    {
+        try
+        {
+            LocalDateTime t = LocalDateTime.ofInstant(Files.getLastModifiedTime(file).toInstant(),
+                ZoneId.systemDefault());
+            return t.format(MODIFIED_FORMAT);
+        }
+        catch (IOException e)
+        {
+            return null;
+        }
     }
 
     /**
@@ -251,13 +379,16 @@ public final class EventLogReader
             final Deque<EventRecord> partRing = descending ? new ArrayDeque<>() : null;
             try
             {
-                long here = lgp.stream(part, filter, ev ->
+                LgpParser.Stats here = lgp.stream(part, filter, ev ->
                 {
                     long ord = state.matched++;
                     bufferMatch(ev, ord, descending, partRing, state.buffer, window);
                     return true;
                 });
-                state.scanned += here;
+                state.scanned += here.tokenized;
+                state.skipped += here.skipped;
+                state.incompleteTail |= here.incompleteTail;
+                state.newestDateRaw = Math.max(state.newestDateRaw, here.newestDateRaw);
             }
             catch (IOException e)
             {

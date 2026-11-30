@@ -2799,14 +2799,23 @@
         "format": {
           "type": "string"
         },
+        "incompleteTail": {
+          "type": "boolean"
+        },
         "infobaseType": {
           "type": "string"
         },
         "limit": {
           "type": "integer"
         },
+        "logModifiedIso": {
+          "type": "string"
+        },
         "matched": {
           "type": "integer"
+        },
+        "newestEventIso": {
+          "type": "string"
         },
         "offset": {
           "type": "integer"
@@ -2820,11 +2829,20 @@
         "scanned": {
           "type": "integer"
         },
+        "skippedRecords": {
+          "type": "integer"
+        },
         "success": {
           "type": "boolean"
         },
         "truncated": {
           "type": "boolean"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [

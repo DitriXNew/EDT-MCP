@@ -135,6 +135,21 @@ public class GetEventLogTool implements IMcpTool
     /** Output key: whether the scan hit its cap and stopped early (matched/scanned are then lower bounds). */
     private static final String KEY_TRUNCATED = "truncated"; //$NON-NLS-1$
 
+    /** Output key: date of the newest event decoded from the files read, regardless of the filters. */
+    private static final String KEY_NEWEST_EVENT = "newestEventIso"; //$NON-NLS-1$
+
+    /** Output key: last-modified time of the newest {@code *.lgp} file (host local time). */
+    private static final String KEY_LOG_MODIFIED = "logModifiedIso"; //$NON-NLS-1$
+
+    /** Output key: records that could not be decoded and were dropped (present only when above zero). */
+    private static final String KEY_SKIPPED = "skippedRecords"; //$NON-NLS-1$
+
+    /** Output key: a log file ended inside a record (present only when true). */
+    private static final String KEY_INCOMPLETE_TAIL = "incompleteTail"; //$NON-NLS-1$
+
+    /** Output key: notes on a stale, cut-short or partly undecodable log (present only when non-empty). */
+    private static final String KEY_WARNINGS = "warnings"; //$NON-NLS-1$
+
     /** Output key: the page of parsed events. */
     private static final String KEY_EVENTS = "events"; //$NON-NLS-1$
 
@@ -234,6 +249,19 @@ public class GetEventLogTool implements IMcpTool
             .integerProperty(KEY_OFFSET, "The offset applied.") //$NON-NLS-1$
             .booleanProperty(KEY_TRUNCATED,
                 "True if the scan hit its cap and stopped early (matched/scanned are lower bounds).") //$NON-NLS-1$
+            .stringProperty(KEY_NEWEST_EVENT,
+                "Date of the newest event in the log files read, ignoring filters (ISO). Compare with " //$NON-NLS-1$
+                + "the period you asked for; omitted when no event was decoded.") //$NON-NLS-1$
+            .stringProperty(KEY_LOG_MODIFIED,
+                "Last-modified time of the newest *.lgp file, ISO, host local time.") //$NON-NLS-1$
+            .integerProperty(KEY_SKIPPED,
+                "Records that could not be decoded and were dropped; present only when above zero.") //$NON-NLS-1$
+            .booleanProperty(KEY_INCOMPLETE_TAIL,
+                "True when a log file ends inside a record (still being written, or truncated); " //$NON-NLS-1$
+                + "present only when true.") //$NON-NLS-1$
+            .stringArrayProperty(KEY_WARNINGS,
+                "Read this: the log ends before the requested period (no events may mean a stale " //$NON-NLS-1$
+                + "or unflushed log), ends mid-record, or had undecodable records. Absent when none.") //$NON-NLS-1$
             .objectArrayProperty(KEY_EVENTS,
                 "The page of events: {date, severity, severityPresentation, user, computer, application, " //$NON-NLS-1$
                 + "event, comment, metadata, metadataUuid, session, data}.") //$NON-NLS-1$
@@ -298,7 +326,7 @@ public class GetEventLogTool implements IMcpTool
             events.add(toEventMap(record));
         }
 
-        return ToolResult.success()
+        ToolResult result = ToolResult.success()
             .put(KEY_RESOLVED_LOG_DIR, resolvedDir.toString())
             .put(KEY_INFOBASE_TYPE, infobaseType)
             .put(KEY_FORMAT, FORMAT_TEXT_2_0)
@@ -307,9 +335,29 @@ public class GetEventLogTool implements IMcpTool
             .put(KEY_RETURNED, events.size())
             .put(McpKeys.LIMIT, query.limit)
             .put(KEY_OFFSET, query.offset)
-            .put(KEY_TRUNCATED, page.truncated)
-            .put(KEY_EVENTS, events)
-            .toJson();
+            .put(KEY_TRUNCATED, page.truncated);
+        // Diagnostics of the log itself; the optional ones appear only when they carry a signal.
+        if (page.newestEventIso != null)
+        {
+            result.put(KEY_NEWEST_EVENT, page.newestEventIso);
+        }
+        if (page.logModifiedIso != null)
+        {
+            result.put(KEY_LOG_MODIFIED, page.logModifiedIso);
+        }
+        if (page.skippedRecords > 0)
+        {
+            result.put(KEY_SKIPPED, page.skippedRecords);
+        }
+        if (page.incompleteTail)
+        {
+            result.put(KEY_INCOMPLETE_TAIL, true);
+        }
+        if (!page.warnings.isEmpty())
+        {
+            result.put(KEY_WARNINGS, page.warnings);
+        }
+        return result.put(KEY_EVENTS, events).toJson();
     }
 
     /** The outcome of assembling the filter/pagination query: the query, or a ready error JSON. */

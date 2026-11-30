@@ -11,6 +11,9 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -106,7 +109,8 @@ public class GetEventLogToolTest
         String schema = new GetEventLogTool().getOutputSchema();
         assertNotNull(schema);
         for (String field : new String[] {"success", "resolvedLogDir", "infobaseType", "format", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "matched", "scanned", "returned", "limit", "offset", "truncated", "events"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+            "matched", "scanned", "returned", "limit", "offset", "truncated", "events", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
+            "newestEventIso", "logModifiedIso", "skippedRecords", "incompleteTail", "warnings"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
         {
             assertTrue("outputSchema must declare " + field, schema.contains("\"" + field + "\"")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
@@ -203,5 +207,42 @@ public class GetEventLogToolTest
         assertTrue("invalid session must echo the bad value", result.contains("not-a-number")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("invalid session must name the session parameter", //$NON-NLS-1$
             result.toLowerCase().contains("session")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testStaleLogSurfacesNewestEventAndWarning() throws Exception
+    {
+        // A log that ends before the requested period must say so instead of reading as "no events".
+        Path dir = Files.createTempDirectory("evlog-tool"); //$NON-NLS-1$
+        Path lgf = dir.resolve("1Cv8.lgf"); //$NON-NLS-1$
+        Path lgp = dir.resolve("20250210000000.lgp"); //$NON-NLS-1$
+        try
+        {
+            Files.writeString(lgf, "1CV8LOG(ver 2.0)\nuuid\n\n" //$NON-NLS-1$
+                + "{1,00000000-0000-0000-0000-000000000000,\"\",1},\n" //$NON-NLS-1$
+                + "{2,\"PC-01\",1},\n{3,\"1CV8C\",1},\n{4,\"_$Session$_.Start\",1}\n", //$NON-NLS-1$
+                StandardCharsets.UTF_8);
+            Files.writeString(lgp, "1CV8LOG(ver 2.0)\nuuid\n\n" //$NON-NLS-1$
+                + "{20261126111513,N,{0,0},1,1,1,100,1,I,\"a\",0,{0},\"\",1,1,1,5,0,{0}}\n", //$NON-NLS-1$
+                StandardCharsets.UTF_8);
+            Map<String, String> params = new HashMap<>();
+            params.put("logDir", dir.toString()); //$NON-NLS-1$
+            params.put("from", "2026-11-26T15:55:00"); //$NON-NLS-1$ //$NON-NLS-2$
+
+            String result = new GetEventLogTool().execute(params);
+
+            assertTrue(result, result.contains("\"matched\":0")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"newestEventIso\":\"2026-11-26T11:15:13\"")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"logModifiedIso\"")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"warnings\":[\"The log ends at 2026-11-26T11:15:13")); //$NON-NLS-1$
+            assertFalse(result, result.contains("\"skippedRecords\"")); //$NON-NLS-1$
+            assertFalse(result, result.contains("\"incompleteTail\"")); //$NON-NLS-1$
+        }
+        finally
+        {
+            Files.deleteIfExists(lgp);
+            Files.deleteIfExists(lgf);
+            Files.deleteIfExists(dir);
+        }
     }
 }

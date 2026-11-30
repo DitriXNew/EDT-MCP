@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.utils.eventlog;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -406,6 +407,127 @@ public class EventLogReaderTest
         List<Path> ps = EventLogReader.listPartitionsInRange(dir, 0L, 99999999999999L, true);
         assertEquals(2, ps.size());
         assertEquals("20260602000000.lgp", ps.get(0).getFileName().toString());
+    }
+
+    // ----------------------------------------------------------------------------
+    // Staleness / incompleteness diagnostics (#1052)
+    // ----------------------------------------------------------------------------
+
+    @Test
+    public void logEndsBeforeRequestedWindow_reportsNewestEventAndWarns() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        writeLgp(dir, "20250210000000.lgp", List.of(
+            evt(20261126111507L, "I", 2, 1, "a", 5),
+            evt(20261126111513L, "I", 2, 1, "b", 5)));
+
+        EventLogQuery q = new EventLogQuery().from("2026-11-26T15:55:00");
+        q.limit = 3;
+        q.descending = true;
+        EventLogReader.Page page = new EventLogReader().read(dir, q);
+
+        assertEquals(0, page.matchedTotal);
+        assertEquals(2, page.scanned);
+        assertFalse(page.truncated);
+        assertEquals("2026-11-26T11:15:13", page.newestEventIso);
+        assertNotNull(page.logModifiedIso);
+        assertEquals(1, page.warnings.size());
+        String w = page.warnings.get(0);
+        assertTrue(w, w.contains("ends at 2026-11-26T11:15:13"));
+        assertTrue(w, w.contains("file modified " + page.logModifiedIso));
+        assertEquals(0, page.skippedRecords);
+        assertFalse(page.incompleteTail);
+    }
+
+    @Test
+    public void windowInsideLog_noWarningAndNewestIgnoresFilters() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        writeLgp(dir, "20250210000000.lgp", List.of(
+            evt(20261126111507L, "I", 2, 1, "a", 5),
+            evt(20261126111513L, "I", 2, 1, "b", 5)));
+
+        EventLogQuery q = new EventLogQuery().from("2026-11-26T11:00:00");
+        q.commentContains = "a";
+        EventLogReader.Page page = new EventLogReader().read(dir, q);
+
+        assertEquals(1, page.matchedTotal);
+        // The newest event is reported even though the filter dropped it.
+        assertEquals("2026-11-26T11:15:13", page.newestEventIso);
+        assertTrue(page.warnings.toString(), page.warnings.isEmpty());
+    }
+
+    @Test
+    public void openWindow_noStalenessWarning() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        writeLgp(dir, "20250210000000.lgp", List.of(evt(20261126111507L, "I", 2, 1, "a", 5)));
+
+        EventLogReader.Page page = new EventLogReader().read(dir, new EventLogQuery());
+
+        assertEquals(1, page.matchedTotal);
+        assertTrue(page.warnings.toString(), page.warnings.isEmpty());
+    }
+
+    @Test
+    public void fileEndingInsideRecord_flagsIncompleteTailAndWarns() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        String torn = evt(20261126111513L, "I", 2, 1, "b", 5);
+        Files.writeString(dir.resolve("20250210000000.lgp"),
+            "1CV8LOG(ver 2.0)\nuuid\n\n" + evt(20261126111507L, "I", 2, 1, "a", 5) + ",\n"
+                + torn.substring(0, torn.length() / 2),
+            StandardCharsets.UTF_8);
+
+        EventLogReader.Page page = new EventLogReader().read(dir, new EventLogQuery());
+
+        assertTrue(page.incompleteTail);
+        // The torn record is reported as incompleteTail, not additionally as a skipped record.
+        assertEquals(0, page.skippedRecords);
+        assertEquals(2, page.scanned);
+        assertEquals(1, page.matchedTotal);
+        assertEquals(1, page.warnings.size());
+        assertTrue(page.warnings.get(0), page.warnings.get(0).contains("middle of a record"));
+    }
+
+    @Test
+    public void completeRecordWithTooFewFields_countedAsSkipped() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        writeLgp(dir, "20250210000000.lgp", List.of(
+            evt(20261126111507L, "I", 2, 1, "a", 5),
+            "{20261126111508,N,{0,0},2,1,1}",
+            evt(20261126111513L, "I", 2, 1, "b", 5)));
+
+        EventLogReader.Page page = new EventLogReader().read(dir, new EventLogQuery());
+
+        assertEquals(3, page.scanned);
+        assertEquals(2, page.matchedTotal);
+        assertEquals(1, page.skippedRecords);
+        assertFalse(page.incompleteTail);
+        assertEquals(1, page.warnings.size());
+        assertTrue(page.warnings.get(0), page.warnings.get(0).startsWith("1 record(s)"));
+    }
+
+    @Test
+    public void laterPartitionNotRead_noStalenessWarning() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        writeLgp(dir, "20260601000000.lgp", List.of(evt(20260601090000L, "I", 2, 1, "a", 1)));
+        writeLgp(dir, "20260603000000.lgp", List.of(evt(20260603090000L, "I", 2, 1, "b", 1)));
+
+        // from lies after the first partition's last event but a newer partition exists.
+        EventLogQuery q = new EventLogQuery().from("2026-06-01T10:00:00").to("2026-06-02");
+        EventLogReader.Page page = new EventLogReader().read(dir, q);
+
+        assertEquals(0, page.matchedTotal);
+        assertTrue(page.warnings.toString(), page.warnings.isEmpty());
     }
 
     // ----------------------------------------------------------------------------

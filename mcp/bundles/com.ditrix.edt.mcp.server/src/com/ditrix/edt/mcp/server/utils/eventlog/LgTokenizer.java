@@ -39,6 +39,7 @@ public final class LgTokenizer
     private final Reader in;
     private int peeked = NONE;
     private long pos;
+    private boolean endedInsideRecord;
 
     /** Sentinel for "nothing peeked yet" ({@code -2}, distinct from {@code -1} = EOF). */
     private static final int NONE = -2;
@@ -52,6 +53,18 @@ public final class LgTokenizer
     public long pos()
     {
         return this.pos;
+    }
+
+    /**
+     * Whether end of input was hit inside a {@code {...}} list or a string, i.e. the last
+     * record returned by {@link #nextRecord()} is cut short (a live-write or truncated file).
+     * Diagnostic only: it does not change what the tokenizer returns.
+     *
+     * @return {@code true} once an unterminated list/string was met at end of input
+     */
+    public boolean endedInsideRecord()
+    {
+        return this.endedInsideRecord;
     }
 
     /**
@@ -127,6 +140,7 @@ public final class LgTokenizer
             if (c < 0)
             {
                 // EOF inside a list - tolerate a truncated trailing record.
+                this.endedInsideRecord = true;
                 return LgToken.list(items);
             }
             if (c == '}')
@@ -160,6 +174,10 @@ public final class LgTokenizer
             }
             // EOF or an unexpected separator on a live-write boundary: close the list
             // gracefully with what we have rather than crashing the whole read.
+            if (n < 0)
+            {
+                this.endedInsideRecord = true;
+            }
             return LgToken.list(items);
         }
     }
@@ -175,6 +193,7 @@ public final class LgTokenizer
             if (c < 0)
             {
                 // EOF inside a string - return the partial body (truncated trailing record).
+                this.endedInsideRecord = true;
                 return LgToken.string(sb.toString());
             }
             if (c == '"')
