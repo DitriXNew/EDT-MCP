@@ -1,6 +1,6 @@
 # write_module_source
 
-Create or edit BSL source, or remove a blank object/manager module. Parameters and examples: get_tool_guide('write_module_source').
+Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT markers and newMarkers. Parameters and examples: get_tool_guide('write_module_source').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -22,6 +22,7 @@ Create or edit BSL source, or remove a blank object/manager module. Parameters a
 | expectedSource | — | string | Lost-update guard for mode=replace: the module content you last read; mismatch rejects. |
 | overwrite | — | boolean | Force mode=replace over an existing module without an expectedSource check (default false). |
 | expectedHash | — | string | Lost-update guard: the hash from the read that produced your edit. The write is rejected if the module changed since; required for every method-targeted mode and deleteMethods/deleteModule. |
+| awaitMarkers | — | boolean | Wait for EDT's validation and return the module's markers (default true); false returns at once. |
 
 ## Guide
 Edit one metadata object module (`.bsl` under `src/`) using nine modes, syntax validation and lost-update guards.
@@ -67,6 +68,7 @@ Passing both is rejected; passing neither is rejected. `moduleType` is meaningfu
 | `expectedSource` | mode=replace | lost-update guard. |
 | `overwrite` | mode=replace | force without expectedSource. |
 | `expectedHash` | any mode | cheap lost-update guard; REQUIRED for all method-targeted modes, deleteMethods and deleteModule. |
+| `awaitMarkers` | optional | default true: wait for EDT's validation and return the module's markers (see EDT markers of the written module); false returns at once without reading them. |
 
 ## moduleType to path
 
@@ -205,6 +207,18 @@ Insert a new method before an existing anchor:
 - New BSL files are written with a UTF-8 BOM; existing files keep their BOM state.
 - `source` is `\r\n`->`\n` normalized and a module with code always ends with a newline; a module left with no lines (every method deleted) is written empty.
 - In an extension, writing the module of an ADOPTED object also switches that module's state from `None` to `Extended` and exports the object's `.mdo`; `Checked`, `Notify` and a missing extension block are left as they are (see Modules of adopted objects).
+
+## EDT markers of the written module
+
+After a successful write (every mode except `deleteModule`) the call waits for EDT to validate the written module and reports its markers. The wait is bounded: about 10 s in total for the workspace build and the validation, plus at most one more bounded marker read. The build wait covers the whole workspace's automatic build - Eclipse has no per-project build wait - so on a busy workspace it can run out the budget. Pass `awaitMarkers=false` to skip all of it: the call returns as soon as the write is done, nothing is read, and the frontmatter carries `markersSkipped: true` instead of the keys below.
+
+- Frontmatter: `markerCount` (all markers of the module after the write), `newMarkerCount` (markers the write added), `markersIncomplete` (`true` when EDT's validation was not confirmed finished) and, when incomplete, `markersIncompleteReason`: `validationPending` (not finished within the budget, or the model was busy), `validationUnobservable`, `autoBuildDisabled` (Eclipse automatic build is off, so EDT has not seen the write yet), `checksDisabled`, `readFailed`.
+- Body: the sentence `EDT validation of the written module finished: N markers (M new).`, then a `New markers` table and a `Markers` table (Severity, Check, Line, Message; most severe first, at most 20 rows each).
+- `New markers` are matched by `checkId` + `message` as a multiset against the module's markers read just before the write; the line number is not compared, because the edit shifts lines. Being a multiset, a marker the edit removed and a marker the edit added with the same `checkId` and `message` cancel each other: neither is reported. A marker the edit fixed is in neither table. A message that quotes a line or a name the edit changed reads as one fixed marker plus one new one.
+- When the markers before the write could not be read, `newMarkerCount` is absent and the sentence says the new ones are unknown; `Markers` is still reported.
+- `markersIncomplete: true` means an empty or short list is NOT clean: re-check with `get_project_errors` `modulePaths`.
+- The write is never blocked or rolled back by markers. They are the module's own markers only; problems the edit causes in other modules or objects are not included.
+- The markers before the write are those EDT knew at that moment; if an earlier write to the same module was still being validated, `newMarkers` can include markers that belong to it.
 
 ## Addressing the module
 
