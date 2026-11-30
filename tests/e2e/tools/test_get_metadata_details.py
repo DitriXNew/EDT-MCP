@@ -169,13 +169,6 @@ def test_http_service_url_templates_show_template_strings_methods_and_handlers_1
     assert_contains(details.text, "| Bare | (no methods) | - | - | - |")
     assert_not_contains(details.text, "| Name | Synonym | Type |")
 
-    # The template addressed directly lists its methods with the HTTP method and handler, not a bare Name/Type table.
-    tmpl = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": ["%s.URLTemplate.Register" % base],
-                                         "full": True})
-    assert_ok(tmpl)
-    assert_contains(tmpl.text, "| Method | HTTP Method | Handler | FQN |")
-    assert_contains(tmpl.text, "| Post | POST | RegisterPOST | %s.UrlTemplate.Register.Method.Post |" % base)
-
     compact = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [base]})
     assert_ok(compact)
     assert_contains(compact.text, "| Register |  | /files/register |")

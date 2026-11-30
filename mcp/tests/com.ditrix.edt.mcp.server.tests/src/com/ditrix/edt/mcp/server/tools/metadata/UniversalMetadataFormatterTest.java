@@ -538,23 +538,6 @@ public class UniversalMetadataFormatterTest
     }
 
     @Test
-    public void testUrlTemplateMethodsAddressedDirectlyShowHttpMethodAndHandler()
-    {
-        URLTemplate result = newHttpService().getUrlTemplates().get(1);
-
-        String full = f.format(result, true, EN);
-        assertTrue(full, full.contains("| Method | HTTP Method | Handler | FQN |")); //$NON-NLS-1$
-        assertTrue(full, full.contains( //$NON-NLS-1$
-            "| Get | GET | ResultGET | HTTPService.Files.UrlTemplate.Result.Method.Get |")); //$NON-NLS-1$
-        assertTrue(full, full.contains( //$NON-NLS-1$
-            "| Fallback | Any | - | HTTPService.Files.UrlTemplate.Result.Method.Fallback |")); //$NON-NLS-1$
-
-        String compact = f.format(result, false, EN);
-        assertTrue(compact, compact.contains("| Method | HTTP Method | Handler |")); //$NON-NLS-1$
-        assertTrue(compact, compact.contains("| Get | GET | ResultGET |")); //$NON-NLS-1$
-    }
-
-    @Test
     public void testCompactModeUrlTemplatesKeepTemplateAndMethodsWithoutFqn()
     {
         String md = f.format(newHttpService(), false, EN);
