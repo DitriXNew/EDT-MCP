@@ -436,6 +436,7 @@ jobs:
             -vmargs \
             "-javaagent:$JACOCO_AGENT=output=tcpserver,address=127.0.0.1,port=6300,includes=com.ditrix.edt.mcp.*" \
             -Xmx4g \
+            -XX:-OmitStackTraceInFastThrow \
             "-Dosgi.requiredJavaVersion=$EDT_JAVA" \
             -Dorg.osgi.framework.bundle.parent=ext \
             -Dosgi.module.lock.timeout=240 \

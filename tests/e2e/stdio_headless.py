@@ -24,7 +24,7 @@ def launch_command(java, install, workspace):
     launchers = list((install / "plugins").glob("org.eclipse.equinox.launcher_*.jar"))
     if len(launchers) != 1:
         raise AssertionError("Expected one installed Equinox launcher")
-    return [str(java), "-Xmx4g", "-Djava.awt.headless=true", "-Dedt.mcp.stdioOnly=true",
+    return [str(java), "-Xmx4g", "-XX:-OmitStackTraceInFastThrow", "-Djava.awt.headless=true", "-Dedt.mcp.stdioOnly=true",
             "-Dedt.mcp.headlessIdleMinutes=1", "-Dorg.osgi.framework.bundle.parent=ext",
             "-Dosgi.module.lock.timeout=240", "--add-modules=ALL-SYSTEM",
             *["--add-opens=java.base/" + package + "=ALL-UNNAMED" for package in
