@@ -60,8 +60,8 @@ public class ImportExistingProjectTool implements IMcpTool
     private static final String KEY_BASE_PROJECT = "baseProject"; //$NON-NLS-1$
     private static final String KEY_OUTSIDE_WORKSPACE = "outsideWorkspace"; //$NON-NLS-1$
 
-    /** The three leading numeric parts of a manifest runtime such as {@code 8.3.27} or {@code 8.3.27.1859}. */
-    private static final Pattern RUNTIME_PREFIX = Pattern.compile("^(\\d+\\.\\d+\\.\\d+)(?:\\..*)?$"); //$NON-NLS-1$
+    /** A manifest runtime: three numeric parts, optionally followed by a numeric build, e.g. {@code 8.3.27.1859}. */
+    private static final Pattern RUNTIME_PREFIX = Pattern.compile("^(\\d+\\.\\d+\\.\\d+)(?:\\.\\d+)?$"); //$NON-NLS-1$
 
     /** This tool's advice after a name collision. */
     private static final String NO_RENAME_ADVICE = "This tool does not rename: the name comes from the " //$NON-NLS-1$
@@ -237,16 +237,28 @@ public class ImportExistingProjectTool implements IMcpTool
         boolean ready;
         try
         {
-            ready = ImportConfigurationFromXmlTool.pollUntilReady(imported, lifecycle,
-                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startBudgetMs), () -> false);
+            try
+            {
+                ready = ImportConfigurationFromXmlTool.pollUntilReady(imported, lifecycle,
+                    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startBudgetMs), () -> false);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                ready = false;
+            }
+            // The project may have become ready in the last instant of the wait.
+            ready |= lifecycle.isStarted(imported) && lifecycle.hasDtProject(imported);
         }
-        catch (InterruptedException e)
+        catch (RuntimeException e)
         {
-            Thread.currentThread().interrupt();
-            ready = false;
+            // The project is already created and open: the caller must not retry the import.
+            Activator.logError(NAME + ": readiness check of " + folder.name() + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.markErrorAfterMutation(ToolResult.error("The project '" + folder.name() //$NON-NLS-1$
+                + "' is registered, but EDT failed while checking whether it has started: " //$NON-NLS-1$
+                + PlatformFailures.describe(e) + ". The project is registered; check list_projects " //$NON-NLS-1$
+                + "and do not repeat the import.").toJson()); //$NON-NLS-1$
         }
-        // The project may have become ready in the last instant of the wait.
-        ready |= lifecycle.isStarted(imported) && lifecycle.hasDtProject(imported);
         return renderAnswer(folder, ready, startBudgetMs, outsideWorkspace, reopened);
     }
 
@@ -306,10 +318,17 @@ public class ImportExistingProjectTool implements IMcpTool
         {
             return null;
         }
-        Matcher matcher = RUNTIME_PREFIX.matcher(folder.runtimeVersion());
-        if (!matcher.matches())
+        String declared = folder.runtimeVersion();
+        if (declared.isEmpty())
         {
             return null;
+        }
+        Matcher matcher = RUNTIME_PREFIX.matcher(declared);
+        if (!matcher.matches())
+        {
+            return ToolResult.error("The project '" + folder.name() + "' has an invalid Runtime-Version '" //$NON-NLS-1$ //$NON-NLS-2$
+                + declared + "' in DT-INF/PROJECT.PMF. Expected three numeric parts such as '8.3.27' " //$NON-NLS-1$
+                + "(optionally followed by a numeric build). Fix it there, then retry.").toJson(); //$NON-NLS-1$
         }
         String problem = ProjectImportValidation.validateRuntimeVersion(matcher.group(1), "Runtime-Version", //$NON-NLS-1$
             "DT-INF/PROJECT.PMF of the project declares it: use an EDT that supports this runtime, " //$NON-NLS-1$
@@ -324,6 +343,18 @@ public class ImportExistingProjectTool implements IMcpTool
     private static String baseProjectRefusal(ExistingProjectFolder folder)
     {
         String base = folder.baseProject();
+        if (folder.kind() == ExistingProjectFolder.Kind.CONFIGURATION && base != null)
+        {
+            return ToolResult.error("The configuration '" + folder.name() + "' declares Base-Project '" + base //$NON-NLS-1$ //$NON-NLS-2$
+                + "' in DT-INF/PROJECT.PMF, but a configuration depends on no other project. " //$NON-NLS-1$
+                + "Remove Base-Project there, or fix the project kind in .project, then retry.").toJson(); //$NON-NLS-1$
+        }
+        if (folder.kind() == ExistingProjectFolder.Kind.EXTENSION && base == null)
+        {
+            return ToolResult.error("The extension '" + folder.name() + "' declares no Base-Project in " //$NON-NLS-1$ //$NON-NLS-2$
+                + "DT-INF/PROJECT.PMF: an extension is linked to the configuration it extends. " //$NON-NLS-1$
+                + "Add Base-Project there (use list_projects to find the configuration), then retry.").toJson(); //$NON-NLS-1$
+        }
         if (base == null)
         {
             return null;

@@ -20,6 +20,7 @@ name, an already imported folder, a missing Base-Project.
 Every test asserts assert_no_diff(): nothing here may touch the committed fixtures.
 """
 
+import hashlib
 import os
 import re
 import shutil
@@ -44,6 +45,37 @@ from harness import (
 )
 
 TOOL = "import_existing_project"
+
+
+# Files EDT may legitimately ADD to a project folder while it is registered. Anything else new,
+# and any change to or loss of a file that existed before the import, fails the test.
+# .settings/: EDT writes per-project Eclipse preferences when it opens a project.
+_EDT_MAY_ADD_PREFIXES = (".settings/",)
+
+
+def _tree_snapshot(folder):
+    """Map of every file under folder (relative POSIX path) to the SHA-256 of its content."""
+    snapshot = {}
+    for current, _dirs, files in os.walk(folder):
+        for filename in files:
+            full = os.path.join(current, filename)
+            rel = os.path.relpath(full, folder).replace(os.sep, "/")
+            with open(full, "rb") as handle:
+                snapshot[rel] = hashlib.sha256(handle.read()).hexdigest()
+    return snapshot
+
+
+def _assert_tree_kept(before, folder, ctx):
+    """Every file copied before the import is still there, byte for byte; no unexpected new file."""
+    after = _tree_snapshot(folder)
+    lost = sorted(set(before) - set(after))
+    changed = sorted(rel for rel in before if rel in after and before[rel] != after[rel])
+    added = sorted(rel for rel in set(after) - set(before)
+                   if not rel.startswith(_EDT_MAY_ADD_PREFIXES))
+    assert not lost, "files lost %s: %s" % (ctx, lost)
+    assert not changed, "files changed %s: %s" % (ctx, changed)
+    assert not added, "unexpected new files %s (allowed prefixes: %s): %s" % (
+        ctx, _EDT_MAY_ADD_PREFIXES, added)
 
 
 def _unique_name():
@@ -110,6 +142,8 @@ def _assert_not_in_workspace(name, ctx):
 def test_a_project_folder_is_imported_in_place_and_unregistered_without_losing_files():
     name = _unique_name()
     root, folder = _clone(EXT_OBJECTS_REL, name)
+    before = _tree_snapshot(folder)
+    assert len(before) > 2, "the copied project must hold more than its descriptors: %s" % sorted(before)
     try:
         result = call(TOOL, {"path": folder})
         assert_ok(result, "import the copied project folder")
@@ -152,6 +186,7 @@ def test_a_project_folder_is_imported_in_place_and_unregistered_without_losing_f
         assert os.path.isfile(os.path.join(folder, ".project")), \
             "deleteContent=false must keep the project folder"
         _assert_not_in_workspace(name, "after unregistering")
+        _assert_tree_kept(before, folder, "after unregistering with deleteContent=false")
     finally:
         _cleanup(name, root)
     assert_no_diff("importing a copy changes no fixture")

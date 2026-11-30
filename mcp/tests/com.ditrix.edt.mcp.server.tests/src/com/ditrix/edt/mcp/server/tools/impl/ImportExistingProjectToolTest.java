@@ -303,6 +303,62 @@ public class ImportExistingProjectToolTest
     }
 
     @Test
+    public void testExtensionWithoutBaseIsRefused() throws Exception
+    {
+        Path folder = project(unique(), EXTENSION_NATURE, null);
+        assertRefused(run(folder.toString()), "declares no Base-Project", "extension");
+        assertTrue(registrar.folders.isEmpty());
+    }
+
+    @Test
+    public void testConfigurationWithABaseIsRefusedEvenWhenTheBaseIsOpen() throws Exception
+    {
+        String base = unique();
+        createWorkspaceProject(base).open(new NullProgressMonitor());
+        Path folder = project(unique(), ProjectImportValidation.NATURE_CONFIGURATION, base, "8.3.27");
+        assertRefused(run(folder.toString()), "configuration", "depends on no other project");
+        assertTrue(registrar.folders.isEmpty());
+    }
+
+    @Test
+    public void testMalformedRuntimeVersionIsRefusedBeforeRegistration() throws Exception
+    {
+        for (String runtime : new String[] { "8.3", "8.3.27.bad", "8.3.27.", "8.3.27.1.2", "x.y.z" })
+        {
+            Path folder = project(unique(), ProjectImportValidation.NATURE_CONFIGURATION, null, runtime);
+            assertRefused(run(folder.toString()), "invalid Runtime-Version '" + runtime + "'");
+        }
+        assertTrue("a refusal must never create anything", registrar.folders.isEmpty());
+    }
+
+    @Test
+    public void testConfigurationWithANumericBuildSuffixPassesTheRuntimeSyntax() throws Exception
+    {
+        Path folder = project(unique(), ProjectImportValidation.NATURE_CONFIGURATION, null, "8.5.1.1234");
+        String answer = run(folder.toString(), true);
+        assertEquals(List.of(folder), registrar.folders);
+        assertTrue(answer, answer.contains("kind: configuration"));
+    }
+
+    @Test
+    public void testReadinessCheckFailureAfterRegistrationIsMarkedAsMutated() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        FakeLifecycle lifecycle = new FakeLifecycle(true);
+        lifecycle.failing = true;
+
+        String answer = ImportExistingProjectTool.executeWith(params(folder.toString()), registrar, lifecycle, 0L);
+
+        JsonObject json = JsonParser.parseString(answer).getAsJsonObject();
+        assertFalse(answer, json.get("success").getAsBoolean());
+        assertTrue(answer, json.get("error").getAsString().contains("is registered"));
+        assertTrue(answer, answer.contains("mutationCommitted"));
+        assertEquals(1, registrar.folders.size());
+        assertNull(ImportConfigurationFromXmlTool.importClaimedAt(name));
+    }
+
+    @Test
     public void testRunningImportOfTheSameNameIsRefused() throws Exception
     {
         String name = unique();
@@ -439,6 +495,11 @@ public class ImportExistingProjectToolTest
     /** Writes a project folder: .project with the nature, DT-INF/PROJECT.PMF, src/. */
     private Path project(String name, String nature, String base) throws Exception
     {
+        return project(name, nature, base, "8.5.1");
+    }
+
+    private Path project(String name, String nature, String base, String runtime) throws Exception
+    {
         File root = temporary.newFolder();
         Path folder = root.toPath().resolve(name.replace('/', '_'));
         Files.createDirectories(folder.resolve("DT-INF"));
@@ -448,7 +509,7 @@ public class ImportExistingProjectToolTest
                 + "<nature>org.eclipse.xtext.ui.shared.xtextNature</nature><nature>" + nature + "</nature>"
                 + "</natures></projectDescription>", StandardCharsets.UTF_8);
         Files.writeString(folder.resolve("DT-INF/PROJECT.PMF"),
-            "Manifest-Version: 1.0\nRuntime-Version: 8.5.1\n" + (base == null ? "" : "Base-Project: " + base + "\n"),
+            "Manifest-Version: 1.0\nRuntime-Version: " + runtime + "\n" + (base == null ? "" : "Base-Project: " + base + "\n"),
             StandardCharsets.UTF_8);
         return folder;
     }
@@ -492,6 +553,7 @@ public class ImportExistingProjectToolTest
     private static final class FakeLifecycle implements IImportLifecycle
     {
         private final boolean started;
+        boolean failing;
 
         FakeLifecycle(boolean started)
         {
@@ -519,6 +581,10 @@ public class ImportExistingProjectToolTest
         @Override
         public boolean isStarted(IProject project)
         {
+            if (failing)
+            {
+                throw new IllegalStateException("service is stopping");
+            }
             return started;
         }
 
