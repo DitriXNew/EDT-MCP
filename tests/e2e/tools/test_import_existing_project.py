@@ -138,8 +138,13 @@ def test_a_project_folder_is_imported_in_place_and_unregistered_without_losing_f
         # that it lies outside the workspace: this is the guard for a git clone.
         preview = call("delete_project", {"projectName": name, "deleteContent": True})
         assert_ok(preview, "preview of a content delete")
-        assert_contains(preview.text, folder, "the preview names the folder that would be erased")
-        assert_contains(preview.text, "OUTSIDE", "the preview warns that the folder is outside the workspace")
+        # result.text of a JSON tool is only a "OK - keys: ..." summary; the sentence is in the
+        # structured payload.
+        assert isinstance(preview.structured, dict), "the preview must carry a structured payload"
+        message = str(preview.structured.get("message", ""))
+        assert (folder in message) or (os.path.realpath(folder) in message), \
+            "the preview must name the folder that would be erased (%s), got: %s" % (folder, message)
+        assert_contains(message, "OUTSIDE", "the preview warns that the folder is outside the workspace")
         assert os.path.isdir(folder), "a preview deletes nothing"
 
         gone = call("delete_project", {"projectName": name, "deleteContent": False, "confirm": True})
