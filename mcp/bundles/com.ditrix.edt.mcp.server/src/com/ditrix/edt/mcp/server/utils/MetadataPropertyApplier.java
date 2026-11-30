@@ -1465,7 +1465,7 @@ public final class MetadataPropertyApplier
             return null;
         }
         MdObject targetMd = resolveReferenceTarget(scope, owner, value);
-        String shortSubsystem = targetMd == null ? namesakeRefusal(scope, name, value) : null;
+        String shortSubsystem = targetMd == null ? namesakeRefusal(scope, info.feature, name, value) : null;
         if (shortSubsystem != null)
         {
             return shortSubsystem;
@@ -1546,7 +1546,7 @@ public final class MetadataPropertyApplier
                     + "non-empty FQN string.").toJson(); //$NON-NLS-1$
             }
             MdObject t = resolveReferenceTarget(scope, null, fqn);
-            String shortSubsystem = t == null ? namesakeRefusal(scope, name, fqn) : null;
+            String shortSubsystem = t == null ? namesakeRefusal(scope, info.feature, name, fqn) : null;
             if (shortSubsystem != null)
             {
                 return shortSubsystem;
@@ -1868,12 +1868,18 @@ public final class MetadataPropertyApplier
      * of them - same-named subsystems can live under different parents.
      *
      * @param scope the resolution root
+     * @param feature the reference property; a property whose type admits no subsystem gets no hint
      * @param prop the property name
      * @param fqn the reference value as supplied by the caller, which resolved to nothing
      * @return a JSON error, or {@code null} when the value is not such a short address
      */
-    static String namesakeRefusal(MetadataScope scope, String prop, String fqn)
+    static String namesakeRefusal(MetadataScope scope, EStructuralFeature feature, String prop, String fqn)
     {
+        if (!(feature instanceof EReference)
+            || !((EReference)feature).getEReferenceType().isSuperTypeOf(MdClassPackage.Literals.SUBSYSTEM))
+        {
+            return null;
+        }
         String hint = SubsystemUtils.nestedNamesakesHint(scope, MetadataTypeUtils.normalizeFqn(fqn));
         if (hint.isEmpty())
         {

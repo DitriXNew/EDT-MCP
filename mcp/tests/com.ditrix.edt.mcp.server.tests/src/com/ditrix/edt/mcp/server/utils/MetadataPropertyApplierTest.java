@@ -10,6 +10,7 @@ import org.junit.Test;
 import com._1c.g5.v8.dt.metadata.mdclass.CommandGroup;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com.google.gson.JsonObject;
@@ -228,8 +229,23 @@ public class MetadataPropertyApplierTest
         Subsystem topOrders = nested("Orders", null, config);
         nested("Orders", nested("Sales", null, config), config);
 
-        assertNull(MetadataPropertyApplier.namesakeRefusal(MetadataScope.ofConfiguration(config), "content",
-            "Subsystem.Orders"));
+        assertNull(MetadataPropertyApplier.namesakeRefusal(MetadataScope.ofConfiguration(config),
+            MdClassPackage.Literals.FUNCTIONAL_OPTION__CONTENT, "content", "Subsystem.Orders"));
         assertSame(topOrders, MetadataPropertyApplier.resolveReferenceTarget(config, null, "Subsystem.Orders"));
+    }
+
+    @Test
+    public void shortNestedSubsystemNameGetsNoHintOnAPropertyThatTakesNoSubsystem()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        nested("Orders", nested("Sales", null, config), config);
+        MetadataScope scope = MetadataScope.ofConfiguration(config);
+
+        assertNull("a catalog's forms never hold a subsystem: the generic not-found stands",
+            MetadataPropertyApplier.namesakeRefusal(scope, MdClassPackage.Literals.CATALOG__FORMS, "forms",
+                "Subsystem.Orders"));
+        assertNotNull("the same short name on a property that takes subsystems is still refused with chains",
+            MetadataPropertyApplier.namesakeRefusal(scope, MdClassPackage.Literals.FUNCTIONAL_OPTION__CONTENT,
+                "content", "Subsystem.Orders"));
     }
 }

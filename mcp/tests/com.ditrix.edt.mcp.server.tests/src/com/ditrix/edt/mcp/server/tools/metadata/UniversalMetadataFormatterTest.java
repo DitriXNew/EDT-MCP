@@ -450,6 +450,44 @@ public class UniversalMetadataFormatterTest
             md.contains("| Color | RGB(1, 2, 3) |")); //$NON-NLS-1$
     }
 
+    // ==================== issue #1053: nested subsystem in a reference list ====================
+
+    private static com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption optionWithSubsystems()
+    {
+        com._1c.g5.v8.dt.metadata.mdclass.Subsystem top = MdClassFactory.eINSTANCE.createSubsystem();
+        top.setName("Sales"); //$NON-NLS-1$
+        com._1c.g5.v8.dt.metadata.mdclass.Subsystem child = MdClassFactory.eINSTANCE.createSubsystem();
+        child.setName("Orders"); //$NON-NLS-1$
+        top.getSubsystems().add(child);
+        child.setParentSubsystem(top);
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption option =
+            MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("UseOrders"); //$NON-NLS-1$
+        option.getContent().add(child);
+        option.getContent().add(top);
+        return option;
+    }
+
+    @Test
+    public void testNestedSubsystemInContentIsShownByItsWholeChainInFullMode()
+    {
+        String md = f.format(optionWithSubsystems(), true, EN);
+        assertTrue("a nested subsystem must show its whole chain, got:\n" + md, //$NON-NLS-1$
+            md.contains("Subsystem.Sales.Subsystem.Orders")); //$NON-NLS-1$
+        assertTrue("a top-level subsystem keeps its short address, got:\n" + md, //$NON-NLS-1$
+            md.contains("Subsystem.Sales")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testNestedSubsystemInContentIsShownByItsWholeChainInCompactMode()
+    {
+        String md = f.format(optionWithSubsystems(), false, EN);
+        assertTrue("a nested subsystem must show its whole chain, got:\n" + md, //$NON-NLS-1$
+            md.contains("| Subsystem.Sales.Subsystem.Orders |")); //$NON-NLS-1$
+        assertTrue("a top-level subsystem keeps its short address, got:\n" + md, //$NON-NLS-1$
+            md.contains("| Subsystem.Sales |")); //$NON-NLS-1$
+    }
+
     // ==================== full-mode dynamic dump (formatAllDynamicProperties) ====================
 
     @Test
