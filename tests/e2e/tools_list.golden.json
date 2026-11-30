@@ -5037,6 +5037,12 @@
         "fqn": {
           "type": "string"
         },
+        "initializedExtInfoDefaults": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "language": {
           "type": "string"
         },

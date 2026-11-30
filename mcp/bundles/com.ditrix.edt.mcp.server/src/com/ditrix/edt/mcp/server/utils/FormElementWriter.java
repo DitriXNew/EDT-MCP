@@ -6184,6 +6184,22 @@ public final class FormElementWriter
      */
     public static EObject ensureExtInfo(EObject formModel, EObject element) // NOSONAR formModel bounds the element to a content-form context and keeps the write-helper signature symmetry
     {
+        return ensureExtInfo(formModel, element, null);
+    }
+
+    /**
+     * {@link #ensureExtInfo(EObject, EObject)} that also reports the size defaults a freshly created
+     * ext-info was given ({@link FormFieldExtInfoDefaults}, issue #1050): a field typed
+     * {@code HTMLDocumentField} whose slot is empty or holds a stale class would otherwise get a bare
+     * node with width = height = 0, and writing only one of the two leaves the other at zero. A value
+     * the caller writes afterwards overrides the default. An existing, matching ext-info is reused
+     * untouched.
+     *
+     * @param initializedDefaults collects {@code feature=value} for every default set; may be {@code null}
+     */
+    public static EObject ensureExtInfo(EObject formModel, EObject element, // NOSONAR formModel bounds the element to a content-form context and keeps the write-helper signature symmetry
+        List<String> initializedDefaults)
+    {
         EStructuralFeature feature = element.eClass().getEStructuralFeature(FEATURE_EXT_INFO);
         if (!(feature instanceof EReference) || feature.isMany())
         {
@@ -6207,6 +6223,11 @@ public final class FormElementWriter
         }
         EObject created = extInfoClass.getEPackage().getEFactoryInstance().create(extInfoClass);
         element.eSet(feature, created); // fills an empty slot or replaces a stale (type-mismatched) holder
+        List<String> defaults = FormFieldExtInfoDefaults.apply(created);
+        if (initializedDefaults != null)
+        {
+            initializedDefaults.addAll(defaults);
+        }
         return created;
     }
 

@@ -65,14 +65,16 @@ public final class FormFieldExtInfoDefaults
     private static Map<String, List<Entry>> buildTable()
     {
         Map<String, List<Entry>> table = new LinkedHashMap<>();
-        // 50 x 10: the document / chart / schema fields.
+        // 50 x 10: the document / chart / schema fields (a PDF field also gets scale and page below).
         for (String extInfo : new String[] { "HtmlFieldExtInfo", "SpreadSheetDocFieldExtInfo", //$NON-NLS-1$ //$NON-NLS-2$
             "TextDocFieldExtInfo", "ChartFieldExtInfo", "GanttChartFieldExtInfo", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "DendrogramFieldExtInfo", "FlowchartFieldExtInfo", "GeographicalMapFieldExtInfo", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "FormattedDocFieldExtInfo", "PDFDocumentFieldExtInfo" }) //$NON-NLS-1$ //$NON-NLS-2$
+            "FormattedDocFieldExtInfo" }) //$NON-NLS-1$
         {
             table.put(extInfo, size(50, 10));
         }
+        table.put("PDFDocumentFieldExtInfo", plus(size(50, 10), //$NON-NLS-1$
+            new Entry("scale", 100, false), new Entry("currentPageNumber", 1, false))); //$NON-NLS-1$ //$NON-NLS-2$
         table.put("CalendarFieldExtInfo", plus(size(16, 9), //$NON-NLS-1$
             new Entry("widthInMonths", 1, false), new Entry("heightInMonths", 1, false))); //$NON-NLS-1$ //$NON-NLS-2$
         table.put("ProgressBarFieldExtInfo", plus(size(32, 1), new Entry("maxValue", 100, false))); //$NON-NLS-1$ //$NON-NLS-2$

@@ -191,7 +191,7 @@ def test_a_retyped_html_field_gets_edt_sizes_and_a_zero_size_is_named():
     markers = call("get_project_errors", {"projectName": PROJECT, "objects": [form],
                                           "responseFormat": "detailed"})
     assert_ok(markers, "read the form's markers")
-    assert_not_contains(markers.text, "greater than zero",
+    assert_not_contains(markers.text, "form-legacy-emf-check",
                         "EDT must not report a zero size on the retyped field")
 
     assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": field,
@@ -202,6 +202,15 @@ def test_a_retyped_html_field_gets_edt_sizes_and_a_zero_size_is_named():
     assert_ok(broken, "validate the zero-width form")
     assert (broken.structured or {}).get("valid") is False, \
         "a zero width must make the form invalid: %r" % (_findings(broken),)
+    # Positive control for the check above: the same revalidate + marker read must SEE EDT's own
+    # error once the size is zero, otherwise the "no form-legacy-emf-check" assertion proves nothing.
+    assert_ok(call("revalidate_objects", {"projectName": PROJECT, "objects": [form]}),
+              "revalidate the zero-width form")
+    zero_markers = call("get_project_errors", {"projectName": PROJECT, "objects": [form],
+                                               "responseFormat": "detailed"})
+    assert_ok(zero_markers, "read the zero-width form's markers")
+    assert_contains(zero_markers.text, "form-legacy-emf-check",
+                    "EDT must report the zero size, or the clean-markers check is vacuous")
     sizes = [f for f in _findings(broken) if f.get("code") == "non-positive-ext-info-size"]
     assert len(sizes) == 1, "only the zeroed property is reported: %r" % (_findings(broken),)
     assert "Html" in (sizes[0].get("path") or ""), "the element must be named: %r" % (sizes[0],)

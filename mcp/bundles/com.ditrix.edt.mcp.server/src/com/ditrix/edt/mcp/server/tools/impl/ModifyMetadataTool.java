@@ -499,6 +499,11 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             .stringProperty("destination", //$NON-NLS-1$
                 "Where a moved form item or predefined item ended up (when 'parent'/'position' moved it), " //$NON-NLS-1$
                 + "e.g. \"group 'Main' at index 1\", \"under 'Folder'\"") //$NON-NLS-1$
+            .stringArrayProperty(KEY_INITIALIZED_EXT_INFO_DEFAULTS,
+                "For a form field retyped to (or an ext-info property written on) a type EDT validates " //$NON-NLS-1$
+                + "as 'greater than zero' (HTML / spreadsheet / chart / calendar / bar fields): the " //$NON-NLS-1$
+                + "size defaults set on its fresh ext-info, as 'feature=value' (e.g. 'width=50'); " //$NON-NLS-1$
+                + "absent when none were needed") //$NON-NLS-1$
             .stringProperty(McpKeys.MESSAGE, "Human-readable confirmation message") //$NON-NLS-1$
             .stringArrayProperty(WriteScope.RESULT_MEMBER, WriteScope.OUTPUT_SCHEMA_DESCRIPTION))
             .build();
@@ -4004,7 +4009,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                     // on the extInfo holder, created (or reused) here now that every property has
                     // validated. Mixing both in one call routes each change to its correct receiver.
                     EObject holder = hc.onExtInfo
-                        ? FormElementWriter.ensureExtInfo(formModel, target) : target;
+                        ? FormElementWriter.ensureExtInfo(formModel, target, initializedDefaults) : target;
                     // BEFORE the write: whether this locale already held text decides if the
                     // OTHER locales go stale (see LocalizedWriteReport.rememberPreState).
                     localizedReport.rememberPreState(holder, List.of(hc.change));
