@@ -116,20 +116,51 @@ public final class ExtensionOriginUtils
      * Whether the project is an EDT dependent project - a configuration extension or an
      * external-objects project ({@link IDependentProject}). Configuration projects are never
      * dependent.
+     * <p>
+     * The runtime project answers it only while EDT has the project loaded; while it restarts (or
+     * has not loaded the project yet) the runtime project is missing and would make a dependent
+     * project look like a configuration one. So a project whose {@code DT-INF/PROJECT.PMF} declares
+     * a {@code Base-Project} ({@link #readDeclaredBaseProject(IProject)}) is dependent too.
      *
      * @param project the workspace project (may be {@code null})
      * @return {@code true} for a dependent project; {@code false} for a configuration project, a
-     *         non-1C project, or when the project managers are unavailable
+     *         non-1C project, or when neither the project managers nor the manifest say otherwise
      */
     public static boolean isDependentProject(IProject project)
     {
         try
         {
-            return resolveV8Project(project) instanceof IDependentProject;
+            if (resolveV8Project(project) instanceof IDependentProject)
+            {
+                return true;
+            }
         }
         catch (RuntimeException e)
         {
             Activator.logError("Error checking whether a project is dependent: " //$NON-NLS-1$
+                + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
+        }
+        return project != null && project.isAccessible()
+            && readDeclaredBaseProject(project) == DeclaredBaseProject.DECLARED;
+    }
+
+    /**
+     * Whether the project is a loaded external-objects project: dependent, but not a configuration
+     * extension ({@link IExtensionProject}). A project EDT has not loaded is not recognised here.
+     *
+     * @param project the workspace project (may be {@code null})
+     * @return {@code true} for an external-objects project
+     */
+    public static boolean isExternalObjectsProject(IProject project)
+    {
+        try
+        {
+            IV8Project v8Project = resolveV8Project(project);
+            return v8Project instanceof IDependentProject && !(v8Project instanceof IExtensionProject);
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logError("Error checking whether a project is an external-objects project: " //$NON-NLS-1$
                 + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
             return false;
         }

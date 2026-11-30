@@ -109,13 +109,26 @@ def test_extension_project_resolves_to_its_base_project_like_get_applications():
         # An infobase exists in this environment: the log may be unreadable for other reasons
         # (server infobase, no log yet), so only the resolution echo is pinned when it succeeds.
         r = call("get_event_log", {"projectName": TESTS_PROJECT, "limit": 1})
-        if not r.is_error and (r.structured or {}).get("inheritedFromProject") != PROJECT:
+        if r.is_error:
+            # The log may be unreadable for environment reasons (server infobase, no log yet), but
+            # such a refusal must still say it was reached through the base project, and must not
+            # be the extension's own empty application list.
+            e = assert_error(r, "extension project with an inherited application")
+            assert_not_contains(e, "No infobase applications found",
+                                "the extension's own empty list is not the cause")
+            sc = r.structured
+            if isinstance(sc, dict) and sc.get("inheritedFromProject") not in (None, PROJECT):
+                raise AssertionError("a refusal must name the base project it used: %r" % sc)
+            return
+        if (r.structured or {}).get("inheritedFromProject") != PROJECT:
             raise AssertionError("a log read through an extension must name its base project: %r"
                                  % r.structured)
         return
     r = call("get_event_log", {"projectName": TESTS_PROJECT})
     e = assert_error(r, "extension project with no inherited application")
-    assert_error_quality(e, names=[PROJECT], ctx="the refusal names the base project")
+    # The extension's own name contains the base name as a substring, so the BASE project is
+    # pinned by its quoted form in the refusal's own wording.
+    assert_contains(e, "base project '%s'" % PROJECT, "the refusal names the base project")
     assert_contains(e, "No event log was read", "the refusal says nothing was read")
     assert_not_contains(e, "No infobase applications found",
                         "the extension's own empty list is not the cause")

@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
@@ -137,9 +138,9 @@ public class UpdateDatabaseTool implements IMcpTool
             .stringProperty("launchConfigurationName", //$NON-NLS-1$
                 "Exact runtime-client config name from list_configurations (preferred target).") //$NON-NLS-1$
             .stringProperty("projectName", //$NON-NLS-1$
-                "EDT project name; required if launchConfigurationName is omitted. An extension/" //$NON-NLS-1$
-                + "external-objects project without applications of its own targets its base " //$NON-NLS-1$
-                + "project's application (the whole infobase is updated).") //$NON-NLS-1$
+                "EDT project name; required if launchConfigurationName is omitted. An extension " //$NON-NLS-1$
+                + "project without applications of its own targets its base project's application " //$NON-NLS-1$
+                + "(the whole infobase is updated); an external-objects project is refused.") //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID,
                 "Application ID from get_applications; required if launchConfigurationName is omitted.") //$NON-NLS-1$
             .booleanProperty("fullUpdate", //$NON-NLS-1$
@@ -180,7 +181,7 @@ public class UpdateDatabaseTool implements IMcpTool
             .stringProperty(McpKeys.PROJECT, "Requested EDT project name.") //$NON-NLS-1$
             .stringProperty(ApplicationSupport.KEY_INHERITED_FROM_PROJECT,
                 "Base project whose application is updated; present only when the requested " //$NON-NLS-1$
-                    + "extension/external-objects project has no applications of its own.") //$NON-NLS-1$
+                    + "extension project has no applications of its own.") //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID, "Target application ID.") //$NON-NLS-1$
             .stringProperty(KEY_APPLICATION_NAME, "Display name of the target application.") //$NON-NLS-1$
             .stringProperty(KEY_UPDATE_TYPE, "Update mode applied: FULL or INCREMENTAL.") //$NON-NLS-1$
@@ -298,25 +299,147 @@ public class UpdateDatabaseTool implements IMcpTool
     }
 
     /**
-     * Finds the project that owns the application a dependent project is updated through. Only a
-     * dependent (extension / external-objects) project is looked at: a configuration project is
-     * returned as {@code null} so its flow is untouched.
+     * Where an update request goes after the dependent-project rules: the project that the state check, the
+     * update job key, the per-infobase lock and the branch binding are keyed by, or the refusal to return.
+     */
+    static final class Route
+    {
+        final String projectName;
+        final String errorJson;
+
+        private Route(String projectName, String errorJson)
+        {
+            this.projectName = projectName;
+            this.errorJson = errorJson;
+        }
+
+        static Route of(String projectName)
+        {
+            return new Route(projectName, null);
+        }
+
+        static Route error(String errorJson)
+        {
+            return new Route(null, errorJson);
+        }
+    }
+
+    /**
+     * Routes a request through the dependent-project rules, in an order that never reads an application list
+     * of a project that is not ready: an external-objects project is refused (it is not deployed to the
+     * infobase); the requested project AND its base project are checked for building / reloading BEFORE any
+     * application is read; only then is the owner of the application resolved, and an extension without
+     * applications of its own continues as its base project. A configuration project, or a project that is
+     * not open (named by the checks that follow), is only state-checked.
      *
      * @param projectName the project the call names
+     * @param project the open project, or {@code null} when it is missing or closed
      * @param dependents how dependent projects and their base are found
-     * @return {@code null} when the project needs no redirect check, else the owner or its refusal
+     * @param state the strict-write state check of a project name ({@code null} = ready)
+     * @param ownerReader reads the applications and resolves the owner; called only after the state check
+     * @param redirect receives the requested/base pair when the request is redirected
+     * @return the project to continue with, or the refusal
      */
-    private static ApplicationSupport.ApplicationOwner resolveUpdateOwner(String projectName,
+    static Route route(String projectName, IProject project, ApplicationSupport.DependentProjects dependents,
+        Function<String, String> state, Function<IProject, ApplicationSupport.ApplicationOwner> ownerReader,
+        Redirect redirect)
+    {
+        boolean dependent = project != null && dependents.isDependent(project);
+        if (dependent && dependents.isExternalObjects(project))
+        {
+            return Route.error(externalObjectsRefusal(projectName, project, dependents));
+        }
+        String base = dependent ? baseProjectName(project, dependents) : null;
+        String notReady = notReadyRefusal(projectName, base, state);
+        if (notReady != null)
+        {
+            return Route.error(ToolResult.error(notReady).toJson());
+        }
+        if (!dependent)
+        {
+            return Route.of(projectName);
+        }
+        ApplicationSupport.ApplicationOwner owner = ownerReader.apply(project);
+        if (!owner.ok())
+        {
+            return Route.error(owner.errorJson());
+        }
+        return Route.of(effectiveProject(projectName, owner, redirect));
+    }
+
+    /**
+     * The project the rest of the call is keyed by: the base project when the owner of the application is
+     * the base of the requested project (recorded in {@code redirect}), otherwise the requested project.
+     */
+    static String effectiveProject(String projectName, ApplicationSupport.ApplicationOwner owner,
+        Redirect redirect)
+    {
+        if (owner.inheritedFromProject() == null)
+        {
+            return projectName;
+        }
+        redirect.set(projectName, owner.inheritedFromProject());
+        return owner.inheritedFromProject();
+    }
+
+    /** The base project's name for a state check: the resolved one, else the one the manifest declares. */
+    private static String baseProjectName(IProject project, ApplicationSupport.DependentProjects dependents)
+    {
+        IProject base = dependents.baseOf(project);
+        return base != null ? base.getName() : dependents.declaredBaseName(project);
+    }
+
+    /**
+     * The first not-ready verdict of the requested project and then of its base project, naming the one that
+     * is not ready; with no base project the plain verdict of the project is returned unchanged.
+     *
+     * @param projectName the requested project
+     * @param baseProject its base project, or {@code null}
+     * @param state the strict-write state check of a project name ({@code null} = ready)
+     * @return the refusal text, or {@code null} when both are ready
+     */
+    static String notReadyRefusal(String projectName, String baseProject, Function<String, String> state)
+    {
+        boolean related = baseProject != null && !baseProject.equals(projectName);
+        String own = state.apply(projectName);
+        if (own != null)
+        {
+            return related ? "Project '" + projectName + "': " + own : own; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (related)
+        {
+            String inherited = state.apply(baseProject);
+            if (inherited != null)
+            {
+                return "Base project '" + baseProject + "' of '" + projectName + "': " + inherited; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            }
+        }
+        return null;
+    }
+
+    /** An external-objects project is not deployed to the infobase: it is not redirected to its base. */
+    static String externalObjectsRefusal(String projectName, IProject project,
         ApplicationSupport.DependentProjects dependents)
     {
+        String base = baseProjectName(project, dependents);
+        return ToolResult.error("Project '" + projectName + "' is an external-objects project: it is not " //$NON-NLS-1$ //$NON-NLS-2$
+            + "deployed to the infobase, so there is nothing to update through it. " //$NON-NLS-1$
+            + (base == null ? "Update its base configuration project explicitly if you mean to update " //$NON-NLS-1$
+                + "the infobase. " //$NON-NLS-1$
+                : "Update the base project '" + base + "' explicitly if you mean to update the infobase. ") //$NON-NLS-1$ //$NON-NLS-2$
+            + NOT_UPDATED + ".").toJson(); //$NON-NLS-1$
+    }
+
+    /**
+     * Resolves the owner of the application an extension is updated through. Runs only after the state
+     * gate of {@link #route}: it reads the application lists.
+     */
+    private static ApplicationSupport.ApplicationOwner resolveUpdateOwner(IProject project,
+        ApplicationSupport.DependentProjects dependents)
+    {
+        String projectName = project.getName();
         try
         {
-            ProjectContext ctx = ProjectContext.of(projectName);
-            if (!ctx.isOpen() || !dependents.isDependent(ctx.project()))
-            {
-                // A missing or closed project is named by the checks that follow.
-                return null;
-            }
             ApplicationSupport.ManagerResult mr = ApplicationSupport.resolveManager(projectName);
             if (!mr.ok())
             {
@@ -332,6 +455,21 @@ public class UpdateDatabaseTool implements IMcpTool
                 "Could not resolve the applications of project '" + projectName + "': " //$NON-NLS-1$ //$NON-NLS-2$
                 + PlatformFailures.describe(e) + ". " + NOT_UPDATED + ". Retry, or pass the base " //$NON-NLS-1$ //$NON-NLS-2$
                 + "configuration project name (get_applications lists the applications).").toJson()); //$NON-NLS-1$
+        }
+    }
+
+    /** The open project of that name, or {@code null} when it is missing or closed (named by later checks). */
+    private static IProject openProjectOrNull(String projectName)
+    {
+        try
+        {
+            ProjectContext ctx = ProjectContext.of(projectName);
+            return ctx.isOpen() ? ctx.project() : null;
+        }
+        catch (Exception e)
+        {
+            Activator.logError("Error looking up project " + projectName, e); //$NON-NLS-1$
+            return null;
         }
     }
 
@@ -405,35 +543,22 @@ public class UpdateDatabaseTool implements IMcpTool
             applicationId = target.applicationId;
         }
 
-        // An extension / external-objects project has no applications of its own: its update goes
-        // through its base project's application. From here on projectName is the project that
-        // OWNS the application, so the state check, the per-infobase lock and the branch binding
-        // are all keyed by it - a call named after the base and one named after the extension
-        // exclude each other and are guarded by the same project.
-        ApplicationSupport.ApplicationOwner owner =
-            resolveUpdateOwner(projectName, ApplicationSupport.EDT_DEPENDENT_PROJECTS);
-        if (owner != null)
-        {
-            if (!owner.ok())
-            {
-                return owner.errorJson();
-            }
-            if (owner.inheritedFromProject() != null)
-            {
-                redirect.set(projectName, owner.inheritedFromProject());
-                projectName = owner.inheritedFromProject();
-            }
-        }
-
+        // An extension project has no applications of its own: its update goes through its base
+        // project's application. From here on projectName is the project that OWNS the application,
+        // so the state check, the per-infobase lock and the branch binding are all keyed by it - a
+        // call named after the base and one named after the extension exclude each other.
         // Refuse only the transient BUILDING state; a missing/closed project falls through
-        // to the value-naming "Project not found" below.
-        // A project this server just switched still holds the previous branch's model; an update now would load that
-        // model into the infobase (#922).
-        String building = ProjectStateChecker.strictWriteErrorOrNull(projectName);
-        if (building != null)
+        // to the value-naming "Project not found" below. A project this server just switched still
+        // holds the previous branch's model; an update now would load that model into the infobase
+        // (#922). For an extension both it and its base are checked BEFORE any application is read.
+        ApplicationSupport.DependentProjects dependents = ApplicationSupport.EDT_DEPENDENT_PROJECTS;
+        Route route = route(projectName, openProjectOrNull(projectName), dependents,
+            ProjectStateChecker::strictWriteErrorOrNull, p -> resolveUpdateOwner(p, dependents), redirect);
+        if (route.errorJson != null)
         {
-            return ToolResult.error(building).toJson();
+            return route.errorJson;
         }
+        projectName = route.projectName;
 
         if (applicationId == null || applicationId.isEmpty())
         {
@@ -1091,7 +1216,9 @@ public class UpdateDatabaseTool implements IMcpTool
             try
             {
                 // Consent, the job queue and the lock can wait long: re-check before the first side effect.
-                String notReady = ProjectStateChecker.strictWriteErrorOrNull(projectName);
+                String notReady = requestedProject == null
+                    ? notReadyRefusal(projectName, null, ProjectStateChecker::strictWriteErrorOrNull)
+                    : notReadyRefusal(requestedProject, projectName, ProjectStateChecker::strictWriteErrorOrNull);
                 if (notReady != null)
                 {
                     return ToolResult.error(notReady + " The infobase was not updated and no client was " //$NON-NLS-1$

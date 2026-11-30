@@ -464,7 +464,9 @@ def test_extension_project_is_resolved_to_its_base_project_and_rejected_without_
     r = call("update_database", {"projectName": TESTS_PROJECT, "applicationId": BOGUS_APP_ID})
     e = assert_error(r, "extension project + non-existent applicationId")
     if not applications:
-        assert_error_quality(e, names=[PROJECT], ctx="the refusal names the base project")
+        # The extension's own name contains the base name as a substring, so the BASE project is
+        # pinned by its quoted form in the refusal's own wording.
+        assert_contains(e, "base project '%s'" % PROJECT, "the refusal names the base project")
         assert_contains(e, "The database was NOT updated", "the refusal says nothing was updated")
         assert_not_contains(e, "Application not found",
                             "refused at the owner resolution, before the application lookup")

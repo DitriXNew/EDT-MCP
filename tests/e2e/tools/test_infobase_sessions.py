@@ -154,16 +154,25 @@ def test_extension_project_resolves_to_its_base_project_like_get_applications():
     inherited = listed.structured or {}
     applications = inherited.get("applications") or []
 
-    r = call("infobase_sessions", {"projectName": TESTS_PROJECT})
     if not applications:
+        r = call("infobase_sessions", {"projectName": TESTS_PROJECT})
         e = assert_error(r, "extension project with no inherited application")
-        assert_error_quality(e, names=[PROJECT], ctx="the refusal names the base project")
+        # The extension's own name contains the base name as a substring, so the BASE project is
+        # pinned by its quoted form in the refusal's own wording.
+        assert_contains(e, "base project '%s'" % PROJECT, "the refusal names the base project")
         assert_contains(e, "No session was listed or terminated", "the refusal says nothing was touched")
         assert_not_contains(e, "has no default application",
                             "the extension's own missing default is not the cause")
         assert_no_diff("a refused session lookup must not touch project sources")
         return
 
+    standalone = [a for a in applications if a.get("type", "").endswith("wst-server")]
+    target = (standalone or applications)[0]
+    application_id = target.get("id")
+    if not application_id:
+        raise AssertionError("discovered application must carry an id: %r" % target)
+    r = call("infobase_sessions", {"projectName": TESTS_PROJECT, "applicationId": application_id,
+                                   "action": "list"})
     assert_ok(r, "extension project with an inherited application")
     sc = r.structured
     if not isinstance(sc, dict) or sc.get("inheritedFromProject") != PROJECT:

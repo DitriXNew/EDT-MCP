@@ -7,6 +7,8 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -151,6 +153,29 @@ public class ExtensionOriginUtilsTest
             ExtensionOriginUtils.readDeclaredBaseProject(project));
         assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE,
             ExtensionOriginUtils.readDeclaredBaseProject(null));
+    }
+
+    /**
+     * While EDT restarts or has not loaded a project, the runtime project is missing. A project whose
+     * manifest declares a base project is still dependent (#1056): reading it as a configuration
+     * project would send the call down the configuration path and answer "no default application".
+     */
+    @Test
+    public void projectWithADeclaredBaseIsDependentWhileEdtHasNotLoadedIt() throws Exception
+    {
+        IProject linked = projectWithManifest(
+            "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nBase-Project: Base\n"); //$NON-NLS-1$
+        when(linked.isAccessible()).thenReturn(true);
+        IProject configuration = projectWithManifest("Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n"); //$NON-NLS-1$
+        when(configuration.isAccessible()).thenReturn(true);
+        IProject closed = projectWithManifest(
+            "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nBase-Project: Base\n"); //$NON-NLS-1$
+        when(closed.isAccessible()).thenReturn(false);
+
+        assertTrue(ExtensionOriginUtils.isDependentProject(linked));
+        assertFalse(ExtensionOriginUtils.isDependentProject(configuration));
+        assertFalse(ExtensionOriginUtils.isDependentProject(closed));
+        assertFalse(ExtensionOriginUtils.isDependentProject(null));
     }
 
     private static IProject projectWithManifest(String content) throws Exception

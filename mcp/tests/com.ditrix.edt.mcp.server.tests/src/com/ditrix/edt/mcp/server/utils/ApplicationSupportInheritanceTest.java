@@ -302,6 +302,18 @@ public class ApplicationSupportInheritanceTest
     }
 
     @Test
+    public void markInheritedKeepsTheExplicitNullsOfTheOriginalResult()
+    {
+        String preview = "{\"success\":true,\"project\":\"Trade\",\"hint\":null}"; //$NON-NLS-1$
+
+        JsonObject json = JsonParser.parseString(ApplicationSupport.markInherited(preview, "Trade.Helper", //$NON-NLS-1$
+            "Trade", null)).getAsJsonObject(); //$NON-NLS-1$
+
+        assertTrue("a redirected result must keep the shape the tool produced", json.has("hint")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(json.get("hint").isJsonNull()); //$NON-NLS-1$
+    }
+
+    @Test
     public void markInheritedIsIdempotent()
     {
         String once = ApplicationSupport.markInherited(

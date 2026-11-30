@@ -1024,8 +1024,11 @@ public class InfobaseSessionsToolTest
         assertEquals("Trade", byBase.ownerProjectName); //$NON-NLS-1$
         assertNull("a call by the base name is not a redirect", byBase.inheritedFromProject); //$NON-NLS-1$
         assertTrue("both names must serialize on the same per-infobase lock", //$NON-NLS-1$
-            LaunchLifecycleUtils.lockFor(byExtension.ownerProjectName, "Infobase.Trade") //$NON-NLS-1$
-                == LaunchLifecycleUtils.lockFor(byBase.ownerProjectName, "Infobase.Trade")); //$NON-NLS-1$
+            InfobaseSessionsTool.lockFor(byExtension) == InfobaseSessionsTool.lockFor(byBase));
+        assertTrue("and that lock is the one of the base project's infobase", //$NON-NLS-1$
+            InfobaseSessionsTool.lockFor(byExtension) == LaunchLifecycleUtils.lockFor("Trade", "Infobase.Trade")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue("the requested name alone would be a different lock", //$NON-NLS-1$
+            InfobaseSessionsTool.lockFor(byExtension) != LaunchLifecycleUtils.lockFor("Trade.Helper", "Infobase.Trade")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Test

@@ -210,8 +210,7 @@ public class InfobaseSessionsTool implements IMcpTool
             // publish would break its own contract - it refuses with the reason instead.
             // Keyed by the project that OWNS the application, so a call through an extension
             // project and one through its base project exclude each other.
-            LaunchLifecycleUtils.LaunchLock lock =
-                LaunchLifecycleUtils.lockFor(resolved.ownerProjectName, resolved.application.getId());
+            LaunchLifecycleUtils.LaunchLock lock = lockFor(resolved);
             LaunchLifecycleUtils.Acquisition acquisition =
                 lock.tryAcquire(LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS, null);
             if (!acquisition.acquired())
@@ -300,6 +299,12 @@ public class InfobaseSessionsTool implements IMcpTool
         }
         return resolveApplication(managerResult.manager(), managerResult.project(), projectName,
             applicationId, APPLICATION_LOOKUP_TIMEOUT_MS, ApplicationSupport.EDT_DEPENDENT_PROJECTS);
+    }
+
+    /** The per-infobase lock of a resolved application, keyed by the project that OWNS it. */
+    static LaunchLifecycleUtils.LaunchLock lockFor(ResolvedApplication resolved)
+    {
+        return LaunchLifecycleUtils.lockFor(resolved.ownerProjectName, resolved.application.getId());
     }
 
     /**

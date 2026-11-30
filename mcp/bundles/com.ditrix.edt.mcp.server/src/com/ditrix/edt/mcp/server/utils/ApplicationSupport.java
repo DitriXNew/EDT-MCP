@@ -14,7 +14,6 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.e1c.g5.dt.applications.ApplicationException;
@@ -707,6 +706,9 @@ public final class ApplicationSupport
         /** @return whether the project is an extension or external-objects project */
         boolean isDependent(IProject project);
 
+        /** @return whether the project is a loaded external-objects project (dependent, not an extension) */
+        boolean isExternalObjects(IProject project);
+
         /** @return the runtime base project, or {@code null} when it does not resolve */
         IProject baseOf(IProject project);
 
@@ -724,6 +726,12 @@ public final class ApplicationSupport
         public boolean isDependent(IProject project)
         {
             return ExtensionOriginUtils.isDependentProject(project);
+        }
+
+        @Override
+        public boolean isExternalObjects(IProject project)
+        {
+            return ExtensionOriginUtils.isExternalObjectsProject(project);
         }
 
         @Override
@@ -960,11 +968,14 @@ public final class ApplicationSupport
         try
         {
             JsonObject object = JsonParser.parseString(json).getAsJsonObject();
+            // ToolResult.parse keeps explicit nulls, so a redirected result has the same shape as
+            // the one the tool produced.
+            ToolResult result = ToolResult.parse(json);
             if (object.has(McpKeys.PROJECT))
             {
-                object.addProperty(McpKeys.PROJECT, requestedProject);
+                result.put(McpKeys.PROJECT, requestedProject);
             }
-            object.addProperty(KEY_INHERITED_FROM_PROJECT, baseProject);
+            result.put(KEY_INHERITED_FROM_PROJECT, baseProject);
             JsonElement success = object.get("success"); //$NON-NLS-1$
             JsonElement message = object.get(McpKeys.MESSAGE);
             if (messageNote != null && success != null && success.isJsonPrimitive()
@@ -972,9 +983,9 @@ public final class ApplicationSupport
                 && message != null && message.isJsonPrimitive()
                 && !message.getAsString().contains(messageNote))
             {
-                object.addProperty(McpKeys.MESSAGE, message.getAsString() + " " + messageNote); //$NON-NLS-1$
+                result.put(McpKeys.MESSAGE, message.getAsString() + " " + messageNote); //$NON-NLS-1$
             }
-            return GsonProvider.toJson(object);
+            return result.toJson();
         }
         catch (RuntimeException e) // NOSONAR a result that cannot be annotated is still returned as it was
         {

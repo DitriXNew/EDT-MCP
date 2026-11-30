@@ -6,7 +6,7 @@ Apply the current EDT configuration to an infobase. Before applying, call infoba
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | launchConfigurationName | — | string | Exact runtime-client config name from list_configurations (preferred target). |
-| projectName | — | string | EDT project name; required if launchConfigurationName is omitted. An extension/external-objects project without applications of its own targets its base project's application (the whole infobase is updated). |
+| projectName | — | string | EDT project name; required if launchConfigurationName is omitted. An extension project without applications of its own targets its base project's application (the whole infobase is updated); an external-objects project is refused. |
 | applicationId | — | string | Application ID from get_applications; required if launchConfigurationName is omitted. |
 | fullUpdate | — | boolean | true = full reload, false = incremental (default false). |
 | confirm | — | boolean | true = apply the update; default false = preview only (resolves the target and reports what would change WITHOUT mutating the infobase). |
@@ -55,7 +55,7 @@ If you pass `launchConfigurationName` **and** an explicit `applicationId`, the c
 
 ## Extension and external-objects projects
 
-An extension or external-objects project owns no applications; its applications are those of its base configuration project, as `get_applications` shows (`inheritedFromProject`). `update_database` accepts either name: the extension's name resolves to the base project's application and the call acts on the base project. The result's `project` is the name you passed, `inheritedFromProject` names the base project, and the preview/result message says so.
+An extension project owns no applications; its applications are those of its base configuration project, as `get_applications` shows (`inheritedFromProject`). `update_database` accepts either name: the extension's name resolves to the base project's application and the call acts on the base project. An external-objects project is NOT redirected: it is not deployed to the infobase, so the call is refused and names the base project to update explicitly if that is what you mean. The result's `project` is the name you passed, `inheritedFromProject` names the base project, and the preview/result message says so.
 
 - The target is the application's WHOLE infobase, not only the extension: EDT's `updateInfobase`/`reloadInfobase` run for the base project together with the extension projects that depend on it. A call by the base project's name does exactly the same.
 - The per-infobase lock, the project-state check and the branch-binding check are all keyed by the base project, so a call by the base name and one by the extension name exclude each other.
@@ -64,7 +64,7 @@ An extension or external-objects project owns no applications; its applications 
 ## Parameter details
 
 - **launchConfigurationName** (string) — preferred target; see above.
-- **projectName** (string) — required if launchConfigurationName is omitted. An extension/external-objects project without applications of its own targets its base project's application.
+- **projectName** (string) — required if launchConfigurationName is omitted. An extension project without applications of its own targets its base project's application (the whole infobase is updated); an external-objects project is refused.
 - **applicationId** (string) — from `get_applications`; required if launchConfigurationName is omitted.
 - **fullUpdate** (boolean, default false) — true performs a FULL reload (complete rebuild), false performs an INCREMENTAL update (changed objects only). Incremental is faster; use full when the structure changed substantially or an incremental update fails.
 - **confirm** (boolean, default false) — false previews the resolved update without touching the infobase; true applies it.

@@ -22,6 +22,7 @@ import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject;
 public final class FakeDependentProjects implements ApplicationSupport.DependentProjects
 {
     private final Set<IProject> dependents = new HashSet<>();
+    private final Set<IProject> externalObjects = new HashSet<>();
     private final Map<IProject, IProject> bases = new HashMap<>();
     private final Map<IProject, DeclaredBaseProject> declared = new HashMap<>();
     private final Map<IProject, String> declaredNames = new HashMap<>();
@@ -32,6 +33,13 @@ public final class FakeDependentProjects implements ApplicationSupport.Dependent
         dependents.add(project);
         bases.put(project, base);
         return this;
+    }
+
+    /** Marks {@code project} as a loaded external-objects project (dependent, not an extension). */
+    public FakeDependentProjects externalObjects(IProject project, IProject base)
+    {
+        externalObjects.add(project);
+        return dependent(project, base);
     }
 
     /** What the manifest of the dependent project declares while its runtime base is {@code null}. */
@@ -46,6 +54,12 @@ public final class FakeDependentProjects implements ApplicationSupport.Dependent
     public boolean isDependent(IProject project)
     {
         return dependents.contains(project);
+    }
+
+    @Override
+    public boolean isExternalObjects(IProject project)
+    {
+        return externalObjects.contains(project);
     }
 
     @Override
