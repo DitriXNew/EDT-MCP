@@ -406,6 +406,9 @@ public class UpdateDatabaseTool implements IMcpTool
         {
             return projectName;
         }
+        // The base may be revealed only now (route() found neither a runtime parent nor a manifest name):
+        // guard the pair so the re-check under the lock covers both projects.
+        redirect.guard(projectName, owner.inheritedFromProject());
         redirect.set(projectName, owner.inheritedFromProject());
         return owner.inheritedFromProject();
     }
@@ -445,13 +448,18 @@ public class UpdateDatabaseTool implements IMcpTool
         return null;
     }
 
-    /** An external-objects project is not deployed to the infobase: it is not redirected to its base. */
+    /**
+     * An external-objects project is not deployed to the infobase: it is not redirected to its base. A
+     * project whose kind cannot be read (neither the runtime project nor its natures) is refused the same
+     * way, because redirecting it could update the infobase of a project that is not an extension.
+     */
     static String externalObjectsRefusal(String projectName, IProject project,
         ApplicationSupport.DependentProjects dependents)
     {
         String base = baseProjectName(project, dependents);
-        return ToolResult.error("Project '" + projectName + "' is an external-objects project: it is not " //$NON-NLS-1$ //$NON-NLS-2$
-            + "deployed to the infobase, so there is nothing to update through it. " //$NON-NLS-1$
+        return ToolResult.error("Project '" + projectName + "' is an external-objects project (or its kind " //$NON-NLS-1$ //$NON-NLS-2$
+            + "could not be determined): it is not deployed to the infobase, so there is nothing to " //$NON-NLS-1$
+            + "update through it. " //$NON-NLS-1$
             + (base == null ? "Update its base configuration project explicitly if you mean to update " //$NON-NLS-1$
                 + "the infobase. " //$NON-NLS-1$
                 : "Update the base project '" + base + "' explicitly if you mean to update the infobase. ") //$NON-NLS-1$ //$NON-NLS-2$

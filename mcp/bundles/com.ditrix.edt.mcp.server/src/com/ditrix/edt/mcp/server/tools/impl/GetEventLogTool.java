@@ -324,7 +324,7 @@ public class GetEventLogTool implements IMcpTool
         }
         catch (EventLogException e)
         {
-            return ToolResult.error(e.getMessage()).toJson();
+            return readFailure(e.getMessage(), resolution.getInheritedFromProject());
         }
 
         List<Map<String, Object>> events = new ArrayList<>();
@@ -340,7 +340,7 @@ public class GetEventLogTool implements IMcpTool
         {
             result.put(ApplicationSupport.KEY_INHERITED_FROM_PROJECT, resolution.getInheritedFromProject());
         }
-        return result
+        result
             .put(KEY_FORMAT, FORMAT_TEXT_2_0)
             .put(KEY_MATCHED, page.matchedTotal)
             .put(KEY_SCANNED, page.scanned)
@@ -370,6 +370,15 @@ public class GetEventLogTool implements IMcpTool
             result.put(KEY_WARNINGS, page.warnings);
         }
         return result.put(KEY_EVENTS, events).toJson();
+    }
+
+    /**
+     * The error for a log that resolved but could not be read: it still names the base project whose
+     * infobase was inspected, like a successful result does.
+     */
+    static String readFailure(String message, String inheritedFromProject)
+    {
+        return ApplicationSupport.markInherited(ToolResult.error(message).toJson(), null, inheritedFromProject, null);
     }
 
     /** The outcome of assembling the filter/pagination query: the query, or a ready error JSON. */

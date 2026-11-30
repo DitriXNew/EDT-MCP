@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -162,23 +163,35 @@ public final class ExtensionOriginUtils
      * Whether the project is an external-objects project: dependent, but not a configuration
      * extension ({@link IExtensionProject}). A loaded project is classified by its runtime project;
      * while EDT has not loaded it, by its stable {@code V8ExternalObjectsNature} in {@code .project},
-     * so a transient runtime state never changes this destructive-path classification.
+     * so a transient runtime state never changes this destructive-path classification. When neither the
+     * runtime project nor the nature can be read, the answer is {@code true} (fail closed).
      *
      * @param project the workspace project (may be {@code null})
      * @return {@code true} for an external-objects project
      */
     public static boolean isExternalObjectsProject(IProject project)
     {
+        return classifyExternalObjects(project, () -> resolveV8Project(project));
+    }
+
+    /**
+     * {@link #isExternalObjectsProject(IProject)} with the runtime lookup injectable. A lookup that
+     * throws is "runtime unavailable" - the same as {@link #isDependentProject(IProject)} treats it - so
+     * the project is classified by its stable nature instead of being assumed not external.
+     */
+    static boolean classifyExternalObjects(IProject project, Supplier<IV8Project> runtimeLookup)
+    {
+        IV8Project v8Project = null;
         try
         {
-            return isExternalObjectsProject(project, resolveV8Project(project));
+            v8Project = runtimeLookup.get();
         }
         catch (RuntimeException e)
         {
             Activator.logError("Error checking whether a project is an external-objects project: " //$NON-NLS-1$
                 + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
-            return false;
         }
+        return isExternalObjectsProject(project, v8Project);
     }
 
     /** The decision of {@link #isExternalObjectsProject(IProject)} for an already resolved runtime project. */
@@ -194,8 +207,10 @@ public final class ExtensionOriginUtils
         }
         catch (CoreException e)
         {
+            // Fail closed: the callers refuse a destructive redirect for an external-objects project, and a
+            // project that cannot be classified must not be treated as an extension.
             Activator.logError("Error reading the natures of project: " + project.getName(), e); //$NON-NLS-1$
-            return false;
+            return true;
         }
     }
 

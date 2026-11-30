@@ -270,6 +270,41 @@ public class ExtensionOriginUtilsTest
         assertFalse(ExtensionOriginUtils.isExternalObjectsProject(null, null));
     }
 
+    /** Codex round 2 on #1074: a throwing runtime lookup is "runtime unavailable" - classify by the nature. */
+    @Test
+    public void aThrowingRuntimeLookupFallsBackToTheNature() throws Exception
+    {
+        String nature = "com._1c.g5.v8.dt.core.V8ExternalObjectsNature"; //$NON-NLS-1$
+        IProject external = mock(IProject.class);
+        when(external.isAccessible()).thenReturn(true);
+        when(external.hasNature(nature)).thenReturn(true);
+        IProject extension = mock(IProject.class);
+        when(extension.isAccessible()).thenReturn(true);
+        when(extension.hasNature(nature)).thenReturn(false);
+
+        assertTrue(ExtensionOriginUtils.classifyExternalObjects(external, ExtensionOriginUtilsTest::failingLookup));
+        assertFalse(ExtensionOriginUtils.classifyExternalObjects(extension, ExtensionOriginUtilsTest::failingLookup));
+    }
+
+    /** Codex round 2 on #1074: neither runtime nor nature readable - fail closed (not an extension to redirect). */
+    @Test
+    public void anUnreadableKindFailsClosedAsExternalObjects() throws Exception
+    {
+        IProject project = mock(IProject.class);
+        when(project.isAccessible()).thenReturn(true);
+        when(project.getName()).thenReturn("Broken"); //$NON-NLS-1$
+        when(project.hasNature("com._1c.g5.v8.dt.core.V8ExternalObjectsNature")) //$NON-NLS-1$
+            .thenThrow(new org.eclipse.core.runtime.CoreException(org.eclipse.core.runtime.Status.CANCEL_STATUS));
+
+        assertTrue(ExtensionOriginUtils.classifyExternalObjects(project, ExtensionOriginUtilsTest::failingLookup));
+        assertTrue(ExtensionOriginUtils.isExternalObjectsProject(project, (IV8Project)null));
+    }
+
+    private static IV8Project failingLookup()
+    {
+        throw new IllegalStateException("runtime restarting"); //$NON-NLS-1$
+    }
+
     @Test
     public void loadedProjectIsClassifiedByItsRuntimeProjectNotItsNature() throws Exception
     {

@@ -2373,6 +2373,47 @@ public class UpdateDatabaseToolTest
         assertNull(redirect.notReady(name -> READY));
     }
 
+    /** Codex round 2 on #1074: a base revealed only by the owner resolution is guarded under the lock too. */
+    @Test
+    public void testABaseRevealedLateByInheritanceIsGuardedUnderTheLock()
+    {
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        // The runtime parent is not wired and the manifest name is unavailable: route() sees no base.
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, null);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+
+        UpdateDatabaseTool.Route route = UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
+            name -> READY, p -> new ApplicationSupport.ApplicationOwner(trade, "Trade", null), redirect); //$NON-NLS-1$
+
+        assertNull(route.errorJson);
+        assertEquals("Trade", route.projectName); //$NON-NLS-1$
+        assertTrue(redirect.guardsDependentProject());
+        String extensionBuilding = redirect.notReady(
+            name -> "Trade.Helper".equals(name) ? "Project is building: model. Please wait and retry." : READY); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(extensionBuilding, extensionBuilding.startsWith("Project 'Trade.Helper': ")); //$NON-NLS-1$
+        String baseBuilding = redirect.notReady(
+            name -> "Trade".equals(name) ? "Project is building: model. Please wait and retry." : READY); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(baseBuilding, baseBuilding.startsWith("Base project 'Trade' of 'Trade.Helper': ")); //$NON-NLS-1$
+    }
+
+    /** Codex round 2 on #1074: a project that cannot be classified is refused like external objects, not redirected. */
+    @Test
+    public void testAProjectOfUnknownKindIsRefusedWithoutReadingApplications()
+    {
+        IProject unknown = namedProject("Trade.Unknown"); //$NON-NLS-1$
+        FakeDependentProjects dependents = new FakeDependentProjects().externalObjects(unknown, null);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+
+        UpdateDatabaseTool.Route route = UpdateDatabaseTool.route("Trade.Unknown", unknown, dependents, //$NON-NLS-1$
+            name -> READY, p -> { throw new AssertionError("nothing is read"); }, redirect); //$NON-NLS-1$
+
+        String error = JsonParser.parseString(route.errorJson).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
+        assertTrue(error, error.contains("kind could not be determined")); //$NON-NLS-1$
+        assertTrue(error, error.endsWith("The database was NOT updated.")); //$NON-NLS-1$
+        assertNull(redirect.requestedProject());
+    }
+
     @Test
     public void testAConfigurationProjectGuardsNothingUnderTheLock()
     {
