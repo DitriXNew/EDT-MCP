@@ -3068,10 +3068,11 @@ def assert_no_substantive_diff(ctx=""):
             _fail("new/deleted/renamed file under %s [%s]:\n%s" % (PROJECT_REL, ctx, status[:500]))
 
 
-def _tree_sample():
+def _tree_sample(fixture_rel=None):
     """One instantaneous read of the fixture's on-disk state. See tree_snapshot()."""
-    status = _git("status", "--porcelain", "--untracked-files=all", "--", PROJECT_REL).stdout
-    diff_head = _git("diff", "HEAD", "--", PROJECT_REL).stdout
+    rel = PROJECT_REL if fixture_rel is None else fixture_rel
+    status = _git("status", "--porcelain", "--untracked-files=all", "--", rel).stdout
+    diff_head = _git("diff", "HEAD", "--", rel).stdout
     hashes = {}
     for line in status.splitlines():
         if line[:2] == "??":
@@ -3086,7 +3087,7 @@ def _tree_sample():
     return {"status": status, "diff": diff_head, "untracked": hashes}
 
 
-def tree_snapshot(stable_for=0.75, timeout=8):
+def tree_snapshot(stable_for=0.75, timeout=8, fixture_rel=None):
     """Capture the BASE fixture's full on-disk state for a later 'changed NOTHING'
     comparison: porcelain status (every untracked file listed individually), the
     tracked content diff vs HEAD (staged + unstaged), and a content hash of each
@@ -3112,23 +3113,27 @@ def tree_snapshot(stable_for=0.75, timeout=8):
     A tree that never settles within the timeout returns its last sample: the assertion is
     then no worse off than before this settling existed, and failing here would blame the
     test for a stand that is busy for reasons of its own.
+
+    fixture_rel names another fixture path under the repository root (e.g. the extension project,
+    TESTS_PROJECT_REL); the default is the base project.
     """
-    previous = _tree_sample()
+    previous = _tree_sample(fixture_rel)
     deadline = time.time() + timeout
     while time.time() < deadline:
         time.sleep(stable_for)
-        current = _tree_sample()
+        current = _tree_sample(fixture_rel)
         if current == previous:
             return current
         previous = current
     return previous
 
 
-def assert_tree_unchanged(before, ctx=""):
+def assert_tree_unchanged(before, ctx="", fixture_rel=None):
     """The fixture's on-disk state is IDENTICAL to the given tree_snapshot() — the
     operation between the snapshot and this call must not have touched the project
-    (even though the tree itself may be legitimately dirty from earlier seeding)."""
-    after = tree_snapshot()
+    (even though the tree itself may be legitimately dirty from earlier seeding). Pass the same
+    fixture_rel as to the snapshot when it was taken of a fixture other than the base project."""
+    after = tree_snapshot(fixture_rel=fixture_rel)
     if after == before:
         return
     deltas = []

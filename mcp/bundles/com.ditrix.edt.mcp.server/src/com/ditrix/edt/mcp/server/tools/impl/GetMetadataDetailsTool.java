@@ -624,10 +624,6 @@ public class GetMetadataDetailsTool implements IMcpTool
             return "an external-objects project has no command interface; address it in the " //$NON-NLS-1$
                 + "configuration project"; //$NON-NLS-1$
         }
-        if (ctx.isExtensionProject)
-        {
-            return CommandInterfaceSupport.extensionRefusal(ctx.project.getName());
-        }
         return ctx.bmModel == null ? "the project's BM model is not available" : null; //$NON-NLS-1$
     }
 

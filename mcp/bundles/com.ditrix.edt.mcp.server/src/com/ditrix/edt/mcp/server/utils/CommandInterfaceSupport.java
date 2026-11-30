@@ -52,6 +52,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.AdjustableBoolean;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
 import com._1c.g5.v8.dt.metadata.mdclass.StandardCommand;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
@@ -217,15 +218,41 @@ public final class CommandInterfaceSupport
     }
 
     /**
-     * @param projectName the extension project
-     * @return the refusal for a command interface addressed in a configuration extension
+     * The refusal for a section that a configuration extension ADOPTED from its base configuration: its
+     * command interface is stored as extension changes, which this tool does not write yet. A section the
+     * extension owns (objectBelonging Native) is stored like a configuration's own and is not refused.
+     *
+     * @param address the parsed address
+     * @param config the project's root, an adopted one in an extension
+     * @param subsystem the resolved subsystem for a {@link CommandInterfaceAddress.Kind#SUBSYSTEM} address
+     * @return the reason, or {@code null} when the section is the project's own
      */
-    public static String extensionRefusal(String projectName)
+    static String adoptedRefusal(CommandInterfaceAddress address, Configuration config, Subsystem subsystem)
     {
-        return "Project '" + projectName + "' is a configuration EXTENSION, whose command interface " //$NON-NLS-1$ //$NON-NLS-2$
-            + "is stored as changes to the adopted base section; this tool reads and edits only a " //$NON-NLS-1$
-            + "configuration's own command interface. Address the section in the base configuration " //$NON-NLS-1$
-            + "project, or use EDT's command interface editor for the extension."; //$NON-NLS-1$
+        String suffix = "; editing an adopted section's command interface (stored as extension " //$NON-NLS-1$
+            + "changes) is not supported yet"; //$NON-NLS-1$
+        if (address.kind() == CommandInterfaceAddress.Kind.MAIN_SECTION)
+        {
+            return config != null && config.getObjectBelonging() == ObjectBelonging.ADOPTED
+                ? address.canonicalFqn() + " is adopted from the base configuration" + suffix //$NON-NLS-1$
+                : null;
+        }
+        String[] chain = address.subsystemChain();
+        int depth = chain == null ? 0 : chain.length;
+        int level = depth;
+        for (Subsystem s = subsystem; s != null && level > 0; s = s.getParentSubsystem(), level--)
+        {
+            if (s.getObjectBelonging() != ObjectBelonging.ADOPTED)
+            {
+                continue;
+            }
+            String adopted = SubsystemUtils.chainFqn(chain, level);
+            return level == depth
+                ? adopted + " is adopted from the base configuration" + suffix //$NON-NLS-1$
+                : address.ownerFqn() + " is nested under " + adopted + ", which is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "configuration" + suffix; //$NON-NLS-1$
+        }
+        return null;
     }
 
     static Snapshot snapshotInTx(IBmTransaction tx, CommandInterfaceAddress address)
@@ -253,6 +280,11 @@ public final class CommandInterfaceSupport
                     + "'Subsystem.<Parent>.Subsystem.<Child>.CommandInterface' by programmatic Names; " //$NON-NLS-1$
                     + "list_subsystems lists them."); //$NON-NLS-1$
             }
+            String adoptedRefusal = adoptedRefusal(address, config, subsystem);
+            if (adoptedRefusal != null)
+            {
+                return new Snapshot(null, adoptedRefusal);
+            }
             if (!isIncludedInCommandInterface(subsystem))
             {
                 return new Snapshot(null, address.ownerFqn() + " has no section: it, or a parent subsystem, " //$NON-NLS-1$
@@ -265,6 +297,11 @@ public final class CommandInterfaceSupport
         }
         else
         {
+            String adoptedRefusal = adoptedRefusal(address, config, null);
+            if (adoptedRefusal != null)
+            {
+                return new Snapshot(null, adoptedRefusal);
+            }
             container = root instanceof CommandInterfaceRoot
                 ? ((CommandInterfaceRoot)root).getMainSectionCommandInterface() : null;
         }
