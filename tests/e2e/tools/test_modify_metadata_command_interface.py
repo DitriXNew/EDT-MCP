@@ -36,7 +36,11 @@ from harness import (
     split_markdown_row,
     wait_for_project_ready,
     e2e_test,
+    restore_extension_fixture,
+    E2ECallTimeout,
     PROJECT,
+    TESTS_PROJECT,
+    TESTS_PROJECT_REL,
 )
 
 
@@ -338,3 +342,101 @@ def test_command_interface_refusals_write_nothing():
     assert_contains(err, "sections panel", "the sections panel is out of scope, said so")
 
     assert_tree_unchanged(before, "no refusal may write anything")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Extension (#1049): the extension's OWN section works like a configuration's; an adopted one is refused
+# ══════════════════════════════════════════════════════════════════════════════
+
+EXT_SUBSYSTEM = "tests_E2ECiSection"
+EXT_COMMAND = "tests_E2ECiCmd"
+EXT_SECTION = "Subsystem.%s.CommandInterface" % EXT_SUBSYSTEM
+ADOPTED_SUFFIX = "stored as extension changes"
+
+
+def _ext_read(fqn):
+    r = call("get_metadata_details", {"projectName": TESTS_PROJECT, "objectFqns": [fqn]})
+    assert_ok(r, "read %s in the extension" % fqn)
+    return r.text or ""
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_command_interface_of_an_extension_own_subsystem():
+    # The extension owns the subsystem (objectBelonging Native): its section is stored like a
+    # configuration's, so the same read and 'commands' write work and land in the extension's own .cmi.
+    command = "CommonCommand." + EXT_COMMAND
+    try:
+        assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": "Subsystem." + EXT_SUBSYSTEM}),
+                  "seed a subsystem the extension owns")
+        assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": command}),
+                  "seed a common command the extension owns")
+        wait_for_project_ready()
+        r = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Subsystem." + EXT_SUBSYSTEM,
+                                     "content": [{"op": "add", "metadata": command}]})
+        assert_ok(r, "add the command to the extension's own subsystem")
+        wait_for_project_ready()
+
+        deadline = time.time() + 60
+        text = ""
+        while time.time() < deadline:
+            text = _ext_read(EXT_SECTION)
+            if command in text:
+                break
+            time.sleep(1.0)
+        assert_contains(text, "## Command interface: Subsystem.%s" % EXT_SUBSYSTEM,
+                        "an extension's own section reads like a configuration's")
+        assert command in text, "the content command shows in the own section:\n%s" % text[:1500]
+
+        w = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": EXT_SECTION,
+                                     "commands": [{"command": command, "visible": False}]})
+        assert_ok(w, "hide the command in the extension's own section")
+        s = _structured(w, "extension own section write")
+        assert s.get("persisted") is True and s.get("fqn") == EXT_SECTION, s
+        poll_disk_contains_all("src/Subsystems/%s/CommandInterface.cmi" % EXT_SUBSYSTEM,
+                               ["<command>%s</command>" % command],
+                               ctx="the visibility fragment lands in the extension's own CommandInterface.cmi",
+                               fixture_rel=TESTS_PROJECT_REL)
+        deadline = time.time() + 60
+        row = None
+        while time.time() < deadline:
+            row = _row(_groups(_ext_read(EXT_SECTION)), command)
+            if row is not None and row[1] == "no":
+                break
+            time.sleep(1.0)
+        assert row is not None and row[1] == "no", "the read-back shows the command hidden: %r" % (row,)
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture("command interface of an extension's own subsystem")
+        raise
+    else:
+        restore_extension_fixture("command interface of an extension's own subsystem")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_command_interface_of_an_adopted_section_is_refused_with_the_reason():
+    # An adopted subsystem and the adopted main section keep their command interface as extension
+    # changes, which the tool does not write yet: refused, saying why, and nothing is written.
+    try:
+        assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": "Subsystem.Subsystem"}),
+                  "adopt the base subsystem into the extension")
+        wait_for_project_ready()
+        before = tree_snapshot()
+        err = assert_error(call("modify_metadata", {
+            "projectName": TESTS_PROJECT, "fqn": SECTION,
+            "commands": [{"command": OPEN_LIST, "visible": False}]}), "commands on an adopted section")
+        assert_error_quality(err, names=["Subsystem.Subsystem", "adopted"], suggests=[ADOPTED_SUFFIX],
+                             ctx="adopted subsystem section")
+        err = assert_error(call("modify_metadata", {
+            "projectName": TESTS_PROJECT, "fqn": "Configuration.MainSectionCommandInterface",
+            "commands": [{"command": OPEN_LIST, "visible": False}]}), "commands on the adopted main section")
+        assert_error_quality(err, names=["Configuration.MainSectionCommandInterface", "adopted"],
+                             suggests=[ADOPTED_SUFFIX], ctx="adopted main section")
+        assert_tree_unchanged(before, "a refused extension write must not touch the disk")
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture("refused command interface of an adopted section")
+        raise
+    else:
+        restore_extension_fixture("refused command interface of an adopted section")

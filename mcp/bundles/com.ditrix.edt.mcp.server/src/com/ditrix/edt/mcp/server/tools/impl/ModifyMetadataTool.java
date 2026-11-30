@@ -1381,10 +1381,6 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                 + "project, which has no command interface. Address " + fqn //$NON-NLS-1$
                 + " in the configuration project it belongs to.").toJson(); //$NON-NLS-1$
         }
-        if (ExtensionOriginUtils.isExtensionProject(ctx.project))
-        {
-            return ToolResult.error(CommandInterfaceSupport.extensionRefusal(ctx.project.getName())).toJson();
-        }
         return modifyCommandInterface(ctx, address, args.commands);
     }
 
