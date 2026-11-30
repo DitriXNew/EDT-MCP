@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
@@ -262,6 +263,18 @@ public class UpdateDatabaseTool implements IMcpTool
         private String baseProject;
         private String guardedProject;
         private String guardedBase;
+        private Supplier<String> baseResolver;
+
+        /**
+         * Records that the request names a dependent project (extension), whether or not its base is known
+         * yet and whether or not the application is inherited. Under the lock the base is resolved again
+         * through {@code baseResolver}; a dependent project whose base cannot be resolved then fails closed.
+         */
+        void markDependent(String dependentProject, Supplier<String> baseResolver)
+        {
+            this.guardedProject = dependentProject;
+            this.baseResolver = baseResolver;
+        }
 
         /**
          * Records that the request names a dependent project with a base, whether or not the application
@@ -282,7 +295,22 @@ public class UpdateDatabaseTool implements IMcpTool
         /** The under-lock verdict of the guarded dependent project and then of its base ({@code null} = ready). */
         String notReady(Function<String, String> state)
         {
-            return notReadyRefusal(guardedProject, guardedBase, state);
+            String base = guardedBase;
+            if (baseResolver != null)
+            {
+                String fresh = baseResolver.get();
+                if (fresh != null)
+                {
+                    base = fresh;
+                }
+                else if (base == null)
+                {
+                    return "The base project of '" + guardedProject + "' could not be resolved (EDT may " //$NON-NLS-1$ //$NON-NLS-2$
+                        + "still be loading it), so its readiness cannot be checked. The database was NOT " //$NON-NLS-1$
+                        + "updated."; //$NON-NLS-1$
+                }
+            }
+            return notReadyRefusal(guardedProject, base, state);
         }
 
         void set(String requestedProject, String baseProject)
@@ -374,6 +402,11 @@ public class UpdateDatabaseTool implements IMcpTool
             return Route.error(externalObjectsRefusal(projectName, project, dependents));
         }
         String base = dependent ? baseProjectName(project, dependents) : null;
+        if (dependent)
+        {
+            // Even with no known base and own applications: the base is resolved again under the lock.
+            redirect.markDependent(projectName, () -> baseProjectName(project, dependents));
+        }
         if (base != null)
         {
             redirect.guard(projectName, base);

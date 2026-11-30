@@ -2397,6 +2397,69 @@ public class UpdateDatabaseToolTest
         assertTrue(baseBuilding, baseBuilding.startsWith("Base project 'Trade' of 'Trade.Helper': ")); //$NON-NLS-1$
     }
 
+    /** Codex round 3 on #1074: own applications and an unknown base at route(); the base resolves under the lock. */
+    @Test
+    public void testABaseResolvedOnlyUnderTheLockIsCheckedForAnExtensionWithOwnApplications() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication ownApplication = mock(IApplication.class);
+        List<IApplication> ownApplications = List.of(ownApplication);
+        when(manager.getApplications(extension)).thenReturn(ownApplications);
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, null);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+
+        UpdateDatabaseTool.Route route = UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
+            name -> READY, p -> ownerOf(manager, p, dependents), redirect);
+
+        assertNull(route.errorJson);
+        assertEquals("Trade.Helper", route.projectName); //$NON-NLS-1$
+        assertNull("nothing was inherited", redirect.requestedProject()); //$NON-NLS-1$
+        assertTrue(redirect.guardsDependentProject());
+        // The base gets wired while the job waits, then enters BUILDING.
+        dependents.dependent(extension, trade);
+        String underLock = redirect.notReady(
+            name -> "Trade".equals(name) ? "Project is building: model. Please wait and retry." : READY); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(underLock, underLock.startsWith("Base project 'Trade' of 'Trade.Helper': ")); //$NON-NLS-1$
+        assertNull(redirect.notReady(name -> READY));
+    }
+
+    /** Codex round 3 on #1074: a dependent project whose base never resolves fails closed under the lock. */
+    @Test
+    public void testADependentProjectWithAnUnresolvableBaseFailsClosedUnderTheLock() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication ownApplication = mock(IApplication.class);
+        List<IApplication> ownApplications = List.of(ownApplication);
+        when(manager.getApplications(extension)).thenReturn(ownApplications);
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, null);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+
+        UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
+            name -> READY, p -> ownerOf(manager, p, dependents), redirect);
+
+        assertTrue(redirect.guardsDependentProject());
+        String underLock = redirect.notReady(name -> READY);
+        assertEquals("The base project of 'Trade.Helper' could not be resolved (EDT may still be loading it), " //$NON-NLS-1$
+            + "so its readiness cannot be checked. The database was NOT updated.", underLock); //$NON-NLS-1$
+    }
+
+    /** Codex round 3 on #1074: a configuration project is not dependent, nothing to resolve under the lock. */
+    @Test
+    public void testAConfigurationProjectNeverFailsClosedOnAMissingBase()
+    {
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+
+        UpdateDatabaseTool.route("Trade", trade, new FakeDependentProjects(), name -> READY, //$NON-NLS-1$
+            p -> { throw new AssertionError("a configuration project reads nothing"); }, redirect); //$NON-NLS-1$
+
+        assertFalse(redirect.guardsDependentProject());
+        assertNull(redirect.notReady(name -> READY));
+    }
+
     /** Codex round 2 on #1074: a project that cannot be classified is refused like external objects, not redirected. */
     @Test
     public void testAProjectOfUnknownKindIsRefusedWithoutReadingApplications()
