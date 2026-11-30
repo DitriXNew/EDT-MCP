@@ -421,7 +421,7 @@ def test_command_interface_of_an_adopted_section_is_refused_with_the_reason():
         assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": "Subsystem.Subsystem"}),
                   "adopt the base subsystem into the extension")
         wait_for_project_ready()
-        before = tree_snapshot()
+        before = tree_snapshot(fixture_rel=TESTS_PROJECT_REL)
         err = assert_error(call("modify_metadata", {
             "projectName": TESTS_PROJECT, "fqn": SECTION,
             "commands": [{"command": OPEN_LIST, "visible": False}]}), "commands on an adopted section")
@@ -432,7 +432,8 @@ def test_command_interface_of_an_adopted_section_is_refused_with_the_reason():
             "commands": [{"command": OPEN_LIST, "visible": False}]}), "commands on the adopted main section")
         assert_error_quality(err, names=["Configuration.MainSectionCommandInterface", "adopted"],
                              suggests=[ADOPTED_SUFFIX], ctx="adopted main section")
-        assert_tree_unchanged(before, "a refused extension write must not touch the disk")
+        assert_tree_unchanged(before, "a refused extension write must not touch the disk",
+                              fixture_rel=TESTS_PROJECT_REL)
     except E2ECallTimeout:
         raise
     except BaseException:
