@@ -2301,20 +2301,23 @@ public class UpdateDatabaseToolTest
         verify(manager, never()).getApplications(any(IProject.class));
     }
 
+    /** Codex round 4 on #1074: a manifest name is not a resolved base; its state is never consulted. */
     @Test
-    public void testAnUnresolvedBaseIsStillStateCheckedByItsDeclaredName() throws Exception
+    public void testAManifestNameOnlyBaseIsNotStateCheckedAndIsRefused() throws Exception
     {
         IApplicationManager manager = mock(IApplicationManager.class);
         IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
         FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, null)
             .manifest(extension, DeclaredBaseProject.DECLARED, "Trade"); //$NON-NLS-1$
+        List<String> asked = new java.util.ArrayList<>();
 
         UpdateDatabaseTool.Route route = UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
-            name -> "Trade".equals(name) ? "Project is building: model. Please wait and retry." : READY, //$NON-NLS-1$ //$NON-NLS-2$
-            p -> ownerOf(manager, p, dependents), new UpdateDatabaseTool.Redirect());
+            name -> { asked.add(name); return READY; }, p -> ownerOf(manager, p, dependents),
+            new UpdateDatabaseTool.Redirect());
 
-        assertNotNull(route.errorJson);
-        verify(manager, never()).getApplications(any(IProject.class));
+        assertEquals(List.of("Trade.Helper"), asked); //$NON-NLS-1$
+        String error = JsonParser.parseString(route.errorJson).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
+        assertTrue(error, error.contains("has not resolved it")); //$NON-NLS-1$
     }
 
     @Test
@@ -2389,6 +2392,7 @@ public class UpdateDatabaseToolTest
         assertNull(route.errorJson);
         assertEquals("Trade", route.projectName); //$NON-NLS-1$
         assertTrue(redirect.guardsDependentProject());
+        dependents.dependent(extension, trade); // EDT has wired the base by the time the lock is held
         String extensionBuilding = redirect.notReady(
             name -> "Trade.Helper".equals(name) ? "Project is building: model. Please wait and retry." : READY); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(extensionBuilding, extensionBuilding.startsWith("Project 'Trade.Helper': ")); //$NON-NLS-1$
@@ -2442,8 +2446,100 @@ public class UpdateDatabaseToolTest
 
         assertTrue(redirect.guardsDependentProject());
         String underLock = redirect.notReady(name -> READY);
-        assertEquals("The base project of 'Trade.Helper' could not be resolved (EDT may still be loading it), " //$NON-NLS-1$
-            + "so its readiness cannot be checked.", underLock); //$NON-NLS-1$
+        assertEquals("The base project of 'Trade.Helper' could not be resolved (EDT may still be loading it, " //$NON-NLS-1$
+            + "or the base project is closed), so its readiness cannot be checked.", underLock); //$NON-NLS-1$
+    }
+
+    /** Codex round 4 on #1074 (1): the base stops resolving under the lock - refused, the old base is not reused. */
+    @Test
+    public void testABaseThatStopsResolvingUnderTheLockIsRefusedNotReusedFromRouting() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication application = mock(IApplication.class);
+        when(manager.getApplications(extension)).thenReturn(List.of());
+        when(manager.getApplications(trade)).thenReturn(List.of(application));
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+        UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
+            name -> READY, p -> ownerOf(manager, p, dependents), redirect);
+
+        dependents.dependent(extension, null); // the runtime parent disappears while the job waits
+        List<String> asked = new java.util.ArrayList<>();
+        String underLock = redirect.notReady(name -> { asked.add(name); return READY; });
+
+        assertNotNull(underLock);
+        assertTrue(underLock, underLock.contains("could not be resolved")); //$NON-NLS-1$
+        assertTrue("no state check runs against a stale base", asked.isEmpty()); //$NON-NLS-1$
+    }
+
+    /** Codex round 4 on #1074 (2): routed to base A, the extension is relinked to B - refused. */
+    @Test
+    public void testARelinkedBaseUnderTheLockIsRefused() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject other = namedProject("Other"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication application = mock(IApplication.class);
+        when(manager.getApplications(extension)).thenReturn(List.of());
+        when(manager.getApplications(trade)).thenReturn(List.of(application));
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+        UpdateDatabaseTool.Route route = UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
+            name -> READY, p -> ownerOf(manager, p, dependents), redirect);
+        assertEquals("Trade", route.projectName); //$NON-NLS-1$
+
+        dependents.dependent(extension, other);
+        String underLock = redirect.notReady(name -> READY);
+
+        assertEquals("The base project of 'Trade.Helper' changed from 'Trade' to 'Other' while the update was " //$NON-NLS-1$
+            + "waiting; call again.", underLock); //$NON-NLS-1$
+    }
+
+    /** Codex round 4 on #1074 (2): with own applications nothing was routed, the freshly determined base is checked. */
+    @Test
+    public void testAnExtensionWithOwnApplicationsChecksWhicheverBaseIsNowResolved() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject other = namedProject("Other"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(List.of(mock(IApplication.class)));
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+        UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
+            name -> READY, p -> ownerOf(manager, p, dependents), redirect);
+
+        dependents.dependent(extension, other);
+        String underLock = redirect.notReady(
+            name -> "Other".equals(name) ? "Project is building: model. Please wait and retry." : READY); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertTrue(underLock, underLock.startsWith("Base project 'Other' of 'Trade.Helper': ")); //$NON-NLS-1$
+    }
+
+    /** Codex round 4 on #1074 (3): a closed or manifest-only base is a refusal, not a null pass. */
+    @Test
+    public void testAClosedBaseUnderTheLockIsRefused() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(List.of(mock(IApplication.class)));
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade)
+            .manifest(extension, DeclaredBaseProject.DECLARED, "Trade"); //$NON-NLS-1$
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+        UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
+            name -> READY, p -> ownerOf(manager, p, dependents), redirect);
+
+        when(trade.isOpen()).thenReturn(false);
+        String closed = redirect.notReady(name -> READY);
+        dependents.dependent(extension, null); // only the manifest still names "Trade"
+        String manifestOnly = redirect.notReady(name -> READY);
+
+        assertNotNull(closed);
+        assertNotNull(manifestOnly);
     }
 
     /** Codex round 3 on #1074: a configuration project is not dependent, nothing to resolve under the lock. */

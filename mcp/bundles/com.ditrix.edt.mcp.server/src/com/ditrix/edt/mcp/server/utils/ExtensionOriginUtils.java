@@ -69,6 +69,9 @@ public final class ExtensionOriginUtils
     /** The nature that makes a project an external-objects one - a fact of {@code .project}, independent of startup. */
     private static final String NATURE_EXTERNAL_OBJECTS = "com._1c.g5.v8.dt.core.V8ExternalObjectsNature"; //$NON-NLS-1$
 
+    /** The nature that makes a project a configuration extension - a fact of {@code .project}. */
+    private static final String NATURE_EXTENSION = "com._1c.g5.v8.dt.core.V8ExtensionNature"; //$NON-NLS-1$
+
     private ExtensionOriginUtils()
     {
         // Utility class
@@ -125,9 +128,9 @@ public final class ExtensionOriginUtils
      * The runtime project answers it authoritatively while EDT has the project loaded - a loaded
      * configuration is NOT dependent whatever a stale manifest says, and its manifest is not read.
      * Only while it restarts (or has not loaded the project yet) is the runtime project missing and
-     * would make a dependent project look like a configuration one; then a project whose
-     * {@code DT-INF/PROJECT.PMF} declares a {@code Base-Project}
-     * ({@link #readDeclaredBaseProject(IProject)}) is dependent too.
+     * would make a dependent project look like a configuration one; then a project with the
+     * extension or external-objects nature, or whose {@code DT-INF/PROJECT.PMF} declares a
+     * {@code Base-Project} ({@link #readDeclaredBaseProject(IProject)}), is dependent too.
      *
      * @param project the workspace project (may be {@code null})
      * @return {@code true} for a dependent project; {@code false} for a configuration project, a
@@ -155,8 +158,31 @@ public final class ExtensionOriginUtils
         {
             return v8Project instanceof IDependentProject;
         }
-        return project != null && project.isAccessible()
-            && readDeclaredBaseProject(project) == DeclaredBaseProject.DECLARED;
+        if (project == null || !project.isAccessible())
+        {
+            return false;
+        }
+        // The persistent natures come first: an extension without a Base-Project in its manifest is still
+        // dependent, and a runtime registration that is missing for a moment must not turn it into a
+        // configuration project.
+        if (hasDependentNature(project))
+        {
+            return true;
+        }
+        return readDeclaredBaseProject(project) == DeclaredBaseProject.DECLARED;
+    }
+
+    private static boolean hasDependentNature(IProject project)
+    {
+        try
+        {
+            return project.hasNature(NATURE_EXTENSION) || project.hasNature(NATURE_EXTERNAL_OBJECTS);
+        }
+        catch (CoreException e)
+        {
+            Activator.logError("Error reading the natures of project: " + project.getName(), e); //$NON-NLS-1$
+            return false;
+        }
     }
 
     /**

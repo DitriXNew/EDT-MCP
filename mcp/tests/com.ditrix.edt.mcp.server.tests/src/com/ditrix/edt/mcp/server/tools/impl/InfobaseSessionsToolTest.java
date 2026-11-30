@@ -1090,4 +1090,20 @@ public class InfobaseSessionsToolTest
         return JsonParser.parseString(resolved.errorJson).getAsJsonObject()
             .get("error").getAsString(); //$NON-NLS-1$
     }
+
+    /** Codex round 4 on #1074 (5): a failure after the inheritance resolved still names the base project. */
+    @Test
+    public void testAFailureAfterInheritanceStillNamesTheBaseProject()
+    {
+        JsonObject inherited = JsonParser.parseString(
+            InfobaseSessionsTool.failure("Trade.Helper", new IllegalStateException("proxy disposed"), "Trade")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            .getAsJsonObject();
+        JsonObject own = JsonParser.parseString(
+            InfobaseSessionsTool.failure("Trade", new IllegalStateException("proxy disposed"), null)) //$NON-NLS-1$ //$NON-NLS-2$
+            .getAsJsonObject();
+
+        assertEquals("Trade", inherited.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(inherited.get("error").getAsString().contains("Infobase sessions failed")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(own.has("inheritedFromProject")); //$NON-NLS-1$
+    }
 }

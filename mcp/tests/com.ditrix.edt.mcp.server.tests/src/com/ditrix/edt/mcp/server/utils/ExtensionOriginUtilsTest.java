@@ -254,6 +254,39 @@ public class ExtensionOriginUtilsTest
         assertTrue(ExtensionOriginUtils.isDependentProject(linked, null));
     }
 
+    /** Codex round 4 on #1074 (4): without a runtime project the extension nature makes a project dependent. */
+    @Test
+    public void extensionNatureIsDependentWithoutARuntimeProjectAndWithoutABaseInTheManifest() throws Exception
+    {
+        IProject extension = projectWithManifest("Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n"); //$NON-NLS-1$
+        when(extension.isAccessible()).thenReturn(true);
+        when(extension.hasNature("com._1c.g5.v8.dt.core.V8ExtensionNature")).thenReturn(true); //$NON-NLS-1$
+
+        assertTrue(ExtensionOriginUtils.isDependentProject(extension, null));
+        assertFalse(ExtensionOriginUtils.isExternalObjectsProject(extension, (IV8Project)null));
+    }
+
+    @Test
+    public void externalObjectsNatureIsDependentWithoutARuntimeProject() throws Exception
+    {
+        IProject external = projectWithManifest("Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n"); //$NON-NLS-1$
+        when(external.isAccessible()).thenReturn(true);
+        when(external.hasNature("com._1c.g5.v8.dt.core.V8ExternalObjectsNature")).thenReturn(true); //$NON-NLS-1$
+
+        assertTrue(ExtensionOriginUtils.isDependentProject(external, null));
+        assertTrue(ExtensionOriginUtils.isExternalObjectsProject(external, (IV8Project)null));
+    }
+
+    @Test
+    public void aProjectWithoutADependentNatureOrBaseIsAnOrdinaryConfiguration() throws Exception
+    {
+        IProject configuration = projectWithManifest("Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n"); //$NON-NLS-1$
+        when(configuration.isAccessible()).thenReturn(true);
+
+        assertFalse(ExtensionOriginUtils.isDependentProject(configuration, null));
+        assertFalse(ExtensionOriginUtils.isExternalObjectsProject(configuration, (IV8Project)null));
+    }
+
     /** Codex P2 on #1074: the external-objects classification survives a missing runtime project. */
     @Test
     public void externalObjectsProjectIsRecognisedByItsNatureWithoutARuntimeProject() throws Exception

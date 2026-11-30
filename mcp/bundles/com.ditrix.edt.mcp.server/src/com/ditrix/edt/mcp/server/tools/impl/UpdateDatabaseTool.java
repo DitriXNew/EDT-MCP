@@ -262,28 +262,18 @@ public class UpdateDatabaseTool implements IMcpTool
         private String requestedProject;
         private String baseProject;
         private String guardedProject;
-        private String guardedBase;
         private Supplier<String> baseResolver;
 
         /**
          * Records that the request names a dependent project (extension), whether or not its base is known
-         * yet and whether or not the application is inherited. Under the lock the base is resolved again
-         * through {@code baseResolver}; a dependent project whose base cannot be resolved then fails closed.
+         * yet and whether or not the application is inherited. Under the lock the base is determined again
+         * through {@code baseResolver}, which must answer only with a RUNTIME-resolved, open base project; a
+         * dependent project whose base does not resolve that way then fails closed.
          */
         void markDependent(String dependentProject, Supplier<String> baseResolver)
         {
             this.guardedProject = dependentProject;
             this.baseResolver = baseResolver;
-        }
-
-        /**
-         * Records that the request names a dependent project with a base, whether or not the application
-         * ends up inherited from the base: both are re-checked under the per-infobase lock.
-         */
-        void guard(String dependentProject, String base)
-        {
-            this.guardedProject = dependentProject;
-            this.guardedBase = base;
         }
 
         /** @return whether the request names a dependent project whose base is re-checked under the lock */
@@ -292,24 +282,25 @@ public class UpdateDatabaseTool implements IMcpTool
             return guardedProject != null;
         }
 
-        /** The under-lock verdict of the guarded dependent project and then of its base ({@code null} = ready). */
+        /**
+         * The under-lock verdict of the guarded dependent project and then of its base ({@code null} = ready).
+         * The base is determined afresh and must be runtime-resolved and open: no fall back to a name seen
+         * earlier or to the manifest. A call routed to base A is refused when the base is now another project.
+         */
         String notReady(Function<String, String> state)
         {
-            String base = guardedBase;
-            if (baseResolver != null)
+            String fresh = baseResolver == null ? null : baseResolver.get();
+            if (fresh == null)
             {
-                String fresh = baseResolver.get();
-                if (fresh != null)
-                {
-                    base = fresh;
-                }
-                else if (base == null)
-                {
-                    return "The base project of '" + guardedProject + "' could not be resolved (EDT may " //$NON-NLS-1$ //$NON-NLS-2$
-                        + "still be loading it), so its readiness cannot be checked."; //$NON-NLS-1$
-                }
+                return "The base project of '" + guardedProject + "' could not be resolved (EDT may " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "still be loading it, or the base project is closed), so its readiness cannot be checked."; //$NON-NLS-1$
             }
-            return notReadyRefusal(guardedProject, base, state);
+            if (baseProject != null && !baseProject.equals(fresh))
+            {
+                return "The base project of '" + guardedProject + "' changed from '" + baseProject //$NON-NLS-1$ //$NON-NLS-2$
+                    + "' to '" + fresh + "' while the update was waiting; call again."; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            return notReadyRefusal(guardedProject, fresh, state);
         }
 
         void set(String requestedProject, String baseProject)
@@ -400,15 +391,12 @@ public class UpdateDatabaseTool implements IMcpTool
         {
             return Route.error(externalObjectsRefusal(projectName, project, dependents));
         }
-        String base = dependent ? baseProjectName(project, dependents) : null;
+        // Only a runtime-resolved, open base is a base: a name from the manifest proves nothing.
+        String base = dependent ? runtimeBaseName(project, dependents) : null;
         if (dependent)
         {
-            // Even with no known base and own applications: the base is resolved again under the lock.
-            redirect.markDependent(projectName, () -> baseProjectName(project, dependents));
-        }
-        if (base != null)
-        {
-            redirect.guard(projectName, base);
+            // Even with no known base and own applications: the base is determined again under the lock.
+            redirect.markDependent(projectName, () -> runtimeBaseName(project, dependents));
         }
         String notReady = notReadyRefusal(projectName, base, state);
         if (notReady != null)
@@ -438,14 +426,19 @@ public class UpdateDatabaseTool implements IMcpTool
         {
             return projectName;
         }
-        // The base may be revealed only now (route() found neither a runtime parent nor a manifest name):
-        // guard the pair so the re-check under the lock covers both projects.
-        redirect.guard(projectName, owner.inheritedFromProject());
+        // The call is routed to the base now: the re-check under the lock refuses when the base changed.
         redirect.set(projectName, owner.inheritedFromProject());
         return owner.inheritedFromProject();
     }
 
-    /** The base project's name for a state check: the resolved one, else the one the manifest declares. */
+    /** The name of the runtime-resolved, open base project, or {@code null} when there is none. */
+    static String runtimeBaseName(IProject project, ApplicationSupport.DependentProjects dependents)
+    {
+        IProject base = dependents.baseOf(project);
+        return base != null && base.exists() && base.isOpen() ? base.getName() : null;
+    }
+
+    /** The base project's name for a message: the resolved one, else the one the manifest declares. */
     private static String baseProjectName(IProject project, ApplicationSupport.DependentProjects dependents)
     {
         IProject base = dependents.baseOf(project);

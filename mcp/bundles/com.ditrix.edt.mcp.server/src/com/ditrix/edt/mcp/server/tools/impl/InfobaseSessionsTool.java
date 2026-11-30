@@ -199,6 +199,8 @@ public class InfobaseSessionsTool implements IMcpTool
             return ToolResult.error(building).toJson();
         }
 
+        // Known once the application resolved through the base project: a later failure still names it.
+        String inheritedFrom = null;
         try
         {
             ResolvedApplication resolved = resolveApplication(projectName, applicationId);
@@ -206,6 +208,7 @@ public class InfobaseSessionsTool implements IMcpTool
             {
                 return resolved.errorJson;
             }
+            inheritedFrom = resolved.inheritedFromProject;
             // Bounded, and short: this tool advertises an answer in seconds, so queueing behind a
             // publish would break its own contract - it refuses with the reason instead.
             // Keyed by the project that OWNS the application, so a call through an extension
@@ -237,10 +240,16 @@ public class InfobaseSessionsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Infobase sessions failed for project " + projectName, e); //$NON-NLS-1$
-            return ToolResult.error("Infobase sessions failed: " //$NON-NLS-1$
-                + PlatformFailures.describe(e)).toJson();
+            return failure(projectName, e, inheritedFrom);
         }
+    }
+
+    /** The error result of an unexpected failure; it names the base project when the call was redirected to it. */
+    static String failure(String projectName, Exception e, String inheritedFromProject)
+    {
+        Activator.logError("Infobase sessions failed for project " + projectName, e); //$NON-NLS-1$
+        return ApplicationSupport.markInherited(ToolResult.error("Infobase sessions failed: " //$NON-NLS-1$
+            + PlatformFailures.describe(e)).toJson(), projectName, inheritedFromProject, null);
     }
 
     /** Normalizes a numeric selector before both validation and session matching. */
