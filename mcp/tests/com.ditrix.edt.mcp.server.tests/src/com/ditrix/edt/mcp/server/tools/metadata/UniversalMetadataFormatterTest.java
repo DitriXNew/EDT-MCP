@@ -29,11 +29,15 @@ import com._1c.g5.v8.dt.metadata.mdclass.CommonAttributeContentItem;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonAttributeUse;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonCommand;
 import com._1c.g5.v8.dt.metadata.mdclass.FormType;
+import com._1c.g5.v8.dt.metadata.mdclass.HTTPMethod;
+import com._1c.g5.v8.dt.metadata.mdclass.HTTPService;
 import com._1c.g5.v8.dt.metadata.mdclass.Indexing;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.Method;
 import com._1c.g5.v8.dt.metadata.mdclass.TabularSectionAttribute;
+import com._1c.g5.v8.dt.metadata.mdclass.URLTemplate;
 
 /**
  * Tests the PURE formatting paths of {@link UniversalMetadataFormatter} - the universal,
@@ -467,6 +471,81 @@ public class UniversalMetadataFormatterTest
             md.contains("| Name | Products |")); //$NON-NLS-1$
         assertFalse("full mode replaces the Basic Properties section", //$NON-NLS-1$
             md.contains("### Basic Properties")); //$NON-NLS-1$
+    }
+
+    // ==================== HTTP service URL templates (issue #1054) ====================
+
+    private static HTTPService newHttpService()
+    {
+        HTTPService http = MdClassFactory.eINSTANCE.createHTTPService();
+        http.setName("Files"); //$NON-NLS-1$
+        URLTemplate register = MdClassFactory.eINSTANCE.createURLTemplate();
+        register.setName("Register"); //$NON-NLS-1$
+        register.getSynonym().put(EN, "Register file"); //$NON-NLS-1$
+        register.setTemplate("/files/register"); //$NON-NLS-1$
+        Method post = MdClassFactory.eINSTANCE.createMethod();
+        post.setName("Post"); //$NON-NLS-1$
+        post.setHttpMethod(HTTPMethod.POST);
+        post.setHandler("RegisterPOST"); //$NON-NLS-1$
+        register.getMethods().add(post);
+        URLTemplate result = MdClassFactory.eINSTANCE.createURLTemplate();
+        result.setName("Result"); //$NON-NLS-1$
+        result.setTemplate("/results/{FileId}"); //$NON-NLS-1$
+        Method get = MdClassFactory.eINSTANCE.createMethod();
+        get.setName("Get"); //$NON-NLS-1$
+        get.setHttpMethod(HTTPMethod.GET);
+        get.setHandler("ResultGET"); //$NON-NLS-1$
+        result.getMethods().add(get);
+        Method any = MdClassFactory.eINSTANCE.createMethod();
+        any.setName("Fallback"); //$NON-NLS-1$
+        any.setHttpMethod(HTTPMethod.ANY);
+        result.getMethods().add(any);
+        URLTemplate empty = MdClassFactory.eINSTANCE.createURLTemplate();
+        empty.setName("Bare"); //$NON-NLS-1$
+        empty.setTemplate("/bare"); //$NON-NLS-1$
+        http.getUrlTemplates().add(register);
+        http.getUrlTemplates().add(result);
+        http.getUrlTemplates().add(empty);
+        return http;
+    }
+
+    @Test
+    public void testFullModeUrlTemplatesShowTemplateStringMethodsAndHandlers()
+    {
+        String md = f.format(newHttpService(), true, EN);
+
+        assertTrue(md, md.contains("| Name | Synonym | Template | FQN |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| Register | Register file | /files/register | HTTPService.Files.UrlTemplate.Register |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| Result |  | /results/{FileId} | HTTPService.Files.UrlTemplate.Result |")); //$NON-NLS-1$
+        assertFalse("the meaningless empty Type column is gone: " + md, md.contains("| Name | Synonym | Type |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(md, md.contains("| Url Template | Method | HTTP Method | Handler | FQN |")); //$NON-NLS-1$
+        assertTrue(md, md.contains( //$NON-NLS-1$
+            "| Register | Post | POST | RegisterPOST | HTTPService.Files.UrlTemplate.Register.Method.Post |")); //$NON-NLS-1$
+        assertTrue(md, md.contains( //$NON-NLS-1$
+            "| Result | Get | GET | ResultGET | HTTPService.Files.UrlTemplate.Result.Method.Get |")); //$NON-NLS-1$
+        // A method without a handler and the ANY literal are printed as stored.
+        assertTrue(md, md.contains( //$NON-NLS-1$
+            "| Result | Fallback | ANY | - | HTTPService.Files.UrlTemplate.Result.Method.Fallback |")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testUrlTemplateWithoutMethodsIsListedExplicitly()
+    {
+        String md = f.format(newHttpService(), true, EN);
+
+        assertTrue(md, md.contains("| Bare | (no methods) | - | - | - |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| Bare |  | /bare | HTTPService.Files.UrlTemplate.Bare |")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testCompactModeUrlTemplatesKeepTemplateAndMethodsWithoutFqn()
+    {
+        String md = f.format(newHttpService(), false, EN);
+
+        assertTrue(md, md.contains("| Name | Synonym | Template |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| Register | Register file | /files/register |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| Register | Post | POST | RegisterPOST |")); //$NON-NLS-1$
+        assertFalse("compact mode has no FQN column: " + md, md.contains("UrlTemplate.Register")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ==================== empty collections are silent ====================

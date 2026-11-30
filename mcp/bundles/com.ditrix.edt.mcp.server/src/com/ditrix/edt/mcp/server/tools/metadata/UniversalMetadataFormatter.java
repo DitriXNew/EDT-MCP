@@ -32,12 +32,14 @@ import com._1c.g5.v8.dt.mcore.ColorValue;
 import com._1c.g5.v8.dt.mcore.FontValue;
 import com._1c.g5.v8.dt.mcore.Value;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.Method;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.PaletteColor;
 import com._1c.g5.v8.dt.metadata.mdclass.StandardAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.StyleItem;
 import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
+import com._1c.g5.v8.dt.metadata.mdclass.URLTemplate;
 import com._1c.g5.v8.dt.metadata.mdtype.AbstractMdType;
 import com._1c.g5.v8.dt.metadata.mdclass.util.MdClassUtil;
 import com.ditrix.edt.mcp.server.Activator;
@@ -354,6 +356,10 @@ public class UniversalMetadataFormatter extends AbstractMetadataFormatter
         else if (full && firstItem instanceof BasicTemplate)
         {
             formatTemplatesCollection(sb, collectionName, collection, language);
+        }
+        else if (firstItem instanceof URLTemplate)
+        {
+            formatUrlTemplatesCollection(sb, collectionName, collection, full, language);
         }
         else if (firstItem instanceof MdObject)
         {
@@ -918,6 +924,95 @@ public class UniversalMetadataFormatter extends AbstractMetadataFormatter
             {
                 addTableRow(sb, template.getName(), getSynonym(template.getSynonym(), language),
                     getTypeFromMdObject(template), MetadataNodeResolver.addressOf(template));
+            }
+        }
+    }
+
+    /**
+     * Lists the URL templates of an HTTP service with their template strings, followed by one flat
+     * table of every template's methods (HTTP method and handler procedure), so a caller can check that
+     * each method is bound to an existing handler. A template without methods is listed explicitly.
+     * In full mode the canonical member addresses are added.
+     */
+    private void formatUrlTemplatesCollection(StringBuilder sb, String name, Collection<?> items, boolean full,
+        String language)
+    {
+        addSectionHeader(sb, name);
+        if (full)
+        {
+            startTable(sb, "Name", SYNONYM_TOKEN, "Template", "FQN"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+        else
+        {
+            startTable(sb, "Name", SYNONYM_TOKEN, "Template"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        for (Object item : items)
+        {
+            if (item instanceof URLTemplate urlTemplate)
+            {
+                String synonym = getSynonym(urlTemplate.getSynonym(), language);
+                String template = urlTemplate.getTemplate();
+                if (full)
+                {
+                    addTableRow(sb, urlTemplate.getName(), synonym, template,
+                        MetadataNodeResolver.addressOf(urlTemplate));
+                }
+                else
+                {
+                    addTableRow(sb, urlTemplate.getName(), synonym, template);
+                }
+            }
+        }
+
+        addSectionHeader(sb, "Url Template Methods"); //$NON-NLS-1$
+        if (full)
+        {
+            startTable(sb, "Url Template", "Method", "HTTP Method", "Handler", "FQN"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        }
+        else
+        {
+            startTable(sb, "Url Template", "Method", "HTTP Method", "Handler"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+        for (Object item : items)
+        {
+            if (item instanceof URLTemplate urlTemplate)
+            {
+                formatUrlTemplateMethods(sb, urlTemplate, full);
+            }
+        }
+    }
+
+    /** One row per method of the template; a single "no methods" row when it has none. */
+    private void formatUrlTemplateMethods(StringBuilder sb, URLTemplate urlTemplate, boolean full)
+    {
+        if (urlTemplate.getMethods().isEmpty())
+        {
+            if (full)
+            {
+                addTableRow(sb, urlTemplate.getName(), "(no methods)", DASH, DASH, DASH); //$NON-NLS-1$
+            }
+            else
+            {
+                addTableRow(sb, urlTemplate.getName(), "(no methods)", DASH, DASH); //$NON-NLS-1$
+            }
+            return;
+        }
+        for (Method method : urlTemplate.getMethods())
+        {
+            String httpMethod = formatEnum(method.getHttpMethod());
+            String handler = method.getHandler();
+            if (handler == null || handler.isEmpty())
+            {
+                handler = DASH;
+            }
+            if (full)
+            {
+                addTableRow(sb, urlTemplate.getName(), method.getName(), httpMethod, handler,
+                    MetadataNodeResolver.addressOf(method));
+            }
+            else
+            {
+                addTableRow(sb, urlTemplate.getName(), method.getName(), httpMethod, handler);
             }
         }
     }
