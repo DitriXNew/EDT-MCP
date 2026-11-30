@@ -6,23 +6,17 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.resources.IWorkspace;
-import org.eclipse.core.resources.IWorkspaceRunnable;
-import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
-import org.eclipse.core.runtime.IPath;
-import org.eclipse.core.runtime.NullProgressMonitor;
 
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -64,6 +58,10 @@ public class ImportExistingProjectTool implements IMcpTool
     private static final String KEY_LOCATION = "location"; //$NON-NLS-1$
     private static final String KEY_KIND = "kind"; //$NON-NLS-1$
     private static final String KEY_BASE_PROJECT = "baseProject"; //$NON-NLS-1$
+    private static final String KEY_OUTSIDE_WORKSPACE = "outsideWorkspace"; //$NON-NLS-1$
+
+    /** The three leading numeric parts of a manifest runtime such as {@code 8.3.27} or {@code 8.3.27.1859}. */
+    private static final Pattern RUNTIME_PREFIX = Pattern.compile("^(\\d+\\.\\d+\\.\\d+)(?:\\..*)?$"); //$NON-NLS-1$
 
     /** This tool's advice after a name collision. */
     private static final String NO_RENAME_ADVICE = "This tool does not rename: the name comes from the " //$NON-NLS-1$
@@ -72,7 +70,7 @@ public class ImportExistingProjectTool implements IMcpTool
         + "(delete_project with deleteContent=false keeps its files)."; //$NON-NLS-1$
 
     /** The production registration: the workspace operation shared with the startup importer. */
-    private static final IProjectRegistrar WORKSPACE_REGISTRAR = ImportExistingProjectTool::registerInWorkspace;
+    private static final IProjectRegistrar WORKSPACE_REGISTRAR = folder -> WorkspaceProjectImport.registerInWorkspace(folder).project();
 
     @Override
     public String getName()
@@ -145,6 +143,12 @@ public class ImportExistingProjectTool implements IMcpTool
                 + ". Pass the full path of the project folder.").toJson(); //$NON-NLS-1$
         }
         folder = folder.normalize();
+        boolean outsideWorkspace = WorkspacePaths.isOutsideWorkspace(folder);
+        if (outsideWorkspace)
+        {
+            Activator.logWarning(NAME + ": path is OUTSIDE the EDT workspace: " + folder //$NON-NLS-1$
+                + " (trusted-caller-only - see docs/security.md)."); //$NON-NLS-1$
+        }
 
         ExistingProjectFolder.Inspection inspection = ExistingProjectFolder.inspect(folder);
         if (inspection.error() != null)
@@ -168,6 +172,11 @@ public class ImportExistingProjectTool implements IMcpTool
             return refusal;
         }
         refusal = baseProjectRefusal(project);
+        if (refusal != null)
+        {
+            return refusal;
+        }
+        refusal = runtimeRefusal(project);
         if (refusal != null)
         {
             return refusal;
@@ -197,7 +206,7 @@ public class ImportExistingProjectTool implements IMcpTool
                 }
                 effective = ImportConfigurationFromXmlTool.platformLifecycle();
             }
-            return register(project, registrar, effective, startBudgetMs);
+            return register(project, registrar, effective, startBudgetMs, outsideWorkspace);
         }
         finally
         {
@@ -206,8 +215,9 @@ public class ImportExistingProjectTool implements IMcpTool
     }
 
     private static String register(ExistingProjectFolder folder, IProjectRegistrar registrar,
-        IImportLifecycle lifecycle, long startBudgetMs)
+        IImportLifecycle lifecycle, long startBudgetMs, boolean outsideWorkspace)
     {
+        boolean reopened = isClosedProjectOf(folder);
         IProject imported;
         try
         {
@@ -235,7 +245,9 @@ public class ImportExistingProjectTool implements IMcpTool
             Thread.currentThread().interrupt();
             ready = false;
         }
-        return renderAnswer(folder, ready, startBudgetMs);
+        // The project may have become ready in the last instant of the wait.
+        ready |= lifecycle.isStarted(imported) && lifecycle.hasDtProject(imported);
+        return renderAnswer(folder, ready, startBudgetMs, outsideWorkspace, reopened);
     }
 
     /**
@@ -249,8 +261,12 @@ public class ImportExistingProjectTool implements IMcpTool
         IProject existing = WorkspacePaths.existingProjectVariant(name);
         if (existing != null)
         {
-            if (name.equals(existing.getName()) && sameFolder(existing, folder.path()))
+            if (name.equals(existing.getName()) && WorkspaceProjectImport.isLocatedAt(existing, folder.path()))
             {
+                if (!existing.isOpen())
+                {
+                    return null; // the same project, closed: registering it again just opens it
+                }
                 return ToolResult.error("Project '" + name + "' is already imported from " + folder.path() //$NON-NLS-1$ //$NON-NLS-2$
                     + " (" + stateOf(existing, lifecycle) + "). Nothing to do; do not import it again.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
             }
@@ -260,7 +276,7 @@ public class ImportExistingProjectTool implements IMcpTool
             return ToolResult.error(ImportConfigurationFromXmlTool.existingProjectMessage(name, existing, exact,
                 NO_RENAME_ADVICE)).toJson();
         }
-        IProject owner = projectAtFolder(folder.path());
+        IProject owner = WorkspaceProjectImport.projectAt(folder.path());
         if (owner != null)
         {
             return ToolResult.error("The folder " + folder.path() + " is already the workspace project '" //$NON-NLS-1$ //$NON-NLS-2$
@@ -268,7 +284,37 @@ public class ImportExistingProjectTool implements IMcpTool
                 + "'. Importing it again would give EDT two projects over one folder. " + NO_RENAME_ADVICE) //$NON-NLS-1$
                 .toJson();
         }
-        return null;
+        String locationProblem = WorkspaceProjectImport.locationProblem(name, folder.path());
+        return locationProblem == null ? null : ToolResult.error(locationProblem).toJson();
+    }
+
+    /** @return whether the workspace already holds the closed project this folder describes */
+    private static boolean isClosedProjectOf(ExistingProjectFolder folder)
+    {
+        IProject existing = WorkspacePaths.existingProjectVariant(folder.name());
+        return existing != null && folder.name().equals(existing.getName()) && !existing.isOpen()
+            && WorkspaceProjectImport.isLocatedAt(existing, folder.path());
+    }
+
+    /**
+     * A configuration is opened with the runtime its manifest declares, so an unsupported one is
+     * refused before the project is created.
+     */
+    private static String runtimeRefusal(ExistingProjectFolder folder)
+    {
+        if (folder.kind() != ExistingProjectFolder.Kind.CONFIGURATION || folder.baseProject() != null)
+        {
+            return null;
+        }
+        Matcher matcher = RUNTIME_PREFIX.matcher(folder.runtimeVersion());
+        if (!matcher.matches())
+        {
+            return null;
+        }
+        String problem = ProjectImportValidation.validateRuntimeVersion(matcher.group(1), "Runtime-Version", //$NON-NLS-1$
+            "DT-INF/PROJECT.PMF of the project declares it: use an EDT that supports this runtime, " //$NON-NLS-1$
+                + "or change Runtime-Version there to a supported one."); //$NON-NLS-1$
+        return problem == null ? null : ToolResult.error(problem).toJson();
     }
 
     /**
@@ -297,10 +343,6 @@ public class ImportExistingProjectTool implements IMcpTool
 
     private static String stateOf(IProject project, IImportLifecycle lifecycle)
     {
-        if (!project.isOpen())
-        {
-            return "closed - open it in EDT"; //$NON-NLS-1$
-        }
         IImportLifecycle effective = lifecycle;
         if (effective == null && ImportConfigurationFromXmlTool.missingLifecycleServiceError() == null)
         {
@@ -314,55 +356,18 @@ public class ImportExistingProjectTool implements IMcpTool
             : "state: not started yet - poll list_projects"; //$NON-NLS-1$
     }
 
-    private static boolean sameFolder(IProject project, Path folder)
-    {
-        IPath location = project.getLocation();
-        return location != null && samePath(location.toFile().toPath(), folder);
-    }
-
-    private static IProject projectAtFolder(Path folder)
-    {
-        for (IProject candidate : ResourcesPlugin.getWorkspace().getRoot().getProjects(IContainer.INCLUDE_HIDDEN))
-        {
-            if (sameFolder(candidate, folder))
-            {
-                return candidate;
-            }
-        }
-        return null;
-    }
-
-    private static boolean samePath(Path first, Path second)
-    {
-        try
-        {
-            return Files.isSameFile(first, second);
-        }
-        catch (IOException e)
-        {
-            return first.toAbsolutePath().normalize().equals(second.toAbsolutePath().normalize());
-        }
-    }
-
-    private static IProject registerInWorkspace(Path folder) throws CoreException
-    {
-        IWorkspace workspace = ResourcesPlugin.getWorkspace();
-        AtomicReference<IProject> imported = new AtomicReference<>();
-        IWorkspaceRunnable operation = monitor -> imported.set(WorkspaceProjectImport.register(workspace,
-            IPath.fromOSString(folder.toString()), monitor).project());
-        workspace.run(operation, workspace.getRoot(), IWorkspace.AVOID_UPDATE, new NullProgressMonitor());
-        return imported.get();
-    }
-
     /**
      * Renders the answer for the observed outcome.
      *
      * @param folder the imported folder
      * @param ready whether EDT reported the project started before the budget ran out
      * @param startBudgetMs the budget the wait was given, in milliseconds
+     * @param outsideWorkspace whether the folder lies outside the EDT workspace
+     * @param reopened whether the project was already in the workspace, closed, and only had to be opened
      * @return the MARKDOWN answer
      */
-    static String renderAnswer(ExistingProjectFolder folder, boolean ready, long startBudgetMs)
+    static String renderAnswer(ExistingProjectFolder folder, boolean ready, long startBudgetMs,
+        boolean outsideWorkspace, boolean reopened)
     {
         FrontMatter fm = FrontMatter.create()
             .put("tool", NAME) //$NON-NLS-1$
@@ -380,9 +385,13 @@ public class ImportExistingProjectTool implements IMcpTool
         {
             fm.put("startWaitSeconds", startBudgetMs / 1000L); //$NON-NLS-1$
         }
+        if (outsideWorkspace)
+        {
+            fm.put(KEY_OUTSIDE_WORKSPACE, true);
+        }
 
         StringBuilder body = new StringBuilder();
-        body.append("# Existing project imported\n\n"); //$NON-NLS-1$
+        body.append(reopened ? "# Existing project opened\n\n" : "# Existing project imported\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         body.append("- Project: ").append(folder.name()).append(" (").append(folder.kind().label()).append(")\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         body.append("- Location: ").append(folder.path()).append(" (in place, nothing copied)\n"); //$NON-NLS-1$ //$NON-NLS-2$
         if (folder.baseProject() != null)
@@ -401,8 +410,17 @@ public class ImportExistingProjectTool implements IMcpTool
                 .append(" seconds. Poll `list_projects` until it reports `ready` before calling model tools " //$NON-NLS-1$
                     + "on it, and do not repeat the import.\n"); //$NON-NLS-1$
         }
+        if (reopened)
+        {
+            body.append("- The project was already in the workspace, closed: it has been opened, nothing else " //$NON-NLS-1$
+                + "changed.\n"); //$NON-NLS-1$
+        }
         body.append("- To unregister it again without touching the files: `delete_project` with " //$NON-NLS-1$
             + "deleteContent=false.\n"); //$NON-NLS-1$
+        if (outsideWorkspace)
+        {
+            body.append("\n> Note: the folder is outside the EDT workspace; ensure the caller is trusted.\n"); //$NON-NLS-1$
+        }
         return fm.wrapContent(body.toString());
     }
 

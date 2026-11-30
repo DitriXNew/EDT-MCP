@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -204,8 +205,73 @@ public class ImportExistingProjectToolTest
     {
         String name = unique();
         Path folder = project(name, EXTERNAL_NATURE, null);
-        createWorkspaceProjectAt(name, folder);
+        createWorkspaceProjectAt(name, folder).open(new NullProgressMonitor());
         assertRefused(run(folder.toString()), "already imported", name);
+    }
+
+    @Test
+    public void testClosedProjectOfTheSameFolderIsJustOpened() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        createWorkspaceProjectAt(name, folder);
+
+        String answer = run(folder.toString(), true);
+
+        assertEquals("the registrar opens it", List.of(folder), registrar.folders);
+        assertTrue(answer, answer.contains("state: ready"));
+        assertTrue(answer, answer.contains("was already in the workspace, closed"));
+        assertNull(ImportConfigurationFromXmlTool.importClaimedAt(name));
+    }
+
+    @Test
+    public void testFolderInsideAnotherWorkspaceProjectIsRefused() throws Exception
+    {
+        String outer = unique();
+        Path outerFolder = temporary.newFolder().toPath().resolve(outer);
+        Files.createDirectories(outerFolder);
+        createWorkspaceProjectAt(outer, outerFolder);
+        String name = unique();
+        Path inner = project(name, EXTERNAL_NATURE, null);
+        Path nested = outerFolder.resolve(name);
+        Files.move(inner, nested);
+        assertRefused(run(nested.toString()), "inside the folder", "'" + outer + "'");
+        assertTrue(registrar.folders.isEmpty());
+    }
+
+    @Test
+    public void testFolderHoldingAnotherWorkspaceProjectIsRefused() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        String inner = unique();
+        Path innerFolder = folder.resolve("sub").resolve(inner);
+        Files.createDirectories(innerFolder);
+        createWorkspaceProjectAt(inner, innerFolder);
+        assertRefused(run(folder.toString()), "contains the workspace project '" + inner + "'");
+        assertTrue(registrar.folders.isEmpty());
+    }
+
+    @Test
+    public void testFolderDirectlyInTheWorkspaceUnderAnotherNameIsRefused() throws Exception
+    {
+        // Only the check is exercised: nothing is written into the workspace folder.
+        org.eclipse.core.runtime.IPath workspace = ResourcesPlugin.getWorkspace().getRoot().getLocation();
+        String problem = com.ditrix.edt.mcp.server.utils.WorkspaceProjectImport.locationProblem(
+            ResourcesPlugin.getWorkspace(), unique(), workspace.append(unique()));
+        assertNotNull(problem);
+    }
+
+    @Test
+    public void testStartedInTheLastInstantIsReportedAsReady() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        // A zero budget skips the wait loop: only the final readiness check can say "ready".
+        String answer = ImportExistingProjectTool.executeWith(params(folder.toString()), registrar,
+            new FakeLifecycle(true), 0L);
+        assertTrue(answer, answer.contains("state: ready"));
+        assertTrue(answer, answer.contains("projectReady: true"));
     }
 
     @Test
@@ -275,6 +341,7 @@ public class ImportExistingProjectToolTest
         assertTrue(answer, answer.contains("state: ready"));
         assertTrue(answer, answer.contains("projectReady: true"));
         assertTrue("the body names the folder", answer.contains(folder.toString()));
+        assertTrue("a folder outside the workspace is flagged", answer.contains("outsideWorkspace: true"));
         assertNull("the claim is released", ImportConfigurationFromXmlTool.importClaimedAt(name));
     }
 

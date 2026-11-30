@@ -81,9 +81,11 @@ public final class ExistingProjectFolder
     private final String name;
     private final Kind kind;
     private final String baseProject;
+    private final String runtimeVersion;
 
-    private ExistingProjectFolder(Path path, String name, Kind kind, String baseProject)
+    private ExistingProjectFolder(Path path, String name, Kind kind, String baseProject, String runtimeVersion)
     {
+        this.runtimeVersion = runtimeVersion;
         this.path = path;
         this.name = name;
         this.kind = kind;
@@ -106,6 +108,12 @@ public final class ExistingProjectFolder
     public Kind kind()
     {
         return kind;
+    }
+
+    /** @return the {@code Runtime-Version} of PROJECT.PMF, as written there (never {@code null}) */
+    public String runtimeVersion()
+    {
+        return runtimeVersion;
     }
 
     /** @return the {@code Base-Project} of PROJECT.PMF, or {@code null} when none is declared */
@@ -185,7 +193,8 @@ public final class ExistingProjectFolder
                 + "Fix or restore it, then retry."); //$NON-NLS-1$
         }
         return new Inspection(new ExistingProjectFolder(folder, name, kind,
-            ExtensionOriginUtils.declaredBaseProjectName(headers)), null);
+            ExtensionOriginUtils.declaredBaseProjectName(headers),
+            headers.get(ProjectManifest.RUNTIME_VERSION).trim()), null);
     }
 
     private static Inspection refuse(String message)

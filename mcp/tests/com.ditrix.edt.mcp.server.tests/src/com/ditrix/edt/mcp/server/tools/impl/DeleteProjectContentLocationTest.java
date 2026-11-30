@@ -12,34 +12,72 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IPath;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 /** The delete preview and consent text of a content delete name the folder that would be erased. */
 public class DeleteProjectContentLocationTest
 {
+    @Rule
+    public TemporaryFolder temporary = new TemporaryFolder();
+
     @Test
     public void testFolderOutsideTheWorkspaceIsNamedAndFlagged()
     {
         Path folder = Paths.get("/home/dev/trade-repo/Trade").toAbsolutePath();
-        String note = DeleteProjectTool.contentLocationNote(folder, true);
+        String note = DeleteProjectTool.contentLocationNote(folder, true, true, false);
         assertTrue(note, note.contains(folder.toString()));
         assertTrue(note, note.contains("OUTSIDE the workspace"));
         assertTrue(note, note.contains("deleteContent=false"));
+        assertFalse(note, note.contains(".git"));
         assertFalse("the caller adds the period", note.endsWith("."));
     }
 
     @Test
-    public void testFolderInsideTheWorkspaceIsNamedWithoutAWarning()
+    public void testCustomFolderInsideTheWorkspaceIsStillWarnedAbout()
+    {
+        Path folder = Paths.get("/workspace/group/Trade").toAbsolutePath();
+        String note = DeleteProjectTool.contentLocationNote(folder, true, false, false);
+        assertTrue(note, note.contains(folder.toString()));
+        assertTrue(note, note.contains("NOT the project's default workspace folder"));
+        assertTrue(note, note.contains("deleteContent=false"));
+        assertFalse(note, note.contains("OUTSIDE"));
+    }
+
+    @Test
+    public void testGitRepositoryIsNamed()
+    {
+        Path folder = Paths.get("/home/dev/trade-repo/Trade").toAbsolutePath();
+        String note = DeleteProjectTool.contentLocationNote(folder, true, true, true);
+        assertTrue(note, note.contains("contains .git"));
+        assertTrue(note, note.contains("deleteContent=false"));
+    }
+
+    @Test
+    public void testDefaultFolderIsNamedWithoutAWarning()
     {
         Path folder = Paths.get("/workspace/Trade").toAbsolutePath();
-        String note = DeleteProjectTool.contentLocationNote(folder, false);
+        String note = DeleteProjectTool.contentLocationNote(folder, false, false, false);
         assertTrue(note, note.contains(folder.toString()));
         assertFalse(note, note.contains("OUTSIDE"));
+        assertFalse(note, note.contains("NOT the project's default"));
+        assertFalse(note, note.contains("deleteContent=false"));
+    }
+
+    @Test
+    public void testDefaultFolderWithGitMentionsIt()
+    {
+        Path folder = Paths.get("/workspace/Trade").toAbsolutePath();
+        String note = DeleteProjectTool.contentLocationNote(folder, false, false, true);
+        assertTrue(note, note.contains("It contains .git"));
+        assertFalse(note, note.contains("NOT the project's default"));
     }
 
     @Test
@@ -56,8 +94,21 @@ public class DeleteProjectContentLocationTest
         Path folder = Paths.get("/somewhere/Trade").toAbsolutePath();
         IProject project = mock(IProject.class);
         IPath location = org.eclipse.core.runtime.Path.fromOSString(folder.toString());
+        when(project.getName()).thenReturn("Trade");
         when(project.getLocation()).thenReturn(location);
         String note = DeleteProjectTool.contentLocationNote(project);
         assertTrue(note, note.contains(folder.toString()));
+        assertTrue("a folder away from <workspace>/<name> is not the default", note.contains("NOT the project's default"));
+    }
+
+    @Test
+    public void testGitFolderIsDetectedOnDisk() throws Exception
+    {
+        Path folder = temporary.newFolder("Trade").toPath();
+        Files.createDirectory(folder.resolve(".git"));
+        IProject project = mock(IProject.class);
+        when(project.getName()).thenReturn("Trade");
+        when(project.getLocation()).thenReturn(org.eclipse.core.runtime.Path.fromOSString(folder.toString()));
+        assertTrue(DeleteProjectTool.contentLocationNote(project).contains("contains .git"));
     }
 }

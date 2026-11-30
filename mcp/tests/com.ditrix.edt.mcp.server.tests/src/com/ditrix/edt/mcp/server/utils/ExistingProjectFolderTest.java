@@ -49,6 +49,7 @@ public class ExistingProjectFolderTest
         assertEquals(Kind.CONFIGURATION, found.kind());
         assertNull(found.baseProject());
         assertEquals("configuration", found.kind().label());
+        assertEquals("8.5.1", found.runtimeVersion());
     }
 
     @Test

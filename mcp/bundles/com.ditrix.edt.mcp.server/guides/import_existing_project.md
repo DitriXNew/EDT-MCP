@@ -29,21 +29,23 @@ Each refusal names the cause and what to do; the workspace is untouched when one
 - the path is absolute, exists and is a directory;
 - the folder has `.project` (readable, with a `<name>`) and a complete `DT-INF/PROJECT.PMF`;
 - `.project` declares a configuration, extension or external-objects nature;
-- no workspace project has that name (a case variant counts on a case-insensitive file system). If that project already points at this folder the answer says it is already imported and what state it is in;
+- no workspace project has that name (a case variant counts on a case-insensitive file system). If that project already points at this folder the answer says it is already imported and what state it is in; if it is closed, it is simply opened;
 - no workspace project already uses this folder under another name;
+- the folder is a valid place for the project: not directly inside the workspace folder under a name other than the project's, not inside the folder of another workspace project, and not containing one;
+- a configuration's `Runtime-Version` is one this EDT supports;
 - when PROJECT.PMF declares `Base-Project`, that project is open in the workspace and is a configuration;
 - no import of the same name is running.
 
 ## The answer
 
-Markdown with front matter: `project`, `location`, `kind` (`configuration`, `extension` or `external objects`), `baseProject` (when declared), `state`, `projectReady`.
+Markdown with front matter: `project`, `location`, `kind` (`configuration`, `extension` or `external objects`), `baseProject` (when declared), `state`, `projectReady`, and `outsideWorkspace: true` when the folder lies outside the EDT workspace (the usual case for a git clone; the server logs a warning, see docs/security.md).
 
 - `state: ready` - EDT has started the project. `list_projects` can still report `building` for a short while; poll it before calling model tools.
 - `state: importing` - the project is registered and open but EDT had not finished starting it within 300 seconds (`startWaitSeconds`). It keeps starting in the background: poll `list_projects`, do not import again.
 
 ## Undo
 
-`delete_project` with `deleteContent=false` unregisters the project and leaves the files. With `deleteContent=true` the folder - your git clone, if that is where the project lives - is erased; its preview names the exact folder and says when it is outside the workspace.
+`delete_project` with `deleteContent=false` unregisters the project and leaves the files. With `deleteContent=true` the folder - your git clone, if that is where the project lives - is erased; its preview names the exact folder, warns whenever it is not the project's default workspace folder and says when it contains `.git`.
 
 ## Failures
 

@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -77,5 +78,99 @@ public class WorkspaceProjectImportTest
         WorkspaceProjectImport.register(workspace, folder, null);
         verify(project, never()).open(any());
         assertEquals(folder.append(".project"), WorkspaceProjectImport.descriptorOf(folder));
+    }
+
+    @Test
+    public void testFolderThatIsTheDefaultPlaceGetsNoExplicitLocation() throws Exception
+    {
+        wire();
+        IPath workspaceRoot = IPath.fromOSString("/ws");
+        when(root.getLocation()).thenReturn(workspaceRoot);
+        IPath inWorkspace = workspaceRoot.append("Fixture");
+        WorkspaceProjectImport.register(workspace, inWorkspace, null);
+        verify(description).setLocation(null);
+        verify(project).create(description, null);
+    }
+
+    @Test
+    public void testLocationOfAFreeFolderIsAccepted() throws Exception
+    {
+        wire();
+        when(root.getLocation()).thenReturn(IPath.fromOSString("/ws"));
+        when(root.getProjects(org.eclipse.core.resources.IContainer.INCLUDE_HIDDEN)).thenReturn(new IProject[0]);
+        assertNull(WorkspaceProjectImport.locationProblem(workspace, "Fixture", folder));
+        verify(workspace).validateProjectLocation(project, folder);
+    }
+
+    @Test
+    public void testDefaultFolderIsValidatedAsTheDefaultLocation() throws Exception
+    {
+        wire();
+        IPath workspaceRoot = IPath.fromOSString("/ws");
+        when(root.getLocation()).thenReturn(workspaceRoot);
+        when(root.getProjects(org.eclipse.core.resources.IContainer.INCLUDE_HIDDEN)).thenReturn(new IProject[0]);
+        assertNull(WorkspaceProjectImport.locationProblem(workspace, "Fixture", workspaceRoot.append("Fixture")));
+        verify(workspace).validateProjectLocation(project, null);
+    }
+
+    @Test
+    public void testPlatformRefusalOfTheLocationIsReported() throws Exception
+    {
+        wire();
+        when(workspace.validateProjectLocation(project, folder))
+            .thenReturn(org.eclipse.core.runtime.Status.error("overlaps something"));
+        String problem = WorkspaceProjectImport.locationProblem(workspace, "Fixture", folder);
+        assertTrue(problem, problem.contains("overlaps something"));
+        assertTrue(problem, problem.contains("Fixture"));
+    }
+
+    @Test
+    public void testFolderDirectlyInTheWorkspaceUnderAnotherNameIsRefused() throws Exception
+    {
+        wire();
+        IPath workspaceRoot = IPath.fromOSString("/ws");
+        when(root.getLocation()).thenReturn(workspaceRoot);
+        String problem = WorkspaceProjectImport.locationProblem(workspace, "Fixture", workspaceRoot.append("Other"));
+        assertTrue(problem, problem.contains("named after its folder"));
+    }
+
+    @Test
+    public void testFolderInsideAnotherProjectIsRefused() throws Exception
+    {
+        wire();
+        IProject outer = projectAt("Outer", "/clone");
+        when(root.getProjects(org.eclipse.core.resources.IContainer.INCLUDE_HIDDEN)).thenReturn(new IProject[] { outer });
+        String problem = WorkspaceProjectImport.locationProblem(workspace, "Fixture", folder);
+        assertTrue(problem, problem.contains("inside the folder"));
+        assertTrue(problem, problem.contains("'Outer'"));
+    }
+
+    @Test
+    public void testFolderContainingAnotherProjectIsRefused() throws Exception
+    {
+        wire();
+        IProject inner = projectAt("Inner", "/clone/Fixture/sub");
+        when(root.getProjects(org.eclipse.core.resources.IContainer.INCLUDE_HIDDEN)).thenReturn(new IProject[] { inner });
+        String problem = WorkspaceProjectImport.locationProblem(workspace, "Fixture", folder);
+        assertTrue(problem, problem.contains("contains the workspace project 'Inner'"));
+    }
+
+    @Test
+    public void testSiblingProjectAndTheProjectItselfDoNotConflict() throws Exception
+    {
+        wire();
+        IProject sibling = projectAt("Sibling", "/clone/Sibling");
+        IProject itself = projectAt("Fixture", "/clone/Fixture/sub");
+        when(root.getProjects(org.eclipse.core.resources.IContainer.INCLUDE_HIDDEN))
+            .thenReturn(new IProject[] { sibling, itself });
+        assertNull(WorkspaceProjectImport.locationProblem(workspace, "Fixture", folder));
+    }
+
+    private static IProject projectAt(String name, String location)
+    {
+        IProject other = mock(IProject.class);
+        when(other.getName()).thenReturn(name);
+        when(other.getLocation()).thenReturn(IPath.fromOSString(location));
+        return other;
     }
 }

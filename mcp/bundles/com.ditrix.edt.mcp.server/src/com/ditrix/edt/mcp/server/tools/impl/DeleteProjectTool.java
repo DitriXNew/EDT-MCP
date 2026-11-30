@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -149,7 +150,7 @@ public class DeleteProjectTool implements IMcpTool
             deleteContent
                 ? "This removes project '" + projectName //$NON-NLS-1$
                     + "' from the workspace AND deletes its files from disk (irreversible)." //$NON-NLS-1$
-                    + (contentNote.isEmpty() ? "" : " " + contentNote + ".")
+                    + (contentNote.isEmpty() ? "" : " " + contentNote + ".") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 : "This removes project '" + projectName //$NON-NLS-1$
                     + "' from the workspace (files kept on disk).", //$NON-NLS-1$
             1, java.util.Collections.singletonList(projectName));
@@ -181,9 +182,10 @@ public class DeleteProjectTool implements IMcpTool
     }
 
     /**
-     * Names the folder a content delete would erase, and says so when it lies outside the
-     * workspace: a project imported from a git clone ({@code import_existing_project}) lives in
-     * the clone, and {@code deleteContent=true} would wipe that folder.
+     * Names the folder a content delete would erase and warns whenever it is not the project's
+     * default place ({@code <workspace>/<name>}): a project imported from a git clone
+     * ({@code import_existing_project}) or created at a custom location keeps its files there, and
+     * {@code deleteContent=true} would wipe that whole folder.
      *
      * @param project the project about to be deleted
      * @return a sentence without a trailing period, or an empty string when the location is unknown
@@ -196,21 +198,34 @@ public class DeleteProjectTool implements IMcpTool
             return ""; //$NON-NLS-1$
         }
         Path folder = location.toFile().toPath().toAbsolutePath().normalize();
-        return contentLocationNote(folder, WorkspacePaths.isOutsideWorkspace(folder));
+        IPath workspaceLocation = ProjectContext.workspaceLocation();
+        boolean nonDefault = workspaceLocation == null || !workspaceLocation.append(project.getName()).equals(location);
+        return contentLocationNote(folder, nonDefault, WorkspacePaths.isOutsideWorkspace(folder),
+            Files.exists(folder.resolve(".git"))); //$NON-NLS-1$
     }
 
     /**
      * @param folder the project folder that would be erased
+     * @param nonDefault whether it is not the project's default workspace folder
      * @param outsideWorkspace whether it lies outside the workspace folder
+     * @param hasGit whether it holds a {@code .git}
      * @return the sentence (no trailing period) added to the preview and consent text
      */
-    static String contentLocationNote(Path folder, boolean outsideWorkspace)
+    static String contentLocationNote(Path folder, boolean nonDefault, boolean outsideWorkspace, boolean hasGit)
     {
-        return "The folder " + folder + " will be erased" //$NON-NLS-1$ //$NON-NLS-2$
-            + (outsideWorkspace
-                ? ". It is OUTSIDE the workspace (for example a git clone): everything in it is lost, " //$NON-NLS-1$
-                    + "so use deleteContent=false to only unregister the project" //$NON-NLS-1$
-                : ""); //$NON-NLS-1$
+        StringBuilder note = new StringBuilder("The folder ").append(folder).append(" will be erased"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (nonDefault)
+        {
+            note.append(". It is NOT the project's default workspace folder") //$NON-NLS-1$
+                .append(outsideWorkspace ? " but lies OUTSIDE the workspace (for example a git clone)" : "") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(hasGit ? " and contains .git" : "") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(": everything in it is lost, so use deleteContent=false to only unregister the project"); //$NON-NLS-1$
+        }
+        else if (hasGit)
+        {
+            note.append(". It contains .git"); //$NON-NLS-1$
+        }
+        return note.toString();
     }
 
     static void deleteProjectResources(IProject project, boolean deleteContent) throws Exception

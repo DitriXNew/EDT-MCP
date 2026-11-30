@@ -6,12 +6,23 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IWorkspace;
+import org.eclipse.core.resources.IWorkspaceRoot;
+import org.eclipse.core.resources.IWorkspaceRunnable;
+import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.NullProgressMonitor;
 
 /**
  * Registers an existing project folder in the workspace in place - the "Import existing projects
@@ -80,8 +91,10 @@ public final class WorkspaceProjectImport
         boolean created = !project.exists();
         if (created)
         {
-            // External location: the project lives outside the workspace (a git checkout).
-            description.setLocation(projectDir);
+            // A folder that is the default place of the project needs no explicit location (as in
+            // the Eclipse import wizard); anything else is an external location (a git checkout).
+            description.setLocation(isDefaultLocation(workspace, description.getName(), projectDir) ? null
+                : projectDir);
             project.create(description, monitor);
         }
         if (!project.isOpen())
@@ -89,5 +102,137 @@ public final class WorkspaceProjectImport
             project.open(monitor);
         }
         return new Result(project, created);
+    }
+
+    /**
+     * @param workspace the workspace
+     * @param name the project name
+     * @param projectDir a project folder
+     * @return whether the folder is {@code <workspace root>/<name>}, the place a project gets by default
+     */
+    static boolean isDefaultLocation(IWorkspace workspace, String name, IPath projectDir)
+    {
+        IPath rootLocation = workspace.getRoot().getLocation();
+        return rootLocation != null && rootLocation.append(name).equals(projectDir);
+    }
+
+    /**
+     * Decides before anything is created whether the folder may hold the project: a folder directly
+     * in the workspace root under another name, nesting in either direction with the folder of
+     * another workspace project, then the platform's own location rules.
+     *
+     * @param workspace the workspace
+     * @param name the project name from {@code .project}
+     * @param projectDir the folder holding {@code .project}
+     * @return an actionable refusal, or {@code null} when the location is acceptable
+     */
+    public static String locationProblem(IWorkspace workspace, String name, IPath projectDir)
+    {
+        IWorkspaceRoot root = workspace.getRoot();
+        boolean isDefault = isDefaultLocation(workspace, name, projectDir);
+        IPath rootLocation = root.getLocation();
+        if (!isDefault && rootLocation != null && projectDir.segmentCount() > 0
+            && projectDir.removeLastSegments(1).equals(rootLocation))
+        {
+            return "The folder " + projectDir.toOSString() + " lies directly in the workspace folder, but the " //$NON-NLS-1$ //$NON-NLS-2$
+                + "project is named '" + name + "' in .project: a project there must be named after its folder. " //$NON-NLS-1$ //$NON-NLS-2$
+                + "Move the folder out of the workspace folder, then retry."; //$NON-NLS-1$
+        }
+        for (IProject other : root.getProjects(IContainer.INCLUDE_HIDDEN))
+        {
+            IPath location = other.getLocation();
+            if (location == null || name.equals(other.getName()) || location.equals(projectDir))
+            {
+                continue;
+            }
+            if (location.isPrefixOf(projectDir))
+            {
+                return "The folder " + projectDir.toOSString() + " lies inside the folder " //$NON-NLS-1$ //$NON-NLS-2$
+                    + location.toOSString() + " of the workspace project '" + other.getName() //$NON-NLS-1$
+                    + "'. Projects must not be nested; import a folder outside it."; //$NON-NLS-1$
+            }
+            if (projectDir.isPrefixOf(location))
+            {
+                return "The folder " + projectDir.toOSString() + " contains the workspace project '" //$NON-NLS-1$ //$NON-NLS-2$
+                    + other.getName() + "' (" + location.toOSString() //$NON-NLS-1$
+                    + "). Projects must not be nested; remove that project first (delete_project with " //$NON-NLS-1$
+                    + "deleteContent=false keeps its files), then retry."; //$NON-NLS-1$
+            }
+        }
+        IStatus status = workspace.validateProjectLocation(root.getProject(name), isDefault ? null : projectDir);
+        if (status != null && !status.isOK())
+        {
+            return "The folder " + projectDir.toOSString() + " cannot be the location of project '" + name //$NON-NLS-1$ //$NON-NLS-2$
+                + "': " + status.getMessage() + ". Move the project folder elsewhere (a git clone outside the " //$NON-NLS-1$ //$NON-NLS-2$
+                + "workspace folder is fine), then retry."; //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /**
+     * @param name the project name from {@code .project}
+     * @param projectDir the folder holding {@code .project}
+     * @return the refusal from {@link #locationProblem(IWorkspace, String, IPath)} for the live workspace
+     */
+    public static String locationProblem(String name, Path projectDir)
+    {
+        return locationProblem(ResourcesPlugin.getWorkspace(), name, IPath.fromOSString(projectDir.toString()));
+    }
+
+    /**
+     * @param project a workspace project
+     * @param folder a folder
+     * @return whether the project is located at that folder
+     */
+    public static boolean isLocatedAt(IProject project, Path folder)
+    {
+        IPath location = project.getLocation();
+        if (location == null)
+        {
+            return false;
+        }
+        Path actual = location.toFile().toPath();
+        try
+        {
+            return Files.isSameFile(actual, folder);
+        }
+        catch (IOException e)
+        {
+            return actual.toAbsolutePath().normalize().equals(folder.toAbsolutePath().normalize());
+        }
+    }
+
+    /**
+     * @param folder a folder
+     * @return the live workspace project (hidden ones included) located at that folder, or {@code null}
+     */
+    public static IProject projectAt(Path folder)
+    {
+        for (IProject candidate : ResourcesPlugin.getWorkspace().getRoot().getProjects(IContainer.INCLUDE_HIDDEN))
+        {
+            if (isLocatedAt(candidate, folder))
+            {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Registers the folder in the live workspace as one workspace operation, so one batch yields one
+     * build/start pass.
+     *
+     * @param folder the normalized absolute project folder
+     * @return the registered, open project
+     * @throws CoreException when the platform refuses
+     */
+    public static Result registerInWorkspace(Path folder) throws CoreException
+    {
+        IWorkspace workspace = ResourcesPlugin.getWorkspace();
+        AtomicReference<Result> imported = new AtomicReference<>();
+        IWorkspaceRunnable operation = monitor -> imported
+            .set(register(workspace, IPath.fromOSString(folder.toString()), monitor));
+        workspace.run(operation, workspace.getRoot(), IWorkspace.AVOID_UPDATE, new NullProgressMonitor());
+        return imported.get();
     }
 }
