@@ -5898,6 +5898,21 @@ public final class FormElementWriter
     public static String syncItemExtInfo(EObject formModel, EObject item,
         List<String> lostHandlers)
     {
+        return syncItemExtInfo(formModel, item, lostHandlers, null);
+    }
+
+    /**
+     * {@link #syncItemExtInfo(EObject, EObject, List)} that also reports the size defaults it had to
+     * set. A field ext-info EDT validates as "greater than zero" (an HTML / spreadsheet / chart ...
+     * field) is created bare by the factory, so its sizes are raised to what EDT's own
+     * {@code FormObjectFactory} sets ({@link FormFieldExtInfoDefaults}); a value carried over from the
+     * old node is kept.
+     *
+     * @param initializedDefaults collects {@code feature=value} for every default set; may be {@code null}
+     */
+    public static String syncItemExtInfo(EObject formModel, EObject item,
+        List<String> lostHandlers, List<String> initializedDefaults)
+    {
         EStructuralFeature feature = item.eClass().getEStructuralFeature(FEATURE_EXT_INFO);
         if (!(feature instanceof EReference) || feature.isMany())
         {
@@ -5933,6 +5948,11 @@ public final class FormElementWriter
         // A CHANGE of kind is not a reason to lose what the old node held - above all the event
         // handlers bound inside it. The same call syncFormExtInfo makes for the form root.
         copySameFeatures(current, created);
+        List<String> defaults = FormFieldExtInfoDefaults.apply(created);
+        if (initializedDefaults != null)
+        {
+            initializedDefaults.addAll(defaults);
+        }
         return created.eClass().getName();
     }
 

@@ -248,6 +248,8 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
      * address. The BSL procedure is never touched, only the subscription.
      */
     static final String KEY_REMOVED_EVENT_HANDLERS = "removedEventHandlers"; //$NON-NLS-1$
+    /** The size defaults a field's retype set on its fresh ext-info, as {@code feature=value}. */
+    static final String KEY_INITIALIZED_EXT_INFO_DEFAULTS = "initializedExtInfoDefaults"; //$NON-NLS-1$
 
     /** Echoes the locale a localized property was actually written under (#298). */
     private static final String KEY_LANGUAGE = "language"; //$NON-NLS-1$
@@ -3972,6 +3974,8 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         // Same rule for the bindings a KIND change took with it (issue #601): the caller addressed
         // the item's type, not its subscriptions, so a removal it did not ask for is reported.
         final List<String> removedHandlers = new ArrayList<>();
+        // Sizes (and steps) the retyped field's fresh ext-info was given, because EDT rejects zero.
+        final List<String> initializedDefaults = new ArrayList<>();
 
         // Validate + apply inside ONE BM write transaction: resolve the target, validate every
         // property (a failure throws FormValidationException carrying the JSON error BEFORE any eSet,
@@ -4011,7 +4015,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                         writtenExcludedCommands.addAll(plan.names());
                     }
                     applied.add(hc.change.featureName());
-                    if (syncExtInfoAfter(hc, formModel, target, removedHandlers))
+                    if (syncExtInfoAfter(hc, formModel, target, removedHandlers, initializedDefaults))
                     {
                         applied.add("extInfo"); //$NON-NLS-1$
                     }
@@ -4079,6 +4083,10 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         if (!removedHandlers.isEmpty())
         {
             result.put(KEY_REMOVED_EVENT_HANDLERS, removedHandlers);
+        }
+        if (!initializedDefaults.isEmpty())
+        {
+            result.put(KEY_INITIALIZED_EXT_INFO_DEFAULTS, initializedDefaults);
         }
         return result
             .put(McpKeys.MESSAGE, MSG_MODIFIED_PREFIX + MetadataTypeUtils.toCanonicalEnglishFqn(normFqn) + " (" + String.join(", ", applied) + ")") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -4542,10 +4550,11 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
      * @param member the form member the change landed on
      * @param lostHandlers collects the bindings an ext-info node took with it when the new type
      *            pairs with none to carry them into (issue #601)
+     * @param initializedDefaults collects the size defaults set on a fresh item ext-info (issue #1050)
      * @return {@code true} when an extInfo is now attached (so the caller can report it as applied)
      */
     private static boolean syncExtInfoAfter(HolderChange hc, EObject formModel, EObject member,
-        List<String> lostHandlers)
+        List<String> lostHandlers, List<String> initializedDefaults)
     {
         if (hc.onExtInfo)
         {
@@ -4557,7 +4566,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         }
         if ("type".equalsIgnoreCase(hc.change.featureName())) //$NON-NLS-1$
         {
-            return FormElementWriter.syncItemExtInfo(formModel, member, lostHandlers) != null;
+            return FormElementWriter.syncItemExtInfo(formModel, member, lostHandlers, initializedDefaults) != null;
         }
         return false;
     }

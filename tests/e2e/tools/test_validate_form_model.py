@@ -22,6 +22,8 @@ from harness import (
     assert_ok,
     assert_error,
     assert_error_quality,
+    assert_contains,
+    assert_not_contains,
     poll_diff_contains,
     read_disk,
     wait_for_project_ready,
@@ -136,6 +138,83 @@ def test_an_unknown_enum_literal_in_the_source_file_is_an_error():
     for part in ("'Leftmost'", "horizontalAlign", "Decoration1ExtendedTooltip", "Left", "re-save"):
         assert part in message, "the message must name %r: %r" % (part, message)
     assert "Leftmost" in read_disk(path), "validation must not rewrite the file"
+
+
+_XSI_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
+
+
+def _ext_info_sizes(form_file, ext_info_class):
+    """(width, height) of the first `<extInfo xsi:type="form:<class>">` in the form file, or None."""
+    for node in ET.fromstring(read_disk(form_file)).iter("extInfo"):
+        if node.get(_XSI_TYPE) == "form:" + ext_info_class:
+            return int(node.findtext("width") or 0), int(node.findtext("height") or 0)
+    return None
+
+
+@e2e_test(tool="validate_form_model", kind="write-metadata")
+def test_a_retyped_html_field_gets_edt_sizes_and_a_zero_size_is_named():
+    """Issue #1050. Retyping a field to HTMLDocumentField used to leave width = height = 0: EDT then
+    reported two unnamed MAJOR form-legacy-emf-check "The value must be greater than zero" while
+    validate_form_model called the form valid.
+
+    Positive direction: the retype itself sets EDT's designer size (50 x 10), says so in the
+    response, and neither validate_form_model nor get_project_errors complains. Negative direction:
+    a size written back to zero is reported by validate_form_model with the element and the
+    property named, and a positive one clears it."""
+    form = "Catalog.Catalog.Form.E2EValidateHtmlSize"
+    form_file = "src/Catalogs/Catalog/Forms/E2EValidateHtmlSize/Form.form"
+    attribute = form + ".Attribute.Data"
+    field = form + ".Field.Html"
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": form}), "create the form")
+    wait_for_project_ready()
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": attribute}), "create the attribute")
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": field,
+                                       "properties": [{"name": "dataPath", "value": "Data"}]}),
+              "create the field bound to it")
+    wait_for_project_ready()
+
+    retype = call("modify_metadata", {"projectName": PROJECT, "fqn": field,
+                                      "properties": [{"name": "type", "value": "HTMLDocumentField"}]})
+    assert_ok(retype, "retype the field to HTMLDocumentField")
+    assert (retype.structured or {}).get("initializedExtInfoDefaults") == ["width=50", "height=10"], \
+        "the retype must say which sizes it set: %r" % (retype.structured,)
+    wait_for_project_ready()
+    poll_diff_contains('xsi:type="form:HtmlFieldExtInfo"', ctx="the HTML ext-info reaches disk")
+    assert _ext_info_sizes(form_file, "HtmlFieldExtInfo") == (50, 10), \
+        "the file must carry EDT's default size, not 0 x 0: %r" % (_ext_info_sizes(form_file, "HtmlFieldExtInfo"),)
+
+    sound = call("validate_form_model", {"projectName": PROJECT, "formFqn": form})
+    assert_ok(sound, "validate the retyped form")
+    assert not [f for f in _findings(sound) if f.get("code") == "non-positive-ext-info-size"], \
+        "EDT's default size is sound: %r" % (_findings(sound),)
+    assert_ok(call("revalidate_objects", {"projectName": PROJECT, "objects": [form]}), "revalidate the form")
+    markers = call("get_project_errors", {"projectName": PROJECT, "objects": [form],
+                                          "responseFormat": "detailed"})
+    assert_ok(markers, "read the form's markers")
+    assert_not_contains(markers.text, "greater than zero",
+                        "EDT must not report a zero size on the retyped field")
+
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": field,
+                                       "properties": [{"name": "width", "value": 0}]}),
+              "write a zero width back")
+    wait_for_project_ready()
+    broken = call("validate_form_model", {"projectName": PROJECT, "formFqn": form})
+    assert_ok(broken, "validate the zero-width form")
+    assert (broken.structured or {}).get("valid") is False, \
+        "a zero width must make the form invalid: %r" % (_findings(broken),)
+    sizes = [f for f in _findings(broken) if f.get("code") == "non-positive-ext-info-size"]
+    assert len(sizes) == 1, "only the zeroed property is reported: %r" % (_findings(broken),)
+    assert "Html" in (sizes[0].get("path") or ""), "the element must be named: %r" % (sizes[0],)
+    assert_contains(sizes[0].get("message", ""), "'width'", "the property must be named")
+
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": field,
+                                       "properties": [{"name": "width", "value": 60}]}),
+              "set a positive width")
+    wait_for_project_ready()
+    fixed = call("validate_form_model", {"projectName": PROJECT, "formFqn": form})
+    assert_ok(fixed, "validate after the fix")
+    assert not [f for f in _findings(fixed) if f.get("code") == "non-positive-ext-info-size"], \
+        "a positive width clears the finding: %r" % (_findings(fixed),)
 
 
 @e2e_test(tool="validate_form_model", kind="read")
