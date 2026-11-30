@@ -46,7 +46,12 @@ public class ActiveToolCall
         /** The transport went away (server stop, connection closed); nothing can be sent. */
         ABORTED(true),
         /** The worker could not be started; an internal error is sent. */
-        FAILED_HANDOFF(false);
+        FAILED_HANDOFF(false),
+        /**
+         * The call never got an execution permit - it waited too long, or the wait queue was full; a tool error
+         * result says it was not started, so retrying is safe.
+         */
+        NOT_STARTED(false);
 
         private final boolean interrupted;
 
@@ -334,6 +339,18 @@ public class ActiveToolCall
                 + "unknown: it may still be running, and its result will be attached to this call in " //$NON-NLS-1$
                 + "get_mcp_history. Check get_mcp_history before repeating a tool that writes.", //$NON-NLS-1$
             toolName, seconds));
+    }
+
+    /**
+     * Selects {@link Outcome#NOT_STARTED}: a tool error result with {@code text}, which tells the agent the call
+     * was never started.
+     *
+     * @param text what the agent reads
+     * @return true if this selection won
+     */
+    public boolean selectNotStarted(String text)
+    {
+        return select(Outcome.NOT_STARTED, buildErrorResult(text));
     }
 
     private String buildErrorResult(String messageText)

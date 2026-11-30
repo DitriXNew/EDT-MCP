@@ -170,7 +170,7 @@ public final class IpcConnection implements AutoCloseable
                     Activator.logError("IPC tool execution failed", e);
                     return StdioBootstrap.error(id, -32603,
                         "EDT tool execution failed; its outcome may be unknown. Inspect EDT before retrying.");
-                }, 0));
+                }, 0, null, 0));
         }
         catch (RuntimeException | Error e)
         {

@@ -69,6 +69,10 @@ public final class Backend
     }
     private final AtomicLong requestId = new AtomicLong(0);
 
+    /** The prefix of the ids of the proxy's own requests: random per process, so no client id can mean the same. */
+    private static final String INTERNAL_ID_PREFIX =
+        "edt-mcp-proxy-" + java.util.UUID.randomUUID().toString().substring(0, 8) + "-"; //$NON-NLS-1$ //$NON-NLS-2$
+
     /** Guarded by {@code this}: whether the lazy MCP handshake has been performed. */
     private boolean handshakeDone;
 
@@ -928,7 +932,10 @@ public final class Backend
     {
         JsonObject request = new JsonObject();
         request.addProperty("jsonrpc", "2.0"); //$NON-NLS-1$ //$NON-NLS-2$
-        request.addProperty("id", requestId.incrementAndGet()); //$NON-NLS-1$
+        // A string id of the proxy's own: a request such as the workspace check goes out under a client's backend
+        // session, next to that client's calls, and a numeric id could equal one of theirs - the backend would then
+        // register the two under one key, and a cancellation could reach the wrong one.
+        request.addProperty("id", INTERNAL_ID_PREFIX + requestId.incrementAndGet()); //$NON-NLS-1$
         request.addProperty("method", method); //$NON-NLS-1$
         request.add("params", params); //$NON-NLS-1$
         return Json.compact(request);

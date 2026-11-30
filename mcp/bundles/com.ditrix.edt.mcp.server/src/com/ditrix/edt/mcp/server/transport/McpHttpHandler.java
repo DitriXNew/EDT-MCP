@@ -12,11 +12,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.Semaphore;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.ActiveToolCall;
 import com.ditrix.edt.mcp.server.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.SseStreamRegistry;
@@ -113,12 +112,6 @@ public class McpHttpHandler implements HttpHandler
 
     /** The tool calls handed off on this listener; the server closes them when it stops the listener. */
     private final TrackedCalls toolCalls;
-
-    /** JSON-RPC implementation-defined server error carried by the busy-slots {@code 503}. */
-    private static final int ERROR_SLOTS_BUSY = -32000;
-
-    /** The {@code Retry-After} seconds of every 503 this handler sends. */
-    private static final String RETRY_AFTER_SECONDS = "2"; //$NON-NLS-1$
 
     /**
      * The sessions this listener has issued. Owned by the handler, so they live exactly as long
@@ -239,10 +232,22 @@ public class McpHttpHandler implements HttpHandler
                 // Session termination, and it now terminates something: the named session is
                 // closed and its next request answers 404. Idempotent - an absent or already
                 // closed id is still a 200, so a client that retries its DELETE is not punished.
-                // A tool call already admitted on it is NOT ended: it finishes and answers.
+                // A tool call already running on it is NOT ended: it finishes and answers. One still
+                // waiting for an execution permit is: it never starts, and ends with an empty 202.
                 // Its cancellation marks are kept until they expire: a POST that passed the session
                 // lookup before this DELETE still registers, and must still find its cancellation.
-                sessions.close(exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID));
+                String closing = exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID);
+                sessions.close(closing);
+                if (closing != null)
+                {
+                    for (ActiveToolCall waiting : server.getToolPermits().queuedOf(closing))
+                    {
+                        if (server.getToolPermits().remove(waiting) && waiting.select(ActiveToolCall.Outcome.CANCELLED, null))
+                        {
+                            server.deliverLater(waiting);
+                        }
+                    }
+                }
                 HttpTransport.sendResponse(exchange, 200, ""); //$NON-NLS-1$
             }
             else
@@ -515,10 +520,10 @@ public class McpHttpHandler implements HttpHandler
      * Admits a {@code tools/call} and hands its exchange to the call, so this dispatch thread is free
      * for the next request - a cancellation, a {@code ping}, another session - while the tool runs.
      * <ol>
-     * <li>No execution permit free: a retryable {@code 503} with {@code Retry-After}. Only tool calls
-     * get it, and only here, after the method is known.</li>
-     * <li>A headless host that is draining admits nothing: the shutdown result, permit returned.</li>
-     * <li>Otherwise the call is started; from then on the call owns the exchange and closes it.</li>
+     * <li>A headless host that is draining admits nothing: the shutdown result.</li>
+     * <li>Otherwise the call is handed over: it takes an execution permit, or waits for one in their queue
+     * and is answered "not started" when it cannot get one (see {@link ToolAdmission}). From then on the
+     * call owns the exchange and closes it.</li>
      * </ol>
      *
      * @return true if the call took over the exchange; false if this thread answered it
@@ -528,57 +533,29 @@ public class McpHttpHandler implements HttpHandler
         throws IOException
     {
         Object requestId = McpProtocolHandler.normalizeId(request.getId());
-        Semaphore permits = server.getToolPermits();
-        // Built before the permit is taken, so nothing between taking it and the guards below can fail.
-        AtomicBoolean permitReturned = new AtomicBoolean();
-        Runnable releasePermit = () -> {
-            if (permitReturned.compareAndSet(false, true))
-            {
-                permits.release();
-            }
-        };
-        if (!permits.tryAcquire())
+        HeadlessLifetime.ToolRequest admission;
+        HeadlessLifetime lifetime = currentLifetime();
+        admission = lifetime == null ? null : lifetime.toolRequest();
+        if (lifetime != null && admission == null)
         {
-            Activator.logInfo("All " + McpServer.TOOL_EXECUTION_PERMITS //$NON-NLS-1$
-                + " tool execution slots are busy, returning 503 for " + request.getToolName()); //$NON-NLS-1$
-            exchange.getResponseHeaders().add("Retry-After", RETRY_AFTER_SECONDS); //$NON-NLS-1$
-            HttpTransport.sendResponse(exchange, 503, JsonUtils.buildJsonRpcError(ERROR_SLOTS_BUSY,
-                "All " + McpServer.TOOL_EXECUTION_PERMITS + " tool execution slots are busy; retry after " //$NON-NLS-1$ //$NON-NLS-2$
-                    + RETRY_AFTER_SECONDS + " s.", requestId)); //$NON-NLS-1$
+            new ToolCallResponder.Http(exchange, acceptsSse, eventIdCounter)
+                .send(InterruptibleToolExecutor.shuttingDownResponse(requestId, sessionCapabilities));
             return false;
         }
-        // From here every path gives the permit back exactly once.
-        HeadlessLifetime.ToolRequest admission;
         try
         {
-            HeadlessLifetime lifetime = currentLifetime();
-            admission = lifetime == null ? null : lifetime.toolRequest();
-            if (lifetime != null && admission == null)
-            {
-                releasePermit.run();
-                new ToolCallResponder.Http(exchange, acceptsSse, eventIdCounter)
-                    .send(InterruptibleToolExecutor.shuttingDownResponse(requestId, sessionCapabilities));
-                return false;
-            }
-        }
-        catch (RuntimeException | Error e)
-        {
-            releasePermit.run();
-            throw e;
-        }
-        try
-        {
+            // The call takes one of the execution permits there, or waits for one in their queue.
             interruptibleExecutor.start(new InterruptibleToolExecutor.Start(
                 new ToolCallResponder.Http(exchange, acceptsSse, eventIdCounter), requestBody, request, startNanos,
                 sessionCapabilities, sessionId, admission != null ? admission.execution() : null,
-                admission != null ? admission.delivery() : null, releasePermit, toolCalls,
-                failure -> internalError(failure, requestId), deferredResponseDeadlineMs));
+                admission != null ? admission.delivery() : null, null, toolCalls,
+                failure -> internalError(failure, requestId), deferredResponseDeadlineMs, server.getToolPermits(),
+                server.getToolQueueWaitMs()));
         }
         catch (RuntimeException | Error e)
         {
             // start() throws only before it published anything: the call owns nothing yet, so give back what
             // was taken for it and answer the exchange here, where the request id is known.
-            releasePermit.run();
             if (admission != null)
             {
                 admission.execution().close();

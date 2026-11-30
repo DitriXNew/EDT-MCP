@@ -119,8 +119,11 @@ long as it follows within 10 s, fewer than 256 such cancellations are pending an
 never reaches EDT and has no `get_mcp_history` row. Over stdio the bridge
 forwards a cancellation only for a request it has already sent to EDT. A tool call does not hold an HTTP request thread while it runs,
 so EDT answers a cancellation, `ping` or `tools/list` even when every tool slot is busy. EDT runs at
-most 8 tool calls at once over HTTP - any tool, `get_edt_version` too: the next one is refused with
-`503` and `Retry-After: 2`, retry it. A call keeps its slot until its EDT operation returns and its
+most 8 tool calls at once over HTTP - any tool, `get_edt_version` too. Up to 42 more wait for a slot, in
+arrival order, and start as slots free; a cancellation, closing the session or stopping the server ends a
+waiting call before it starts. A call that gets no slot within 30 s, or finds 42 calls already waiting, is
+answered with a tool error result that says it was not started - so retrying is safe, even for a tool that
+writes - and lists what EDT is busy with. A call keeps its slot until its EDT operation returns and its
 result is written - a cancelled one too, until the operation returns.
 The proxy answers a cancellation and `ping` at once too; its other requests, `tools/list` included,
 share its [budget of backend requests](../proxy/README.md).

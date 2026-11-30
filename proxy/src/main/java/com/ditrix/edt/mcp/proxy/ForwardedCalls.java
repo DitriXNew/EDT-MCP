@@ -70,6 +70,9 @@ final class ForwardedCalls
             }
             sent = true;
             backendSession = session;
+            // From the send on the backend runs the call: a cancellation goes there, and its answer ends the
+            // exchange. Until here - routing, the backend's handshake, the workspace check - it ends locally.
+            onCancel = null;
         }
 
         /** @return whether the client cancelled this call */
@@ -94,8 +97,8 @@ final class ForwardedCalls
         }
 
         /**
-         * Hands a call registered before its route was known to the backend that will run it: from now on a
-         * cancellation is forwarded there, and the backend's answer ends the exchange.
+         * Hands a call registered before its route was known to the backend that will run it. A cancellation still
+         * ends it locally until it is actually sent ({@link #sending}); from then on it is forwarded there.
          *
          * @param target the backend
          * @return false when the call was already cancelled (its exchange is ended): it must not be forwarded
@@ -107,9 +110,10 @@ final class ForwardedCalls
                 return false;
             }
             backend = target;
-            onCancel = null;
             return true;
         }
+
+        private final java.util.concurrent.CountDownLatch answerWritten = new java.util.concurrent.CountDownLatch(1);
 
         /** @return true for the one caller that may answer the exchange: the result or the cancellation */
         synchronized boolean claimAnswer()
@@ -120,6 +124,28 @@ final class ForwardedCalls
             }
             answered = true;
             return true;
+        }
+
+        /** The caller that {@link #claimAnswer claimed} the exchange has written its answer. */
+        void answerWritten()
+        {
+            answerWritten.countDown();
+        }
+
+        /**
+         * For the caller that lost {@link #claimAnswer}: waits until the winner has written its answer, so the
+         * exchange is not closed under that write.
+         */
+        void awaitAnswer()
+        {
+            try
+            {
+                answerWritten.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 

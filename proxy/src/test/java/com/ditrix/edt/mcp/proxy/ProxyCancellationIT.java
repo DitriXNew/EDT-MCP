@@ -207,10 +207,16 @@ public class ProxyCancellationIT
         CompletableFuture<HttpResponse<String>> call = post(session, waitingCall(11, PROJECT_A));
         assertTrue(gate.entered.await(5, TimeUnit.SECONDS));
 
-        assertEmpty202(post(session, cancellation(11)).get(5, TimeUnit.SECONDS));
-        gate.close();
-
-        assertEmpty202(call.get(5, TimeUnit.SECONDS));
+        try
+        {
+            assertEmpty202(post(session, cancellation(11)).get(5, TimeUnit.SECONDS));
+            // Ended at once, while the backend's handshake is still held - not when it is released.
+            assertEmpty202(call.get(5, TimeUnit.SECONDS));
+        }
+        finally
+        {
+            gate.close();
+        }
         assertEquals("cancelled between the ticket and the send: never sent", 0, backendA.waitingCalls());
         assertTrue(backendA.cancellations().isEmpty());
     }

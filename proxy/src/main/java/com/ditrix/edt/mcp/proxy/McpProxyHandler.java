@@ -553,23 +553,23 @@ public final class McpProxyHandler implements HttpHandler
         if (isToolCall)
         {
             // Registered before its route is resolved - that can rescan the backends and take seconds. Until the
-            // call is handed to a backend, a cancellation ends it at once with an empty 202; a tool call the
-            // proxy serves itself (the list_projects fan-out, a router tool, a routing error) stays so until it
-            // is answered, its late answer suppressed - there is no single backend to forward one to.
+            // call is sent to a backend - routing, the backend's handshake and the workspace check included - a
+            // cancellation ends it at once with an empty 202; a tool call the proxy serves itself (the list_projects
+            // fan-out, a router tool, a routing error) stays so until it is answered, its late answer suppressed -
+            // there is no single backend to forward one to.
             local = forwarded.open(proxySession, id, null);
             ForwardedCalls.Call call = local;
-            if (call == null || !call.onCancel(() -> {
-                if (call.claimAnswer())
-                {
-                    endCancelled(exchange);
-                }
-            }))
+            if (call == null || !call.onCancel(() -> endCancelled(exchange, call)))
             {
                 if (call != null)
                 {
                     forwarded.close(proxySession, id, call);
+                    endCancelled(exchange, call);
                 }
-                endCancelled(exchange);
+                else
+                {
+                    endCancelled(exchange);
+                }
                 return;
             }
         }
@@ -578,7 +578,9 @@ public final class McpProxyHandler implements HttpHandler
             ProjectRouter.RouteResult route = router.route(jsonRpcMethod, requestJson);
             if (local != null && route.kind == ProjectRouter.RouteResult.Kind.BACKEND && !local.handOff(route.backend))
             {
-                // Cancelled while its route was resolved: the cancellation already ended the exchange.
+                // Cancelled while its route was resolved: the cancellation ends the exchange; let it finish its
+                // write before handle() closes the exchange.
+                local.awaitAnswer();
                 return;
             }
             answerRouted(exchange, route, isToolCall, rawBody, requestJson, requestId, allowStructuredContent, local);
@@ -634,9 +636,39 @@ public final class McpProxyHandler implements HttpHandler
     {
         if (local != null && !local.claimAnswer())
         {
+            // The cancellation won: wait until its empty 202 is written, or handle() would close the exchange
+            // under that write.
+            local.awaitAnswer();
             return;
         }
-        sendMcpResponse(exchange, 200, body, null);
+        try
+        {
+            sendMcpResponse(exchange, 200, body, null);
+        }
+        finally
+        {
+            if (local != null)
+            {
+                local.answerWritten();
+            }
+        }
+    }
+
+    /** As {@link #endCancelled(HttpExchange)}, for a registered call: only the caller that claims it answers. */
+    private static void endCancelled(HttpExchange exchange, ForwardedCalls.Call call)
+    {
+        if (!call.claimAnswer())
+        {
+            return;
+        }
+        try
+        {
+            endCancelled(exchange);
+        }
+        finally
+        {
+            call.answerWritten();
+        }
     }
 
     /**
@@ -679,18 +711,26 @@ public final class McpProxyHandler implements HttpHandler
             String error = isToolCall
                 ? RouterTools.toolCallError(e.getMessage(), requestId, allowStructuredContent)
                 : buildJsonRpcError(-32002, e.getMessage(), requestId);
-            sendMcpResponse(exchange, 200, error, null);
+            answerLocal(exchange, error, call);
         }
         catch (Backend.WorkspaceMismatchException e)
         {
             registry.refresh();
-            sendMcpResponse(exchange, 200,
-                RouterTools.toolCallError(e.getMessage(), requestId, allowStructuredContent), null);
+            answerLocal(exchange, RouterTools.toolCallError(e.getMessage(), requestId, allowStructuredContent), call);
         }
         catch (Backend.CancelledBeforeSendException e)
         {
-            // Never sent, so never run: end the request the way the backend ends a cancelled one.
-            endCancelled(exchange);
+            // Never sent, so never run: end the request the way the backend ends a cancelled one - unless the
+            // cancellation already did; then let its write finish.
+            if (call != null)
+            {
+                endCancelled(exchange, call);
+                call.awaitAnswer();
+            }
+            else
+            {
+                endCancelled(exchange);
+            }
         }
         catch (IOException e)
         {

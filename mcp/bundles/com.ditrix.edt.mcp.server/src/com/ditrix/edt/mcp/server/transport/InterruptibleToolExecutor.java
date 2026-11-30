@@ -21,6 +21,7 @@ import com.ditrix.edt.mcp.server.history.McpCallHistory;
 import com.ditrix.edt.mcp.server.history.McpCallHistory.CallCapture;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.InFlightToolCalls;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
@@ -90,11 +91,16 @@ public class InterruptibleToolExecutor
      * @param errorResponse maps a failure of the dispatch - or of the handoff - to the response the client
      *            gets
      * @param deadlineMillis after how long a deadline response ends the wait; {@code 0} for none
+     * @param admission the permits the call must take before its operation starts, waiting for one in their
+     *            queue; {@code null} when the transport admitted the call itself and {@code releasePermit} gives
+     *            its permit back
+     * @param queueWaitMillis how long the call may wait in that queue before it is answered "not started"
      */
     public record Start(ToolCallResponder responder, String requestBody, JsonRpcRequest request, long startNanos,
         ClientCapabilities capabilities, Object session, HeadlessLifetime.Lease execution,
         HeadlessLifetime.Lease delivery, Runnable releasePermit, TrackedCalls tracked,
-        Function<Throwable, String> errorResponse, long deadlineMillis)
+        Function<Throwable, String> errorResponse, long deadlineMillis, ToolAdmission admission,
+        long queueWaitMillis)
     {
     }
 
@@ -116,24 +122,47 @@ public class InterruptibleToolExecutor
         CallCapture capture = McpCallHistory.getInstance().beginCall(
             request != null ? request.getMethod() : null, toolName, start.requestBody(), start.startNanos());
         ActiveToolCall call = new ActiveToolCall(start.responder(), toolName, requestId, capture);
-        Runnable releasePermit = once(start.releasePermit());
+        ToolAdmission admission = start.admission();
+        // The permit is held from its admission (or from the queue handing one on) until the operation returns;
+        // a call that never held one gives none back.
+        AtomicBoolean holdsPermit = new AtomicBoolean(admission == null);
+        Runnable releasePermit = () -> {
+            if (holdsPermit.compareAndSet(true, false))
+            {
+                if (admission != null)
+                {
+                    admission.release();
+                }
+                else if (start.releasePermit() != null)
+                {
+                    start.releasePermit().run();
+                }
+            }
+        };
         Runnable closeExecution = once(() -> close(start.execution()));
+        AtomicBoolean launched = new AtomicBoolean();
         AtomicReference<ScheduledFuture<?>> deadline = new AtomicReference<>();
+        AtomicReference<ScheduledFuture<?>> queueWait = new AtomicReference<>();
         call.onFinished(() -> {
             server.unregisterToolCall(start.session(), call);
             server.clearActiveToolCall(call);
             start.tracked().remove(call);
-            ScheduledFuture<?> timer = deadline.get();
-            if (timer != null)
+            cancel(deadline.get());
+            cancel(queueWait.get());
+            boolean waited = admission != null && admission.remove(call);
+            if (waited || !launched.get())
             {
-                timer.cancel(false);
+                // Ended before its operation started - in the queue, refused, or not admitted at all: nothing
+                // else will close its execution lease. It holds no permit.
+                closeExecution.run();
             }
             close(start.delivery());
         });
 
         // Publication, in this order: the registry (from here a cancellation reaches the call; one that
         // arrived first is consumed and the operation never starts), then the endpoint (from here its
-        // close ends the call), then the interrupt target. Nothing below throws out of this method.
+        // close ends the call), then the deadline. Then the call takes a permit or waits for one; only a
+        // launched call becomes the interrupt target. Nothing below throws out of this method.
         try
         {
             if (!server.registerToolCall(start.session(), call))
@@ -144,6 +173,75 @@ public class InterruptibleToolExecutor
             {
                 server.unregisterToolCall(start.session(), call);
                 return refuse(call, Outcome.ABORTED, releasePermit, closeExecution);
+            }
+            // No deadline, no start: without it a call whose operation never returns would keep its exchange
+            // and its delivery lease forever.
+            scheduleDeadline(start, call, deadline);
+        }
+        catch (RuntimeException | Error e)
+        {
+            failHandoff(start, call, requestId, toolName, releasePermit, closeExecution, e);
+            return call;
+        }
+        Runnable launch = () -> launch(start, call, requestId, capture, toolName, releasePermit, closeExecution,
+            launched, queueWait);
+        if (admission == null)
+        {
+            launch.run();
+            return call;
+        }
+        ToolAdmission.Admit admitted;
+        try
+        {
+            admitted = admission.admit(new ToolAdmission.Waiting(call, start.session(), () -> {
+                // The queue hands this call the permit a finishing operation gave back.
+                holdsPermit.set(true);
+                launch.run();
+            }));
+        }
+        catch (RuntimeException | Error e)
+        {
+            failHandoff(start, call, requestId, toolName, releasePermit, closeExecution, e);
+            return call;
+        }
+        switch (admitted)
+        {
+            case RUN:
+                holdsPermit.set(true);
+                launch.run();
+                break;
+            case QUEUED:
+                scheduleQueueWait(start, call, toolName, admission, queueWait);
+                break;
+            case FULL:
+            default:
+                if (call.selectNotStarted(notStartedText(toolName, admission, true, 0)))
+                {
+                    server.deliverLater(call);
+                }
+                break;
+        }
+        return call;
+    }
+
+    /**
+     * Starts the operation of a call that holds a permit, now or later from the queue. Never throws.
+     */
+    private void launch(Start start, ActiveToolCall call, Object requestId, CallCapture capture, String toolName,
+        Runnable releasePermit, Runnable closeExecution, AtomicBoolean launched,
+        AtomicReference<ScheduledFuture<?>> queueWait)
+    {
+        launched.set(true);
+        cancel(queueWait.get());
+        try
+        {
+            if (call.hasResponded())
+            {
+                // Ended while it waited for the permit (cancelled, its session or the server gone, its deadline):
+                // it never starts, and the permit goes on to the next call.
+                releasePermit.run();
+                closeExecution.run();
+                return;
             }
             server.publishActiveToolCall(call);
             Outcome ended = call.getOutcome();
@@ -156,11 +254,8 @@ public class InterruptibleToolExecutor
                 server.clearActiveToolCall(call);
                 releasePermit.run();
                 closeExecution.run();
-                return call;
+                return;
             }
-            // No deadline, no start: without it a call whose operation never returns would keep its exchange
-            // and its delivery lease forever.
-            scheduleDeadline(start, call, deadline);
             Thread worker = workerThreads.newThread(
                 () -> runOperation(start, call, requestId, capture, releasePermit, closeExecution));
             if (worker == null)
@@ -171,27 +266,104 @@ public class InterruptibleToolExecutor
         }
         catch (RuntimeException | Error e)
         {
-            // The call is published and owns the exchange: nothing below may throw. The failure is passed on
-            // as a cause only - reading it (its message, its log line) could fail as well.
-            releasePermit.run();
-            closeExecution.run();
-            if (call.select(Outcome.FAILED_HANDOFF, errorResponse(start, requestId,
-                new IllegalStateException("Cannot start the tool worker", e)))) //$NON-NLS-1$
+            failHandoff(start, call, requestId, toolName, releasePermit, closeExecution, e);
+        }
+    }
+
+    /** Ends a published call whose operation cannot be started. Never throws. */
+    private void failHandoff(Start start, ActiveToolCall call, Object requestId, String toolName,
+        Runnable releasePermit, Runnable closeExecution, Throwable e)
+    {
+        // The call is published and owns the exchange: nothing below may throw. The failure is passed on
+        // as a cause only - reading it (its message, its log line) could fail as well.
+        releasePermit.run();
+        closeExecution.run();
+        if (call.select(Outcome.FAILED_HANDOFF, errorResponse(start, requestId,
+            new IllegalStateException("Cannot start the tool worker", e)))) //$NON-NLS-1$
+        {
+            server.deliverLater(call);
+        }
+        try
+        {
+            Activator.logError("Cannot start the tool worker for " + toolName, e); //$NON-NLS-1$
+        }
+        catch (Throwable ignored) // NOSONAR the outcome is already delivered; the log line is best effort
+        {
+            // nothing more to do
+        }
+        // Not rethrown, not even a VirtualMachineError: the call owns the exchange now, and a throw would
+        // hand it back to the transport, which would close it under the delivery.
+    }
+
+    /** Ends a queued call that did not get a permit in time with "not started". */
+    private void scheduleQueueWait(Start start, ActiveToolCall call, String toolName, ToolAdmission admission,
+        AtomicReference<ScheduledFuture<?>> queueWait)
+    {
+        long waitMillis = start.queueWaitMillis();
+        Runnable giveUp = () -> {
+            // Only a call still in the queue: one taken out of it has been launched or has ended otherwise.
+            if (admission.remove(call)
+                && call.selectNotStarted(notStartedText(toolName, admission, false, waitMillis)))
             {
                 server.deliverLater(call);
             }
-            try
-            {
-                Activator.logError("Cannot start the tool worker for " + toolName, e); //$NON-NLS-1$
-            }
-            catch (Throwable ignored) // NOSONAR the outcome is already delivered; the log line is best effort
-            {
-                // nothing more to do
-            }
-            // Not rethrown, not even a VirtualMachineError: the call owns the exchange now, and a throw would
-            // hand it back to the transport, which would close it under the delivery.
+        };
+        try
+        {
+            queueWait.set(server.scheduleDeadline(giveUp, waitMillis));
         }
-        return call;
+        catch (RuntimeException | Error e)
+        {
+            // Without its timer the call could wait for good: answer it now instead.
+            giveUp.run();
+        }
+    }
+
+    /**
+     * What the agent reads when its call was not started: that nothing ran, why, what EDT is busy with, and
+     * what to do.
+     */
+    static String notStartedText(String toolName, ToolAdmission admission, boolean queueFull, long waitMillis)
+    {
+        String why = queueFull
+            ? String.format("all %d execution slots are taken and %d more calls are already waiting", //$NON-NLS-1$
+                admission.permits(), admission.queueLimit())
+            : String.format("it waited %d s and none of the %d execution slots became free", //$NON-NLS-1$
+                waitMillis / 1000, admission.permits());
+        StringBuilder busy = new StringBuilder();
+        try
+        {
+            InFlightToolCalls.Report report = InFlightToolCalls.report(null);
+            for (InFlightToolCalls.Snapshot running : report.calls())
+            {
+                busy.append("\n- ").append(running.tool()); //$NON-NLS-1$
+                if (running.projectName() != null)
+                {
+                    busy.append(" on ").append(running.projectName()); //$NON-NLS-1$
+                }
+                busy.append(String.format(" (running %d s)", running.elapsedMs() / 1000)); //$NON-NLS-1$
+            }
+            if (report.untracked() > 0)
+            {
+                busy.append("\n- and ").append(report.untracked()).append(" more"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+        catch (RuntimeException e)
+        {
+            // the list is a courtesy; the answer must still go out
+        }
+        return String.format("EDT did not start %s: %s. Nothing ran, so retrying is safe, even for a tool that " //$NON-NLS-1$
+            + "writes.%n%nEDT is busy with:%s%n%nRetry in a little while, or check get_mcp_history to see " //$NON-NLS-1$
+            + "whether an earlier call of yours is still running.", //$NON-NLS-1$
+            toolName, why, busy.length() > 0 ? busy : "\n- (the running operations are not listed)"); //$NON-NLS-1$
+    }
+
+    private static void cancel(ScheduledFuture<?> timer)
+    {
+        if (timer != null)
+        {
+            timer.cancel(false);
+        }
     }
 
     /** Ends a call that will not run: gives back what was taken for it and delivers the outcome. */

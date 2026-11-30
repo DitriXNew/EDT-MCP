@@ -16,7 +16,6 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -37,6 +36,7 @@ import com.ditrix.edt.mcp.server.transport.HealthHandler;
 import com.ditrix.edt.mcp.server.transport.HttpTransport;
 import com.ditrix.edt.mcp.server.transport.InterruptibleToolExecutor;
 import com.ditrix.edt.mcp.server.transport.McpHttpHandler;
+import com.ditrix.edt.mcp.server.transport.ToolAdmission;
 import com.ditrix.edt.mcp.server.transport.TrackedCalls;
 import com.sun.net.httpserver.HttpServer;
 
@@ -104,13 +104,23 @@ public class McpServer
     /** How many tool operations the HTTP transport runs at once. */
     public static final int TOOL_EXECUTION_PERMITS = 8;
 
+    /** How many HTTP tool calls may wait for a permit: with the 8 running, 50 in all, as before the permits. */
+    public static final int TOOL_QUEUE_LIMIT = 42;
+
+    /** How long an HTTP tool call waits for a permit before it is answered "not started", in ms. */
+    public static final long TOOL_QUEUE_WAIT_MS = 30_000L;
+
+    /** {@link #TOOL_QUEUE_WAIT_MS}; package-visible so a test can shorten it. */
+    long toolQueueWaitMs = TOOL_QUEUE_WAIT_MS;
+
     /**
-     * HTTP tool executions in flight. A permit is taken when a {@code tools/call} is admitted and given
-     * back only when its EDT operation returns - not when a cancellation or a signal ends the client's
-     * wait - so "8" counts operations, not waiters. It belongs to this object, not to one start: the
-     * operations of a stopped listener still run, and a restarted one must count them.
+     * HTTP tool executions in flight and the calls waiting for one. A permit is taken when a {@code tools/call}
+     * starts and given back only when its EDT operation has returned and its result was written - not when a
+     * cancellation or a signal ends the client's wait - so "8" counts operations, not waiters. It belongs to
+     * this object, not to one start: the operations of a stopped listener still run, and a restarted one must
+     * count them.
      */
-    private final Semaphore toolPermits = new Semaphore(TOOL_EXECUTION_PERMITS);
+    private final ToolAdmission toolPermits = new ToolAdmission(TOOL_EXECUTION_PERMITS, TOOL_QUEUE_LIMIT);
 
     /**
      * The HTTP tool calls of the live listener whose exchange is still owned by the call. One per listener:
@@ -260,8 +270,9 @@ public class McpServer
         // Main thread pool for POST/OPTIONS/DELETE requests (finite-duration only): a tools/call
         // hands its exchange to its own worker and returns, so no request holds a thread while a
         // tool runs. Overload protection:
-        //   1. Tool calls: at most TOOL_EXECUTION_PERMITS run at once; the next one gets a
-        //      retryable 503 after its method is known, so it never sheds a cancellation.
+        //   1. Tool calls: at most TOOL_EXECUTION_PERMITS run at once; up to TOOL_QUEUE_LIMIT more
+        //      wait for a permit without holding a thread, and are answered "not started" after
+        //      TOOL_QUEUE_WAIT_MS or when the queue is full. A cancellation is never shed.
         //   2. Bounded queue (200) - memory safety net. Nothing is shed before the method is known:
         //      a request beyond the queue is dropped by the JDK (it closes the connection).
         // SSE (the only infinite-duration request type) is handled by the dedicated
@@ -811,6 +822,8 @@ public class McpServer
         {
             return false;
         }
+        // A call still waiting for a permit gives its place in the queue up now, not after its delivery.
+        toolPermits.remove(call);
         clearActiveToolCall(call);
         deliverLater(call);
         return true;
@@ -858,10 +871,16 @@ public class McpServer
         return (int) callSlots.values().stream().filter(Registered.class::isInstance).count();
     }
 
-    /** @return the HTTP tool-execution permits (see {@link #TOOL_EXECUTION_PERMITS}) */
-    public Semaphore getToolPermits()
+    /** @return the HTTP tool-execution permits and their wait queue (see {@link #TOOL_EXECUTION_PERMITS}) */
+    public ToolAdmission getToolPermits()
     {
         return toolPermits;
+    }
+
+    /** @return how long an HTTP tool call waits for a permit, in ms */
+    public long getToolQueueWaitMs()
+    {
+        return toolQueueWaitMs;
     }
 
     /** @return the HTTP calls of the live listener whose exchange is still owned by the call */

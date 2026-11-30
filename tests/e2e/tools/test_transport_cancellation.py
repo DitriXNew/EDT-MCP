@@ -202,3 +202,61 @@ def test_a_cancelled_http_call_ends_at_once_and_is_recorded_as_interrupted():
         for session in sessions:
             _quietly(lambda session=session: _post(None, session=session, http_method="DELETE"))
     assert_no_diff("a cancelled read must not change the project")
+
+
+EXECUTION_SLOTS = 8
+HOLD_SECONDS = 6
+
+
+@e2e_test(tool="_transport_cancellation", kind="read")
+def test_a_call_beyond_the_eight_slots_waits_and_then_runs():
+    """With all 8 execution slots busy, a 9th tools/call is neither refused nor answered "not started": it
+    waits for a slot (no 503) and runs once one frees. The slots are held by 8 read-only wait_for_break calls
+    of HOLD_SECONDS on made-up application ids. While they run every tool call queues - get_server_status too -
+    so the wait is measured by time, not by asking the server."""
+    sessions = []
+    holders = []
+    held = {}
+
+    def hold(index, session):
+        held[index] = _post({
+            "jsonrpc": "2.0", "id": "e2e-hold-%d-%s" % (index, uuid.uuid4().hex), "method": "tools/call",
+            "params": {"name": "wait_for_break",
+                       "arguments": {"applicationId": "e2e-hold-" + uuid.uuid4().hex, "timeout": HOLD_SECONDS}},
+        }, session=session, timeout=HOLD_SECONDS + 60)
+
+    try:
+        session = _open_session(sessions)
+        for i in range(EXECUTION_SLOTS):
+            thread = threading.Thread(target=hold, args=(i, session), name="e2e-hold-%d" % i, daemon=True)
+            thread.start()
+            holders.append(thread)
+        time.sleep(1.5)  # all 8 are running by now: nothing else holds a slot in a serial e2e run
+
+        started = time.monotonic()
+        status, body, _ = _post({
+            "jsonrpc": "2.0", "id": "e2e-ninth-" + uuid.uuid4().hex, "method": "tools/call",
+            "params": {"name": "wait_for_break",
+                       "arguments": {"applicationId": "e2e-ninth-" + uuid.uuid4().hex, "timeout": 1}},
+        }, session=session, timeout=HOLD_SECONDS + 60)
+        waited = time.monotonic() - started
+
+        if status != 200:
+            _fail("a call beyond the 8 slots must wait, not get HTTP %s: %r" % (status, body))
+        if "did not start" in body:
+            _fail("a call that can get a slot within 30 s must run, not be answered 'not started': %r" % body)
+        if '"result"' not in body:
+            _fail("the 9th call must end with its tool result: %r" % body)
+        if waited < HOLD_SECONDS - 2.5:
+            _fail("the 9th call ran after %.1fs: it did not wait for a slot of the %ss holders" % (waited, HOLD_SECONDS))
+        for thread in holders:
+            thread.join(HOLD_SECONDS + 60)
+        for index, (status, body, _) in held.items():
+            if status != 200 or '"result"' not in body:
+                _fail("holder %d must end with its own result: %s %r" % (index, status, body))
+    finally:
+        for thread in holders:
+            _quietly(lambda thread=thread: thread.join(HOLD_SECONDS + 60))
+        for session in sessions:
+            _quietly(lambda session=session: _post(None, session=session, http_method="DELETE"))
+    assert_no_diff("waiting reads must not change the project")
