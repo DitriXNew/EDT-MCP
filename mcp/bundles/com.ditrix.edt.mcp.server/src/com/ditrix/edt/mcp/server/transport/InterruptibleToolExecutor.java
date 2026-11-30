@@ -211,6 +211,12 @@ public class InterruptibleToolExecutor
                 launch.run();
                 break;
             case QUEUED:
+                if (call.hasResponded() && admission.remove(call))
+                {
+                    // Ended (a cancellation) after it was registered but before it queued: its cleanup looked for it
+                    // in the queue too early. It holds no place there; its delivery closes the rest.
+                    break;
+                }
                 scheduleQueueWait(start, call, toolName, admission, queueWait);
                 break;
             case FULL:

@@ -240,9 +240,11 @@ public class McpHttpHandler implements HttpHandler
                 sessions.close(closing);
                 if (closing != null)
                 {
-                    for (ActiveToolCall waiting : server.getToolPermits().queuedOf(closing))
+                    // Taken out of the queue in one step, under its lock: a permit freeing meanwhile cannot start
+                    // one of them.
+                    for (ActiveToolCall waiting : server.getToolPermits().removeQueuedOf(closing))
                     {
-                        if (server.getToolPermits().remove(waiting) && waiting.select(ActiveToolCall.Outcome.CANCELLED, null))
+                        if (waiting.select(ActiveToolCall.Outcome.CANCELLED, null))
                         {
                             server.deliverLater(waiting);
                         }

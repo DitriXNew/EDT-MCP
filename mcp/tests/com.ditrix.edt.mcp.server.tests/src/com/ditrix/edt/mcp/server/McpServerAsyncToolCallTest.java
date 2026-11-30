@@ -255,6 +255,45 @@ public class McpServerAsyncToolCallTest
     }
 
     @Test
+    public void aCallCancelledBeforeItQueuesHoldsNoPlaceInTheQueue() throws Exception
+    {
+        // The cancellation lands after registration and before the call takes its place in the queue, and its
+        // delivery (with the cleanup that looks for the call in the queue) completes before the call queues.
+        McpServer racing = new McpServer() {
+            @Override public void deliverLater(ActiveToolCall call)
+            {
+                call.deliver();
+            }
+
+            @Override public boolean registerToolCall(Object session, ActiveToolCall call)
+            {
+                boolean registered = super.registerToolCall(session, call);
+                if (registered && "e-9".equals(String.valueOf(call.getRequestId())))
+                {
+                    cancelToolCall(session, call.getRequestId());
+                }
+                return registered;
+            }
+        };
+        start(racing, probe);
+        String racingSession = initialize(racing);
+        for (int i = 1; i <= 8; i++)
+        {
+            post(racing, toolCall("e-" + i), racingSession, false);
+        }
+        waitUntil("all 8 operations started", () -> probe.entered.get() == 8);
+
+        assertEmpty202(post(racing, toolCall("e-9"), racingSession, false).get(2, TimeUnit.SECONDS));
+        // The empty 202 went out from inside the registration; give the start its admission step, then look.
+        Thread.sleep(300);
+        assertEquals("no dead call keeps a place in the queue", 0, racing.getToolPermits().queued());
+
+        probe.release.release(200);
+        waitUntil("permits recover", () -> racing.getToolPermits().availablePermits() == McpServer.TOOL_EXECUTION_PERMITS);
+        assertFalse(probe.order.contains("e-9"));
+    }
+
+    @Test
     public void aCallThatWaitsTooLongIsAnsweredNotStartedAndNeverRuns() throws Exception
     {
         McpServer quick = new McpServer();

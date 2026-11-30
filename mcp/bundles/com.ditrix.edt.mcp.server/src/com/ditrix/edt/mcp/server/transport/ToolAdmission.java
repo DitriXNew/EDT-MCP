@@ -42,7 +42,7 @@ public final class ToolAdmission
      * A call waiting for a permit.
      *
      * @param call the call
-     * @param session its HTTP session, for {@link #queuedOf}
+     * @param session its HTTP session, for {@link #removeQueuedOf}
      * @param launch starts it once it holds a permit; never throws
      */
     public record Waiting(ActiveToolCall call, Object session, Runnable launch)
@@ -115,19 +115,22 @@ public final class ToolAdmission
     }
 
     /**
+     * Takes every call of a session out of the queue at once: none of them can get a permit afterwards.
+     *
      * @param session an HTTP session
-     * @return the calls of that session waiting for a permit, in arrival order
+     * @return the calls of that session that were waiting, in arrival order; none was launched
      */
-    public synchronized List<ActiveToolCall> queuedOf(Object session)
+    public synchronized List<ActiveToolCall> removeQueuedOf(Object session)
     {
         List<ActiveToolCall> calls = new ArrayList<>();
-        for (Waiting waiting : queue)
-        {
+        queue.removeIf(waiting -> {
             if (Objects.equals(waiting.session(), session))
             {
                 calls.add(waiting.call());
+                return true;
             }
-        }
+            return false;
+        });
         return calls;
     }
 
