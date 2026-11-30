@@ -617,6 +617,12 @@ public class WriteModuleSourceTool implements IMcpTool
         // read or waited for at all.
         boolean readMarkers = req.awaitMarkers && !onUiThread();
         List<ModuleMarkers.Entry>[] markersBefore = newBaselineHolder();
+        if (readMarkers && fileExists)
+        {
+            // A build or validation an earlier save left behind is waited for here, bounded, before any rule is
+            // taken (the build needs the workspace lock); the baseline below then finds EDT validated.
+            ModuleMarkers.settleBeforeWrite(ModuleMarkers.PLATFORM, req.projectName, true);
+        }
 
         // Method-targeted writes always carry a hash and build a whole replacement module in
         // memory, so a concurrent change must not be overwritten. Re-reading the hash and then

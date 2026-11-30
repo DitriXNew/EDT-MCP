@@ -59,6 +59,12 @@ public final class ModuleMarkers
     /** Frontmatter key: the caller asked not to wait for or read the markers ({@code awaitMarkers=false}). */
     public static final String KEY_SKIPPED = "markersSkipped"; //$NON-NLS-1$
 
+    /**
+     * The most {@link #settleBeforeWrite} waits for a build or validation still ahead of the baseline: half of
+     * the marker budget, so the closing wait after the write keeps its own full budget.
+     */
+    private static final long BASELINE_SETTLE_MS = WrittenObjectMarkers.VALIDATION_BUDGET_MS / 2;
+
     /** Below this a slice of the budget cannot observe a validation; not started. */
     private static final long MIN_USEFUL_WAIT_MS = 1_000L;
 
@@ -181,6 +187,26 @@ public final class ModuleMarkers
         boolean awaitDerivedData(String projectName, long timeoutMs);
 
         /**
+         * Waits, bounded, until no workspace build is pending and the project's derived data is complete: the
+         * state a baseline can be taken in. One budget covers both waits; reuses {@link #awaitBuild} and
+         * {@link #awaitDerivedData}.
+         *
+         * @param projectName the project
+         * @param timeoutMs the deadline for both waits together
+         * @return {@code true} only when the build drained and the derived data completed within the deadline
+         */
+        default boolean awaitQuiet(String projectName, long timeoutMs)
+        {
+            long deadlineAtMs = nowMs() + timeoutMs;
+            if (awaitBuild(timeoutMs) != BuildUtils.BuildWait.DRAINED)
+            {
+                return false;
+            }
+            long remainingMs = deadlineAtMs - nowMs();
+            return remainingMs >= MIN_USEFUL_WAIT_MS && awaitDerivedData(projectName, remainingMs);
+        }
+
+        /**
          * Reads the module's markers, bounded: a complete pass over the project's markers, filtered by the
          * module path.
          *
@@ -290,6 +316,38 @@ public final class ModuleMarkers
     private ModuleMarkers()
     {
         // Utility class
+    }
+
+    /**
+     * Lets a build or validation that is still ahead of the module finish, bounded, so that {@link #baseline}
+     * can describe the module the write starts from: an earlier save (an editor, a previous write) leaves the
+     * workspace build queued and the derived data idle until it runs. Does nothing when the module is new or
+     * EDT is already validated. Call it BEFORE the write's modify rule is taken: a build needs the workspace
+     * lock, so waiting for it under that rule would only run out the budget. Never throws; when the wait does
+     * not finish, {@link #baseline} still sees a pending state and answers unknown.
+     *
+     * @param env the platform seam
+     * @param projectName the project
+     * @param moduleExists whether the module file exists now
+     */
+    public static void settleBeforeWrite(Environment env, String projectName, boolean moduleExists)
+    {
+        if (!moduleExists)
+        {
+            return;
+        }
+        try
+        {
+            if (!env.validated(projectName) && !env.awaitQuiet(projectName, BASELINE_SETTLE_MS))
+            {
+                Activator.logInfo("EDT did not finish validating " + projectName //$NON-NLS-1$
+                    + " before the write: the markers before it will be unknown"); //$NON-NLS-1$
+            }
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logWarning("Could not wait for the validation of " + projectName + " before the write: " + e); //$NON-NLS-1$ //$NON-NLS-2$
+        }
     }
 
     /**

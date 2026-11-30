@@ -46,6 +46,8 @@ public class ModuleMarkersTest
         boolean autoBuilding = true;
         RuntimeException autoBuildingFailure;
         boolean validated = true;
+        /** A workspace build queued by an earlier save; {@link #awaitBuild} clears it when it drains. */
+        boolean buildQueued;
         BuildUtils.BuildWait build = BuildUtils.BuildWait.DRAINED;
         boolean derivedDataDone = true;
         List<Entry> after = new ArrayList<>();
@@ -69,12 +71,16 @@ public class ModuleMarkersTest
         @Override
         public boolean validated(String projectName)
         {
-            return validated;
+            return validated && !buildQueued;
         }
 
         @Override
         public BuildUtils.BuildWait awaitBuild(long timeoutMs)
         {
+            if (build == BuildUtils.BuildWait.DRAINED)
+            {
+                buildQueued = false;
+            }
             return build;
         }
 
@@ -283,6 +289,45 @@ public class ModuleMarkersTest
         assertTrue(env.readTimeouts.isEmpty());
         // A module that does not exist yet has no markers to be unvalidated.
         assertTrue(ModuleMarkers.baseline(env, PROJECT, MODULE, false).isEmpty());
+    }
+
+    @Test
+    public void aBuildQueuedBeforeTheWriteIsAwaitedSoTheBaselineIsKnownAndNewMarkersCount()
+    {
+        Scripted env = new Scripted();
+        env.buildQueued = true;
+        Entry old = entry("a", "old", 1); //$NON-NLS-1$ //$NON-NLS-2$
+        env.after = Arrays.asList(old);
+        ModuleMarkers.settleBeforeWrite(env, PROJECT, true);
+        List<Entry> before = ModuleMarkers.baseline(env, PROJECT, MODULE, true);
+        assertEquals(Arrays.asList(old), before);
+        assertEquals(1, env.derivedDataWaits);
+        env.after = Arrays.asList(old, entry("b", "fresh", 2)); //$NON-NLS-1$ //$NON-NLS-2$
+        Report report = collect(env, before);
+        assertEquals(1, report.newMarkerCount());
+    }
+
+    @Test
+    public void aBuildThatDoesNotFinishBeforeTheWriteLeavesTheBaselineUnknown()
+    {
+        Scripted env = new Scripted();
+        env.buildQueued = true;
+        env.build = BuildUtils.BuildWait.TIMED_OUT;
+        env.after = Arrays.asList(entry("a", "old", 1)); //$NON-NLS-1$ //$NON-NLS-2$
+        ModuleMarkers.settleBeforeWrite(env, PROJECT, true);
+        assertNull(ModuleMarkers.baseline(env, PROJECT, MODULE, true));
+        assertEquals(0, env.derivedDataWaits);
+        assertTrue(env.readTimeouts.isEmpty());
+    }
+
+    @Test
+    public void nothingIsAwaitedBeforeAWriteWhenEdtIsAlreadyValidatedOrTheModuleIsNew()
+    {
+        Scripted env = new Scripted();
+        ModuleMarkers.settleBeforeWrite(env, PROJECT, true);
+        env.validated = false;
+        ModuleMarkers.settleBeforeWrite(env, PROJECT, false);
+        assertEquals(0, env.derivedDataWaits);
     }
 
     @Test
