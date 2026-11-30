@@ -282,15 +282,60 @@ public class McpServerAsyncToolCallTest
             post(racing, toolCall("e-" + i), racingSession, false);
         }
         waitUntil("all 8 operations started", () -> probe.entered.get() == 8);
+        int timers = racing.scheduledTimers(); // the 570 s deadlines of the 8 running calls
 
         assertEmpty202(post(racing, toolCall("e-9"), racingSession, false).get(2, TimeUnit.SECONDS));
         // The empty 202 went out from inside the registration; give the start its admission step, then look.
         Thread.sleep(300);
         assertEquals("no dead call keeps a place in the queue", 0, racing.getToolPermits().queued());
+        assertEquals("nor a 30 s wait timer that would keep the call and its request body", timers,
+            racing.scheduledTimers());
 
         probe.release.release(200);
         waitUntil("permits recover", () -> racing.getToolPermits().availablePermits() == McpServer.TOOL_EXECUTION_PERMITS);
         assertFalse(probe.order.contains("e-9"));
+    }
+
+    @Test
+    public void aCallEndedWhileItsWaitTimerIsInstalledLeavesNoTimer() throws Exception
+    {
+        // The call is cancelled - and its cleanup done - while its 30 s wait timer is being installed: the cleanup
+        // finds no timer to cancel yet. The timer must not survive, holding the call and its request body.
+        AtomicReference<String> sessionOfCalls = new AtomicReference<>();
+        McpServer racing = new McpServer() {
+            @Override public void deliverLater(ActiveToolCall call)
+            {
+                call.deliver();
+            }
+
+            @Override public ScheduledFuture<?> scheduleDeadline(Runnable task, long delayMillis)
+            {
+                ScheduledFuture<?> timer = super.scheduleDeadline(task, delayMillis);
+                if (delayMillis == getToolQueueWaitMs())
+                {
+                    cancelToolCall(sessionOfCalls.get(), "f-9");
+                }
+                return timer;
+            }
+        };
+        start(racing, probe);
+        String racingSession = initialize(racing);
+        sessionOfCalls.set(racingSession);
+        for (int i = 1; i <= 8; i++)
+        {
+            post(racing, toolCall("f-" + i), racingSession, false);
+        }
+        waitUntil("all 8 operations started", () -> probe.entered.get() == 8);
+        int timers = racing.scheduledTimers(); // the 570 s deadlines of the 8 running calls
+
+        assertEmpty202(post(racing, toolCall("f-9"), racingSession, false).get(2, TimeUnit.SECONDS));
+        Thread.sleep(300);
+        assertEquals(0, racing.getToolPermits().queued());
+        assertEquals("the wait timer of the ended call is gone", timers, racing.scheduledTimers());
+
+        probe.release.release(200);
+        waitUntil("permits recover", () -> racing.getToolPermits().availablePermits() == McpServer.TOOL_EXECUTION_PERMITS);
+        assertFalse(probe.order.contains("f-9"));
     }
 
     @Test

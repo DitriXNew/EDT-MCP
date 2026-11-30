@@ -859,6 +859,12 @@ public class McpServer
         });
     }
 
+    /** @return how many deadline and queue-wait timers are scheduled; package-visible for tests */
+    int scheduledTimers()
+    {
+        return deadlines.getQueue().size();
+    }
+
     /** @return how many early-cancellation marks are kept; package-visible for tests */
     int cancellationMarkCount()
     {

@@ -211,10 +211,12 @@ public class InterruptibleToolExecutor
                 launch.run();
                 break;
             case QUEUED:
-                if (call.hasResponded() && admission.remove(call))
+                if (call.hasResponded())
                 {
-                    // Ended (a cancellation) after it was registered but before it queued: its cleanup looked for it
-                    // in the queue too early. It holds no place there; its delivery closes the rest.
+                    // Already ended (a cancellation, a DELETE) - maybe before it queued, when its cleanup looked for it
+                    // in the queue too early. It must hold no place there and needs no timer; its delivery closes
+                    // the rest.
+                    admission.remove(call);
                     break;
                 }
                 scheduleQueueWait(start, call, toolName, admission, queueWait);
@@ -316,7 +318,14 @@ public class InterruptibleToolExecutor
         };
         try
         {
-            queueWait.set(server.scheduleDeadline(giveUp, waitMillis));
+            ScheduledFuture<?> timer = server.scheduleDeadline(giveUp, waitMillis);
+            queueWait.set(timer);
+            if (call.hasResponded())
+            {
+                // It ended while the timer was being installed; its cleanup may have looked for the timer before it
+                // existed, and the timer would keep the call (and its request body) for the whole wait.
+                timer.cancel(false);
+            }
         }
         catch (RuntimeException | Error e)
         {
