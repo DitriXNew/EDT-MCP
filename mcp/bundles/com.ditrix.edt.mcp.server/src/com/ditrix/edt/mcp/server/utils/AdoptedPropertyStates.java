@@ -669,9 +669,12 @@ public final class AdoptedPropertyStates
     {
         Map<String, EAttribute> states = stateFeatures(owner);
         List<EStructuralFeature> toRead = new ArrayList<>();
+        boolean writes = plan.steps().stream().anyMatch(Step::changed);
         for (Step step : plan.steps())
         {
-            if (!step.changed())
+            // an unchanged Checked step is rechecked too when the batch writes: it was asked for, and the batch
+            // must not commit while it no longer holds
+            if (!step.changed() && !(writes && step.to() == MdPropertyState.CHECKED && step.baseText() != null))
             {
                 continue;
             }

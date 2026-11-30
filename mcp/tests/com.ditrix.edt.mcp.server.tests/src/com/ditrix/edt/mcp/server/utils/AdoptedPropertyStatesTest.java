@@ -552,4 +552,32 @@ public class AdoptedPropertyStatesTest
         AdoptedPropertyStates.apply(null, root, plan, access, baseHolding(literal(COMPAT, 1)));
         assertEquals(MdPropertyState.CHECKED, AdoptedPropertyRouter.stateOf(root, COMPAT));
     }
+
+    @Test
+    public void testApplyRechecksAnUnchangedCheckedStepWhenTheBatchWrites()
+    {
+        Configuration root = root(MdPropertyState.CHECKED);
+        AdoptedPropertyStates.Parsed parsed = AdoptedPropertyStates.parse(props(
+            "{name:'compatibilityMode', state:'Checked'}", //$NON-NLS-1$
+            "{name:'interfaceCompatibilityMode', state:'Notify'}")); //$NON-NLS-1$
+        assertNull(parsed.error(), parsed.error());
+        AdoptedPropertyStates.Plan plan = AdoptedPropertyStates.plan(null, root, "Configuration", //$NON-NLS-1$
+            Version.V8_3_24, parsed.requests(), platform(), baseHolding(literal(COMPAT, 1)));
+        assertNull(plan.error(), plan.error());
+        assertFalse(plan.steps().get(0).changed());
+        assertTrue(plan.steps().get(1).changed());
+        FakeAccess access = new FakeAccess();
+        try
+        {
+            AdoptedPropertyStates.apply(null, root, plan, access, baseHolding(literal(COMPAT, 2)));
+            org.junit.Assert.fail("an unchanged Checked step whose base changed must refuse the whole batch"); //$NON-NLS-1$
+        }
+        catch (AdoptedPropertyStates.ConcurrentChangeException e)
+        {
+            assertTrue(e.getMessage(), e.getMessage().contains("changed concurrently, nothing changed")); //$NON-NLS-1$
+        }
+        assertTrue(access.calls.isEmpty());
+        AdoptedPropertyStates.apply(null, root, plan, access, baseHolding(literal(COMPAT, 1)));
+        assertFalse(access.calls.isEmpty());
+    }
 }
