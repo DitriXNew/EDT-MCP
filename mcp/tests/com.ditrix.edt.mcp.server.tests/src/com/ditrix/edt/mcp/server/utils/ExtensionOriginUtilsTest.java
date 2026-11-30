@@ -10,6 +10,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
@@ -20,6 +22,9 @@ import org.eclipse.core.resources.IProject;
 
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.core.platform.IExtensionProject;
+import com._1c.g5.v8.dt.core.platform.IExternalObjectProject;
+import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.ProjectManifest;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 
@@ -214,5 +219,65 @@ public class ExtensionOriginUtilsTest
 
         assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE,
             ExtensionOriginUtils.readDeclaredBaseProject(project));
+    }
+
+    /** Codex P2 on #1074: a loaded configuration is trusted over a stale Base-Project, manifest unread. */
+    @Test
+    public void loadedConfigurationIsNotDependentWhateverTheManifestSays() throws Exception
+    {
+        IProject project = projectWithManifest(
+            "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nBase-Project: Stale\n"); //$NON-NLS-1$
+        when(project.isAccessible()).thenReturn(true);
+        IV8Project configuration = mock(IV8Project.class);
+
+        assertFalse(ExtensionOriginUtils.isDependentProject(project, configuration));
+        verify(project, never()).getFile(ProjectManifest.DT_PROJECT_MANIFEST);
+    }
+
+    @Test
+    public void loadedDependentProjectIsDependentWithoutReadingTheManifest() throws Exception
+    {
+        IProject project = mock(IProject.class);
+        IV8Project extension = mock(IExtensionProject.class);
+
+        assertTrue(ExtensionOriginUtils.isDependentProject(project, extension));
+        verify(project, never()).getFile(ProjectManifest.DT_PROJECT_MANIFEST);
+    }
+
+    @Test
+    public void manifestIsConsultedOnlyWithoutARuntimeProject() throws Exception
+    {
+        IProject linked = projectWithManifest(
+            "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nBase-Project: Base\n"); //$NON-NLS-1$
+        when(linked.isAccessible()).thenReturn(true);
+
+        assertTrue(ExtensionOriginUtils.isDependentProject(linked, null));
+    }
+
+    /** Codex P2 on #1074: the external-objects classification survives a missing runtime project. */
+    @Test
+    public void externalObjectsProjectIsRecognisedByItsNatureWithoutARuntimeProject() throws Exception
+    {
+        IProject external = mock(IProject.class);
+        when(external.isAccessible()).thenReturn(true);
+        when(external.hasNature("com._1c.g5.v8.dt.core.V8ExternalObjectsNature")).thenReturn(true); //$NON-NLS-1$
+        IProject extension = mock(IProject.class);
+        when(extension.isAccessible()).thenReturn(true);
+        when(extension.hasNature("com._1c.g5.v8.dt.core.V8ExternalObjectsNature")).thenReturn(false); //$NON-NLS-1$
+
+        assertTrue(ExtensionOriginUtils.isExternalObjectsProject(external, null));
+        assertFalse(ExtensionOriginUtils.isExternalObjectsProject(extension, null));
+        assertFalse(ExtensionOriginUtils.isExternalObjectsProject(null, null));
+    }
+
+    @Test
+    public void loadedProjectIsClassifiedByItsRuntimeProjectNotItsNature() throws Exception
+    {
+        IProject project = mock(IProject.class);
+        when(project.isAccessible()).thenReturn(true);
+        when(project.hasNature("com._1c.g5.v8.dt.core.V8ExternalObjectsNature")).thenReturn(true); //$NON-NLS-1$
+
+        assertFalse(ExtensionOriginUtils.isExternalObjectsProject(project, mock(IExtensionProject.class)));
+        assertTrue(ExtensionOriginUtils.isExternalObjectsProject(project, mock(IExternalObjectProject.class)));
     }
 }

@@ -14,6 +14,7 @@ import java.util.Map;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.runtime.CoreException;
 
 import com._1c.g5.v8.dt.core.platform.IDependentProject;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
@@ -63,6 +64,9 @@ public final class ExtensionOriginUtils
 
     /** Origin of an object owned by an external-objects project - neither core nor extension. */
     public static final String ORIGIN_EXTERNAL = "external object"; //$NON-NLS-1$
+
+    /** The nature that makes a project an external-objects one - a fact of {@code .project}, independent of startup. */
+    private static final String NATURE_EXTERNAL_OBJECTS = "com._1c.g5.v8.dt.core.V8ExternalObjectsNature"; //$NON-NLS-1$
 
     private ExtensionOriginUtils()
     {
@@ -117,10 +121,12 @@ public final class ExtensionOriginUtils
      * external-objects project ({@link IDependentProject}). Configuration projects are never
      * dependent.
      * <p>
-     * The runtime project answers it only while EDT has the project loaded; while it restarts (or
-     * has not loaded the project yet) the runtime project is missing and would make a dependent
-     * project look like a configuration one. So a project whose {@code DT-INF/PROJECT.PMF} declares
-     * a {@code Base-Project} ({@link #readDeclaredBaseProject(IProject)}) is dependent too.
+     * The runtime project answers it authoritatively while EDT has the project loaded - a loaded
+     * configuration is NOT dependent whatever a stale manifest says, and its manifest is not read.
+     * Only while it restarts (or has not loaded the project yet) is the runtime project missing and
+     * would make a dependent project look like a configuration one; then a project whose
+     * {@code DT-INF/PROJECT.PMF} declares a {@code Base-Project}
+     * ({@link #readDeclaredBaseProject(IProject)}) is dependent too.
      *
      * @param project the workspace project (may be {@code null})
      * @return {@code true} for a dependent project; {@code false} for a configuration project, a
@@ -128,25 +134,35 @@ public final class ExtensionOriginUtils
      */
     public static boolean isDependentProject(IProject project)
     {
+        IV8Project v8Project = null;
         try
         {
-            if (resolveV8Project(project) instanceof IDependentProject)
-            {
-                return true;
-            }
+            v8Project = resolveV8Project(project);
         }
         catch (RuntimeException e)
         {
             Activator.logError("Error checking whether a project is dependent: " //$NON-NLS-1$
                 + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
         }
+        return isDependentProject(project, v8Project);
+    }
+
+    /** The decision of {@link #isDependentProject(IProject)} for an already resolved runtime project. */
+    static boolean isDependentProject(IProject project, IV8Project v8Project)
+    {
+        if (v8Project != null)
+        {
+            return v8Project instanceof IDependentProject;
+        }
         return project != null && project.isAccessible()
             && readDeclaredBaseProject(project) == DeclaredBaseProject.DECLARED;
     }
 
     /**
-     * Whether the project is a loaded external-objects project: dependent, but not a configuration
-     * extension ({@link IExtensionProject}). A project EDT has not loaded is not recognised here.
+     * Whether the project is an external-objects project: dependent, but not a configuration
+     * extension ({@link IExtensionProject}). A loaded project is classified by its runtime project;
+     * while EDT has not loaded it, by its stable {@code V8ExternalObjectsNature} in {@code .project},
+     * so a transient runtime state never changes this destructive-path classification.
      *
      * @param project the workspace project (may be {@code null})
      * @return {@code true} for an external-objects project
@@ -155,13 +171,30 @@ public final class ExtensionOriginUtils
     {
         try
         {
-            IV8Project v8Project = resolveV8Project(project);
-            return v8Project instanceof IDependentProject && !(v8Project instanceof IExtensionProject);
+            return isExternalObjectsProject(project, resolveV8Project(project));
         }
         catch (RuntimeException e)
         {
             Activator.logError("Error checking whether a project is an external-objects project: " //$NON-NLS-1$
                 + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
+            return false;
+        }
+    }
+
+    /** The decision of {@link #isExternalObjectsProject(IProject)} for an already resolved runtime project. */
+    static boolean isExternalObjectsProject(IProject project, IV8Project v8Project)
+    {
+        if (v8Project != null)
+        {
+            return v8Project instanceof IDependentProject && !(v8Project instanceof IExtensionProject);
+        }
+        try
+        {
+            return project != null && project.isAccessible() && project.hasNature(NATURE_EXTERNAL_OBJECTS);
+        }
+        catch (CoreException e)
+        {
+            Activator.logError("Error reading the natures of project: " + project.getName(), e); //$NON-NLS-1$
             return false;
         }
     }

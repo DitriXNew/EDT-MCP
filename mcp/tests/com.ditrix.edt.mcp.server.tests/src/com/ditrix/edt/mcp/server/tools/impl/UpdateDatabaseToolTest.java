@@ -2346,6 +2346,45 @@ public class UpdateDatabaseToolTest
         assertNull(UpdateDatabaseTool.notReadyRefusal("Trade.Helper", "Trade", name -> READY)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
+    /** Codex P1 on #1074: an extension with applications of its own still has its base re-checked under the lock. */
+    @Test
+    public void testAnExtensionWithItsOwnApplicationsReChecksItsBaseUnderTheLock() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication ownApplication = mock(IApplication.class);
+        List<IApplication> ownApplications = List.of(ownApplication);
+        when(manager.getApplications(extension)).thenReturn(ownApplications);
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+
+        UpdateDatabaseTool.Route route = UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
+            name -> READY, p -> ownerOf(manager, p, dependents), redirect);
+
+        assertNull(route.errorJson);
+        assertEquals("the extension keeps its own application", "Trade.Helper", route.projectName); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull("nothing was inherited", redirect.requestedProject()); //$NON-NLS-1$
+        assertTrue(redirect.guardsDependentProject());
+        // The base enters BUILDING while the job waits for consent / admission / the lock.
+        String underLock = redirect.notReady(
+            name -> "Trade".equals(name) ? "Project is building: model. Please wait and retry." : READY); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(underLock, underLock.startsWith("Base project 'Trade' of 'Trade.Helper': ")); //$NON-NLS-1$
+        assertNull(redirect.notReady(name -> READY));
+    }
+
+    @Test
+    public void testAConfigurationProjectGuardsNothingUnderTheLock()
+    {
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+
+        UpdateDatabaseTool.route("Trade", trade, new FakeDependentProjects(), name -> READY, //$NON-NLS-1$
+            p -> { throw new AssertionError("a configuration project reads nothing"); }, redirect); //$NON-NLS-1$
+
+        assertFalse(redirect.guardsDependentProject());
+    }
+
     @Test
     public void testAnExternalObjectsProjectIsRefusedNotRedirected() throws Exception
     {

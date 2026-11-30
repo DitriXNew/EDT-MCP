@@ -260,6 +260,30 @@ public class UpdateDatabaseTool implements IMcpTool
     {
         private String requestedProject;
         private String baseProject;
+        private String guardedProject;
+        private String guardedBase;
+
+        /**
+         * Records that the request names a dependent project with a base, whether or not the application
+         * ends up inherited from the base: both are re-checked under the per-infobase lock.
+         */
+        void guard(String dependentProject, String base)
+        {
+            this.guardedProject = dependentProject;
+            this.guardedBase = base;
+        }
+
+        /** @return whether the request names a dependent project whose base is re-checked under the lock */
+        boolean guardsDependentProject()
+        {
+            return guardedProject != null;
+        }
+
+        /** The under-lock verdict of the guarded dependent project and then of its base ({@code null} = ready). */
+        String notReady(Function<String, String> state)
+        {
+            return notReadyRefusal(guardedProject, guardedBase, state);
+        }
 
         void set(String requestedProject, String baseProject)
         {
@@ -350,6 +374,10 @@ public class UpdateDatabaseTool implements IMcpTool
             return Route.error(externalObjectsRefusal(projectName, project, dependents));
         }
         String base = dependent ? baseProjectName(project, dependents) : null;
+        if (base != null)
+        {
+            redirect.guard(projectName, base);
+        }
         String notReady = notReadyRefusal(projectName, base, state);
         if (notReady != null)
         {
@@ -604,11 +632,11 @@ public class UpdateDatabaseTool implements IMcpTool
             return startUpdateJob(projectName, applicationId, waitSeconds,
                 () -> redirect.annotate(updateDatabase(targetProject, targetApplication, fullUpdate, true,
                     terminateRunningClients, checkInfobaseSessions, ignoreBranchBinding,
-                    externalChanges, portPolicy, redirect.requestedProject())));
+                    externalChanges, portPolicy, redirect)));
         }
         return updateDatabase(projectName, applicationId, fullUpdate, false,
             terminateRunningClients, checkInfobaseSessions, ignoreBranchBinding, externalChanges,
-            portPolicy, redirect.requestedProject());
+            portPolicy, redirect);
     }
 
     String startUpdateJob(String projectName, String applicationId, int waitSeconds,
@@ -1082,15 +1110,14 @@ public class UpdateDatabaseTool implements IMcpTool
      * @param ignoreBranchBinding true skips the current-branch binding check of the target infobase
      * @param externalChanges how to answer EDT's "Infobase configuration changes" modal when the
      *            infobase was changed outside EDT since the last EDT interaction
-     * @param requestedProject the dependent project the caller named when {@code projectName} is its
-     *            base project, otherwise {@code null}
+     * @param redirect the requested/base pair of a dependent project (redirect note, under-lock re-check)
      * @return JSON string with result
      */
     private String updateDatabase(String projectName, String applicationId, // NOSONAR one resolved plan, not a bag of concerns
             boolean fullUpdate, boolean confirm,
             boolean terminateRunningClients, boolean checkInfobaseSessions, boolean ignoreBranchBinding,
             ExternalInfobaseChangesPolicy externalChanges,
-            StandaloneServerPortConflictPolicy portPolicy, String requestedProject)
+            StandaloneServerPortConflictPolicy portPolicy, Redirect redirect)
     {
         boolean terminatedClient = false;
         boolean portsReassigned = false;
@@ -1164,7 +1191,8 @@ public class UpdateDatabaseTool implements IMcpTool
                 "This applies a " + updateType.name() //$NON-NLS-1$
                     + " configuration update to the database of application '" + application.getName() //$NON-NLS-1$
                     + "' (project " + projectName + "). This mutates the infobase and is irreversible." //$NON-NLS-1$ //$NON-NLS-2$
-                    + (requestedProject == null ? "" : " " + redirectNote(requestedProject, projectName)) //$NON-NLS-1$ //$NON-NLS-2$
+                    + (redirect.requestedProject() == null ? ""
+                        : " " + redirectNote(redirect.requestedProject(), projectName)) //$NON-NLS-1$ //$NON-NLS-2$
                     + externalChangesConsentNote(externalChanges)
                     + portConflictConsentNote(portPolicy),
                 1, java.util.Collections.singletonList(application.getName()));
@@ -1217,10 +1245,10 @@ public class UpdateDatabaseTool implements IMcpTool
             try
             {
                 // Consent, the job queue and the lock can wait long: re-check before the first side effect.
-                String notReady = requestedProject == null
-                    ? ProjectStateChecker.strictWriteErrorOrNull(projectName)
-                    : notReadyRefusal(requestedProject, projectName,
-                        name -> ProjectStateChecker.strictWriteErrorOrNull(name));
+                // A dependent project re-checks BOTH itself and its base, even when it has applications of its own.
+                String notReady = redirect.guardsDependentProject()
+                    ? redirect.notReady(name -> ProjectStateChecker.strictWriteErrorOrNull(name))
+                    : ProjectStateChecker.strictWriteErrorOrNull(projectName);
                 if (notReady != null)
                 {
                     return ToolResult.error(notReady + " The infobase was not updated and no client was " //$NON-NLS-1$
