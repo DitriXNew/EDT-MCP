@@ -153,10 +153,12 @@ public final class ModuleMarkers
 
         /**
          * A non-blocking probe: whether EDT has finished validating what it has seen of the project, so a marker
-         * read now is the validated state of the module and not a half-computed one.
+         * read now is the validated state of the module and not a half-computed one. It is not so while a workspace
+         * build is queued or running either: derived data stays idle until a scheduled build runs.
          *
          * @param projectName the project
-         * @return {@code true} only when the project's derived data is idle and fully computed
+         * @return {@code true} only when no workspace build is pending and the project's derived data is idle and
+         *         fully computed
          */
         boolean validated(String projectName);
 
@@ -688,7 +690,10 @@ public final class ModuleMarkers
         @Override
         public boolean validated(String projectName)
         {
-            return BuildUtils.isProjectValidated(ProjectContext.of(projectName).project());
+            // A build still queued or running (an editor save's auto-build is asleep for up to a second) is not
+            // seen by the derived data, which stays idle until it runs: a marker read now would predate it.
+            return !BuildUtils.isWorkspaceBuildPending()
+                && BuildUtils.isProjectValidated(ProjectContext.of(projectName).project());
         }
 
         @Override

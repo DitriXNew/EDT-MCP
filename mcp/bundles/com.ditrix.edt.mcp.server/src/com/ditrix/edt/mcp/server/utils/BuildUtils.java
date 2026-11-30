@@ -205,6 +205,38 @@ public final class BuildUtils
     }
 
     /**
+     * A non-blocking probe: whether any workspace build (auto or manual) is sleeping, waiting or running. A save
+     * only SCHEDULES the auto-build, and until it runs the derived data stays idle and "fully computed", so
+     * {@link #isProjectValidated} alone cannot tell a state that still has a build ahead of it. Never waits.
+     *
+     * @return {@code true} when a build job is pending or running; {@code false} when none is
+     */
+    public static boolean isWorkspaceBuildPending()
+    {
+        return hasPendingJobs(Job.getJobManager(), WORKSPACE_BUILD_FAMILIES);
+    }
+
+    /**
+     * {@link #isWorkspaceBuildPending} over any job manager and families; package-visible so a test can drive
+     * it with its own job family.
+     *
+     * @param manager the job manager to ask
+     * @param families the families to look for
+     * @return {@code true} when any family has a job sleeping, waiting or running
+     */
+    static boolean hasPendingJobs(IJobManager manager, List<Object> families)
+    {
+        for (Object family : families)
+        {
+            if (manager.find(family).length != 0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Whether Eclipse's "Build Automatically" is on. When it is off, writing a module schedules no
      * build at all, so a rename reads the index of the user's last build.
      *

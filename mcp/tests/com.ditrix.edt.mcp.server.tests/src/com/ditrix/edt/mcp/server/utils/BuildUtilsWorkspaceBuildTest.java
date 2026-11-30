@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -99,6 +100,18 @@ public class BuildUtilsWorkspaceBuildTest
     {
         assertEquals(List.of(ResourcesPlugin.FAMILY_AUTO_BUILD, ResourcesPlugin.FAMILY_MANUAL_BUILD),
             BuildUtils.WORKSPACE_BUILD_FAMILIES);
+    }
+
+    @Test
+    public void testASleepingBuildIsPendingAndACanceledOneIsNot()
+    {
+        assertFalse(BuildUtils.hasPendingJobs(Job.getJobManager(), List.of(family)));
+        Job job = familyJob(-1);
+        job.schedule(60_000);
+        assertTrue("a sleeping build is pending", BuildUtils.hasPendingJobs(Job.getJobManager(), List.of(family))); //$NON-NLS-1$
+        job.cancel();
+        assertFalse("a canceled build is not pending", //$NON-NLS-1$
+            BuildUtils.hasPendingJobs(Job.getJobManager(), List.of(family)));
     }
 
     @Test
