@@ -127,6 +127,55 @@ def test_adopted_type_cells_and_mismatch_report_use_current_base_qualifiers():
 
 
 @e2e_test(tool="get_metadata_details", kind="write-metadata")
+def test_http_service_url_templates_show_template_strings_methods_and_handlers_1054():
+    svc = "E2EUrlTplDetails"
+    base = "HTTPService.%s" % svc
+    mdo = "src/HTTPServices/%s/%s.mdo" % (svc, svc)
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": base}))
+    wait_for_project_ready()
+    for tmpl in ("Register", "Bare"):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "%s.URLTemplate.%s" % (base, tmpl)}))
+        wait_for_project_ready()
+    method_fqn = "%s.URLTemplate.Register.Method.Post" % base
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": method_fqn}))
+    wait_for_project_ready()
+
+    # The template string, HTTP method and handler are set through the generic property surface.
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": "%s.URLTemplate.Register" % base,
+                                       "properties": [{"name": "template", "value": "/files/register"}]}))
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": "%s.URLTemplate.Bare" % base,
+                                       "properties": [{"name": "template", "value": "/results/{FileId}"}]}))
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": method_fqn,
+                                       "properties": [{"name": "httpMethod", "value": "POST"},
+                                                      {"name": "handler", "value": "RegisterPOST"}]}))
+
+    # On-disk truth first: the export is asynchronous, so poll one snapshot holding all three values.
+    text = poll_disk_contains_all(mdo, ["<template>/files/register</template>", "<httpMethod>POST</httpMethod>",
+                                        "<handler>RegisterPOST</handler>"], ctx="url template and method export")
+    root = ET.fromstring(text)
+    assert root.findtext("urlTemplates[name='Register']/template") == "/files/register"
+    assert root.findtext("urlTemplates[name='Register']/methods/httpMethod") == "POST"
+    assert root.findtext("urlTemplates[name='Register']/methods/handler") == "RegisterPOST"
+
+    details = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [base], "full": True})
+    assert_ok(details)
+    assert_contains(details.text, "| Name | Synonym | Template | FQN |")
+    assert_contains(details.text, "| Register |  | /files/register | %s.UrlTemplate.Register |" % base)
+    assert_contains(details.text, "| Bare |  | /results/{FileId} | %s.UrlTemplate.Bare |" % base)
+    assert_contains(details.text, "| Url Template | Method | HTTP Method | Handler | FQN |")
+    assert_contains(details.text,
+                    "| Register | Post | POST | RegisterPOST | %s.UrlTemplate.Register.Method.Post |" % base)
+    # A template without methods is listed explicitly, not silently dropped.
+    assert_contains(details.text, "| Bare | (no methods) | - | - | - |")
+    assert_not_contains(details.text, "| Name | Synonym | Type |")
+
+    compact = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [base]})
+    assert_ok(compact)
+    assert_contains(compact.text, "| Register |  | /files/register |")
+    assert_contains(compact.text, "| Register | Post | POST | RegisterPOST |")
+
+
+@e2e_test(tool="get_metadata_details", kind="write-metadata")
 def test_form_type_cell_caps_names_without_changing_assignable_value():
     names = ["E2ECellType%02d" % i for i in range(1, 12)]
     for name in names:
