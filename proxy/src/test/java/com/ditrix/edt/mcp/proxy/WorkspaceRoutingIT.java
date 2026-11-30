@@ -199,7 +199,10 @@ public class WorkspaceRoutingIT
         assertTrue(failure.toString(), isToolError(failure));
         assertTrue(errorText(failure), errorText(failure).contains("router_refresh"));
         assertFalse(second.lastToolArguments().has("projectName"));
-        assertEquals("the stale session must have required a new handshake", 2, second.getInitializeCount());
+        // Four handshakes, each one required: the proxy's shared session (discovery), this client's own
+        // backend session, that session again once the backend dropped it, and the shared session again
+        // when the workspace mismatch makes the registry rescan.
+        assertEquals("the stale session must have required a new handshake", 4, second.getInitializeCount());
     }
 
     @Test

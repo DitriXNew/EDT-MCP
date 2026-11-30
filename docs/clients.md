@@ -106,10 +106,25 @@ level — so its refusal reaches the client in time. When a human needs longer, 
 timeout together with the wait rather than the wait alone. A call the client gave up on still runs
 to its end in EDT: before repeating it, check its outcome with `get_mcp_history` (`tool` filter).
 When the client reports the give-up with `notifications/cancelled` (Claude Code does on a timeout and
-on Esc), the server stops waiting for that call at once and frees its request slot, so abandoned
-calls no longer hold up the next ones; the call is listed as interrupted in `get_mcp_history`. This
-holds for a direct HTTP connection and for stdio; the Multi-EDT proxy acknowledges notifications
-itself and does not forward a cancellation to EDT yet.
+on Esc), the server ends that call at once without a JSON-RPC response - over HTTP its POST gets an
+empty `202` - and lists it as interrupted in `get_mcp_history`; the EDT operation itself runs to its end.
+A history row is written when the call's outcome is decided, so it does not prove the client received
+it. A cancellation that arrives after the result was chosen changes nothing, and the result is sent.
+This holds over HTTP, stdio and the Multi-EDT proxy, which forwards the cancellation to the EDT that
+runs the call, under that client's own session there (not to an EDT that issues no sessions: there it
+could reach another client's call). Over HTTP and the proxy a cancellation may also
+arrive before its call (concurrent requests can overtake each other): the call then never starts, as
+long as it follows within 10 s and fewer than 256 such cancellations are pending; one the proxy stops
+never reaches EDT and has no `get_mcp_history` row. Over stdio the bridge
+forwards a cancellation only for a request it has already sent to EDT. A tool call does not hold an HTTP request thread while it runs,
+so EDT answers a cancellation, `ping` or `tools/list` even when every tool slot is busy. EDT runs at
+most 8 tool calls at once over HTTP - any tool, `get_edt_version` too: the next one is refused with
+`503` and `Retry-After: 2`, retry it. A call keeps its slot until its EDT operation returns and its
+result is written - a cancelled one too, until the operation returns.
+The proxy answers a cancellation and `ping` at once too; its other requests, `tools/list` included,
+share its [budget of backend requests](../proxy/README.md).
+A call still running after 570 s gets an error result that says its outcome is unknown; its result is
+attached to its `get_mcp_history` row when it finishes.
 See [destructive-operation consent](security.md#destructive-operation-consent).
 
 ## Multi-EDT Proxy

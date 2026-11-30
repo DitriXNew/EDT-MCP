@@ -252,9 +252,18 @@ public class IpcInterruptTest extends StdioTestSupport
 
     private static final class TrackingServer extends McpServer
     {
-        final Map<ActiveToolCall, Thread> waiters = new ConcurrentHashMap<>();
-        @Override public void setActiveToolCall(ActiveToolCall call)
-        { waiters.put(call, Thread.currentThread()); super.setActiveToolCall(call); }
+        /** Counted down by the call's own cleanup, which runs once after its outcome was delivered. */
+        final Map<ActiveToolCall, CountDownLatch> finished = new ConcurrentHashMap<>();
+        @Override public void publishActiveToolCall(ActiveToolCall call)
+        { finished.putIfAbsent(call, new CountDownLatch(1)); super.publishActiveToolCall(call); }
+        /** How many times each call's cleanup unregistered it: exactly once, whichever outcome won. */
+        final Map<ActiveToolCall, AtomicInteger> unregistered = new ConcurrentHashMap<>();
+        @Override public void unregisterToolCall(Object session, ActiveToolCall call)
+        {
+            super.unregisterToolCall(session, call);
+            unregistered.computeIfAbsent(call, c -> new AtomicInteger()).incrementAndGet();
+            finished.computeIfAbsent(call, c -> new CountDownLatch(1)).countDown();
+        }
     }
 
     private final class Fixture implements AutoCloseable
@@ -280,8 +289,8 @@ public class IpcInterruptTest extends StdioTestSupport
         boolean signal(UserSignal.SignalType type) { return server.interruptToolCall(new UserSignal(type, "Return control")); }
         void awaitWaiter(ActiveToolCall call) throws Exception
         {
-            assertNotNull(call); Thread waiter = server.waiters.get(call); assertNotNull(waiter);
-            waiter.join(3000); assertFalse("Tool waiter must return", waiter.isAlive());
+            assertNotNull(call); CountDownLatch done = server.finished.get(call); assertNotNull(done);
+            assertTrue("The call must finish its delivery", done.await(3, TimeUnit.SECONDS));
         }
         @Override public void close() throws Exception
         {
@@ -293,7 +302,8 @@ public class IpcInterruptTest extends StdioTestSupport
                 {
                     if (stage.worker.get() != null) { stage.worker.get().join(3000); assertFalse(stage.worker.get().isAlive()); }
                 }
-                for (Thread waiter : server.waiters.values()) { waiter.join(3000); assertFalse(waiter.isAlive()); }
+                for (CountDownLatch done : server.finished.values()) { assertTrue(done.await(3, TimeUnit.SECONDS)); }
+                for (AtomicInteger count : server.unregistered.values()) { assertEquals("one cleanup per call", 1, count.get()); }
             }
             finally { tools.replaceAll(saved); history.clear(); history.setRecordingEnabled(recording); }
         }
@@ -351,6 +361,8 @@ public class IpcInterruptTest extends StdioTestSupport
     {
         final HttpExchange exchange = mock(HttpExchange.class); final ByteArrayOutputStream output = new ByteArrayOutputStream();
         final AtomicInteger headersSent = new AtomicInteger(); final AtomicReference<Throwable> failure = new AtomicReference<>(); final Thread request;
+        /** The call closes the exchange when it has delivered its outcome - the end of the HTTP request. */
+        final CountDownLatch closed = new CountDownLatch(1);
         HttpCall(McpServer server, Stage stage, int id) throws Exception
         {
             McpProtocolHandler protocol = new McpProtocolHandler();
@@ -361,11 +373,16 @@ public class IpcInterruptTest extends StdioTestSupport
             when(exchange.getRequestBody()).thenReturn(new ByteArrayInputStream(request(id, stage).getBytes(StandardCharsets.UTF_8)));
             doAnswer(invocation -> { assertEquals(200, (int)invocation.getArgument(0)); headersSent.incrementAndGet(); return null; })
                 .when(exchange).sendResponseHeaders(anyInt(), anyLong());
+            doAnswer(invocation -> { closed.countDown(); return null; }).when(exchange).close();
             request = new Thread(() -> { try { http.handle(exchange); } catch (Throwable e) { failure.set(e); } }, "test-http-overlap");
             request.setDaemon(true);
         }
         void start() { request.start(); }
-        void await() throws Exception { request.join(3000); assertFalse(request.isAlive()); assertNull(failure.get()); }
+        void await() throws Exception
+        {
+            request.join(3000); assertFalse(request.isAlive()); assertNull(failure.get());
+            assertTrue("The call must close its exchange", closed.await(3, TimeUnit.SECONDS));
+        }
         JsonObject response() { return JsonParser.parseString(output.toString(StandardCharsets.UTF_8)).getAsJsonObject(); }
     }
 }

@@ -12,10 +12,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.SseStreamRegistry;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
@@ -107,6 +109,16 @@ public class McpHttpHandler implements HttpHandler
      */
     private final boolean boundRemotely;
     private final Boolean plainTextMode;
+    private final long deferredResponseDeadlineMs;
+
+    /** The tool calls handed off on this listener; the server closes them when it stops the listener. */
+    private final TrackedCalls toolCalls;
+
+    /** JSON-RPC implementation-defined server error carried by the busy-slots {@code 503}. */
+    private static final int ERROR_SLOTS_BUSY = -32000;
+
+    /** The {@code Retry-After} seconds of every 503 this handler sends. */
+    private static final String RETRY_AFTER_SECONDS = "2"; //$NON-NLS-1$
 
     /**
      * The sessions this listener has issued. Owned by the handler, so they live exactly as long
@@ -125,11 +137,26 @@ public class McpHttpHandler implements HttpHandler
     public McpHttpHandler(McpServer server, McpProtocolHandler protocolHandler,
         InterruptibleToolExecutor interruptibleExecutor, boolean boundRemotely, Boolean plainTextMode)
     {
+        this(server, protocolHandler, interruptibleExecutor, boundRemotely, plainTextMode,
+            McpServer.DEFERRED_RESPONSE_DEADLINE_MS, server.getDeferredHttpCalls());
+    }
+
+    /**
+     * @param deferredResponseDeadlineMs how long a {@code tools/call} may own its exchange before a
+     *            deadline response ends the wait
+     * @param toolCalls the calls of the listener this handler serves
+     */
+    public McpHttpHandler(McpServer server, McpProtocolHandler protocolHandler,
+        InterruptibleToolExecutor interruptibleExecutor, boolean boundRemotely, Boolean plainTextMode,
+        long deferredResponseDeadlineMs, TrackedCalls toolCalls)
+    {
+        this.toolCalls = toolCalls;
         this.server = server;
         this.protocolHandler = protocolHandler;
         this.interruptibleExecutor = interruptibleExecutor;
         this.boundRemotely = boundRemotely;
         this.plainTextMode = plainTextMode;
+        this.deferredResponseDeadlineMs = deferredResponseDeadlineMs;
     }
 
     /**
@@ -178,26 +205,13 @@ public class McpHttpHandler implements HttpHandler
             return;
         }
 
+        // Set once a tools/call has taken over the exchange: from then on the call closes it.
+        boolean handedOff = false;
         try
         {
-            // Admission control: shed load before doing heavy work.
-            // Unbounded queue prevents connection resets (no executor rejection),
-            // and this check returns fast 503 to drain the queue under pressure.
-            ThreadPoolExecutor mainExecutor = server.getMainExecutor();
-            if (mainExecutor != null)
-            {
-                int queued = mainExecutor.getQueue().size();
-                int active = mainExecutor.getActiveCount();
-                if (queued + active > 50)
-                {
-                    Activator.logInfo("Main pool overloaded (active=" + active //$NON-NLS-1$
-                        + ", queued=" + queued + "), returning 503"); //$NON-NLS-1$
-                    exchange.getResponseHeaders().add("Retry-After", "2"); //$NON-NLS-1$ //$NON-NLS-2$
-                    HttpTransport.sendResponse(exchange, 503,
-                        JsonUtils.buildSimpleError("Server overloaded, retry later")); //$NON-NLS-1$
-                    return;
-                }
-            }
+            // No load is shed here, before the method is known: a tool call is refused after
+            // classification when no execution permit is free (startToolCall), and it holds no dispatch
+            // thread while it runs. The pool's bounded queue (McpServer.start) stays the memory guard.
 
             // Validate Origin and add CORS headers
             if (!HttpTransport.addCorsHeaders(exchange))
@@ -218,13 +232,16 @@ public class McpHttpHandler implements HttpHandler
 
             if ("POST".equals(method)) //$NON-NLS-1$
             {
-                handleMcpRequest(exchange);
+                handedOff = handleMcpRequest(exchange);
             }
             else if ("DELETE".equals(method)) //$NON-NLS-1$
             {
                 // Session termination, and it now terminates something: the named session is
                 // closed and its next request answers 404. Idempotent - an absent or already
                 // closed id is still a 200, so a client that retries its DELETE is not punished.
+                // A tool call already admitted on it is NOT ended: it finishes and answers.
+                // Its cancellation marks are kept until they expire: a POST that passed the session
+                // lookup before this DELETE still registers, and must still find its cancellation.
                 sessions.close(exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID));
                 HttpTransport.sendResponse(exchange, 200, ""); //$NON-NLS-1$
             }
@@ -254,13 +271,16 @@ public class McpHttpHandler implements HttpHandler
         }
         finally
         {
-            try
+            if (!handedOff)
             {
-                exchange.close();
-            }
-            catch (Exception ignored)
-            {
-                // Already closed
+                try
+                {
+                    exchange.close();
+                }
+                catch (Exception ignored)
+                {
+                    // Already closed
+                }
             }
         }
     }
@@ -346,7 +366,7 @@ public class McpHttpHandler implements HttpHandler
         }
     }
 
-    private void handleMcpRequest(HttpExchange exchange) throws IOException
+    private boolean handleMcpRequest(HttpExchange exchange) throws IOException
     {
         // The request counter is incremented by McpProtocolHandler, not here: calls also
         // arrive through the in-process bridge, and counting at the transport left the
@@ -364,7 +384,7 @@ public class McpHttpHandler implements HttpHandler
         catch (IOException e)
         {
             Activator.logInfo("Connection lost while reading request body: " + e.getMessage()); //$NON-NLS-1$
-            return;
+            return false;
         }
         if (requestBody == null)
         {
@@ -373,7 +393,7 @@ public class McpHttpHandler implements HttpHandler
             HttpTransport.sendResponse(exchange, 413, JsonUtils.buildJsonRpcError(
                 McpConstants.ERROR_INVALID_REQUEST, "Request body exceeds the " //$NON-NLS-1$
                     + HttpTransport.MAX_BODY_BYTES + "-byte limit", null)); //$NON-NLS-1$
-            return;
+            return false;
         }
 
         Activator.logDebug("MCP request body: " + requestBody); //$NON-NLS-1$
@@ -407,7 +427,7 @@ public class McpHttpHandler implements HttpHandler
             sessionCapabilities = sessions.capabilitiesOf(presentedSessionId);
             if (!requireValidSession(exchange, presentedSessionId, sessionCapabilities, request))
             {
-                return;
+                return false;
             }
             sessionCapabilities = sessionCapabilities.withPlainTextMode(plainTextMode);
         }
@@ -418,35 +438,30 @@ public class McpHttpHandler implements HttpHandler
             Map<String, Object> params = request.getParams();
             server.cancelToolCall(presentedSessionId, params != null ? params.get("requestId") : null); //$NON-NLS-1$
             exchange.sendResponseHeaders(202, -1);
-            return;
+            return false;
+        }
+
+        // Check if client accepts SSE
+        String acceptHeader = exchange.getRequestHeaders().getFirst("Accept"); //$NON-NLS-1$
+        boolean acceptsSse = acceptHeader != null && acceptHeader.contains(TEXT_EVENT_STREAM);
+
+        if (isToolCall)
+        {
+            return startToolCall(exchange, requestBody, request, startNanos, sessionCapabilities,
+                presentedSessionId, acceptsSse);
         }
 
         String issuedSessionId = null;
         try
         {
-            if (isToolCall)
-            {
-                // Handle tool calls with interruptible execution
-                response =
-                    interruptibleExecutor.execute(exchange, requestBody, request, startNanos, sessionCapabilities,
-                        presentedSessionId);
-                if (response == null)
-                {
-                    // Response was already sent (user interrupted)
-                    return;
-                }
-            }
-            else
-            {
-                response = protocolHandler.processRequest(requestBody, request, startNanos, sessionCapabilities);
-            }
+            response = protocolHandler.processRequest(requestBody, request, startNanos, sessionCapabilities);
 
             // null response means notification (no response needed)
             if (response == null)
             {
                 Activator.logInfo("MCP notification processed, returning 202"); //$NON-NLS-1$
                 exchange.sendResponseHeaders(202, -1);
-                return;
+                return false;
             }
 
             Activator.logDebug("MCP response: " + response.substring(0, Math.min(200, response.length())) + "..."); //$NON-NLS-1$ //$NON-NLS-2$
@@ -477,10 +492,6 @@ public class McpHttpHandler implements HttpHandler
             }
         }
 
-        // Check if client accepts SSE
-        String acceptHeader = exchange.getRequestHeaders().getFirst("Accept"); //$NON-NLS-1$
-        boolean acceptsSse = acceptHeader != null && acceptHeader.contains(TEXT_EVENT_STREAM);
-
         if (acceptsSse)
         {
             // Send response as SSE event
@@ -497,6 +508,114 @@ public class McpHttpHandler implements HttpHandler
             exchange.getResponseHeaders().add(CONNECTION, KEEP_ALIVE);
             HttpTransport.sendResponse(exchange, 200, response);
         }
+        return false;
+    }
+
+    /**
+     * Admits a {@code tools/call} and hands its exchange to the call, so this dispatch thread is free
+     * for the next request - a cancellation, a {@code ping}, another session - while the tool runs.
+     * <ol>
+     * <li>No execution permit free: a retryable {@code 503} with {@code Retry-After}. Only tool calls
+     * get it, and only here, after the method is known.</li>
+     * <li>A headless host that is draining admits nothing: the shutdown result, permit returned.</li>
+     * <li>Otherwise the call is started; from then on the call owns the exchange and closes it.</li>
+     * </ol>
+     *
+     * @return true if the call took over the exchange; false if this thread answered it
+     */
+    private boolean startToolCall(HttpExchange exchange, String requestBody, JsonRpcRequest request,
+        long startNanos, ClientCapabilities sessionCapabilities, String sessionId, boolean acceptsSse)
+        throws IOException
+    {
+        Object requestId = McpProtocolHandler.normalizeId(request.getId());
+        Semaphore permits = server.getToolPermits();
+        // Built before the permit is taken, so nothing between taking it and the guards below can fail.
+        AtomicBoolean permitReturned = new AtomicBoolean();
+        Runnable releasePermit = () -> {
+            if (permitReturned.compareAndSet(false, true))
+            {
+                permits.release();
+            }
+        };
+        if (!permits.tryAcquire())
+        {
+            Activator.logInfo("All " + McpServer.TOOL_EXECUTION_PERMITS //$NON-NLS-1$
+                + " tool execution slots are busy, returning 503 for " + request.getToolName()); //$NON-NLS-1$
+            exchange.getResponseHeaders().add("Retry-After", RETRY_AFTER_SECONDS); //$NON-NLS-1$
+            HttpTransport.sendResponse(exchange, 503, JsonUtils.buildJsonRpcError(ERROR_SLOTS_BUSY,
+                "All " + McpServer.TOOL_EXECUTION_PERMITS + " tool execution slots are busy; retry after " //$NON-NLS-1$ //$NON-NLS-2$
+                    + RETRY_AFTER_SECONDS + " s.", requestId)); //$NON-NLS-1$
+            return false;
+        }
+        // From here every path gives the permit back exactly once.
+        HeadlessLifetime.ToolRequest admission;
+        try
+        {
+            HeadlessLifetime lifetime = currentLifetime();
+            admission = lifetime == null ? null : lifetime.toolRequest();
+            if (lifetime != null && admission == null)
+            {
+                releasePermit.run();
+                new ToolCallResponder.Http(exchange, acceptsSse, eventIdCounter)
+                    .send(InterruptibleToolExecutor.shuttingDownResponse(requestId, sessionCapabilities));
+                return false;
+            }
+        }
+        catch (RuntimeException | Error e)
+        {
+            releasePermit.run();
+            throw e;
+        }
+        try
+        {
+            interruptibleExecutor.start(new InterruptibleToolExecutor.Start(
+                new ToolCallResponder.Http(exchange, acceptsSse, eventIdCounter), requestBody, request, startNanos,
+                sessionCapabilities, sessionId, admission != null ? admission.execution() : null,
+                admission != null ? admission.delivery() : null, releasePermit, toolCalls,
+                failure -> internalError(failure, requestId), deferredResponseDeadlineMs));
+        }
+        catch (RuntimeException | Error e)
+        {
+            // start() throws only before it published anything: the call owns nothing yet, so give back what
+            // was taken for it and answer the exchange here, where the request id is known.
+            releasePermit.run();
+            if (admission != null)
+            {
+                admission.execution().close();
+                admission.delivery().close();
+            }
+            new ToolCallResponder.Http(exchange, acceptsSse, eventIdCounter).send(internalError(e, requestId));
+            if (e instanceof VirtualMachineError fatal)
+            {
+                throw fatal;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /** The response to a failure of a tool call's dispatch or handoff, answering its request id. */
+    private static String internalError(Throwable failure, Object requestId)
+    {
+        String message;
+        try
+        {
+            Activator.logError("MCP request processing error", failure); //$NON-NLS-1$
+            message = failure.getMessage();
+        }
+        catch (RuntimeException e)
+        {
+            // The failure cannot even be read: the request must still be answered under its id.
+            message = null;
+        }
+        return JsonUtils.buildJsonRpcError(McpConstants.ERROR_INTERNAL,
+            message != null ? message : "EDT could not start the tool call; it did not run. Retry it.", requestId); //$NON-NLS-1$
+    }
+
+    private static HeadlessLifetime currentLifetime()
+    {
+        Activator activator = Activator.getDefault();
+        return activator == null ? null : activator.getHeadlessLifetime();
     }
 
     /**
@@ -551,12 +670,7 @@ public class McpHttpHandler implements HttpHandler
 
         // Build SSE message with event ID (per 2025-11-25 spec)
         long eventId = eventIdCounter.incrementAndGet();
-        StringBuilder sseMessage = new StringBuilder();
-        sseMessage.append("event: message\n"); //$NON-NLS-1$
-        sseMessage.append("id: ").append(eventId).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        sseMessage.append("data: ").append(response).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        byte[] bytes = sseMessage.toString().getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = ToolCallResponder.Http.sseEvent(eventId, response).getBytes(StandardCharsets.UTF_8);
 
         exchange.sendResponseHeaders(200, bytes.length);
         try (OutputStream os = exchange.getResponseBody())

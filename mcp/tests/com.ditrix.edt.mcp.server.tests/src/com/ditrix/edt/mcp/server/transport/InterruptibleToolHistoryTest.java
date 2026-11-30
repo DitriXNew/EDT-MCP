@@ -127,7 +127,7 @@ public class InterruptibleToolHistoryTest
     }
 
     @Test
-    public void backgroundFinishesBeforeSignalIsRecorded() throws Exception
+    public void backgroundFinishingWhileTheSignalIsWrittenUpdatesItsOneRow() throws Exception
     {
         try (Call call = new Call(false))
         {
@@ -139,27 +139,24 @@ public class InterruptibleToolHistoryTest
                 return null;
             }).when(call.exchange).sendResponseHeaders(anyInt(), anyLong());
             call.start();
-            AtomicReference<Boolean> sent = new AtomicReference<>();
-            Thread signal = new Thread(() -> sent.set(call.signal()), "test-signal-writer");
-            signal.start();
+            // Selection returns at once: the write runs on a delivery thread, not the caller's.
+            assertTrue(call.signal());
             try
             {
                 assertTrue(writingSignal.await(5, TimeUnit.SECONDS));
                 call.finishWork();
-                assertEquals("Undelivered completion must not append", 0, history.size());
-                verify(call.exchange, never()).close();
+                assertEquals("The signal row is recorded at selection, once", 1, history.size());
+                assertTrue(history.snapshot().get(0).isInterrupted());
+                assertEquals("the exchange stays open while the signal is written", 1, call.closed.getCount());
             }
             finally
             {
                 releaseSignal.countDown();
-                signal.join(5000);
             }
-            assertFalse(signal.isAlive());
-            assertEquals(Boolean.TRUE, sent.get());
             call.awaitRequest();
             assertEquals("success", assertSignal(call).getBackgroundOutcome().getStatus());
             assertEquals(1, call.appended);
-            assertEquals(0, call.updated);
+            assertEquals(1, call.updated);
         }
     }
 
@@ -246,7 +243,7 @@ public class InterruptibleToolHistoryTest
     }
 
     @Test
-    public void olderRequestInterruptionKeepsOverlappingCallInterruptible() throws Exception
+    public void olderCallCancellationKeepsOverlappingCallInterruptible() throws Exception
     {
         McpServer server = new McpServer();
         try (Call first = new Call(server, false, "First completed"))
@@ -256,7 +253,7 @@ public class InterruptibleToolHistoryTest
             {
                 second.start();
                 ActiveToolCall target = server.getActiveToolCall();
-                first.request.interrupt();
+                assertTrue(first.cancel());
                 first.awaitRequest();
                 assertSame(target, server.getActiveToolCall());
                 assertTrue(second.signal());
@@ -325,7 +322,10 @@ public class InterruptibleToolHistoryTest
         final AtomicReference<Thread> worker = new AtomicReference<>();
         final AtomicReference<String> response = new AtomicReference<>();
         final AtomicReference<Throwable> failure = new AtomicReference<>();
+        /** Counted down when the call closes its exchange - the end of the HTTP request. */
+        final CountDownLatch closed = new CountDownLatch(1);
         final Thread request;
+        final String sessionId;
         int appended;
         int updated;
 
@@ -354,15 +354,20 @@ public class InterruptibleToolHistoryTest
             McpHttpHandler http = new McpHttpHandler(server, protocol,
                 new InterruptibleToolExecutor(server, protocol), false);
             Headers headers = new Headers();
-            headers.add(McpConstants.HEADER_SESSION_ID, http.getSessions().create(ClientCapabilities.ABSENT));
+            sessionId = http.getSessions().create(ClientCapabilities.ABSENT);
+            headers.add(McpConstants.HEADER_SESSION_ID, sessionId);
             when(exchange.getRequestMethod()).thenReturn("POST");
             when(exchange.getRequestHeaders()).thenReturn(headers);
             when(exchange.getRequestBody()).thenReturn(new ByteArrayInputStream(BODY.getBytes(StandardCharsets.UTF_8)));
+            doAnswer(invocation -> {
+                response.set(output.toString(StandardCharsets.UTF_8));
+                closed.countDown();
+                return null;
+            }).when(exchange).close();
             request = new Thread(() -> {
                 try
                 {
                     http.handle(exchange);
-                    response.set(output.toString(StandardCharsets.UTF_8));
                 }
                 catch (Throwable e)
                 {
@@ -382,11 +387,18 @@ public class InterruptibleToolHistoryTest
             return server.interruptToolCall(new UserSignal(SignalType.CANCEL, "Stop waiting"));
         }
 
+        /** Cancels this call the way its client would, through the call registry. */
+        boolean cancel()
+        {
+            return server.cancelToolCall(sessionId, 577);
+        }
+
         void awaitRequest() throws Exception
         {
             request.join(5000);
-            assertFalse("Request did not finish", request.isAlive());
+            assertFalse("Dispatch did not return", request.isAlive());
             assertNull(failure.get());
+            assertTrue("The call did not close its exchange", closed.await(5, TimeUnit.SECONDS));
         }
 
         void finishWork() throws Exception

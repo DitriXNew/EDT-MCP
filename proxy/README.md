@@ -321,7 +321,24 @@ the additional argument.
   contract, with the two router tools injected. A rejected/unreachable donor is skipped;
   the next eligible backend is tried, then the last cached descriptors. With no cache
   and no eligible donor, authentication failures remain explicit in the response.
-- `notifications/*` — accepted with `202`, mirroring the plugin.
+- `notifications/*` — accepted with `202`, mirroring the plugin; never shed by the overload check.
+  A `notifications/cancelled` is also forwarded to the backend that runs the named `tools/call`, with
+  the client's own request id; if the cancellation wins over the result, the backend ends that call and
+  its request ends with an empty `202`, otherwise the result is relayed as usual. A cancellation that
+  arrives before its `tools/call` (concurrent requests can overtake each other) is remembered for 10 s,
+  at most 256 at a time: that call then ends at once with an empty `202` and is never sent to a backend.
+  A backend that issues no MCP session (a plugin older than session support) cannot tell the proxy's
+  clients apart, so no cancellation is forwarded to it.
+- Backend sessions: the proxy opens one backend session per client on each backend it routes that
+  client to, so request ids - which only their client keeps unique - stay unique on the backend, and a
+  cancellation can only reach a call of the client that sent it. `DELETE /mcp` closes the client's
+  backend sessions too. The proxy's own traffic (discovery, `tools/list`, the `list_projects` fan-out)
+  uses a session of its own.
+- Concurrency: at most 28 requests wait on backends at once - tool calls, the `list_projects` fan-out,
+  `tools/list` and any other routed method (the worker pool is 32, and the rest stay free for
+  notifications and `ping`); the next one gets `503` with `Retry-After: 2`. A backend keeps at most
+  256 client sessions: past that, the least recently used idle one is closed, and its client simply
+  opens a new one on its next request.
 - Any other method — forwarded raw to the first live backend.
 
 ### Router tools

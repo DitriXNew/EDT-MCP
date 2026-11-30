@@ -90,6 +90,16 @@ public final class FakeBackend
     private final AtomicInteger rejectedAuthCount = new AtomicInteger();
     private final AtomicInteger toolsListCount = new AtomicInteger();
     private final AtomicReference<RequestGate> nextRequestGate = new AtomicReference<>();
+    private volatile boolean distinctSessions;
+    private volatile boolean dropConnectionOnCancel;
+    private final java.util.Set<String> liveSessions = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final AtomicInteger distinctSessionCounter = new AtomicInteger();
+    private final List<String> deletedSessions = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final List<ToolCallSession> toolCallSessions = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final AtomicInteger listProjectsCount = new AtomicInteger();
+
+    /** A {@code tools/call} this backend received: the tool and the session it came on. */
+    record ToolCallSession(String tool, String session) { }
 
     int toolsListCount()
     {
@@ -291,6 +301,43 @@ public final class FakeBackend
     {
         sessionGeneration.incrementAndGet();
         currentSessionId = null;
+        liveSessions.clear();
+    }
+
+    /**
+     * Makes every {@code initialize} issue a session of its own, all valid at once - the plugin's real
+     * behaviour - instead of the single current session the other tests pin.
+     */
+    void setDistinctSessions(boolean distinct)
+    {
+        distinctSessions = distinct;
+    }
+
+    /** Makes a cancelled {@link #TOOL_WAIT_FOR_CANCEL} drop its connection, as a backend before #1069 did. */
+    void setDropConnectionOnCancel(boolean drop)
+    {
+        dropConnectionOnCancel = drop;
+    }
+
+    /** @return the sessions closed with {@code DELETE /mcp} */
+    List<String> deletedSessions()
+    {
+        return List.copyOf(deletedSessions);
+    }
+
+    /**
+     * @param tool the tool name
+     * @return the session ids the calls of that tool arrived on, in order
+     */
+    List<String> toolCallSessions(String tool)
+    {
+        return toolCallSessions.stream().filter(call -> call.tool().equals(tool)).map(ToolCallSession::session).toList();
+    }
+
+    /** @return how many {@code list_projects} calls arrived - each registry scan makes one */
+    int listProjectsCount()
+    {
+        return listProjectsCount.get();
     }
 
     /**
@@ -340,6 +387,17 @@ public final class FakeBackend
                 sendPlain(exchange, rejectedStatus, "application/json", "{\"error\":\"Unauthorized\"}");
                 return;
             }
+            if ("DELETE".equals(exchange.getRequestMethod()))
+            {
+                String closing = exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID);
+                if (closing != null)
+                {
+                    liveSessions.remove(closing);
+                    deletedSessions.add(closing);
+                }
+                sendPlain(exchange, 200, "text/plain", "");
+                return;
+            }
             if (!"POST".equals(exchange.getRequestMethod()))
             {
                 sendPlain(exchange, 405, "text/plain", "method not allowed");
@@ -384,7 +442,8 @@ public final class FakeBackend
                     return;
                 }
                 String issued = currentSessionId;
-                if (issued == null || !issued.equals(presented))
+                boolean known = distinctSessions ? liveSessions.contains(presented) : presented.equals(issued);
+                if (!known)
                 {
                     // Mirrors the plugin: a call outside a known session is 404.
                     sendPlain(exchange, 404, "text/plain", "session not found");
@@ -394,6 +453,29 @@ public final class FakeBackend
 
             if (method.startsWith("notifications/"))
             {
+                if ("notifications/cancelled".equals(method))
+                {
+                    CountDownLatch hold = cancellationGate;
+                    if (hold != null)
+                    {
+                        heldCancellations.incrementAndGet();
+                        try
+                        {
+                            hold.await(10, TimeUnit.SECONDS);
+                        }
+                        catch (InterruptedException e)
+                        {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                    JsonObject params = request.get("params") != null && request.get("params").isJsonObject()
+                        ? request.getAsJsonObject("params") : new JsonObject();
+                    synchronized (cancellations)
+                    {
+                        cancellations.add(new Cancellation(presented, String.valueOf(params.get("requestId"))));
+                        cancellations.notifyAll();
+                    }
+                }
                 exchange.sendResponseHeaders(202, -1);
                 return;
             }
@@ -405,7 +487,7 @@ public final class FakeBackend
             }
             if ("tools/call".equals(method))
             {
-                handleToolCall(exchange, request, id, acceptsSse);
+                handleToolCall(exchange, request, id, acceptsSse, presented);
                 return;
             }
             // ping and anything else: an empty result
@@ -417,14 +499,20 @@ public final class FakeBackend
         }
     }
 
-    private void handleToolCall(HttpExchange exchange, JsonObject request, JsonElement id, boolean acceptsSse)
-        throws IOException
+    private void handleToolCall(HttpExchange exchange, JsonObject request, JsonElement id, boolean acceptsSse,
+        String presented) throws IOException
     {
         JsonObject params = request.get("params") != null && request.get("params").isJsonObject()
             ? request.getAsJsonObject("params") : new JsonObject();
         lastToolArguments = Json.obj(params, "arguments");
         String toolName = params.get("name") != null && params.get("name").isJsonPrimitive()
             ? params.get("name").getAsString() : "";
+        // Recorded before anything a test waits on, so a snapshot taken after the wait includes it.
+        toolCallSessions.add(new ToolCallSession(toolName, String.valueOf(presented)));
+        if ("list_projects".equals(toolName))
+        {
+            listProjectsCount.incrementAndGet();
+        }
 
         if ("list_projects".equals(toolName))
         {
@@ -444,12 +532,103 @@ public final class FakeBackend
             sendFramed(exchange, jsonRpcResponse(id, listed), acceptsSse);
             return;
         }
+        if (TOOL_WAIT_FOR_CANCEL.equals(toolName))
+        {
+            // Mirrors the plugin: the call runs until its own session cancels it, and a cancelled call
+            // ends with an empty 202 - no JSON-RPC response.
+            waitingCalls.incrementAndGet();
+            if (awaitCancellation(presented, String.valueOf(id)))
+            {
+                if (!dropConnectionOnCancel)
+                {
+                    exchange.sendResponseHeaders(202, -1);
+                }
+                return;
+            }
+            sendFramed(exchange, jsonRpcResponse(id, textResult("not cancelled")), acceptsSse);
+            return;
+        }
         if ("echo_port".equals(toolName))
         {
             sendFramed(exchange, jsonRpcResponse(id, echoPortResult()), acceptsSse);
             return;
         }
         sendFramed(exchange, jsonRpcResponse(id, textResult("fake tool '" + toolName + "' executed")), acceptsSse);
+    }
+
+    /** A {@code notifications/cancelled} this backend received: the session it came on and its requestId. */
+    record Cancellation(String session, String requestId) { }
+
+    /** The tool that runs until its own session cancels it (at most 10 s). */
+    static final String TOOL_WAIT_FOR_CANCEL = "wait_for_cancel";
+
+    private final List<Cancellation> cancellations = new java.util.ArrayList<>();
+    private final AtomicInteger waitingCalls = new AtomicInteger();
+    private volatile CountDownLatch cancellationGate;
+    private final AtomicInteger heldCancellations = new AtomicInteger();
+
+    /**
+     * Holds every {@code notifications/cancelled} before it is recorded, until the returned latch is counted
+     * down: a slow backend, while the call it names keeps running.
+     */
+    CountDownLatch holdCancellations()
+    {
+        CountDownLatch gate = new CountDownLatch(1);
+        cancellationGate = gate;
+        return gate;
+    }
+
+    /** @return how many cancellations arrived while they were held */
+    int heldCancellations()
+    {
+        return heldCancellations.get();
+    }
+
+    /** @return the cancellations received so far */
+    List<Cancellation> cancellations()
+    {
+        synchronized (cancellations)
+        {
+            return List.copyOf(cancellations);
+        }
+    }
+
+    /** @return how many {@link #TOOL_WAIT_FOR_CANCEL} calls have started */
+    int waitingCalls()
+    {
+        return waitingCalls.get();
+    }
+
+    private boolean awaitCancellation(String session, String requestId)
+    {
+        long deadline = System.currentTimeMillis() + 10_000;
+        synchronized (cancellations)
+        {
+            while (true)
+            {
+                for (Cancellation cancellation : cancellations)
+                {
+                    if (java.util.Objects.equals(cancellation.session(), session) && cancellation.requestId().equals(requestId))
+                    {
+                        return true;
+                    }
+                }
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0)
+                {
+                    return false;
+                }
+                try
+                {
+                    cancellations.wait(left);
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+        }
     }
 
     private void sleepIfDelayConfigured()
@@ -472,6 +651,11 @@ public final class FakeBackend
     {
         int generation = sessionGeneration.get();
         String issued = generation == 0 ? "fake-" + getPort() : "fake-" + getPort() + "-g" + generation;
+        if (distinctSessions)
+        {
+            issued = issued + "-c" + distinctSessionCounter.incrementAndGet();
+            liveSessions.add(issued);
+        }
         currentSessionId = issued;
         return issued;
     }

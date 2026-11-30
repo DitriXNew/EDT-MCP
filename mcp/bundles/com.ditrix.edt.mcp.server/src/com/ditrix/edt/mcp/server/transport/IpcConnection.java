@@ -6,14 +6,14 @@
 package com.ditrix.edt.mcp.server.transport;
 
 import java.io.IOException;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.ActiveToolCall;
 import com.ditrix.edt.mcp.server.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.ipc.StdioBootstrap;
@@ -46,7 +46,8 @@ public final class IpcConnection implements AutoCloseable
         return "{\"jsonrpc\":\"2.0\",\"method\":\"" + method + "\""
             + (params == null ? "" : ",\"params\":{" + params + "}") + "}";
     }
-    private final Set<Thread> requests = new HashSet<>();
+    /** The tool calls of this connection still in flight; guarded by itself. */
+    private final TrackedCalls calls = new TrackedCalls();
     private volatile boolean closed;
     private ClientCapabilities capabilities = ClientCapabilities.ABSENT;
     private volatile boolean initialized;
@@ -132,6 +133,11 @@ public final class IpcConnection implements AutoCloseable
             // This connection is the session: only its own calls can be cancelled.
             var params = request.getParams();
             server.cancelToolCall(this, params != null ? params.get("requestId") : null); //$NON-NLS-1$
+            if (closed)
+            {
+                // close() may have swept the marks just before this one was stored; sweep again.
+                server.forgetCancellations(this);
+            }
             return;
         }
         if ("tools/call".equals(request.getMethod()))
@@ -145,53 +151,43 @@ public final class IpcConnection implements AutoCloseable
         var admission = lifetime == null ? null : lifetime.toolRequest();
         if (lifetime != null && admission == null)
         {
-            if (!id.isJsonNull()) {
-                var payload = JsonParser.parseString(com.ditrix.edt.mcp.server.protocol.ToolResult.error(
-                    "Headless EDT is shutting down; reconnect and retry a read.").toJson());
-                var result = capabilities.allowsStructuredContent()
-                    ? com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolCallResult.textWithStructured(payload, true)
-                    : com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolCallResult.errorText(payload);
-                send(GsonProvider.toJson(com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.success(id, result)));
-            }
+            if (!id.isJsonNull()) { send(InterruptibleToolExecutor.shuttingDownResponse(id, capabilities)); }
             return;
         }
         var execution = admission == null ? null : admission.execution();
         var delivery = admission == null ? null : admission.delivery();
-        ClientCapabilities client = capabilities;
-        boolean started = false;
+        // The call delivers itself when it ends; a write the socket refuses closes this connection.
+        ToolCallResponder responder = new ToolCallResponder.Ipc(response -> {
+            if (id.isJsonNull()) { return; }
+            try { send(response); }
+            catch (RuntimeException e) { close(); throw e; }
+        });
         try
         {
-            ToolCallResponder responder = new ToolCallResponder.Ipc(response -> { if (!id.isJsonNull()) { send(response); } });
-            Thread waiter = new Thread(() -> {
-                try (delivery)
-                {
-                    String response;
-                    try { response = executor.execute(responder, frame, request, start, client, execution, this); }
-                    catch (Exception e)
-                    { Activator.logError("IPC tool execution failed", e);
-                      response = StdioBootstrap.error(id, -32603, "EDT tool execution failed; its outcome may be unknown. Inspect EDT before retrying."); }
-                    if (response != null) { responder.send(response); }
-                }
-                catch (IOException | RuntimeException e) { close(); }
-                finally { synchronized (requests) { requests.remove(Thread.currentThread()); } }
-            }, "edt-mcp-ipc-request");
-            waiter.setDaemon(true);
-            synchronized (requests)
-            {
-                if (!closed)
-                {
-                    requests.add(waiter);
-                    try { waiter.start(); started = true; }
-                    catch (RuntimeException | Error e) { requests.remove(waiter); throw e; }
-                }
-            }
+            // A connection that is closing refuses the call inside start(), and it never runs.
+            executor.start(new InterruptibleToolExecutor.Start(responder, frame, request, start, capabilities,
+                this, execution, delivery, null, calls, e -> {
+                    Activator.logError("IPC tool execution failed", e);
+                    return StdioBootstrap.error(id, -32603,
+                        "EDT tool execution failed; its outcome may be unknown. Inspect EDT before retrying.");
+                }, 0));
         }
-        finally
+        catch (RuntimeException | Error e)
         {
-            if (!started && admission != null)
+            // start() throws only before it published the call: nothing ran, and the leases are still ours.
+            Activator.logError("Cannot start the IPC tool call", e);
+            if (admission != null)
             {
                 execution.close();
                 delivery.close();
+            }
+            if (!id.isJsonNull())
+            {
+                send(StdioBootstrap.error(id, -32603, "EDT could not start the tool call; nothing was run. Retry it."));
+            }
+            if (e instanceof VirtualMachineError fatal)
+            {
+                throw fatal;
             }
         }
     }
@@ -249,7 +245,14 @@ public final class IpcConnection implements AutoCloseable
 
     @Override public void close()
     {
-        // Detach response waiters; the shared executor leaves EDT operations running.
-        synchronized (requests) { closed = true; requests.forEach(Thread::interrupt); }
+        // End this connection's calls without a response; their EDT operations keep running.
+        closed = true;
+        List<ActiveToolCall> open = calls.close();
+        for (ActiveToolCall call : open)
+        {
+            if (call.select(ActiveToolCall.Outcome.ABORTED, null)) { server.clearActiveToolCall(call); call.deliver(); }
+        }
+        // No frame of this connection can arrive any more, so its cancellation marks can name nothing.
+        server.forgetCancellations(this);
     }
 }

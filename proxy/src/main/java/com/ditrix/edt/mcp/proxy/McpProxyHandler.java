@@ -83,6 +83,7 @@ public final class McpProxyHandler implements HttpHandler
     private static final String METHOD_TOOLS_LIST = "tools/list"; //$NON-NLS-1$
     private static final String METHOD_TOOLS_CALL = "tools/call"; //$NON-NLS-1$
     private static final String NOTIFICATION_PREFIX = "notifications/"; //$NON-NLS-1$
+    private static final String METHOD_CANCELLED = "notifications/cancelled"; //$NON-NLS-1$
 
     private static final String SERVER_NAME = "edt-mcp-proxy"; //$NON-NLS-1$
 
@@ -134,6 +135,19 @@ public final class McpProxyHandler implements HttpHandler
     private final SessionManager sessions;
     private final ProjectRouter router;
     private final BearerAuthentication authentication;
+
+    /** Forwarded tool calls still in flight, which {@code notifications/cancelled} follows to their backend. */
+    private final ForwardedCalls forwarded = new ForwardedCalls();
+
+    /**
+     * Requests that wait on a backend at once - routed tool calls, the {@code list_projects} fan-out,
+     * {@code tools/list}, any other routed method. Such a worker waits for the whole backend call, so this
+     * stays below the worker pool ({@link ProxyServer#WORKER_THREADS}): the threads it leaves free keep a
+     * {@code notifications/cancelled} and a {@code ping} served while calls run.
+     */
+    static final int MAX_BACKEND_REQUESTS = ProxyServer.WORKER_THREADS - 4;
+
+    private final java.util.concurrent.Semaphore backendRequests = new java.util.concurrent.Semaphore(MAX_BACKEND_REQUESTS);
 
     /** Event ID counter for the SSE frames this handler emits itself (mirrors the plugin). */
     private final AtomicLong eventIdCounter = new AtomicLong(0);
@@ -215,16 +229,6 @@ public final class McpProxyHandler implements HttpHandler
             {
                 return;
             }
-            // Admission control before any work: shed with a retryable 503 rather than let the
-            // pool's queue fill, because a full queue is an executor rejection and the caller
-            // sees a dropped connection instead of an answer.
-            if (overloaded())
-            {
-                exchange.getResponseHeaders().add("Retry-After", "2"); //$NON-NLS-1$ //$NON-NLS-2$
-                sendPlain(exchange, 503, buildSimpleError("Proxy overloaded, retry later")); //$NON-NLS-1$
-                return;
-            }
-
             String method = exchange.getRequestMethod();
             if (HTTP_METHOD_DELETE.equals(method))
             {
@@ -260,12 +264,22 @@ public final class McpProxyHandler implements HttpHandler
 
     /**
      * Closes the caller's proxy-issued session (idempotent - an unknown or absent session
-     * id is simply ignored) and answers {@code 200}. Backend sessions are untouched.
+     * id is simply ignored) and answers {@code 200}. The backend sessions opened for this client are closed
+     * too, off this thread; one still used by a request is closed when that request ends.
      */
     private void handleDelete(HttpExchange exchange) throws IOException
     {
         String sessionId = exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID);
         sessions.close(sessionId);
+        // The client's own backend sessions go with its proxy session - scheduled before the answer, so a
+        // client that is already gone cannot skip it, and run off this worker thread.
+        if (sessionId != null)
+        {
+            for (Backend backend : registry.live())
+            {
+                backend.closeClientSessionLater(sessionId);
+            }
+        }
         sendPlain(exchange, 200, ""); //$NON-NLS-1$
     }
 
@@ -299,11 +313,23 @@ public final class McpProxyHandler implements HttpHandler
         }
 
         String jsonRpcMethod = Json.str(requestJson, KEY_METHOD);
+        // Admission control after classification: a notification - a cancellation above all - and a ping
+        // are answered at once and never shed. Everything else is shed with a retryable 503 rather than
+        // let the pool's unbounded queue grow without limit.
+        boolean control = jsonRpcMethod != null
+            && (jsonRpcMethod.startsWith(NOTIFICATION_PREFIX) || METHOD_PING.equals(jsonRpcMethod));
         boolean isInitialize = METHOD_INITIALIZE.equals(jsonRpcMethod);
+        // The session first: a closed one must get its 404 - a retry after a 503 could not revive it.
         Boolean sessionCapability = isInitialize ? null
             : sessions.capabilityOf(exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID));
         if (!isInitialize && !requireValidSession(exchange, requestId, sessionCapability))
         {
+            return;
+        }
+        if (!control && overloaded())
+        {
+            exchange.getResponseHeaders().add("Retry-After", "2"); //$NON-NLS-1$ //$NON-NLS-2$
+            sendPlain(exchange, 503, buildJsonRpcError(ERROR_INTERNAL, "Proxy overloaded, retry later", requestId)); //$NON-NLS-1$
             return;
         }
 
@@ -314,6 +340,10 @@ public final class McpProxyHandler implements HttpHandler
         }
         if (jsonRpcMethod != null && jsonRpcMethod.startsWith(NOTIFICATION_PREFIX))
         {
+            if (METHOD_CANCELLED.equals(jsonRpcMethod))
+            {
+                relayCancellation(exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID), rawBody, requestJson);
+            }
             exchange.sendResponseHeaders(202, -1);
             return;
         }
@@ -322,13 +352,29 @@ public final class McpProxyHandler implements HttpHandler
             handlePing(exchange, requestId);
             return;
         }
-        if (METHOD_TOOLS_LIST.equals(jsonRpcMethod))
+        // Everything below can wait on a backend for as long as it runs; at most MAX_BACKEND_REQUESTS do so
+        // at once, so the rest of the worker pool stays free for notifications and ping.
+        if (!backendRequests.tryAcquire())
         {
-            handleToolsList(exchange, rawBody, requestId);
+            exchange.getResponseHeaders().add("Retry-After", "2"); //$NON-NLS-1$ //$NON-NLS-2$
+            sendPlain(exchange, 503, buildJsonRpcError(ERROR_BACKEND_UNREACHABLE, "The proxy already waits on " //$NON-NLS-1$
+                + MAX_BACKEND_REQUESTS + " backend requests; retry after 2 s.", requestId)); //$NON-NLS-1$
             return;
         }
-        handleRouted(exchange, jsonRpcMethod, rawBody, requestJson, requestId,
-            !Boolean.FALSE.equals(sessionCapability));
+        try
+        {
+            if (METHOD_TOOLS_LIST.equals(jsonRpcMethod))
+            {
+                handleToolsList(exchange, rawBody, requestId);
+                return;
+            }
+            handleRouted(exchange, jsonRpcMethod, rawBody, requestJson, requestId,
+                !Boolean.FALSE.equals(sessionCapability));
+        }
+        finally
+        {
+            backendRequests.release();
+        }
     }
 
     /**
@@ -500,14 +546,36 @@ public final class McpProxyHandler implements HttpHandler
     {
         boolean isToolCall = METHOD_TOOLS_CALL.equals(jsonRpcMethod);
         ProjectRouter.RouteResult route = router.route(jsonRpcMethod, requestJson);
+        if (isToolCall && route.kind != ProjectRouter.RouteResult.Kind.BACKEND)
+        {
+            // A tool call the proxy serves itself (the list_projects fan-out, a router tool, a routing error)
+            // honours an early cancellation too; once it runs, there is no single backend to forward one to.
+            String proxySession = exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID);
+            JsonElement id = requestJson.get(KEY_ID);
+            ForwardedCalls.Call ticket = forwarded.open(proxySession, id, null);
+            if (ticket != null)
+            {
+                forwarded.close(proxySession, id, ticket);
+            }
+            // Also a cancellation that reached the ticket between open and close: the call has not begun.
+            if (ticket == null || ticket.isCancelled())
+            {
+                endCancelled(exchange);
+                return;
+            }
+        }
         switch (route.kind)
         {
             case BACKEND:
-                forwardToBackend(exchange, route.backend,
-                    isToolCall ? WorkspaceRouting.backendRequest(rawBody, requestJson) : rawBody,
-                    isToolCall ? WorkspaceRouting.workspacePath(WorkspaceRouting.arguments(requestJson)) : null,
-                    isToolCall, requestId,
-                    allowStructuredContent);
+                if (isToolCall)
+                {
+                    forwardToolCall(exchange, route.backend, rawBody, requestJson, requestId, allowStructuredContent);
+                }
+                else
+                {
+                    forwardToBackend(exchange, route.backend, rawBody, null, false, requestId, allowStructuredContent,
+                        null, exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID));
+                }
                 break;
             case FAN_OUT_LIST_PROJECTS:
                 handleFanOut(exchange, requestId, wantsJsonFormat(requestJson), allowStructuredContent,
@@ -539,15 +607,16 @@ public final class McpProxyHandler implements HttpHandler
      */
     private void forwardToBackend(HttpExchange exchange, Backend backend, String rawBody, String workspacePath,
         boolean isToolCall,
-        Object requestId, boolean allowStructuredContent) throws IOException
+        Object requestId, boolean allowStructuredContent, ForwardedCalls.Call call, String client) throws IOException
     {
         try
         {
             String clientAccept = exchange.getRequestHeaders().getFirst(HEADER_ACCEPT);
-            HttpResponse<InputStream> response = backend.forward(rawBody, clientAccept, workspacePath);
-            if (isToolCall && !allowStructuredContent)
+            HttpResponse<InputStream> response = backend.forward(rawBody, clientAccept, workspacePath, call, client);
+            // A 202 carries no JSON-RPC message (a cancelled call), so there is nothing to rewrite.
+            if (isToolCall && !allowStructuredContent && response.statusCode() != 202)
             {
-                // The backends share ONE handshake, made by the proxy with its own capabilities, so a
+                // The backend sessions are opened by the proxy with its own capabilities, so a
                 // backend cannot know this client opted out - and a byte-for-byte relay would hand it
                 // the structuredContent it declared it cannot accept. Rewrite instead: the payload
                 // moves into the text channel, exactly like a direct call to that backend by such a
@@ -573,9 +642,30 @@ public final class McpProxyHandler implements HttpHandler
             sendMcpResponse(exchange, 200,
                 RouterTools.toolCallError(e.getMessage(), requestId, allowStructuredContent), null);
         }
+        catch (Backend.CancelledBeforeSendException e)
+        {
+            // Never sent, so never run: end the request the way the backend ends a cancelled one.
+            endCancelled(exchange);
+        }
         catch (IOException e)
         {
             registry.refresh();
+            if (call != null && call.isCancelled())
+            {
+                // The client no longer waits for this call, so it gets no error for it. An older backend
+                // ends a cancelled call by closing the connection; a dead one is caught by the refresh.
+                // Headers already relayed mean the response was under way: there is no second one.
+                if (exchange.getResponseCode() == -1)
+                {
+                    endCancelled(exchange);
+                }
+                return;
+            }
+            if (exchange.getResponseCode() != -1)
+            {
+                // The relay had begun: a truncated response cannot be replaced by an error.
+                return;
+            }
             String message = deadBackendMessage(backend.getPort());
             String body = isToolCall
                 ? RouterTools.toolCallError(message, requestId, allowStructuredContent)
@@ -585,8 +675,112 @@ public final class McpProxyHandler implements HttpHandler
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            sendPlain(exchange, 500,
-                buildJsonRpcError(ERROR_INTERNAL, "Interrupted while forwarding to a backend", requestId)); //$NON-NLS-1$
+            if (exchange.getResponseCode() == -1)
+            {
+                sendPlain(exchange, 500,
+                    buildJsonRpcError(ERROR_INTERNAL, "Interrupted while forwarding to a backend", requestId)); //$NON-NLS-1$
+            }
+        }
+        finally
+        {
+            // A request admitted before its client's DELETE may have opened a backend session after the DELETE
+            // closed the others: close it too.
+            if (client != null && !sessions.isValid(client))
+            {
+                backend.closeClientSessionLater(client);
+            }
+        }
+    }
+
+    /**
+     * Forwards a routed {@code tools/call}, tracked so that its client's {@code notifications/cancelled}
+     * can follow it to the backend. A call its session cancelled before it arrived is not forwarded.
+     */
+    private void forwardToolCall(HttpExchange exchange, Backend backend, String rawBody, JsonObject requestJson,
+        Object requestId, boolean allowStructuredContent) throws IOException
+    {
+        String proxySession = exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID);
+        JsonElement id = requestJson.get(KEY_ID);
+        ForwardedCalls.Call call = forwarded.open(proxySession, id, backend);
+        if (call == null)
+        {
+            endCancelled(exchange);
+            return;
+        }
+        try
+        {
+            forwardToBackend(exchange, backend, WorkspaceRouting.backendRequest(rawBody, requestJson),
+                WorkspaceRouting.workspacePath(WorkspaceRouting.arguments(requestJson)), true, requestId,
+                allowStructuredContent, call, proxySession);
+        }
+        finally
+        {
+            forwarded.close(proxySession, id, call);
+        }
+    }
+
+    /**
+     * Forwards a client's {@code notifications/cancelled} to the backend that runs the call it names,
+     * under the backend session that call went out on and with the client's own request id. A failure
+     * is logged: the notification has no response to carry it.
+     */
+    private void relayCancellation(String proxySession, String rawBody, JsonObject requestJson)
+    {
+        JsonObject params = Json.obj(requestJson, KEY_PARAMS);
+        // Recorded here, on the ticket; sent from the relay pool, so a slow backend cannot hold a worker
+        // thread - the cancellation is answered at once either way.
+        ForwardedCalls.Target target = forwarded.cancel(proxySession, params != null ? params.get("requestId") : null); //$NON-NLS-1$
+        if (target == null)
+        {
+            return;
+        }
+        try
+        {
+            CANCELLATION_RELAY.execute(() -> {
+                try
+                {
+                    target.backend().sendNotification(rawBody, target.session());
+                }
+                catch (IOException e)
+                {
+                    LOG.info("Could not forward notifications/cancelled to backend :" + target.backend().getPort() //$NON-NLS-1$
+                        + ": " + e.getMessage()); //$NON-NLS-1$
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        }
+        catch (java.util.concurrent.RejectedExecutionException e)
+        {
+            LOG.warning("Too many cancellations waiting to be forwarded; this one is dropped"); //$NON-NLS-1$
+        }
+    }
+
+    /** Forwards cancellations to backends off the worker pool; bounded, so a flood cannot grow memory. */
+    private static final java.util.concurrent.ThreadPoolExecutor CANCELLATION_RELAY = new java.util.concurrent.ThreadPoolExecutor(
+        4, 4, 30L, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(256), r -> {
+            Thread thread = new Thread(r, "edt-mcp-proxy-cancellation-relay"); //$NON-NLS-1$
+            thread.setDaemon(true);
+            return thread;
+        });
+
+    static
+    {
+        CANCELLATION_RELAY.allowCoreThreadTimeOut(true);
+    }
+
+    /** Ends a cancelled call's request with no JSON-RPC message, as the plugin does. */
+    private static void endCancelled(HttpExchange exchange)
+    {
+        try
+        {
+            exchange.sendResponseHeaders(202, -1);
+        }
+        catch (IOException e)
+        {
+            // The client is gone or headers already went out; handle() closes the exchange.
         }
     }
 

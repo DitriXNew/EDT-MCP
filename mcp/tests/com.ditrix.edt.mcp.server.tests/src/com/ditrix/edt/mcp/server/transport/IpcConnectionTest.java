@@ -57,10 +57,30 @@ public class IpcConnectionTest extends StdioTestSupport
             assertTrue("the tool must start", fixture.executed.await(5, TimeUnit.SECONDS));
             fixture.connection.accept(
                 "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}");
-            DrainFixture.join(fixture.waiter.get());
+            assertEquals(ActiveToolCall.Outcome.CANCELLED, fixture.active.get().getOutcome());
             fixture.finishTool.countDown();
             DrainFixture.join(fixture.worker.get());
             assertNull("a cancelled request is never answered", fixture.frames.poll(300, TimeUnit.MILLISECONDS));
+        }
+    }
+
+    @Test public void aCancellationThatPrecedesItsCallKeepsTheOperationFromStarting() throws Exception
+    {
+        try (var fixture = new DrainFixture())
+        {
+            fixture.connection.accept(init(1, false));
+            assertNotNull("initialize must answer", fixture.frames.poll(5, TimeUnit.SECONDS));
+            fixture.connection.accept(initialized());
+            fixture.connection.accept(
+                "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}");
+            fixture.connection.accept(call(2, DrainFixture.TOOL));
+            fixture.dispatch.countDown();
+            fixture.finishTool.countDown();
+            assertNull("a cancelled request is never answered", fixture.frames.poll(300, TimeUnit.MILLISECONDS));
+            assertEquals("the operation must never start", 1, fixture.beforeDispatch.getCount());
+            assertEquals(1, fixture.executed.getCount());
+            fixture.lifetime.requestShutdown(fixture.drained::countDown);
+            assertTrue("both leases of the refused call are back", fixture.drained.await(5, TimeUnit.SECONDS));
         }
     }
 
@@ -71,7 +91,7 @@ public class IpcConnectionTest extends StdioTestSupport
             fixture.startCall();
             fixture.lifetime.requestShutdown(fixture.drained::countDown);
             fixture.connection.close();
-            DrainFixture.join(fixture.waiter.get());
+            assertEquals(ActiveToolCall.Outcome.ABORTED, fixture.active.get().getOutcome());
             assertEquals("shutdown must still wait for the worker", 1, fixture.drained.getCount());
 
             fixture.dispatch.countDown();
@@ -277,7 +297,7 @@ public class IpcConnectionTest extends StdioTestSupport
         final CountDownLatch executed = new CountDownLatch(1);
         final CountDownLatch finishTool = new CountDownLatch(1);
         final CountDownLatch drained = new CountDownLatch(1);
-        final AtomicReference<Thread> waiter = new AtomicReference<>();
+        final AtomicReference<ActiveToolCall> active = new AtomicReference<>();
         final AtomicReference<Thread> worker = new AtomicReference<>();
         final McpProtocolHandler dispatcher = new McpProtocolHandler();
         final IpcConnection connection;
@@ -287,9 +307,9 @@ public class IpcConnectionTest extends StdioTestSupport
             plugin.setAccessible(true);
             savedPlugin = plugin.get(null);
             var server = new McpServer() {
-                @Override public void setActiveToolCall(ActiveToolCall call) {
-                    super.setActiveToolCall(call);
-                    waiter.set(Thread.currentThread());
+                @Override public void publishActiveToolCall(ActiveToolCall call) {
+                    super.publishActiveToolCall(call);
+                    active.set(call);
                 }
                 @Override public void bindToolCall(ActiveToolCall call) {
                     super.bindToolCall(call);
@@ -343,7 +363,7 @@ public class IpcConnectionTest extends StdioTestSupport
             connection.close();
             dispatch.countDown();
             finishTool.countDown();
-            try { join(waiter.get()); join(worker.get()); }
+            try { join(worker.get()); }
             finally
             {
                 lifetime.close();

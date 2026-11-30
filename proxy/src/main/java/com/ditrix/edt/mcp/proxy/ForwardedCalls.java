@@ -1,0 +1,233 @@
+/**
+ * MCP Server for EDT - Multi-EDT proxy
+ * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+package com.ditrix.edt.mcp.proxy;
+
+import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonPrimitive;
+
+/**
+ * The {@code tools/call} requests this proxy has forwarded and not finished, so that a
+ * {@code notifications/cancelled} can follow its call to the backend that runs it - under the backend
+ * session the call went out on, with the client's original request id.
+ *
+ * <p>One cell per (proxy session, request id): the call in flight, or the mark of a cancellation that
+ * arrived before its call - concurrent POSTs reach the proxy in any order. Both sides go through
+ * {@link ConcurrentHashMap#compute}, so neither can slip between the other's lookup and its write.
+ *
+ * <p>Each client's calls go out under that client's own backend session ({@link Backend#forward(String, String,
+ * String, Backend.Dispatch, String)}), so the original request id is unique on the backend and a forwarded
+ * cancellation can only reach a call of the client that sent it.
+ */
+final class ForwardedCalls
+{
+    static final long MARK_TTL_MS = 10_000L;
+
+    static final int MARK_LIMIT = 256;
+
+    private sealed interface Slot permits Call, Mark { }
+
+    /** A cancellation that arrived before its call, with its arrival time in ms. */
+    private record Mark(long at) implements Slot { }
+
+    /** A forwarded call; also the {@link Backend.Dispatch} that learns its backend session. */
+    static final class Call implements Slot, Backend.Dispatch
+    {
+        private final Backend backend;
+        private boolean cancelled;
+        private boolean sent;
+        private String backendSession;
+
+        Call(Backend backend)
+        {
+            this.backend = backend;
+        }
+
+        @Override
+        public synchronized void beforeAttempt() throws Backend.CancelledBeforeSendException
+        {
+            if (cancelled)
+            {
+                throw new Backend.CancelledBeforeSendException();
+            }
+        }
+
+        @Override
+        public synchronized void sending(String session) throws Backend.CancelledBeforeSendException
+        {
+            if (cancelled)
+            {
+                throw new Backend.CancelledBeforeSendException();
+            }
+            sent = true;
+            backendSession = session;
+        }
+
+        /** @return whether the client cancelled this call */
+        synchronized boolean isCancelled()
+        {
+            return cancelled;
+        }
+    }
+
+    /** Where a cancellation goes: the backend, under the session its call went out on. */
+    record Target(Backend backend, String session) { }
+
+    private final ConcurrentHashMap<List<Object>, Slot> slots = new ConcurrentHashMap<>();
+    private final AtomicInteger marks = new AtomicInteger();
+
+    /** The clock of the marks; package-visible so a test can move it past their lifetime. */
+    java.util.function.LongSupplier clock = System::currentTimeMillis;
+    private final java.util.concurrent.atomic.AtomicLong lastPrune = new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * Opens a forwarded call.
+     *
+     * @param proxySession the client's proxy session
+     * @param id the request id
+     * @param backend the backend it goes to
+     * @return the call, or {@code null} when its session already cancelled it: it must not be forwarded
+     */
+    Call open(String proxySession, JsonElement id, Backend backend)
+    {
+        String idKey = idKey(id);
+        Call call = new Call(backend);
+        List<Object> key = key(proxySession, idKey);
+        if (key == null)
+        {
+            return call;
+        }
+        long now = clock.getAsLong();
+        boolean[] cancelled = new boolean[1];
+        slots.compute(key, (k, slot) -> {
+            if (slot instanceof Mark mark)
+            {
+                marks.decrementAndGet();
+                if (now - mark.at() <= MARK_TTL_MS)
+                {
+                    cancelled[0] = true;
+                    return null;
+                }
+            }
+            return call;
+        });
+        return cancelled[0] ? null : call;
+    }
+
+    /**
+     * Closes a call opened by {@link #open}; a newer call with the same key stays.
+     *
+     * @param proxySession the client's proxy session
+     * @param id the request id
+     * @param call the call
+     */
+    void close(String proxySession, JsonElement id, Call call)
+    {
+        List<Object> key = key(proxySession, idKey(id));
+        if (key != null && call != null)
+        {
+            slots.remove(key, call);
+        }
+    }
+
+    /**
+     * Records a client's cancellation.
+     *
+     * @param proxySession the client's proxy session
+     * @param requestId {@code params.requestId} of the notification
+     * @return where to forward it, or {@code null} when there is nothing to forward: no such call yet (it
+     *         is then marked and never sent), or the call not sent yet (it will be refused at send)
+     */
+    Target cancel(String proxySession, JsonElement requestId)
+    {
+        String idKey = idKey(requestId);
+        List<Object> key = key(proxySession, idKey);
+        if (key == null)
+        {
+            return null;
+        }
+        long now = clock.getAsLong();
+        long last = lastPrune.get();
+        if ((marks.get() >= MARK_LIMIT || now - last > MARK_TTL_MS) && lastPrune.compareAndSet(last, now))
+        {
+            pruneMarks(now);
+        }
+        Call[] found = new Call[1];
+        slots.compute(key, (k, slot) -> {
+            if (slot instanceof Call call)
+            {
+                found[0] = call;
+                return slot;
+            }
+            if (slot instanceof Mark)
+            {
+                return new Mark(now);
+            }
+            // Reserve before inserting, so concurrent cancellations of different ids cannot overshoot the bound.
+            if (marks.incrementAndGet() > MARK_LIMIT)
+            {
+                marks.decrementAndGet();
+                return null;
+            }
+            return new Mark(now);
+        });
+        Call target = found[0];
+        if (target == null)
+        {
+            return null;
+        }
+        boolean sent;
+        String session;
+        synchronized (target)
+        {
+            if (target.cancelled)
+            {
+                // Already forwarded once (or refused at send): a repeat adds nothing, and the relay keeps at
+                // most one notification per running call.
+                return null;
+            }
+            target.cancelled = true;
+            sent = target.sent;
+            session = target.backendSession;
+        }
+        // A session-less backend cannot tell clients apart: a cancellation sent there could end another
+        // client's call with the same id, so it is not forwarded.
+        return sent && session != null ? new Target(target.backend, session) : null;
+    }
+
+    private void pruneMarks(long now)
+    {
+        slots.forEach((key, slot) -> {
+            if (slot instanceof Mark mark && now - mark.at() > MARK_TTL_MS && slots.remove(key, slot))
+            {
+                marks.decrementAndGet();
+            }
+        });
+    }
+
+    private static List<Object> key(String proxySession, String idKey)
+    {
+        return proxySession != null && idKey != null ? List.of(proxySession, idKey) : null;
+    }
+
+    /** The canonical key of a JSON-RPC id, or {@code null} when it is not a string or a number. */
+    static String idKey(JsonElement id)
+    {
+        if (id == null || !id.isJsonPrimitive())
+        {
+            return null;
+        }
+        JsonPrimitive primitive = id.getAsJsonPrimitive();
+        if (primitive.isNumber())
+        {
+            return "n:" + primitive.getAsBigDecimal().stripTrailingZeros().toPlainString(); //$NON-NLS-1$
+        }
+        return primitive.isString() ? "s:" + primitive.getAsString() : null; //$NON-NLS-1$
+    }
+}

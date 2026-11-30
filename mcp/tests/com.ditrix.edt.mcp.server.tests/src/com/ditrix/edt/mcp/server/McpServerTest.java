@@ -51,14 +51,14 @@ public class McpServerTest
         ActiveToolCall first = mock(ActiveToolCall.class);
         ActiveToolCall second = mock(ActiveToolCall.class);
         UserSignal signal = new UserSignal(UserSignal.SignalType.CANCEL, "Stop waiting");
-        when(first.sendSignalResponse(signal)).thenAnswer(invocation -> {
+        when(first.selectSignal(signal)).thenAnswer(invocation -> {
             server.setActiveToolCall(second);
             return true;
         });
         server.setActiveToolCall(first);
         assertTrue(server.interruptToolCall(signal));
         assertSame("Signal delivery must only clear its own call", second, server.getActiveToolCall());
-        verify(second, never()).sendSignalResponse(signal);
+        verify(second, never()).selectSignal(signal);
     }
 
     @Test

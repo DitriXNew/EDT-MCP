@@ -57,7 +57,7 @@ public final class ProxyServer
      * spends nearly all its time blocked on a backend socket, so this is a concurrency budget,
      * not a CPU one.
      */
-    private static final int WORKER_THREADS = 32;
+    static final int WORKER_THREADS = 32;
 
     private final ProxyConfig cfg;
     private final BackendRegistry registry;

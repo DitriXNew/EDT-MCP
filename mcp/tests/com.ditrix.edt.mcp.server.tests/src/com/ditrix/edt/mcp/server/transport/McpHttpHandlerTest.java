@@ -91,7 +91,11 @@ public class McpHttpHandlerTest
         org.mockito.Mockito.when(exchange.getRequestBody()).thenReturn(
             new java.io.ByteArrayInputStream(body.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         org.mockito.Mockito.when(exchange.getResponseBody()).thenReturn(output);
+        // A tool call takes the exchange over and closes it once its response is written.
+        var closed = new java.util.concurrent.CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(invocation -> { closed.countDown(); return null; }).when(exchange).close();
         route.handle(exchange);
+        assertTrue("the call must close its exchange", closed.await(5, java.util.concurrent.TimeUnit.SECONDS));
         return com.google.gson.JsonParser.parseString(output.toString(java.nio.charset.StandardCharsets.UTF_8))
             .getAsJsonObject().getAsJsonObject("result");
     }

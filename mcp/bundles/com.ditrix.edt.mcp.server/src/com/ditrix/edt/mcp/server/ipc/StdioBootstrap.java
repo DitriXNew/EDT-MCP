@@ -271,11 +271,14 @@ public final class StdioBootstrap implements AutoCloseable
         JsonObject params = notification.has("params") && notification.get("params").isJsonObject()
             ? notification.getAsJsonObject("params") : null;
         if (current == null || params == null || !params.has("requestId")) { return null; }
+        // A JSON-RPC id is a string or a number; anything else names no request and is ignored here,
+        // before canonicalization, so a malformed notification cannot stop the bridge.
         String clientId = idKey(params.get("requestId"));
+        if (clientId == null) { return null; }
         for (var entry : pending.entrySet())
         {
             Pending call = entry.getValue();
-            if (call.owner() == current && idKey(call.id()).equals(clientId) && pending.remove(entry.getKey(), call))
+            if (call.owner() == current && clientId.equals(idKey(call.id())) && pending.remove(entry.getKey(), call))
             {
                 JsonObject forwarded = notification.deepCopy();
                 forwarded.getAsJsonObject("params").addProperty("requestId", entry.getKey());
@@ -427,10 +430,13 @@ public final class StdioBootstrap implements AutoCloseable
     }
 
     private void send(String json) throws IOException { output.write(json); }
+    /** The canonical key of a request id, or {@code null} when the value is not a string or a number. */
     private static String idKey(JsonElement id)
     {
-        return id.getAsJsonPrimitive().isNumber() ? "n:" + id.getAsBigDecimal().stripTrailingZeros().toString()
-            : "s:" + id.getAsString();
+        if (id == null || !id.isJsonPrimitive()) { return null; }
+        var primitive = id.getAsJsonPrimitive();
+        if (primitive.isNumber()) { return "n:" + primitive.getAsBigDecimal().stripTrailingZeros().toString(); }
+        return primitive.isString() ? "s:" + primitive.getAsString() : null;
     }
     public static String success(JsonElement id, JsonElement result)
     {

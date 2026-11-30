@@ -15,18 +15,71 @@ import com.ditrix.edt.mcp.server.transport.ToolCallResponder;
 
 import com.sun.net.httpserver.HttpExchange;
 
-/** Selects one transport response while an interrupted EDT operation may continue in the background. */
+/**
+ * One tool call as the transport sees it: the single decision of how it ends, and the delivery of
+ * that decision. The EDT operation behind it may outlive the decision and keep running in the
+ * background.
+ *
+ * <p>Several paths can end a call - the tool's result, a UI signal, a client cancellation, a deadline,
+ * the transport going away, a worker that could not start. Each of them first {@link #select selects} an
+ * {@link Outcome}; exactly one selection wins. Selection performs no I/O: it records the history row
+ * and nothing else, so it is safe on a dispatch thread, under a lock, or on the UI thread. The winner
+ * then calls {@link #deliver}, which writes (or closes) the transport exactly once, on whatever thread
+ * the winner chose. A losing path does nothing.
+ *
+ * <p>"Selected" ({@link #hasResponded}) and "delivered" ({@link #isResponseDelivered}) are kept apart: a
+ * selected response may still be in flight, or its write may fail.
+ */
 public class ActiveToolCall
 {
+    /** How a call ended. Only the first selection counts. */
+    public enum Outcome
+    {
+        /** The operation returned and its response (or error) is sent. */
+        RESULT(false),
+        /** A UI signal handed control back to the agent while the operation keeps running. */
+        SIGNAL(true),
+        /** The client cancelled; MCP forbids a response. */
+        CANCELLED(true),
+        /** The call outlived the transport's deadline; an error result says the outcome is unknown. */
+        TIMED_OUT(true),
+        /** The transport went away (server stop, connection closed); nothing can be sent. */
+        ABORTED(true),
+        /** The worker could not be started; an internal error is sent. */
+        FAILED_HANDOFF(false);
+
+        private final boolean interrupted;
+
+        Outcome(boolean interrupted)
+        {
+            this.interrupted = interrupted;
+        }
+
+        /**
+         * @return whether the history row of this outcome is marked interrupted: the client got no
+         *         result of the operation
+         */
+        public boolean isInterrupted()
+        {
+            return interrupted;
+        }
+    }
+
+    private record Selection(Outcome outcome, String response) { }
+
     private final ToolCallResponder responder;
     private final String toolName;
     private final Object requestId;
     private final long startTime;
-    private final AtomicBoolean responded = new AtomicBoolean(false);
-    /** Set once a response was actually written to the transport; read without the monitor. */
-    private volatile boolean delivered;
     private final CallCapture historyCapture;
     private final AtomicReference<UserSignal> userSignal = new AtomicReference<>();
+    /** The winning outcome together with what it sends; set once. */
+    private final AtomicReference<Selection> selection = new AtomicReference<>();
+    private final AtomicBoolean delivering = new AtomicBoolean();
+    /** Set once a response was actually written to the transport; read without any lock. */
+    private volatile boolean delivered;
+    /** Runs once, after delivery: the transport's cleanup (registration, deadline, delivery lease). */
+    private volatile Runnable onFinished;
 
     /** Queues a signal only for this invocation. */
     public void setUserSignal(UserSignal signal) { userSignal.set(signal); }
@@ -34,10 +87,9 @@ public class ActiveToolCall
     /** Consumes this invocation's signal exactly once. */
     public UserSignal consumeUserSignal() { return userSignal.getAndSet(null); }
 
-    
     /**
      * Creates a new active tool call.
-     * 
+     *
      * @param exchange the HTTP exchange
      * @param toolName the tool being executed
      * @param requestId the JSON-RPC request ID
@@ -59,15 +111,149 @@ public class ActiveToolCall
         this.historyCapture = historyCapture;
     }
 
-    /** Reserves the normal response against a concurrent signal before transport writes it. */
-    public synchronized boolean selectNormalResponse(String response)
+    /**
+     * Sets the transport cleanup that {@link #deliver} runs once, after the winning outcome was
+     * delivered (or the delivery failed). Set before the call is published to any other thread.
+     *
+     * @param cleanup the cleanup, or {@code null} for none
+     */
+    public void onFinished(Runnable cleanup)
     {
-        if (responded.getAndSet(true))
+        this.onFinished = cleanup;
+    }
+
+    /**
+     * Selects how this call ends, if nothing was selected yet, and records the call's one history row.
+     * Performs no I/O: the caller that wins delivers with {@link #deliver}.
+     *
+     * @param selected the outcome
+     * @param response what the outcome sends, or {@code null} to send nothing
+     * @return true if this selection won
+     */
+    public boolean select(Outcome selected, String response)
+    {
+        if (!selection.compareAndSet(null, new Selection(selected, response)))
         {
             return false;
         }
-        recordResponse(response, false);
+        recordResponse(response, selected.isInterrupted());
         return true;
+    }
+
+    /**
+     * Selects {@link Outcome#SIGNAL} with the response that hands control back to the agent.
+     *
+     * @param signal the user signal
+     * @return true if the signal won
+     */
+    public boolean selectSignal(UserSignal signal)
+    {
+        return selection.get() == null && select(Outcome.SIGNAL, buildSignalResponse(signal));
+    }
+
+    /**
+     * Selects {@link Outcome#TIMED_OUT} with an error result saying the outcome is unknown.
+     *
+     * @param seconds the deadline that passed
+     * @return true if the deadline won
+     */
+    public boolean selectTimeout(long seconds)
+    {
+        return selection.get() == null && select(Outcome.TIMED_OUT, buildTimeoutResponse(seconds));
+    }
+
+    /** @return the selected outcome, or {@code null} while the call is still undecided */
+    public Outcome getOutcome()
+    {
+        Selection selected = selection.get();
+        return selected == null ? null : selected.outcome();
+    }
+
+    /**
+     * Writes the selected outcome to the transport and runs the cleanup - once, whoever calls it. A
+     * response is written only for an outcome that carries one; {@link Outcome#RESULT} without a response
+     * (a request with no id) is acknowledged; the others close the transport without a response. A failed
+     * write is not retried: after the headers went out there is no second response to give.
+     */
+    public void deliver()
+    {
+        Selection chosen = selection.get();
+        if (chosen == null || !delivering.compareAndSet(false, true))
+        {
+            return;
+        }
+        Outcome selected = chosen.outcome();
+        try
+        {
+            String response = chosen.response();
+            if (response != null)
+            {
+                if (selected == Outcome.RESULT)
+                {
+                    responder.send(response);
+                }
+                else
+                {
+                    responder.sendImmediate(response);
+                }
+                delivered = true;
+                if (selected == Outcome.SIGNAL)
+                {
+                    Activator.logInfo("User signal response sent for tool: " + toolName); //$NON-NLS-1$
+                }
+            }
+            else if (selected == Outcome.RESULT)
+            {
+                responder.acknowledge();
+                delivered = true;
+            }
+            else
+            {
+                responder.abandon();
+                if (selected == Outcome.CANCELLED)
+                {
+                    Activator.logInfo("Client cancelled tool call: " + toolName); //$NON-NLS-1$
+                }
+            }
+        }
+        catch (IOException | RuntimeException e)
+        {
+            // The client is gone or the write broke midway. Nothing else can be sent on this
+            // exchange; the history row was recorded at selection.
+            Activator.logInfo("Could not deliver the " + selected + " response of tool " + toolName //$NON-NLS-1$ //$NON-NLS-2$
+                + ": " + e.getMessage()); //$NON-NLS-1$
+        }
+        finally
+        {
+            try
+            {
+                responder.close();
+            }
+            finally
+            {
+                Runnable cleanup = onFinished;
+                if (cleanup != null)
+                {
+                    cleanup.run();
+                }
+            }
+        }
+    }
+
+    /**
+     * Selects the signal and delivers it on the calling thread.
+     *
+     * @param signal the user signal
+     * @return true if the signal won and was written successfully
+     */
+    public boolean sendSignalResponse(UserSignal signal)
+    {
+        if (!selectSignal(signal))
+        {
+            return false;
+        }
+        deliver();
+        return delivered;
     }
 
     private void recordResponse(String response, boolean interrupted)
@@ -77,52 +263,50 @@ public class ActiveToolCall
             historyCapture.recordResponse(response, interrupted);
         }
     }
-    
+
     /**
      * Gets the tool name.
-     * 
+     *
      * @return tool name
      */
     public String getToolName()
     {
         return toolName;
     }
-    
+
     /**
      * Gets the request ID.
-     * 
+     *
      * @return request ID
      */
     public Object getRequestId()
     {
         return requestId;
     }
-    
+
     /**
      * Gets the elapsed time in seconds.
-     * 
+     *
      * @return elapsed seconds
      */
     public long getElapsedSeconds()
     {
         return (System.currentTimeMillis() - startTime) / 1000;
     }
-    
+
     /**
-     * Checks if a response has already been sent.
-     * 
+     * Whether an outcome has been selected. Turns true at selection, before the response is written.
+     *
      * @return true if responded
      */
-    public synchronized boolean hasResponded()
+    public boolean hasResponded()
     {
-        return responded.get();
+        return selection.get() != null;
     }
-    
+
     /**
-     * Whether a response was written to the client, read without this call's monitor. The signal
-     * path holds the monitor while it writes to the socket, so a status reader that asked
-     * {@link #hasResponded} could wait on a slow client. Unlike {@link #hasResponded}, which turns true
-     * when a response is selected, this stays false while that write is in progress and when it fails.
+     * Whether a response was written to the client. Unlike {@link #hasResponded}, which turns true when
+     * a response is selected, this stays false while that write is in progress and when it fails.
      *
      * @return true once a normal or signal response was sent successfully
      */
@@ -131,108 +315,8 @@ public class ActiveToolCall
         return delivered;
     }
 
-    /**
-     * Ends the wait for this call because its client sent {@code notifications/cancelled}. Nothing is
-     * written: the client no longer waits for a response, and MCP forbids one for a cancelled
-     * request. The transport slot is released at once; the EDT operation keeps running, as after a
-     * UI interrupt.
-     *
-     * @return true if this cancellation selected the outcome; false if a response was selected first
-     */
-    public synchronized boolean cancelByClient()
-    {
-        if (responded.getAndSet(true))
-        {
-            return false;
-        }
-        try
-        {
-            recordResponse(null, true);
-            Activator.logInfo("Client cancelled tool call: " + toolName); //$NON-NLS-1$
-            return true;
-        }
-        finally
-        {
-            responder.close();
-        }
-    }
-
-    /** Sends the signal immediately if no response has been selected, returning control to the agent. */
-    public synchronized boolean sendSignalResponse(UserSignal signal)
-    {
-        if (responded.getAndSet(true))
-        {
-            // Already responded
-            return false;
-        }
-        
-        try
-        {
-            String jsonResponse = buildSignalResponse(signal);
-            
-            responder.send(jsonResponse);
-            delivered = true;
-
-            recordResponse(jsonResponse, true);
-            
-            Activator.logInfo("User signal response sent for tool: " + toolName); //$NON-NLS-1$
-            return true;
-        }
-        catch (IOException e)
-        {
-            Activator.logError("Failed to send signal response", e); //$NON-NLS-1$
-            return false;
-        }
-        finally
-        {
-            responder.close();
-        }
-    }
-    
-    /**
-     * Sends the normal tool response.
-     * 
-     * @param response the JSON response
-     * @return true if response was sent successfully
-     */
-    public synchronized boolean sendNormalResponse(String response)
-    {
-        if (responded.getAndSet(true))
-        {
-            // Already responded (user cancelled)
-            return false;
-        }
-        
-        try
-        {
-            responder.send(response);
-            delivered = true;
-            recordResponse(response, false);
-            return true;
-        }
-        catch (IOException e)
-        {
-            Activator.logError("Failed to send normal response", e); //$NON-NLS-1$
-            return false;
-        }
-        finally
-        {
-            responder.close();
-        }
-    }
-    
     private String buildSignalResponse(UserSignal signal)
     {
-        com.google.gson.JsonObject response = new com.google.gson.JsonObject();
-        response.addProperty("jsonrpc", "2.0"); //$NON-NLS-1$ //$NON-NLS-2$
-        
-        // Build result object
-        com.google.gson.JsonObject result = new com.google.gson.JsonObject();
-        com.google.gson.JsonArray content = new com.google.gson.JsonArray();
-        com.google.gson.JsonObject textContent = new com.google.gson.JsonObject();
-        textContent.addProperty("type", "text"); //$NON-NLS-1$ //$NON-NLS-2$
-        
-        // Build message text
         String messageText = String.format(
             "USER SIGNAL: %s%n%nSignal Type: %s%nTool: %s%nElapsed: %ds%n%nNote: The EDT operation may still be running in background.", //$NON-NLS-1$
             signal.getMessage(),
@@ -240,6 +324,27 @@ public class ActiveToolCall
             toolName,
             getElapsedSeconds()
         );
+        return buildErrorResult(messageText);
+    }
+
+    private String buildTimeoutResponse(long seconds)
+    {
+        return buildErrorResult(String.format(
+            "The EDT operation '%s' did not finish within %d s, so this response ends the wait. Its outcome is " //$NON-NLS-1$
+                + "unknown: it may still be running, and its result will be attached to this call in " //$NON-NLS-1$
+                + "get_mcp_history. Check get_mcp_history before repeating a tool that writes.", //$NON-NLS-1$
+            toolName, seconds));
+    }
+
+    private String buildErrorResult(String messageText)
+    {
+        com.google.gson.JsonObject response = new com.google.gson.JsonObject();
+        response.addProperty("jsonrpc", "2.0"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        com.google.gson.JsonObject result = new com.google.gson.JsonObject();
+        com.google.gson.JsonArray content = new com.google.gson.JsonArray();
+        com.google.gson.JsonObject textContent = new com.google.gson.JsonObject();
+        textContent.addProperty("type", "text"); //$NON-NLS-1$ //$NON-NLS-2$
         textContent.addProperty("text", messageText); //$NON-NLS-1$
         content.add(textContent);
         result.add("content", content); //$NON-NLS-1$
@@ -252,7 +357,7 @@ public class ActiveToolCall
         // control back to the agent (#574).
         result.addProperty("isError", true); //$NON-NLS-1$
         response.add("result", result); //$NON-NLS-1$
-        
+
         // Handle request ID (can be string or number)
         if (requestId instanceof String)
         {
@@ -262,7 +367,7 @@ public class ActiveToolCall
         {
             response.addProperty("id", (Number) requestId); //$NON-NLS-1$
         }
-        
+
         return new com.google.gson.Gson().toJson(response);
     }
 }

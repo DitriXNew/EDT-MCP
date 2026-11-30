@@ -1,0 +1,177 @@
+/**
+ * MCP Server for EDT - Tests
+ * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+package com.ditrix.edt.mcp.server;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.ActiveToolCall.Outcome;
+import com.ditrix.edt.mcp.server.transport.ToolCallResponder;
+
+/** One outcome per call, selected without I/O and delivered once. */
+public class ActiveToolCallOutcomeTest
+{
+    /** Records what the transport was asked to do. */
+    private static final class Recorder implements ToolCallResponder
+    {
+        final List<String> actions = new ArrayList<>();
+
+        @Override public synchronized void send(String response) { actions.add("send"); }
+        @Override public synchronized void sendImmediate(String response) { actions.add("immediate"); }
+        @Override public synchronized void acknowledge() { actions.add("ack"); }
+        @Override public synchronized void abandon() { actions.add("abandon"); }
+        @Override public synchronized void close() { actions.add("close"); }
+    }
+
+    @Test
+    public void onlyTheFirstOutcomeWinsAndItIsDeliveredOnce()
+    {
+        for (Outcome first : Outcome.values())
+        {
+            for (Outcome second : Outcome.values())
+            {
+                Recorder transport = new Recorder();
+                AtomicInteger cleanups = new AtomicInteger();
+                ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null);
+                call.onFinished(cleanups::incrementAndGet);
+                assertTrue(call.select(first, first == Outcome.CANCELLED || first == Outcome.ABORTED ? null : "{}"));
+                assertFalse(first + " then " + second, call.select(second, "{}"));
+                assertEquals(first, call.getOutcome());
+                call.deliver();
+                call.deliver();
+                assertEquals(1, cleanups.get());
+                assertEquals("one transport action, then close", 2, transport.actions.size());
+                assertEquals("close", transport.actions.get(1));
+            }
+        }
+    }
+
+    @Test
+    public void outcomesWithoutAResponseEndTheRequestWithoutAMessage()
+    {
+        for (Outcome outcome : List.of(Outcome.CANCELLED, Outcome.ABORTED))
+        {
+            Recorder transport = new Recorder();
+            ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null);
+            call.select(outcome, null);
+            call.deliver();
+            assertEquals(List.of("abandon", "close"), transport.actions);
+            assertFalse(call.isResponseDelivered());
+        }
+    }
+
+    @Test
+    public void theResultUsesTheNormalFramingAndInterruptionsTheImmediateOne()
+    {
+        Recorder result = new Recorder();
+        ActiveToolCall normal = new ActiveToolCall(result, "tool", 1, null);
+        normal.select(Outcome.RESULT, "{}");
+        normal.deliver();
+        assertEquals("send", result.actions.get(0));
+        assertTrue(normal.isResponseDelivered());
+
+        Recorder signal = new Recorder();
+        ActiveToolCall interrupted = new ActiveToolCall(signal, "tool", 1, null);
+        assertTrue(interrupted.selectSignal(new UserSignal(UserSignal.SignalType.CANCEL, "stop")));
+        interrupted.deliver();
+        assertEquals("immediate", signal.actions.get(0));
+
+        Recorder late = new Recorder();
+        ActiveToolCall timedOut = new ActiveToolCall(late, "tool", 1, null);
+        assertTrue(timedOut.selectTimeout(570));
+        timedOut.deliver();
+        assertEquals("immediate", late.actions.get(0));
+    }
+
+    @Test
+    public void concurrentSelectionsHaveExactlyOneWinnerWithItsOwnResponse() throws Exception
+    {
+        for (int round = 0; round < 2000; round++)
+        {
+            List<String> written = new ArrayList<>();
+            ActiveToolCall call = new ActiveToolCall(new ToolCallResponder() {
+                @Override public synchronized void send(String response) { written.add(response); }
+                @Override public synchronized void sendImmediate(String response) { written.add(response); }
+            }, "tool", 1, null);
+            CyclicBarrier go = new CyclicBarrier(2);
+            CompletableFuture<Boolean> a = CompletableFuture.supplyAsync(() -> { await(go); return call.select(Outcome.RESULT, "result"); });
+            CompletableFuture<Boolean> b = CompletableFuture.supplyAsync(() -> { await(go); return call.select(Outcome.TIMED_OUT, "deadline"); });
+            boolean resultWon = a.get(5, TimeUnit.SECONDS);
+            boolean deadlineWon = b.get(5, TimeUnit.SECONDS);
+            assertTrue(resultWon ^ deadlineWon);
+            call.deliver();
+            assertEquals(List.of(resultWon ? "result" : "deadline"), written);
+        }
+    }
+
+    @Test
+    public void readingTheCallStateDoesNotWaitForTheSignalWrite() throws Exception
+    {
+        CountDownLatch writing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ActiveToolCall call = new ActiveToolCall(new ToolCallResponder() {
+            @Override public void send(String response)
+            {
+                writing.countDown();
+                try { release.await(10, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            }
+        }, "probe", 1, null);
+        Thread writer = new Thread(() -> call.sendSignalResponse(new UserSignal(UserSignal.SignalType.CANCEL, "x")));
+        writer.start();
+        try
+        {
+            assertTrue(writing.await(5, TimeUnit.SECONDS));
+            assertTrue(CompletableFuture.supplyAsync(call::hasResponded).get(1, TimeUnit.SECONDS));
+            assertFalse("selected, not yet delivered", call.isResponseDelivered());
+            assertFalse("a competing outcome loses at once",
+                CompletableFuture.supplyAsync(() -> call.select(Outcome.RESULT, "{}")).get(1, TimeUnit.SECONDS));
+        }
+        finally
+        {
+            release.countDown();
+            writer.join(5000);
+        }
+    }
+
+    @Test
+    public void aFailedWriteIsNotRetriedAndStillCleansUp()
+    {
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicInteger cleanups = new AtomicInteger();
+        ActiveToolCall call = new ActiveToolCall(new ToolCallResponder() {
+            @Override public void send(String response) throws IOException
+            {
+                attempts.incrementAndGet();
+                throw new IOException("Broken pipe");
+            }
+        }, "tool", 1, null);
+        call.onFinished(cleanups::incrementAndGet);
+        call.select(Outcome.RESULT, "{}");
+        call.deliver();
+        call.deliver();
+        assertEquals(1, attempts.get());
+        assertEquals(1, cleanups.get());
+        assertFalse(call.isResponseDelivered());
+    }
+
+    private static void await(CyclicBarrier barrier)
+    {
+        try { barrier.await(5, TimeUnit.SECONDS); }
+        catch (Exception e) { throw new AssertionError(e); }
+    }
+}

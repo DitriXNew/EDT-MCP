@@ -170,6 +170,52 @@ public class StdioRelayTest extends StdioTestSupport
         finally { tools.replaceAll(saved); }
     }
 
+    @Test public void malformedCancellationIdsDoNotStopTheBridge() throws Exception
+    {
+        var tools = McpToolRegistry.getInstance(); var saved = tools.getAllTools();
+        var registry = new EndpointRegistry(temporary.getRoot().toPath(), temporary.newFolder().toPath());
+        var output = new ByteArrayOutputStream();
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var calls = new AtomicInteger();
+        IMcpTool read = new IMcpTool() {
+            public String getName() { return "read"; }
+            public String getDescription() { return "Test read"; }
+            public String getInputSchema() { return "{\"type\":\"object\"}"; }
+            public ResponseType getResponseType() { return ResponseType.JSON; }
+            public String execute(Map<String,String> arguments) {
+                if (calls.getAndIncrement() > 0) { return "{\"text\":\"read-done\"}"; }
+                started.countDown();
+                try { release.await(5, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                return "{\"text\":\"slow-done\"}";
+            }
+        };
+        try
+        {
+            tools.replaceAll(List.of(read));
+            try (var listener = new IpcListener(registry, "test");
+                 var bootstrap = new StdioBootstrap(registry, () -> { fail("Should attach"); return null; }, output, catalog()))
+            {
+                bootstrap.accept(init(1, false)); bootstrap.accept(initialized());
+                // The string id "true": a bridge that took the boolean true below for it would cancel this call.
+                bootstrap.accept("{\"jsonrpc\":\"2.0\",\"id\":\"true\",\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{}}}");
+                assertTrue("the tool must start", started.await(5, TimeUnit.SECONDS));
+                // A JSON-RPC id is a string or a number; none of these names a request.
+                for (String bad : List.of("null", "[]", "{}", "true"))
+                {
+                    bootstrap.accept("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":"
+                        + bad + "}}");
+                }
+                release.countDown();
+                awaitOutput(output, "slow-done");
+                assertTrue("answered under its own string id", output.toString(StandardCharsets.UTF_8).contains("\"id\":\"true\""));
+                bootstrap.accept(call(3, "read"));
+                awaitOutput(output, "read-done");
+            }
+        }
+        finally { tools.replaceAll(saved); }
+    }
+
     @Test public void relayPreservesLargeAndStringRequestIdsAndCyrillic() throws Exception
     {
         var tools = McpToolRegistry.getInstance(); var saved = tools.getAllTools();
