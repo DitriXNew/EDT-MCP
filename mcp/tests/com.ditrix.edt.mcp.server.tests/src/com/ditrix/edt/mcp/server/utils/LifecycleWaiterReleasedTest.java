@@ -11,16 +11,21 @@ import static org.mockito.Mockito.*;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
+import org.eclipse.core.runtime.jobs.IJobChangeListener;
+import org.eclipse.core.runtime.jobs.IJobManager;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 
 import com._1c.g5.v8.dt.core.lifecycle.ProjectContext;
 import com._1c.g5.v8.dt.core.lifecycle.ProjectStopType;
@@ -193,46 +198,79 @@ public class LifecycleWaiterReleasedTest
         events.removedOnce();
     }
 
+    /**
+     * The failure is delivered through a private job manager, not the shared platform one: the real
+     * manager runs the job and its listeners on pool threads whose latency under a loaded runner is
+     * unbounded, which made a wall-clock bound on the whole round trip flaky. Here the only timing is
+     * the waiter's own 1 s re-poll, far below the 600 s budget and the 30 s guards.
+     */
     @Test
     public void testAFailedRestartJobEndsTheWaitInsteadOfSpendingTheBudget() throws Exception
     {
         Events events = new Events();
         ProjectRestartWaiter waiter = new ProjectRestartWaiter(events.services, NAME);
-        CountDownLatch run = new CountDownLatch(1);
+        IJobManager manager = mock(IJobManager.class);
         Job job = new Job("marker restart")
         {
             @Override
             protected IStatus run(IProgressMonitor monitor)
             {
-                try
-                {
-                    if (!run.await(5, TimeUnit.SECONDS))
-                    {
-                        return Status.CANCEL_STATUS;
-                    }
-                }
-                catch (InterruptedException e)
-                {
-                    Thread.currentThread().interrupt();
-                }
-                return new Status(IStatus.ERROR, "test", "restart failed");
+                return Status.OK_STATUS;
             }
         };
-        try (RestartJobFailureSignal failure = new RestartJobFailureSignal(Job.getJobManager(), job::equals))
+        IJobChangeEvent done = mock(IJobChangeEvent.class);
+        when(done.getJob()).thenReturn(job);
+        when(done.getResult()).thenReturn(new Status(IStatus.ERROR, "test", "restart failed"));
+        AtomicBoolean result = new AtomicBoolean(true);
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        // The budget dwarfs every guard below (30 s parking + 30 s join), so a waiter that ignores
+        // the failure cannot time out within the test's own limits and pass by accident.
+        final long budgetMillis = 600_000;
+        Thread waiting = null;
+        try (RestartJobFailureSignal failure = new RestartJobFailureSignal(manager, job::equals))
         {
+            ArgumentCaptor<IJobChangeListener> captor = ArgumentCaptor.forClass(IJobChangeListener.class);
+            verify(manager).addJobChangeListener(captor.capture());
             events.fire(NAME, ProjectStopType.CLEAN, ServiceState.STOPPED);
-            job.schedule(100);
-            run.countDown();
+            waiting = new Thread(() -> {
+                try
+                {
+                    result.set(waiter.await(budgetMillis, failure));
+                }
+                catch (Throwable e)
+                {
+                    error.set(e);
+                }
+            }, "lifecycle-waiter-test");
+            waiting.setDaemon(true);
+            waiting.start();
+            // Fire the failure only once the waiter is parked in its STARTED phase, so the wait
+            // really has to be ended by the event and not by an already-set flag.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (waiting.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline)
+            {
+                Thread.sleep(5);
+            }
+            assertEquals(Thread.State.TIMED_WAITING, waiting.getState());
             long start = System.nanoTime();
-            assertFalse(waiter.await(60_000, failure));
-            assertTrue("failed restarts must return in under 5 s",
-                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 5_000);
+            captor.getValue().done(done);
+            waiting.join(30_000);
+            assertFalse("the wait must end on the failure, not spend its 600 s budget", waiting.isAlive());
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertTrue("a failed restart must end the wait within a re-poll or two, took " + elapsedMillis,
+                elapsedMillis < 30_000);
+            assertTrue("only a small part of the budget may be spent", elapsedMillis < budgetMillis / 10);
+            assertNull(error.get());
+            assertFalse(result.get());
             assertTrue(failure.hasFailed());
         }
         finally
         {
-            run.countDown();
-            job.join();
+            if (waiting != null)
+            {
+                waiting.interrupt();
+                waiting.join(10_000);
+            }
             waiter.cleanup();
         }
         events.removedOnce();
