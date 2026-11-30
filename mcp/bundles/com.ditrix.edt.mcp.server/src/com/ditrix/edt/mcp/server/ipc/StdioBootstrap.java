@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CompletableFuture;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.protocol.WireIds;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
@@ -273,12 +274,12 @@ public final class StdioBootstrap implements AutoCloseable
         if (current == null || params == null || !params.has("requestId")) { return null; }
         // A JSON-RPC id is a string or a number; anything else names no request and is ignored here,
         // before canonicalization, so a malformed notification cannot stop the bridge.
-        String clientId = idKey(params.get("requestId"));
+        String clientId = WireIds.key(params.get("requestId"));
         if (clientId == null) { return null; }
         for (var entry : pending.entrySet())
         {
             Pending call = entry.getValue();
-            if (call.owner() == current && clientId.equals(idKey(call.id())) && pending.remove(entry.getKey(), call))
+            if (call.owner() == current && clientId.equals(WireIds.key(call.id())) && pending.remove(entry.getKey(), call))
             {
                 JsonObject forwarded = notification.deepCopy();
                 forwarded.getAsJsonObject("params").addProperty("requestId", entry.getKey());
@@ -290,7 +291,7 @@ public final class StdioBootstrap implements AutoCloseable
 
     private void forward(JsonObject request, JsonElement id, JsonFrames.Socket current) throws IOException
     {
-        if (pending.values().stream().anyMatch(call -> idKey(call.id()).equals(idKey(id))))
+        if (pending.values().stream().anyMatch(call -> WireIds.key(call.id()).equals(WireIds.key(id))))
         { send(error(id, -32600, "Duplicate outstanding request id")); return; }
         if (pending.size() >= 128) { send(error(id, -32000, "Too many outstanding EDT requests")); return; }
         // IPC-owned string ids preserve external numeric ids beyond the dispatcher's Double precision.
@@ -430,31 +431,6 @@ public final class StdioBootstrap implements AutoCloseable
     }
 
     private void send(String json) throws IOException { output.write(json); }
-    /** The canonical key of a request id, or {@code null} when the value is not a string or a number. */
-    private static String idKey(JsonElement id)
-    {
-        if (id == null || !id.isJsonPrimitive()) { return null; }
-        var primitive = id.getAsJsonPrimitive();
-        if (primitive.isNumber()) { return numberKey(primitive); }
-        return primitive.isString() ? "s:" + primitive.getAsString() : null;
-    }
-    /**
-     * An integral value that fits in a {@code long} is keyed by that {@code long} ({@code 100}, {@code 100.0} and
-     * {@code 1e2} share a key); every other number by its raw text. A client echoes its own request id, so the
-     * spelling matches; equal exotic spellings ({@code 1e2147483649}, {@code 100e2147483647}) deliberately do not.
-     * Total: nothing is expanded and nothing throws, so a valid id can never stop the bridge.
-     */
-    static String numberKey(com.google.gson.JsonPrimitive number)
-    {
-        try
-        {
-            var value = number.getAsBigDecimal();
-            if (value.signum() == 0) { return "n:0"; }
-            if ((long) value.precision() - value.scale() <= 19) { return "n:" + value.longValueExact(); }
-        }
-        catch (ArithmeticException | NumberFormatException e) { /* a fraction or a long overflow: raw text below */ }
-        return "r:" + number.getAsString();
-    }
     public static String success(JsonElement id, JsonElement result)
     {
         JsonObject response = envelope(id); response.add("result", result); return response.toString();

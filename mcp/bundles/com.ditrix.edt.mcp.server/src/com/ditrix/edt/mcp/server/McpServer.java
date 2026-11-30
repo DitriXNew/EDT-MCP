@@ -9,8 +9,6 @@ package com.ditrix.edt.mcp.server;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
@@ -30,8 +28,10 @@ import java.util.function.Consumer;
 import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.protocol.WireIds;
 import com.ditrix.edt.mcp.server.tools.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
+import com.ditrix.edt.mcp.server.transport.CancellationSlots;
 import com.ditrix.edt.mcp.server.transport.HealthHandler;
 import com.ditrix.edt.mcp.server.transport.HttpTransport;
 import com.ditrix.edt.mcp.server.transport.InterruptibleToolExecutor;
@@ -69,37 +69,11 @@ public class McpServer
     private final AtomicReference<ActiveToolCall> activeToolCall = new AtomicReference<>();
 
     /**
-     * One cell per (session, request id): either the call in progress, so that
-     * {@code notifications/cancelled} reaches the call it names, or the mark of a cancellation that
-     * arrived before its call - concurrent POSTs reach the server in any order. A request id is unique
-     * only within its session, hence the pair. Registration and cancellation both go through
-     * {@link ConcurrentHashMap#compute} on the cell, so neither can slip between the other's lookup and
-     * its write.
+     * The calls in progress and the cancellations that arrived before their call, per (session, request id):
+     * the session is an HTTP session id or an IPC connection, the id is keyed by {@link WireIds}.
      */
-    private final ConcurrentHashMap<List<Object>, Slot> callSlots = new ConcurrentHashMap<>();
-
-    /** The content of a {@link #callSlots} cell. */
-    private sealed interface Slot permits Registered, Cancelled { }
-
-    /** A call in progress; equal only to the same call, so cleanup by identity cannot remove a newer one. */
-    private record Registered(ActiveToolCall call) implements Slot { }
-
-    /** A cancellation that arrived before its call, with its arrival time in ms. */
-    private record Cancelled(long at) implements Slot { }
-
-    /** How many {@link Cancelled} marks the cells hold. */
-    private final AtomicInteger cancellationMarks = new AtomicInteger();
-
-    private static final long EARLY_CANCELLATION_TTL_MS = 10_000L;
-
-    private static final int EARLY_CANCELLATION_LIMIT = 256;
-
-    /**
-     * The longest string request id an early-cancellation mark keeps. A mark holds its id; a longer one -
-     * no client needs it - would let 256 marks hold megabytes each. Such a cancellation still reaches a
-     * call that is already registered.
-     */
-    static final int EARLY_CANCELLATION_MAX_ID_CHARS = 1024;
+    private final CancellationSlots<ActiveToolCall> callSlots =
+        new CancellationSlots<>(WireIds.MAX_MARK_KEY_CHARS, () -> this.clock.getAsLong());
 
     /** How many tool operations the HTTP transport runs at once. */
     public static final int TOOL_EXECUTION_PERMITS = 8;
@@ -127,9 +101,6 @@ public class McpServer
      * stopping it closes the set, which ends the calls in it and refuses any handoff still on its way.
      */
     private volatile TrackedCalls httpCalls = new TrackedCalls();
-
-    /** When marks were last pruned by age, in {@link #clock} ms. */
-    private final AtomicLong lastMarkPrune = new AtomicLong();
 
     /** The clock of the cancellation marks; package-visible so a test can move it past their lifetime. */
     LongSupplier clock = System::currentTimeMillis;
@@ -736,36 +707,13 @@ public class McpServer
      */
     public boolean registerToolCall(Object session, ActiveToolCall call)
     {
-        List<Object> key = callKey(session, call.getRequestId());
-        if (key == null)
-        {
-            return true;
-        }
-        boolean[] cancelled = new boolean[1];
-        long now = clock.getAsLong();
-        callSlots.compute(key, (k, slot) -> {
-            if (slot instanceof Cancelled mark)
-            {
-                cancellationMarks.decrementAndGet();
-                if (now - mark.at() <= EARLY_CANCELLATION_TTL_MS)
-                {
-                    cancelled[0] = true;
-                    return null;
-                }
-            }
-            return new Registered(call);
-        });
-        return !cancelled[0];
+        return callSlots.register(session, WireIds.key(call.getRequestId()), call);
     }
 
     /** Removes the call registered by {@link #registerToolCall}, leaving a newer call with the same key. */
     public void unregisterToolCall(Object session, ActiveToolCall call)
     {
-        List<Object> key = callKey(session, call.getRequestId());
-        if (key != null)
-        {
-            callSlots.remove(key, new Registered(call));
-        }
+        callSlots.unregister(session, WireIds.key(call.getRequestId()), call);
     }
 
     /**
@@ -779,45 +727,7 @@ public class McpServer
      */
     public boolean cancelToolCall(Object session, Object requestId)
     {
-        List<Object> key = callKey(session, requestId);
-        if (key == null)
-        {
-            return false;
-        }
-        long now = clock.getAsLong();
-        long last = lastMarkPrune.get();
-        if ((cancellationMarks.get() >= EARLY_CANCELLATION_LIMIT || now - last > EARLY_CANCELLATION_TTL_MS)
-            && lastMarkPrune.compareAndSet(last, now))
-        {
-            // By age as well as at the limit: a mark nobody consumes must not keep its session (an IPC
-            // connection) reachable for longer than its lifetime.
-            pruneCancellationMarks(now);
-        }
-        ActiveToolCall[] target = new ActiveToolCall[1];
-        callSlots.compute(key, (k, slot) -> {
-            if (slot instanceof Registered registered)
-            {
-                target[0] = registered.call();
-                return slot;
-            }
-            if (slot instanceof Cancelled)
-            {
-                // A repeated cancellation refreshes its mark rather than adding one.
-                return new Cancelled(now);
-            }
-            if (k.get(1) instanceof String text && text.length() > EARLY_CANCELLATION_MAX_ID_CHARS)
-            {
-                return null;
-            }
-            // Reserve before inserting, so concurrent cancellations of different ids cannot overshoot the bound.
-            if (cancellationMarks.incrementAndGet() > EARLY_CANCELLATION_LIMIT)
-            {
-                cancellationMarks.decrementAndGet();
-                return null;
-            }
-            return new Cancelled(now);
-        });
-        ActiveToolCall call = target[0];
+        ActiveToolCall call = callSlots.cancel(session, WireIds.key(requestId));
         if (call == null || !call.select(ActiveToolCall.Outcome.CANCELLED, null))
         {
             return false;
@@ -836,27 +746,7 @@ public class McpServer
      */
     public void forgetCancellations(Object session)
     {
-        if (session == null)
-        {
-            return;
-        }
-        callSlots.forEach((key, slot) -> {
-            if (slot instanceof Cancelled && session.equals(key.get(0)) && callSlots.remove(key, slot))
-            {
-                cancellationMarks.decrementAndGet();
-            }
-        });
-    }
-
-    private void pruneCancellationMarks(long now)
-    {
-        callSlots.forEach((key, slot) -> {
-            if (slot instanceof Cancelled mark && now - mark.at() > EARLY_CANCELLATION_TTL_MS
-                && callSlots.remove(key, slot))
-            {
-                cancellationMarks.decrementAndGet();
-            }
-        });
+        callSlots.forget(session);
     }
 
     /** @return how many deadline and queue-wait timers are scheduled; package-visible for tests */
@@ -868,13 +758,13 @@ public class McpServer
     /** @return how many early-cancellation marks are kept; package-visible for tests */
     int cancellationMarkCount()
     {
-        return cancellationMarks.get();
+        return callSlots.markCount();
     }
 
     /** @return how many calls are registered for cancellation; package-visible for tests */
     int registeredCallCount()
     {
-        return (int) callSlots.values().stream().filter(Registered.class::isInstance).count();
+        return callSlots.registeredCount();
     }
 
     /** @return the HTTP tool-execution permits and their wait queue (see {@link #TOOL_EXECUTION_PERMITS}) */
@@ -957,20 +847,6 @@ public class McpServer
         timer.setKeepAliveTime(30L, TimeUnit.SECONDS);
         timer.allowCoreThreadTimeOut(true);
         return timer;
-    }
-
-    private static List<Object> callKey(Object session, Object requestId)
-    {
-        Object id = McpProtocolHandler.normalizeId(requestId);
-        if (id instanceof Integer || id instanceof Short || id instanceof Byte)
-        {
-            // Gson hands ids over as Double, normalized to Long; an integral id built in code must meet it.
-            id = ((Number) id).longValue();
-        }
-        // A JSON-RPC id is a string or a number; an array or object (Gson's List / Map) names no call, and a
-        // mark must not keep one.
-        boolean validId = id instanceof String || id instanceof Number;
-        return session != null && validId ? List.of(session, id) : null;
     }
 
     /**

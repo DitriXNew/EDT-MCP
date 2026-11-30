@@ -9,7 +9,6 @@ package com.ditrix.edt.mcp.server.transport;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
@@ -442,8 +441,7 @@ public class McpHttpHandler implements HttpHandler
         if (request != null && McpConstants.METHOD_CANCELLED.equals(request.getMethod()))
         {
             // Only a call of the presenting session can be cancelled: its request ids are its own.
-            Map<String, Object> params = request.getParams();
-            server.cancelToolCall(presentedSessionId, params != null ? params.get("requestId") : null); //$NON-NLS-1$
+            server.cancelToolCall(presentedSessionId, request.getCancelledRequestId());
             exchange.sendResponseHeaders(202, -1);
             return false;
         }

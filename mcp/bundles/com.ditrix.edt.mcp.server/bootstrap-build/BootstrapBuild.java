@@ -47,7 +47,7 @@ public final class BootstrapBuild
                 { add(jar, classes.relativize(path).toString().replace('\\', '/'), Files.readAllBytes(path)); }
             }
             add(jar, "bootstrap-catalog.json", catalog.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            for (String name : List.of("ToolResult", "GsonProvider"))
+            for (String name : List.of("ToolResult", "GsonProvider", "WireIds"))
             {
                 String resource = "com/ditrix/edt/mcp/server/protocol/" + name + ".class";
                 add(jar, resource, Files.readAllBytes(classes.resolve(resource)));

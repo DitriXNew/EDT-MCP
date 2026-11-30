@@ -459,7 +459,7 @@ public class McpProtocolHandler
     }
     
     /**
-     * Parses a JSON-RPC request using GsonProvider. Shared by both the protocol
+     * Parses a JSON-RPC request, keeping its id as written. Shared by both the protocol
      * dispatch path ({@link #processRequest}) and the transport's interruptible
      * tool executor, so JSON id/name extraction lives in one place.
      *
@@ -470,7 +470,7 @@ public class McpProtocolHandler
     {
         try
         {
-            return GsonProvider.fromJson(requestBody, JsonRpcRequest.class);
+            return JsonRpcRequest.fromJson(requestBody);
         }
         catch (JsonSyntaxException e)
         {
@@ -480,11 +480,13 @@ public class McpProtocolHandler
     }
 
     /**
-     * Normalizes a JSON-RPC request id. Gson deserializes JSON numbers into
-     * {@code Object} fields as {@link Double}; whole-number Doubles are converted
-     * to {@link Long} so {@code "id":0} serializes back as {@code 0} (not
-     * {@code 0.0}), which is required for JSON-RPC id matching. Strings, nulls,
-     * and non-whole numbers are returned unchanged.
+     * Normalizes a JSON-RPC request id for the echo in a response. An id read from
+     * a message already prints the literal its client wrote (see
+     * {@link JsonRpcRequest#fromJson}) and is returned unchanged. A whole-number
+     * {@link Double} - the id of a request built in code - is converted to
+     * {@link Long} so it serializes as {@code 0} (not {@code 0.0}), which is
+     * required for JSON-RPC id matching. Strings, nulls, and non-whole numbers
+     * are returned unchanged.
      *
      * @param id the raw id from a parsed request (may be {@code null})
      * @return the normalized id

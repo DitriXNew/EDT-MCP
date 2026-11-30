@@ -533,4 +533,23 @@ public class BootstrapPackagingTest extends StdioTestSupport
         }
         finally { McpToolRegistry.getInstance().replaceAll(saved); }
     }
+
+    @Test public void runtimeJarAloneResolvesTheProtocolClassesTheBridgeUses() throws Exception
+    {
+        Path runtime = temporary.newFolder().toPath().resolve("runtime.jar");
+        try (var resource = StdioBootstrap.class.getResourceAsStream("/bootstrap/edt-mcp-runtime.jar"))
+        { assertNotNull(resource); Files.copy(resource, runtime); }
+        // The bridge runs from this jar with nothing else on its class path: a class it names must be inside,
+        // together with everything that class needs.
+        try (var loader = new java.net.URLClassLoader(new java.net.URL[] { runtime.toUri().toURL() },
+            ClassLoader.getPlatformClassLoader()))
+        {
+            Class<?> ids = Class.forName("com.ditrix.edt.mcp.server.protocol.WireIds", true, loader);
+            assertSame("loaded from the jar, not from the test's class path", loader, ids.getClassLoader());
+            assertEquals("n:7", ids.getMethod("key", Object.class).invoke(null, 7L));
+            Class<?> results = Class.forName("com.ditrix.edt.mcp.server.protocol.ToolResult", true, loader);
+            Object refusal = results.getMethod("error", String.class).invoke(null, "refused");
+            assertTrue(String.valueOf(results.getMethod("toJson").invoke(refusal)).contains("refused"));
+        }
+    }
 }

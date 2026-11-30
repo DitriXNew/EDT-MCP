@@ -585,6 +585,90 @@ public class McpServerAsyncToolCallTest
         waitUntil("the call is no longer deferred", () -> server.getDeferredHttpCalls().isEmpty());
     }
 
+    // ---------------------------------------------------------------- the id as the client wrote it
+
+    @Test
+    public void idsBeyondDoublePrecisionNameSeparateCalls() throws Exception
+    {
+        // 2^53 and 2^53 + 1: one and the same double, two different ids.
+        String first = "9007199254740992";
+        String second = "9007199254740993";
+        CompletableFuture<HttpResponse<String>> firstCall = post(server, numericToolCall(first), session, false);
+        waitUntil("the first call started", () -> probe.entered.get() == 1);
+        CompletableFuture<HttpResponse<String>> secondCall = post(server, numericToolCall(second), session, false);
+        waitUntil("the second call started", () -> probe.entered.get() == 2);
+
+        assertEmpty202(post(server, numericCancellation(first), session, false).get(2, TimeUnit.SECONDS));
+        CompletableFuture.anyOf(firstCall, secondCall).get(5, TimeUnit.SECONDS);
+        assertTrue("the cancellation ends the call it names", firstCall.isDone());
+        assertEmpty202(firstCall.get());
+        assertFalse("the call with the neighbouring id keeps running", secondCall.isDone());
+
+        probe.release.release(2);
+        HttpResponse<String> answer = secondCall.get(5, TimeUnit.SECONDS);
+        assertEquals(answer.body(), 200, answer.statusCode());
+        assertEquals("the dispatcher is handed the id as written", second,
+            JsonParser.parseString(answer.body()).getAsJsonObject().get("id").getAsString());
+    }
+
+    @Test
+    public void everyAnswerEchoesANumericIdExactlyAsWritten() throws Exception
+    {
+        String id = "9007199254740993";
+        String echoed = "\"id\":" + id;
+
+        HttpResponse<String> pong = post(server, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"ping\"}",
+            session, false).get(5, TimeUnit.SECONDS);
+        assertTrue("a protocol answer: " + pong.body(), pong.body().contains(echoed));
+
+        CompletableFuture<HttpResponse<String>> signalled = post(server, numericToolCall(id), session, false);
+        waitUntil("started", () -> probe.entered.get() == 1);
+        assertTrue(server.interruptToolCall(server.getActiveToolCall(), new UserSignal(SignalType.CANCEL, "Stop")));
+        HttpResponse<String> signal = signalled.get(5, TimeUnit.SECONDS);
+        assertTrue("the signal answer: " + signal.body(), signal.body().contains(echoed));
+        probe.release.release(1);
+        waitUntil("the signalled operation returned", () -> probe.finished.get() == 1);
+        waitUntil("its permit is back",
+            () -> server.getToolPermits().availablePermits() == McpServer.TOOL_EXECUTION_PERMITS);
+
+        probe.failWith.set(new IllegalStateException("probe failure"));
+        probe.release.release(1);
+        HttpResponse<String> failure = post(server, numericToolCall(id), session, false).get(5, TimeUnit.SECONDS);
+        assertTrue("the error answer: " + failure.body(), failure.body().contains("\"error\""));
+        assertTrue("the error answer: " + failure.body(), failure.body().contains(echoed));
+    }
+
+    @Test
+    public void aCancellationNamesItsCallByTheLiteralNotByARoundedValue() throws Exception
+    {
+        CompletableFuture<HttpResponse<String>> call = post(server, numericToolCall("1.25"), session, false);
+        waitUntil("started", () -> probe.entered.get() == 1);
+        // A fraction is keyed by its text on every transport: 1.250 is another id here as on stdio and the proxy.
+        assertEmpty202(post(server, numericCancellation("1.250"), session, false).get(2, TimeUnit.SECONDS));
+        Thread.sleep(300);
+        assertFalse("1.250 does not name the call 1.25", call.isDone());
+        assertEmpty202(post(server, numericCancellation("1.25"), session, false).get(2, TimeUnit.SECONDS));
+        assertEmpty202(call.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void aCancellationWhoseIdOnlyRoundsToAnotherDoesNotSuppressThatCall() throws Exception
+    {
+        // Not 1: a double cannot tell, the id as written can.
+        String almostOne = "1." + "0".repeat(30) + "1";
+        assertEmpty202(post(server, numericCancellation(almostOne), session, false).get(2, TimeUnit.SECONDS));
+        // Longer than a mark keeps: it leaves nothing behind at all.
+        int marks = server.cancellationMarkCount();
+        String tooLong = "1." + "0".repeat(1100) + "1";
+        assertEmpty202(post(server, numericCancellation(tooLong), session, false).get(2, TimeUnit.SECONDS));
+        assertEquals("an id longer than a mark keeps leaves no mark", marks, server.cancellationMarkCount());
+
+        probe.release.release(1);
+        HttpResponse<String> answer = post(server, numericToolCall("1"), session, false).get(5, TimeUnit.SECONDS);
+        assertEquals("the call with id 1 was never cancelled: " + answer.body(), 200, answer.statusCode());
+        assertEquals(1, probe.entered.get());
+    }
+
     @Test
     public void deleteDoesNotEndAnAdmittedCallButRefusesTheSessionAfterwards() throws Exception
     {
@@ -1221,6 +1305,19 @@ public class McpServerAsyncToolCallTest
     private static String toolCall(String id)
     {
         return request("tools/call", id, "{\"name\":\"probe\",\"arguments\":{}}");
+    }
+
+    /** A tool call whose id is the JSON number written exactly as {@code idLiteral}. */
+    private static String numericToolCall(String idLiteral)
+    {
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + idLiteral
+            + ",\"method\":\"tools/call\",\"params\":{\"name\":\"probe\",\"arguments\":{}}}";
+    }
+
+    private static String numericCancellation(String idLiteral)
+    {
+        return "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":" + idLiteral
+            + ",\"reason\":\"test\"}}";
     }
 
     private static String cancellation(String id)

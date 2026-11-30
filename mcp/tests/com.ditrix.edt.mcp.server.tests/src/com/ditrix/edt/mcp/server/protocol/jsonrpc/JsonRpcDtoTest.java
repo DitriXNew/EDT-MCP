@@ -60,6 +60,75 @@ public class JsonRpcDtoTest
     }
 
     @Test
+    public void aNumericIdKeepsTheLiteralItsClientWrote()
+    {
+        // 2^53 + 1 is not a double; neither is the spelling of 1.0 or 1e2.
+        for (String literal : new String[] { "9007199254740993", "0", "1.0", "1e2", "-7", "1.250" })
+        {
+            JsonRpcRequest request =
+                JsonRpcRequest.fromJson("{\"jsonrpc\":\"2.0\",\"id\":" + literal + ",\"method\":\"ping\"}");
+            assertTrue(literal, request.getId() instanceof Number);
+            assertEquals(literal, request.getId().toString());
+            assertEquals("the id is echoed as written",
+                "{\"jsonrpc\":\"2.0\",\"id\":" + literal + ",\"result\":\"ok\"}",
+                GsonProvider.toJson(JsonRpcResponse.success(request.getId(), "ok")));
+        }
+    }
+
+    @Test
+    public void theRequestIdOfACancellationKeepsItsLiteralAndNothingElseChanges()
+    {
+        String cancelled = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\"";
+        JsonRpcRequest request = JsonRpcRequest.fromJson(cancelled
+            + ",\"params\":{\"requestId\":9007199254740993,\"reason\":\"stop\",\"count\":2,"
+            + "\"nested\":{\"requestId\":3}}}");
+        assertEquals("9007199254740993", request.getCancelledRequestId().toString());
+        assertEquals("stop", request.getParams().get("reason"));
+        assertEquals("any other number is read as before", Double.valueOf(2), request.getParams().get("count"));
+        assertEquals("only the member of params itself names a request", Double.valueOf(3),
+            ((Map<?, ?>)request.getParams().get("nested")).get("requestId"));
+
+        JsonRpcRequest named = JsonRpcRequest.fromJson(cancelled + ",\"params\":{\"requestId\":\"abc\"}}");
+        assertEquals("abc", named.getCancelledRequestId());
+        assertNull(JsonRpcRequest.fromJson(cancelled + "}").getCancelledRequestId());
+    }
+
+    @Test
+    public void anIdThatIsNotAStringOrANumberIsReadAsBefore()
+    {
+        assertNull(JsonRpcRequest.fromJson("{\"id\":null,\"method\":\"m\"}").getId());
+        assertEquals(Boolean.TRUE, JsonRpcRequest.fromJson("{\"id\":true,\"method\":\"m\"}").getId());
+        assertTrue(JsonRpcRequest.fromJson("{\"id\":[1],\"method\":\"m\"}").getId()
+            instanceof java.util.List);
+        assertTrue(JsonRpcRequest.fromJson("{\"id\":{\"a\":1},\"method\":\"m\"}").getId()
+            instanceof Map);
+        assertEquals("abc", JsonRpcRequest.fromJson("{\"id\":\"abc\",\"method\":\"m\"}").getId());
+    }
+
+    @Test
+    public void aMalformedRequestIsStillASyntaxError()
+    {
+        for (String json : new String[] { "[]", "\"text\"", "{\"params\":[]}", "{\"params\":\"x\"}", "{\"method\":{}}",
+            "{\"params\":{\"a\":1,\"a\":2}}", "{\"id\":", "{\"params\":{\"requestId\":}}" })
+        {
+            try
+            {
+                JsonRpcRequest.fromJson(json);
+                fail("expected a syntax error for " + json);
+            }
+            catch (com.google.gson.JsonSyntaxException expected)
+            {
+                // the transports answer this as an invalid request
+            }
+        }
+        assertNull(JsonRpcRequest.fromJson("null"));
+        assertNull(JsonRpcRequest.fromJson(""));
+        JsonRpcRequest sparse = JsonRpcRequest.fromJson("{\"jsonrpc\":2.0,\"unknown\":{\"x\":[1]},\"params\":null}");
+        assertEquals("a number is accepted where a string is expected, as before", "2.0", sparse.getJsonrpc());
+        assertNull(sparse.getParams());
+    }
+
+    @Test
     public void testGetStringParam()
     {
         JsonRpcRequest request = new JsonRpcRequest();

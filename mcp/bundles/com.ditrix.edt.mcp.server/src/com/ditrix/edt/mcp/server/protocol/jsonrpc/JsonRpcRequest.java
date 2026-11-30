@@ -10,14 +10,34 @@ import java.util.Map;
 
 /**
  * JSON-RPC 2.0 request object.
+ *
+ * <p>A message is read with {@link #fromJson}: a numeric {@link #getId() id}, and the
+ * {@link #getCancelledRequestId() request id} a cancellation names, are then a {@link Number} that prints
+ * the literal the client wrote. A plain Gson would hand both over as a {@code Double}, which has already
+ * lost that literal.
  */
 public class JsonRpcRequest
 {
+    /** The {@code params} member of {@code notifications/cancelled} that names the request to cancel. */
+    static final String PARAM_REQUEST_ID = "requestId"; //$NON-NLS-1$
+
     private String jsonrpc;
     private Object id;
     private String method;
     private Map<String, Object> params;
-    
+
+    /**
+     * Reads a request from a JSON-RPC message.
+     *
+     * @param json the message
+     * @return the request, or {@code null} for an empty message or the literal {@code null}
+     * @throws com.google.gson.JsonSyntaxException when the message is not a JSON-RPC request object
+     */
+    public static JsonRpcRequest fromJson(String json)
+    {
+        return JsonRpcRequestAdapter.read(json);
+    }
+
     public String getJsonrpc()
     {
         return jsonrpc;
@@ -58,6 +78,16 @@ public class JsonRpcRequest
         this.params = params;
     }
     
+    /**
+     * Gets the id of the request a {@code notifications/cancelled} names.
+     *
+     * @return {@code params.requestId} as the client wrote it, or {@code null} when the member is absent
+     */
+    public Object getCancelledRequestId()
+    {
+        return params != null ? params.get(PARAM_REQUEST_ID) : null;
+    }
+
     /**
      * Gets a string parameter value.
      */

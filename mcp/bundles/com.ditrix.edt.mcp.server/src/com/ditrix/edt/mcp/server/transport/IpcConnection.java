@@ -18,7 +18,6 @@ import com.ditrix.edt.mcp.server.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.ipc.StdioBootstrap;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
-import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
@@ -84,7 +83,7 @@ public final class IpcConnection implements AutoCloseable
         if (closed) { return; }
         long start = System.nanoTime();
         JsonRpcRequest request;
-        try { request = GsonProvider.get().fromJson(frame, JsonRpcRequest.class); }
+        try { request = JsonRpcRequest.fromJson(frame); }
         catch (RuntimeException e)
         { send(StdioBootstrap.error(JsonNull.INSTANCE, -32700, "Invalid JSON")); return; }
         if (request == null || !"2.0".equals(request.getJsonrpc()) || request.getMethod() == null)
@@ -131,8 +130,7 @@ public final class IpcConnection implements AutoCloseable
         if (McpConstants.METHOD_CANCELLED.equals(request.getMethod()))
         {
             // This connection is the session: only its own calls can be cancelled.
-            var params = request.getParams();
-            server.cancelToolCall(this, params != null ? params.get("requestId") : null); //$NON-NLS-1$
+            server.cancelToolCall(this, request.getCancelledRequestId());
             if (closed)
             {
                 // close() may have swept the marks just before this one was stored; sweep again.

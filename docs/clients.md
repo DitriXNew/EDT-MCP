@@ -110,6 +110,10 @@ on Esc), the server ends that call at once without a JSON-RPC response - over HT
 empty `202` - and lists it as interrupted in `get_mcp_history`; the EDT operation itself runs to its end.
 A history row is written when the call's outcome is decided, so it does not prove the client received
 it. A cancellation that arrives after the result was chosen changes nothing, and the result is sent.
+A cancellation names its call by the request id exactly as the client wrote it, and every answer echoes
+that id unchanged: an integer that fits in 64 bits is compared by value (`100`, `100.0` and `1e2` are one
+id; `9007199254740992` and `9007199254740993` are two), any other number by its spelling (`1.25` and
+`1.250` are two ids), a string as that string.
 This holds over HTTP, stdio and the Multi-EDT proxy, which forwards the cancellation to the EDT that
 runs the call, under that client's own session there (not to an EDT that issues no sessions: there it
 could reach another client's call). Over HTTP and the proxy a cancellation may also
@@ -126,7 +130,14 @@ answered with a tool error result that says it was not started - so retrying is 
 writes - and lists what EDT is busy with. A call keeps its slot until its EDT operation returns and its
 result is written - a cancelled one too, until the operation returns.
 The proxy answers a cancellation and `ping` at once too; its other requests, `tools/list` included,
-share its [budget of backend requests](../proxy/README.md).
+share its [budget of backend requests](../proxy/README.md). A tool call past that budget is answered with a
+tool error result that says the proxy did not forward it, so retrying is safe.
+The proxy waits 600 s for a forwarded call by default, so EDT's own 570 s answer arrives first; when a call
+the proxy has sent gets no answer at all, its error says the outcome is unknown and names the EDT - check the
+project state before repeating a write. Closing the proxy session (`DELETE /mcp`) closes that client's
+sessions on every EDT at once, which also ends its calls still waiting there for a slot.
+While an EDT does not answer the proxy's project listing (it is busy or starting), the proxy refuses a call
+that names only a project instead of guessing which EDT holds it: pass `workspacePath`, or retry shortly.
 A call still running after 570 s gets an error result that says its outcome is unknown; its result is
 attached to its `get_mcp_history` row when it finishes.
 See [destructive-operation consent](security.md#destructive-operation-consent).

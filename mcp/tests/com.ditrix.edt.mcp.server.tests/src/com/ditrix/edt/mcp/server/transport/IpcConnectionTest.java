@@ -84,6 +84,34 @@ public class IpcConnectionTest extends StdioTestSupport
         }
     }
 
+    @Test public void idsBeyondDoublePrecisionNameSeparateCallsAndAreEchoedExactly() throws Exception
+    {
+        try (var fixture = new DrainFixture())
+        {
+            fixture.connection.accept(init(1, false));
+            assertNotNull("initialize must answer", fixture.frames.poll(5, TimeUnit.SECONDS));
+            fixture.connection.accept(initialized());
+            fixture.dispatch.countDown();
+            // 2^53 and 2^53 + 1: one and the same double, two different ids. Both are registered when accept returns.
+            fixture.connection.accept(numericCall("9007199254740992"));
+            fixture.connection.accept(numericCall("9007199254740993"));
+            fixture.connection.accept("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
+                + "\"params\":{\"requestId\":9007199254740992}}");
+            fixture.finishTool.countDown();
+            String answer = fixture.frames.poll(5, TimeUnit.SECONDS);
+            assertNotNull("the call that was not cancelled answers", answer);
+            assertTrue("with its id exactly as written: " + answer, answer.contains("\"id\":9007199254740993"));
+            assertTrue(answer, JsonParser.parseString(answer).getAsJsonObject().has("result"));
+            assertNull("the cancelled call is never answered", fixture.frames.poll(300, TimeUnit.MILLISECONDS));
+        }
+    }
+
+    private static String numericCall(String idLiteral)
+    {
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + idLiteral + ",\"method\":\"tools/call\",\"params\":{\"name\":\""
+            + DrainFixture.TOOL + "\",\"arguments\":{}}}";
+    }
+
     @Test public void aDetachedWaiterDoesNotReleaseThePendingExecution() throws Exception
     {
         try (var fixture = new DrainFixture())
