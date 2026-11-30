@@ -211,6 +211,21 @@ public class ImportExistingProjectToolTest
     }
 
     @Test
+    public void testFailingLifecycleServiceStillGivesTheAlreadyImportedRefusal() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        createWorkspaceProjectAt(name, folder).open(new NullProgressMonitor());
+        FakeLifecycle lifecycle = new FakeLifecycle(true);
+        lifecycle.failing = true;
+
+        String result = ImportExistingProjectTool.executeWith(params(folder.toString()), registrar, lifecycle, 50L);
+
+        assertRefused(result, "already imported", name, "state unknown");
+        assertTrue("nothing is registered", registrar.folders.isEmpty());
+    }
+
+    @Test
     public void testClosedProjectOfTheSameFolderIsJustOpened() throws Exception
     {
         String name = unique();

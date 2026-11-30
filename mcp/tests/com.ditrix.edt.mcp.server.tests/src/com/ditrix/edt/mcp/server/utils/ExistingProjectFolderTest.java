@@ -118,6 +118,23 @@ public class ExistingProjectFolderTest
         assertFalse("kind changed", before.sameInputs(ExistingProjectFolder.inspect(folder).folder()));
     }
 
+    @Test
+    public void testSameInputsDetectsAnAddedAncillaryNature() throws Exception
+    {
+        Path folder = write(ProjectImportValidation.NATURE_EXTENSION, "Runtime-Version: 8.5.1\nBase-Project: Trade\n");
+        ExistingProjectFolder before = ExistingProjectFolder.inspect(folder).folder();
+
+        Files.writeString(folder.resolve(".project"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><projectDescription><name>Fixture</name><natures>"
+                + "<nature>org.eclipse.xtext.ui.shared.xtextNature</nature><nature>"
+                + ProjectImportValidation.NATURE_EXTENSION + "</nature><nature>org.example.ancillary</nature>"
+                + "</natures></projectDescription>", StandardCharsets.UTF_8);
+        ExistingProjectFolder after = ExistingProjectFolder.inspect(folder).folder();
+
+        assertEquals("the recognized kind is unchanged", before.kind(), after.kind());
+        assertFalse("but the nature set differs", before.sameInputs(after));
+    }
+
     private Path write(String nature, String manifestBody) throws Exception
     {
         Path folder = temporary.newFolder().toPath();

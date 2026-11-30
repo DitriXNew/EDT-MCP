@@ -269,6 +269,44 @@ public final class WorkspaceProjectImport
     }
 
     /**
+     * A project that declares a base must find that base open in the workspace: EDT cannot start a
+     * dependent project without it, and a base imported later does not repair the link.
+     *
+     * @param folder the inspected folder
+     * @return the refusal, or {@code null} when the base declaration is consistent and the base is usable
+     */
+    public static String baseProjectProblem(ExistingProjectFolder folder)
+    {
+        String base = folder.baseProject();
+        if (folder.kind() == ExistingProjectFolder.Kind.CONFIGURATION && base != null)
+        {
+            return "The configuration '" + folder.name() + "' declares Base-Project '" + base //$NON-NLS-1$ //$NON-NLS-2$
+                + "' in DT-INF/PROJECT.PMF, but a configuration depends on no other project. " //$NON-NLS-1$
+                + "Remove Base-Project there, or fix the project kind in .project, then retry."; //$NON-NLS-1$
+        }
+        if (folder.kind() == ExistingProjectFolder.Kind.EXTENSION && base == null)
+        {
+            return "The extension '" + folder.name() + "' declares no Base-Project in " //$NON-NLS-1$ //$NON-NLS-2$
+                + "DT-INF/PROJECT.PMF: an extension is linked to the configuration it extends. " //$NON-NLS-1$
+                + "Add Base-Project there (use list_projects to find the configuration), then retry."; //$NON-NLS-1$
+        }
+        if (base == null)
+        {
+            return null;
+        }
+        boolean present = WorkspacePaths.projectNameProblem(base) == null && ProjectContext.of(base).exists();
+        if (!present)
+        {
+            return "The " + folder.kind().label() + " '" + folder.name() //$NON-NLS-1$ //$NON-NLS-2$
+                + "' declares Base-Project '" + base + "' (DT-INF/PROJECT.PMF), which is not in the workspace. " //$NON-NLS-1$ //$NON-NLS-2$
+                + "Import the base project '" + base + "' first (import_existing_project on its folder), " //$NON-NLS-1$ //$NON-NLS-2$
+                + "then retry."; //$NON-NLS-1$
+        }
+        return ProjectImportValidation.validateConfigurationBase(base, folder.kind().label(),
+            new AtomicReference<>());
+    }
+
+    /**
      * Registers the folder in the live workspace as one workspace operation, so one batch yields one
      * build/start pass.
      *
@@ -279,8 +317,12 @@ public final class WorkspaceProjectImport
      */
     public static Result registerInWorkspace(ExistingProjectFolder inspected) throws CoreException
     {
+        return registerInWorkspace(ResourcesPlugin.getWorkspace(), inspected);
+    }
+
+    static Result registerInWorkspace(IWorkspace workspace, ExistingProjectFolder inspected) throws CoreException
+    {
         Path folder = inspected.path();
-        IWorkspace workspace = ResourcesPlugin.getWorkspace();
         AtomicReference<Result> imported = new AtomicReference<>();
         IWorkspaceRunnable operation = monitor -> {
             ExistingProjectFolder.Inspection fresh = ExistingProjectFolder.inspect(folder);
@@ -288,6 +330,14 @@ public final class WorkspaceProjectImport
             {
                 throw new DescriptorChangedException(".project or DT-INF/PROJECT.PMF in " + folder //$NON-NLS-1$
                     + " changed while importing; nothing was imported - call again"); //$NON-NLS-1$
+            }
+            String baseProblem = baseProjectProblem(inspected);
+            if (baseProblem != null)
+            {
+                // The base may have been closed or deleted after the caller's check; the dependent
+                // project could not start, so nothing is created.
+                throw new DescriptorChangedException("The base project changed while importing; nothing was " //$NON-NLS-1$
+                    + "imported. " + baseProblem); //$NON-NLS-1$
             }
             imported.set(register(workspace, IPath.fromOSString(folder.toString()), inspected.name(), monitor));
         };

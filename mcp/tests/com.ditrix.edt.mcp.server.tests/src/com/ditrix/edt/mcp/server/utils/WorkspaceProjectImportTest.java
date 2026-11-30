@@ -11,24 +11,38 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.UUID;
+
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.IWorkspaceRoot;
+import org.eclipse.core.resources.IWorkspaceRunnable;
 import org.eclipse.core.runtime.IPath;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.mockito.InOrder;
 
 /** The registration mechanics shared by the startup importer and import_existing_project. */
 public class WorkspaceProjectImportTest
 {
+    @Rule
+    public TemporaryFolder temporary = new TemporaryFolder();
+
     private final IWorkspace workspace = mock(IWorkspace.class);
     private final IWorkspaceRoot root = mock(IWorkspaceRoot.class);
     private final IProject project = mock(IProject.class);
@@ -68,7 +82,7 @@ public class WorkspaceProjectImportTest
         try
         {
             WorkspaceProjectImport.register(workspace, folder, "Fixture", null);
-            org.junit.Assert.fail("a changed .project must be refused");
+            fail("a changed .project must be refused");
         }
         catch (WorkspaceProjectImport.DescriptorChangedException e)
         {
@@ -99,7 +113,7 @@ public class WorkspaceProjectImportTest
         try
         {
             WorkspaceProjectImport.register(workspace, folder, "Fixture", null);
-            org.junit.Assert.fail("a project that took the name elsewhere must be refused");
+            fail("a project that took the name elsewhere must be refused");
         }
         catch (WorkspaceProjectImport.DescriptorChangedException e)
         {
@@ -234,5 +248,37 @@ public class WorkspaceProjectImportTest
         when(other.getName()).thenReturn(name);
         when(other.getLocation()).thenReturn(IPath.fromOSString(location));
         return other;
+    }
+
+    @Test
+    public void testMissingBaseProjectIsRefusedInsideTheOperationBeforeAnythingIsCreated() throws Exception
+    {
+        wire();
+        doAnswer(invocation -> {
+            ((IWorkspaceRunnable)invocation.getArgument(0)).run(null);
+            return null;
+        }).when(workspace).run(any(IWorkspaceRunnable.class), any(), anyInt(), any());
+        Path dir = temporary.newFolder().toPath();
+        Files.createDirectories(dir.resolve("DT-INF"));
+        Files.writeString(dir.resolve(".project"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><projectDescription><name>Fixture</name><natures><nature>"
+                + ProjectImportValidation.NATURE_EXTENSION + "</nature></natures></projectDescription>",
+            StandardCharsets.UTF_8);
+        String base = "NoSuchBase" + UUID.randomUUID().toString().replace("-", "");
+        Files.writeString(dir.resolve("DT-INF/PROJECT.PMF"),
+            "Manifest-Version: 1.0\nRuntime-Version: 8.5.1\nBase-Project: " + base + "\n", StandardCharsets.UTF_8);
+        ExistingProjectFolder inspected = ExistingProjectFolder.inspect(dir).folder();
+
+        try
+        {
+            WorkspaceProjectImport.registerInWorkspace(workspace, inspected);
+            fail("a missing base must refuse the registration");
+        }
+        catch (WorkspaceProjectImport.DescriptorChangedException e)
+        {
+            assertTrue(e.getStatus().getMessage(), e.getStatus().getMessage().contains(base));
+        }
+        verify(project, never()).create(any(IProjectDescription.class), any());
+        verify(project, never()).open(any());
     }
 }

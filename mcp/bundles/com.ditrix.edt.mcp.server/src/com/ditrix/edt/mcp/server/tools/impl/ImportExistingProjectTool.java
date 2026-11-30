@@ -11,7 +11,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -354,49 +353,31 @@ public class ImportExistingProjectTool implements IMcpTool
      */
     private static String baseProjectRefusal(ExistingProjectFolder folder)
     {
-        String base = folder.baseProject();
-        if (folder.kind() == ExistingProjectFolder.Kind.CONFIGURATION && base != null)
-        {
-            return ToolResult.error("The configuration '" + folder.name() + "' declares Base-Project '" + base //$NON-NLS-1$ //$NON-NLS-2$
-                + "' in DT-INF/PROJECT.PMF, but a configuration depends on no other project. " //$NON-NLS-1$
-                + "Remove Base-Project there, or fix the project kind in .project, then retry.").toJson(); //$NON-NLS-1$
-        }
-        if (folder.kind() == ExistingProjectFolder.Kind.EXTENSION && base == null)
-        {
-            return ToolResult.error("The extension '" + folder.name() + "' declares no Base-Project in " //$NON-NLS-1$ //$NON-NLS-2$
-                + "DT-INF/PROJECT.PMF: an extension is linked to the configuration it extends. " //$NON-NLS-1$
-                + "Add Base-Project there (use list_projects to find the configuration), then retry.").toJson(); //$NON-NLS-1$
-        }
-        if (base == null)
-        {
-            return null;
-        }
-        boolean present = WorkspacePaths.projectNameProblem(base) == null && ProjectContext.of(base).exists();
-        if (!present)
-        {
-            return ToolResult.error("The " + folder.kind().label() + " '" + folder.name() //$NON-NLS-1$ //$NON-NLS-2$
-                + "' declares Base-Project '" + base + "' (DT-INF/PROJECT.PMF), which is not in the workspace. " //$NON-NLS-1$ //$NON-NLS-2$
-                + "Import the base project '" + base + "' first (import_existing_project on its folder), " //$NON-NLS-1$ //$NON-NLS-2$
-                + "then retry.").toJson(); //$NON-NLS-1$
-        }
-        String baseError = ProjectImportValidation.validateConfigurationBase(base, folder.kind().label(),
-            new AtomicReference<>());
-        return baseError == null ? null : ToolResult.error(baseError).toJson();
+        String problem = WorkspaceProjectImport.baseProjectProblem(folder);
+        return problem == null ? null : ToolResult.error(problem).toJson();
     }
 
     private static String stateOf(IProject project, IImportLifecycle lifecycle)
     {
-        IImportLifecycle effective = lifecycle;
-        if (effective == null && ImportConfigurationFromXmlTool.missingLifecycleServiceError() == null)
+        try
         {
-            effective = ImportConfigurationFromXmlTool.platformLifecycle();
+            IImportLifecycle effective = lifecycle;
+            if (effective == null && ImportConfigurationFromXmlTool.missingLifecycleServiceError() == null)
+            {
+                effective = ImportConfigurationFromXmlTool.platformLifecycle();
+            }
+            if (effective == null)
+            {
+                return "state unknown"; //$NON-NLS-1$
+            }
+            return effective.isStarted(project) && effective.hasDtProject(project) ? "state: ready" //$NON-NLS-1$
+                : "state: not started yet - poll list_projects"; //$NON-NLS-1$
         }
-        if (effective == null)
+        catch (RuntimeException e)
         {
+            // A lifecycle service failing during shutdown or restart must not hide the refusal.
             return "state unknown"; //$NON-NLS-1$
         }
-        return effective.isStarted(project) && effective.hasDtProject(project) ? "state: ready" //$NON-NLS-1$
-            : "state: not started yet - poll list_projects"; //$NON-NLS-1$
     }
 
     /**

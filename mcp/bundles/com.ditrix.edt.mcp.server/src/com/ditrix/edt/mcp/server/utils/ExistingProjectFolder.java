@@ -80,12 +80,15 @@ public final class ExistingProjectFolder
     private final Path path;
     private final String name;
     private final Kind kind;
+    private final Set<String> natures;
     private final String baseProject;
     private final String runtimeVersion;
 
-    private ExistingProjectFolder(Path path, String name, Kind kind, String baseProject, String runtimeVersion)
+    private ExistingProjectFolder(Path path, String name, Kind kind, Set<String> natures, String baseProject,
+        String runtimeVersion)
     {
         this.runtimeVersion = runtimeVersion;
+        this.natures = natures;
         this.path = path;
         this.name = name;
         this.kind = kind;
@@ -124,11 +127,13 @@ public final class ExistingProjectFolder
 
     /**
      * @param other another inspection of a folder
-     * @return whether it has the same path and the same inspected inputs: name, kind, base project, runtime
+     * @return whether it has the same path and the same inspected inputs: name, the complete nature
+     *         set (so an added or removed ancillary nature counts), kind, base project, runtime
      */
     public boolean sameInputs(ExistingProjectFolder other)
     {
         return other != null && path.equals(other.path) && name.equals(other.name) && kind == other.kind
+            && natures.equals(other.natures)
             && java.util.Objects.equals(baseProject, other.baseProject)
             && java.util.Objects.equals(runtimeVersion, other.runtimeVersion);
     }
@@ -203,7 +208,7 @@ public final class ExistingProjectFolder
                 + " is unreadable or incomplete (Manifest-Version and Runtime-Version are required). " //$NON-NLS-1$
                 + "Fix or restore it, then retry."); //$NON-NLS-1$
         }
-        return new Inspection(new ExistingProjectFolder(folder, name, kind,
+        return new Inspection(new ExistingProjectFolder(folder, name, kind, Set.copyOf(natures),
             ExtensionOriginUtils.declaredBaseProjectName(headers),
             headers.get(ProjectManifest.RUNTIME_VERSION).trim()), null);
     }
