@@ -9,7 +9,7 @@ package com.ditrix.edt.mcp.server.utils.eventlog;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
@@ -53,8 +53,8 @@ public final class EventLogReader
     /** Default ceiling on the number of records scanned before the read is truncated. */
     public static final int DEFAULT_TOTAL_SCAN_CAP = 1_000_000;
 
-    /** ISO local date-time with seconds always present (the ISO_* constants drop zero seconds). */
-    private static final DateTimeFormatter MODIFIED_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+    /** ISO date-time with seconds always present and the host's UTC offset (the ISO_* constants drop zero seconds). */
+    private static final DateTimeFormatter MODIFIED_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX");
 
     /** The reference dictionary file name every legacy text-format log carries. */
     public static final String LGF_NAME = "1Cv8.lgf";
@@ -101,8 +101,9 @@ public final class EventLogReader
         public final String newestEventIso;
 
         /**
-         * Last-modified time of the newest {@code *.lgp} in the directory, ISO, in the local time
-         * zone of the host running the plugin; {@code null} when there is no partition.
+         * Last-modified time of the newest {@code *.lgp} in the directory, ISO with the UTC offset of
+         * the host running the plugin (unlike the zone-less log-local dates); {@code null} when there
+         * is no partition.
          */
         public final String logModifiedIso;
 
@@ -114,11 +115,6 @@ public final class EventLogReader
 
         /** Human-readable notes on a log that looks stale, cut short or partly undecodable; may be empty. */
         public final List<String> warnings;
-
-        public Page(List<EventRecord> records, long matchedTotal, long scanned, boolean truncated)
-        {
-            this(records, matchedTotal, scanned, truncated, null, null, 0L, false, Collections.emptyList());
-        }
 
         public Page(List<EventRecord> records, long matchedTotal, long scanned, boolean truncated,
             String newestEventIso, String logModifiedIso, long skippedRecords, boolean incompleteTail,
@@ -175,11 +171,14 @@ public final class EventLogReader
         /** Complete records dropped at decoding, across the partitions read. */
         long skipped;
 
-        /** Whether any partition ended inside a record. */
-        boolean incompleteTail;
-
         /** Newest decoded record date across the partitions read ({@code 0} = none). */
         long newestDateRaw;
+
+        /** Whether the directory's newest partition was read through to its end. */
+        boolean newestPartitionRead;
+
+        /** The partitions that ended inside a record, in the order read. */
+        final List<Path> incompleteParts = new ArrayList<>();
     }
 
     private final LgfParser lgfParser;
@@ -211,21 +210,20 @@ public final class EventLogReader
 
         // A descending ("newest first") read must walk partitions newest-first so a
         // scan-cap stop keeps the TRUE newest events; an ascending read walks oldest-first.
-        List<Path> partitions =
-            listPartitionsInRange(logDir, q.dateFromRaw, q.dateToRaw, q.descending);
+        List<Path> all = listAllPartitions(logDir);
+        Path newestPartition = newestPartition(all);
+        List<Path> partitions = selectPartitions(all, q.dateFromRaw, q.dateToRaw, q.descending);
         LgpParser lgp = new LgpParser(refs);
         Predicate<EventRecord> filter = q.asPredicate();
         Window window = new Window(q);
 
-        ScanState state = scanPartitions(partitions, lgp, filter, q.descending, window);
+        ScanState state = scanPartitions(partitions, newestPartition, lgp, filter, q.descending, window);
         List<EventRecord> pageRecords = slicePage(state.buffer, q.descending, window);
         String newestIso = state.newestDateRaw > 0 ? LgpParser.toIso(state.newestDateRaw) : null;
-        Path newestPartition = newestPartition(logDir);
         String modifiedIso = newestPartition == null ? null : modifiedIso(newestPartition);
-        List<String> warnings = buildWarnings(q, state, newestIso, modifiedIso,
-            newestPartition != null && partitions.contains(newestPartition));
+        List<String> warnings = buildWarnings(q, state, newestIso, modifiedIso, newestPartition, !partitions.isEmpty());
         return new Page(pageRecords, state.matched, state.scanned, state.truncated, newestIso, modifiedIso,
-            state.skipped, state.incompleteTail, warnings);
+            state.skipped, !state.incompleteParts.isEmpty(), warnings);
     }
 
     /**
@@ -236,31 +234,40 @@ public final class EventLogReader
      * @param state the scan accumulator
      * @param newestIso the newest decoded record date, or {@code null}
      * @param modifiedIso the last-modified time of the newest partition, or {@code null}
-     * @param newestPartitionRead whether the directory's newest partition was among those read
+     * @param newestPartition the newest partition of the directory, or {@code null}
+     * @param anyPartitionRead whether the window selected at least one partition
      * @return the warnings (possibly empty)
      */
     private static List<String> buildWarnings(EventLogQuery q, ScanState state, String newestIso,
-        String modifiedIso, boolean newestPartitionRead)
+        String modifiedIso, Path newestPartition, boolean anyPartitionRead)
     {
         List<String> warnings = new ArrayList<>();
         if (newestIso == null)
         {
-            warnings.add("No decodable events were found in the log files read.");
+            // Nothing selected (e.g. the window precedes the first partition) is an ordinary empty result.
+            if (anyPartitionRead)
+            {
+                warnings.add("No decodable events were found in the log files read.");
+            }
         }
-        else if (!state.truncated && newestPartitionRead && q.dateFromRaw > 0
-            && q.dateFromRaw > state.newestDateRaw)
+        else if (state.newestPartitionRead && q.dateFromRaw > 0 && q.dateFromRaw > state.newestDateRaw)
         {
             // The log ends before the requested window: either nothing happened or the files
-            // lack the recent tail (not flushed by 1C yet, or an outdated copy).
+            // lack the recent tail (not flushed by 1C yet, or an outdated copy). The log dates
+            // carry no time zone; the file time is in the host's zone, hence the note.
             warnings.add("The log ends at " + newestIso
-                + (modifiedIso == null ? "" : " (file modified " + modifiedIso + ")")
+                + (modifiedIso == null ? "" : " (file modified " + modifiedIso + ", host time zone)")
                 + "; there are no events after it in the files read. 1C may not have flushed"
                 + " newer events to disk yet, or logDir holds an outdated copy.");
         }
-        if (state.incompleteTail)
+        for (Path part : state.incompleteParts)
         {
-            warnings.add("A log file ends in the middle of a record (still being written or"
-                + " truncated); the last event may be missing or incomplete.");
+            String name = String.valueOf(part.getFileName());
+            warnings.add(part.equals(newestPartition)
+                ? "Log file " + name + " ends in the middle of a record (the file may still be written to);"
+                    + " the last event may be missing or incomplete."
+                : "Log file " + name + " ends in the middle of a record (a truncated copy);"
+                    + " events after that point are missing.");
         }
         if (state.skipped > 0)
         {
@@ -270,31 +277,35 @@ public final class EventLogReader
     }
 
     /**
-     * Finds the newest {@code *.lgp} of the directory (the file the log is appended to).
+     * Finds the newest partition (the file the log is appended to) among the listed ones.
      *
-     * @param logDir the log directory
-     * @return the newest partition, or {@code null} when there is none
-     * @throws EventLogException if the directory cannot be listed
+     * @param all every {@code *.lgp} path, sorted by file name
+     * @return the newest partition carrying a timestamped name, or {@code null} when there is none
      */
-    private static Path newestPartition(Path logDir) throws EventLogException
+    private static Path newestPartition(List<Path> all)
     {
-        List<Path> all = listPartitionsInRange(logDir, 0L, 99999999999999L, true);
-        return all.isEmpty() ? null : all.get(0);
+        for (int i = all.size() - 1; i >= 0; i--)
+        {
+            if (parsePartitionStart(all.get(i).getFileName().toString()) != null)
+            {
+                return all.get(i);
+            }
+        }
+        return null;
     }
 
     /**
-     * Formats a file's last-modified time as local ISO, or {@code null} when it cannot be read.
+     * Formats a file's last-modified time as ISO with the host's UTC offset.
      *
      * @param file the file
-     * @return the {@code YYYY-MM-DDThh:mm:ss} time in the host's zone, or {@code null}
+     * @return the {@code YYYY-MM-DDThh:mm:ss+hh:mm} time, or {@code null} when it cannot be read
      */
     private static String modifiedIso(Path file)
     {
         try
         {
-            LocalDateTime t = LocalDateTime.ofInstant(Files.getLastModifiedTime(file).toInstant(),
-                ZoneId.systemDefault());
-            return t.format(MODIFIED_FORMAT);
+            return OffsetDateTime.ofInstant(Files.getLastModifiedTime(file).toInstant(), ZoneId.systemDefault())
+                .format(MODIFIED_FORMAT);
         }
         catch (IOException e)
         {
@@ -355,6 +366,7 @@ public final class EventLogReader
      * page window plus the matched/scanned/truncated totals.
      *
      * @param partitions the partitions to scan, already ordered per the walk direction
+     * @param newestPartition the newest partition of the directory, or {@code null}
      * @param lgp the partition parser
      * @param filter the record filter
      * @param descending {@code true} when the newest events are wanted first
@@ -362,7 +374,7 @@ public final class EventLogReader
      * @return the accumulated scan state
      * @throws EventLogException when a partition cannot be read
      */
-    private ScanState scanPartitions(List<Path> partitions, LgpParser lgp, Predicate<EventRecord> filter,
+    private ScanState scanPartitions(List<Path> partitions, Path newestPartition, LgpParser lgp, Predicate<EventRecord> filter,
         boolean descending, Window window) throws EventLogException
     {
         // Window buffering, both bounded to O(offset+limit) (never the whole log):
@@ -387,7 +399,11 @@ public final class EventLogReader
                 });
                 state.scanned += here.tokenized;
                 state.skipped += here.skipped;
-                state.incompleteTail |= here.incompleteTail;
+                if (here.incompleteTail)
+                {
+                    state.incompleteParts.add(part);
+                }
+                state.newestPartitionRead |= part.equals(newestPartition);
                 state.newestDateRaw = Math.max(state.newestDateRaw, here.newestDateRaw);
             }
             catch (IOException e)
@@ -505,6 +521,18 @@ public final class EventLogReader
     public static List<Path> listPartitionsInRange(Path logDir, long fromRaw, long toRaw, boolean descending)
         throws EventLogException
     {
+        return selectPartitions(listAllPartitions(logDir), fromRaw, toRaw, descending);
+    }
+
+    /**
+     * Lists every {@code *.lgp} of the directory, sorted by file name (oldest first).
+     *
+     * @param logDir the log directory
+     * @return the partition paths
+     * @throws EventLogException if the directory cannot be listed
+     */
+    private static List<Path> listAllPartitions(Path logDir) throws EventLogException
+    {
         List<Path> all = new ArrayList<>();
         try (Stream<Path> stream = Files.list(logDir))
         {
@@ -516,7 +544,21 @@ public final class EventLogReader
             throw new EventLogException("Failed to list log directory " + logDir + ": " + e.getMessage(), e);
         }
         all.sort(Comparator.comparing(p -> p.getFileName().toString()));
+        return all;
+    }
 
+    /**
+     * Picks the partitions overlapping the window out of the sorted listing; see
+     * {@link #listPartitionsInRange(Path, long, long, boolean)}.
+     *
+     * @param all every {@code *.lgp} path, sorted by file name
+     * @param fromRaw inclusive window start ({@code YYYYMMDDhhmmss})
+     * @param toRaw inclusive window end ({@code YYYYMMDDhhmmss})
+     * @param descending {@code true} to return the list newest-first
+     * @return the selected partition paths
+     */
+    private static List<Path> selectPartitions(List<Path> all, long fromRaw, long toRaw, boolean descending)
+    {
         long fromDay = (fromRaw / 1000000L) * 1000000L;
         long toDay = (toRaw / 1000000L + 1) * 1000000L;
         List<Path> filtered = new ArrayList<>();

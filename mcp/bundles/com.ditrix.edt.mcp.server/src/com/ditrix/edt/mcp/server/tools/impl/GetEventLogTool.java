@@ -138,7 +138,7 @@ public class GetEventLogTool implements IMcpTool
     /** Output key: date of the newest event decoded from the files read, regardless of the filters. */
     private static final String KEY_NEWEST_EVENT = "newestEventIso"; //$NON-NLS-1$
 
-    /** Output key: last-modified time of the newest {@code *.lgp} file (host local time). */
+    /** Output key: last-modified time of the newest {@code *.lgp} file (host time with UTC offset). */
     private static final String KEY_LOG_MODIFIED = "logModifiedIso"; //$NON-NLS-1$
 
     /** Output key: records that could not be decoded and were dropped (present only when above zero). */
@@ -250,10 +250,12 @@ public class GetEventLogTool implements IMcpTool
             .booleanProperty(KEY_TRUNCATED,
                 "True if the scan hit its cap and stopped early (matched/scanned are lower bounds).") //$NON-NLS-1$
             .stringProperty(KEY_NEWEST_EVENT,
-                "Date of the newest event in the log files read, ignoring filters (ISO). Compare with " //$NON-NLS-1$
-                + "the period you asked for; omitted when no event was decoded.") //$NON-NLS-1$
+                "Date of the newest event in the log files read, ignoring filters (ISO). Log-local time of " //$NON-NLS-1$
+                + "the infobase, no time zone (like from/to). Compare with the end of the period you " //$NON-NLS-1$
+                + "asked for; omitted when no event was decoded.") //$NON-NLS-1$
             .stringProperty(KEY_LOG_MODIFIED,
-                "Last-modified time of the newest *.lgp file, ISO, host local time.") //$NON-NLS-1$
+                "Last-modified time of the newest *.lgp file, ISO with the UTC offset of the host running " //$NON-NLS-1$
+                + "EDT (not log-local time: do not compare it with newestEventIso, from or to).") //$NON-NLS-1$
             .integerProperty(KEY_SKIPPED,
                 "Records that could not be decoded and were dropped; present only when above zero.") //$NON-NLS-1$
             .booleanProperty(KEY_INCOMPLETE_TAIL,

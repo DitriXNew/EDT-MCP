@@ -492,6 +492,117 @@ public class EventLogReaderTest
         assertEquals(1, page.matchedTotal);
         assertEquals(1, page.warnings.size());
         assertTrue(page.warnings.get(0), page.warnings.get(0).contains("middle of a record"));
+        // The newest partition is the live one: named in the warning and "may still be written to".
+        assertTrue(page.warnings.get(0), page.warnings.get(0).contains("20250210000000.lgp"));
+        assertTrue(page.warnings.get(0), page.warnings.get(0).contains("may still be written to"));
+    }
+
+    @Test
+    public void tornOldPartitionWholeNewest_warnsTruncatedCopyNamingTheFile() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        String torn = evt(20260601100000L, "I", 2, 1, "b", 5);
+        Files.writeString(dir.resolve("20260601000000.lgp"),
+            "1CV8LOG(ver 2.0)\nuuid\n\n" + evt(20260601090000L, "I", 2, 1, "a", 5) + ",\n"
+                + torn.substring(0, torn.length() / 2),
+            StandardCharsets.UTF_8);
+        writeLgp(dir, "20260602000000.lgp", List.of(evt(20260602090000L, "I", 2, 1, "c", 5)));
+
+        EventLogReader.Page page = new EventLogReader().read(dir, new EventLogQuery());
+
+        assertTrue(page.incompleteTail);
+        assertEquals(1, page.warnings.size());
+        String w = page.warnings.get(0);
+        assertTrue(w, w.contains("20260601000000.lgp"));
+        assertTrue(w, w.contains("truncated copy"));
+        assertFalse(w, w.contains("may still be written to"));
+    }
+
+    @Test
+    public void everyRecordSkipped_warnsNoDecodableEvents() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        writeLgp(dir, "20260601000000.lgp", List.of(
+            "{20260601090000,N,{0,0},2,1,1}",
+            "{20260601090001,N,{0,0},2,1,1}"));
+
+        EventLogReader.Page page = new EventLogReader().read(dir, new EventLogQuery());
+
+        assertNull(page.newestEventIso);
+        assertEquals(2, page.skippedRecords);
+        assertEquals(2, page.warnings.size());
+        assertTrue(page.warnings.get(0), page.warnings.get(0).startsWith("No decodable events"));
+        assertTrue(page.warnings.get(1), page.warnings.get(1).startsWith("2 record(s)"));
+    }
+
+    @Test
+    public void recordWithUnparsableDate_countedAsSkipped() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        writeLgp(dir, "20260601000000.lgp", List.of(
+            evt(20260601090000L, "I", 2, 1, "a", 5),
+            evt(20260601100000L, "I", 2, 1, "bad", 5).replace("20260601100000", "not-a-date")));
+
+        EventLogReader.Page page = new EventLogReader().read(dir, new EventLogQuery());
+
+        assertEquals(2, page.scanned);
+        assertEquals(1, page.matchedTotal);
+        assertEquals(1, page.skippedRecords);
+        assertEquals("2026-06-01T09:00:00", page.newestEventIso);
+    }
+
+    @Test
+    public void windowBeforeFirstPartition_noPartitionRead_noWarning() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        writeLgp(dir, "20260601000000.lgp", List.of(evt(20260601090000L, "I", 2, 1, "a", 5)));
+
+        EventLogReader.Page page = new EventLogReader().read(dir, new EventLogQuery().to("2025-01-01"));
+
+        assertEquals(0, page.matchedTotal);
+        assertNull(page.newestEventIso);
+        assertTrue(page.warnings.toString(), page.warnings.isEmpty());
+    }
+
+    @Test
+    public void descendingStaleLogWithCarryOver_warnsEvenWhenScanCapStops() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        // A carry-over partition plus the newest one; both end before "from".
+        writeLgp(dir, "20260531000000.lgp", List.of(
+            evt(20260531090000L, "I", 2, 1, "a", 5),
+            evt(20260601080000L, "I", 2, 1, "b", 5)));
+        writeLgp(dir, "20260601120000.lgp", List.of(
+            evt(20260601120000L, "I", 2, 1, "c", 5),
+            evt(20260601120100L, "I", 2, 1, "d", 5)));
+
+        EventLogQuery q = new EventLogQuery().from("2026-06-01T13:00:00");
+        q.descending = true;
+        // Cap of 1: the newest partition (read first) trips it, so the older one is never read.
+        EventLogReader.Page page = new EventLogReader(new LgfParser(), 1).read(dir, q);
+
+        assertTrue(page.truncated);
+        assertEquals(0, page.matchedTotal);
+        assertEquals("2026-06-01T12:01:00", page.newestEventIso);
+        assertEquals(1, page.warnings.size());
+        assertTrue(page.warnings.get(0), page.warnings.get(0).startsWith("The log ends at 2026-06-01T12:01:00"));
+    }
+
+    @Test
+    public void modifiedTimeCarriesUtcOffset() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        writeLgp(dir, "20260601000000.lgp", List.of(evt(20260601090000L, "I", 2, 1, "a", 5)));
+
+        EventLogReader.Page page = new EventLogReader().read(dir, new EventLogQuery());
+
+        assertTrue(page.logModifiedIso, page.logModifiedIso.matches("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d([+-]\\d\\d:\\d\\d|Z)"));
     }
 
     @Test

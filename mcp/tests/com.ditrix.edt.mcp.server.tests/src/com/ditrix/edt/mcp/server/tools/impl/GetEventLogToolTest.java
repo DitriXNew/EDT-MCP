@@ -17,7 +17,9 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 
@@ -31,6 +33,9 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
  */
 public class GetEventLogToolTest
 {
+    @Rule
+    public TemporaryFolder tmp = new TemporaryFolder();
+
     @Test
     public void testName()
     {
@@ -213,36 +218,25 @@ public class GetEventLogToolTest
     public void testStaleLogSurfacesNewestEventAndWarning() throws Exception
     {
         // A log that ends before the requested period must say so instead of reading as "no events".
-        Path dir = Files.createTempDirectory("evlog-tool"); //$NON-NLS-1$
-        Path lgf = dir.resolve("1Cv8.lgf"); //$NON-NLS-1$
-        Path lgp = dir.resolve("20250210000000.lgp"); //$NON-NLS-1$
-        try
-        {
-            Files.writeString(lgf, "1CV8LOG(ver 2.0)\nuuid\n\n" //$NON-NLS-1$
-                + "{1,00000000-0000-0000-0000-000000000000,\"\",1},\n" //$NON-NLS-1$
-                + "{2,\"PC-01\",1},\n{3,\"1CV8C\",1},\n{4,\"_$Session$_.Start\",1}\n", //$NON-NLS-1$
-                StandardCharsets.UTF_8);
-            Files.writeString(lgp, "1CV8LOG(ver 2.0)\nuuid\n\n" //$NON-NLS-1$
-                + "{20261126111513,N,{0,0},1,1,1,100,1,I,\"a\",0,{0},\"\",1,1,1,5,0,{0}}\n", //$NON-NLS-1$
-                StandardCharsets.UTF_8);
-            Map<String, String> params = new HashMap<>();
-            params.put("logDir", dir.toString()); //$NON-NLS-1$
-            params.put("from", "2026-11-26T15:55:00"); //$NON-NLS-1$ //$NON-NLS-2$
+        Path dir = tmp.newFolder("evlog-tool").toPath(); //$NON-NLS-1$
+        Files.writeString(dir.resolve("1Cv8.lgf"), "1CV8LOG(ver 2.0)\nuuid\n\n" //$NON-NLS-1$ //$NON-NLS-2$
+            + "{1,00000000-0000-0000-0000-000000000000,\"\",1},\n" //$NON-NLS-1$
+            + "{2,\"PC-01\",1},\n{3,\"1CV8C\",1},\n{4,\"_$Session$_.Start\",1}\n", //$NON-NLS-1$
+            StandardCharsets.UTF_8);
+        Files.writeString(dir.resolve("20250210000000.lgp"), "1CV8LOG(ver 2.0)\nuuid\n\n" //$NON-NLS-1$ //$NON-NLS-2$
+            + "{20261126111513,N,{0,0},1,1,1,100,1,I,\"a\",0,{0},\"\",1,1,1,5,0,{0}}\n", //$NON-NLS-1$
+            StandardCharsets.UTF_8);
+        Map<String, String> params = new HashMap<>();
+        params.put("logDir", dir.toString()); //$NON-NLS-1$
+        params.put("from", "2026-11-26T15:55:00"); //$NON-NLS-1$ //$NON-NLS-2$
 
-            String result = new GetEventLogTool().execute(params);
+        String result = new GetEventLogTool().execute(params);
 
-            assertTrue(result, result.contains("\"matched\":0")); //$NON-NLS-1$
-            assertTrue(result, result.contains("\"newestEventIso\":\"2026-11-26T11:15:13\"")); //$NON-NLS-1$
-            assertTrue(result, result.contains("\"logModifiedIso\"")); //$NON-NLS-1$
-            assertTrue(result, result.contains("\"warnings\":[\"The log ends at 2026-11-26T11:15:13")); //$NON-NLS-1$
-            assertFalse(result, result.contains("\"skippedRecords\"")); //$NON-NLS-1$
-            assertFalse(result, result.contains("\"incompleteTail\"")); //$NON-NLS-1$
-        }
-        finally
-        {
-            Files.deleteIfExists(lgp);
-            Files.deleteIfExists(lgf);
-            Files.deleteIfExists(dir);
-        }
+        assertTrue(result, result.contains("\"matched\":0")); //$NON-NLS-1$
+        assertTrue(result, result.contains("\"newestEventIso\":\"2026-11-26T11:15:13\"")); //$NON-NLS-1$
+        assertTrue(result, result.contains("\"logModifiedIso\"")); //$NON-NLS-1$
+        assertTrue(result, result.contains("\"warnings\":[\"The log ends at 2026-11-26T11:15:13")); //$NON-NLS-1$
+        assertFalse(result, result.contains("\"skippedRecords\"")); //$NON-NLS-1$
+        assertFalse(result, result.contains("\"incompleteTail\"")); //$NON-NLS-1$
     }
 }

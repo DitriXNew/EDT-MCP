@@ -16,7 +16,8 @@ RESPONSE SHAPE
 JSON tool (getResponseType() == JSON); payload in r.structured:
   success:  {"success": true, "resolvedLogDir", "infobaseType", "format",
              "matched", "scanned", "returned", "limit", "offset", "truncated",
-             "newestEventIso", "logModifiedIso",           # always when a record was decoded
+             "newestEventIso",                              # when a record was decoded
+             "logModifiedIso",                              # whenever a *.lgp exists
              "skippedRecords", "incompleteTail", "warnings": [...],  # only when non-zero/true/non-empty
              "events": [{"date","severity","severityPresentation","user","computer",
                          "application","event","comment","metadata",
@@ -116,7 +117,8 @@ def test_live_query_returns_events_from_a_real_log():
                 "returned", "limit", "offset", "truncated", "events"):
         if key not in s:
             raise AssertionError("structuredContent missing %r: %r" % (key, s))
-    if s.get("scanned") and "newestEventIso" not in s:
+    undecoded = int(s.get("skippedRecords", 0)) + (1 if s.get("incompleteTail") else 0)
+    if s.get("scanned", 0) > undecoded and "newestEventIso" not in s:
         raise AssertionError("scanned records but no newestEventIso: %r" % (s,))
     if "warnings" in s and not (isinstance(s["warnings"], list) and s["warnings"]):
         raise AssertionError("warnings must be a non-empty list when present: %r" % (s,))

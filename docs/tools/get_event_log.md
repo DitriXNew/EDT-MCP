@@ -57,14 +57,14 @@ The resolved directory is echoed back as `resolvedLogDir`, and `infobaseType` re
 
 `matched` is the total number of records that passed the filters; `returned` is the size of this page; `scanned` is how many raw records were read. If the scan hits its internal cap, `truncated` is `true` and `matched`/`scanned` are lower bounds — narrow the `from`/`to` window and page through.
 
-**Check `warnings` before trusting an empty or short result.** `newestEventIso` is the date of the newest event in the log files read (ignoring filters) and `logModifiedIso` is the last-modified time of the newest `*.lgp` (host local time). `warnings` is a list of strings, present only when something is off: the log ends before the `from` you asked for (1C may not have flushed newer events to disk yet, or `logDir` holds an outdated copy - `matched: 0` then does NOT mean "no errors"), a log file ends in the middle of a record (`incompleteTail: true`, still being written or truncated), or records could not be decoded (`skippedRecords`). `skippedRecords` and `incompleteTail` appear only when non-zero / true.
+**Check `warnings` before trusting an empty or short result.** `newestEventIso` is the date of the newest event in the log files read (ignoring filters) and `logModifiedIso` is the last-modified time of the newest `*.lgp`. `newestEventIso`, `from`, `to` and every event `date` are the infobase's local log time with no time zone, while `logModifiedIso` is the time of the host running EDT with its UTC offset, so do not compare them directly. A window that only partly extends past the end of the log (`from` before it, `to` unset or after it) raises no warning: compare `newestEventIso` with the end of the window you need. `warnings` is a list of strings, present only when something is off: the log ends before the `from` you asked for (1C may not have flushed newer events to disk yet, or `logDir` holds an outdated copy - `matched: 0` then does NOT mean "no errors"), a log file ends in the middle of a record (`incompleteTail: true`, still being written or truncated), or records could not be decoded (`skippedRecords`). `skippedRecords` and `incompleteTail` appear only when non-zero / true.
 
 ## What you get
 A JSON result (`structuredContent`):
 ```
 { "success": true, "resolvedLogDir": "...", "infobaseType": "FILE", "format": "text-2.0",
   "matched": 1234, "scanned": 5000, "returned": 100, "limit": 100, "offset": 0,
-  "truncated": false, "newestEventIso": "2026-04-06T12:40:01", "logModifiedIso": "2026-04-06T12:41:10",
+  "truncated": false, "newestEventIso": "2026-04-06T12:40:01", "logModifiedIso": "2026-04-06T12:41:10+07:00",
   "events": [ { "date": "2026-04-06T12:34:56", "severity": "E",
                 "severityPresentation": "Error", "user": "Иванов", "computer": "PC-01",
                 "application": "1CV8C", "event": "_$Data$_.Post", "comment": "...",
