@@ -41,6 +41,7 @@ public class WorkspaceProjectImportTest
         when(description.getName()).thenReturn("Fixture");
         when(workspace.loadProjectDescription(any(IPath.class))).thenReturn(description);
         when(root.getProject("Fixture")).thenReturn(project);
+        when(root.getProjects(org.eclipse.core.resources.IContainer.INCLUDE_HIDDEN)).thenReturn(new IProject[0]);
     }
 
     @Test
