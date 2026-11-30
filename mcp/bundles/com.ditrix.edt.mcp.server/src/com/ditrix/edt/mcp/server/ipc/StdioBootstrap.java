@@ -210,7 +210,9 @@ public final class StdioBootstrap implements AutoCloseable
         if (id.isJsonNull())
         {
             JsonFrames.Socket current = connection.get();
-            if (current != null) { try { current.write(frame); } catch (IOException e) { disconnected(current); } }
+            String outgoing = method.equals("notifications/cancelled") ? cancellationFor(request, current) : frame;
+            if (current != null && outgoing != null)
+            { try { current.write(outgoing); } catch (IOException e) { disconnected(current); } }
             return;
         }
         if (method.equals("ping")) { send(success(id, new JsonObject())); return; }
@@ -256,6 +258,31 @@ public final class StdioBootstrap implements AutoCloseable
             String failure = launchFailure;
             send(toolError(id, failure != null ? failure : refusal));
         }
+    }
+
+    /**
+     * {@code notifications/cancelled} names the client's request id, while EDT knows the call under
+     * the {@code request-<UUID>} key {@link #forward} gave it. Rewrites the id to that key and retires
+     * the pending entry: a cancelled request is never answered. {@code null} when no request of this
+     * connection is outstanding under that id - there is nothing to cancel.
+     */
+    private String cancellationFor(JsonObject notification, JsonFrames.Socket current)
+    {
+        JsonObject params = notification.has("params") && notification.get("params").isJsonObject()
+            ? notification.getAsJsonObject("params") : null;
+        if (current == null || params == null || !params.has("requestId")) { return null; }
+        String clientId = idKey(params.get("requestId"));
+        for (var entry : pending.entrySet())
+        {
+            Pending call = entry.getValue();
+            if (call.owner() == current && idKey(call.id()).equals(clientId) && pending.remove(entry.getKey(), call))
+            {
+                JsonObject forwarded = notification.deepCopy();
+                forwarded.getAsJsonObject("params").addProperty("requestId", entry.getKey());
+                return forwarded.toString();
+            }
+        }
+        return null;
     }
 
     private void forward(JsonObject request, JsonElement id, JsonFrames.Socket current) throws IOException

@@ -70,6 +70,17 @@ public class McpServer
     private final Map<List<Object>, ActiveToolCall> callsByRequest = new ConcurrentHashMap<>();
 
     /**
+     * Cancellations that arrived before their call was registered: a client may cancel right after
+     * sending the call, and the IPC reader can take the notification before the waiter thread has
+     * registered it. Kept briefly (key to arrival time in ms) and bounded.
+     */
+    private final Map<List<Object>, Long> earlyCancellations = new ConcurrentHashMap<>();
+
+    private static final long EARLY_CANCELLATION_TTL_MS = 10_000L;
+
+    private static final int EARLY_CANCELLATION_LIMIT = 256;
+
+    /**
      * The host's shutdown channel, or {@code null} when this host has none. Armed only by the
      * headless application: the windowed IDE must never be closed by a client's request, so it
      * leaves this empty and the notification is refused in the log.
@@ -593,6 +604,12 @@ public class McpServer
         if (key != null)
         {
             callsByRequest.put(key, call);
+            Long cancelledAt = earlyCancellations.remove(key);
+            if (cancelledAt != null && System.currentTimeMillis() - cancelledAt <= EARLY_CANCELLATION_TTL_MS
+                && call.cancelByClient())
+            {
+                clearActiveToolCall(call);
+            }
         }
     }
 
@@ -618,12 +635,31 @@ public class McpServer
     {
         List<Object> key = callKey(session, requestId);
         ActiveToolCall call = key != null ? callsByRequest.get(key) : null;
-        if (call == null || !call.cancelByClient())
+        if (call == null)
+        {
+            rememberEarlyCancellation(key);
+            return false;
+        }
+        if (!call.cancelByClient())
         {
             return false;
         }
         clearActiveToolCall(call);
         return true;
+    }
+
+    private void rememberEarlyCancellation(List<Object> key)
+    {
+        if (key == null)
+        {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        earlyCancellations.values().removeIf(at -> now - at > EARLY_CANCELLATION_TTL_MS);
+        if (earlyCancellations.size() < EARLY_CANCELLATION_LIMIT)
+        {
+            earlyCancellations.put(key, now);
+        }
     }
 
     private static List<Object> callKey(Object session, Object requestId)

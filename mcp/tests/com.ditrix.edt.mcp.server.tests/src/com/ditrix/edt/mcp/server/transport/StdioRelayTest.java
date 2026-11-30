@@ -122,6 +122,54 @@ public class StdioRelayTest extends StdioTestSupport
         finally { reconnect.countDown(); release.countDown(); tools.replaceAll(saved); }
     }
 
+    @Test public void cancellationIsTranslatedToTheForwardedIdAndTheCallIsNeverAnswered() throws Exception
+    {
+        var tools = McpToolRegistry.getInstance(); var saved = tools.getAllTools();
+        var registry = new EndpointRegistry(temporary.getRoot().toPath(), temporary.newFolder().toPath());
+        var output = new ByteArrayOutputStream();
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var calls = new AtomicInteger();
+        // The test catalog knows only "read": its first call blocks, the later ones answer at once.
+        IMcpTool read = new IMcpTool() {
+            public String getName() { return "read"; }
+            public String getDescription() { return "Test read"; }
+            public String getInputSchema() { return "{\"type\":\"object\"}"; }
+            public ResponseType getResponseType() { return ResponseType.JSON; }
+            public String execute(Map<String,String> arguments) {
+                if (calls.getAndIncrement() > 0) { return "{\"text\":\"read-done\"}"; }
+                started.countDown();
+                try { release.await(5, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                return "{\"text\":\"slow-done\"}";
+            }
+        };
+        try
+        {
+            tools.replaceAll(List.of(read));
+            try (var listener = new IpcListener(registry, "test");
+                 var bootstrap = new StdioBootstrap(registry, () -> { fail("Should attach"); return null; }, output, catalog()))
+            {
+                bootstrap.accept(init(1, false)); bootstrap.accept(initialized()); bootstrap.accept(call(2, "read"));
+                assertTrue("the tool must start", started.await(5, TimeUnit.SECONDS));
+                bootstrap.accept("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}");
+                release.countDown();
+                bootstrap.accept(call(3, "read"));
+                awaitOutput(output, "read-done");
+                Thread.sleep(300);
+                var frames = new ByteArrayInputStream(output.toByteArray());
+                String frame;
+                while ((frame = JsonFrames.read(frames)) != null)
+                {
+                    var message = JsonParser.parseString(frame).getAsJsonObject();
+                    assertFalse("a cancelled request is never answered: " + frame,
+                        message.has("id") && message.get("id").isJsonPrimitive() && message.get("id").getAsInt() == 2);
+                }
+                assertFalse(output.toString(StandardCharsets.UTF_8).contains("slow-done"));
+            }
+        }
+        finally { tools.replaceAll(saved); }
+    }
+
     @Test public void relayPreservesLargeAndStringRequestIdsAndCyrillic() throws Exception
     {
         var tools = McpToolRegistry.getInstance(); var saved = tools.getAllTools();

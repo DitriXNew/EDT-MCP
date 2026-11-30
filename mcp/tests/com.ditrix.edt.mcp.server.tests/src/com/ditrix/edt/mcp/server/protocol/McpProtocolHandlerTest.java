@@ -590,6 +590,14 @@ public class McpProtocolHandlerTest
         assertNull("a notification is never answered, not even with Method not found", response);
     }
 
+    @Test
+    public void testUnknownMethodWithExplicitNullIdIsStillAnswered()
+    {
+        String response = handler.processRequest("{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"unknown/method\"}");
+        assertNotNull("an explicit null id is a request, not a notification", response);
+        assertTrue(response, response.contains("-32601"));
+    }
+
     // === Tools/List ===
 
     @Test

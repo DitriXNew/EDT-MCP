@@ -441,7 +441,9 @@ public class McpProtocolHandler
             }
 
             // A notification is never answered, not even with an error (JSON-RPC 2.0, section 4.1).
-            if (request.getId() == null)
+            // Gson reads an omitted id and an explicit "id": null alike, so the method decides:
+            // MCP notifications are exactly the notifications/* methods.
+            if (request.getId() == null && method != null && method.startsWith("notifications/")) //$NON-NLS-1$
             {
                 return null;
             }

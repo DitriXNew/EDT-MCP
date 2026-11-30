@@ -139,6 +139,24 @@ public class InterruptibleToolExecutorTest
     }
 
     @Test
+    public void cancellationThatArrivesBeforeTheCallIsAppliedWhenItRegisters() throws Exception
+    {
+        try (Call call = new Call())
+        {
+            HttpExchange cancel = notification(call.sessionId, 7);
+            call.http.handle(cancel);
+            verify(cancel).sendResponseHeaders(202, -1);
+            call.start();
+            call.awaitRequest();
+            verify(call.exchange, never()).sendResponseHeaders(anyInt(), anyLong());
+            assertTrue(call.operationThread.get().isAlive());
+            call.release.countDown();
+            call.awaitOperation();
+            assertTrue(call.completed.get());
+        }
+    }
+
+    @Test
     public void cancellationFromAnotherSessionDoesNotReachTheCall() throws Exception
     {
         try (Call call = new Call())
