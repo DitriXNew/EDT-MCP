@@ -6223,6 +6223,9 @@ public final class FormElementWriter
         }
         EObject created = extInfoClass.getEPackage().getEFactoryInstance().create(extInfoClass);
         element.eSet(feature, created); // fills an empty slot or replaces a stale (type-mismatched) holder
+        // What the stale holder already set (a positive size above all) is carried over BEFORE the
+        // defaults, exactly as syncItemExtInfo does, so only the still-missing values are defaulted.
+        copySameFeatures(existing, created);
         List<String> defaults = FormFieldExtInfoDefaults.apply(created);
         if (initializedDefaults != null)
         {

@@ -7435,6 +7435,23 @@ public class FormElementWriterTest
     }
 
     @Test
+    public void testEnsureExtInfoReplacingAStaleHolderKeepsItsPositiveSize()
+    {
+        EObject form = FormElementWriter.createContentForm(null, null, null, false);
+        EObject field = realFieldWithExtInfo(form, "HTMLDocumentField", "SpreadSheetDocFieldExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
+        EObject stale = (EObject)field.eGet(feature(field, "extInfo")); //$NON-NLS-1$
+        stale.eSet(feature(stale, "width"), Integer.valueOf(70)); //$NON-NLS-1$
+        List<String> defaults = new ArrayList<>();
+
+        EObject extInfo = FormElementWriter.ensureExtInfo(form, field, defaults);
+
+        assertEquals("HtmlFieldExtInfo", extInfo.eClass().getName()); //$NON-NLS-1$
+        assertEquals("the size the stale holder carried survives", 70, intOf(extInfo, "width")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("only the missing height is defaulted", 10, intOf(extInfo, "height")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(List.of("height=10"), defaults); //$NON-NLS-1$
+    }
+
+    @Test
     public void testATypeWithoutRequiredSizesIsLeftAlone()
     {
         for (String type : new String[] {"LabelField", "CheckBoxField", "RadioButtonField", "PictureField", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
