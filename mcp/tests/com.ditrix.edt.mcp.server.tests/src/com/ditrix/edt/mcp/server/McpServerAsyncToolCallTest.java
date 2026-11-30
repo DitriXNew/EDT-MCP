@@ -290,6 +290,8 @@ public class McpServerAsyncToolCallTest
         assertEquals("no dead call keeps a place in the queue", 0, racing.getToolPermits().queued());
         assertEquals("nor a 30 s wait timer that would keep the call and its request body", timers,
             racing.scheduledTimers());
+        assertEquals("nor does the endpoint keep tracking it: only the 8 running calls", 8,
+            racing.getDeferredHttpCalls().size());
 
         probe.release.release(200);
         waitUntil("permits recover", () -> racing.getToolPermits().availablePermits() == McpServer.TOOL_EXECUTION_PERMITS);

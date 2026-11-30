@@ -44,6 +44,8 @@ final class ForwardedCalls
     {
         private Backend backend;
         private boolean cancelled;
+        /** Set when the proxy stops waiting on the call; read by a cancellation relay waiting in its pool. */
+        private volatile boolean closed;
         private boolean sent;
         private String backendSession;
 
@@ -150,7 +152,14 @@ final class ForwardedCalls
     }
 
     /** Where a cancellation goes: the backend, under the session its call went out on. */
-    record Target(Backend backend, String session) { }
+    record Target(Backend backend, String session, Call call)
+    {
+        /** @return whether the call is still running: a cancellation for a finished one must not be sent */
+        boolean stillOpen()
+        {
+            return call == null || !call.closed;
+        }
+    }
 
     private final ConcurrentHashMap<List<Object>, Slot> slots = new ConcurrentHashMap<>();
     private final AtomicInteger marks = new AtomicInteger();
@@ -202,6 +211,10 @@ final class ForwardedCalls
      */
     void close(String proxySession, JsonElement id, Call call)
     {
+        if (call != null)
+        {
+            call.closed = true;
+        }
         List<Object> key = key(proxySession, idKey(id));
         if (key != null && call != null)
         {
@@ -285,7 +298,7 @@ final class ForwardedCalls
         }
         // A session-less backend cannot tell clients apart: a cancellation sent there could end another
         // client's call with the same id, so it is not forwarded.
-        return sent && session != null ? new Target(backendOfTarget, session) : null;
+        return sent && session != null ? new Target(backendOfTarget, session, target) : null;
     }
 
     private void pruneMarks(long now)

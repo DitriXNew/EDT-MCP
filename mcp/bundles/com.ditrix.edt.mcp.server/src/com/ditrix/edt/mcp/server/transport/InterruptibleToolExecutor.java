@@ -174,6 +174,13 @@ public class InterruptibleToolExecutor
                 server.unregisterToolCall(start.session(), call);
                 return refuse(call, Outcome.ABORTED, releasePermit, closeExecution);
             }
+            if (call.hasResponded())
+            {
+                // Ended (a cancellation) between its registration and here: its cleanup ran before it was tracked
+                // and could not take it out. Done now, or the endpoint would hold it - request body and all - for
+                // as long as the listener lives.
+                start.tracked().remove(call);
+            }
             // No deadline, no start: without it a call whose operation never returns would keep its exchange
             // and its delivery lease forever.
             scheduleDeadline(start, call, deadline);

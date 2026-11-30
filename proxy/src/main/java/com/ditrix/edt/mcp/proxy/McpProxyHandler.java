@@ -808,6 +808,12 @@ public final class McpProxyHandler implements HttpHandler
         try
         {
             CANCELLATION_RELAY.execute(() -> {
+                if (!target.stillOpen())
+                {
+                    // The call finished while this relay waited in the pool: its id may already name another request
+                    // of the client on that backend session, so the stale cancellation is dropped.
+                    return;
+                }
                 try
                 {
                     target.backend().sendNotification(rawBody, target.session());

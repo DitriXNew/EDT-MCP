@@ -66,6 +66,12 @@ public final class TrackedCalls
     }
 
     /** @return whether no call is in flight */
+    /** @return how many calls are tracked */
+    public synchronized int size()
+    {
+        return calls.size();
+    }
+
     public synchronized boolean isEmpty()
     {
         return calls.isEmpty();

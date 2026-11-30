@@ -6,9 +6,11 @@
 package com.ditrix.edt.mcp.proxy;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.net.http.HttpClient;
@@ -181,6 +183,19 @@ public class ForwardedCallsTest
         call.sending("backend-session");
         assertNotNull("the first one goes to the backend", calls.cancel("s", new JsonPrimitive(6)));
         assertNull("a repeat adds nothing to forward", calls.cancel("s", new JsonPrimitive(6)));
+    }
+
+    @Test
+    public void aCancellationRelayForAFinishedCallIsNotSent() throws Exception
+    {
+        ForwardedCalls calls = new ForwardedCalls();
+        ForwardedCalls.Call call = calls.open("s", new JsonPrimitive(8), backend);
+        call.sending("backend-session");
+        ForwardedCalls.Target target = calls.cancel("s", new JsonPrimitive(8));
+        assertTrue("the call still runs: the relay may send", target.stillOpen());
+        calls.close("s", new JsonPrimitive(8), call);
+        assertFalse("the call finished while the relay waited: its id may name another request now",
+            target.stillOpen());
     }
 
     @Test
