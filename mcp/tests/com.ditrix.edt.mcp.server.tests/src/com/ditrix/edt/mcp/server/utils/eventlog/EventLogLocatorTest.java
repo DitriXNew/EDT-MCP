@@ -417,7 +417,8 @@ public class EventLogLocatorTest
         IProject trade = namedProject("Trade"); //$NON-NLS-1$
         IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
         IInfobaseApplication infobase = infobaseApp("ib-1"); //$NON-NLS-1$
-        when(infobase.getInfobase()).thenReturn(fileRef(infobaseDir.toString()));
+        InfobaseReference ref = fileRef(infobaseDir.toString());
+        when(infobase.getInfobase()).thenReturn(ref);
         List<IInfobaseApplication> baseApplications = List.of(infobase);
         FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
         when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
