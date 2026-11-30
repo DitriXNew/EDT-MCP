@@ -62,6 +62,31 @@ public final class LgpParser
         boolean accept(EventRecord rec);
     }
 
+    /**
+     * Parse statistics of one partition: what the tokenizer and decoder saw, independent of
+     * the caller's filter. Lets the caller tell "no matching events" from "the file ended early".
+     */
+    public static final class Stats
+    {
+        /** Records tokenised (including undecodable and filtered-out ones). */
+        public long tokenized;
+
+        /** Complete records that could not be decoded (short, non-list, bad date); not the torn tail. */
+        public long skipped;
+
+        /** {@code true} when the file ended inside a record (the last record is cut short). */
+        public boolean incompleteTail;
+
+        /**
+         * {@code true} when the last complete record tokenised could not be decoded (reset by every
+         * decoded record): the partition's real end is then unknown. Earlier skips do not set it.
+         */
+        public boolean trailingUndecodable;
+
+        /** Newest decoded record date, {@code YYYYMMDDhhmmss}; {@code 0} when none was decoded. */
+        public long newestDateRaw;
+    }
+
     private final EventLogReferences refs;
 
     public LgpParser(EventLogReferences refs)
@@ -76,10 +101,10 @@ public final class LgpParser
      * @param lgp the partition file
      * @param filter an optional predicate (may be {@code null} = accept all)
      * @param sink the consumer of matching records
-     * @return the number of records tokenised (including those skipped/filtered out)
+     * @return the parse statistics (records tokenised, skipped, tail state, newest date)
      * @throws IOException on a stream failure
      */
-    public long stream(Path lgp, Predicate<EventRecord> filter, Sink sink) throws IOException
+    public Stats stream(Path lgp, Predicate<EventRecord> filter, Sink sink) throws IOException
     {
         try (InputStream in = Files.newInputStream(lgp, StandardOpenOption.READ);
             BufferedReader br =
@@ -95,19 +120,32 @@ public final class LgpParser
      * @param br a reader over the {@code .lgp} content
      * @param filter an optional predicate (may be {@code null} = accept all)
      * @param sink the consumer of matching records
-     * @return the number of records tokenised
+     * @return the parse statistics (records tokenised, skipped, tail state, newest date)
      * @throws IOException on a stream failure
      */
-    public long stream(BufferedReader br, Predicate<EventRecord> filter, Sink sink) throws IOException
+    public Stats stream(BufferedReader br, Predicate<EventRecord> filter, Sink sink) throws IOException
     {
         LgTokenizer.skipBomAndHeader(br);
         LgTokenizer tk = new LgTokenizer(br);
-        long total = 0;
+        Stats stats = new Stats();
         LgToken rec;
         while ((rec = tk.nextRecord()) != null)
         {
-            total++;
+            stats.tokenized++;
             EventRecord ev = decode(rec);
+            stats.trailingUndecodable = ev == null && !tk.endedInsideRecord();
+            if (ev == null)
+            {
+                // A record cut short by EOF is reported as incompleteTail, not as skipped.
+                if (!tk.endedInsideRecord())
+                {
+                    stats.skipped++;
+                }
+            }
+            else if (ev.dateRaw > stats.newestDateRaw)
+            {
+                stats.newestDateRaw = ev.dateRaw;
+            }
             // Single loop exit (java:S135): a non-decodable / filtered-out record simply
             // never reaches the sink; only a sink refusal stops the stream.
             boolean matches = ev != null && (filter == null || filter.test(ev));
@@ -116,7 +154,8 @@ public final class LgpParser
                 break;
             }
         }
-        return total;
+        stats.incompleteTail = tk.endedInsideRecord();
+        return stats;
     }
 
     /**
