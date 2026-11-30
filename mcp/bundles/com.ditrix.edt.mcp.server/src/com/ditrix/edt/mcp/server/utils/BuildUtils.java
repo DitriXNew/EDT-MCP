@@ -223,6 +223,45 @@ public final class BuildUtils
     }
 
     /**
+     * Whether Eclipse's "Build Automatically" is on, without the fail-open of {@link #isAutoBuilding()}.
+     *
+     * @return the setting
+     * @throws IllegalStateException when the setting cannot be read: the state is unknown, not "on"
+     */
+    public static boolean isAutoBuildingOrThrow()
+    {
+        try
+        {
+            return ResourcesPlugin.getWorkspace().isAutoBuilding();
+        }
+        catch (RuntimeException e) // NOSONAR rethrown typed: the caller fails closed
+        {
+            throw new IllegalStateException("the auto-build setting cannot be read", e); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * A non-blocking probe: whether the project's derived data is idle and fully computed, i.e. nothing it has
+     * seen (a save whose validation is queued included) is still waiting to be validated. Never waits.
+     *
+     * @param project the project
+     * @return {@code true} only when the project is idle and fully computed; {@code false} when it is not or
+     *         cannot be asked
+     */
+    public static boolean isProjectValidated(IProject project)
+    {
+        try
+        {
+            IDerivedDataManager ddManager = resolveDerivedDataManager(project);
+            return ddManager != null && ddManager.isIdle() && ddManager.isAllComputed();
+        }
+        catch (RuntimeException e) // NOSONAR a failed probe is "not validated"
+        {
+            return false;
+        }
+    }
+
+    /**
      * {@link #awaitWorkspaceBuild} over any job manager and families; package-visible so a test can
      * drive it with its own job family, or a stand-in job manager, instead of the live build.
      *

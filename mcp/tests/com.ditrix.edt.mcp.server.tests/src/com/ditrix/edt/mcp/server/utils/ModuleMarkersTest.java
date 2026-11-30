@@ -44,6 +44,8 @@ public class ModuleMarkersTest
     private static final class Scripted implements ModuleMarkers.Environment
     {
         boolean autoBuilding = true;
+        RuntimeException autoBuildingFailure;
+        boolean validated = true;
         BuildUtils.BuildWait build = BuildUtils.BuildWait.DRAINED;
         boolean derivedDataDone = true;
         List<Entry> after = new ArrayList<>();
@@ -57,7 +59,17 @@ public class ModuleMarkersTest
         @Override
         public boolean autoBuilding()
         {
+            if (autoBuildingFailure != null)
+            {
+                throw autoBuildingFailure;
+            }
             return autoBuilding;
+        }
+
+        @Override
+        public boolean validated(String projectName)
+        {
+            return validated;
         }
 
         @Override
@@ -259,6 +271,57 @@ public class ModuleMarkersTest
         assertTrue(ModuleMarkers.baseline(env, PROJECT, MODULE, false).isEmpty());
         env.readFailure = new IllegalStateException("boom"); //$NON-NLS-1$
         assertNull(ModuleMarkers.baseline(env, PROJECT, MODULE, true));
+    }
+
+    @Test
+    public void aBaselineTakenWhileEdtIsStillValidatingIsUnknown()
+    {
+        Scripted env = new Scripted();
+        env.validated = false;
+        env.after = Arrays.asList(entry("a", "m", 1)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(ModuleMarkers.baseline(env, PROJECT, MODULE, true));
+        assertTrue(env.readTimeouts.isEmpty());
+        // A module that does not exist yet has no markers to be unvalidated.
+        assertTrue(ModuleMarkers.baseline(env, PROJECT, MODULE, false).isEmpty());
+    }
+
+    @Test
+    public void anUnreadableAutoBuildSettingFailsClosed()
+    {
+        Scripted env = new Scripted();
+        env.autoBuildingFailure = new IllegalStateException("no workspace"); //$NON-NLS-1$
+        Report report = collect(env, Collections.<Entry> emptyList());
+        assertEquals(Reason.VALIDATION_UNOBSERVABLE, report.reason());
+        assertEquals(0, env.derivedDataWaits);
+    }
+
+    @Test
+    public void anAdoptedModuleStepThatMayHaveHiddenAFailedBuildIsIncomplete()
+    {
+        Scripted env = new Scripted();
+        Report report = ModuleMarkers.collect(env, PROJECT, MODULE, Collections.<Entry> emptyList(), BUDGET_MS, true,
+            () -> true);
+        assertEquals(Reason.VALIDATION_UNOBSERVABLE, report.reason());
+    }
+
+    @Test
+    public void aModuleSavedAgainAfterTheWriteIsIncompleteAndNamesNoNewMarkers()
+    {
+        Scripted env = new Scripted();
+        env.after = Arrays.asList(entry("a", "m", 1)); //$NON-NLS-1$ //$NON-NLS-2$
+        Report report = ModuleMarkers.collect(env, PROJECT, MODULE, Collections.<Entry> emptyList(), BUDGET_MS,
+            false, () -> false);
+        assertEquals(Reason.VALIDATION_UNOBSERVABLE, report.reason());
+        assertEquals(-1, report.newMarkerCount());
+        assertEquals(1, report.markerCount());
+    }
+
+    @Test
+    public void markersAreMatchedByTheShortUidWhenTheSymbolicIdDiffers()
+    {
+        Entry before = new Entry(MarkerSeverity.MINOR, "SU23", "SU23", "m", Integer.valueOf(3)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Entry after = new Entry(MarkerSeverity.MINOR, "doc-comment-type", "SU23", "m", Integer.valueOf(3)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(ModuleMarkers.newEntries(Arrays.asList(before), Arrays.asList(after)).isEmpty());
     }
 
     @Test

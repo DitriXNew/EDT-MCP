@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
@@ -33,7 +34,7 @@ import com.ditrix.edt.mcp.server.Activator;
  * {@code get_project_errors modulePaths} uses, so the two always agree. That reading is a handful of map
  * reads per marker and needs no BM transaction (the object presentation is not read).
  * <p>
- * {@code newMarkers} is a multiset difference by {@code checkId + message}: the line is NOT part of the key
+ * {@code newMarkers} is a multiset difference by {@code short check UID + message}: the line is NOT part of the key
  * because the edit itself shifts lines. A marker of the "before" snapshot cancels one marker of the same key
  * "after"; what is left is new. A message that names a line or a name the edit changed therefore reads as a
  * fixed marker plus a new one.
@@ -99,6 +100,8 @@ public final class ModuleMarkers
     {
         final MarkerSeverity severity;
         final String checkId;
+        /** The marker's own short check UID: stable, unlike the symbolic id the check repository may fail to resolve. */
+        final String checkUid;
         final String message;
         final Integer line;
 
@@ -110,24 +113,52 @@ public final class ModuleMarkers
          */
         public Entry(MarkerSeverity severity, String checkId, String message, Integer line)
         {
+            this(severity, checkId, null, message, line);
+        }
+
+        /**
+         * @param severity the severity, may be {@code null}
+         * @param checkId the symbolic check id (display), else the short UID; may be {@code null}
+         * @param checkUid the marker's short check UID (comparison identity); {@code null} when unknown
+         * @param message the marker message; {@code null} reads as empty
+         * @param line the 1-based line, or {@code null}
+         */
+        public Entry(MarkerSeverity severity, String checkId, String checkUid, String message, Integer line)
+        {
             this.severity = severity;
             this.checkId = checkId == null ? "" : checkId; //$NON-NLS-1$
+            this.checkUid = checkUid == null ? "" : checkUid; //$NON-NLS-1$
             this.message = message == null ? "" : message; //$NON-NLS-1$
             this.line = line;
         }
 
-        /** @return what identifies the marker across an edit: check id and message, never the line */
+        /**
+         * @return what identifies the marker across an edit: the short check UID (the symbolic id only when the
+         *         marker has none) and the message, never the line
+         */
         String key()
         {
-            return checkId + '\u0000' + message;
+            return (checkUid.isEmpty() ? checkId : checkUid) + '\u0000' + message;
         }
     }
 
     /** The platform calls, behind a seam so the decision can be tested without a live EDT. */
     public interface Environment
     {
-        /** @return whether Eclipse's automatic build is on */
+        /**
+         * @return whether Eclipse's automatic build is on
+         * @throws RuntimeException when the setting cannot be read (the state is then unknown, not "on")
+         */
         boolean autoBuilding();
+
+        /**
+         * A non-blocking probe: whether EDT has finished validating what it has seen of the project, so a marker
+         * read now is the validated state of the module and not a half-computed one.
+         *
+         * @param projectName the project
+         * @return {@code true} only when the project's derived data is idle and fully computed
+         */
+        boolean validated(String projectName);
 
         /**
          * Waits, bounded, for the workspace build the write scheduled.
@@ -269,7 +300,8 @@ public final class ModuleMarkers
      * @param projectName the project
      * @param modulePath the src/-relative module path
      * @param moduleExists whether the module file exists now
-     * @return the snapshot, or {@code null} when it could not be read (then {@code newMarkers} is not offered)
+     * @return the snapshot, or {@code null} when it could not be read or EDT was still validating the project
+     *         (then {@code newMarkers} is not offered)
      */
     public static List<Entry> baseline(Environment env, String projectName, String modulePath,
         boolean moduleExists)
@@ -280,6 +312,15 @@ public final class ModuleMarkers
         }
         try
         {
+            if (!env.validated(projectName))
+            {
+                // A save whose validation is still queued (an editor save just before this write): the ready
+                // markers do not describe the module the write started from, so newMarkers would credit that
+                // save's markers to this write. Unknown, not invented.
+                Activator.logInfo("Markers of " + modulePath + " before the write not taken: EDT is still " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "validating the project"); //$NON-NLS-1$
+                return null;
+            }
             return env.read(projectName, modulePath, MIN_READ_MS);
         }
         catch (RuntimeException e)
@@ -307,14 +348,48 @@ public final class ModuleMarkers
     public static Report collect(Environment env, String projectName, String modulePath, List<Entry> before,
         long budgetMs)
     {
+        return collect(env, projectName, modulePath, before, budgetMs, false, () -> true);
+    }
+
+    /**
+     * {@link #collect(Environment, String, String, List, long)} with the two facts only the writer knows.
+     *
+     * @param env the platform seam
+     * @param projectName the project
+     * @param modulePath the src/-relative module path
+     * @param before the snapshot of {@link #baseline}, or {@code null} when it is unknown
+     * @param budgetMs the time to wait for the build and the validation together
+     * @param buildMayBeHidden whether a step between the write and this call (the adopted-module export) ran long
+     *        enough that a failed build completed meanwhile could no longer be seen: the report is then incomplete
+     * @param stillWritten asked after the closing read: whether the module still holds the written revision; when
+     *        it does not (another save landed), the markers may belong to that save, so the report is incomplete
+     *        and names no new markers
+     * @return the report
+     */
+    public static Report collect(Environment env, String projectName, String modulePath, List<Entry> before,
+        long budgetMs, boolean buildMayBeHidden, BooleanSupplier stillWritten)
+    {
         long deadlineAtMs = nowMs() + budgetMs;
         boolean pending = false;
-        boolean unobservable = false;
+        boolean unobservable = buildMayBeHidden;
         boolean readFailed = false;
-        boolean autoBuildOff = !safeAutoBuilding(env);
+        boolean autoBuildOff = false;
+        boolean autoBuildUnknown = false;
         try
         {
-            if (!autoBuildOff)
+            autoBuildOff = !env.autoBuilding();
+        }
+        catch (RuntimeException e)
+        {
+            // Fail closed: an unreadable setting is neither "on" nor "off"; nothing established that this write
+            // scheduled a validation.
+            unobservable = true;
+            autoBuildUnknown = true;
+            Activator.logWarning("Could not read the auto-build setting: " + e); //$NON-NLS-1$
+        }
+        try
+        {
+            if (!autoBuildOff && !autoBuildUnknown)
             {
                 BuildUtils.BuildWait built = env.awaitBuild(budgetMs);
                 if (built == BuildUtils.BuildWait.FAILED)
@@ -326,7 +401,7 @@ public final class ModuleMarkers
                     pending = true;
                 }
             }
-            if (!autoBuildOff && !pending && !unobservable)
+            if (!autoBuildOff && !autoBuildUnknown && !pending && !unobservable)
             {
                 long remainingMs = deadlineAtMs - nowMs();
                 pending = remainingMs < MIN_USEFUL_WAIT_MS || !env.awaitDerivedData(projectName, remainingMs);
@@ -357,8 +432,15 @@ public final class ModuleMarkers
             afterKnown = false;
             Activator.logWarning("Could not read the markers of " + modulePath + " after the write: " + e); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        boolean sameRevision = afterKnown && safeStillWritten(stillWritten);
+        if (afterKnown && !sameRevision)
+        {
+            // Another save landed after the write: the markers read may be that save's.
+            unobservable = true;
+            Activator.logInfo("The module " + modulePath + " changed after the write: markers not attributed"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
         Reason reason = reasonOf(readFailed, autoBuildOff, unobservable, pending, safeChecksDisabled(env));
-        List<Entry> added = before == null || !afterKnown ? null : newEntries(before, after);
+        List<Entry> added = before == null || !afterKnown || !sameRevision ? null : newEntries(before, after);
         Activator.logInfo("Module validation of " + modulePath + " in " + projectName + ": " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + (reason == null ? "complete" : reason.wire()) + ", " + after.size() + " marker(s) (budget " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + budgetMs + "ms)"); //$NON-NLS-1$
@@ -442,15 +524,15 @@ public final class ModuleMarkers
         return System.nanoTime() / 1_000_000L;
     }
 
-    private static boolean safeAutoBuilding(Environment env)
+    private static boolean safeStillWritten(BooleanSupplier stillWritten)
     {
         try
         {
-            return env.autoBuilding();
+            return stillWritten.getAsBoolean();
         }
         catch (RuntimeException e)
         {
-            return true;
+            return false;
         }
     }
 
@@ -600,7 +682,13 @@ public final class ModuleMarkers
         @Override
         public boolean autoBuilding()
         {
-            return BuildUtils.isAutoBuilding();
+            return BuildUtils.isAutoBuildingOrThrow();
+        }
+
+        @Override
+        public boolean validated(String projectName)
+        {
+            return BuildUtils.isProjectValidated(ProjectContext.of(projectName).project());
         }
 
         @Override
@@ -671,7 +759,7 @@ public final class ModuleMarkers
                 if (row != null)
                 {
                     String checkId = row.checkId != null && !row.checkId.isEmpty() ? row.checkId : row.checkCode;
-                    entries.add(new Entry(marker.getSeverity(), checkId, row.message, row.line));
+                    entries.add(new Entry(marker.getSeverity(), checkId, row.checkCode, row.message, row.line));
                 }
             });
             return entries;

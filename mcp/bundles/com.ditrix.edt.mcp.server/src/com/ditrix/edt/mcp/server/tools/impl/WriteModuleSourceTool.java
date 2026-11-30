@@ -727,7 +727,23 @@ public class WriteModuleSourceTool implements IMcpTool
                 // the modify rule and every transaction.
                 markerReport(req.awaitMarkers, !readMarkers && req.awaitMarkers, req.modulePath,
                     () -> ModuleMarkers.collect(ModuleMarkers.PLATFORM, req.projectName, req.modulePath,
-                        markersBefore[0], WrittenObjectMarkers.VALIDATION_BUDGET_MS))));
+                        markersBefore[0], WrittenObjectMarkers.VALIDATION_BUDGET_MS,
+                        // An adopted module's export read-back may have outlived a failed build.
+                        moduleState.outcome() != AdoptedModuleState.Outcome.NOT_APPLICABLE,
+                        () -> moduleStillHolds(file, contentHash)))));
+    }
+
+    /** Whether the module still holds the revision this call wrote (nobody saved it since). */
+    private static boolean moduleStillHolds(IFile file, String writtenHash)
+    {
+        try
+        {
+            return writtenHash != null && writtenHash.equals(ContentHash.of(BslModuleUtils.readFileText(file)));
+        }
+        catch (Exception e)
+        {
+            return false;
+        }
     }
 
     @SuppressWarnings("unchecked")

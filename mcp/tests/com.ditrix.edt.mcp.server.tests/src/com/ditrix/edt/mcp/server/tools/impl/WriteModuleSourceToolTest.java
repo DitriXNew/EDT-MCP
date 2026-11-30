@@ -3025,6 +3025,12 @@ public class WriteModuleSourceToolTest
             }
 
             @Override
+            public boolean validated(String projectName)
+            {
+                return true;
+            }
+
+            @Override
             public BuildUtils.BuildWait awaitBuild(long timeoutMs)
             {
                 return BuildUtils.BuildWait.DRAINED;
