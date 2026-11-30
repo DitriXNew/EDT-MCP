@@ -7,6 +7,8 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 
 import org.eclipse.core.resources.IFile;
@@ -182,16 +184,7 @@ public final class ExtensionOriginUtils
             {
                 return DeclaredBaseProject.UNREADABLE;
             }
-            // Manifest-Version and Runtime-Version are mandatory in every DT project kind (verified
-            // on configuration, extension, external-objects and a freshly created external-objects
-            // project). Their absence means this is not a complete manifest, however well it parsed.
-            if (isBlank(headers.get(ProjectManifest.MANIFEST_VERSION))
-                || isBlank(headers.get(ProjectManifest.RUNTIME_VERSION)))
-            {
-                return DeclaredBaseProject.UNREADABLE;
-            }
-            return isBlank(headers.get(ProjectManifest.BASE_PROJECT))
-                ? DeclaredBaseProject.NONE : DeclaredBaseProject.DECLARED;
+            return classifyManifest(headers);
         }
         catch (Exception e)
         {
@@ -202,6 +195,57 @@ public final class ExtensionOriginUtils
                 + project.getName(), e);
             return DeclaredBaseProject.UNREADABLE;
         }
+    }
+
+    /**
+     * Classifies already-parsed {@code DT-INF/PROJECT.PMF} headers.
+     * <p>
+     * Manifest-Version and Runtime-Version are mandatory in every DT project kind (verified on
+     * configuration, extension, external-objects and a freshly created external-objects project).
+     * Their absence means this is not a complete manifest, however well it parsed.
+     *
+     * @param headers the parsed manifest headers (may be {@code null})
+     * @return {@link DeclaredBaseProject#UNREADABLE} for an incomplete manifest, otherwise whether
+     *     a {@code Base-Project} is declared
+     */
+    public static DeclaredBaseProject classifyManifest(Map<String, String> headers)
+    {
+        if (headers == null || isBlank(headers.get(ProjectManifest.MANIFEST_VERSION))
+            || isBlank(headers.get(ProjectManifest.RUNTIME_VERSION)))
+        {
+            return DeclaredBaseProject.UNREADABLE;
+        }
+        return isBlank(headers.get(ProjectManifest.BASE_PROJECT))
+            ? DeclaredBaseProject.NONE : DeclaredBaseProject.DECLARED;
+    }
+
+    /**
+     * Reads {@code DT-INF/PROJECT.PMF} headers straight from a project folder, for a project that
+     * is not in the workspace yet.
+     *
+     * @param manifest the manifest file path
+     * @return the parsed headers, or {@code null} when the file is missing or cannot be parsed
+     */
+    public static Map<String, String> readManifestHeaders(Path manifest)
+    {
+        try (InputStream contents = Files.newInputStream(manifest))
+        {
+            return ProjectManifest.parseProjectManifest(contents);
+        }
+        catch (Exception e) // NOSONAR an unreadable manifest is reported as "not proven" by the caller
+        {
+            return null;
+        }
+    }
+
+    /**
+     * @param headers parsed manifest headers (may be {@code null})
+     * @return the trimmed {@code Base-Project} value, or {@code null} when none is declared
+     */
+    public static String declaredBaseProjectName(Map<String, String> headers)
+    {
+        String base = headers == null ? null : headers.get(ProjectManifest.BASE_PROJECT);
+        return isBlank(base) ? null : base.trim();
     }
 
     /**
@@ -226,9 +270,7 @@ public final class ExtensionOriginUtils
             {
                 return null;
             }
-            Map<String, String> headers = parseManifest(manifestFile);
-            String base = headers == null ? null : headers.get(ProjectManifest.BASE_PROJECT);
-            return isBlank(base) ? null : base.trim();
+            return declaredBaseProjectName(parseManifest(manifestFile));
         }
         catch (Exception e) // NOSONAR a name for a message only: an unreadable manifest names nothing
         {

@@ -1,0 +1,225 @@
+"""
+e2e tests for import_existing_project (kind: action).
+
+THE TOOL (ImportExistingProjectTool, getResponseType() == MARKDOWN):
+Registers an EXISTING EDT project folder (.project, DT-INF/PROJECT.PMF, src/) in the workspace
+IN PLACE - File > Import > Existing Projects into Workspace - and waits for EDT to start it.
+The project name comes from .project; nothing is copied, renamed or deleted.
+
+THE FIXTURES. The committed fixtures are already loaded in the workspace, so they are never
+imported again. Each test copies a small fixture (tests/ExternalObjects, tests/tests) into a
+throw-away folder made with tempfile.mkdtemp - NOT under tests/*, which the harness cleans with
+git clean - gives the copy a unique project name and imports that. Python and EDT run in one
+container on the stand, so the temp folder is visible to both. The throw-away project is
+unregistered with delete_project(deleteContent=false) and the folder removed in finally.
+
+Refusals (each decided BEFORE anything is created, so each test also proves the workspace did not
+change): relative path, missing path, a file, no .project, no PROJECT.PMF, no 1C nature, a taken
+name, an already imported folder, a missing Base-Project.
+
+Every test asserts assert_no_diff(): nothing here may touch the committed fixtures.
+"""
+
+import os
+import re
+import shutil
+import tempfile
+import uuid
+
+from harness import (
+    call,
+    assert_ok,
+    assert_error,
+    assert_error_quality,
+    assert_contains,
+    assert_not_contains,
+    assert_no_diff,
+    settle_or_fail,
+    e2e_test,
+    PROJECT,
+    PROJECT_DIR,
+    REPO_ROOT,
+    EXT_OBJECTS_REL,
+    TESTS_PROJECT_REL,
+)
+
+TOOL = "import_existing_project"
+
+
+def _unique_name():
+    return "ZZImportExisting" + uuid.uuid4().hex[:8]
+
+
+def _clone(source_rel, name, base=None, strip=()):
+    """Copy a fixture project into a fresh temp folder under a new project name.
+
+    @param base replacement Base-Project for PROJECT.PMF, or None to keep the fixture's
+    @param strip relative paths inside the copy to remove (to build an invalid folder)
+    @return (temp root, project folder); the caller removes the temp root
+    """
+    root = tempfile.mkdtemp(prefix="edt_impex_")
+    folder = os.path.join(root, name)
+    shutil.copytree(os.path.join(REPO_ROOT, *source_rel.split("/")), folder,
+                    ignore=shutil.ignore_patterns(".git*"))
+    descriptor = os.path.join(folder, ".project")
+    with open(descriptor, encoding="utf-8") as handle:
+        text = handle.read()
+    text = re.sub(r"<name>[^<]*</name>", "<name>%s</name>" % name, text, count=1)
+    with open(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    if base is not None:
+        manifest = os.path.join(folder, "DT-INF", "PROJECT.PMF")
+        with open(manifest, encoding="utf-8") as handle:
+            text = handle.read()
+        text = re.sub(r"(?m)^Base-Project:.*$", "Base-Project: " + base, text)
+        with open(manifest, "w", encoding="utf-8") as handle:
+            handle.write(text)
+    for rel in strip:
+        target = os.path.join(folder, *rel.split("/"))
+        if os.path.isdir(target):
+            shutil.rmtree(target)
+        elif os.path.exists(target):
+            os.remove(target)
+    return root, folder
+
+
+def _cleanup(name, root):
+    """Unregister the throw-away project (files kept), then remove its temp folder."""
+    call("delete_project", {"projectName": name, "deleteContent": False, "confirm": True})
+    shutil.rmtree(root, ignore_errors=True)
+
+
+def _row(list_projects_text, name):
+    """The cells of the list_projects row for `name`, or None."""
+    for line in list_projects_text.splitlines():
+        line = line.strip()
+        if not line.startswith("|") or set(line) <= set("|- "):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if cells and cells[0] == name:
+            return cells
+    return None
+
+
+def _assert_not_in_workspace(name, ctx):
+    assert _row(call("list_projects", {}).text, name) is None, \
+        "a refused import must leave no project %s [%s]" % (name, ctx)
+
+
+@e2e_test(tool=TOOL, kind="action")
+def test_a_project_folder_is_imported_in_place_and_unregistered_without_losing_files():
+    name = _unique_name()
+    root, folder = _clone(EXT_OBJECTS_REL, name)
+    try:
+        result = call(TOOL, {"path": folder})
+        assert_ok(result, "import the copied project folder")
+        assert_contains(result.text, "project: " + name, "front matter names the project")
+        assert_contains(result.text, folder, "the answer names the folder it registered")
+        assert_contains(result.text, "kind: external objects", "the kind comes from the natures")
+        assert_contains(result.text, "baseProject: " + PROJECT, "the declared base is reported")
+        assert ("state: ready" in result.text) or ("state: importing" in result.text), \
+            "front matter must state what EDT was observed doing:\n" + result.text
+        settle_or_fail("the list_projects ground-truth check of the imported project")
+
+        # Ground truth independent of the tool's own answer: the workspace holds the project
+        # AT the original folder - in place, nothing copied into the workspace directory.
+        row = _row(call("list_projects", {}).text, name)
+        assert row is not None, "the imported project must appear in list_projects"
+        assert row[1].lower() == "ready", "the imported project must reach ready, row: %r" % row
+        assert os.path.realpath(row[2]) == os.path.realpath(folder), \
+            "the project must live at the imported folder, row: %r" % row
+
+        # A second import of the same folder is refused and says why.
+        again = call(TOOL, {"path": folder})
+        error = assert_error(again, "import the same folder twice")
+        assert_error_quality(error, names=[name], suggests=["already imported"])
+
+        # delete_project with deleteContent=true must name the folder it would erase, and say
+        # that it lies outside the workspace: this is the guard for a git clone.
+        preview = call("delete_project", {"projectName": name, "deleteContent": True})
+        assert_ok(preview, "preview of a content delete")
+        assert_contains(preview.text, folder, "the preview names the folder that would be erased")
+        assert_contains(preview.text, "OUTSIDE", "the preview warns that the folder is outside the workspace")
+        assert os.path.isdir(folder), "a preview deletes nothing"
+
+        gone = call("delete_project", {"projectName": name, "deleteContent": False, "confirm": True})
+        assert_ok(gone, "unregister the project, keeping its files")
+        assert os.path.isfile(os.path.join(folder, ".project")), \
+            "deleteContent=false must keep the project folder"
+        _assert_not_in_workspace(name, "after unregistering")
+    finally:
+        _cleanup(name, root)
+    assert_no_diff("importing a copy changes no fixture")
+
+
+@e2e_test(tool=TOOL, kind="action")
+def test_a_path_that_is_not_an_importable_project_folder_is_refused():
+    name = _unique_name()
+    root, folder = _clone(EXT_OBJECTS_REL, name)
+    broken = {}
+    try:
+        broken["no_pmf"] = _clone(EXT_OBJECTS_REL, _unique_name(), strip=("DT-INF",))
+        # A folder whose .project declares no 1C nature is a plain Eclipse project.
+        plain_root, plain = _clone(EXT_OBJECTS_REL, _unique_name())
+        broken["plain"] = (plain_root, plain)
+        descriptor = os.path.join(plain, ".project")
+        with open(descriptor, encoding="utf-8") as handle:
+            text = handle.read()
+        text = re.sub(r"\s*<nature>com\._1c[^<]*</nature>", "", text)
+        with open(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        no_descriptor_root, no_descriptor = _clone(EXT_OBJECTS_REL, _unique_name(), strip=(".project",))
+        broken["no_project"] = (no_descriptor_root, no_descriptor)
+        a_file = os.path.join(folder, ".project")
+
+        cases = [
+            ("relative path", {"path": "some/relative/folder"}, ["absolute"]),
+            ("missing path", {"path": os.path.join(root, "does_not_exist")}, ["does not exist"]),
+            ("a file", {"path": a_file}, ["not a directory"]),
+            ("the parent of a project", {"path": root}, [".project"]),
+            ("no .project", {"path": no_descriptor}, [".project"]),
+            ("no PROJECT.PMF", {"path": broken["no_pmf"][1]}, ["PROJECT.PMF"]),
+            ("no 1C nature", {"path": plain}, ["nature"]),
+        ]
+        for label, args, fragments in cases:
+            error = assert_error(call(TOOL, args), label)
+            assert_error_quality(error, suggests=fragments, ctx=label)
+        assert_not_contains(call("list_projects", {}).text, "ZZImportExisting",
+                            "no refused import may leave a project behind")
+        error = assert_error(call(TOOL, {}), "the path argument is required")
+        assert_error_quality(error, names=["path"], ctx="missing argument")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        for pair in broken.values():
+            shutil.rmtree(pair[0], ignore_errors=True)
+    assert_no_diff("refused imports change no fixture")
+
+
+@e2e_test(tool=TOOL, kind="action")
+def test_a_taken_name_and_an_already_loaded_folder_are_refused():
+    # A copy whose .project says TestConfiguration: the name is taken by the loaded fixture.
+    root, folder = _clone(EXT_OBJECTS_REL, PROJECT)
+    try:
+        error = assert_error(call(TOOL, {"path": folder}), "import under a taken name")
+        assert_error_quality(error, names=[PROJECT], suggests=["already exists", "does not rename"])
+        assert_contains(error, PROJECT_DIR, "the refusal says where the existing project lives")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    # The loaded fixture's own folder is reported as already imported, not as a conflict.
+    error = assert_error(call(TOOL, {"path": PROJECT_DIR}), "import a folder that is already a project")
+    assert_error_quality(error, names=[PROJECT], suggests=["already imported"])
+    assert_no_diff("refused imports change no fixture")
+
+
+@e2e_test(tool=TOOL, kind="action")
+def test_an_extension_whose_base_is_not_in_the_workspace_is_refused_naming_the_base():
+    name = _unique_name()
+    missing_base = "ZZNoSuchBase" + uuid.uuid4().hex[:6]
+    root, folder = _clone(TESTS_PROJECT_REL, name, base=missing_base)
+    try:
+        error = assert_error(call(TOOL, {"path": folder}), "import an extension without its base")
+        assert_error_quality(error, names=[missing_base, name], suggests=["import the base project"])
+        _assert_not_in_workspace(name, "the refused extension")
+    finally:
+        _cleanup(name, root)
+    assert_no_diff("a refused import changes no fixture")

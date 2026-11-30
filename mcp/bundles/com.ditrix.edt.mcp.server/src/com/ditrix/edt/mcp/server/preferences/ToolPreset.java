@@ -56,6 +56,7 @@ public enum ToolPreset
             "export_configuration_to_xml", //$NON-NLS-1$
             "import_configuration_from_xml", //$NON-NLS-1$
             "import_project_from_file", //$NON-NLS-1$
+            "import_existing_project", //$NON-NLS-1$
             "apply_quick_fix", //$NON-NLS-1$
             "merge_rules", //$NON-NLS-1$
             "delete_project", //$NON-NLS-1$

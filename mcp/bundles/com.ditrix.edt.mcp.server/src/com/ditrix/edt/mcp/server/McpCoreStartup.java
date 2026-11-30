@@ -5,8 +5,6 @@ package com.ditrix.edt.mcp.server;
 import java.io.File;
 import java.util.regex.Pattern;
 
-import org.eclipse.core.resources.IProject;
-import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.IWorkspaceRunnable;
 import org.eclipse.core.resources.ResourcesPlugin;
@@ -18,6 +16,7 @@ import java.util.function.Function;
 
 import com.ditrix.edt.mcp.server.history.McpCallHistory;
 import com.ditrix.edt.mcp.server.history.McpCallHistoryFileLog;
+import com.ditrix.edt.mcp.server.utils.WorkspaceProjectImport;
 
 /** Workspace import, history and IPC startup shared by both host applications. */
 public class McpCoreStartup
@@ -86,25 +85,17 @@ public class McpCoreStartup
         try
         {
             IPath projectDir = IPath.fromOSString(dir);
-            IPath descPath = projectDir.append(IProjectDescription.DESCRIPTION_FILE_NAME);
+            IPath descPath = WorkspaceProjectImport.descriptorOf(projectDir);
             if (!descPath.toFile().isFile())
             {
                 Activator.logInfo("Skipping import - no .project at " + dir); //$NON-NLS-1$
                 return;
             }
 
-            IProjectDescription description = workspace.loadProjectDescription(descPath);
-            IProject project = workspace.getRoot().getProject(description.getName());
-            if (!project.exists())
+            WorkspaceProjectImport.Result imported = WorkspaceProjectImport.register(workspace, projectDir, monitor);
+            if (imported.created())
             {
-                // External location: the project lives outside the workspace (a git checkout).
-                description.setLocation(projectDir);
-                project.create(description, monitor);
-                Activator.logInfo("Imported project " + description.getName() + " from " + dir); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            if (!project.isOpen())
-            {
-                project.open(monitor);
+                Activator.logInfo("Imported project " + imported.project().getName() + " from " + dir); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
         catch (CoreException e)

@@ -76,6 +76,7 @@ import com.ditrix.edt.mcp.server.tools.impl.GetTranslationProjectInfoTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetVariablesTool;
 import com.ditrix.edt.mcp.server.tools.impl.GoToDefinitionTool;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool;
+import com.ditrix.edt.mcp.server.tools.impl.ImportExistingProjectTool;
 import com.ditrix.edt.mcp.server.tools.impl.ImportProjectFromFileTool;
 import com.ditrix.edt.mcp.server.tools.impl.InfobaseSessionsTool;
 import com.ditrix.edt.mcp.server.tools.impl.InfobaseExtensionsTool;
@@ -168,6 +169,7 @@ public final class BuiltInToolRegistrar
         catalogue.add(new ExportConfigurationToXmlTool());
         catalogue.add(new ImportConfigurationFromXmlTool());
         catalogue.add(new ImportProjectFromFileTool());
+        catalogue.add(new ImportExistingProjectTool());
         catalogue.add(new BuildExternalObjectsTool());
         catalogue.add(new ExportConfigurationToFileTool());
         catalogue.add(new DeleteProjectTool());

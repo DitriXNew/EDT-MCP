@@ -1,0 +1,471 @@
+/**
+ * MCP Server for EDT - Tests
+ * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+
+package com.ditrix.edt.mcp.server.tools.impl;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IProjectDescription;
+import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.Status;
+import org.junit.After;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
+import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportLifecycle;
+import com.ditrix.edt.mcp.server.tools.impl.ImportExistingProjectTool.IProjectRegistrar;
+import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+/**
+ * Tests for {@link ImportExistingProjectTool}.
+ * <p>
+ * Project folders are written under a {@link TemporaryFolder}; the workspace is the real one the
+ * test runtime provides. Creating and starting the project is injected, so every refusal, the
+ * order of the checks and both answer states run headless; the real import is covered by the e2e
+ * suite.
+ */
+public class ImportExistingProjectToolTest
+{
+    private static final String EXTENSION_NATURE = ProjectImportValidation.NATURE_EXTENSION;
+    private static final String EXTERNAL_NATURE = ProjectImportValidation.NATURE_EXTERNAL_OBJECTS;
+
+    @Rule
+    public TemporaryFolder temporary = new TemporaryFolder();
+
+    private final List<IProject> projects = new ArrayList<>();
+    private final CountingRegistrar registrar = new CountingRegistrar();
+
+    @After
+    public void deleteProjects() throws CoreException
+    {
+        for (IProject project : projects)
+        {
+            if (project.exists())
+            {
+                project.delete(false, true, new NullProgressMonitor());
+            }
+        }
+    }
+
+    // ---- contract ----
+
+    @Test
+    public void testNameResponseTypeAndDescription()
+    {
+        ImportExistingProjectTool tool = new ImportExistingProjectTool();
+        assertEquals("import_existing_project", tool.getName());
+        assertEquals(ResponseType.MARKDOWN, tool.getResponseType());
+        assertTrue(tool.getDescription().contains("get_tool_guide('import_existing_project')"));
+        assertNull("a MARKDOWN tool declares no output schema", tool.getOutputSchema());
+    }
+
+    @Test
+    public void testSchemaHoldsOnlyTheRequiredPath()
+    {
+        JsonObject schema = JsonParser.parseString(new ImportExistingProjectTool().getInputSchema())
+            .getAsJsonObject();
+        assertEquals(1, schema.getAsJsonObject("properties").size());
+        assertTrue(schema.getAsJsonObject("properties").has("path"));
+        assertEquals("path", schema.getAsJsonArray("required").get(0).getAsString());
+        assertEquals(1, schema.getAsJsonArray("required").size());
+    }
+
+    @Test
+    public void testGuideIsBundled()
+    {
+        String guide = new ImportExistingProjectTool().getGuide();
+        assertTrue(guide.contains("does not rename") || guide.contains("no way to rename"));
+        assertTrue(guide.contains("deleteContent=false"));
+    }
+
+    // ---- refusals before the workspace is looked at ----
+
+    @Test
+    public void testMissingPathArgument()
+    {
+        assertRefused(run(new HashMap<>()), "path");
+    }
+
+    @Test
+    public void testRelativePath()
+    {
+        assertRefused(run("some/relative/folder"), "absolute");
+    }
+
+    @Test
+    public void testPathThatDoesNotExist()
+    {
+        assertRefused(run(temporary.getRoot().toPath().resolve("missing").toString()), "does not exist");
+    }
+
+    @Test
+    public void testPathThatIsAFile() throws Exception
+    {
+        Path file = temporary.newFile("plain.txt").toPath();
+        assertRefused(run(file.toString()), "not a directory");
+    }
+
+    @Test
+    public void testFolderWithoutDescriptor() throws Exception
+    {
+        assertRefused(run(temporary.newFolder("empty").toString()), "No .project", "contains .project");
+    }
+
+    @Test
+    public void testFolderWithoutManifest() throws Exception
+    {
+        Path folder = project("NoManifest", EXTENSION_NATURE, null);
+        Files.delete(folder.resolve("DT-INF/PROJECT.PMF"));
+        assertRefused(run(folder.toString()), "PROJECT.PMF");
+    }
+
+    @Test
+    public void testIncompleteManifest() throws Exception
+    {
+        Path folder = project("Incomplete", EXTENSION_NATURE, null);
+        Files.writeString(folder.resolve("DT-INF/PROJECT.PMF"), "Manifest-Version: 1.0\n", StandardCharsets.UTF_8);
+        assertRefused(run(folder.toString()), "unreadable or incomplete");
+    }
+
+    @Test
+    public void testDescriptorThatIsNotXml() throws Exception
+    {
+        Path folder = project("Broken", EXTENSION_NATURE, null);
+        Files.writeString(folder.resolve(".project"), "<projectDescription><name>", StandardCharsets.UTF_8);
+        assertRefused(run(folder.toString()), "cannot be read as XML");
+    }
+
+    @Test
+    public void testDescriptorWithoutAName() throws Exception
+    {
+        Path folder = project("Nameless", EXTENSION_NATURE, null);
+        Files.writeString(folder.resolve(".project"),
+            "<projectDescription><name> </name><natures><nature>" + EXTENSION_NATURE
+                + "</nature></natures></projectDescription>", StandardCharsets.UTF_8);
+        assertRefused(run(folder.toString()), "no <name>");
+    }
+
+    @Test
+    public void testPlainEclipseProjectIsNotAnEdtProject() throws Exception
+    {
+        Path folder = project("Plain", "org.eclipse.jdt.core.javanature", null);
+        assertRefused(run(folder.toString()), "none of the", "org.eclipse.jdt.core.javanature");
+    }
+
+    @Test
+    public void testIllegalProjectName() throws Exception
+    {
+        Path folder = project("bad/name", EXTENSION_NATURE, null);
+        assertRefused(run(folder.toString()), "bad/name", "<name>");
+    }
+
+    // ---- refusals that depend on the workspace ----
+
+    @Test
+    public void testTakenNameIsRefusedAndRenamingIsNotOffered() throws Exception
+    {
+        String name = unique();
+        IProject existing = createWorkspaceProject(name);
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        String message = assertRefused(run(folder.toString()), name, "already exists", "does not rename");
+        assertTrue(message, message.contains(existing.getLocation().toOSString()));
+    }
+
+    @Test
+    public void testFolderAlreadyImportedUnderTheSameNameSaysSo() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        createWorkspaceProjectAt(name, folder);
+        assertRefused(run(folder.toString()), "already imported", name);
+    }
+
+    @Test
+    public void testFolderThatIsAnotherWorkspaceProjectIsRefused() throws Exception
+    {
+        String name = unique();
+        String other = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        createWorkspaceProjectAt(other, folder);
+        assertRefused(run(folder.toString()), "already the workspace project '" + other + "'", name);
+    }
+
+    @Test
+    public void testExtensionWithAMissingBaseNamesTheBase() throws Exception
+    {
+        String base = unique();
+        Path folder = project(unique(), EXTENSION_NATURE, base);
+        assertRefused(run(folder.toString()), "Import the base project '" + base + "' first");
+    }
+
+    @Test
+    public void testBaseThatIsNotAConfigurationIsRefused() throws Exception
+    {
+        String base = unique();
+        IProject project = createWorkspaceProject(base);
+        project.open(new NullProgressMonitor());
+        Path folder = project(unique(), EXTENSION_NATURE, base);
+        assertRefused(run(folder.toString()), base, "not a configuration project");
+    }
+
+    @Test
+    public void testRunningImportOfTheSameNameIsRefused() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        assertNull(ImportConfigurationFromXmlTool.tryClaimImport(name));
+        try
+        {
+            assertRefused(run(folder.toString()), "already in progress");
+        }
+        finally
+        {
+            ImportConfigurationFromXmlTool.releaseImport(name);
+        }
+    }
+
+    // ---- the happy path and its states ----
+
+    @Test
+    public void testExtensionWithAnOpenBaseIsRegisteredAndReported() throws Exception
+    {
+        String base = unique();
+        IProject baseProject = createWorkspaceProject(base);
+        baseProject.open(new NullProgressMonitor());
+        IProjectDescription description = baseProject.getDescription();
+        description.setNatureIds(new String[] { ProjectImportValidation.NATURE_CONFIGURATION });
+        baseProject.setDescription(description, IResource.AVOID_NATURE_CONFIG, new NullProgressMonitor());
+        String name = unique();
+        Path folder = project(name, EXTENSION_NATURE, base);
+
+        String answer = run(folder.toString(), true);
+
+        assertEquals("the project is registered once, at the folder", List.of(folder), registrar.folders);
+        assertTrue(answer, answer.contains("project: " + name));
+        assertTrue(answer, answer.contains("kind: extension"));
+        assertTrue(answer, answer.contains("baseProject: " + base));
+        assertTrue(answer, answer.contains("state: ready"));
+        assertTrue(answer, answer.contains("projectReady: true"));
+        assertTrue("the body names the folder", answer.contains(folder.toString()));
+        assertNull("the claim is released", ImportConfigurationFromXmlTool.importClaimedAt(name));
+    }
+
+    @Test
+    public void testProjectEdtHasNotStartedYetIsReportedAsImporting() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+
+        String answer = run(folder.toString(), false);
+
+        assertEquals(1, registrar.folders.size());
+        assertTrue(answer, answer.contains("state: importing"));
+        assertTrue(answer, answer.contains("projectReady: false"));
+        assertTrue(answer, answer.contains("startWaitSeconds:"));
+        assertTrue(answer, answer.contains("kind: external objects"));
+        assertFalse("no base was declared", answer.contains("baseProject"));
+        assertNull(ImportConfigurationFromXmlTool.importClaimedAt(name));
+    }
+
+    @Test
+    public void testPlatformFailureIsAnErrorWithAnUnknownOutcomeAndReleasesTheClaim() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        registrar.failure = new CoreException(Status.error("disk full"));
+
+        String answer = ImportExistingProjectTool.executeWith(params(folder.toString()), registrar,
+            new FakeLifecycle(true), 50L);
+
+        JsonObject json = JsonParser.parseString(answer).getAsJsonObject();
+        assertFalse(answer, json.get("success").getAsBoolean());
+        assertTrue(answer, json.get("error").getAsString().contains("disk full"));
+        assertTrue(answer, answer.contains("mutationOutcomeUnknown"));
+        assertNull(ImportConfigurationFromXmlTool.importClaimedAt(name));
+    }
+
+    @Test
+    public void testNoRefusalReachesTheRegistrar() throws Exception
+    {
+        run("relative");
+        run(temporary.newFolder("nothing").toString());
+        String name = unique();
+        createWorkspaceProject(name);
+        run(project(name, EXTERNAL_NATURE, null).toString());
+        assertTrue("a refusal must never create anything", registrar.folders.isEmpty());
+    }
+
+    // ---- helpers ----
+
+    private String run(String path)
+    {
+        Map<String, String> params = params(path);
+        return ImportExistingProjectTool.executeWith(params, registrar, new FakeLifecycle(true), 50L);
+    }
+
+    private String run(String path, boolean started)
+    {
+        return ImportExistingProjectTool.executeWith(params(path), registrar, new FakeLifecycle(started), 50L);
+    }
+
+    private String run(Map<String, String> params)
+    {
+        return ImportExistingProjectTool.executeWith(params, registrar, new FakeLifecycle(true), 50L);
+    }
+
+    private static Map<String, String> params(String path)
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("path", path);
+        return params;
+    }
+
+    /** Asserts an error JSON carrying no mutation marker, and returns its message. */
+    private static String assertRefused(String result, String... fragments)
+    {
+        assertTrue("a refusal must be error JSON: " + result, result.startsWith("{"));
+        JsonObject answer = JsonParser.parseString(result).getAsJsonObject();
+        assertFalse(result, answer.get("success").getAsBoolean());
+        String message = answer.get("error").getAsString();
+        for (String fragment : fragments)
+        {
+            assertTrue(message, message.contains(fragment));
+        }
+        assertFalse(result, result.contains("mutationCommitted"));
+        assertFalse(result, result.contains("mutationOutcomeUnknown"));
+        return message;
+    }
+
+    private static String unique()
+    {
+        return "ZZImportExisting" + UUID.randomUUID().toString().replace("-", "");
+    }
+
+    /** Writes a project folder: .project with the nature, DT-INF/PROJECT.PMF, src/. */
+    private Path project(String name, String nature, String base) throws Exception
+    {
+        File root = temporary.newFolder();
+        Path folder = root.toPath().resolve(name.replace('/', '_'));
+        Files.createDirectories(folder.resolve("DT-INF"));
+        Files.createDirectories(folder.resolve("src"));
+        Files.writeString(folder.resolve(".project"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><projectDescription><name>" + name + "</name><natures>"
+                + "<nature>org.eclipse.xtext.ui.shared.xtextNature</nature><nature>" + nature + "</nature>"
+                + "</natures></projectDescription>", StandardCharsets.UTF_8);
+        Files.writeString(folder.resolve("DT-INF/PROJECT.PMF"),
+            "Manifest-Version: 1.0\nRuntime-Version: 8.5.1\n" + (base == null ? "" : "Base-Project: " + base + "\n"),
+            StandardCharsets.UTF_8);
+        return folder;
+    }
+
+    private IProject createWorkspaceProject(String name) throws CoreException
+    {
+        IProject project = ResourcesPlugin.getWorkspace().getRoot().getProject(name);
+        projects.add(project);
+        project.create(new NullProgressMonitor());
+        return project;
+    }
+
+    /** A workspace project located at {@code folder}, left closed so no EDT context is started. */
+    private IProject createWorkspaceProjectAt(String name, Path folder) throws CoreException
+    {
+        IProject project = ResourcesPlugin.getWorkspace().getRoot().getProject(name);
+        projects.add(project);
+        IProjectDescription description = ResourcesPlugin.getWorkspace().newProjectDescription(name);
+        description.setLocation(org.eclipse.core.runtime.Path.fromOSString(folder.toString()));
+        project.create(description, new NullProgressMonitor());
+        return project;
+    }
+
+    private static final class CountingRegistrar implements IProjectRegistrar
+    {
+        final List<Path> folders = new ArrayList<>();
+        CoreException failure;
+
+        @Override
+        public IProject register(Path folder) throws CoreException
+        {
+            if (failure != null)
+            {
+                throw failure;
+            }
+            folders.add(folder);
+            return mock(IProject.class);
+        }
+    }
+
+    private static final class FakeLifecycle implements IImportLifecycle
+    {
+        private final boolean started;
+
+        FakeLifecycle(boolean started)
+        {
+            this.started = started;
+        }
+
+        @Override
+        public boolean projectExists(IProject project)
+        {
+            return true;
+        }
+
+        @Override
+        public void refreshLocal(IProject project, IProgressMonitor monitor)
+        {
+            throw new AssertionError("an opened project needs no refresh from this tool");
+        }
+
+        @Override
+        public void permitImport(IProject project)
+        {
+            throw new AssertionError("no import latch exists for an existing project");
+        }
+
+        @Override
+        public boolean isStarted(IProject project)
+        {
+            return started;
+        }
+
+        @Override
+        public void startWorkspaceProjects(Collection<WorkspaceProjectStartRequest> requests,
+            IProgressMonitor monitor)
+        {
+            throw new AssertionError("opening the project is what starts it; no start request is made");
+        }
+
+        @Override
+        public boolean hasDtProject(IProject project)
+        {
+            return started;
+        }
+    }
+}

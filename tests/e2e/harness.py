@@ -814,6 +814,8 @@ DEEP_MUTATION_TOOLS = frozenset({
     "clean_project", "create_project", "delete_project",
     # Creates a NEW project from a 1C file; a failed import is rolled back by the tool.
     "import_project_from_file",
+    # Registers a project folder in the workspace; the fixture model is only read.
+    "import_existing_project",
 })
 
 # These tools can confirm writes in fixture projects that the response does not name.
@@ -888,6 +890,7 @@ NON_FIXTURE_MODEL_MUTATION_TOOLS = frozenset({
     "clean_project",    # Restores the in-memory model FROM the fixture on disk.
     "create_project",   # Changes workspace composition, not the fixture's model.
     "import_project_from_file",  # Adds a NEW project; the fixture model is only read.
+    "import_existing_project",  # Registers a copy of a folder as a project; fixtures are only read.
     "delete_project",   # Changes workspace composition, not the fixture's model.
     "update_database",  # Writes to the information base, not the fixture's model.
 })
