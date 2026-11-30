@@ -68,8 +68,10 @@ If a screenshot is blank or gray, check the EDT log for `AccessDeniedException` 
 
 After about five thousand throws of the same exception in one place, HotSpot may replace it with a preallocated
 instance that has no message and no stack trace (`NullPointerException` with an empty trace in the EDT log). The e2e/CI
-runs start EDT with `-XX:-OmitStackTraceInFastThrow` after `-vmargs`, so such errors keep their full stack. It changes
-only diagnostics, not behavior; add it to `1cedt.ini` if you need complete traces when reporting a problem.
+runs start EDT with `-XX:-OmitStackTraceInFastThrow` after `-vmargs`, so such errors keep their full stack. Besides
+complete traces in the EDT log, the kept stack lets the plugin recognise a transient error of a restarting project (its
+top frame) and retry the read instead of reporting a failure, so a read that would otherwise fail may succeed. Add it to
+`1cedt.ini` if you want that, or complete traces when reporting a problem.
 
 ## Starting HTTP
 
