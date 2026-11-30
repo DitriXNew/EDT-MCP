@@ -54,6 +54,7 @@ import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceAddress;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSupport;
+import com.ditrix.edt.mcp.server.utils.AdoptedPropertyStates;
 import com.ditrix.edt.mcp.server.utils.ConfigurationRoot;
 import com.ditrix.edt.mcp.server.utils.ControlledMetadataProperties;
 import com.ditrix.edt.mcp.server.utils.DcsStructureReader;
@@ -260,7 +261,9 @@ public class GetMetadataDetailsTool implements IMcpTool
             return BmTransactions.read(ctx.bmModel, NAME, (tx, monitor) -> {
                 var version = ProjectContext.platformVersion(ctx.project);
                 return renderControlledMismatches(ctx.scope, objectFqns, page,
-                    object -> ControlledMetadataProperties.differences(ctx.project, object, version));
+                    object -> object instanceof Configuration
+                        ? AdoptedPropertyStates.stateRows(ctx.project, object)
+                        : ControlledMetadataProperties.differences(ctx.project, object, version));
             });
         }
         StringBuilder sb = new StringBuilder();
@@ -292,6 +295,18 @@ public class GetMetadataDetailsTool implements IMcpTool
         List<ControlledRow> rows = new ArrayList<>();
         for (String fqn : fqns)
         {
+            // The extension's root (issue #1063) lists the state of each of its controlled properties; it is
+            // read on its own, never with the descendants - those are every top object of the configuration.
+            ConfigurationRoot.Resolution root = ConfigurationRoot.resolve(scope, fqn);
+            if (root != null)
+            {
+                if (root.error != null)
+                {
+                    return ToolResult.error(root.error).toJson();
+                }
+                collectControlledRows((MdObject)root.node.object, compare, visited, rows);
+                continue;
+            }
             MdObject target = MetadataNodeResolver.resolveAddress(scope, fqn, true);
             if (target == null || target instanceof Configuration)
             {
@@ -313,7 +328,8 @@ public class GetMetadataDetailsTool implements IMcpTool
             == ControlledMetadataProperties.Status.MISMATCH).count();
         StringBuilder result = new StringBuilder("## Controlled property mismatches\n\n")
             .append("**Mismatches:** ").append(mismatches)
-            .append(" · **Unavailable:** ").append(rows.size() - mismatches)
+            .append(" · **Unavailable:** ").append(rows.stream().filter(row -> row.comparison.status()
+                == ControlledMetadataProperties.Status.UNAVAILABLE).count())
             .append(" · **Adopted objects scanned:** ").append(visited.size())
             .append(start == end && !rows.isEmpty() ? " (no rows at offset " + page.offset() + ")"
                 : Pagination.pageNotice(start, end - start, rows.size())).append("\n\n");
@@ -337,7 +353,8 @@ public class GetMetadataDetailsTool implements IMcpTool
         {
             for (var row : compare.apply(object))
             {
-                rows.add(new ControlledRow(MetadataNodeResolver.addressOf(object), row));
+                rows.add(new ControlledRow(object instanceof Configuration ? ConfigurationRoot.FQN
+                    : MetadataNodeResolver.addressOf(object), row));
             }
         }
     }
@@ -657,7 +674,7 @@ public class GetMetadataDetailsTool implements IMcpTool
                 failures.add(new String[] { fqn, root.error });
                 return;
             }
-            sb.append(formatConfigurationRootAssignable((Configuration)root.node.object));
+            sb.append(formatConfigurationRootAssignable((Configuration)root.node.object, ctx.isExtensionProject));
             sb.append(SECTION_SEPARATOR);
             return;
         }
@@ -1044,7 +1061,22 @@ public class GetMetadataDetailsTool implements IMcpTool
      */
     static String formatConfigurationRootAssignable(Configuration config)
     {
-        return formatAssignable(ConfigurationRoot.FQN, config) + "\nOnly these properties of the " //$NON-NLS-1$
+        return formatConfigurationRootAssignable(config, false);
+    }
+
+    /**
+     * The root's assignable section for a project of the given kind: an extension's root also offers its own
+     * settings (issue #1062).
+     *
+     * @param config the project's own configuration
+     * @param extension whether the project is an extension
+     * @return the Markdown section
+     */
+    static String formatConfigurationRootAssignable(Configuration config, boolean extension)
+    {
+        return formatAssignableSection("## Assignable properties: ", ConfigurationRoot.FQN, config, null, //$NON-NLS-1$
+            name -> ConfigurationRoot.isSettable(name, extension))
+            + "\nOnly these properties of the " //$NON-NLS-1$
             + "configuration root are settable; get_configuration_properties also reads its name, behaviour " //$NON-NLS-1$
             + "settings and languages.\n"; //$NON-NLS-1$
     }
@@ -1101,7 +1133,8 @@ public class GetMetadataDetailsTool implements IMcpTool
         {
             // The configuration root offers only what modify_metadata sets on it (issue #741), and its
             // collections - every top object of the configuration - are never read for the table.
-            props = MetadataPropertyIntrospector.introspectOnly(obj, ConfigurationRoot::isSettable);
+            props = MetadataPropertyIntrospector.introspectOnly(obj,
+                admit != null ? admit : ConfigurationRoot::isSettable);
         }
         else
         {

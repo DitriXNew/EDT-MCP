@@ -260,4 +260,21 @@ public class ModifyMetadataConfigurationRootTest
             + "object, 'Type.Name.Kind.Name' for a member, or 'Configuration' for the configuration root. Use " //$NON-NLS-1$
             + "get_metadata_objects to find an FQN.")); //$NON-NLS-1$
     }
+
+    @Test
+    public void testAnExtensionRootTakesItsOwnSettingsAndAConfigurationRootDoesNot()
+    {
+        List<JsonObject> own = props("{name:'keepMappingToExtendedConfigurationObjectsByIDs', value:false}", //$NON-NLS-1$
+            "{name:'namePrefix', value:'p_'}", "{name:'configurationExtensionCompatibilityMode', value:'8.3.27'}"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(ModifyMetadataTool.configurationRootPropertiesError(own, true));
+        String refusal = ModifyMetadataTool.configurationRootPropertiesError(own, false);
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("not an extension")); //$NON-NLS-1$
+        String closed = ModifyMetadataTool.configurationRootPropertiesError(
+            props("{name:'configurationExtensionPurpose', value:'Patch'}"), true); //$NON-NLS-1$
+        assertNotNull(closed);
+        assertTrue(closed, closed.contains("state: None|Checked")); //$NON-NLS-1$
+        assertNull(ModifyMetadataTool.configurationRootRefusal(null, false, false, own, true));
+        assertNotNull(ModifyMetadataTool.configurationRootRefusal(null, false, false, own));
+    }
 }

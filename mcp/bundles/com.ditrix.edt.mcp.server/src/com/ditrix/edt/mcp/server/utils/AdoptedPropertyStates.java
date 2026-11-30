@@ -1,0 +1,720 @@
+/**
+ * MCP Server for EDT
+ * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+package com.ditrix.edt.mcp.server.utils;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
+
+import org.eclipse.core.resources.IProject;
+import org.eclipse.emf.ecore.EAttribute;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.EStructuralFeature;
+import org.eclipse.emf.ecore.util.EcoreUtil;
+
+import com._1c.g5.v8.bm.core.IBmObject;
+import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
+import com._1c.g5.v8.dt.md.extension.IMdAdoptedPropertyAccess;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectExtension;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdClassExtensionTypePackage;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyType;
+import com._1c.g5.v8.dt.platform.version.Version;
+import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter.BaseRead;
+import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter.BaseValue;
+import com.ditrix.edt.mcp.server.utils.ControlledMetadataProperties.Row;
+import com.ditrix.edt.mcp.server.utils.ControlledMetadataProperties.Status;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+
+/**
+ * The control STATE of an adopted object's properties - None, Checked, Extended, Notify - which an extension
+ * keeps in the object's extension block (the same-named {@link MdPropertyState} feature), read and changed
+ * the way EDT's property editor does it (issues #1063 / #1062).
+ *
+ * <p>Facts read from the bytecode of EDT 2026.2 (md.extension 4.2.2, metadata.extension 5.0.2):</p>
+ * <ul>
+ * <li>{@link IMdAdoptedPropertyAccess#setPropertyState} only sets the state feature of the extension block
+ * (it creates a missing block as an instance of the class that declares the state). It does not touch the
+ * property's own value;</li>
+ * <li>EDT's {@code MdExtXmlFormatter} drops the native value of an adopted object from the {@code .mdo}
+ * while the same-named state is unset or {@code None} (see {@link AdoptedPropertyRouter#wouldDrop}). So
+ * setting {@code None} is what removes {@code <compatibilityMode>8.3.27</compatibilityMode>} from the
+ * root's file together with the {@code <compatibilityMode>Checked</compatibilityMode>} line: the model
+ * keeps the value, the file does not, and the object follows the base configuration;</li>
+ * <li>the states a property may take are the ones {@code IMdPropertyTypeProvider.getPropertyTypes} offers
+ * for it: {@code CHECKABLE} - Checked, {@code EXTENSIBLE} - Extended, {@code CHECKABLE_OR_EXTENSIBLE} - both,
+ * {@code CHECKABLE_OR_NOTIFY} - Checked or Notify; None is always allowed. {@code MULTI_STATE} is the
+ * per-type state of a type, which this class does not touch;</li>
+ * <li>a Checked value that differs from the base's is a CRITICAL_DATA_INTEGRITY issue of EDT's extension
+ * validator, so Checked is only written after the base value was copied in.</li>
+ * </ul>
+ */
+public final class AdoptedPropertyStates
+{
+    /** One requested change: a property (as typed) and the state it should get. */
+    public record Request(String property, MdPropertyState state) { }
+
+    /** The requests of one call, or why the call is refused. */
+    public record Parsed(List<Request> requests, String error) { }
+
+    /** A property value as read: what it is (attributes only) and how it is shown. */
+    record Snap(Object value, String text, boolean comparable) { }
+
+    /** One planned change of one property. */
+    public record Step(String property, MdPropertyState from, MdPropertyState to, boolean copyValue,
+        Object baseValue, String note, boolean changed) { }
+
+    /** The outcome of planning: the steps, or the refusal. */
+    public static final class Plan
+    {
+        private final List<Step> steps;
+        private final String error;
+
+        private Plan(List<Step> steps, String error)
+        {
+            this.steps = steps;
+            this.error = error;
+        }
+
+        /** @return why the call is refused, or {@code null} */
+        public String error()
+        {
+            return error;
+        }
+
+        /** @return the steps, in request order */
+        public List<Step> steps()
+        {
+            return steps;
+        }
+
+        /** @return whether any step changes the model */
+        public boolean changes()
+        {
+            return steps.stream().anyMatch(Step::changed);
+        }
+
+        /** @return the names of the properties that change, in request order */
+        public List<String> changedNames()
+        {
+            return steps.stream().filter(Step::changed).map(Step::property).toList();
+        }
+
+        /** @return what to tell the caller about each step */
+        public List<String> notes()
+        {
+            return steps.stream().map(Step::note).toList();
+        }
+    }
+
+    /** Reads the base values of some features of the base object of an adopted object. */
+    interface BaseReader
+    {
+        BaseValue<Map<String, Snap>> read(IProject project, MdObject adopted, List<EStructuralFeature> features);
+    }
+
+    /** The production reader. */
+    static final BaseReader PLATFORM_READER = (project, adopted, features) -> readBase(project, adopted,
+        source -> snapshots(source, features));
+
+    private AdoptedPropertyStates()
+    {
+        // Utility class
+    }
+
+    // ================================ the request ================================
+
+    /**
+     * Whether any entry of a {@code properties} list carries a {@code state}.
+     *
+     * @param properties the entries, may be {@code null}
+     * @return {@code true} when this is a property-state call
+     */
+    public static boolean hasStateEntries(List<JsonObject> properties)
+    {
+        if (properties == null)
+        {
+            return false;
+        }
+        for (JsonObject entry : properties)
+        {
+            if (entry != null && entry.has("state")) //$NON-NLS-1$
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Reads a property-state call: every entry is {@code {name, state}} and nothing else.
+     *
+     * @param properties the entries
+     * @return the requests, or the refusal naming the first bad entry
+     */
+    public static Parsed parse(List<JsonObject> properties)
+    {
+        List<Request> requests = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (JsonObject entry : properties)
+        {
+            String name = text(entry.get("name")); //$NON-NLS-1$
+            if (name == null || name.isEmpty())
+            {
+                return refusedParse("Each entry in 'properties' needs a non-empty 'name'."); //$NON-NLS-1$
+            }
+            if (!entry.has("state")) //$NON-NLS-1$
+            {
+                return refusedParse("'" + name + "' has no 'state', and a call that sets a property's state takes " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "only {name, state} entries - set values and states in separate calls."); //$NON-NLS-1$
+            }
+            if (entry.has("value") || entry.has("language")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                return refusedParse("'" + name + "' has both a 'state' and a 'value' / 'language'. A state entry is " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "{name, state} only: Checked copies the base configuration's value itself."); //$NON-NLS-1$
+            }
+            String stateText = text(entry.get("state")); //$NON-NLS-1$
+            MdPropertyState state = parseState(stateText);
+            if (state == null)
+            {
+                return refusedParse("'" + name + "' has the state '" + stateText + "', which is none of None, " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + "Checked, Extended, Notify."); //$NON-NLS-1$
+            }
+            if (!seen.add(name.toLowerCase(Locale.ROOT)))
+            {
+                return refusedParse("'" + name + "' is listed twice in 'properties'."); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            requests.add(new Request(name, state));
+        }
+        return new Parsed(requests, null);
+    }
+
+    private static Parsed refusedParse(String message)
+    {
+        return new Parsed(List.of(), message);
+    }
+
+    private static String text(JsonElement element)
+    {
+        return element == null || element.isJsonNull() || !element.isJsonPrimitive() ? null
+            : element.getAsString().trim();
+    }
+
+    /**
+     * @param text a state name, any case, may be {@code null}
+     * @return the state, or {@code null} when it is none of the four
+     */
+    public static MdPropertyState parseState(String text)
+    {
+        if (text == null)
+        {
+            return null;
+        }
+        for (MdPropertyState state : MdPropertyState.values())
+        {
+            if (state.getName().equalsIgnoreCase(text.trim()))
+            {
+                return state;
+            }
+        }
+        return null;
+    }
+
+    // ================================ the model ================================
+
+    /**
+     * The properties of {@code owner} that have a state in its extension block: the state feature (by
+     * the property's name) in declaration order.
+     *
+     * @param owner the adopted object
+     * @return property name to the state feature; empty without an extension block
+     */
+    static Map<String, EAttribute> stateFeatures(MdObject owner)
+    {
+        Map<String, EAttribute> states = new LinkedHashMap<>();
+        ObjectExtension extension = owner.getExtension();
+        if (extension != null)
+        {
+            for (EAttribute attribute : extension.eClass().getEAllAttributes())
+            {
+                if (attribute.getEType() == MdClassExtensionTypePackage.Literals.MD_PROPERTY_STATE
+                    && owner.eClass().getEStructuralFeature(attribute.getName()) != null)
+                {
+                    states.put(attribute.getName(), attribute);
+                }
+            }
+        }
+        return states;
+    }
+
+    private static MdPropertyState currentState(MdObject owner, EAttribute stateFeature)
+    {
+        Object value = owner.getExtension().eGet(stateFeature);
+        return value instanceof MdPropertyState ? (MdPropertyState)value : MdPropertyState.NONE;
+    }
+
+    /**
+     * The states EDT offers for a property, from the property types its provider answers.
+     *
+     * @param types what {@code IMdPropertyTypeProvider.getPropertyTypes} answered
+     * @return the states other than None; empty when EDT offers none
+     */
+    static Set<MdPropertyState> offered(Collection<MdPropertyType> types)
+    {
+        Set<MdPropertyState> states = EnumSet.noneOf(MdPropertyState.class);
+        for (MdPropertyType type : types)
+        {
+            switch (type)
+            {
+            case CHECKABLE:
+                states.add(MdPropertyState.CHECKED);
+                break;
+            case EXTENSIBLE:
+                states.add(MdPropertyState.EXTENDED);
+                break;
+            case CHECKABLE_OR_EXTENSIBLE:
+                states.add(MdPropertyState.CHECKED);
+                states.add(MdPropertyState.EXTENDED);
+                break;
+            case CHECKABLE_OR_NOTIFY:
+                states.add(MdPropertyState.CHECKED);
+                states.add(MdPropertyState.NOTIFY);
+                break;
+            default:
+                break;
+            }
+        }
+        return states;
+    }
+
+    private static String offeredText(Set<MdPropertyState> offered)
+    {
+        List<String> names = new ArrayList<>();
+        names.add(MdPropertyState.NONE.getName());
+        offered.forEach(state -> names.add(state.getName()));
+        return String.join(", ", names); //$NON-NLS-1$
+    }
+
+    // ================================ planning ================================
+
+    /**
+     * Plans a property-state call on the production platform. Run it in the read boundary of the extension's
+     * model, like the other preparations.
+     *
+     * @param project the extension project
+     * @param target the adopted object the call addresses
+     * @param fqn the address, for the messages
+     * @param version the extension's runtime version, may be {@code null}
+     * @param requests the requests
+     * @return the plan, or the refusal
+     */
+    public static Plan plan(IProject project, MdObject target, String fqn, Version version, List<Request> requests)
+    {
+        return plan(project, target, fqn, version, requests, AdoptedPropertyRouter.PLATFORM, PLATFORM_READER);
+    }
+
+    static Plan plan(IProject project, MdObject target, String fqn, Version version, List<Request> requests, // NOSONAR the call's context
+        AdoptedPropertyRouter.Environment env, BaseReader reader)
+    {
+        if (target.getObjectBelonging() != ObjectBelonging.ADOPTED)
+        {
+            return refused(fqn, "the object is not adopted from a base configuration, and only an adopted " //$NON-NLS-1$
+                + "object's properties have a control state. Nothing was changed."); //$NON-NLS-1$
+        }
+        if (target.getExtension() == null)
+        {
+            return refused(fqn, "the object has no extension block in its .mdo, so there is no state to set. " //$NON-NLS-1$
+                + "Nothing was changed."); //$NON-NLS-1$
+        }
+        Map<String, EAttribute> states = stateFeatures(target);
+        List<Prepared> prepared = new ArrayList<>();
+        for (Request request : requests)
+        {
+            Prepared one = prepare(target, fqn, version, request, states, env);
+            if (one.error != null)
+            {
+                return new Plan(List.of(), one.error);
+            }
+            prepared.add(one);
+        }
+        List<EStructuralFeature> toRead = prepared.stream()
+            .filter(one -> one.request.state() == MdPropertyState.CHECKED && one.from != MdPropertyState.CHECKED)
+            .map(one -> one.feature).toList();
+        Map<String, Snap> base = Map.of();
+        if (!toRead.isEmpty())
+        {
+            BaseValue<Map<String, Snap>> read = reader.read(project, target, toRead);
+            if (read.status() != BaseRead.Status.FOUND)
+            {
+                return refused(fqn, "Checked copies the base configuration's value, and it cannot be read: " //$NON-NLS-1$
+                    + read.statusText() + ". Nothing was changed."); //$NON-NLS-1$
+            }
+            base = read.value();
+        }
+        List<Step> steps = new ArrayList<>();
+        for (Prepared one : prepared)
+        {
+            Step step = step(target, fqn, one, base);
+            if (step.note().startsWith(REFUSED))
+            {
+                return new Plan(List.of(), step.note().substring(REFUSED.length()));
+            }
+            steps.add(step);
+        }
+        return new Plan(steps, null);
+    }
+
+    private static final String REFUSED = "\u0000refused:"; //$NON-NLS-1$
+
+    private static Plan refused(String fqn, String why)
+    {
+        return new Plan(List.of(), "The properties' states of " + fqn + " were not changed: " + why); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private record Prepared(Request request, EStructuralFeature feature, EAttribute stateFeature,
+        MdPropertyState from, String error) { }
+
+    private static Prepared prepare(MdObject target, String fqn, Version version, Request request,
+        Map<String, EAttribute> states, AdoptedPropertyRouter.Environment env)
+    {
+        String name = request.property();
+        EStructuralFeature feature = findFeature(target, name);
+        if (feature == null)
+        {
+            return failed(request, "'" + name + "' is not a property of " + fqn + ". Properties of it that have a " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "state: " + String.join(", ", states.keySet()) + ". Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        EAttribute stateFeature = states.get(feature.getName());
+        if (stateFeature == null)
+        {
+            return failed(request, "'" + feature.getName() + "' of " + fqn + " has no control state in its " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "extension block, so it cannot be set. Properties of it that have a state: " //$NON-NLS-1$
+                + String.join(", ", states.keySet()) + ". Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (version == null)
+        {
+            return failed(request, "the runtime version of the extension is not known yet, so EDT's property " //$NON-NLS-1$
+                + "rules cannot be read for '" + feature.getName() + "'. Check list_projects and retry. " //$NON-NLS-1$ //$NON-NLS-2$
+                + "Nothing was changed."); //$NON-NLS-1$
+        }
+        Collection<MdPropertyType> types = env.propertyTypes(target, feature, version);
+        if (types == null)
+        {
+            return failed(request, "EDT's property rules are not available, so the states of '" //$NON-NLS-1$
+                + feature.getName() + "' cannot be checked. Check list_projects and retry. Nothing was changed."); //$NON-NLS-1$
+        }
+        if (types.contains(MdPropertyType.MULTI_STATE))
+        {
+            return failed(request, "'" + feature.getName() + "' has a state per type, not one state; change it " //$NON-NLS-1$ //$NON-NLS-2$
+                + "with its 'type' value (fromBase refreshes a controlled type) or in EDT. Nothing was changed."); //$NON-NLS-1$
+        }
+        Set<MdPropertyState> offered = offered(types);
+        if (offered.isEmpty())
+        {
+            return failed(request, "EDT offers no control state for '" + feature.getName() + "' at the runtime " //$NON-NLS-1$ //$NON-NLS-2$
+                + "version " + version + " (it is a plain value of an adopted object). Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (request.state() != MdPropertyState.NONE && !offered.contains(request.state()))
+        {
+            return failed(request, "'" + feature.getName() + "' cannot be " + request.state().getName() //$NON-NLS-1$ //$NON-NLS-2$
+                + ": EDT offers " + offeredText(offered) + " for it, as its editor does. Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (request.state() == MdPropertyState.CHECKED && (feature.isMany() || feature instanceof EReference
+            && ((EReference)feature).isContainment()))
+        {
+            return failed(request, "'" + feature.getName() + "' is a collection or a containment, whose base " //$NON-NLS-1$ //$NON-NLS-2$
+                + "value cannot be copied into the extension; check it in EDT. Nothing was changed."); //$NON-NLS-1$
+        }
+        return new Prepared(request, feature, stateFeature, currentState(target, stateFeature), null);
+    }
+
+    private static Prepared failed(Request request, String why)
+    {
+        return new Prepared(request, null, null, null, "Property states were not changed: " + why); //$NON-NLS-1$
+    }
+
+    private static Step step(MdObject target, String fqn, Prepared one, Map<String, Snap> base)
+    {
+        String name = one.feature.getName();
+        MdPropertyState to = one.request.state();
+        MdPropertyState from = one.from;
+        Snap own = snapshot(target, one.feature);
+        if (to == from)
+        {
+            return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " already has the state " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + to.getName() + ", left as it is.", false); //$NON-NLS-1$
+        }
+        switch (to)
+        {
+        case NONE:
+            return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " is now None: the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "extension no longer controls it and follows the base configuration; EDT's writer drops the " //$NON-NLS-1$
+                + "stored value (" + own.text() + ") from the .mdo together with the state.", true); //$NON-NLS-1$ //$NON-NLS-2$
+        case CHECKED:
+            Snap baseSnap = base.get(name);
+            if (baseSnap == null)
+            {
+                return refusedStep(one, name, "the base configuration has no such property to check against. " //$NON-NLS-1$
+                    + "Nothing was changed."); //$NON-NLS-1$
+            }
+            if (!baseSnap.comparable() || !own.comparable())
+            {
+                return refusedStep(one, name, "its value cannot be compared with the base configuration's. " //$NON-NLS-1$
+                    + "Nothing was changed."); //$NON-NLS-1$
+            }
+            if (one.feature instanceof EReference)
+            {
+                if (!Objects.equals(own.text(), baseSnap.text()))
+                {
+                    return refusedStep(one, name, "it refers to " + own.text() + ", the base configuration's " //$NON-NLS-1$ //$NON-NLS-2$
+                        + "refers to " + baseSnap.text() + ", and a reference of another project's model " //$NON-NLS-1$ //$NON-NLS-2$
+                        + "cannot be copied. Make the extension's value the base's first, or check it in " //$NON-NLS-1$
+                        + "EDT. Nothing was changed."); //$NON-NLS-1$
+                }
+                return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " is now Checked; its " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + "value (" + own.text() + ") already is the base configuration's.", true); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            boolean same = Objects.equals(own.value(), baseSnap.value());
+            return new Step(name, from, to, !same, baseSnap.value(), "'" + name + "' of " + fqn //$NON-NLS-1$ //$NON-NLS-2$
+                + " is now Checked" + (same ? "; its value (" + own.text() + ") already is the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + "configuration's." //$NON-NLS-1$
+                    : "; the base configuration's value " + baseSnap.text() + " was copied into the extension " //$NON-NLS-1$ //$NON-NLS-2$
+                        + "(it held " + own.text() + "), so the control matches."), true); //$NON-NLS-1$ //$NON-NLS-2$
+        case EXTENDED:
+            return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " is now Extended: the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "extension keeps a value of its own, currently " + own.text() + ".", true); //$NON-NLS-1$ //$NON-NLS-2$
+        default:
+            return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " is now Notify: EDT " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "notifies when the base configuration's value changes; the extension's value stays " //$NON-NLS-1$
+                + own.text() + ".", true); //$NON-NLS-1$
+        }
+    }
+
+    private static Step refusedStep(Prepared one, String name, String why)
+    {
+        return new Step(name, one.from, one.request.state(), false, null,
+            REFUSED + "Property states were not changed: '" + name + "' " + why, false); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static EStructuralFeature findFeature(MdObject target, String name)
+    {
+        for (EStructuralFeature feature : target.eClass().getEAllStructuralFeatures())
+        {
+            if (feature.getName().equalsIgnoreCase(name))
+            {
+                return feature;
+            }
+        }
+        return null;
+    }
+
+    // ================================ applying ================================
+
+    /**
+     * Applies a plan to the object inside the write transaction: for Checked the base value is copied in
+     * first and then the state is set; every other state is only set.
+     *
+     * @param applyTo the object, re-fetched in the write transaction
+     * @param plan the plan
+     * @param access EDT's adopted-property access
+     */
+    public static void apply(EObject applyTo, Plan plan, IMdAdoptedPropertyAccess access)
+    {
+        if (!(applyTo instanceof MdObject) || ((MdObject)applyTo).getExtension() == null)
+        {
+            throw new IllegalStateException("The object has no extension block in the write transaction"); //$NON-NLS-1$
+        }
+        for (Step step : plan.steps())
+        {
+            if (!step.changed())
+            {
+                continue;
+            }
+            EStructuralFeature feature = findFeature((MdObject)applyTo, step.property());
+            if (feature == null)
+            {
+                throw new IllegalStateException("Property not found in the write transaction: " + step.property()); //$NON-NLS-1$
+            }
+            if (step.copyValue())
+            {
+                if (step.baseValue() == null)
+                {
+                    applyTo.eUnset(feature);
+                }
+                else
+                {
+                    applyTo.eSet(feature, step.baseValue());
+                }
+            }
+            access.setPropertyState(applyTo, feature, step.to());
+        }
+    }
+
+    // ================================ reading ================================
+
+    /**
+     * The state rows of an adopted object: one per property whose state is not None - Checked ones compared
+     * with the base configuration's value (MATCH / MISMATCH), the others listed with the base value
+     * (UNCHECKED). Run it in the read boundary of the extension's model.
+     *
+     * @param project the extension project
+     * @param owner the adopted object
+     * @return the rows, in the order the model declares the states; empty without a block or a state
+     */
+    public static List<Row> stateRows(IProject project, MdObject owner)
+    {
+        return stateRows(project, owner, PLATFORM_READER);
+    }
+
+    static List<Row> stateRows(IProject project, MdObject owner, BaseReader reader)
+    {
+        Map<String, EAttribute> states = stateFeatures(owner);
+        List<EStructuralFeature> features = new ArrayList<>();
+        Map<String, MdPropertyState> held = new LinkedHashMap<>();
+        states.forEach((name, stateFeature) ->
+        {
+            MdPropertyState state = currentState(owner, stateFeature);
+            if (state != MdPropertyState.NONE)
+            {
+                held.put(name, state);
+                features.add(owner.eClass().getEStructuralFeature(name));
+            }
+        });
+        if (features.isEmpty())
+        {
+            return List.of();
+        }
+        BaseValue<Map<String, Snap>> read = reader.read(project, owner, features);
+        boolean found = read.status() == BaseRead.Status.FOUND;
+        List<Row> rows = new ArrayList<>();
+        for (EStructuralFeature feature : features)
+        {
+            String name = feature.getName();
+            MdPropertyState state = held.get(name);
+            Snap own = snapshot(owner, feature);
+            String controlled = state.getName() + ": " + own.text(); //$NON-NLS-1$
+            if (!found)
+            {
+                rows.add(new Row(name, controlled, read.statusText(), Status.UNAVAILABLE, false));
+                continue;
+            }
+            Snap baseSnap = read.value().get(name);
+            String baseText = baseSnap == null ? "-" : baseSnap.text(); //$NON-NLS-1$
+            Status status = Status.UNCHECKED;
+            if (state == MdPropertyState.CHECKED)
+            {
+                status = baseSnap == null || !baseSnap.comparable() || !own.comparable() ? Status.UNAVAILABLE
+                    : Objects.equals(own.value() != null ? own.value() : own.text(),
+                        baseSnap.value() != null ? baseSnap.value() : baseSnap.text()) ? Status.MATCH : Status.MISMATCH;
+            }
+            rows.add(new Row(name, controlled, baseText, status, false));
+        }
+        return rows;
+    }
+
+    // ================================ values ================================
+
+    /** One property of an object as {@link Snap}; only a single-valued attribute or reference compares. */
+    static Snap snapshot(EObject object, EStructuralFeature feature)
+    {
+        if (feature.isMany())
+        {
+            return new Snap(null, "-", false); //$NON-NLS-1$
+        }
+        Object value = object.eGet(feature);
+        if (feature instanceof EAttribute)
+        {
+            String text = value == null ? "-" //$NON-NLS-1$
+                : EcoreUtil.convertToString(((EAttribute)feature).getEAttributeType(), value);
+            return new Snap(value, text, true);
+        }
+        if (value == null)
+        {
+            return new Snap(null, "-", true); //$NON-NLS-1$
+        }
+        if (value instanceof MdObject && !((MdObject)value).eIsProxy())
+        {
+            String name = ((MdObject)value).getName();
+            return new Snap(null, name == null ? "-" : name, name != null); //$NON-NLS-1$
+        }
+        return new Snap(null, "(unresolved)", false); //$NON-NLS-1$
+    }
+
+    private static Map<String, Snap> snapshots(EObject source, List<EStructuralFeature> features)
+    {
+        Map<String, Snap> snaps = new LinkedHashMap<>();
+        for (EStructuralFeature feature : features)
+        {
+            EStructuralFeature own = source.eClass().getEStructuralFeature(feature.getName());
+            if (own != null)
+            {
+                snaps.put(feature.getName(), snapshot(source, own));
+            }
+        }
+        return snaps;
+    }
+
+    /**
+     * Reads the base object of an adopted object. A root whose base EDT's adopter does not find is looked up
+     * as the base project's configuration.
+     */
+    private static <T> BaseValue<T> readBase(IProject project, MdObject adopted, Function<EObject, T> snapshot)
+    {
+        BaseValue<T> read = AdoptedPropertyRouter.readBaseValue(project, adopted, snapshot);
+        if (read.status() == BaseRead.Status.NOT_FOUND && adopted instanceof Configuration)
+        {
+            return readBaseRoot(project, snapshot);
+        }
+        return read;
+    }
+
+    private static <T> BaseValue<T> readBaseRoot(IProject project, Function<EObject, T> snapshot)
+    {
+        IProject base = ExtensionOriginUtils.resolveBaseProject(project);
+        BmModelResolver.Resolution model = base == null ? null : BmModelResolver.resolve(base);
+        IConfigurationProvider provider = Activator.getDefault().getConfigurationProvider();
+        if (model == null || !model.isAvailable())
+        {
+            return new BaseValue<>(BaseRead.Status.BASE_NOT_READY, null, null);
+        }
+        if (provider == null)
+        {
+            return new BaseValue<>(BaseRead.Status.UNAVAILABLE, "EDT's configuration provider is unavailable", null);
+        }
+        try
+        {
+            return BmTransactions.read(model.getModel(), "Read the base configuration root", (tx, monitor) -> //$NON-NLS-1$
+            {
+                EObject root = provider.getConfiguration(base);
+                if (root instanceof IBmObject)
+                {
+                    root = (EObject)tx.getObjectById(((IBmObject)root).bmGetId());
+                }
+                return root == null ? new BaseValue<T>(BaseRead.Status.NOT_FOUND, null, null)
+                    : new BaseValue<T>(BaseRead.Status.FOUND, null, snapshot.apply(root));
+            });
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logError("Error reading the base configuration root", e); //$NON-NLS-1$
+            return new BaseValue<>(BaseRead.Status.UNAVAILABLE, AdoptedPropertyRouter.describe(e), null);
+        }
+    }
+}

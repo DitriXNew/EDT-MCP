@@ -78,10 +78,10 @@ public final class ConfigurationRoot
      * <p>What the editor also enables on an extension root stays closed here: {@code caption} and
      * {@code shortCaption} carry a property state, so the formatter would drop them while it is unset;
      * {@code scriptVariant} is copied from the base configuration when the root is adopted
-     * ({@code ConfigurationAdopterParticipant}); {@code namePrefix}, {@code configurationExtensionPurpose},
-     * {@code configurationExtensionCompatibilityMode} and
-     * {@code keepMappingToExtendedConfigurationObjectsByIDs} are the extension's own settings, which stay
-     * with EDT. The name is the root's identity (an extension's name is how the infobase knows it), and the
+     * ({@code ConfigurationAdopterParticipant}); {@code configurationExtensionPurpose} is the extension's own setting, which stays
+     * with EDT; {@code namePrefix}, {@code configurationExtensionCompatibilityMode} and
+     * {@code keepMappingToExtendedConfigurationObjectsByIDs} carry no property state and are taken on an
+     * extension's root only ({@link #extensionSettableProperties()}, issue #1062). The name is the root's identity (an extension's name is how the infobase knows it), and the
      * behaviour settings, the object collections, the pictures and the update-catalog address are not part
      * of this surface either.</p>
      */
@@ -99,6 +99,24 @@ public final class ConfigurationRoot
             MdClassPackage.Literals.CONFIGURATION__CONFIGURATION_INFORMATION_ADDRESS.getName());
 
         private Settable()
+        {
+            // Holder
+        }
+    }
+
+    /**
+     * What an EXTENSION root takes in addition to the nine (issue #1062): the extension's own settings that
+     * carry no property state, so EDT's formatter keeps them on an adopted root. The extension purpose
+     * stays with EDT. A holder, like {@link Settable}.
+     */
+    private static final class ExtensionSettable
+    {
+        static final List<String> NAMES = List.of(
+            MdClassPackage.Literals.CONFIGURATION__KEEP_MAPPING_TO_EXTENDED_CONFIGURATION_OBJECTS_BY_IDS.getName(),
+            MdClassPackage.Literals.CONFIGURATION__NAME_PREFIX.getName(),
+            MdClassPackage.Literals.CONFIGURATION__CONFIGURATION_EXTENSION_COMPATIBILITY_MODE.getName());
+
+        private ExtensionSettable()
         {
             // Holder
         }
@@ -246,6 +264,84 @@ public final class ConfigurationRoot
             }
         }
         return false;
+    }
+
+    /**
+     * The properties of an EXTENSION's root {@code modify_metadata} sets: the nine, then the extension's own
+     * settings {@code keepMappingToExtendedConfigurationObjectsByIDs}, {@code namePrefix} and
+     * {@code configurationExtensionCompatibilityMode}.
+     *
+     * @return the twelve property names (unmodifiable)
+     */
+    public static List<String> extensionSettableProperties()
+    {
+        List<String> all = new java.util.ArrayList<>(Settable.NAMES);
+        all.addAll(ExtensionSettable.NAMES);
+        return List.copyOf(all);
+    }
+
+    /**
+     * Whether {@code name} is one of the extension root's own settings that only an extension's root takes,
+     * in any case.
+     *
+     * @param name the property name, may be {@code null}
+     * @return {@code true} for one of the three extension-only settings
+     */
+    public static boolean isExtensionOnly(String name)
+    {
+        if (name == null)
+        {
+            return false;
+        }
+        for (String own : ExtensionSettable.NAMES)
+        {
+            if (own.equalsIgnoreCase(name))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether {@code name} is settable on the root of a project of the given kind: the nine on any root, the
+     * extension's own settings on an extension's root only.
+     *
+     * @param name the property name, may be {@code null}
+     * @param extension whether the project is an extension
+     * @return {@code true} when {@code modify_metadata} sets it there
+     */
+    public static boolean isSettable(String name, boolean extension)
+    {
+        return isSettable(name) || extension && isExtensionOnly(name);
+    }
+
+    /**
+     * The refusal of a property the root of a project of the given kind does not take: for an extension the
+     * twelve it takes, for another project the reason an extension-only setting is not there.
+     *
+     * @param name the refused property name
+     * @param extension whether the project is an extension
+     * @return the actionable message
+     */
+    public static String notSettableMessage(String name, boolean extension)
+    {
+        if (extension)
+        {
+            return "'" + name + "' is not settable on the configuration root ('" + FQN + "') through " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "modify_metadata. Settable on an extension's root: " //$NON-NLS-1$
+                + String.join(", ", extensionSettableProperties()) + ". The control state of an adopted " //$NON-NLS-1$ //$NON-NLS-2$
+                + "property (compatibilityMode, interfaceCompatibilityMode, defaultLanguage, ...) is set with " //$NON-NLS-1$
+                + "{name, state: None|Checked|Extended|Notify}. The root's name, the other properties that " //$NON-NLS-1$
+                + "change how the configuration behaves, its object collections and configurationExtensionPurpose " //$NON-NLS-1$
+                + "are changed in EDT."; //$NON-NLS-1$
+        }
+        if (isExtensionOnly(name))
+        {
+            return "'" + name + "' is a setting of an extension, and this project is not an extension. " //$NON-NLS-1$ //$NON-NLS-2$
+                + "Settable on a configuration root: " + String.join(", ", Settable.NAMES) + "."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return notSettableMessage(name);
     }
 
     /**

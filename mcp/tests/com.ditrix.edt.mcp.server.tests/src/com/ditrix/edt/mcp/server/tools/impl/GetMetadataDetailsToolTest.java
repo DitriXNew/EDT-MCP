@@ -1383,4 +1383,30 @@ public class GetMetadataDetailsToolTest
             org.mockito.Mockito.verify(manager, org.mockito.Mockito.times(1)).getModel(fixture.project());
         }
     }
+
+    @Test
+    public void testControlledAuditReadsTheExtensionRootOnItsOwn()
+    {
+        var factory = MdClassFactory.eINSTANCE;
+        var config = factory.createConfiguration();
+        config.setObjectBelonging(ObjectBelonging.ADOPTED);
+        var catalog = factory.createCatalog();
+        catalog.setName("Goods");
+        catalog.setObjectBelonging(ObjectBelonging.ADOPTED);
+        config.getCatalogs().add(catalog);
+        var scope = MetadataScope.ofConfiguration(config);
+        java.util.function.Function<com._1c.g5.v8.dt.metadata.mdclass.MdObject, List<Row>> compare = object ->
+        {
+            assertEquals("only the root is compared, never the objects of the configuration", config, object);
+            return List.of(new Row("compatibilityMode", "Checked: 8.3.27", "8.5.1", Status.MISMATCH, false),
+                new Row("interfaceCompatibilityMode", "Checked: Taxi", "Taxi", Status.MATCH, false),
+                new Row("defaultRoles", "Extended: R", "-", Status.UNCHECKED, false));
+        };
+        String result = GetMetadataDetailsTool.renderControlledMismatches(scope, List.of("Configuration"),
+            new GetMetadataDetailsTool.MismatchPage(10, 0), compare);
+        assertTrue(result, result.contains("**Mismatches:** 1 · **Unavailable:** 0 · **Adopted objects scanned:** 1"));
+        assertTrue(result, result.contains("| Configuration | compatibilityMode | Checked: 8.3.27 | 8.5.1 | MISMATCH |"));
+        assertTrue(result, result.contains("| Configuration | interfaceCompatibilityMode | Checked: Taxi | Taxi | MATCH |"));
+        assertTrue(result, result.contains("| Configuration | defaultRoles | Extended: R | - | UNCHECKED |"));
+    }
 }

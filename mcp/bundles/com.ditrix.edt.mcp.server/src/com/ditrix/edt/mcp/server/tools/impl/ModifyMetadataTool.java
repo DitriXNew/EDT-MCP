@@ -82,6 +82,8 @@ import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
 import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 import com.ditrix.edt.mcp.server.utils.AdjustableBooleanSupport;
 import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter;
+import com.ditrix.edt.mcp.server.utils.AdoptedPropertyStates;
+import com.ditrix.edt.mcp.server.utils.ExtensionServices;
 import com.ditrix.edt.mcp.server.utils.AppearanceValueBuilder;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.QueryWriteValidation;
@@ -288,6 +290,12 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     /** Payload / output key: the command-interface changes array / applied-counts object. */
     static final String KEY_COMMANDS = "commands"; //$NON-NLS-1$
 
+    /** Input schema of 'properties': the shared entry schema plus the optional control {@code state}. */
+    private static final String MODIFY_PROPERTY_ENTRIES_SCHEMA = PROPERTY_ENTRIES_SCHEMA.replace(
+        "\"language\":{\"type\":\"string\"}", //$NON-NLS-1$
+        "\"language\":{\"type\":\"string\"},\"state\":{\"type\":\"string\",\"enum\":" //$NON-NLS-1$
+            + "[\"None\",\"Checked\",\"Extended\",\"Notify\"]}"); //$NON-NLS-1$
+
     /** Input schema of {@link #KEY_RIGHTS}: the members {@code RoleRightsWriter} reads. */
     private static final String RIGHTS_SCHEMA = "{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{" //$NON-NLS-1$
         + "\"object\":{\"type\":\"string\"},\"right\":{\"type\":\"string\"}," //$NON-NLS-1$
@@ -392,8 +400,11 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             .property("properties", //$NON-NLS-1$
                 "Properties to set, as [{name, value, language?}], e.g. {name: 'synonym', value: " //$NON-NLS-1$
                 + "'Products', language: 'en'}; 'language' defaults to the configuration's default " //$NON-NLS-1$
-                + "language. Required unless a Role payload (rights / templates / roleProperties) is given.", //$NON-NLS-1$
-                PROPERTY_ENTRIES_SCHEMA)
+                + "language. In an extension project, {name, state: None|Checked|Extended|Notify} (no value, not " //$NON-NLS-1$
+                + "mixed with value entries) sets the control state of an adopted property of 'Configuration' or of " //$NON-NLS-1$
+                + "any adopted object, e.g. {name: 'compatibilityMode', state: 'None'}; Checked copies the base " //$NON-NLS-1$
+                + "value. Required unless a Role payload (rights / templates / roleProperties) is given.", //$NON-NLS-1$
+                MODIFY_PROPERTY_ENTRIES_SCHEMA)
             .property(KEY_RIGHTS,
                 "ROLE only: [{object, right, value?, rls?, rlsFields?}]. object = metadata FQN; right = " //$NON-NLS-1$
                 + "right name, English or Russian ('Read' / 'Чтение'); value = 'set' (default) / 'unset' / " //$NON-NLS-1$
@@ -567,6 +578,13 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         if (commandInterfaceResult != null)
         {
             return commandInterfaceResult;
+        }
+
+        // A call that sets the control STATE of adopted properties ({name, state}) of the root or of any
+        // adopted object (issues #1063 / #1062) is its own write: it changes the extension block, not a value.
+        if (AdoptedPropertyStates.hasStateEntries(args.properties))
+        {
+            return modifyPropertyStates(ctx, args, normFqn);
         }
 
         // The configuration ROOT ('Configuration', issue #741) is its own address with a fixed set of
@@ -1385,6 +1403,126 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     }
 
     /**
+     * Sets the control state of adopted properties ({@code properties=[{name, state}]}) on the root of an
+     * extension or on any adopted object (issues #1063 / #1062). It is a write of its own, not a value write:
+     * it decides everything in the read preparation ({@link AdoptedPropertyStates#plan}), then sets the
+     * states in ONE BM write transaction through EDT's {@code IMdAdoptedPropertyAccess} - Checked after the
+     * base value was copied in - and exports the object's top object.
+     */
+    private String modifyPropertyStates(ProjectContext ctx, ModifyArgs args, String normFqn)
+    {
+        if (args.hasRolePayload || args.hasContentPayload || args.hasCommandsPayload)
+        {
+            return ToolResult.error("A call that sets property states takes only 'properties' entries of the form " //$NON-NLS-1$
+                + "{name, state}; send rights / templates / roleProperties / content / commands in another call." //$NON-NLS-1$
+                + NOTHING_CHANGED).toJson();
+        }
+        AdoptedPropertyStates.Parsed parsed = AdoptedPropertyStates.parse(args.properties);
+        if (parsed.error() != null)
+        {
+            return ToolResult.error(parsed.error() + NOTHING_CHANGED).toJson();
+        }
+        if (!ExtensionOriginUtils.isExtensionProject(ctx.project))
+        {
+            return ToolResult.error("Project '" + ctx.project.getName() + "' is not an extension, so it has no " //$NON-NLS-1$ //$NON-NLS-2$
+                + "adopted properties whose state could be set. Select an extension project with list_projects." //$NON-NLS-1$
+                + NOTHING_CHANGED).toJson();
+        }
+        return prepareWrite(ctx.project, () -> {
+            boolean headless = HostKind.current() == HostKind.HEADLESS;
+            ProjectContext current = headless ? resolveProjectAndScope(args.projectName, normFqn) : ctx;
+            if (current.hasError())
+            {
+                return () -> current.error;
+            }
+            MetadataScope scope = headless ? current.scope : preparationScope(ctx);
+            MetadataNodeResolver.MetadataNode node;
+            String fqn;
+            ConfigurationRoot.Resolution root = ConfigurationRoot.resolve(scope, args.fqn);
+            if (root != null)
+            {
+                if (root.error != null)
+                {
+                    return () -> ToolResult.error(root.error).toJson();
+                }
+                node = root.node;
+                fqn = ConfigurationRoot.FQN;
+            }
+            else
+            {
+                ResolvedTarget resolved = resolveModifyTarget(scope, args.fqn, normFqn);
+                if (resolved.error != null)
+                {
+                    return () -> resolved.error;
+                }
+                node = resolved.node;
+                fqn = resolved.normFqn;
+            }
+            final String targetFqn = fqn;
+            MdObject target = node.object;
+            String[] parts = targetFqn.split("\\."); //$NON-NLS-1$
+            BmFetchPlan fetch = resolveBmFetchPlan(scope, node, target, parts);
+            if (fetch.error != null)
+            {
+                return () -> fetch.error;
+            }
+            AdoptedPropertyStates.Plan plan = AdoptedPropertyStates.plan(current.project, target, targetFqn,
+                resolvePlatformVersion(current), parsed.requests());
+            if (plan.error() != null)
+            {
+                return () -> ToolResult.error(plan.error()).toJson();
+            }
+            if (!plan.changes())
+            {
+                WriteScope.recordNothingQueued();
+                return () -> buildModifiedResult(targetFqn, List.of(), false, args.normReport, List.of(), null,
+                    TypeChangeDefaults.Reset.NONE, plan.notes());
+            }
+            var access = ExtensionServices.adoptedPropertyAccess();
+            if (access == null)
+            {
+                return () -> ToolResult.error("EDT's IMdAdoptedPropertyAccess service is unavailable, so the " //$NON-NLS-1$
+                    + "states cannot be set. Retry once EDT has finished starting." + NOTHING_CHANGED).toJson(); //$NON-NLS-1$
+            }
+            IBmModelManager bmModelManager = Activator.getDefault().getBmModelManager();
+            if (bmModelManager == null)
+            {
+                return () -> ToolResult.error(ERR_NO_BM_MANAGER).toJson();
+            }
+            IBmModel bmModel = BmModelResolver.resolve(current.project, bmModelManager).getModel();
+            if (bmModel == null)
+            {
+                return () -> ToolResult.error(ERR_NO_BM_MODEL + args.projectName).toJson();
+            }
+            final long topBmId = fetch.topBmId;
+            final EStructuralFeature memberFeature = fetch.memberFeature;
+            final String memberName = fetch.memberName;
+            final IProject project = current.project;
+            return () -> {
+                final String[] fileOwnerFqn = { null };
+                try
+                {
+                    BmTransactions.<Void>write(bmModel, "ModifyPropertyStates", (tx, pm) -> //$NON-NLS-1$
+                    {
+                        EObject applyTo = resolveApplyTarget(tx, topBmId, memberFeature, memberName, parts);
+                        fileOwnerFqn[0] = ReferencedTopObjects.fileOwnerFqn(applyTo);
+                        AdoptedPropertyStates.apply(applyTo, plan, access);
+                        return null;
+                    });
+                }
+                catch (Exception e)
+                {
+                    Refusals.log("Error setting property states", e); //$NON-NLS-1$
+                    return ToolResult.error("Failed to set the property states: " + unwrapCauseMessage(e)).toJson(); //$NON-NLS-1$
+                }
+                boolean persisted = BmTransactions.forceExportToDisk(project, List.of(fileOwnerFqn[0]));
+                return buildModifiedResult(targetFqn, plan.changedNames(), persisted, args.normReport, List.of(), null,
+                    TypeChangeDefaults.Reset.NONE, plan.notes());
+            };
+        });
+    }
+
+    /**
      * Dispatches the configuration ROOT (issue #741): {@code Configuration}, its Russian token, or
      * {@code Configuration.<its Name>}. The root takes only 'properties', and of them only
      * {@link ConfigurationRoot#settableProperties()}; every refusal comes before anything is written. An
@@ -1401,7 +1539,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                 var root = ConfigurationRoot.resolve(preparationScope(ctx), args.fqn);
                 if (root == null) return new RootDispatch(false, null);
                 String refusal = configurationRootRefusal(root.error, args.hasRolePayload,
-                    args.hasContentPayload, args.properties);
+                    args.hasContentPayload, args.properties, ExtensionOriginUtils.isExtensionProject(ctx.project));
                 return new RootDispatch(true, refusal == null ? null : ToolResult.error(refusal).toJson());
             });
             if (!decision.matches) return null;
@@ -1442,7 +1580,8 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         {
             return null;
         }
-        String refusal = configurationRootRefusal(root.error, rolePayload, contentPayload, properties);
+        String refusal = configurationRootRefusal(root.error, rolePayload, contentPayload, properties,
+            scope.project() != null && ExtensionOriginUtils.isExtensionProject(scope.project()));
         if (refusal != null)
         {
             return ToolResult.error(refusal).toJson();
@@ -1464,12 +1603,25 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     static String configurationRootRefusal(String resolutionError, boolean rolePayload, boolean contentPayload,
         List<JsonObject> properties)
     {
+        return configurationRootRefusal(resolutionError, rolePayload, contentPayload, properties, false);
+    }
+
+    /**
+     * The refusal of a call on the configuration root of a project of the given kind (the extension's own
+     * settings are taken on an extension's root only, issue #1062). Package-visible for tests.
+     *
+     * @param extension whether the project is an extension
+     * @return the first refusal that applies, or {@code null} when the call may proceed
+     */
+    static String configurationRootRefusal(String resolutionError, boolean rolePayload, boolean contentPayload,
+        List<JsonObject> properties, boolean extension)
+    {
         if (resolutionError != null)
         {
             return resolutionError;
         }
         String payloadError = configurationRootPayloadError(rolePayload, contentPayload);
-        return payloadError != null ? payloadError : configurationRootPropertiesError(properties);
+        return payloadError != null ? payloadError : configurationRootPropertiesError(properties, extension);
     }
 
     /**
@@ -1510,6 +1662,16 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
      */
     static String configurationRootPropertiesError(List<JsonObject> properties)
     {
+        return configurationRootPropertiesError(properties, false);
+    }
+
+    /**
+     * {@link #configurationRootPropertiesError(List)} for a root of the given project kind.
+     *
+     * @param extension whether the project is an extension: its root also takes the extension's own settings
+     */
+    static String configurationRootPropertiesError(List<JsonObject> properties, boolean extension)
+    {
         if (properties == null)
         {
             return null;
@@ -1521,9 +1683,9 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             {
                 return "Each entry in 'properties' needs a non-empty 'name'."; //$NON-NLS-1$
             }
-            if (!ConfigurationRoot.isSettable(name))
+            if (!ConfigurationRoot.isSettable(name, extension))
             {
-                return ConfigurationRoot.notSettableMessage(name);
+                return ConfigurationRoot.notSettableMessage(name, extension);
             }
         }
         return null;

@@ -330,4 +330,35 @@ public class ConfigurationRootTest
         assertTrue(message, message.contains("in EDT")); //$NON-NLS-1$
         assertFalse("the root has no cascading rename to point at", message.contains("rename_metadata_object")); //$NON-NLS-1$ //$NON-NLS-2$
     }
+
+    @Test
+    public void testAnExtensionRootAlsoTakesItsOwnThreeSettings()
+    {
+        List<String> extension = ConfigurationRoot.extensionSettableProperties();
+        assertEquals(extension.toString(), 12, extension.size());
+        for (String name : new String[] { "keepMappingToExtendedConfigurationObjectsByIDs", "namePrefix", //$NON-NLS-1$ //$NON-NLS-2$
+            "configurationExtensionCompatibilityMode" }) //$NON-NLS-1$
+        {
+            assertTrue(name, extension.contains(name));
+            assertTrue(name, ConfigurationRoot.isSettable(name, true));
+            assertFalse(name, ConfigurationRoot.isSettable(name, false));
+            assertFalse("the nine stay the surface of isSettable(name)", ConfigurationRoot.isSettable(name)); //$NON-NLS-1$
+            assertNotNull(MetadataPropertyIntrospector.findFeature(
+                MdClassFactory.eINSTANCE.createConfiguration(), name));
+        }
+        assertFalse(ConfigurationRoot.isSettable("configurationExtensionPurpose", true)); //$NON-NLS-1$
+        assertFalse(ConfigurationRoot.isSettable("compatibilityMode", true)); //$NON-NLS-1$
+        assertTrue(ConfigurationRoot.isSettable("version", false)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheRefusalsNameWhatTheProjectKindTakes()
+    {
+        String onExtension = ConfigurationRoot.notSettableMessage("compatibilityMode", true); //$NON-NLS-1$
+        assertTrue(onExtension, onExtension.contains("namePrefix") && onExtension.contains("state: None|Checked")); //$NON-NLS-1$ //$NON-NLS-2$
+        String onConfiguration = ConfigurationRoot.notSettableMessage("namePrefix", false); //$NON-NLS-1$
+        assertTrue(onConfiguration, onConfiguration.contains("not an extension")); //$NON-NLS-1$
+        assertEquals(ConfigurationRoot.notSettableMessage("compatibilityMode"), //$NON-NLS-1$
+            ConfigurationRoot.notSettableMessage("compatibilityMode", false)); //$NON-NLS-1$
+    }
 }

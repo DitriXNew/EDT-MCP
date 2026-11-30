@@ -1,0 +1,319 @@
+"""
+e2e tests for the control STATE of an extension's adopted properties - issues #1063 and #1062 (kinds: read,
+write-metadata).
+
+The extension fixture (TESTS_PROJECT, over PROJECT) carries the block the issue's reporter had on his root:
+compatibilityMode / interfaceCompatibilityMode / defaultLanguage Checked, commandInterface /
+mainSectionCommandInterface / defaultRoles Extended. Before #1063 the read of the root was refused
+("Cannot check controlled properties for 'Configuration'") and no call could change a state.
+
+  - get_metadata_details(["Configuration"], controlledMismatches:true) lists each non-None state of the root
+    with the extension's value, the base's value and MATCH / MISMATCH / UNCHECKED;
+  - modify_metadata {name, state:"None"} removes the property's value AND state line from the root's .mdo
+    (EDT's writer drops a native value whose state is None) and the validator's marker for the root is gone;
+    {state:"Checked"} puts the base's value back with the state;
+  - keepMappingToExtendedConfigurationObjectsByIDs (issue #1062 item 2) is an ordinary value of an
+    extension's root;
+  - the refusals come before anything is written.
+
+Every test name contains "extension_states", so `--filter extension_states` selects the set. Each write
+restores the fixture it touched.
+"""
+
+import re
+
+from harness import (
+    E2ECallTimeout,
+    PROJECT,
+    TESTS_PROJECT,
+    TESTS_PROJECT_REL,
+    _fail,
+    assert_contains,
+    assert_error,
+    assert_error_quality,
+    assert_no_diff,
+    assert_no_diff_rel,
+    assert_not_contains,
+    assert_ok,
+    call,
+    e2e_test,
+    poll_disk_contains_all,
+    project_error_rows,
+    restore_extension_fixture,
+    wait_for_project_ready,
+)
+
+ROOT_MDO = "src/Configuration/Configuration.mdo"
+MATCHING_CHECK = "md-ext-legacy-check-adopted-md-object-properties-matching"
+_BLOCK = re.compile(r'<extension xsi:type="mdclassExtension:ConfigurationExtension">(.*?)</extension>', re.S)
+KEEP = "keepMappingToExtendedConfigurationObjectsByIDs"
+
+
+def _restoring(ctx, body):
+    """Run body, then put the extension fixture back; a timed-out call is never cleaned up under."""
+    try:
+        body()
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture(ctx)
+        raise
+    else:
+        restore_extension_fixture(ctx)
+
+
+def _states(project=TESTS_PROJECT):
+    r = call("get_metadata_details", {"projectName": project, "objectFqns": ["Configuration"],
+                                      "controlledMismatches": True})
+    assert_ok(r, "the controlled states of the extension root")
+    return r.text or ""
+
+
+def _message(r):
+    s = r.structured if isinstance(r.structured, dict) else {}
+    return str(s.get("message") or "")
+
+
+def _applied(r, expected, ctx):
+    assert_ok(r, ctx)
+    s = r.structured if isinstance(r.structured, dict) else {}
+    if s.get("applied") != expected:
+        _fail("applied must be %r [%s]: %r" % (expected, ctx, s))
+    if s.get("persisted") is not True:
+        _fail("the export must be accepted [%s]: %r" % (ctx, s))
+    return s
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# get_metadata_details: the root's states
+# ──────────────────────────────────────────────────────────────────────────────
+
+@e2e_test(tool="get_metadata_details", kind="read")
+def test_extension_states_root_lists_each_controlled_property():
+    text = _states()
+    assert_not_contains(text, "Cannot check controlled properties", "the root is no longer refused")
+    assert_contains(text, "**Adopted objects scanned:** 1", "only the root is scanned, never its objects")
+    # Checked ones are compared with the base: the fixture holds the base's own values, so they match.
+    for prop in ("compatibilityMode", "defaultLanguage"):
+        if not re.search(r"\| Configuration \| %s \| Checked: [^|]+ \| [^|]+ \| MATCH \|" % prop, text):
+            _fail("%s is Checked and equal to the base's, so its row is a MATCH:\n%s" % (prop, text[:1500]))
+    assert_contains(text, "**Mismatches:** 0", "a fresh extension has no mismatch on its root")
+    # Extended ones are listed and not compared.
+    if not re.search(r"\| Configuration \| defaultRoles \| Extended: [^|]* \| [^|]* \| UNCHECKED \|", text):
+        _fail("defaultRoles is Extended, listed as UNCHECKED:\n%s" % text[:1500])
+    # A property without a state is not listed (anti-cheat: the list is not 'every property').
+    assert_not_contains(text, "| Configuration | version |", "a property with no state is not a row")
+    assert_no_diff("a read must not change the project")
+
+
+@e2e_test(tool="get_metadata_details", kind="read")
+def test_extension_states_configuration_project_is_still_refused():
+    r = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": ["Configuration"],
+                                      "controlledMismatches": True})
+    err = assert_error(r, "controlledMismatches on a configuration project")
+    assert_error_quality(err, names=[PROJECT], suggests=["extension"], ctx="only an extension has states")
+    assert_no_diff("a refused read must not change the project")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# modify_metadata: states
+# ──────────────────────────────────────────────────────────────────────────────
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_extension_states_none_removes_value_and_state_then_checked_restores_them():
+    def body():
+        before = poll_disk_contains_all(
+            ROOT_MDO, ["<compatibilityMode>Checked</compatibilityMode>", "<compatibilityMode>8.5.1"
+                       "</compatibilityMode>"], ctx="the fixture root holds the state and the value",
+            fixture_rel=TESTS_PROJECT_REL)
+        block_before = _BLOCK.search(before).group(1)
+
+        r = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
+                                     "properties": [{"name": "compatibilityMode", "state": "None"}]})
+        _applied(r, ["compatibilityMode"], "compatibilityMode -> None")
+        assert_contains(_message(r), "None", "the answer says what the state became")
+
+        after = poll_disk_contains_all(
+            ROOT_MDO, ["<defaultLanguage>Checked</defaultLanguage>"], fixture_rel=TESTS_PROJECT_REL,
+            ctx="None must drop the value and the state line of compatibilityMode only",
+            check=lambda t: "<compatibilityMode>" not in t)
+        block_after = _BLOCK.search(after).group(1)
+        lines_before = [l.strip() for l in block_before.splitlines() if l.strip()]
+        lines_after = [l.strip() for l in block_after.splitlines() if l.strip()]
+        if [l for l in lines_before if l != "<compatibilityMode>Checked</compatibilityMode>"] != lines_after:
+            _fail("only the compatibilityMode state line may leave the extension block: before %r, after %r"
+                  % (lines_before, lines_after))
+
+        text = _states()
+        assert_not_contains(text, "| compatibilityMode |", "a None state is not listed any more")
+        assert_contains(text, "| defaultLanguage |", "the other states are untouched")
+
+        # The validator no longer has a Checked value to compare on the root.
+        wait_for_project_ready()
+        rows = [row for row in project_error_rows("Configuration", project=TESTS_PROJECT)
+                if row[0] == MATCHING_CHECK and "compatibilityMode" in row[1]]
+        if rows:
+            _fail("a None state must leave no matching marker for the root's compatibilityMode: %r" % rows)
+
+        back = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
+                                        "properties": [{"name": "compatibilityMode", "state": "Checked"}]})
+        _applied(back, ["compatibilityMode"], "compatibilityMode -> Checked")
+        assert_contains(_message(back), "base", "the answer says the base value was taken")
+        poll_disk_contains_all(
+            ROOT_MDO, ["<compatibilityMode>Checked</compatibilityMode>", "<compatibilityMode>8.5.1</compatibilityMode>"],
+            fixture_rel=TESTS_PROJECT_REL, ctx="Checked brings the state and the base's value back")
+        assert_contains(_states(), "| compatibilityMode | Checked:", "the state is listed again")
+        assert_no_diff("the base configuration is never touched by a state write on the extension")
+
+        again = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
+                                         "properties": [{"name": "compatibilityMode", "state": "Checked"}]})
+        assert_ok(again, "a state the property already has")
+        s = again.structured if isinstance(again.structured, dict) else {}
+        if s.get("applied") not in ([], None):
+            _fail("a call that changes nothing applies nothing: %r" % (s,))
+        assert_contains(_message(again), "already", "the answer says it was already so")
+
+    _restoring("a state write on the extension root", body)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_extension_states_extended_is_set_where_edt_offers_it():
+    def body():
+        r = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
+                                     "properties": [{"name": "defaultRoles", "state": "None"}]})
+        _applied(r, ["defaultRoles"], "defaultRoles Extended -> None")
+        poll_disk_contains_all(ROOT_MDO, ["<compatibilityMode>Checked</compatibilityMode>"],
+                               fixture_rel=TESTS_PROJECT_REL, ctx="only defaultRoles changes",
+                               check=lambda t: "<defaultRoles>Extended</defaultRoles>" not in t)
+        back = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
+                                        "properties": [{"name": "defaultRoles", "state": "Extended"}]})
+        _applied(back, ["defaultRoles"], "defaultRoles None -> Extended")
+        poll_disk_contains_all(ROOT_MDO, ["<defaultRoles>Extended</defaultRoles>"],
+                               fixture_rel=TESTS_PROJECT_REL, ctx="Extended is written back")
+
+    _restoring("an Extended state write on the extension root", body)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_extension_states_extended_configuration_object_of_an_adopted_object():
+    """#1062 item 3: Designer's "disable check" of an adopted object's mapping to the base is the same state
+    mechanism on the object (its extendedConfigurationObject state), with the same refusals."""
+    def body():
+        before = poll_disk_contains_all(
+            ROOT_MDO, ['extendedConfigurationObject="38ecdf43-3c5f-49b7-b0aa-26d365a57ee6"'],
+            fixture_rel=TESTS_PROJECT_REL, ctx="the adopted language is mapped to the base's")
+        if "<extendedConfigurationObject>Checked</extendedConfigurationObject>" not in before:
+            _fail("the fixture's adopted language has its mapping Checked: %r" % before[:800])
+        r = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Language.English",
+                                     "properties": [{"name": "extendedConfigurationObject", "state": "None"}]})
+        _applied(r, ["extendedConfigurationObject"], "the language's mapping -> None")
+        poll_disk_contains_all(
+            ROOT_MDO, ["<name>English</name>"], fixture_rel=TESTS_PROJECT_REL,
+            ctx="None drops the mapping value and its state line",
+            check=lambda t: "38ecdf43-3c5f-49b7-b0aa-26d365a57ee6" not in t)
+
+    _restoring("a mapping state write on an adopted language", body)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# modify_metadata: the extension's own settings (#1062 item 2)
+# ──────────────────────────────────────────────────────────────────────────────
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_extension_states_keep_mapping_by_ids_is_settable_on_the_extension_root():
+    def body():
+        tag = "<%s>%s</%s>"
+        poll_disk_contains_all(ROOT_MDO, [tag % (KEEP, "true", KEEP)], fixture_rel=TESTS_PROJECT_REL,
+                               ctx="the fixture keeps the mapping by ids")
+        off = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
+                                       "properties": [{"name": KEEP, "value": False}]})
+        _applied(off, [KEEP], "keep mapping true -> false")
+        text = poll_disk_contains_all(ROOT_MDO, [tag % (KEEP, "false", KEEP), "<namePrefix>tests_</namePrefix>"],
+                                      fixture_rel=TESTS_PROJECT_REL, ctx="false must reach the root's .mdo")
+        if "<compatibilityMode>Checked</compatibilityMode>" not in text:
+            _fail("the property states of the root must be left as they were:\n%s" % text[:900])
+        on = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
+                                      "properties": [{"name": KEEP, "value": True}]})
+        _applied(on, [KEEP], "keep mapping false -> true")
+        poll_disk_contains_all(ROOT_MDO, [tag % (KEEP, "true", KEEP)], fixture_rel=TESTS_PROJECT_REL,
+                               ctx="true is back")
+
+        prefix = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
+                                          "properties": [{"name": "namePrefix", "value": "e2e1062_"}]})
+        _applied(prefix, ["namePrefix"], "name prefix")
+        poll_disk_contains_all(ROOT_MDO, ["<namePrefix>e2e1062_</namePrefix>"], fixture_rel=TESTS_PROJECT_REL,
+                               ctx="the prefix must reach the root's .mdo")
+
+    _restoring("a write of the extension's own settings", body)
+
+
+@e2e_test(tool="get_metadata_details", kind="read")
+def test_extension_states_assignable_root_offers_the_extension_settings_only_in_an_extension():
+    ext = call("get_metadata_details", {"projectName": TESTS_PROJECT, "objectFqns": ["Configuration"],
+                                        "assignable": True})
+    assert_ok(ext, "the extension root's assignable view")
+    for row in ("| %s |" % KEEP, "| namePrefix |", "| configurationExtensionCompatibilityMode |"):
+        assert_contains(ext.text, row, "an extension root offers %s" % row)
+    assert_not_contains(ext.text, "| configurationExtensionPurpose |", "the purpose stays with EDT")
+    base = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": ["Configuration"],
+                                         "assignable": True})
+    assert_ok(base, "the configuration root's assignable view")
+    assert_not_contains(base.text, "| namePrefix |", "a configuration root has no extension settings")
+    assert_no_diff("a read must not change the project")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# modify_metadata: refusals (nothing may change)
+# ──────────────────────────────────────────────────────────────────────────────
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_extension_states_refusals_change_nothing():
+    root = {"projectName": TESTS_PROJECT, "fqn": "Configuration"}
+
+    err = assert_error(call("modify_metadata", dict(root, properties=[
+        {"name": "compatibilityMode", "state": "Extended"}])), "a state EDT does not offer")
+    assert_error_quality(err, names=["compatibilityMode", "Extended"], suggests=["None", "Nothing was changed"],
+                         ctx="the refusal names what EDT offers")
+
+    err = assert_error(call("modify_metadata", dict(root, properties=[
+        {"name": "compatibilityMode", "state": "Controlled"}])), "an unknown state")
+    assert_error_quality(err, names=["Controlled"], suggests=["None, Checked, Extended, Notify"],
+                         ctx="the four states are named")
+
+    err = assert_error(call("modify_metadata", dict(root, properties=[
+        {"name": "compatibilityMode", "state": "None", "value": "8.3.27"}])), "a state with a value")
+    assert_error_quality(err, names=["compatibilityMode", "'value'"], suggests=["Nothing was changed"],
+                         ctx="an entry is a state or a value")
+
+    err = assert_error(call("modify_metadata", dict(root, properties=[
+        {"name": "compatibilityMode", "state": "None"}, {"name": "version", "value": "9.9.9"}])),
+        "a state and a value entry in one call")
+    assert_error_quality(err, names=["version"], suggests=["no 'state'"], ctx="the batch is not mixed")
+
+    err = assert_error(call("modify_metadata", dict(root, properties=[{"name": "version", "state": "None"}])),
+                       "a property with no state")
+    assert_error_quality(err, names=["version"], suggests=["no control state", "compatibilityMode"],
+                         ctx="the refusal lists the properties that have one")
+
+    err = assert_error(call("modify_metadata", dict(root, properties=[{"name": "noSuchProperty", "state": "None"}])),
+                       "an unknown property")
+    assert_error_quality(err, names=["noSuchProperty"], suggests=["compatibilityMode"], ctx="the list is offered")
+
+    err = assert_error(call("modify_metadata", dict(root, properties=[
+        {"name": "configurationExtensionPurpose", "value": "Patch"}])), "the purpose")
+    assert_error_quality(err, names=["configurationExtensionPurpose"], suggests=["namePrefix"],
+                         ctx="the purpose stays with EDT")
+
+    err = assert_error(call("modify_metadata", {"projectName": PROJECT, "fqn": "Configuration",
+                                                "properties": [{"name": "compatibilityMode", "state": "None"}]}),
+                       "a state in a configuration project")
+    assert_error_quality(err, names=[PROJECT], suggests=["extension"], ctx="only an extension has states")
+
+    err = assert_error(call("modify_metadata", {"projectName": PROJECT, "fqn": "Configuration",
+                                                "properties": [{"name": "namePrefix", "value": "x_"}]}),
+                       "an extension setting on a configuration root")
+    assert_error_quality(err, names=["namePrefix"], suggests=["not an extension"],
+                         ctx="the setting belongs to an extension")
+
+    assert_no_diff("every refusal comes before anything is written")
+    assert_no_diff_rel(TESTS_PROJECT_REL, "the refused extension writes changed nothing")
