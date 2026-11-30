@@ -387,6 +387,43 @@ public class InfobaseExtensionLifecycleTest
         assertEquals("mismatched", result.get("verification").getAsString());
     }
 
+    @Test public void versionMismatchWithMatchingFlagsNamesVersionNotFlags() throws Exception
+    {
+        Fake backend = new Fake();
+        backend.states = List.of(new Extension("Runtime", "1", true, true, true, "old"));
+        backend.ignoreLoad = true;
+        JsonObject result = run(flagUpdate(false, "2"), backend);
+        String error = result.get("error").getAsString();
+        assertTrue(error, error.contains("requested expectedVersion=2; read back version=1"));
+        assertFalse(error, error.contains("safeMode"));
+    }
+
+    @Test public void flagMismatchNamesFlagNotVersion() throws Exception
+    {
+        Fake backend = new Fake();
+        backend.states = List.of(new Extension("Runtime", "1", true, true, true, "old"));
+        backend.ignoreLoad = true;
+        backend.ignoreFlags = true;
+        JsonObject result = run(flagUpdate(false, null), backend);
+        String error = result.get("error").getAsString();
+        assertTrue(error, error.contains("requested safeMode=false"));
+        assertFalse(error, error.contains("expectedVersion"));
+    }
+
+    @Test public void flagsOnlyWithObservedUnclaimedVersionTransitionSaysObservedNotValidated() throws Exception
+    {
+        Fake backend = new Fake();
+        backend.states = List.of(new Extension("Runtime", "1", true, true, true, "old"));
+        JsonObject result = run(flagUpdate(false, null), backend);
+        assertEquals(result.toString(), "verifiedFlagsOnly", result.get("verification").getAsString());
+        String reason = result.get("verificationReason").getAsString();
+        assertTrue(reason, reason.contains("changed from 1 to 2"));
+        assertTrue(reason, reason.contains("not validated"));
+        String scope = result.get("verificationScope").getAsString();
+        assertTrue(scope, scope.contains("observed but not validated"));
+        assertFalse(scope, scope.contains("no new version transition was observed"));
+    }
+
     @Test public void flagsOnlyMentionsChangedInventoryHash() throws Exception
     {
         Fake backend = new Fake();

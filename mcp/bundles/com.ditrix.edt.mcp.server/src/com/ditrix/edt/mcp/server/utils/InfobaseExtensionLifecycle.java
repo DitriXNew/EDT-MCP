@@ -115,6 +115,15 @@ public final class InfobaseExtensionLifecycle
     static final String FLAGS_ONLY_REASON = "The requested runtime flags were confirmed by read-back, but the update "
         + "has no version transition to prove that the .cfe content was applied; check the content separately if it matters.";
 
+    /** Flags-only success where the version changed but the caller claimed no expectedVersion. */
+    static final String SCOPE_FLAGS_ONLY_OBSERVED = "Presence, the changed runtime flags (read back), preserved active "
+        + "state and other extensions; a version transition was observed but not validated because no expectedVersion "
+        + "was supplied, so the extension content (.cfe) was NOT verified; not binary file identity.";
+
+    static final String FLAGS_ONLY_REASON_OBSERVED = "The requested runtime flags were confirmed by read-back and the "
+        + "version changed from %s to %s, but no expectedVersion was supplied, so the observed transition was not "
+        + "validated and does not prove that the .cfe content was applied; check the content separately if it matters.";
+
     static final String HASH_CHANGED_NOTE = "The inventory content hash differs from before the update, which suggests "
         + "the content may have changed, but the hash is not binary identity and the verdict is unchanged.";
 
@@ -124,6 +133,47 @@ public final class InfobaseExtensionLifecycle
 
     private InfobaseExtensionLifecycle()
     {
+    }
+
+    /** Names the predicates that actually failed, so the text never blames a flag that read back as requested. */
+    static String mismatchDetail(Request request, Extension previous, Extension actual, boolean safe, boolean protection,
+        boolean afterUnknown, boolean othersUnchanged, boolean uninstall)
+    {
+        List<String> parts = new java.util.ArrayList<>();
+        if (uninstall)
+        {
+            if (actual != null)
+            {
+                parts.add("the extension is still present");
+            }
+        }
+        else if (actual == null)
+        {
+            parts.add("the extension is absent after the operation");
+        }
+        else
+        {
+            if (actual.safeMode() != safe || actual.protectionFromDangerousActions() != protection)
+            {
+                parts.add("requested safeMode=" + safe + ", protectionFromDangerousActions=" + protection
+                    + "; read back safeMode=" + actual.safeMode() + ", protectionFromDangerousActions="
+                    + actual.protectionFromDangerousActions());
+            }
+            if (previous != null && previous.active() != actual.active())
+            {
+                parts.add("the active state changed from " + previous.active() + " to " + actual.active());
+            }
+            if (request.expectedVersion() != null && !afterUnknown && !request.expectedVersion().equals(actual.version()))
+            {
+                parts.add("requested expectedVersion=" + request.expectedVersion() + "; read back version="
+                    + actual.version());
+            }
+        }
+        if (!othersUnchanged)
+        {
+            parts.add("other extensions changed");
+        }
+        return parts.isEmpty() ? "" : " (" + String.join("; ", parts) + ")";
     }
 
     /** Refuses unsupported combinations before resolving any application or starting a session. */
@@ -315,8 +365,13 @@ public final class InfobaseExtensionLifecycle
                 boolean flagsOnly = !verified && matches && othersUnchanged && flagsChanged && noVersionClaim;
                 boolean hashChanged = flagsOnly && actual != null && previous.hash() != null && actual.hash() != null
                     && !previous.hash().equals(actual.hash());
+                // A version change that the caller did not claim via expectedVersion: observed, but not validated.
+                boolean observedTransition = flagsOnly && actual != null && previous.version() != null
+                    && actual.version() != null && !previous.version().equals(actual.version());
+                String flagsOnlyReason = observedTransition
+                    ? FLAGS_ONLY_REASON_OBSERVED.formatted(previous.version(), actual.version()) : FLAGS_ONLY_REASON;
                 ToolResult result = flagsOnly ? ToolResult.success().put("verificationReason", hashChanged
-                        ? FLAGS_ONLY_REASON + " " + HASH_CHANGED_NOTE : FLAGS_ONLY_REASON)
+                        ? flagsOnlyReason + " " + HASH_CHANGED_NOTE : flagsOnlyReason)
                     : verified ? ToolResult.success()
                     : matches && othersUnchanged && versionUnreported ? ToolResult.error("The Designer operation returned, "
                         + "but expectedVersion cannot be checked: the infobase's Designer agent did not report extension "
@@ -332,15 +387,13 @@ public final class InfobaseExtensionLifecycle
                         + "without an expectedVersion different from the installed version. Inspect action=list before retrying; "
                         + "the infobase may already have changed.")
                     : ToolResult.error("The Designer operation returned, but extension read-back mismatched the request"
-                        + (flagsChanged && actual != null ? " (requested safeMode=" + safe + ", protectionFromDangerousActions="
-                            + protection + "; read back safeMode=" + actual.safeMode() + ", protectionFromDangerousActions="
-                            + actual.protectionFromDangerousActions() + ")" : "") + ". "
-                        + "Inspect action=list and the EDT Error Log before retrying; the infobase may already have changed.");
+                        + mismatchDetail(request, previous, actual, safe, protection, afterUnknown, othersUnchanged, uninstall)
+                        + ". Inspect action=list and the EDT Error Log before retrying; the infobase may already have changed.");
                 return result.put("verification", verified ? "verified" : flagsOnly ? "verifiedFlagsOnly"
                         : matches && othersUnchanged ? "notVerified" : "mismatched")
                     .put("extensionInstalled", actual != null).put("actualState", actual == null ? null : actual.details())
                     .put("stateBefore", previous == null ? null : previous.details())
-                    .put("verificationScope", uninstall ? SCOPE_UNINSTALL : flagsOnly ? SCOPE_FLAGS_ONLY : afterUnknown ? SCOPE_WITHOUT_VERSION
+                    .put("verificationScope", uninstall ? SCOPE_UNINSTALL : flagsOnly ? (observedTransition ? SCOPE_FLAGS_ONLY_OBSERVED : SCOPE_FLAGS_ONLY) : afterUnknown ? SCOPE_WITHOUT_VERSION
                         : beforeUnknown ? SCOPE_WITHOUT_TRANSITION : SCOPE);
             }
             catch (Exception failure)
