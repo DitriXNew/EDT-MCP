@@ -26,6 +26,9 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.Timeout;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
 /**
  * The proxy's admission control (issue #567): a bounded worker pool, and a retryable {@code 503}
  * once it is carrying more than {@link McpProxyHandler#MAX_IN_FLIGHT_REQUESTS} requests.
@@ -112,6 +115,64 @@ public class AdmissionControlIT
             response.body().contains("overloaded")); //$NON-NLS-1$
     }
 
+    @Test
+    public void anOverloadedProxyRefusesAToolCallInAToolResultTheAgentReads() throws Exception
+    {
+        fixture = new ProxyRoutingIT.ProxyFixture(1, 1);
+        fixture.start();
+        String session = openSession("{}"); //$NON-NLS-1$
+        String withoutStructuredContent = openSession("{\"experimental\":{\"structuredContent\":false}}"); //$NON-NLS-1$
+        fixture.handler().setWorkerPool(saturate(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS + 1));
+        String toolCall = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\"," //$NON-NLS-1$
+            + "\"params\":{\"name\":\"echo_port\",\"arguments\":{}}}"; //$NON-NLS-1$
+
+        HttpResponse<String> refused = post(fixture.port(), toolCall, session, "application/json"); //$NON-NLS-1$
+        assertEquals("a transport error is opaque to the agent; a tool result is read: " + refused.body(), //$NON-NLS-1$
+            200, refused.statusCode());
+        JsonObject result = JsonParser.parseString(refused.body()).getAsJsonObject().getAsJsonObject("result"); //$NON-NLS-1$
+        assertTrue(refused.body(), result.get("isError").getAsBoolean()); //$NON-NLS-1$
+        String text = result.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("it says the call never ran and a retry is safe: " + text, //$NON-NLS-1$
+            text.contains("did not forward") && text.contains("safe")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(result.getAsJsonObject("structuredContent").get("success").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
+
+        // Framed as the client asked, and without the structured payload its session opted out of.
+        HttpResponse<String> streamed = post(fixture.port(), toolCall, withoutStructuredContent,
+            "application/json, text/event-stream"); //$NON-NLS-1$
+        assertEquals(200, streamed.statusCode());
+        assertTrue(streamed.body(), streamed.body().startsWith("event: message")); //$NON-NLS-1$
+        assertTrue(streamed.body(), streamed.body().contains("\"isError\":true")); //$NON-NLS-1$
+        assertFalse(streamed.body(), streamed.body().contains("structuredContent")); //$NON-NLS-1$
+
+        HttpResponse<String> other = post(fixture.port(), "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/list\"}", //$NON-NLS-1$
+            session, "application/json"); //$NON-NLS-1$
+        assertEquals("every other method keeps the transport refusal", 503, other.statusCode()); //$NON-NLS-1$
+        assertEquals("2", other.headers().firstValue("Retry-After").orElse(null)); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void aClientThatLeavesBeforeTheShedAnswerIsWrittenGetsNoSecondResponse() throws Exception
+    {
+        McpProxyHandler handler = newHandler();
+        handler.setWorkerPool(saturate(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS + 1));
+        RecordingExchange shed = RecordingExchange
+            .post(null, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}") //$NON-NLS-1$
+            .clientGoneAtHeaders();
+
+        handler.handle(shed);
+
+        assertEquals("the shed answer is the only one attempted", java.util.List.of(503), shed.headerWrites()); //$NON-NLS-1$
+    }
+
+    /** Opens a proxy session whose client declared the given {@code capabilities}. */
+    private String openSession(String capabilities) throws Exception
+    {
+        HttpResponse<String> initialized = post(fixture.port(), "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"," //$NON-NLS-1$
+            + "\"params\":{\"capabilities\":" + capabilities + "}}"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(initialized.body(), 200, initialized.statusCode());
+        return initialized.headers().firstValue("Mcp-Session-Id").orElseThrow(); //$NON-NLS-1$
+    }
+
     /** A handler with no server behind it - enough for the admission decision. */
     private static McpProxyHandler newHandler()
     {
@@ -169,12 +230,24 @@ public class AdmissionControlIT
 
     private static HttpResponse<String> post(int port, String body) throws Exception
     {
+        return post(port, body, null, null);
+    }
+
+    private static HttpResponse<String> post(int port, String body, String session, String accept) throws Exception
+    {
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp")) //$NON-NLS-1$ //$NON-NLS-2$
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp")) //$NON-NLS-1$ //$NON-NLS-2$
             .timeout(Duration.ofSeconds(20))
             .header("Content-Type", "application/json") //$NON-NLS-1$ //$NON-NLS-2$
-            .POST(HttpRequest.BodyPublishers.ofString(body))
-            .build();
-        return client.send(request, HttpResponse.BodyHandlers.ofString());
+            .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (session != null)
+        {
+            request.header("Mcp-Session-Id", session); //$NON-NLS-1$
+        }
+        if (accept != null)
+        {
+            request.header("Accept", accept); //$NON-NLS-1$
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 }

@@ -230,8 +230,11 @@ original client is local. Native TLS and OAuth are not provided by this module.
 
 Two further limits guard against resource exhaustion regardless of the bind address:
 
-- **Request body cap** - a `POST /mcp` body over 4 MiB is rejected with `413` before it is
-  fully read, so an oversized or unbounded request cannot exhaust heap.
+- **Request body cap** - a `POST /mcp` body over 4 MiB is rejected with `413` and never
+  buffered, so an oversized or unbounded request cannot exhaust heap. The rest of such a body is
+  read off and dropped first - up to 16 MiB, for at most 5 s - so the client finishes its upload,
+  receives the `413` and keeps its connection; a longer or slower body is answered with
+  `Connection: close`.
 - **Session cap** - the proxy tracks at most 10,000 concurrently open client sessions;
   `initialize` past that cap is refused with a JSON-RPC error asking idle sessions to be closed
   (`DELETE /mcp`) first.
@@ -327,6 +330,8 @@ the additional argument.
   its request ends with an empty `202`, otherwise the result is relayed as usual. A cancellation that
   arrives before its `tools/call` (concurrent requests can overtake each other) is remembered for 10 s,
   at most 256 at a time: that call then ends at once with an empty `202` and is never sent to a backend.
+  The same holds for a call cancelled before the proxy has sent it - while its route, its backend session or
+  the retry after a stale backend session is being resolved.
   A backend that issues no MCP session (a plugin older than session support) cannot tell the proxy's
   clients apart, so no cancellation is forwarded to it.
 - Backend sessions: the proxy opens one backend session per client on each backend it routes that
@@ -336,7 +341,10 @@ the additional argument.
   uses a session of its own.
 - Concurrency: at most 28 requests wait on backends at once - tool calls, the `list_projects` fan-out,
   `tools/list` and any other routed method (the worker pool is 32, and the rest stay free for
-  notifications and `ping`); the next one gets `503` with `Retry-After: 2`. A backend keeps at most
+  notifications and `ping`). Past that, and when more than 50 requests are in flight or queued, a
+  `tools/call` is answered with a tool error result (HTTP `200`, `isError`) saying the proxy did not
+  forward it - nothing ran, so repeating it is safe even for a tool that writes; any other method gets
+  `503` with `Retry-After: 2`. A backend keeps at most
   256 client sessions: past that, the least recently used idle one is closed, and its client simply
   opens a new one on its next request.
 - Any other method — forwarded raw to the first live backend.

@@ -1,0 +1,241 @@
+/**
+ * MCP Server for EDT - Multi-EDT proxy
+ * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+package com.ditrix.edt.mcp.proxy;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import com.sun.net.httpserver.Headers;
+import com.sun.net.httpserver.HttpContext;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpPrincipal;
+
+/**
+ * An {@link HttpExchange} that a test hands straight to {@link McpProxyHandler#handle}: it records every attempt
+ * to write the response headers, the body bytes and every close, and can play a client that went away - which a
+ * real socket cannot do on demand, because a small response still fits the kernel's buffers after the peer left.
+ */
+final class RecordingExchange extends HttpExchange
+{
+    private final Headers requestHeaders = new Headers();
+    private final Headers responseHeaders = new Headers();
+    private final String method;
+    private final InputStream requestBody;
+    private final List<Integer> headerWrites = new CopyOnWriteArrayList<>();
+    private final ByteArrayOutputStream written = new ByteArrayOutputStream();
+    private final AtomicInteger closes = new AtomicInteger();
+    private final AtomicReference<Runnable> whenAnswerBegins = new AtomicReference<>();
+    private volatile boolean clientGoneAtHeaders;
+    private volatile boolean clientGoneAtBody;
+
+    private RecordingExchange(String method, String session, String body)
+    {
+        this.method = method;
+        this.requestBody = new ByteArrayInputStream(body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8));
+        requestHeaders.add("Content-Type", "application/json"); //$NON-NLS-1$ //$NON-NLS-2$
+        requestHeaders.add("Accept", "application/json"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (session != null)
+        {
+            requestHeaders.add("Mcp-Session-Id", session); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * @param session the proxy session, or {@code null} for {@code initialize}
+     * @param body the JSON-RPC message
+     * @return a {@code POST /mcp} with that body
+     */
+    static RecordingExchange post(String session, String body)
+    {
+        return new RecordingExchange("POST", session, body); //$NON-NLS-1$
+    }
+
+    /** The client is gone when the response headers are written: that write fails. */
+    RecordingExchange clientGoneAtHeaders()
+    {
+        clientGoneAtHeaders = true;
+        return this;
+    }
+
+    /** The client is gone when the response body is written: the headers go out, the body fails. */
+    RecordingExchange clientGoneAtBody()
+    {
+        clientGoneAtBody = true;
+        return this;
+    }
+
+    /**
+     * Runs {@code action} once, on the handler's thread, at the moment the handler starts to build its answer -
+     * after it decided to answer and before it writes anything.
+     */
+    RecordingExchange whenAnswerBegins(Runnable action)
+    {
+        whenAnswerBegins.set(action);
+        return this;
+    }
+
+    /** @return the status of every attempt to write response headers, in order - one per writer */
+    List<Integer> headerWrites()
+    {
+        return List.copyOf(headerWrites);
+    }
+
+    /** @return the response body written so far */
+    String body()
+    {
+        synchronized (written)
+        {
+            return written.toString(StandardCharsets.UTF_8);
+        }
+    }
+
+    /** @return how many times the exchange was closed */
+    int closes()
+    {
+        return closes.get();
+    }
+
+    @Override
+    public Headers getRequestHeaders()
+    {
+        return requestHeaders;
+    }
+
+    @Override
+    public Headers getResponseHeaders()
+    {
+        Runnable action = whenAnswerBegins.getAndSet(null);
+        if (action != null)
+        {
+            action.run();
+        }
+        return responseHeaders;
+    }
+
+    @Override
+    public URI getRequestURI()
+    {
+        return URI.create("/mcp"); //$NON-NLS-1$
+    }
+
+    @Override
+    public String getRequestMethod()
+    {
+        return method;
+    }
+
+    @Override
+    public HttpContext getHttpContext()
+    {
+        return null;
+    }
+
+    @Override
+    public void close()
+    {
+        closes.incrementAndGet();
+    }
+
+    @Override
+    public InputStream getRequestBody()
+    {
+        return requestBody;
+    }
+
+    @Override
+    public OutputStream getResponseBody()
+    {
+        return new OutputStream()
+        {
+            @Override
+            public void write(int b) throws IOException
+            {
+                write(new byte[] { (byte)b }, 0, 1);
+            }
+
+            @Override
+            public void write(byte[] bytes, int offset, int length) throws IOException
+            {
+                if (clientGoneAtBody)
+                {
+                    throw new IOException("Broken pipe"); //$NON-NLS-1$
+                }
+                synchronized (written)
+                {
+                    written.write(bytes, offset, length);
+                }
+            }
+        };
+    }
+
+    @Override
+    public void sendResponseHeaders(int code, long responseLength) throws IOException
+    {
+        headerWrites.add(code);
+        if (clientGoneAtHeaders)
+        {
+            throw new IOException("Broken pipe"); //$NON-NLS-1$
+        }
+    }
+
+    @Override
+    public InetSocketAddress getRemoteAddress()
+    {
+        return new InetSocketAddress("127.0.0.1", 1); //$NON-NLS-1$
+    }
+
+    @Override
+    public int getResponseCode()
+    {
+        return headerWrites.isEmpty() ? -1 : headerWrites.get(headerWrites.size() - 1);
+    }
+
+    @Override
+    public InetSocketAddress getLocalAddress()
+    {
+        return new InetSocketAddress("127.0.0.1", 2); //$NON-NLS-1$
+    }
+
+    @Override
+    public String getProtocol()
+    {
+        return "HTTP/1.1"; //$NON-NLS-1$
+    }
+
+    @Override
+    public Object getAttribute(String name)
+    {
+        return null;
+    }
+
+    @Override
+    public void setAttribute(String name, Object value)
+    {
+        // no attributes are used
+    }
+
+    @Override
+    public void setStreams(InputStream in, OutputStream out)
+    {
+        // the streams are fixed
+    }
+
+    @Override
+    public HttpPrincipal getPrincipal()
+    {
+        return null;
+    }
+}

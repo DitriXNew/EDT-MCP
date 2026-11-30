@@ -90,6 +90,7 @@ public final class FakeBackend
     private final AtomicInteger rejectedAuthCount = new AtomicInteger();
     private final AtomicInteger toolsListCount = new AtomicInteger();
     private final AtomicReference<RequestGate> nextRequestGate = new AtomicReference<>();
+    private final AtomicReference<RequestGate> nextInitializeGate = new AtomicReference<>();
     private volatile boolean distinctSessions;
     private volatile boolean dropConnectionOnCancel;
     private final java.util.Set<String> liveSessions = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -110,6 +111,14 @@ public final class FakeBackend
     {
         RequestGate gate = new RequestGate();
         nextRequestGate.set(gate);
+        return gate;
+    }
+
+    /** As {@link #pauseNextRequest()}, for the next {@code initialize} only: a handshake held at the backend. */
+    RequestGate pauseNextInitialize()
+    {
+        RequestGate gate = new RequestGate();
+        nextInitializeGate.set(gate);
         return gate;
     }
 
@@ -364,23 +373,7 @@ public final class FakeBackend
             lastAuthorization = authorization;
             boolean authorized = authToken == null || ("Bearer " + authToken).equals(authorization);
             int rejectedStatus = authFailureStatus;
-            RequestGate gate = nextRequestGate.getAndSet(null);
-            if (gate != null)
-            {
-                gate.entered.countDown();
-                try
-                {
-                    if (!gate.release.await(10, TimeUnit.SECONDS))
-                    {
-                        throw new IOException("Timed out waiting for the test to release a response");
-                    }
-                }
-                catch (InterruptedException e)
-                {
-                    Thread.currentThread().interrupt();
-                    throw new IOException("Interrupted test response", e);
-                }
-            }
+            hold(nextRequestGate.getAndSet(null));
             if (!authorized)
             {
                 rejectedAuthCount.incrementAndGet();
@@ -413,6 +406,7 @@ public final class FakeBackend
 
             if ("initialize".equals(method))
             {
+                hold(nextInitializeGate.getAndSet(null));
                 initializeCount.incrementAndGet();
                 if (issuesSessions)
                 {
@@ -496,6 +490,28 @@ public final class FakeBackend
         finally
         {
             exchange.close();
+        }
+    }
+
+    /** Holds the request at {@code gate} until the test releases it; a {@code null} gate holds nothing. */
+    private static void hold(RequestGate gate) throws IOException
+    {
+        if (gate == null)
+        {
+            return;
+        }
+        gate.entered.countDown();
+        try
+        {
+            if (!gate.release.await(10, TimeUnit.SECONDS))
+            {
+                throw new IOException("Timed out waiting for the test to release a response");
+            }
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted test response", e);
         }
     }
 

@@ -157,6 +157,17 @@ public class ForwardedCallsTest
         assertNull("the same spelling finds its mark", calls.open("s", com.google.gson.JsonParser.parseString("100e2147483647"), backend));
     }
 
+    @Test(timeout = 5000)
+    public void aHugeNumericIdIsKeyedWithoutParsingItsValue()
+    {
+        // A million digits take BigDecimal about 18 s to parse; such a number is keyed by its text at once. Gson's own
+        // parser hands a literal this long over as a string, so the number is built directly here: the guard must
+        // not depend on that.
+        String huge = "1" + "0".repeat(1_000_000);
+        JsonPrimitive number = new JsonPrimitive(new com.google.gson.internal.LazilyParsedNumber(huge));
+        assertEquals("r:" + huge, ForwardedCalls.idKey(number));
+    }
+
     private static String key(String literal)
     {
         JsonElement id = com.google.gson.JsonParser.parseString(literal);
@@ -196,6 +207,64 @@ public class ForwardedCallsTest
         calls.close("s", new JsonPrimitive(8), call);
         assertFalse("the call finished while the relay waited: its id may name another request now",
             target.stillOpen());
+    }
+
+    @Test
+    public void aRetryAfterAStaleSessionEndsLocallyAgainAndNamesNoExpiredSession() throws Exception
+    {
+        ForwardedCalls calls = new ForwardedCalls();
+        ForwardedCalls.Call call = calls.open("s", new JsonPrimitive(9), backend);
+        int[] endedLocally = new int[1];
+        assertTrue(call.onCancel(() -> endedLocally[0]++));
+        call.beforeAttempt();
+        call.sending("expired-session");
+        // The backend no longer knew that session: another attempt begins with a handshake and a workspace check.
+        call.beforeAttempt();
+
+        assertNull("the expired session gets no cancellation", calls.cancel("s", new JsonPrimitive(9)));
+        assertEquals("until the retry is sent the call ends locally", 1, endedLocally[0]);
+    }
+
+    @Test
+    public void aCancellationAfterTheRetryWasSentTargetsTheReopenedSession() throws Exception
+    {
+        ForwardedCalls calls = new ForwardedCalls();
+        ForwardedCalls.Call call = calls.open("s", new JsonPrimitive(10), backend);
+        int[] endedLocally = new int[1];
+        assertTrue(call.onCancel(() -> endedLocally[0]++));
+        call.beforeAttempt();
+        call.sending("expired-session");
+        call.beforeAttempt();
+        call.sending("reopened-session");
+
+        ForwardedCalls.Target target = calls.cancel("s", new JsonPrimitive(10));
+        assertNotNull(target);
+        assertEquals("reopened-session", target.session());
+        assertEquals("the backend runs it now: its answer ends the exchange", 0, endedLocally[0]);
+    }
+
+    @Test
+    public void theLoserOfTheAnswerWaitsForTheWinnersWriteEvenWhenInterrupted() throws Exception
+    {
+        ForwardedCalls calls = new ForwardedCalls();
+        ForwardedCalls.Call call = calls.open("s", new JsonPrimitive(11), backend);
+        assertTrue("the winner", call.claimAnswer());
+        boolean[] interruptKept = new boolean[1];
+        Thread loser = new Thread(() -> {
+            assertFalse(call.claimAnswer());
+            call.awaitAnswer();
+            interruptKept[0] = Thread.currentThread().isInterrupted();
+        });
+        loser.start();
+        loser.interrupt();
+        loser.join(300);
+        // Returning here would let its caller close the exchange under the winner's write.
+        assertTrue("the loser returned before the winner had written its answer", loser.isAlive());
+
+        call.answerWritten();
+        loser.join(5000);
+        assertFalse(loser.isAlive());
+        assertTrue("the interrupt is kept for the caller", interruptKept[0]);
     }
 
     @Test

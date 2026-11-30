@@ -61,6 +61,11 @@ final class ForwardedCalls
             {
                 throw new Backend.CancelledBeforeSendException();
             }
+            // An attempt begins with a handshake and a workspace check, so the call is not at a backend - also
+            // when an earlier attempt went out and met a session the backend no longer knew: that one was refused,
+            // and a cancellation must neither wait for the retry nor follow the expired session.
+            sent = false;
+            backendSession = null;
         }
 
         @Override
@@ -70,11 +75,10 @@ final class ForwardedCalls
             {
                 throw new Backend.CancelledBeforeSendException();
             }
-            sent = true;
-            backendSession = session;
             // From the send on the backend runs the call: a cancellation goes there, and its answer ends the
             // exchange. Until here - routing, the backend's handshake, the workspace check - it ends locally.
-            onCancel = null;
+            sent = true;
+            backendSession = session;
         }
 
         /** @return whether the client cancelled this call */
@@ -87,7 +91,8 @@ final class ForwardedCalls
         private boolean answered;
 
         /**
-         * For a call the proxy serves itself: what ends its exchange when its client cancels it.
+         * What ends the call's exchange when its client cancels it while no backend runs it: a call the proxy
+         * serves itself, and a forwarded one until it is sent ({@link #sending}).
          *
          * @param end ends the exchange
          * @return false when the call was already cancelled: the caller ends it
@@ -136,15 +141,26 @@ final class ForwardedCalls
 
         /**
          * For the caller that lost {@link #claimAnswer}: waits until the winner has written its answer, so the
-         * exchange is not closed under that write.
+         * exchange is not closed under that write. Neither a timeout nor an interrupt ends the wait - either would
+         * hand the exchange to its closer while the winner still writes; the winner reports from a {@code finally},
+         * whatever became of its write.
          */
         void awaitAnswer()
         {
-            try
+            boolean interrupted = false;
+            while (true)
             {
-                answerWritten.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                try
+                {
+                    answerWritten.await();
+                    break;
+                }
+                catch (InterruptedException e)
+                {
+                    interrupted = true;
+                }
             }
-            catch (InterruptedException e)
+            if (interrupted)
             {
                 Thread.currentThread().interrupt();
             }
@@ -288,12 +304,13 @@ final class ForwardedCalls
             target.cancelled = true;
             sent = target.sent;
             session = target.backendSession;
-            end = target.onCancel;
+            end = sent ? null : target.onCancel;
             backendOfTarget = target.backend;
         }
         if (end != null)
         {
-            // A call the proxy serves itself: its client stops waiting now, while its work finishes.
+            // No backend runs it - the proxy serves it itself, or has not sent it yet: its client stops waiting
+            // now, while that work finishes.
             end.run();
         }
         // A session-less backend cannot tell clients apart: a cancellation sent there could end another
@@ -340,6 +357,12 @@ final class ForwardedCalls
      */
     static String numberKey(JsonPrimitive number)
     {
+        String text = number.getAsString();
+        if (text.length() > MAX_NUMBER_CHARS)
+        {
+            // No long is written this long, and parsing a huge literal costs time quadratic in its digits.
+            return "r:" + text; //$NON-NLS-1$
+        }
         try
         {
             java.math.BigDecimal value = number.getAsBigDecimal();
@@ -357,6 +380,9 @@ final class ForwardedCalls
         {
             // a fraction, or a long overflow: keyed by its text below
         }
-        return "r:" + number.getAsString(); //$NON-NLS-1$
+        return "r:" + text; //$NON-NLS-1$
     }
+
+    /** The longest number literal parsed for its value; a long needs 20 characters, spellings like 100.0 a few more. */
+    private static final int MAX_NUMBER_CHARS = 64;
 }

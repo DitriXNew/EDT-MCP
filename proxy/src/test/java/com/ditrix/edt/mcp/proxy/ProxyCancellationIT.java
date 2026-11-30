@@ -290,12 +290,20 @@ public class ProxyCancellationIT
         waitUntil("all held at the backends",
             () -> backendA.waitingCalls() + backendB.waitingCalls() == McpProxyHandler.MAX_BACKEND_REQUESTS);
 
+        // A tool call past the budget is refused in a tool result, which the agent reads; an HTTP 503 would reach
+        // it as an opaque transport error.
         HttpResponse<String> refused = post(session, echoCall(999, PROJECT_A)).get(5, TimeUnit.SECONDS);
-        assertEquals(refused.body(), 503, refused.statusCode());
-        assertEquals("2", refused.headers().firstValue("Retry-After").orElse(null));
+        assertEquals(refused.body(), 200, refused.statusCode());
+        assertTrue(refused.body(), refused.body().contains("\"isError\":true")); //$NON-NLS-1$
+        assertTrue("it says nothing ran and a retry is safe: " + refused.body(), //$NON-NLS-1$
+            refused.body().contains("did not forward") && refused.body().contains("safe")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the refused call reached no backend", //$NON-NLS-1$
+            backendA.toolCallSessions("echo_port").isEmpty() && backendB.toolCallSessions("echo_port").isEmpty()); //$NON-NLS-1$ //$NON-NLS-2$
         HttpResponse<String> listRefused = post(session, "{\"jsonrpc\":\"2.0\",\"id\":\"l\",\"method\":\"tools/list\"}") //$NON-NLS-1$
             .get(5, TimeUnit.SECONDS);
-        assertEquals("tools/list waits on backends too: it takes from the same budget", 503, listRefused.statusCode());
+        assertEquals("tools/list waits on backends too: it takes from the same budget, and keeps the transport refusal",
+            503, listRefused.statusCode());
+        assertEquals("2", listRefused.headers().firstValue("Retry-After").orElse(null));
 
         long started = System.nanoTime();
         HttpResponse<String> ping = post(session, "{\"jsonrpc\":\"2.0\",\"id\":\"p\",\"method\":\"ping\",\"params\":{}}") //$NON-NLS-1$
@@ -419,6 +427,39 @@ public class ProxyCancellationIT
     }
 
     @Test
+    public void aCallCancelledWhileItsStaleSessionIsBeingReopenedEndsAtOnceAndIsNotSentAgain() throws Exception
+    {
+        String session = handshake();
+        assertEquals(200, post(session, echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
+        backendA.invalidateSessions();
+
+        // The first attempt meets the stale session; the retry opens a new one - hold that handshake at the backend.
+        FakeBackend.RequestGate gate = backendA.pauseNextInitialize();
+        CompletableFuture<HttpResponse<String>> call = post(session, waitingCall(17, PROJECT_A));
+        try
+        {
+            assertTrue("the retry reopens the session", gate.entered.await(5, TimeUnit.SECONDS));
+            assertEmpty202(post(session, cancellation(17)).get(5, TimeUnit.SECONDS));
+            try
+            {
+                // Ended at once, while the retry's handshake is still held - not when it is released.
+                assertEmpty202(call.get(5, TimeUnit.SECONDS));
+            }
+            catch (java.util.concurrent.TimeoutException e)
+            {
+                fail("the call stayed open until the retry's handshake ended"); //$NON-NLS-1$
+            }
+        }
+        finally
+        {
+            gate.close();
+        }
+        Thread.sleep(300);
+        assertEquals("the backend never ran the call", 0, backendA.waitingCalls());
+        assertTrue("and no cancellation was sent after it", backendA.cancellations().isEmpty());
+    }
+
+    @Test
     public void aSessionClosedWhileItsRequestIsHeldAtTheBackendIsDeletedWhenTheRequestEnds() throws Exception
     {
         String session = handshake();
@@ -484,7 +525,7 @@ public class ProxyCancellationIT
         return toolCall(id, "echo_port", project); //$NON-NLS-1$
     }
 
-    private static String toolCall(int id, String tool, String project)
+    static String toolCall(int id, String tool, String project)
     {
         JsonObject params = new JsonObject();
         params.addProperty("name", tool); //$NON-NLS-1$
@@ -499,7 +540,7 @@ public class ProxyCancellationIT
             + ",\"method\":\"tools/call\",\"params\":{\"name\":\"list_projects\",\"arguments\":{}}}"; //$NON-NLS-1$
     }
 
-    private static String cancellation(int id)
+    static String cancellation(int id)
     {
         return "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":" + id //$NON-NLS-1$
             + ",\"reason\":\"test\"}}"; //$NON-NLS-1$

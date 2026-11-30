@@ -7,9 +7,11 @@
 package com.ditrix.edt.mcp.proxy;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -40,10 +42,14 @@ import com.google.gson.JsonParser;
  * up front, before a single byte of the body is read;</li>
  * <li>a body with NO declared length (chunked transfer, the JDK client's behaviour for
  * {@link HttpRequest.BodyPublishers#ofInputStream}) that only turns out to be oversized while
- * streaming - caught by the bounded read itself. Here the refusal may also arrive as a
- * connection reset instead of the 413, because the server stops reading mid-upload; see that
- * test for why both are the same refusal and how it is told apart from a server that died.</li>
+ * streaming - caught by the bounded read itself.</li>
  * </ul>
+ *
+ * <p>Either way the refused body is read off and dropped before the {@code 413} is written, within a byte and a
+ * time bound: a server that answers and closes while its client is still uploading resets the connection, and the
+ * client then sees the reset instead of the refusal. The raw-socket tests pin that: the connection stays usable
+ * after a body the proxy could read off, and is closed - announced with {@code Connection: close} - after one it
+ * gave up on.
  *
  * <p>No backend is needed: the size cap is enforced in {@code McpProxyHandler.readBody}, before
  * any session or routing logic runs, so a bare {@code initialize} POST is enough to exercise it.
@@ -134,45 +140,120 @@ public class RequestBodyLimitIT
         assertTrue("test premise: the publisher must report an unknown content length", //$NON-NLS-1$
             request.bodyPublisher().orElseThrow().contentLength() <= 0);
 
-        // Two refusals are correct here, and which one arrives is not the proxy's to decide.
-        // The server answers 413 as soon as the bounded read passes the cap - while the client
-        // is still streaming the rest. Whether that answer reaches the client depends on
-        // whether the JDK can drain what is left in flight (sun.net.httpserver.drainAmount,
-        // 64 KiB by default): the remainder here is far larger, so the connection may be reset
-        // and the client sees the response or nothing at all, purely on timing. Refusing to
-        // read a body is what MAKES that reset possible, so a test of the refusal cannot demand
-        // that the refusal always be delivered.
-        //
-        // What must hold either way is that the proxy refused rather than buffered, so a reset
-        // is accepted ONLY together with proof that the server is alive and still serving - the
-        // outcome a proxy that had swallowed 5 MiB, or died trying, could not produce.
-        try
-        {
-            assertRejectedWith413(http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)));
-        }
-        catch (IOException connectionReset)
-        {
-            assertTrue("a reset is only acceptable from a server that is still serving; got: " //$NON-NLS-1$
-                + connectionReset, stillServing());
-        }
+        assertRejectedWith413(http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)));
     }
 
     /**
-     * Whether the proxy answers an ordinary small request. Used to tell "refused an oversized
-     * body and dropped the connection" from "was taken down by it".
-     *
-     * @return {@code true} when a normal request is answered
+     * A body the proxy refuses is still read off: the client finishes its upload, reads the {@code 413}, and the
+     * connection serves its next request. Left unread, the rest of the upload would make the server reset the
+     * connection when it closes the exchange - and that reset can overtake the refusal.
      */
-    private boolean stillServing() throws Exception
+    @Test
+    public void anOversizedDeclaredBodyIsReadOffAndTheConnectionStaysUsable() throws Exception
     {
-        HttpRequest probe = HttpRequest.newBuilder(mcpUri)
-            .timeout(Duration.ofSeconds(20))
-            .header("Content-Type", "application/json") //$NON-NLS-1$ //$NON-NLS-2$
-            .header("Accept", "application/json") //$NON-NLS-1$ //$NON-NLS-2$
-            .POST(HttpRequest.BodyPublishers.ofString(
-                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}")) //$NON-NLS-1$
-            .build();
-        return http.send(probe, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)).statusCode() == 200;
+        assertRefusedAndStillUsable("Content-Length: " + OVERSIZED_BODY_BYTES, oversizedPayload()); //$NON-NLS-1$
+    }
+
+    /** As above for a body of undeclared length, which is refused only once the bounded read passes the cap. */
+    @Test
+    public void anOversizedChunkedBodyIsReadOffAndTheConnectionStaysUsable() throws Exception
+    {
+        ByteArrayOutputStream chunked = new ByteArrayOutputStream();
+        byte[] chunk = new byte[64 * 1024];
+        Arrays.fill(chunk, (byte)'x');
+        for (int sent = 0; sent < OVERSIZED_BODY_BYTES; sent += chunk.length)
+        {
+            chunked.write((Integer.toHexString(chunk.length) + "\r\n").getBytes(StandardCharsets.US_ASCII)); //$NON-NLS-1$
+            chunked.write(chunk);
+            chunked.write("\r\n".getBytes(StandardCharsets.US_ASCII)); //$NON-NLS-1$
+        }
+        chunked.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII)); //$NON-NLS-1$
+        assertRefusedAndStillUsable("Transfer-Encoding: chunked", chunked.toByteArray()); //$NON-NLS-1$
+    }
+
+    /**
+     * The read-off is bounded in time: a body that keeps coming past the bound is refused while it is still
+     * coming, and the answer says the connection will be closed.
+     */
+    @Test
+    public void aBodyThatKeepsComingPastTheDrainTimeIsRefusedWithoutWaitingForItsEnd() throws Exception
+    {
+        proxy.handler().drainMaxMillis = 300;
+        try (RawConnection connection = new RawConnection(proxy.port()))
+        {
+            connection.send(postHead("Content-Length: " + OVERSIZED_BODY_BYTES)); //$NON-NLS-1$
+            byte[] piece = new byte[16 * 1024];
+            int sent = 0;
+            // The whole body would take more than six seconds at this pace.
+            while (!connection.answered() && sent < OVERSIZED_BODY_BYTES)
+            {
+                connection.send(piece);
+                sent += piece.length;
+                Thread.sleep(20);
+            }
+            assertTrue("answered while the body was still coming, after " + sent + " bytes", //$NON-NLS-1$ //$NON-NLS-2$
+                sent < OVERSIZED_BODY_BYTES);
+            assertRefusedAndClosing(connection.read());
+        }
+    }
+
+    /** The read-off is bounded in bytes: past the bound the proxy answers without waiting for the rest. */
+    @Test
+    public void aBodyBeyondTheDrainBoundIsRefusedWithoutBeingReadToItsEnd() throws Exception
+    {
+        int bound = 256 * 1024;
+        proxy.handler().drainMaxBytes = bound;
+        try (RawConnection connection = new RawConnection(proxy.port()))
+        {
+            connection.send(postHead("Content-Length: " + OVERSIZED_BODY_BYTES)); //$NON-NLS-1$
+            // Just past the bound, and then nothing: an answer that waited for the rest would never come.
+            connection.send(new byte[bound + 16 * 1024]);
+            assertRefusedAndClosing(connection.read());
+        }
+    }
+
+    private void assertRefusedAndStillUsable(String bodyHeader, byte[] body) throws Exception
+    {
+        try (RawConnection connection = new RawConnection(proxy.port()))
+        {
+            RawConnection.Response refused;
+            RawConnection.Response next;
+            try
+            {
+                connection.send(postHead(bodyHeader));
+                connection.send(body);
+                refused = connection.read();
+                byte[] initialize = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}" //$NON-NLS-1$
+                    .getBytes(StandardCharsets.UTF_8);
+                connection.send(postHead("Content-Length: " + initialize.length)); //$NON-NLS-1$
+                connection.send(initialize);
+                next = connection.read();
+            }
+            catch (IOException dropped)
+            {
+                throw new AssertionError("the connection was dropped instead of the refused body being read off: " //$NON-NLS-1$
+                    + dropped, dropped);
+            }
+            assertEquals(refused.body(), 413, refused.status());
+            assertTrue("413 message must name the byte limit: " + refused.body(), //$NON-NLS-1$
+                refused.body().contains(String.valueOf(MAX_BODY_BYTES)));
+            assertNull("the whole body was read off: nothing asks to close the connection", //$NON-NLS-1$
+                refused.headers().get("connection")); //$NON-NLS-1$
+            assertEquals("the next request on the same connection is served: " + next.body(), 200, next.status()); //$NON-NLS-1$
+        }
+    }
+
+    private static void assertRefusedAndClosing(RawConnection.Response refused)
+    {
+        assertEquals(refused.body(), 413, refused.status());
+        assertEquals("the rest of the body was not read: the connection cannot be used again", //$NON-NLS-1$
+            "close", refused.headers().get("connection")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static byte[] postHead(String bodyHeader)
+    {
+        return ("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" //$NON-NLS-1$
+            + "Accept: application/json\r\n" + bodyHeader + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
