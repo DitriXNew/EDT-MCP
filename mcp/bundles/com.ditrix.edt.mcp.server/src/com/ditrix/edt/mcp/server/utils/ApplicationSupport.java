@@ -1036,7 +1036,9 @@ public final class ApplicationSupport
      * one the request was routed through, the owner of the application must re-resolve to the same
      * project ("own applications first"), the application must still be among the owner's applications,
      * and the requested project and the base must be ready. Any change, and any check that cannot run,
-     * is a refusal (fail closed); the caller returns it without acting.
+     * is a refusal (fail closed); the caller returns it without acting. {@link #recheckWithoutRead} confirms
+     * everything but the owner for a point that no wait separates from the last {@link #recheck}, or where the
+     * owner must not be read (while the update dialog auto-confirmer is armed).
      *
      * <h2>What no re-check can close</h2>
      * EDT has no lock or snapshot over project links, natures or its application registry. The owner
@@ -1057,6 +1059,7 @@ public final class ApplicationSupport
         private final boolean requireBase;
         private String inheritedFromProject;
         private Supplier<ApplicationOwner> ownerReader;
+        private ApplicationOwner lastOwner;
         private String applicationId;
 
         private PinnedTarget(String requestedProject, IProject project, DependentProjects dependents, // NOSONAR the routing facts, captured together
@@ -1144,9 +1147,28 @@ public final class ApplicationSupport
          */
         public String recheck(Function<String, String> state)
         {
+            return run(state, true);
+        }
+
+        /**
+         * The same re-check without the owner re-read: the owner of the LAST {@link #recheck} stands for it.
+         * For a point NO wait separates from that {@link #recheck} (and for a window where the owner must not
+         * be read, such as while the update dialog auto-confirmer is armed): everything else - project open,
+         * kind, base, application id, readiness - is confirmed again. Fails closed when no owner was read.
+         *
+         * @param state the readiness check of a project name ({@code null} = ready), or {@code null}
+         * @return the refusal sentence, or {@code null} when the target is unchanged and ready
+         */
+        public String recheckWithoutRead(Function<String, String> state)
+        {
+            return run(state, false);
+        }
+
+        private String run(Function<String, String> state, boolean readAgain)
+        {
             try
             {
-                return check(state);
+                return check(state, readAgain);
             }
             catch (RuntimeException e)
             {
@@ -1156,10 +1178,10 @@ public final class ApplicationSupport
             }
         }
 
-        private String check(Function<String, String> state)
+        private String check(Function<String, String> state, boolean readAgain)
         {
             // The one wait of the check runs first: everything after it is non-blocking.
-            ApplicationOwner owner = dependent ? readOwner() : null;
+            ApplicationOwner owner = !dependent ? null : readAgain ? readOwner() : lastOwner;
             if (project == null || !project.exists() || !project.isOpen())
             {
                 return "Project '" + requestedProject + "' is no longer open, so the target cannot be confirmed."; //$NON-NLS-1$ //$NON-NLS-2$
@@ -1172,6 +1194,13 @@ public final class ApplicationSupport
             }
             if (!dependent)
             {
+                if (inheritedFromProject != null)
+                {
+                    // The applications came from a base, yet the project was not a dependent one when routed.
+                    return "The kind of project '" + requestedProject + "' (configuration, extension or " //$NON-NLS-1$ //$NON-NLS-2$
+                        + "external objects) was not confirmed when its applications were read from base project '" //$NON-NLS-1$
+                        + inheritedFromProject + "'; call again."; //$NON-NLS-1$
+                }
                 return state == null ? null : notReadyRefusal(requestedProject, null, state);
             }
             String fresh = runtimeBaseName(project, dependents);
@@ -1198,6 +1227,7 @@ public final class ApplicationSupport
         /** The owner resolved again; {@code null} when it cannot be (no reader, a refusal, a throw). */
         private ApplicationOwner readOwner()
         {
+            lastOwner = null;
             if (ownerReader == null)
             {
                 return null;
@@ -1205,14 +1235,14 @@ public final class ApplicationSupport
             try
             {
                 ApplicationOwner owner = ownerReader.get();
-                return owner != null && owner.ok() ? owner : null;
+                lastOwner = owner != null && owner.ok() ? owner : null;
             }
             catch (RuntimeException e)
             {
                 // A failed read is not "no owner": it proves nothing, so the target is refused.
                 Activator.logError("Error re-resolving the application owner of " + requestedProject, e); //$NON-NLS-1$
-                return null;
             }
+            return lastOwner;
         }
 
         private String ownerRefusal(ApplicationOwner owner)

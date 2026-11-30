@@ -286,7 +286,7 @@ public class GetApplicationsTool implements IMcpTool
      *
      * <p>Extracted so the serialized answer of this branch can be pinned: it is the one success
      * payload that never runs a default-application lookup, and it still has to carry the
-     * discriminator. {@code none} is a measured answer here — {@link #listBounded} raises rather
+     * discriminator. {@code none} is a measured answer here — {@link #resolveApplications} raises rather
      * than return an empty list, so reaching this branch means both listings concluded, and a
      * project with no applications has no default application.
      *
@@ -326,40 +326,36 @@ public class GetApplicationsTool implements IMcpTool
     private ResolvedApplications resolveApplications(IApplicationManager appManager, IProject project)
         throws ApplicationException
     {
+        return resolveApplications(appManager, project, ApplicationSupport.LOOKUP_TIMEOUT_MS,
+            ApplicationSupport.EDT_DEPENDENT_PROJECTS);
+    }
+
+    /**
+     * The bounded own-first, base-second listing with the deadline explicit.
+     *
+     * @param appManager the application manager
+     * @param project the named project
+     * @param timeoutMs the caller-side deadline of each listing
+     * @param dependents how dependent projects and their base are found
+     * @return the resolved applications with their supplying project
+     * @throws ApplicationListDeadline when a read did not conclude - never an empty list, which is the one
+     *     answer this tool must not invent, because the caller acts on "no applications"
+     * @throws ApplicationException if the application list cannot be read
+     */
+    static ResolvedApplications resolveApplications(IApplicationManager appManager, IProject project,
+        long timeoutMs, ApplicationSupport.DependentProjects dependents) throws ApplicationException
+    {
         // The own-first, base-second rule is shared with infobase_sessions, update_database and
         // get_event_log (ApplicationSupport), so the four tools cannot disagree about which
         // project's applications a dependent project resolves to.
         ApplicationSupport.InheritedApplications found = ApplicationSupport.listApplicationsInheriting(
-            appManager, project, ApplicationSupport.LOOKUP_TIMEOUT_MS,
-            ApplicationSupport.EDT_DEPENDENT_PROJECTS);
+            appManager, project, timeoutMs, dependents);
         if (!found.concluded())
         {
             throw new ApplicationListDeadline(found.deadlineFailure());
         }
         return new ResolvedApplications(found.applications(), found.applicationsProject(),
             found.inheritedFromProject());
-    }
-
-    /**
-     * One bounded application listing.
-     *
-     * @param appManager the application manager
-     * @param project the project to list
-     * @param timeoutMs the caller-side deadline for this one read
-     * @return the project's applications
-     * @throws ApplicationListDeadline when the read did not conclude — never an empty list, which
-     *     is the one answer this tool must not invent, because the caller acts on "no applications"
-     */
-    static List<IApplication> listBounded(IApplicationManager appManager, IProject project,
-        long timeoutMs)
-    {
-        ApplicationSupport.BoundedRead<List<IApplication>> read =
-            ApplicationSupport.getApplicationsBounded(appManager, project, timeoutMs);
-        if (!read.concluded())
-        {
-            throw new ApplicationListDeadline(read.deadlineFailure());
-        }
-        return read.valueOrRethrow();
     }
 
     /** An application listing that did not conclude inside its deadline (#622). */
@@ -549,7 +545,7 @@ public class GetApplicationsTool implements IMcpTool
      * Holds the applications resolved for a project together with the project that supplied them
      * and, only when inherited from a base configuration project, that base project's name.
      */
-    private static final class ResolvedApplications
+    static final class ResolvedApplications
     {
         final List<IApplication> applications;
         final IProject applicationsProject;

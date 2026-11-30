@@ -118,14 +118,12 @@ public final class EventLogLocator
      * listing just read standing for the owner (no second read): the requested project must still be an
      * open dependent project of the same kind whose runtime base is the project the applications came from.
      *
+     * @param target the target pinned BEFORE the listings were read, so a change during them is seen
      * @return the refusal sentence, or {@code null} when the resolution still holds
      */
-    static String inheritedTargetChanged(IProject project, String projectName,
-        ApplicationSupport.InheritedApplications found, String applicationId,
-        ApplicationSupport.DependentProjects dependents)
+    static String inheritedTargetChanged(ApplicationSupport.PinnedTarget target,
+        ApplicationSupport.InheritedApplications found, String applicationId)
     {
-        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture(projectName, project,
-            dependents, false);
         ApplicationSupport.ApplicationOwner listed = new ApplicationSupport.ApplicationOwner(
             found.applicationsProject(), found.inheritedFromProject(), null, found.applications());
         target.owner(found.inheritedFromProject(), () -> listed);
@@ -149,6 +147,9 @@ public final class EventLogLocator
     static Resolution resolveFromProject(IApplicationManager manager, IProject project, String projectName,
         String applicationId, long timeoutMs, ApplicationSupport.DependentProjects dependents)
     {
+        // Pinned BEFORE the listings: they are waits, and a change during them must be seen afterwards.
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture(projectName, project,
+            dependents, false);
         // Bounded (#622): an unbounded listing here would hold get_event_log open indefinitely.
         ApplicationSupport.InheritedApplications found;
         try
@@ -190,7 +191,7 @@ public final class EventLogLocator
         {
             // The base listing is a bounded wait: the shared re-check confirms, right before the log of
             // another project's infobase is read, that the request still resolves to that base.
-            String stale = inheritedTargetChanged(project, projectName, found, sel.app.getId(), dependents);
+            String stale = inheritedTargetChanged(target, found, sel.app.getId());
             if (stale != null)
             {
                 return Resolution.failed(ApplicationSupport.markInherited(ToolResult.error(stale

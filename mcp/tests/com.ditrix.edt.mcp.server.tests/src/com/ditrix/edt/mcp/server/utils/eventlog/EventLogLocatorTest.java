@@ -407,6 +407,33 @@ public class EventLogLocatorTest
         assertContains(res, "\"inheritedFromProject\":\"Trade\""); //$NON-NLS-1$
     }
 
+    /** #1074 review (3): the kind is pinned BEFORE the listings - an extension turned plain during them is refused. */
+    @Test
+    public void testAnExtensionThatStopsBeingDependentDuringTheBaseListingIsRefused() throws IOException
+    {
+        Path infobaseDir = Files.createTempDirectory("evlog-kind"); //$NON-NLS-1$
+        Files.createDirectories(infobaseDir.resolve(EventLogLocator.LOG_DIR_NAME));
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IInfobaseApplication infobase = infobaseApp("ib-1"); //$NON-NLS-1$
+        when(infobase.getInfobase()).thenReturn(fileRef(infobaseDir.toString()));
+        List<IInfobaseApplication> baseApplications = List.of(infobase);
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+        when(manager.getApplications(trade)).thenAnswer(invocation -> {
+            dependents.notDependent(extension); // the extension nature goes away during the listing
+            return baseApplications;
+        });
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, extension, "Trade.Helper", null, //$NON-NLS-1$
+            60_000L, dependents);
+
+        assertError(res);
+        assertContains(res, "The kind of project 'Trade.Helper'"); //$NON-NLS-1$
+        assertContains(res, "No event log was read"); //$NON-NLS-1$
+    }
+
     private static IInfobaseApplication infobaseApp(String id)
     {
         IInfobaseApplication ib = mock(IInfobaseApplication.class);

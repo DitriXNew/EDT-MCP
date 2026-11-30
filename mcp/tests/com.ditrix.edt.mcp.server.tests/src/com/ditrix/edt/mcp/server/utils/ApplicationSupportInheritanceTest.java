@@ -410,4 +410,92 @@ public class ApplicationSupportInheritanceTest
         assertNotNull(refusal);
         assertTrue(refusal, refusal.contains("could not be resolved again")); //$NON-NLS-1$
     }
+
+    /** #1074 review (1): the re-check without a read confirms the rest and never calls the owner reader. */
+    @Test
+    public void testARecheckWithoutAReadDoesNotReadTheOwnerAgain()
+    {
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade.Helper", //$NON-NLS-1$
+            extension, dependents, false);
+        int[] reads = {0};
+        ApplicationOwner owner = new ApplicationOwner(trade, "Trade", null, List.of()); //$NON-NLS-1$
+        target.owner("Trade", () -> { //$NON-NLS-1$
+            reads[0]++;
+            return owner;
+        });
+
+        assertNull(target.recheck(null));
+        assertEquals(1, reads[0]);
+        assertNull(target.recheckWithoutRead(null));
+        assertNull(target.recheckWithoutRead(null));
+        assertEquals("only recheck() reads the owner", 1, reads[0]); //$NON-NLS-1$
+
+        when(extension.isOpen()).thenReturn(false);
+        String refusal = target.recheckWithoutRead(null);
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("is no longer open")); //$NON-NLS-1$
+        assertEquals(1, reads[0]);
+    }
+
+    /** #1074 review (1): with no owner ever read there is nothing to stand for it - refused, not passed. */
+    @Test
+    public void testARecheckWithoutAReadFailsClosedWhenNoOwnerWasRead()
+    {
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade.Helper", //$NON-NLS-1$
+            extension, new FakeDependentProjects().dependent(extension, trade), false);
+        target.owner("Trade", () -> new ApplicationOwner(trade, "Trade", null, List.of())); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String refusal = target.recheckWithoutRead(null);
+
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("could not be resolved again")); //$NON-NLS-1$
+    }
+
+    /** #1074 review (1): a failed read is remembered as no owner - the read-free re-check after it refuses too. */
+    @Test
+    public void testARecheckWithoutAReadAfterAFailedReadIsRefused()
+    {
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade.Helper", //$NON-NLS-1$
+            extension, new FakeDependentProjects().dependent(extension, trade), false);
+        boolean[] fail = {false};
+        target.owner("Trade", () -> { //$NON-NLS-1$
+            if (fail[0])
+            {
+                throw new IllegalStateException("model unavailable"); //$NON-NLS-1$
+            }
+            return new ApplicationOwner(trade, "Trade", null, List.of()); //$NON-NLS-1$
+        });
+        assertNull(target.recheck(null));
+        fail[0] = true;
+        assertNotNull(target.recheck(null));
+
+        String refusal = target.recheckWithoutRead(null);
+
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("could not be resolved again")); //$NON-NLS-1$
+    }
+
+    /** #1074 review (3): applications read from a base for a project that was not dependent when pinned. */
+    @Test
+    public void testAnInheritedOwnerOfAProjectPinnedAsNotDependentIsRefused()
+    {
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade.Helper", //$NON-NLS-1$
+            extension, new FakeDependentProjects(), false);
+        ApplicationOwner owner = new ApplicationOwner(trade, "Trade", null, List.of()); //$NON-NLS-1$
+        target.owner("Trade", () -> owner); //$NON-NLS-1$
+
+        String refusal = target.recheck(null);
+
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.startsWith("The kind of project 'Trade.Helper'")); //$NON-NLS-1$
+    }
 }

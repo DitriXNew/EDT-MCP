@@ -36,6 +36,15 @@ public final class FakeDependentProjects implements ApplicationSupport.Dependent
         return this;
     }
 
+    /** Makes {@code project} a plain (configuration) project again, as when its extension nature goes away. */
+    public FakeDependentProjects notDependent(IProject project)
+    {
+        dependents.remove(project);
+        externalObjects.remove(project);
+        bases.remove(project);
+        return this;
+    }
+
     /** Marks {@code project} as one that cannot be classified (no runtime project, natures unreadable). */
     public FakeDependentProjects unclassifiable(IProject project)
     {

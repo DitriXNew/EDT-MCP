@@ -974,7 +974,7 @@ public class InfobaseSessionsToolTest
         when(manager.getDefaultApplication(trade)).thenReturn(Optional.of(application));
 
         ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
-            "Trade.Helper", null, 60_000L, new FakeDependentProjects().dependent(extension, trade)); //$NON-NLS-1$
+            "Trade.Helper", null, 60_000L, new FakeDependentProjects().dependent(extension, trade), name -> null); //$NON-NLS-1$
 
         assertNull(resolved.errorJson);
         assertEquals(application, resolved.application);
@@ -997,7 +997,7 @@ public class InfobaseSessionsToolTest
 
         ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
             "Trade.Helper", "Infobase.Trade", 60_000L, //$NON-NLS-1$ //$NON-NLS-2$
-            new FakeDependentProjects().dependent(extension, trade));
+            new FakeDependentProjects().dependent(extension, trade), name -> null);
 
         assertNull(resolved.errorJson);
         assertEquals(application, resolved.application);
@@ -1018,9 +1018,9 @@ public class InfobaseSessionsToolTest
         FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
 
         ResolvedApplication byExtension = InfobaseSessionsTool.resolveApplication(manager, extension,
-            "Trade.Helper", "Infobase.Trade", 60_000L, dependents); //$NON-NLS-1$ //$NON-NLS-2$
+            "Trade.Helper", "Infobase.Trade", 60_000L, dependents, name -> null); //$NON-NLS-1$ //$NON-NLS-2$
         ResolvedApplication byBase = InfobaseSessionsTool.resolveApplication(manager, trade,
-            "Trade", "Infobase.Trade", 60_000L, dependents); //$NON-NLS-1$ //$NON-NLS-2$
+            "Trade", "Infobase.Trade", 60_000L, dependents, name -> null); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("Trade", byBase.ownerProjectName); //$NON-NLS-1$
         assertNull("a call by the base name is not a redirect", byBase.inheritedFromProject); //$NON-NLS-1$
@@ -1041,7 +1041,7 @@ public class InfobaseSessionsToolTest
 
         String error = errorOf(InfobaseSessionsTool.resolveApplication(manager, extension, "Orphan.Ext", //$NON-NLS-1$
             null, 60_000L, new FakeDependentProjects().dependent(extension, null)
-                .manifest(extension, DeclaredBaseProject.NONE, null)));
+                .manifest(extension, DeclaredBaseProject.NONE, null), name -> null));
 
         assertTrue(error, error.contains("not linked to any base configuration project")); //$NON-NLS-1$
         assertTrue(error, error.contains("No session was listed or terminated")); //$NON-NLS-1$
@@ -1061,7 +1061,7 @@ public class InfobaseSessionsToolTest
 
         ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
             "Trade.Helper", "Infobase.Gone", 60_000L, //$NON-NLS-1$ //$NON-NLS-2$
-            new FakeDependentProjects().dependent(extension, trade));
+            new FakeDependentProjects().dependent(extension, trade), name -> null);
 
         JsonObject json = JsonParser.parseString(resolved.errorJson).getAsJsonObject();
         assertEquals("Trade", json.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1077,7 +1077,7 @@ public class InfobaseSessionsToolTest
         when(manager.getDefaultApplication(trade)).thenReturn(Optional.of(application));
 
         ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, trade, "Trade", //$NON-NLS-1$
-            null, 60_000L, new FakeDependentProjects());
+            null, 60_000L, new FakeDependentProjects(), name -> null);
 
         assertNull(resolved.errorJson);
         assertNull(resolved.inheritedFromProject);
@@ -1123,7 +1123,7 @@ public class InfobaseSessionsToolTest
 
         ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
             "Trade.Helper", "Infobase.Trade", 60_000L, //$NON-NLS-1$ //$NON-NLS-2$
-            new FakeDependentProjects().dependent(extension, trade));
+            new FakeDependentProjects().dependent(extension, trade), name -> null);
 
         JsonObject json = JsonParser.parseString(resolved.errorJson).getAsJsonObject();
         assertEquals("Trade", json.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1145,7 +1145,7 @@ public class InfobaseSessionsToolTest
         when(manager.getApplications(trade)).thenReturn(baseApplications);
         when(manager.getApplication(trade, "Infobase.Trade")).thenReturn(Optional.of(application)); //$NON-NLS-1$
         ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
-            "Trade.Helper", "Infobase.Trade", 60_000L, dependents); //$NON-NLS-1$ //$NON-NLS-2$
+            "Trade.Helper", "Infobase.Trade", 60_000L, dependents, name -> null); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull(resolved.errorJson);
         assertEquals("Trade", resolved.inheritedFromProject); //$NON-NLS-1$
         return resolved;
@@ -1172,6 +1172,24 @@ public class InfobaseSessionsToolTest
             new FakeDependentProjects().dependent(extension, trade));
 
         assertNull(InfobaseSessionsTool.recheckJson("Trade.Helper", resolved, name -> null)); //$NON-NLS-1$
+    }
+
+    /** #1074 review (4): a base that is building is refused BEFORE its applications are listed. */
+    @Test
+    public void testABuildingBaseIsRefusedBeforeAnyApplicationIsListed() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+
+        ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
+            "Trade.Helper", null, 60_000L, new FakeDependentProjects().dependent(extension, trade), //$NON-NLS-1$
+            name -> "Trade".equals(name) ? BUILDING : null); //$NON-NLS-1$
+
+        String error = errorOf(resolved);
+        assertTrue(error, error.startsWith("Base project 'Trade' of 'Trade.Helper': ")); //$NON-NLS-1$
+        assertTrue(error, error.endsWith("No session was listed or terminated.")); //$NON-NLS-1$
+        verify(manager, never()).getApplications(any(IProject.class));
     }
 
     /** Codex round 7 on #1074 (4745879836): the base started building while the call waited for the lock. */
@@ -1289,7 +1307,7 @@ public class InfobaseSessionsToolTest
         when(manager.getApplication(extension, "Infobase.Helper")).thenReturn(Optional.of(own)); //$NON-NLS-1$
         ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
             "Trade.Helper", "Infobase.Helper", 60_000L, //$NON-NLS-1$ //$NON-NLS-2$
-            new FakeDependentProjects().dependent(extension, trade));
+            new FakeDependentProjects().dependent(extension, trade), name -> null);
         assertNull(resolved.inheritedFromProject);
 
         assertNull(InfobaseSessionsTool.recheckJson("Trade.Helper", resolved, //$NON-NLS-1$
@@ -1306,7 +1324,7 @@ public class InfobaseSessionsToolTest
         IApplication application = mock(IApplication.class);
         when(manager.getDefaultApplication(trade)).thenReturn(Optional.of(application));
         ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, trade, "Trade", //$NON-NLS-1$
-            null, 60_000L, new FakeDependentProjects());
+            null, 60_000L, new FakeDependentProjects(), name -> null);
 
         String refusal = InfobaseSessionsTool.recheckJson("Trade", resolved, name -> BUILDING); //$NON-NLS-1$
 

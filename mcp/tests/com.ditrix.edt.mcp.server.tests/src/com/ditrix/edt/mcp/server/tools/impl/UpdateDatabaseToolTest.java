@@ -2401,32 +2401,42 @@ public class UpdateDatabaseToolTest
         assertTrue(baseBuilding, baseBuilding.startsWith("Base project 'Trade' of 'Trade.Helper': ")); //$NON-NLS-1$
     }
 
-    /** Codex round 3 on #1074: own applications and an unknown base at route(); the base resolves under the lock. */
+    /** #1074 review (5): own applications and a base that did not resolve - refused at routing, not after the consent. */
     @Test
-    public void testABaseResolvedOnlyUnderTheLockIsCheckedForAnExtensionWithOwnApplications() throws Exception
+    public void testAnExtensionWithOwnApplicationsAndAnUnresolvedBaseIsRefusedAtRouting() throws Exception
     {
         IApplicationManager manager = mock(IApplicationManager.class);
-        IProject trade = namedProject("Trade"); //$NON-NLS-1$
         IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
         IApplication ownApplication = mock(IApplication.class);
         List<IApplication> ownApplications = List.of(ownApplication);
         when(manager.getApplications(extension)).thenReturn(ownApplications);
         FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, null);
-        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
 
         UpdateDatabaseTool.Route route = UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
-            name -> READY, p -> ownerOf(manager, p, dependents), redirect);
+            name -> READY, p -> ownerOf(manager, p, dependents), new UpdateDatabaseTool.Redirect());
+
+        assertNull(route.projectName);
+        String error = JsonParser.parseString(route.errorJson).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
+        assertTrue(error, error.startsWith("The base project of 'Trade.Helper' could not be resolved")); //$NON-NLS-1$
+        assertTrue(error, error.contains("The database was NOT updated")); //$NON-NLS-1$
+    }
+
+    /** #1074 review (5): the same extension with a resolved base still routes to its own application. */
+    @Test
+    public void testAnExtensionWithOwnApplicationsAndAResolvedBaseRoutesToItself() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        List<IApplication> ownApplications = List.of(mock(IApplication.class));
+        when(manager.getApplications(extension)).thenReturn(ownApplications);
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+
+        UpdateDatabaseTool.Route route = UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
+            name -> READY, p -> ownerOf(manager, p, dependents), new UpdateDatabaseTool.Redirect());
 
         assertNull(route.errorJson);
         assertEquals("Trade.Helper", route.projectName); //$NON-NLS-1$
-        assertNull("nothing was inherited", redirect.requestedProject()); //$NON-NLS-1$
-        assertTrue(redirect.guardsDependentProject());
-        // The base gets wired while the job waits, then enters BUILDING.
-        dependents.dependent(extension, trade);
-        String underLock = redirect.recheck(
-            name -> "Trade".equals(name) ? "Project is building: model. Please wait and retry." : READY); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(underLock, underLock.startsWith("Base project 'Trade' of 'Trade.Helper': ")); //$NON-NLS-1$
-        assertNull(redirect.recheck(name -> READY));
     }
 
     /** Codex round 3 on #1074: a dependent project whose base never resolves fails closed under the lock. */
@@ -3064,9 +3074,7 @@ public class UpdateDatabaseToolTest
         assertTrue(underLock, underLock.startsWith("The kind of project 'Trade.Helper'")); //$NON-NLS-1$
     }
 
-    /** #1056 audit: the client termination and the session check wait too - every update attempt re-checks. */
-    @Test
-    public void testEveryUpdateAttemptRunsTheSharedTargetRecheck() throws Exception
+    private static String updateToolSource() throws Exception
     {
         java.io.File dir = new java.io.File(System.getProperty("user.dir")); //$NON-NLS-1$
         java.io.File source = null;
@@ -3078,14 +3086,86 @@ public class UpdateDatabaseToolTest
             dir = dir.getParentFile();
         }
         assertTrue("UpdateDatabaseTool.java not found", source != null); //$NON-NLS-1$
-        String text = java.nio.file.Files.readString(source.toPath(), java.nio.charset.StandardCharsets.UTF_8);
+        return java.nio.file.Files.readString(source.toPath(), java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /** #1056 audit: the client termination and the session check wait too - every update attempt re-checks. */
+    @Test
+    public void testEveryUpdateAttemptRunsTheSharedTargetRecheck() throws Exception
+    {
+        String text = updateToolSource();
         int guard = text.indexOf("public String refusalOrNull()"); //$NON-NLS-1$
-        int recheck = text.indexOf("redirect.recheck(readiness)", guard); //$NON-NLS-1$
+        int recheck = text.indexOf("redirect.recheckWithoutRead(readiness)", guard); //$NON-NLS-1$
         int update = text.indexOf("StandaloneServerStateRecovery.updateWithRecovery(", guard); //$NON-NLS-1$
         assertTrue("the attempt guard is present", guard > 0); //$NON-NLS-1$
         assertTrue("it runs the shared re-check", recheck > guard && recheck < update); //$NON-NLS-1$
         assertEquals("no per-tool readiness re-check is left beside it", -1, //$NON-NLS-1$
             text.indexOf("strictWriteErrorOrNull(projectName)")); //$NON-NLS-1$
+    }
+
+    /**
+     * #1074 review (1): the owner is read after each wait and BEFORE the auto-confirmer is armed; the attempt
+     * guard (which runs with it armed, several times in a row) never reads it.
+     */
+    @Test
+    public void testTheOwnerIsNeverReadWhileTheAutoConfirmerIsArmed() throws Exception
+    {
+        String text = updateToolSource();
+        int lock = text.indexOf("updateLock.tryAcquire("); //$NON-NLS-1$
+        int sessions = text.indexOf("InfobaseSessionSupport.listSessions(application)", lock); //$NON-NLS-1$
+        int beforeArming = text.indexOf("redirect.recheck(readiness)", sessions); //$NON-NLS-1$
+        int watch = text.indexOf("LaunchUpdateDialogAutoConfirmer.beginConflictWatch(", sessions); //$NON-NLS-1$
+        int arm = text.indexOf("LaunchUpdateDialogAutoConfirmer.arm(", sessions); //$NON-NLS-1$
+        assertTrue("the owner is read again after the client termination and the session read", //$NON-NLS-1$
+            sessions > lock && beforeArming > sessions);
+        assertTrue("and before the conflict window opens and the confirmer is armed", //$NON-NLS-1$
+            beforeArming < watch && watch < arm);
+        assertEquals("no other owner read follows it", -1, text.indexOf("redirect.recheck(readiness)", arm)); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** #1074 review (2): under the lock the re-check (an owner read) runs first, then the branch binding. */
+    @Test
+    public void testTheBranchBindingIsCheckedAfterTheRecheckUnderTheLock() throws Exception
+    {
+        String text = updateToolSource();
+        int lock = text.indexOf("updateLock.tryAcquire("); //$NON-NLS-1$
+        int recheck = text.indexOf("redirect.recheck(readiness)", lock); //$NON-NLS-1$
+        int binding = text.indexOf("BranchInfobaseBinding.refusalOrNull(", lock); //$NON-NLS-1$
+        int terminate = text.indexOf("LaunchLifecycleUtils.ensureNoExistingClientSession(", lock); //$NON-NLS-1$
+        assertTrue(lock > 0 && recheck > lock);
+        assertTrue("the binding is read after the owner re-read", recheck < binding); //$NON-NLS-1$
+        assertTrue("and before the first side effect", binding < terminate); //$NON-NLS-1$
+    }
+
+    /** #1074 review (1): the read-free re-check of the redirect confirms the rest without a second owner read. */
+    @Test
+    public void testTheReadFreeRecheckOfARedirectDoesNotReadTheOwner() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        List<IApplication> baseApplications = List.of(mock(IApplication.class));
+        when(manager.getApplications(extension)).thenReturn(List.of());
+        when(manager.getApplications(trade)).thenReturn(baseApplications);
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+        int[] reads = {0};
+        UpdateDatabaseTool.route("Trade.Helper", extension, dependents, name -> READY, p -> { //$NON-NLS-1$
+            reads[0]++;
+            return ownerOf(manager, p, dependents);
+        }, redirect);
+        assertNull(redirect.recheck(name -> READY));
+        assertEquals(2, reads[0]);
+
+        assertNull(redirect.recheckWithoutRead(name -> READY));
+        assertNull(redirect.recheckWithoutRead(name -> READY));
+        assertEquals("the guard reads nothing", 2, reads[0]); //$NON-NLS-1$
+
+        dependents.dependent(extension, null); // still refused: the base no longer resolves
+        String refusal = redirect.recheckWithoutRead(name -> READY);
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("could not be resolved")); //$NON-NLS-1$
+        assertEquals(2, reads[0]);
     }
 
     /** Codex round 6 on #1074 (P1): a failed workspace lookup is a refusal, not the "missing project" sentinel. */

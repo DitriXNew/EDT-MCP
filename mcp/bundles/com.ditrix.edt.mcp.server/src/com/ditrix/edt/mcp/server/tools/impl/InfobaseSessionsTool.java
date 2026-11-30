@@ -334,7 +334,8 @@ public class InfobaseSessionsTool implements IMcpTool
             return ResolvedApplication.error(managerResult.errorJson());
         }
         return resolveApplication(managerResult.manager(), managerResult.project(), projectName,
-            applicationId, APPLICATION_LOOKUP_TIMEOUT_MS, ApplicationSupport.EDT_DEPENDENT_PROJECTS);
+            applicationId, APPLICATION_LOOKUP_TIMEOUT_MS, ApplicationSupport.EDT_DEPENDENT_PROJECTS,
+            name -> ProjectStateChecker.buildingErrorOrNull(name));
     }
 
     /** The per-infobase lock of a resolved application, keyed by the project that OWNS it. */
@@ -355,15 +356,23 @@ public class InfobaseSessionsTool implements IMcpTool
      * @param applicationId the explicit application id, or {@code null}/blank for the default
      * @param timeoutMs the caller-side deadline of each application read
      * @param dependents how dependent projects and their base are found
+     * @param state the readiness check of a project name ({@code null} = ready); the requested project and its
+     *     base are checked before any application of either is read
      * @return the resolved application with its owning project, or the error JSON
      */
     static ResolvedApplication resolveApplication(IApplicationManager manager, IProject project,
         String projectName, String applicationId, long timeoutMs,
-        ApplicationSupport.DependentProjects dependents)
+        ApplicationSupport.DependentProjects dependents, Function<String, String> state)
     {
         // Pinned before the owner is read: every later wait is followed by the re-check against it.
         ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture(projectName, project,
             dependents, false);
+        // A base that is building is not listed: the owner read below lists its applications.
+        String notReady = ApplicationSupport.notReadyRefusal(projectName, target.routedBase(), state);
+        if (notReady != null)
+        {
+            return ResolvedApplication.error(ToolResult.error(notReady + " " + NOTHING_DONE + ".").toJson()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
         ApplicationSupport.ApplicationOwner owner = ApplicationSupport.resolveApplicationOwner(manager,
             project, timeoutMs, NOTHING_DONE, dependents);
         if (!owner.ok())

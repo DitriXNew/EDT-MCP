@@ -297,6 +297,20 @@ public class UpdateDatabaseTool implements IMcpTool
                 : target.recheck(state);
         }
 
+        /**
+         * The re-check of {@link #recheck(Function)} without the owner read ({@link
+         * ApplicationSupport.PinnedTarget#recheckWithoutRead}): for a point no wait separates from the last
+         * full re-check, and for the window where the update dialog auto-confirmer is armed.
+         *
+         * @param state the strict-write readiness check of a project name ({@code null} = ready)
+         * @return the refusal sentence, or {@code null} when the target is unchanged and ready
+         */
+        String recheckWithoutRead(Function<String, String> state)
+        {
+            return target == null ? "The update target was not routed, so it cannot be confirmed." //$NON-NLS-1$
+                : target.recheckWithoutRead(state);
+        }
+
         void set(String requestedProject, String baseProject)
         {
             this.requestedProject = requestedProject;
@@ -413,6 +427,14 @@ public class UpdateDatabaseTool implements IMcpTool
             return Route.error(owner.errorJson());
         }
         target.owner(owner.inheritedFromProject(), () -> ownerReader.apply(project));
+        if (owner.inheritedFromProject() == null && target.routedBase() == null)
+        {
+            // An extension with applications of its own, whose base did not resolve: the confirmed update goes
+            // through the base and would be refused after the consent prompt, so the preview must not promise it.
+            return Route.error(ToolResult.error("The base project of '" + projectName + "' could not be " //$NON-NLS-1$ //$NON-NLS-2$
+                + "resolved (EDT may still be loading it, or the base project is closed), so the target " //$NON-NLS-1$
+                + "cannot be confirmed. " + NOT_UPDATED + ". Retry once the base project is open.").toJson()); //$NON-NLS-1$
+        }
         return Route.of(effectiveProject(projectName, owner, redirect));
     }
 
@@ -1259,20 +1281,21 @@ public class UpdateDatabaseTool implements IMcpTool
             }
             try
             {
-                String bindingRefusal = ignoreBranchBinding ? null
-                    : BranchInfobaseBinding.refusalOrNull(project, application, applicationId);
-                if (bindingRefusal != null)
-                {
-                    return bindingRefusalResult(bindingRefusal, false);
-                }
                 // Consent, the job queue and the lock can wait long: the one shared re-check of the routed
                 // target (owner, base, kind, application, readiness of the project and of its base) runs
-                // after the last of them and immediately before the first side effect.
+                // after the last of them and immediately before the first side effect. It reads the owner (a
+                // wait), so the branch binding is checked after it, not before.
                 String stale = redirect.recheck(readiness);
                 if (stale != null)
                 {
                     return ToolResult.error(stale + " The infobase was not updated and no client was " //$NON-NLS-1$
                         + "terminated.").toJson(); //$NON-NLS-1$
+                }
+                String bindingRefusal = ignoreBranchBinding ? null
+                    : BranchInfobaseBinding.refusalOrNull(project, application, applicationId);
+                if (bindingRefusal != null)
+                {
+                    return bindingRefusalResult(bindingRefusal, false);
                 }
                 if (terminateRunningClients)
                 {
@@ -1306,6 +1329,17 @@ public class UpdateDatabaseTool implements IMcpTool
                         // Unreadable is not an empty list. The update may still work through EDT,
                         // so retain the reason and qualify any later failure instead of blocking.
                         sessionCheckUnreachableReason = sessions.unreachableReason();
+                    }
+                }
+                // The client termination and the session read are waits: the owner is read again HERE, before
+                // the auto-confirmer is armed and the conflict window opens, so no owner read runs under
+                // them. Nothing waits between this re-check and the guard below, which only confirms the rest.
+                if (terminateRunningClients || (checkInfobaseSessions && InfobaseSessionSupport.appliesTo(application)))
+                {
+                    String changed = redirect.recheck(readiness);
+                    if (changed != null)
+                    {
+                        return bindingRefusalResult(changed + " The infobase was not updated.", terminatedClient); //$NON-NLS-1$
                     }
                 }
                 // EDT pops a blocking "Restructure data" / «Реорганизация информации» modal
@@ -1348,9 +1382,10 @@ public class UpdateDatabaseTool implements IMcpTool
                             @Override
                             public String refusalOrNull()
                             {
-                                // The client termination, the session check and a recovery stop wait too:
-                                // the same re-check runs again before every update attempt.
-                                String changed = redirect.recheck(readiness);
+                                // Runs before every update attempt, with the auto-confirmer armed: the owner
+                                // is not read here (it was read before arming, and a read could open a dialog the
+                                // confirmer would answer), everything else is confirmed again.
+                                String changed = redirect.recheckWithoutRead(readiness);
                                 if (changed != null)
                                 {
                                     return changed + " The infobase was not updated."; //$NON-NLS-1$
