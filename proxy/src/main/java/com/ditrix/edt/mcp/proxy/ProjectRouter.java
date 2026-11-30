@@ -85,7 +85,9 @@ public final class ProjectRouter
      * <ul>
      * <li>{@code router_status} / {@code router_refresh} — the proxy answers itself;</li>
      * <li>{@code list_projects} — fan out to every live backend and merge;</li>
-     * <li>a project argument that maps to exactly one backend — that backend;</li>
+     * <li>a project argument that maps to exactly one backend — that backend, unless a live backend did
+     *     not answer the project listing: its projects are unknown, it may hold that project too, and the
+     *     call is refused unless it names its workspace;</li>
      * <li>a project served by several backends — an error naming the ports;</li>
      * <li>an unknown project — ONE on-miss rescan (hot-plug), then re-lookup; still
      *     unknown — an actionable error;</li>
@@ -157,6 +159,7 @@ public final class ProjectRouter
             : "No running EDT instance serves project '" + project + "'") //$NON-NLS-1$ //$NON-NLS-2$
             + (workspace == null ? "" : " in workspacePath '" + workspace + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + ". Live backends: " + describeLiveBackends() //$NON-NLS-1$
+            + describeUnansweredBackends()
             + describeUnsupportedBackends()
             + describeAuthenticationFailures()
             + (workspace == null ? "" : ". Copy workspacePath exactly from list_projects or router_status; " //$NON-NLS-1$ //$NON-NLS-2$
@@ -193,6 +196,19 @@ public final class ProjectRouter
                 .append(" problem, not an old plugin"); //$NON-NLS-1$
         }
         return note.toString();
+    }
+
+    /**
+     * A clause naming the live backends whose project listing got no answer, or {@code ""} when every one
+     * answered: "projects: none" would be wrong for them.
+     *
+     * @return the clause to append to a routing error, possibly empty
+     */
+    private String describeUnansweredBackends()
+    {
+        List<Integer> unanswered = registry.unroutableBackends().unanswered();
+        return unanswered.isEmpty() ? "" : ". NOTE: the EDT instance(s) on port(s) " + joinPorts(unanswered) //$NON-NLS-1$ //$NON-NLS-2$
+            + " did not answer the project listing (busy, or still starting), so their projects are unknown"; //$NON-NLS-1$
     }
 
     private String describeAuthenticationFailures()
@@ -232,7 +248,24 @@ public final class ProjectRouter
                         : view.workspacePath())).toList()
                 + ". If copies share a workspacePath, close the duplicate EDT and call router_refresh."); //$NON-NLS-1$
         }
-        return candidates.isEmpty() ? null : RouteResult.backend(candidates.get(0).backend());
+        if (candidates.isEmpty())
+        {
+            return null;
+        }
+        List<Integer> unanswered = registry.unroutableBackends().unanswered();
+        if (workspace == null && !unanswered.isEmpty())
+        {
+            // One EDT is known to hold the project, and another did not say what it holds. Routing on what is
+            // known would send a write to the wrong workspace whenever the silent one holds that project too.
+            int known = candidates.get(0).backend().getPort();
+            return RouteResult.error("Project '" + project + "' is served by the EDT instance on port " + known //$NON-NLS-1$ //$NON-NLS-2$
+                + ", but the EDT instance(s) on port(s) " + joinPorts(unanswered) //$NON-NLS-1$
+                + " did not answer the project listing (busy, or still starting), so the proxy cannot tell" //$NON-NLS-1$
+                + " whether they hold a project of that name too. The call was not sent. Name the workspace" //$NON-NLS-1$
+                + " with workspacePath (from list_projects or router_status) to select the EDT yourself, or" //$NON-NLS-1$
+                + " repeat the call in a few seconds - router_refresh asks the EDT instances again."); //$NON-NLS-1$
+        }
+        return RouteResult.backend(candidates.get(0).backend());
     }
 
     /**
@@ -253,11 +286,13 @@ public final class ProjectRouter
 
     /**
      * Renders the live backends with their projects for error texts, e.g.
-     * {@code :8765 (projects: Alpha, Beta); :8766 (projects: none)}, or {@code none}.
+     * {@code :8765 (projects: Alpha, Beta); :8766 (projects: none)}, or {@code none}. A backend that did not
+     * answer the project listing shows {@code projects: unknown}.
      */
     private String describeLiveBackends()
     {
         Map<Integer, List<String>> byPort = registry.projectsByPort();
+        List<Integer> unanswered = registry.unroutableBackends().unanswered();
         if (byPort.isEmpty())
         {
             return "none"; //$NON-NLS-1$
@@ -270,7 +305,8 @@ public final class ProjectRouter
                 sb.append("; "); //$NON-NLS-1$
             }
             sb.append(':').append(entry.getKey()).append(" (projects: "); //$NON-NLS-1$
-            sb.append(entry.getValue().isEmpty() ? "none" : String.join(", ", entry.getValue())); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append(unanswered.contains(entry.getKey()) ? "unknown" //$NON-NLS-1$
+                : entry.getValue().isEmpty() ? "none" : String.join(", ", entry.getValue())); //$NON-NLS-1$ //$NON-NLS-2$
             sb.append(')');
         }
         return sb.toString();

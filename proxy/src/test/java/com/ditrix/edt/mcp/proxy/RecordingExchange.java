@@ -63,6 +63,37 @@ final class RecordingExchange extends HttpExchange
         return new RecordingExchange("POST", session, body); //$NON-NLS-1$
     }
 
+    /**
+     * Opens a proxy session through the handler.
+     *
+     * @return the issued {@code Mcp-Session-Id}
+     */
+    static String openSession(McpProxyHandler handler)
+    {
+        RecordingExchange initialize =
+            post(null, "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{}}").handledBy(handler); //$NON-NLS-1$
+        String session = initialize.getResponseHeaders().getFirst("Mcp-Session-Id"); //$NON-NLS-1$
+        if (session == null || session.isBlank())
+        {
+            throw new AssertionError("no session was issued: " + initialize.body()); //$NON-NLS-1$
+        }
+        return session;
+    }
+
+    /** Hands this exchange to the handler, which lets no exception escape. */
+    RecordingExchange handledBy(McpProxyHandler handler)
+    {
+        try
+        {
+            handler.handle(this);
+        }
+        catch (IOException e)
+        {
+            throw new AssertionError("the handler lets no exception escape", e); //$NON-NLS-1$
+        }
+        return this;
+    }
+
     /** The client is gone when the response headers are written: that write fails. */
     RecordingExchange clientGoneAtHeaders()
     {

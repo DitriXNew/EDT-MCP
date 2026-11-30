@@ -93,7 +93,7 @@ public class BackendClientSessionIT
         fake.setRefusesInitialize(true);
         try
         {
-            backend.forward(call(1, "echo_port"), null, null, null, "a");
+            backend.forward(call(1, "echo_port"), null, null, null, new Backend.Client("a", () -> true));
             fail("a refused handshake must fail the request");
         }
         catch (java.io.IOException expected)
@@ -104,7 +104,7 @@ public class BackendClientSessionIT
     }
 
     @Test
-    public void aSessionClosedWhileARequestUsesItIsDeletedWhenTheRequestEnds() throws Exception
+    public void aSessionClosedWhileARequestWaitsOnItIsDeletedOnTheBackendAtOnce() throws Exception
     {
         CompletableFuture<HttpResponse<InputStream>> running = CompletableFuture.supplyAsync(() -> forward("a",
             call(1, FakeBackend.TOOL_WAIT_FOR_CANCEL)));
@@ -112,19 +112,76 @@ public class BackendClientSessionIT
         String session = fake.toolCallSessions(FakeBackend.TOOL_WAIT_FOR_CANCEL).get(0);
 
         backend.closeClientSession("a");
-        assertTrue("not deleted while the request still uses it", fake.deletedSessions().isEmpty());
 
-        backend.sendNotification("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1}}",
-            session);
-        running.get(5, TimeUnit.SECONDS).body().close();
-        waitUntil("deleted once the request ended", () -> fake.deletedSessions().equals(List.of(session)));
+        // The backend's own DELETE is what ends a call waiting in its queue, so it is not held back for that call.
+        waitUntil("deleted while the request still waits there", () -> fake.deletedSessions().equals(List.of(session)));
+        assertFalse("the request itself is the backend's to end", running.isDone());
+        backend.closeClientSession("a");
+        Thread.sleep(200);
+        assertEquals("exactly once", List.of(session), fake.deletedSessions());
+    }
+
+    @Test
+    public void aClientWhoseProxySessionIsClosedGetsNoBackendSession() throws Exception
+    {
+        try
+        {
+            backend.forward(call(1, "echo_port"), null, null, null, new Backend.Client("a", () -> false));
+            fail("nothing is sent for a closed client");
+        }
+        catch (Backend.ClientSessionClosedException expected)
+        {
+            // refused before any handshake
+        }
+        assertEquals("no handshake", 0, fake.getInitializeCount());
+        assertTrue("no call", fake.toolCallSessions("echo_port").isEmpty());
+        Thread.sleep(200);
+        assertTrue("and nothing to delete", fake.deletedSessions().isEmpty());
+    }
+
+    @Test
+    public void closingASessionDoesNotWaitForItsHandshakeAndTheIdThatHandshakeObtainsIsNeverUsed() throws Exception
+    {
+        FakeBackend.RequestGate gate = fake.pauseNextInitialize();
+        CompletableFuture<Throwable> failed = CompletableFuture.supplyAsync(() -> {
+            try
+            {
+                backend.forward(call(1, "echo_port"), null, null, null, new Backend.Client("a", () -> true));
+                return null;
+            }
+            catch (Exception e)
+            {
+                return e;
+            }
+        });
+        long elapsedMillis;
+        try
+        {
+            assertTrue("the handshake is under way", gate.entered.await(5, TimeUnit.SECONDS));
+            long started = System.nanoTime();
+            backend.closeClientSession("a");
+            elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        }
+        finally
+        {
+            gate.close();
+        }
+
+        assertTrue("closing waited " + elapsedMillis + " ms for the backend's handshake", elapsedMillis < 2000);
+        assertTrue("the request is refused: " + failed.get(5, TimeUnit.SECONDS),
+            failed.get(5, TimeUnit.SECONDS) instanceof Backend.ClientSessionClosedException);
+        assertTrue("the call was never sent", fake.toolCallSessions("echo_port").isEmpty());
+        waitUntil("the id the handshake obtained is deleted", () -> fake.deletedSessions().size() == 1);
+        Thread.sleep(200);
+        assertEquals("exactly once", 1, fake.deletedSessions().size());
+        assertEquals(1, fake.getInitializeCount());
     }
 
     private HttpResponse<InputStream> forward(String client, String body)
     {
         try
         {
-            return backend.forward(body, null, null, null, client);
+            return backend.forward(body, null, null, null, new Backend.Client(client, () -> true));
         }
         catch (Exception e)
         {

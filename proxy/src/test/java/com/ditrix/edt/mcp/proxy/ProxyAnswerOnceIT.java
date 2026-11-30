@@ -12,7 +12,6 @@ import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.stopQuietly;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
-import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.logging.Handler;
@@ -133,6 +132,23 @@ public class ProxyAnswerOnceIT
     }
 
     @Test
+    public void aBackendResponseThatBreaksOffMidRelayIsTheBackendsFailureNotAClientThatLeft()
+    {
+        String session = openSession();
+        int scans = backendA.listProjectsCount();
+        RecordingExchange call = RecordingExchange.post(session, toolCall(35, FakeBackend.TOOL_CUT_RESPONSE, PROJECT_A));
+
+        handle(call);
+
+        assertEquals("the relay had begun, so nothing replaces it", List.of(200), call.headerWrites()); //$NON-NLS-1$
+        assertTrue("logged as that backend's failure: " + problems.stream().map(LogRecord::getMessage).toList(), //$NON-NLS-1$
+            problems.stream().anyMatch(record -> record.getLevel() == Level.WARNING
+                && record.getMessage().contains(":" + backendA.getPort()))); //$NON-NLS-1$
+        assertEquals("a backend that breaks off may be gone: the backends are rescanned", //$NON-NLS-1$
+            scans + 1, backendA.listProjectsCount());
+    }
+
+    @Test
     public void toolsListIsNotFetchedFromAnotherBackendAfterTheClientLeft()
     {
         String session = openSession();
@@ -163,24 +179,12 @@ public class ProxyAnswerOnceIT
 
     private String openSession()
     {
-        RecordingExchange initialize =
-            RecordingExchange.post(null, "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{}}"); //$NON-NLS-1$
-        handle(initialize);
-        String session = initialize.getResponseHeaders().getFirst("Mcp-Session-Id"); //$NON-NLS-1$
-        assertTrue("a session was issued: " + initialize.body(), session != null && !session.isBlank()); //$NON-NLS-1$
-        return session;
+        return RecordingExchange.openSession(handler);
     }
 
     private void handle(RecordingExchange exchange)
     {
-        try
-        {
-            handler.handle(exchange);
-        }
-        catch (IOException e)
-        {
-            throw new AssertionError("the handler lets no exception escape", e); //$NON-NLS-1$
-        }
+        exchange.handledBy(handler);
     }
 
     private void assertNoProblemLogged()

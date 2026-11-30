@@ -97,7 +97,20 @@ public final class ProxyConfig
     private static final int DEFAULT_SCAN_FROM = 8765;
     private static final int DEFAULT_SCAN_TO = 8774;
     private static final int DEFAULT_REFRESH_SECONDS = 20;
-    private static final int DEFAULT_BACKEND_TIMEOUT_SECONDS = 300;
+    /**
+     * How long EDT itself waits for a tool call before it answers "still running, outcome unknown" (mirrors
+     * {@code McpServer.DEFERRED_RESPONSE_DEADLINE_MS} of the plugin, which the proxy does not compile against).
+     */
+    static final int BACKEND_RESPONSE_DEADLINE_SECONDS = 570;
+
+    /** What the default leaves, past the backend's own deadline, for that answer to travel back. */
+    private static final int RELAY_MARGIN_SECONDS = 30;
+
+    /**
+     * Above the backend's deadline, so a long call ends with EDT's own answer while the proxy still holds the call
+     * and can route its cancellation - not with the proxy giving up first on a call that goes on running.
+     */
+    static final int DEFAULT_BACKEND_TIMEOUT_SECONDS = BACKEND_RESPONSE_DEADLINE_SECONDS + RELAY_MARGIN_SECONDS;
 
     private static final int MIN_PORT = 1;
     private static final int MAX_PORT = 65535;
@@ -114,7 +127,7 @@ public final class ProxyConfig
     /** Interval of the periodic backend registry refresh, in seconds. Default {@code 20}. */
     public final int refreshSeconds;
 
-    /** Timeout for a single forwarded backend call, in seconds. Default {@code 300}. */
+    /** Timeout for a single forwarded backend call, in seconds. Default {@value #DEFAULT_BACKEND_TIMEOUT_SECONDS}. */
     public final int backendTimeoutSeconds;
 
     /**
@@ -382,7 +395,8 @@ public final class ProxyConfig
             "  --port N        HTTP port to listen on (default 8764, 0 = ephemeral)", //$NON-NLS-1$
             "  --scan FROM-TO  Backend discovery port range, inclusive (default 8765-8774)", //$NON-NLS-1$
             "  --refresh N     Periodic backend rediscovery interval in seconds (default 20)", //$NON-NLS-1$
-            "  --timeout N     Per-forwarded-call backend timeout in seconds (default 300)", //$NON-NLS-1$
+            "  --timeout N     Per-forwarded-call backend timeout in seconds (default " //$NON-NLS-1$
+                + DEFAULT_BACKEND_TIMEOUT_SECONDS + ")", //$NON-NLS-1$
             "  --bind HOST     Bind HOST instead of loopback only (e.g. 0.0.0.0 for all interfaces).", //$NON-NLS-1$
             "                  Non-loopback binding requires a proxy auth token.", //$NON-NLS-1$
             "  --config PATH   Load port/scan/refresh/timeout/bind from a java.util.Properties", //$NON-NLS-1$

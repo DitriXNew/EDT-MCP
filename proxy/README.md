@@ -53,7 +53,7 @@ subcommands existed):
 
 ```bash
 java -jar edt-mcp-proxy.jar serve                 # server on :8764, scan 8765-8774 (foreground)
-java -jar edt-mcp-proxy.jar serve --port 9000 --scan 8765-8780 --refresh 30 --timeout 300
+java -jar edt-mcp-proxy.jar serve --port 9000 --scan 8765-8780 --refresh 30 --timeout 600
 java -jar edt-mcp-proxy.jar serve --bind 0.0.0.0  # requires configured client authentication
 java -jar edt-mcp-proxy.jar serve --config C:\edt\proxy.properties
 
@@ -94,7 +94,7 @@ its temporary MCP session after reading the result.
 | `--port N`       | `EDT_MCP_PROXY_PORT`    | `port`           | `8764`      | Port the proxy listens on                  |
 | `--scan FROM-TO` | `EDT_MCP_PROXY_SCAN`    | `scan`           | `8765-8774` | Backend port scan range (inclusive)        |
 | `--refresh N`    | `EDT_MCP_PROXY_REFRESH` | `refresh`        | `20`        | Periodic registry refresh interval, seconds |
-| `--timeout N`    | `EDT_MCP_PROXY_TIMEOUT` | `timeout`        | `300`       | Timeout per forwarded call, seconds        |
+| `--timeout N`    | `EDT_MCP_PROXY_TIMEOUT` | `timeout`        | `600`       | Timeout per forwarded call, seconds; keep it above EDT's own 570 s response deadline |
 | `--bind HOST`    | `EDT_MCP_PROXY_HOST`    | `bind`           | *(unset)*   | Bind `HOST` instead of loopback only (e.g. `0.0.0.0`) - see [Security](#security) |
 
 Precedence: **CLI flags &gt; environment variables &gt; config file &gt; defaults.**
@@ -112,7 +112,7 @@ file with the listener keys above and optional authentication keys:
 port=8764
 scan=8765-8780
 refresh=30
-timeout=300
+timeout=600
 bind=0.0.0.0
 authTokenEnv=PROXY_CLIENT_TOKEN
 ```
@@ -263,8 +263,12 @@ following redirects or using the JVM's default HTTP proxy selector.
 On startup, and then every `--refresh` seconds, the proxy scans localhost ports in the
 `--scan` range, probes `GET /health` on each, and calls `list_projects` on every live
 backend to build the *project → backend* routing table. A backend whose `list_projects`
-fails stays registered with an empty project set (it still serves unscoped calls and
-fan-out).
+gets no answer - a timeout, a broken connection, a tool error such as "EDT is busy" - stays
+registered (it still serves unscoped calls and fan-out), but its projects are **unknown**, not
+"none": `router_status` lists it under `unansweredBackends` until a later scan gets an answer,
+and project-only routing is held back meanwhile (see the rules below). A backend whose
+`/health` stops answering is dropped, and one that refuses the proxy's credentials is reported
+with its `authenticationError` and holds up nothing.
 
 ### Routing rules for `tools/call`
 
@@ -273,7 +277,10 @@ fan-out).
    merged into a single response (ordered by backend port).
 3. **Project-scoped call** — if the tool arguments contain `projectName` (or `project`),
    the call is routed to the backend that owns that project:
-   - owned by exactly one backend → forwarded there;
+   - owned by exactly one backend → forwarded there - unless a live backend did not answer the
+     project listing (`unansweredBackends`): it may hold a project of that name too, so the call is
+     refused, not sent, and the error names that backend; pass `workspacePath`, or repeat the call
+     once the backend answers again;
    - owned by **more than one** backend → error naming the ports that hold the
      duplicate and their `workspacePath` values; pass the chosen workspace explicitly;
    - **unknown** → the proxy rescans **once** immediately (the hot-plug path: the AI
@@ -337,8 +344,10 @@ the additional argument.
 - Backend sessions: the proxy opens one backend session per client on each backend it routes that
   client to, so request ids - which only their client keeps unique - stay unique on the backend, and a
   cancellation can only reach a call of the client that sent it. `DELETE /mcp` closes the client's
-  backend sessions too. The proxy's own traffic (discovery, `tools/list`, the `list_projects` fan-out)
-  uses a session of its own.
+  backend sessions too, at once - also one a call of that client still waits on, which is what takes a
+  call out of EDT's wait queue. A request of the closed session that the proxy has not sent yet is
+  answered `404` and never sent; no backend session is opened or reopened for it. The proxy's own
+  traffic (discovery, `tools/list`, the `list_projects` fan-out) uses a session of its own.
 - Concurrency: at most 28 requests wait on backends at once - tool calls, the `list_projects` fan-out,
   `tools/list` and any other routed method (the worker pool is 32, and the rest stay free for
   notifications and `ping`). Past that, and when more than 50 requests are in flight or queued, a
@@ -354,7 +363,9 @@ the additional argument.
 Two extra tools are injected into `tools/list` (both take no parameters):
 
 - **`router_status`** — returns the proxy port, the live backends with their workspace paths and projects,
-  detected duplicate project names, the last refresh timestamp, and the scan range.
+  detected duplicate project names, the backends whose projects cannot be routed and why
+  (`unsupportedBackends`, `truncatedBackends`, `unansweredBackends`), the last refresh timestamp, and
+  the scan range.
 - **`router_refresh`** — forces an immediate rescan, then returns the same status
   payload. Call it right after starting a new EDT instance to register it without
   waiting for the periodic refresh.
@@ -365,7 +376,7 @@ Two extra tools are injected into `tools/list` (both take no parameters):
 |------------------------|-----------------------------------------------------------------------------|
 | `GET /health`          | `200` with `{"status":"ok","role":"proxy","backends":<live count>}`  |
 | `POST /mcp`            | Requires the proxy token when configured; MCP Streamable HTTP with SSE `data:` frames and `Mcp-Session-Id` |
-| `DELETE /mcp`          | Requires the same authentication as POST; closes the client's session on the proxy and the backend sessions opened for it (one still used by a request closes when that request ends) |
+| `DELETE /mcp`          | Requires the same authentication as POST; closes the client's session on the proxy and, at once, the backend sessions opened for it |
 | `POST /admin/shutdown` | Requires the proxy token when configured and an immediate loopback TCP peer: `200 {"status":"stopping"}` then graceful shutdown; authenticated non-loopback peers get `403`; other authenticated HTTP methods get `405`. Reverse proxies must never forward this path. This is the `stop` subcommand's target. |
 
 ## Zero-backend behaviour
@@ -384,9 +395,16 @@ As soon as an EDT instance comes up in the scan range it is picked up by the per
 refresh, by an explicit `router_refresh`, or by the on-miss rescan triggered by the
 next project-scoped call.
 
-If a backend dies mid-call, the proxy refreshes the registry and returns an error of
-the form `backend at :<port> stopped responding; refreshed registry; retry` — simply
-retry the call.
+If a backend fails **before** a call was handed to it (its handshake, the workspace check,
+a refused connection), the proxy refreshes the registry and returns an error of the form
+`Backend at :<port> stopped responding (...). The call was not sent, so nothing ran; refreshed
+registry; retry.` — simply retry the call.
+
+If it fails **after** the call was handed over - no answer within `--timeout`, or the
+connection breaking - the error says `The call was sent to the EDT at :<port> and its outcome
+is unknown: ...`. The call may have run or may still be running: check the project state
+before repeating a call that writes. A timeout alone does not make the proxy rescan (a busy
+EDT is not a dead one); a broken connection does.
 
 ## Autostart
 

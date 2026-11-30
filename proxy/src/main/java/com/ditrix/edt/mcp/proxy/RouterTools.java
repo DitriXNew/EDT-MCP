@@ -226,6 +226,14 @@ public final class RouterTools
         // Reported apart from unsupportedBackends: the plugin there is CURRENT, its answer was cut by
         // the output size cap, and the fix is a smaller project list rather than an upgrade.
         structured.add("truncatedBackends", truncatedJson); //$NON-NLS-1$
+        // A third cause, and a passing one: the EDT did not answer the project listing, so the proxy does not
+        // know its projects and refuses to route a call that names only a project.
+        JsonArray unansweredJson = new JsonArray();
+        for (Integer port : unroutable.unanswered())
+        {
+            unansweredJson.add(port);
+        }
+        structured.add("unansweredBackends", unansweredJson); //$NON-NLS-1$
         structured.add("duplicates", duplicatesJson); //$NON-NLS-1$
         structured.addProperty("lastRefreshMs", registry.lastRefreshMillis()); //$NON-NLS-1$
         structured.addProperty("scanRange", //$NON-NLS-1$

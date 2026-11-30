@@ -26,7 +26,8 @@ import com.google.gson.JsonObject;
 /**
  * One discovered EDT-MCP instance, addressed by its port on localhost.
  * <p>
- * Owns the MCP client-side session against that instance: the session is established
+ * Owns the MCP client-side sessions against that instance - one shared by the proxy's own
+ * traffic and one per proxy client, all of them a {@link SessionState}: established
  * lazily on first use ({@link #ensureSession()}), cached, and transparently re-established
  * once when the backend reports it stale (HTTP 404 on {@link #forward(String)}).
  * All requests mirror the wire behaviour of the e2e harness client: JSON body and the
@@ -73,43 +74,180 @@ public final class Backend
     private static final String INTERNAL_ID_PREFIX =
         "edt-mcp-proxy-" + java.util.UUID.randomUUID().toString().substring(0, 8) + "-"; //$NON-NLS-1$ //$NON-NLS-2$
 
-    /** Guarded by {@code this}: whether the lazy MCP handshake has been performed. */
-    private boolean handshakeDone;
+    /**
+     * One lazily opened MCP session against this backend: the handshake runs on first use, its result is cached,
+     * and it is dropped when the backend reports exactly that session stale. The shared session and every
+     * client's session are instances of this one mechanism; what differs between them - who may use a session,
+     * eviction, closing - is kept around it ({@link ClientSession}).
+     * <p>
+     * No monitor is held over the handshake's network I/O: one caller performs it and the others wait for its
+     * result, so {@link #close()} never waits for a backend.
+     */
+    private final class SessionState
+    {
+        private boolean open;
+        private String id;
+        private boolean handshaking;
+        private boolean closed;
 
-    /** Guarded by {@code this}: the session id the backend issued, or {@code null} for a session-less backend. */
-    private String sessionId;
+        /**
+         * Returns the session, performing the handshake first when there is none.
+         *
+         * @return the backend-issued session id, or {@code null} when the backend is session-less
+         * @throws ClientSessionClosedException when the session was closed, also while its handshake ran: an id
+         *             issued then is deleted on the backend and never handed out
+         */
+        String ensure() throws IOException, InterruptedException
+        {
+            synchronized (this)
+            {
+                while (true)
+                {
+                    if (closed)
+                    {
+                        throw new ClientSessionClosedException();
+                    }
+                    if (open)
+                    {
+                        return id;
+                    }
+                    if (!handshaking)
+                    {
+                        handshaking = true;
+                        break;
+                    }
+                    wait();
+                }
+            }
+            String issued = null;
+            boolean published = false;
+            try
+            {
+                issued = handshake();
+                synchronized (this)
+                {
+                    if (!closed)
+                    {
+                        id = issued;
+                        open = true;
+                        published = true;
+                    }
+                }
+            }
+            finally
+            {
+                synchronized (this)
+                {
+                    handshaking = false;
+                    notifyAll();
+                }
+            }
+            if (!published)
+            {
+                // Closed while the handshake ran: nobody will hold this id.
+                if (issued != null)
+                {
+                    deleteBackendSessionLater(issued);
+                }
+                throw new ClientSessionClosedException();
+            }
+            return issued;
+        }
+
+        /**
+         * Drops the cached session ONLY if it is still exactly the session that was just
+         * presented and rejected with a stale-session {@code 404} - a compare-and-invalidate.
+         * Without this guard, two callers racing a stale session both retry: the first
+         * re-handshakes and caches a fresh session, and the second (slower to reach this point)
+         * would unconditionally wipe that fresh session out from under the first, forcing a
+         * needless third handshake.
+         *
+         * @param staleSession the session id that was presented and rejected with 404
+         */
+        synchronized void invalidateIfCurrent(String staleSession)
+        {
+            if (open && Objects.equals(id, staleSession))
+            {
+                invalidate();
+            }
+        }
+
+        /** Drops the cached session so the next {@link #ensure()} re-handshakes. */
+        synchronized void invalidate()
+        {
+            open = false;
+            id = null;
+        }
+
+        /**
+         * Closes the session for good: nothing is handed out or published from now on.
+         *
+         * @return the backend session id it held, for its one caller to delete on the backend; {@code null} when
+         *         it held none
+         */
+        synchronized String close()
+        {
+            closed = true;
+            String held = open ? id : null;
+            invalidate();
+            notifyAll();
+            return held;
+        }
+
+        synchronized boolean isClosed()
+        {
+            return closed;
+        }
+    }
+
+    /** The session of the proxy's own traffic: discovery, {@code tools/list}, the fan-out. Never closed. */
+    private final SessionState shared = new SessionState();
 
     /**
      * The backend sessions of the proxy's clients, by the client's proxy session id. A client's routed
      * requests go out under its own backend session, so a request id - which only its client keeps unique -
-     * is unique on the backend too, and a cancellation can only reach that client's calls. The shared
-     * session above stays for the proxy's own traffic (discovery, {@code tools/list}, fan-out).
+     * is unique on the backend too, and a cancellation can only reach that client's calls.
      */
     private final ConcurrentHashMap<String, ClientSession> clientSessions = new ConcurrentHashMap<>();
 
     /**
-     * One client's backend session. Each forwarded request holds its exact instance from start to end
-     * ({@link #acquireClientSession}/{@link #releaseClientSession}); closing marks it {@code closing} and takes it
-     * out of the map, and whoever leaves it last - the closer, or the last request still on it - deletes the
-     * backend session it actually holds, including one a handshake opened while the close was under way.
-     * All fields but {@code lastUsed} are guarded by the instance.
+     * The proxy client a forwarded request belongs to.
+     *
+     * @param session the client's proxy session id
+     * @param open whether that proxy session is still open; once it answers {@code false} it never answers
+     *            {@code true} again
+     */
+    record Client(String session, java.util.function.BooleanSupplier open)
+    {
+    }
+
+    /**
+     * One client's backend session, with what only client sessions have: each forwarded request holds its exact
+     * instance from start to end ({@link #acquireClientSession}/{@link #releaseClientSession}), which is what
+     * keeps eviction off a session in use. {@code closing} and {@code inFlight} are guarded by the instance.
      */
     private static final class ClientSession
     {
-        private boolean handshakeDone;
-        private String id;
+        private final SessionState state;
         private boolean closing;
         private int inFlight;
         /** Last use, for evicting the least recently used idle session past the cap. */
         private volatile long lastUsed = System.nanoTime();
 
-        /** Detaches the backend session id this instance holds, so exactly one caller deletes it. */
-        private String takeId()
+        ClientSession(SessionState state)
         {
-            String held = handshakeDone ? id : null;
-            handshakeDone = false;
-            id = null;
-            return held;
+            this.state = state;
+        }
+
+        /**
+         * @throws ClientSessionClosedException when the client's proxy session, or this backend session, is closed
+         */
+        void requireOpen(Client client) throws ClientSessionClosedException
+        {
+            if (state.isClosed() || !client.open().getAsBoolean())
+            {
+                throw new ClientSessionClosedException();
+            }
         }
     }
 
@@ -220,15 +358,9 @@ public final class Backend
      * @throws IOException when the handshake request fails or the backend rejects it
      * @throws InterruptedException when the calling thread is interrupted mid-handshake
      */
-    public synchronized String ensureSession() throws IOException, InterruptedException
+    public String ensureSession() throws IOException, InterruptedException
     {
-        if (handshakeDone)
-        {
-            return sessionId;
-        }
-        sessionId = handshake();
-        handshakeDone = true;
-        return sessionId;
+        return shared.ensure();
     }
 
     /**
@@ -236,15 +368,17 @@ public final class Backend
      * {@link #releaseClientSession}, whatever closes or evicts it meanwhile. A closing instance is never handed
      * out; the client gets a fresh one. Past the cap the least recently used idle session is evicted.
      *
-     * @param client the client's proxy session id
+     * @param client the client
      * @return the session, counted in use
+     * @throws ClientSessionClosedException when the client's proxy session is closed: it gets no backend session
      */
-    private ClientSession acquireClientSession(String client)
+    private ClientSession acquireClientSession(Client client) throws ClientSessionClosedException
     {
         ClientSession acquired;
         while (true)
         {
-            ClientSession session = clientSessions.computeIfAbsent(client, key -> new ClientSession());
+            ClientSession session =
+                clientSessions.computeIfAbsent(client.session(), key -> new ClientSession(new SessionState()));
             synchronized (session)
             {
                 if (!session.closing)
@@ -255,51 +389,38 @@ public final class Backend
                     break;
                 }
             }
-            clientSessions.remove(client, session);
+            clientSessions.remove(client.session(), session);
         }
-        while (clientSessions.size() > maxClientSessions && evictIdleClientSession(client))
+        // Asked only now that the session is in the map: a proxy session closed before this point is seen here,
+        // and one closed after it finds the session there (closeClientSession) - neither order leaves one behind.
+        if (!client.open().getAsBoolean())
+        {
+            releaseClientSession(acquired);
+            closeClientSession(client.session());
+            throw new ClientSessionClosedException();
+        }
+        while (clientSessions.size() > maxClientSessions && evictIdleClientSession(client.session()))
         {
             // each round detaches one idle session
         }
         return acquired;
     }
 
-    /** Ends one request's use of a session; the last one out of a closing session deletes it on the backend. */
-    private void releaseClientSession(ClientSession session)
+    /** Ends one request's use of a session. */
+    private static void releaseClientSession(ClientSession session)
     {
-        String delete = null;
         synchronized (session)
         {
             session.inFlight--;
-            if (session.closing && session.inFlight == 0)
-            {
-                delete = session.takeId();
-            }
-        }
-        if (delete != null)
-        {
-            deleteBackendSessionLater(delete);
-        }
-    }
-
-    /** Ensures the handshake of a held client session; it runs under the session's monitor. */
-    private String ensureSession(ClientSession session) throws IOException, InterruptedException
-    {
-        synchronized (session)
-        {
-            if (!session.handshakeDone)
-            {
-                session.id = handshake();
-                session.handshakeDone = true;
-            }
-            return session.id;
         }
     }
 
     /**
-     * Ends a client's backend session when the client ended its proxy session, so the backend drops it at
-     * once instead of keeping it toward its session cap. A request still using it keeps it until it ends, and
-     * then deletes it. Best effort: a backend that cannot be reached has lost the session anyway.
+     * Ends a client's backend session when the client ended its proxy session. The session is closed here and
+     * now - no handshake is published for it and no request is sent on it afterwards - and the id it held is
+     * deleted on the backend off this thread, at once: also while a request still waits on it there, because a
+     * call waiting in EDT's queue is ended by that very DELETE, as a direct client's would be. Best effort: a
+     * backend that cannot be reached has lost the session anyway.
      *
      * @param client the client's proxy session id
      */
@@ -310,26 +431,15 @@ public final class Backend
         {
             return;
         }
-        String delete;
         synchronized (session)
         {
             session.closing = true;
-            delete = session.inFlight == 0 ? session.takeId() : null;
         }
-        if (delete != null)
+        String held = session.state.close();
+        if (held != null)
         {
-            deleteBackendSession(delete);
+            deleteBackendSessionLater(held);
         }
-    }
-
-    /**
-     * As {@link #closeClientSession(String)}, off the calling thread.
-     *
-     * @param client the client's proxy session id
-     */
-    void closeClientSessionLater(String client)
-    {
-        SESSION_CLOSER.execute(() -> closeClientSession(client));
     }
 
     /**
@@ -362,7 +472,6 @@ public final class Backend
         {
             return false;
         }
-        String delete;
         synchronized (victim)
         {
             // Checked again under its monitor, where a request takes it: one that started using it since the
@@ -372,11 +481,11 @@ public final class Backend
                 return true;
             }
             victim.closing = true;
-            delete = victim.takeId();
         }
-        if (delete != null)
+        String held = victim.state.close();
+        if (held != null)
         {
-            deleteBackendSessionLater(delete);
+            deleteBackendSessionLater(held);
         }
         return true;
     }
@@ -469,49 +578,11 @@ public final class Backend
     }
 
     /**
-     * Drops the cached session so the next {@link #ensureSession()} re-handshakes.
+     * Drops the cached shared session so the next {@link #ensureSession()} re-handshakes.
      */
-    public synchronized void invalidateSession()
+    public void invalidateSession()
     {
-        handshakeDone = false;
-        sessionId = null;
-    }
-
-    /**
-     * Drops the cached session ONLY if it is still exactly the session that was just
-     * presented and rejected with a stale-session {@code 404} - a compare-and-invalidate.
-     * Without this guard, two callers racing a stale session both retry: the first
-     * re-handshakes and caches a fresh session, and the second (slower to reach this point)
-     * would unconditionally wipe that fresh session out from under the first, forcing a
-     * needless third handshake.
-     *
-     * @param staleSession the session id that was presented and rejected with 404
-     */
-    private synchronized void invalidateSessionIfCurrent(String staleSession)
-    {
-        if (handshakeDone && Objects.equals(sessionId, staleSession))
-        {
-            handshakeDone = false;
-            sessionId = null;
-        }
-    }
-
-    /** As {@link #invalidateSessionIfCurrent(String)}, for a held client session or (when null) the shared one. */
-    private void invalidateSessionIfCurrent(ClientSession session, String staleSession)
-    {
-        if (session == null)
-        {
-            invalidateSessionIfCurrent(staleSession);
-            return;
-        }
-        synchronized (session)
-        {
-            if (session.handshakeDone && Objects.equals(session.id, staleSession))
-            {
-                session.handshakeDone = false;
-                session.id = null;
-            }
-        }
+        shared.invalidate();
     }
 
     /**
@@ -533,7 +604,7 @@ public final class Backend
      * Forwards a raw JSON-RPC request body to the backend's {@code /mcp} endpoint using the
      * cached session and the given {@code Accept} header. On HTTP 404 (the backend no longer
      * knows the session, e.g. it was restarted) the session is re-established ONCE (via
-     * {@link #invalidateSessionIfCurrent}, a compare-and-invalidate so a concurrent caller's
+     * {@link SessionState#invalidateIfCurrent}, a compare-and-invalidate so a concurrent caller's
      * freshly re-established session is not wiped out) and the request retried; a second 404
      * is returned to the caller as-is.
      * <p>
@@ -579,10 +650,13 @@ public final class Backend
     /**
      * As {@link #forward(String, String, String, Dispatch)}, under the backend session of one proxy client.
      *
-     * @param client the client's proxy session id, or {@code null} for the shared session
+     * @param client the client, or {@code null} for the shared session
+     * @throws ClientSessionClosedException when the client's proxy session is closed: nothing is sent for it,
+     *             and no session is opened or reopened
+     * @throws OutcomeUnknownException when the request was handed to the backend and no response came back
      */
     HttpResponse<InputStream> forward(String rawBody, String acceptHeader, String workspacePath, Dispatch dispatch,
-        String client) throws IOException, InterruptedException
+        Client client) throws IOException, InterruptedException
     {
         return sendWithStaleSessionRetry(rawBody, acceptHeader, timeoutSeconds, workspacePath, dispatch, client);
     }
@@ -606,6 +680,46 @@ public final class Backend
          * @throws CancelledBeforeSendException when the client already cancelled the call
          */
         void sending(String session) throws CancelledBeforeSendException;
+    }
+
+    /** The client's proxy session is closed: nothing is sent for it, and its backend session is not (re)opened. */
+    static final class ClientSessionClosedException extends IOException
+    {
+        private static final long serialVersionUID = 1L;
+
+        ClientSessionClosedException()
+        {
+            super("The client's session is closed"); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * A request was handed to the backend and no response came back: whatever it asked for may have run, or may
+     * still be running. Every failure BEFORE that hand-over - a handshake, a workspace check, a connection that
+     * was never made - stays a plain {@link IOException}: then nothing ran.
+     */
+    static final class OutcomeUnknownException extends IOException
+    {
+        private static final long serialVersionUID = 1L;
+
+        private final boolean timedOut;
+
+        OutcomeUnknownException(IOException cause, int timeoutSeconds)
+        {
+            super(cause instanceof java.net.http.HttpTimeoutException
+                ? "it did not answer within " + timeoutSeconds + " s" //$NON-NLS-1$ //$NON-NLS-2$
+                : "the connection broke (" + cause.getMessage() + ")", cause); //$NON-NLS-1$ //$NON-NLS-2$
+            this.timedOut = cause instanceof java.net.http.HttpTimeoutException;
+        }
+
+        /**
+         * @return whether the backend was merely slower than the timeout - busy, not gone - rather than the
+         *         connection to it breaking
+         */
+        boolean timedOut()
+        {
+            return timedOut;
+        }
     }
 
     /** The client cancelled a call before it was sent: the backend never saw it. */
@@ -646,15 +760,15 @@ public final class Backend
     }
 
     private HttpResponse<InputStream> sendWithStaleSessionRetry(String rawBody, String acceptHeader,
-        int requestTimeoutSeconds, String workspacePath, Dispatch dispatch, String client)
+        int requestTimeoutSeconds, String workspacePath, Dispatch dispatch, Client client)
         throws IOException, InterruptedException
     {
         String accept = acceptHeader == null || acceptHeader.isBlank() ? ACCEPT_JSON_AND_SSE : acceptHeader;
-        // Held for the whole request: neither eviction nor a close can take it from under the call.
+        // Held for the whole request, so eviction cannot take it from under the call.
         ClientSession owner = client == null ? null : acquireClientSession(client);
         try
         {
-            return sendAttempts(rawBody, accept, requestTimeoutSeconds, workspacePath, dispatch, owner);
+            return sendAttempts(rawBody, accept, requestTimeoutSeconds, workspacePath, dispatch, client, owner);
         }
         finally
         {
@@ -666,32 +780,41 @@ public final class Backend
     }
 
     private HttpResponse<InputStream> sendAttempts(String rawBody, String accept,
-        int requestTimeoutSeconds, String workspacePath, Dispatch dispatch, ClientSession client)
+        int requestTimeoutSeconds, String workspacePath, Dispatch dispatch, Client client, ClientSession owner)
         throws IOException, InterruptedException
     {
+        SessionState state = owner == null ? shared : owner.state;
         for (int attempt = 0; attempt < 2; attempt++)
         {
             if (dispatch != null)
             {
                 dispatch.beforeAttempt();
             }
-            String session = client == null ? ensureSession() : ensureSession(client);
+            if (owner != null)
+            {
+                // Before the handshake, and before the retry after a stale session: a closed client gets neither.
+                owner.requireOpen(client);
+            }
+            String session = state.ensure();
             if (workspacePath != null && !verifyWorkspace(session, workspacePath))
             {
-                invalidateSessionIfCurrent(client, session);
+                state.invalidateIfCurrent(session);
                 continue;
+            }
+            if (owner != null)
+            {
+                owner.requireOpen(client);
             }
             if (dispatch != null)
             {
                 dispatch.sending(session);
             }
-            HttpResponse<InputStream> response = sendMcpRequest(
-                newPostRequest(rawBody, session, requestTimeoutSeconds, accept),
-                HttpResponse.BodyHandlers.ofInputStream());
+            HttpResponse<InputStream> response =
+                dispatch(newPostRequest(rawBody, session, requestTimeoutSeconds, accept), requestTimeoutSeconds);
             if (attempt == 0 && isStaleSession(response, session))
             {
                 closeQuietly(response.body());
-                invalidateSessionIfCurrent(client, session);
+                state.invalidateIfCurrent(session);
                 continue;
             }
             return response;
@@ -699,6 +822,27 @@ public final class Backend
         throw new WorkspaceMismatchException("Backend :" + port //$NON-NLS-1$
             + " kept changing sessions while verifying workspacePath '" + workspacePath //$NON-NLS-1$
             + "'; call router_refresh and retry."); //$NON-NLS-1$
+    }
+
+    /**
+     * Hands the request itself to the backend - the point past which a failure no longer means "nothing ran".
+     * A refused authentication and a connection that was never made are still the latter.
+     */
+    private HttpResponse<InputStream> dispatch(HttpRequest request, int requestTimeoutSeconds)
+        throws IOException, InterruptedException
+    {
+        try
+        {
+            return sendMcpRequest(request, HttpResponse.BodyHandlers.ofInputStream());
+        }
+        catch (AuthenticationException | java.net.ConnectException | java.net.http.HttpConnectTimeoutException e)
+        {
+            throw e;
+        }
+        catch (IOException e)
+        {
+            throw new OutcomeUnknownException(e, requestTimeoutSeconds);
+        }
     }
 
     private static boolean isStaleSession(HttpResponse<?> response, String session)
@@ -964,7 +1108,7 @@ public final class Backend
         return BearerAuthentication.addHeader(builder, authToken).build();
     }
 
-    private static void closeQuietly(InputStream in)
+    static void closeQuietly(InputStream in)
     {
         try
         {

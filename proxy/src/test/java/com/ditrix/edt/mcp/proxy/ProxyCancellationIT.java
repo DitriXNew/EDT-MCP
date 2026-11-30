@@ -460,33 +460,113 @@ public class ProxyCancellationIT
     }
 
     @Test
-    public void aSessionClosedWhileItsRequestIsHeldAtTheBackendIsDeletedWhenTheRequestEnds() throws Exception
+    public void aSessionClosedWhileItsCallWaitsAtTheBackendIsDeletedThereAtOnce() throws Exception
     {
         String session = handshake();
         String other = handshake();
         assertEquals(200, post(session, echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
         assertEquals(200, post(other, echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
         String clientOnA = backendA.toolCallSessions("echo_port").get(0);
+        int handshakes = backendA.getInitializeCount();
 
+        CompletableFuture<HttpResponse<String>> waiting = post(session, waitingCall(2, PROJECT_A));
+        waitUntil("the call waits at the backend", () -> backendA.waitingCalls() == 1);
+        assertEquals(200, send("DELETE", session, null).get(5, TimeUnit.SECONDS).statusCode());
+
+        // EDT's own DELETE is what takes a call out of its wait queue, so it must not wait for that call.
+        waitUntil("the backend hears of the closed session while the call still waits there",
+            () -> backendA.deletedSessions().equals(List.of(clientOnA)));
+        assertFalse("the call is the backend's to end", waiting.isDone());
+        assertEquals("the other client's session stays", 200,
+            post(other, echoCall(2, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
+        assertEquals("deleted exactly once", List.of(clientOnA), backendA.deletedSessions());
+        assertEquals("and nothing was reopened", handshakes, backendA.getInitializeCount());
+    }
+
+    @Test
+    public void aCallWhoseSessionIsClosedBeforeItGetsABackendSessionIsNeverSent() throws Exception
+    {
+        String session = handshake();
+        // The project appears only now, so the call's route lookup rescans the backends: hold that scan, and the
+        // call with it, before the client's backend session exists.
+        backendA.setProjects(PROJECT_A, "ProjectHotPlugged"); //$NON-NLS-1$
+        int handshakes = backendA.getInitializeCount();
         FakeBackend.RequestGate gate = backendA.pauseNextRequest();
-        CompletableFuture<HttpResponse<String>> held = post(session, echoCall(2, PROJECT_A));
-        assertTrue(gate.entered.await(5, TimeUnit.SECONDS));
+        CompletableFuture<HttpResponse<String>> call = post(session, echoCall(41, "ProjectHotPlugged")); //$NON-NLS-1$
         try
         {
-            assertEquals("DELETE does not wait for the held request", 200,
-                send("DELETE", session, null).get(5, TimeUnit.SECONDS).statusCode());
-            Thread.sleep(300);
-            assertTrue("not deleted under a request that still uses it", backendA.deletedSessions().isEmpty());
+            assertTrue("the route lookup rescans", gate.entered.await(5, TimeUnit.SECONDS));
+            assertEquals(200, send("DELETE", session, null).get(5, TimeUnit.SECONDS).statusCode());
         }
         finally
         {
             gate.close();
         }
-        held.get(5, TimeUnit.SECONDS);
-        waitUntil("deleted once the request ended", () -> backendA.deletedSessions().equals(List.of(clientOnA)));
-        assertEquals("the other client's session stays", 200,
-            post(other, echoCall(2, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
-        assertEquals(List.of(clientOnA), backendA.deletedSessions());
+
+        HttpResponse<String> answer = call.get(5, TimeUnit.SECONDS);
+        assertEquals("its session is gone: " + answer.body(), 404, answer.statusCode());
+        assertEquals("no backend session is opened for a closed client", handshakes, backendA.getInitializeCount());
+        assertTrue("the call never reached the backend", backendA.toolCallSessions("echo_port").isEmpty());
+        Thread.sleep(300);
+        assertTrue("and there is nothing to delete", backendA.deletedSessions().isEmpty());
+    }
+
+    @Test
+    public void aSessionClosedWhileItsBackendSessionIsBeingOpenedNeverUsesTheIdThatHandshakeObtains() throws Exception
+    {
+        String session = handshake();
+        int handshakes = backendA.getInitializeCount();
+        FakeBackend.RequestGate gate = backendA.pauseNextInitialize();
+        CompletableFuture<HttpResponse<String>> call = post(session, echoCall(42, PROJECT_A));
+        try
+        {
+            assertTrue(gate.entered.await(5, TimeUnit.SECONDS));
+            assertEquals("DELETE does not wait for the backend's handshake", 200,
+                send("DELETE", session, null).get(5, TimeUnit.SECONDS).statusCode());
+        }
+        finally
+        {
+            gate.close();
+        }
+
+        HttpResponse<String> answer = call.get(5, TimeUnit.SECONDS);
+        assertEquals("its session is gone: " + answer.body(), 404, answer.statusCode());
+        assertTrue("the call never reached the backend", backendA.toolCallSessions("echo_port").isEmpty());
+        waitUntil("the id that handshake obtained is deleted", () -> backendA.deletedSessions().size() == 1);
+        Thread.sleep(300);
+        assertEquals("exactly once", 1, backendA.deletedSessions().size());
+        assertEquals("the one handshake that was under way", handshakes + 1, backendA.getInitializeCount());
+    }
+
+    @Test
+    public void aSessionClosedBetweenAStaleBackendSessionAndItsRetryIsNotReopened() throws Exception
+    {
+        String session = handshake();
+        assertEquals(200, post(session, echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
+        String stale = backendA.toolCallSessions("echo_port").get(0);
+        backendA.invalidateSessions();
+        int handshakes = backendA.getInitializeCount();
+
+        // The attempt on the stale session, held at the backend before it is refused with 404.
+        FakeBackend.RequestGate gate = backendA.pauseNextRequest();
+        CompletableFuture<HttpResponse<String>> call = post(session, echoCall(43, PROJECT_A));
+        try
+        {
+            assertTrue(gate.entered.await(5, TimeUnit.SECONDS));
+            assertEquals(200, send("DELETE", session, null).get(5, TimeUnit.SECONDS).statusCode());
+        }
+        finally
+        {
+            gate.close();
+        }
+
+        HttpResponse<String> answer = call.get(5, TimeUnit.SECONDS);
+        assertEquals("its session is gone: " + answer.body(), 404, answer.statusCode());
+        assertEquals("no backend session is reopened for a closed client", handshakes, backendA.getInitializeCount());
+        assertEquals("only the warm-up call ever ran", 1, backendA.toolCallSessions("echo_port").size());
+        waitUntil("the session it held is deleted", () -> backendA.deletedSessions().equals(List.of(stale)));
+        Thread.sleep(300);
+        assertEquals("exactly once", List.of(stale), backendA.deletedSessions());
     }
 
     /** The sessions the waiting calls of this backend arrived on, in order. */

@@ -56,13 +56,16 @@ public final class BackendRegistry
     /**
      * Timeout, in seconds, for the internal {@code list_projects} call a scan makes to each
      * live backend. Deliberately SHORT and independent of {@link ProxyConfig#backendTimeoutSeconds}
-     * (the end-user routed-call budget, 300s by default): discovery only needs to know whether a
+     * (the end-user routed-call budget, 600s by default): discovery only needs to know whether a
      * backend answers promptly, and a backend that answers {@code /health} but hangs on a tool
      * call must not be able to wedge the single-threaded periodic refresh, {@code Main}'s
      * synchronous first refresh (delays server start), or the inline on-miss rescan running on
      * the HTTP request thread ({@link ProjectRouter#route}).
      */
     private static final int DISCOVERY_TIMEOUT_SECONDS = 10;
+
+    /** The discovery timeout in effect; package-visible so a test can shorten it. */
+    int discoveryTimeoutSeconds = DISCOVERY_TIMEOUT_SECONDS;
 
     /**
      * How long a just-built snapshot is considered fresh enough that a caller who had to WAIT
@@ -136,9 +139,10 @@ public final class BackendRegistry
      * <p>
      * For every port in {@code scanFrom..scanTo} (inclusive): probe {@code /health}; when
      * live, fetch the backend's project names via {@code list_projects}. A backend whose
-     * project list cannot be fetched or parsed stays LIVE with an empty project set (it is
-     * still reachable for unscoped calls and fan-out). The new snapshot replaces the old
-     * one in a single volatile write, so readers never observe a half-updated registry.
+     * project list cannot be fetched stays LIVE (it is still reachable for unscoped calls and
+     * fan-out) with its projects UNKNOWN - not "none": see {@link UnroutableBackends#unanswered()}.
+     * The new snapshot replaces the old one in a single volatile write, so readers never observe
+     * a half-updated registry.
      * <p>
      * <b>Concurrency.</b> A caller that acquires {@link #scanLock} uncontended (the common
      * case for a lone periodic tick, or a sequential on-miss rescan such as the one right
@@ -203,6 +207,7 @@ public final class BackendRegistry
         Map<Integer, String> workspaces = new LinkedHashMap<>();
         List<Integer> unsupported = new ArrayList<>();
         List<Integer> truncated = new ArrayList<>();
+        List<Integer> unanswered = new ArrayList<>();
         for (int port = cfg.scanFrom; port <= cfg.scanTo; port++)
         {
             if (Thread.currentThread().isInterrupted())
@@ -216,12 +221,16 @@ public final class BackendRegistry
                 continue;
             }
             live.add(backend);
-            ProjectsProbe probe = fetchProjectNames(backend);
+            ProjectsProbe probe = fetchProjectNames(backend, discoveryTimeoutSeconds);
             if (probe.workspacePath != null)
             {
                 workspaces.put(port, probe.workspacePath);
             }
-            if (probe.truncated)
+            if (!probe.answered)
+            {
+                unanswered.add(backend.getPort());
+            }
+            else if (probe.truncated)
             {
                 truncated.add(backend.getPort());
             }
@@ -236,7 +245,7 @@ public final class BackendRegistry
         }
 
         Snapshot previous = snapshot;
-        snapshot = Snapshot.build(live, holders, unsupported, truncated, workspaces);
+        snapshot = Snapshot.build(live, holders, unsupported, truncated, unanswered, workspaces);
         lastRefreshMillis = System.currentTimeMillis();
         logChange(previous, snapshot);
     }
@@ -351,7 +360,7 @@ public final class BackendRegistry
     }
 
     /**
-     * Both unroutable-backend classifications taken from ONE snapshot.
+     * The unroutable-backend classifications taken from ONE snapshot.
      * <p>
      * Reading {@link #unsupportedBackends()} and {@link #truncatedBackends()} separately can straddle
      * a refresh and report the same port in both lists, which would tell the operator two different
@@ -362,7 +371,7 @@ public final class BackendRegistry
     public UnroutableBackends unroutableBackends()
     {
         Snapshot current = snapshot;
-        return new UnroutableBackends(current.unsupported, current.truncated);
+        return new UnroutableBackends(current.unsupported, current.truncated, current.unanswered);
     }
 
     /** The ports that cannot serve routing, by cause - see {@link #unroutableBackends()}. */
@@ -370,11 +379,27 @@ public final class BackendRegistry
     {
         private final List<Integer> unsupported;
         private final List<Integer> truncated;
+        private final List<Integer> unanswered;
 
-        private UnroutableBackends(List<Integer> unsupported, List<Integer> truncated)
+        private UnroutableBackends(List<Integer> unsupported, List<Integer> truncated, List<Integer> unanswered)
         {
             this.unsupported = unsupported;
             this.truncated = truncated;
+            this.unanswered = unanswered;
+        }
+
+        /**
+         * Live backends whose last project listing got no answer - a timeout, a broken connection, a tool error
+         * such as "EDT is busy". Their projects are UNKNOWN, which is not "none": such an EDT may hold a project
+         * that another one is known to hold, so a call naming only that project cannot be routed safely. One
+         * answered listing takes a backend off this list; one whose {@code /health} stops answering is not live
+         * at all, and one that refuses the proxy's credentials is not on it either - nothing is routed there.
+         *
+         * @return the ascending ports, possibly empty
+         */
+        public List<Integer> unanswered()
+        {
+            return unanswered;
         }
 
         /** @return ports whose plugin has no machine project list at all */
@@ -528,15 +553,16 @@ public final class BackendRegistry
 
     /**
      * Fetches a backend's project names via {@code list_projects}, defensively: any
-     * transport or shape failure yields an empty list and the backend stays live. Bounded by
-     * the SHORT {@link #DISCOVERY_TIMEOUT_SECONDS} rather than the backend's own end-user
+     * transport failure or tool error yields {@link ProjectsProbe#unanswered()} and the backend
+     * stays live. Bounded by the SHORT discovery timeout rather than the backend's own end-user
      * {@link ProxyConfig#backendTimeoutSeconds} - a backend that answers {@code /health} but
      * hangs on this call must not be able to stall the whole scan.
      *
      * @param backend the live backend to query
-     * @return the project names; empty on any failure
+     * @param timeoutSeconds how long to wait for its answer
+     * @return the project names; unanswered on any failure
      */
-    private static ProjectsProbe fetchProjectNames(Backend backend)
+    private static ProjectsProbe fetchProjectNames(Backend backend, int timeoutSeconds)
     {
         try
         {
@@ -546,16 +572,16 @@ public final class BackendRegistry
             // such a backend is reported as an unsupported plugin version instead.
             JsonObject arguments = new JsonObject();
             arguments.addProperty(ARG_FORMAT, FORMAT_JSON);
-            String raw = backend.callToolBlocking("list_projects", arguments, DISCOVERY_TIMEOUT_SECONDS); //$NON-NLS-1$
+            String raw = backend.callToolBlocking("list_projects", arguments, timeoutSeconds); //$NON-NLS-1$
             if (isToolError(raw))
             {
-                // A CURRENT plugin can fail this call transiently (its own ToolResult.error). That is
-                // not evidence of an unsupported version - contribute no projects (checked FIRST, so a
-                // failed response carrying a partial/stale projects array cannot register names) and
-                // let the next scan retry, without telling the operator to upgrade.
+                // A CURRENT plugin can fail this call transiently (its own ToolResult.error - "EDT is busy"
+                // above all). That is not evidence of an unsupported version, and not an empty workspace
+                // either: its projects are unknown (checked FIRST, so a failed response carrying a
+                // partial/stale projects array cannot register names) until the next scan gets an answer.
                 LOGGER.log(Level.FINE, "list_projects(format=json) returned a tool error on backend :" //$NON-NLS-1$
-                    + backend.getPort() + " - treating as no projects"); //$NON-NLS-1$
-                return ProjectsProbe.of(List.of());
+                    + backend.getPort() + " - its projects are unknown"); //$NON-NLS-1$
+                return ProjectsProbe.unanswered();
             }
             if (!hasStructuredProjects(raw))
             {
@@ -582,13 +608,21 @@ public final class BackendRegistry
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            return ProjectsProbe.of(List.of());
+            return ProjectsProbe.unanswered();
+        }
+        catch (Backend.AuthenticationException e)
+        {
+            // An answer, and a lasting one: this backend refuses the proxy's credentials, so nothing can be
+            // routed to it at all. It is reported as such (Backend.authenticationError) and, unlike a backend
+            // that is merely busy, does not hold up the routing of the others.
+            LOGGER.log(Level.FINE, "list_projects was refused on backend :" + backend.getPort(), e); //$NON-NLS-1$
+            return ProjectsProbe.unauthenticated();
         }
         catch (IOException | RuntimeException e)
         {
             LOGGER.log(Level.FINE,
-                "list_projects failed on backend :" + backend.getPort() + " - treating as no projects", e); //$NON-NLS-1$ //$NON-NLS-2$
-            return ProjectsProbe.of(List.of());
+                "list_projects failed on backend :" + backend.getPort() + " - its projects are unknown", e); //$NON-NLS-1$ //$NON-NLS-2$
+            return ProjectsProbe.unanswered();
         }
     }
 
@@ -769,17 +803,32 @@ public final class BackendRegistry
         /** The plugin DOES support the machine list, but this answer was cut by the output cap. */
         final boolean truncated;
 
+        /** Whether the backend answered the listing at all; {@code false} leaves its projects unknown. */
+        final boolean answered;
+
         private ProjectsProbe(List<String> names, boolean supported, boolean truncated, String workspacePath)
+        {
+            this(names, supported, truncated, workspacePath, true);
+        }
+
+        private ProjectsProbe(List<String> names, boolean supported, boolean truncated, String workspacePath,
+            boolean answered)
         {
             this.names = names;
             this.supported = supported;
             this.truncated = truncated;
             this.workspacePath = workspacePath;
+            this.answered = answered;
         }
 
-        static ProjectsProbe of(List<String> names)
+        static ProjectsProbe unanswered()
         {
-            return new ProjectsProbe(names, true, false, null);
+            return new ProjectsProbe(List.of(), true, false, null, false);
+        }
+
+        static ProjectsProbe unauthenticated()
+        {
+            return new ProjectsProbe(List.of(), true, false, null);
         }
 
         static ProjectsProbe unsupported()
@@ -870,12 +919,16 @@ public final class BackendRegistry
         /** Ports of live backends that DO support it but whose answer the output cap cut. */
         final List<Integer> truncated;
 
+        /** Ports of live backends whose project listing got no answer: their projects are unknown. */
+        final List<Integer> unanswered;
+
         private Snapshot(List<Backend> live, Map<String, Backend> owners, Map<String, List<Integer>> duplicates,
             List<String> knownProjects, Map<Integer, List<String>> projectsByPort, List<Integer> unsupported,
-            List<Integer> truncated, Map<Integer, String> workspaces)
+            List<Integer> truncated, List<Integer> unanswered, Map<Integer, String> workspaces)
         {
             this.unsupported = unsupported;
             this.truncated = truncated;
+            this.unanswered = unanswered;
             this.live = live;
             this.owners = owners;
             this.duplicates = duplicates;
@@ -893,11 +946,12 @@ public final class BackendRegistry
         static Snapshot build(List<Backend> liveIn, Map<String, List<Backend>> holders,
             List<Integer> unsupportedIn, List<Integer> truncatedIn)
         {
-            return build(liveIn, holders, unsupportedIn, truncatedIn, Map.of());
+            return build(liveIn, holders, unsupportedIn, truncatedIn, List.of(), Map.of());
         }
 
         static Snapshot build(List<Backend> liveIn, Map<String, List<Backend>> holders,
-            List<Integer> unsupportedIn, List<Integer> truncatedIn, Map<Integer, String> workspaces)
+            List<Integer> unsupportedIn, List<Integer> truncatedIn, List<Integer> unansweredIn,
+            Map<Integer, String> workspaces)
         {
             List<Backend> live = new ArrayList<>(liveIn);
             live.sort(Comparator.comparingInt(Backend::getPort));
@@ -952,6 +1006,7 @@ public final class BackendRegistry
                 Collections.unmodifiableMap(frozenByPort),
                 Collections.unmodifiableList(new ArrayList<>(unsupportedIn)),
                 Collections.unmodifiableList(new ArrayList<>(truncatedIn)),
+                List.copyOf(unansweredIn),
                 Map.copyOf(workspaces));
         }
     }

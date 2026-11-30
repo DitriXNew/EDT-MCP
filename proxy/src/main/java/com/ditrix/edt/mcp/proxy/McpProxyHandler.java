@@ -44,8 +44,9 @@ import com.sun.net.httpserver.HttpHandler;
  * of {@code structuredContent}, whose response is rewritten to move that payload into the text
  * channel, since the backends share a handshake made by the proxy and cannot apply that gate), fanned out across every live backend
  * ({@code list_projects}), answered by the proxy itself (the router tools), or refused with
- * an actionable error. A backend {@link IOException} triggers a registry refresh and an
- * actionable error naming the dead port; no exception ever escapes {@link #handle(HttpExchange)}.
+ * an actionable error. A backend that fails before a call is handed to it triggers a registry refresh
+ * and an actionable error naming its port; one that fails afterwards is answered for with "outcome
+ * unknown" ({@link Backend.OutcomeUnknownException}). No exception ever escapes {@link #handle(HttpExchange)}.
  * <p>
  * A {@code tools/call} exchange can be answered from two threads - by its handler, and by the
  * {@code notifications/cancelled} that ends it while no backend runs it. {@link #answerOnce} is the one
@@ -269,9 +270,11 @@ public final class McpProxyHandler implements HttpHandler
         }
         catch (IOException e)
         {
-            // Every backend failure is answered where it happens, so what arrives here is the client's side of
-            // the exchange: it went away while its request was read or its answer written. A client may do that,
-            // and nothing more can be sent to it.
+            // What arrives here is the client's side of the exchange: it went away while its request was read or
+            // its answer written. A client may do that, and nothing more can be sent to it. No backend failure
+            // can take this path: each call that talks to a backend - Backend.forward and callToolBlocking, and
+            // every read of a backend's response body - sits in a try that answers for it, and the registry and
+            // the router declare no IOException at all.
             LOG.info("The client left before its " + exchange.getRequestMethod() + " /mcp was answered: " //$NON-NLS-1$ //$NON-NLS-2$
                 + e.getMessage());
         }
@@ -296,21 +299,23 @@ public final class McpProxyHandler implements HttpHandler
     /**
      * Closes the caller's proxy-issued session (idempotent - an unknown or absent session
      * id is simply ignored) and answers {@code 200}. The backend sessions opened for this client are closed
-     * too, off this thread; one still used by a request is closed when that request ends.
+     * with it, before the answer: from here on nothing is sent for this client and no backend session is opened
+     * or reopened for it, and each backend is told at once ({@link Backend#closeClientSession}) - also one where
+     * a call of this client still waits.
      */
     private void handleDelete(HttpExchange exchange) throws IOException
     {
         String sessionId = exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID);
         sessions.close(sessionId);
-        // The client's own backend sessions go with its proxy session - scheduled before the answer, so a
-        // client that is already gone cannot skip it, and run off this worker thread.
+        // The client's own backend sessions go with its proxy session - before the answer, so a client that is
+        // already gone cannot skip it. Only the bookkeeping runs here; the backends are told off this thread.
         if (sessionId != null)
         {
             // Every backend the registry knows, not only the live ones: a backend a scan missed for a moment
             // keeps its client sessions until it is closed here.
             for (Backend backend : registry.known())
             {
-                backend.closeClientSessionLater(sessionId);
+                backend.closeClientSession(sessionId);
             }
         }
         sendPlain(exchange, 200, ""); //$NON-NLS-1$
@@ -457,8 +462,7 @@ public final class McpProxyHandler implements HttpHandler
         // concurrently cannot be validated here and then read as an unknown (permissive) one later.
         if (capability == null)
         {
-            sendPlain(exchange, 404, buildJsonRpcError(ERROR_INVALID_REQUEST,
-                "Unknown or expired session '" + sessionId + "' - call initialize again.", requestId)); //$NON-NLS-1$ //$NON-NLS-2$
+            sendPlain(exchange, 404, unknownSessionError(sessionId, requestId));
             return false;
         }
         return true;
@@ -777,80 +781,97 @@ public final class McpProxyHandler implements HttpHandler
      * rewritten by {@link #relayWithoutStructuredContent}, because the backends share a handshake
      * made by the proxy and cannot apply that gate themselves.
      * <p>
-     * The backend's side and the client's side fail apart. A backend that fails before any of its response is
-     * relayed is rescanned and answered for with an actionable error naming its port (in the tool-call error
-     * shape for a {@code tools/call}, a plain JSON-RPC error otherwise). Once the relay has begun there is one
-     * answer and it is under way: a failure then - the client left, or the stream broke - replaces nothing and
-     * rescans nothing, and reaches {@link #handle} as the client's.
+     * The backend's side and the client's side fail apart, and so do "before" and "after" the request was handed
+     * to the backend. A failure before - a handshake, the workspace check, a connection that was never made -
+     * means nothing ran: the registry is refreshed and the error says a retry is safe. A failure after
+     * ({@link Backend.OutcomeUnknownException}, or the response breaking off) means the outcome is unknown: the
+     * error names the EDT and says to check before repeating a write, and only a broken connection - not a mere
+     * timeout of a busy EDT - makes the registry rescan. Each is in the tool-call error shape for a
+     * {@code tools/call}, a plain JSON-RPC error otherwise. Once the relay has begun there is one answer and it
+     * is under way: nothing replaces it, whichever side fails ({@link #streamBackendResponse}).
      */
     private void forwardToBackend(HttpExchange exchange, Backend backend, String rawBody, String workspacePath,
         boolean isToolCall,
         Object requestId, boolean allowStructuredContent, ForwardedCalls.Call call, String client) throws IOException
     {
+        HttpResponse<InputStream> response;
         try
         {
-            HttpResponse<InputStream> response;
-            try
+            String clientAccept = exchange.getRequestHeaders().getFirst(HEADER_ACCEPT);
+            response = backend.forward(rawBody, clientAccept, workspacePath, call,
+                client == null ? null : new Backend.Client(client, () -> sessions.isValid(client)));
+        }
+        catch (Backend.AuthenticationException e)
+        {
+            String error = isToolCall
+                ? RouterTools.toolCallError(e.getMessage(), requestId, allowStructuredContent)
+                : buildJsonRpcError(-32002, e.getMessage(), requestId);
+            answerLocal(exchange, error, call);
+            return;
+        }
+        catch (Backend.ClientSessionClosedException e)
+        {
+            // The client closed its session while this request was on its way: answered as any request on a
+            // closed session is, and never sent.
+            answerOnce(call, () -> sendPlain(exchange, 404, unknownSessionError(client, requestId)));
+            return;
+        }
+        catch (Backend.OutcomeUnknownException e)
+        {
+            if (!e.timedOut())
             {
-                String clientAccept = exchange.getRequestHeaders().getFirst(HEADER_ACCEPT);
-                response = backend.forward(rawBody, clientAccept, workspacePath, call, client);
-            }
-            catch (Backend.AuthenticationException e)
-            {
-                String error = isToolCall
-                    ? RouterTools.toolCallError(e.getMessage(), requestId, allowStructuredContent)
-                    : buildJsonRpcError(-32002, e.getMessage(), requestId);
-                answerLocal(exchange, error, call);
-                return;
-            }
-            catch (Backend.WorkspaceMismatchException e)
-            {
+                // A connection that broke may be an EDT that is gone. A timeout is an EDT that is busy: a rescan
+                // would only make every backend answer another probe.
                 registry.refresh();
-                answerLocal(exchange, RouterTools.toolCallError(e.getMessage(), requestId, allowStructuredContent),
-                    call);
-                return;
             }
-            catch (Backend.CancelledBeforeSendException e)
+            answerOnce(call, () -> writeBackendFailure(exchange, outcomeUnknownMessage(backend.getPort(),
+                e.getMessage()), isToolCall, requestId, allowStructuredContent, call));
+            return;
+        }
+        catch (Backend.WorkspaceMismatchException e)
+        {
+            registry.refresh();
+            answerLocal(exchange, RouterTools.toolCallError(e.getMessage(), requestId, allowStructuredContent), call);
+            return;
+        }
+        catch (Backend.CancelledBeforeSendException e)
+        {
+            // Never sent, so never run: end the request the way the backend ends a cancelled one.
+            if (call != null)
             {
-                // Never sent, so never run: end the request the way the backend ends a cancelled one.
-                if (call != null)
-                {
-                    finishCancelled(exchange, call);
-                }
-                else
-                {
-                    endCancelled(exchange);
-                }
-                return;
+                finishCancelled(exchange, call);
             }
-            catch (IOException e)
+            else
             {
-                registry.refresh();
-                answerOnce(call, () -> writeBackendFailure(exchange, backend, isToolCall, requestId,
-                    allowStructuredContent, call));
-                return;
+                endCancelled(exchange);
             }
-            catch (InterruptedException e)
-            {
-                Thread.currentThread().interrupt();
-                answerOnce(call, () -> sendPlain(exchange, 500,
-                    buildJsonRpcError(ERROR_INTERNAL, "Interrupted while forwarding to a backend", requestId))); //$NON-NLS-1$
-                return;
-            }
-            try (InputStream backendBody = response.body())
-            {
-                answerOnce(call, () -> relayBackendResponse(exchange, backend, response, backendBody, isToolCall,
-                    requestId, allowStructuredContent, call));
-            }
+            return;
+        }
+        catch (IOException e)
+        {
+            // Before the request was handed to the backend: nothing ran.
+            registry.refresh();
+            answerOnce(call, () -> writeBackendFailure(exchange, notSentMessage(backend.getPort(), e), isToolCall,
+                requestId, allowStructuredContent, call));
+            return;
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            answerOnce(call, () -> sendPlain(exchange, 500,
+                buildJsonRpcError(ERROR_INTERNAL, "Interrupted while forwarding to a backend", requestId))); //$NON-NLS-1$
+            return;
+        }
+        InputStream backendBody = response.body();
+        try
+        {
+            answerOnce(call, () -> relayBackendResponse(exchange, backend, response, backendBody, isToolCall,
+                requestId, allowStructuredContent, call));
         }
         finally
         {
-            // A request admitted before its client's DELETE may have opened a backend session after the DELETE
-            // closed the others: close it too.
-            if (client != null && !sessions.isValid(client))
-            {
-                backend.closeClientSessionLater(client);
-            }
+            // Quietly: the answer is written, and a failure to close the backend's stream is nobody's answer.
+            Backend.closeQuietly(backendBody);
         }
     }
 
@@ -865,7 +886,7 @@ public final class McpProxyHandler implements HttpHandler
         // A 202 carries no JSON-RPC message (a cancelled call), so there is nothing to rewrite.
         if (!isToolCall || allowStructuredContent || response.statusCode() == 202)
         {
-            streamBackendResponse(exchange, response);
+            streamBackendResponse(exchange, backend, response, backendBody);
             return;
         }
         // The backend sessions are opened by the proxy with its own capabilities, so a
@@ -881,10 +902,12 @@ public final class McpProxyHandler implements HttpHandler
         }
         catch (IOException e)
         {
-            // The backend's stream broke while it was buffered: nothing was written, so this is still answered
-            // as the backend's failure.
+            // The backend's response broke off while it was buffered: nothing was written, so this is still
+            // answered as the backend's failure - of a call it had taken.
             registry.refresh();
-            writeBackendFailure(exchange, backend, isToolCall, requestId, allowStructuredContent, call);
+            writeBackendFailure(exchange, outcomeUnknownMessage(backend.getPort(),
+                "its response broke off (" + e.getMessage() + ")"), isToolCall, requestId, allowStructuredContent, //$NON-NLS-1$ //$NON-NLS-2$
+                call);
             return;
         }
         relayWithoutStructuredContent(exchange, response, bytes, requestId);
@@ -893,8 +916,10 @@ public final class McpProxyHandler implements HttpHandler
     /**
      * Writes the answer for a backend that failed before any of its response was relayed; the caller holds the
      * exchange ({@link #answerOnce}).
+     *
+     * @param message what happened and what to do, see {@link #notSentMessage} and {@link #outcomeUnknownMessage}
      */
-    private void writeBackendFailure(HttpExchange exchange, Backend backend, boolean isToolCall, Object requestId,
+    private void writeBackendFailure(HttpExchange exchange, String message, boolean isToolCall, Object requestId,
         boolean allowStructuredContent, ForwardedCalls.Call call) throws IOException
     {
         if (call != null && call.isCancelled())
@@ -904,7 +929,6 @@ public final class McpProxyHandler implements HttpHandler
             endCancelled(exchange);
             return;
         }
-        String message = deadBackendMessage(backend.getPort());
         String body = isToolCall
             ? RouterTools.toolCallError(message, requestId, allowStructuredContent)
             : buildJsonRpcError(ERROR_BACKEND_UNREACHABLE, message, requestId);
@@ -1264,21 +1288,47 @@ public final class McpProxyHandler implements HttpHandler
      * Streams a backend's HTTP response back to the client byte-for-byte: same status code,
      * same {@code Content-Type} (when present), and a chunked {@link InputStream}-to-
      * {@link OutputStream} copy with no full buffering.
+     * <p>
+     * The copy tells its two sides apart. A write that fails is the client leaving, and is thrown on as such.
+     * A read that fails is the backend breaking off an answer that is already under way: nothing can replace
+     * it, so it is logged as that backend's failure and the registry rescans - the backend may be gone.
+     *
+     * @param backendBody the response body; the caller closes it
      */
-    private static void streamBackendResponse(HttpExchange exchange, HttpResponse<InputStream> response)
-        throws IOException
+    private void streamBackendResponse(HttpExchange exchange, Backend backend, HttpResponse<InputStream> response,
+        InputStream backendBody) throws IOException
     {
         response.headers().firstValue(HEADER_CONTENT_TYPE)
             .ifPresent(contentType -> exchange.getResponseHeaders().add(HEADER_CONTENT_TYPE, contentType));
-        try (InputStream in = response.body())
+        exchange.sendResponseHeaders(response.statusCode(), 0);
+        try (OutputStream out = exchange.getResponseBody())
         {
-            exchange.sendResponseHeaders(response.statusCode(), 0);
-            try (OutputStream out = exchange.getResponseBody())
+            byte[] buffer = new byte[RELAY_BUFFER_BYTES];
+            while (true)
             {
-                in.transferTo(out);
+                int read;
+                try
+                {
+                    read = backendBody.read(buffer);
+                }
+                catch (IOException e)
+                {
+                    LOG.log(Level.WARNING, "Backend :" + backend.getPort() //$NON-NLS-1$
+                        + " broke off its response while it was being relayed; the client's answer is cut short", e); //$NON-NLS-1$
+                    registry.refresh();
+                    return;
+                }
+                if (read < 0)
+                {
+                    return;
+                }
+                out.write(buffer, 0, read);
             }
         }
     }
+
+    /** The chunk size of the relay copy. */
+    private static final int RELAY_BUFFER_BYTES = 16 * 1024;
 
     /**
      * Sends a genuine MCP JSON-RPC response, choosing SSE or plain-JSON framing from the
@@ -1451,10 +1501,40 @@ public final class McpProxyHandler implements HttpHandler
         return wrapResult(result, requestId);
     }
 
-    /** The actionable message used whenever a backend {@link IOException}s mid-call. */
+    /** The actionable message for a backend that cannot serve a request which changes nothing. */
     private static String deadBackendMessage(int port)
     {
         return "Backend at :" + port + " stopped responding; refreshed registry; retry."; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The message for a backend that failed BEFORE a call was handed to it - its handshake, the workspace check or
+     * the connection itself: nothing ran, so repeating the call is safe.
+     */
+    private static String notSentMessage(int port, IOException cause)
+    {
+        return "Backend at :" + port + " stopped responding (" + cause.getMessage() //$NON-NLS-1$ //$NON-NLS-2$
+            + "). The call was not sent, so nothing ran; refreshed registry; retry."; //$NON-NLS-1$
+    }
+
+    /**
+     * The message for a call that WAS handed to its EDT and got no complete answer. It must not invite a repeat:
+     * the call may have run, and repeating a write on that guess would do it twice.
+     *
+     * @param what what became of the answer
+     */
+    private static String outcomeUnknownMessage(int port, String what)
+    {
+        return "The call was sent to the EDT at :" + port + " and its outcome is unknown: " + what //$NON-NLS-1$ //$NON-NLS-2$
+            + ". It may have run, or may still be running there. Check the project state before repeating a call" //$NON-NLS-1$
+            + " that writes; get_mcp_history on that EDT lists the call if it was recorded."; //$NON-NLS-1$
+    }
+
+    /** The JSON-RPC error for a request on a proxy session that is not, or no longer, open. */
+    private static String unknownSessionError(String sessionId, Object requestId)
+    {
+        return buildJsonRpcError(ERROR_INVALID_REQUEST,
+            "Unknown or expired session '" + sessionId + "' - call initialize again.", requestId); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** The proxy's own version; see {@link ProxyVersion} for how it is resolved. */

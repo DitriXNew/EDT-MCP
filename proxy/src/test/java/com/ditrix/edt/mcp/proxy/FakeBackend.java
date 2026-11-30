@@ -70,6 +70,7 @@ public final class FakeBackend
     private volatile JsonObject lastToolArguments;
     private volatile Runnable afterNextListProjects;
     private volatile boolean brokenListProjects;
+    private volatile boolean failingListProjects;
     private volatile long listProjectsDelayMillis;
 
     private HttpServer server;
@@ -258,6 +259,17 @@ public final class FakeBackend
     public void setBrokenListProjects(boolean broken)
     {
         this.brokenListProjects = broken;
+    }
+
+    /**
+     * Makes {@code tools/call list_projects} answer a tool error (HTTP 200, {@code isError}) while
+     * {@code /health} keeps answering - an EDT too busy to list its projects, e.g. one whose tool queue is full.
+     *
+     * @param failing whether list_projects should answer a tool error
+     */
+    void setFailingListProjects(boolean failing)
+    {
+        this.failingListProjects = failing;
     }
 
     /**
@@ -538,6 +550,13 @@ public final class FakeBackend
                 sendSseRaw(exchange, "this-is-not-json");
                 return;
             }
+            if (failingListProjects)
+            {
+                JsonObject busy = textResult("Not started: EDT is busy");
+                busy.addProperty("isError", true);
+                sendFramed(exchange, jsonRpcResponse(id, busy), acceptsSse);
+                return;
+            }
             JsonObject listed = listProjectsResult();
             Runnable callback = afterNextListProjects;
             afterNextListProjects = null;
@@ -569,11 +588,32 @@ public final class FakeBackend
             sendFramed(exchange, jsonRpcResponse(id, echoPortResult()), acceptsSse);
             return;
         }
+        if (TOOL_CUT_RESPONSE.equals(toolName))
+        {
+            // Headers that promise more than is written: closing the exchange then drops the connection.
+            byte[] head = "{\"jsonrpc\":\"2.0\",".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", VALUE_APPLICATION_JSON);
+            exchange.sendResponseHeaders(200, head.length + 1000L);
+            exchange.getResponseBody().write(head);
+            exchange.getResponseBody().flush();
+            return;
+        }
+        if (TOOL_DROP_CONNECTION.equals(toolName))
+        {
+            // No response at all: the caller's connection ends with the request accepted and nothing said.
+            return;
+        }
         sendFramed(exchange, jsonRpcResponse(id, textResult("fake tool '" + toolName + "' executed")), acceptsSse);
     }
 
     /** A {@code notifications/cancelled} this backend received: the session it came on and its requestId. */
     record Cancellation(String session, String requestId) { }
+
+    /** The tool whose response breaks off after its headers and the first bytes of its body. */
+    static final String TOOL_CUT_RESPONSE = "cut_response";
+
+    /** The tool that takes the request and closes the connection without a response. */
+    static final String TOOL_DROP_CONNECTION = "drop_connection";
 
     /** The tool that runs until its own session cancels it (at most 10 s). */
     static final String TOOL_WAIT_FOR_CANCEL = "wait_for_cancel";

@@ -126,6 +126,51 @@ public class BackendRegistryTest
             registry.knownProjects().isEmpty());
     }
 
+    /**
+     * A live backend whose project listing times out has UNKNOWN projects - reported as such, and a call that
+     * names only a project another backend is known to hold is refused instead of routed there. One answered
+     * listing ends that.
+     */
+    @Test
+    public void testATimedOutProjectListingLeavesTheBackendsProjectsUnknownUntilItAnswers() throws IOException
+    {
+        int[] ports = reserveFreePorts(2);
+        backendOne = new FakeBackend(ports[0], "Shared"); //$NON-NLS-1$
+        backendTwo = new FakeBackend(ports[1], "Shared"); //$NON-NLS-1$
+        backendTwo.setListProjectsDelayMillis(5_000L);
+        backendOne.start();
+        backendTwo.start();
+        BackendRegistry registry = new BackendRegistry(scanningConfig(ports[0], ports[1]));
+        registry.discoveryTimeoutSeconds = 1;
+        JsonObject arguments = new JsonObject();
+        arguments.addProperty("projectName", "Shared"); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject params = new JsonObject();
+        params.addProperty("name", "echo_port"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.add("arguments", arguments); //$NON-NLS-1$
+        JsonObject request = new JsonObject();
+        request.add("params", params); //$NON-NLS-1$
+
+        registry.refresh();
+
+        assertEquals("both are live", 2, registry.live().size()); //$NON-NLS-1$
+        assertEquals("the silent one's projects are unknown", List.of(ports[1]), //$NON-NLS-1$
+            registry.unroutableBackends().unanswered());
+        ProjectRouter.RouteResult refused = new ProjectRouter(registry).route("tools/call", request); //$NON-NLS-1$
+        assertEquals("not routed to the one backend known to hold the project", //$NON-NLS-1$
+            ProjectRouter.RouteResult.Kind.ERROR, refused.kind);
+        assertTrue(refused.errorMessage, refused.errorMessage.contains("did not answer the project listing") //$NON-NLS-1$
+            && refused.errorMessage.contains(String.valueOf(ports[1])));
+
+        backendTwo.setListProjectsDelayMillis(0L);
+        backendTwo.setProjects("Other"); //$NON-NLS-1$
+        registry.refresh();
+
+        assertTrue("an answered listing makes it known again", registry.unroutableBackends().unanswered().isEmpty()); //$NON-NLS-1$
+        ProjectRouter.RouteResult routed = new ProjectRouter(registry).route("tools/call", request); //$NON-NLS-1$
+        assertEquals(ProjectRouter.RouteResult.Kind.BACKEND, routed.kind);
+        assertEquals(ports[0], routed.backend.getPort());
+    }
+
     // ---- concurrent refresh() calls coalesce into one scan (defect #3) ----
 
     /**

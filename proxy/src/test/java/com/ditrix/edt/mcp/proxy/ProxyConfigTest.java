@@ -34,6 +34,15 @@ public class ProxyConfigTest
     public final TemporaryFolder tempFolder = new TemporaryFolder();
 
     @Test
+    public void theDefaultTimeoutOutlastsTheBackendsOwnResponseDeadline()
+    {
+        // EDT answers a tool call that is still running after 570 s with its own "outcome unknown" result
+        // (McpServer.DEFERRED_RESPONSE_DEADLINE_MS in the plugin); the proxy must still be waiting for it then.
+        int backendResponseDeadlineSeconds = 570;
+        assertTrue(ProxyConfig.parse(NO_ARGS, Map.of()).backendTimeoutSeconds > backendResponseDeadlineSeconds);
+    }
+
+    @Test
     public void testDefaults()
     {
         ProxyConfig cfg = ProxyConfig.parse(NO_ARGS, Map.of());
@@ -42,7 +51,7 @@ public class ProxyConfigTest
         assertEquals(8765, cfg.scanFrom);
         assertEquals(8774, cfg.scanTo);
         assertEquals(20, cfg.refreshSeconds);
-        assertEquals(300, cfg.backendTimeoutSeconds);
+        assertEquals(600, cfg.backendTimeoutSeconds);
         // Security default: loopback only, no bind host configured.
         assertFalse(cfg.allowRemote);
         assertNull(cfg.bindHost);
@@ -57,7 +66,7 @@ public class ProxyConfigTest
         assertEquals(8765, cfg.scanFrom);
         assertEquals(8774, cfg.scanTo);
         assertEquals(20, cfg.refreshSeconds);
-        assertEquals(300, cfg.backendTimeoutSeconds);
+        assertEquals(600, cfg.backendTimeoutSeconds);
         assertFalse(cfg.allowRemote);
         assertNull(cfg.bindHost);
     }
@@ -174,7 +183,7 @@ public class ProxyConfigTest
         assertEquals(9110, cfg.scanTo);
         // Defaults apply where neither CLI nor env says anything.
         assertEquals(20, cfg.refreshSeconds);
-        assertEquals(300, cfg.backendTimeoutSeconds);
+        assertEquals(600, cfg.backendTimeoutSeconds);
     }
 
     @Test
@@ -382,7 +391,7 @@ public class ProxyConfigTest
         assertEquals(8765, cfg.scanFrom);
         assertEquals(8774, cfg.scanTo);
         assertEquals(20, cfg.refreshSeconds);
-        assertEquals(300, cfg.backendTimeoutSeconds);
+        assertEquals(600, cfg.backendTimeoutSeconds);
     }
 
     @Test
