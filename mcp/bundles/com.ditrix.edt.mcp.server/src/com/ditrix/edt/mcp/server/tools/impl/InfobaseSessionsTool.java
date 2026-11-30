@@ -13,6 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
 
@@ -209,6 +210,13 @@ public class InfobaseSessionsTool implements IMcpTool
                 return resolved.errorJson;
             }
             inheritedFrom = resolved.inheritedFromProject;
+            // The base owns the application now: it must be as ready as a call named after it would need.
+            String ownerNotReady = ownerNotReadyJson(projectName, resolved,
+                name -> ProjectStateChecker.buildingErrorOrNull(name));
+            if (ownerNotReady != null)
+            {
+                return ownerNotReady;
+            }
             // Bounded, and short: this tool advertises an answer in seconds, so queueing behind a
             // publish would break its own contract - it refuses with the reason instead.
             // Keyed by the project that OWNS the application, so a call through an extension
@@ -242,6 +250,32 @@ public class InfobaseSessionsTool implements IMcpTool
         {
             return failure(projectName, e, inheritedFrom);
         }
+    }
+
+    /**
+     * The refusal when the application of a request redirected to a base project belongs to a base that
+     * is not ready (building / reloading); {@code null} for a request that was not redirected or whose
+     * base is ready. Nothing is read from the sessions before it.
+     *
+     * @param projectName the requested project
+     * @param resolved the resolved application
+     * @param state the readiness check of a project name ({@code null} = ready)
+     */
+    static String ownerNotReadyJson(String projectName, ResolvedApplication resolved,
+        Function<String, String> state)
+    {
+        if (resolved.inheritedFromProject == null)
+        {
+            return null;
+        }
+        String verdict = state.apply(resolved.ownerProjectName);
+        if (verdict == null)
+        {
+            return null;
+        }
+        return ApplicationSupport.markInherited(ToolResult.error("Base project '" //$NON-NLS-1$
+            + resolved.ownerProjectName + "' of '" + projectName + "': " + verdict //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + " " + NOTHING_DONE + ".").toJson(), projectName, resolved.inheritedFromProject, null); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** The error result of an unexpected failure; it names the base project when the call was redirected to it. */
@@ -342,8 +376,16 @@ public class InfobaseSessionsTool implements IMcpTool
         }
         String inheritedFrom = owner.inheritedFromProject();
         String ownerName = inheritedFrom == null ? projectName : owner.project().getName();
-        ResolvedApplication resolved =
-            resolveApplication(manager, owner.project(), ownerName, applicationId, timeoutMs);
+        ResolvedApplication resolved;
+        try
+        {
+            resolved = resolveApplication(manager, owner.project(), ownerName, applicationId, timeoutMs);
+        }
+        catch (Exception e)
+        {
+            // The base is already known here: the failure must name it, like any later one.
+            return ResolvedApplication.error(failure(projectName, e, inheritedFrom));
+        }
         if (resolved.errorJson != null)
         {
             return ResolvedApplication.error(

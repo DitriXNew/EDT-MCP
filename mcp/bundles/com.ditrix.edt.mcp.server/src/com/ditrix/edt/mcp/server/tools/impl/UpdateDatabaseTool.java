@@ -262,6 +262,7 @@ public class UpdateDatabaseTool implements IMcpTool
         private String requestedProject;
         private String baseProject;
         private String guardedProject;
+        private String routedBase;
         private Supplier<String> baseResolver;
 
         /**
@@ -269,10 +270,15 @@ public class UpdateDatabaseTool implements IMcpTool
          * yet and whether or not the application is inherited. Under the lock the base is determined again
          * through {@code baseResolver}, which must answer only with a RUNTIME-resolved, open base project; a
          * dependent project whose base does not resolve that way then fails closed.
+         *
+         * @param routedBase the runtime-resolved base seen while routing - also for a project with its own
+         *        applications, which is not redirected - or {@code null} when none resolved; under the lock
+         *        the freshly determined base must equal it
          */
-        void markDependent(String dependentProject, Supplier<String> baseResolver)
+        void markDependent(String dependentProject, String routedBase, Supplier<String> baseResolver)
         {
             this.guardedProject = dependentProject;
+            this.routedBase = routedBase;
             this.baseResolver = baseResolver;
         }
 
@@ -299,9 +305,10 @@ public class UpdateDatabaseTool implements IMcpTool
                 return "The base project of '" + guardedProject + "' could not be resolved (EDT may " //$NON-NLS-1$ //$NON-NLS-2$
                     + "still be loading it, or the base project is closed), so its readiness cannot be checked."; //$NON-NLS-1$
             }
-            if (baseProject != null && !baseProject.equals(fresh))
+            String expected = baseProject != null ? baseProject : routedBase;
+            if (expected != null && !expected.equals(fresh))
             {
-                return "The base project of '" + guardedProject + "' changed from '" + baseProject //$NON-NLS-1$ //$NON-NLS-2$
+                return "The base project of '" + guardedProject + "' changed from '" + expected //$NON-NLS-1$ //$NON-NLS-2$
                     + "' to '" + fresh + "' while the update was waiting; call again."; //$NON-NLS-1$ //$NON-NLS-2$
             }
             return notReadyRefusal(guardedProject, fresh, state);
@@ -390,6 +397,14 @@ public class UpdateDatabaseTool implements IMcpTool
         Function<String, String> state, Function<IProject, ApplicationSupport.ApplicationOwner> ownerReader,
         Redirect redirect)
     {
+        if (project != null && dependents.isClassificationUnknown(project))
+        {
+            // Neither the runtime project nor the natures could be read: not a configuration project to
+            // update as is, not an extension to redirect - nothing is assumed.
+            return Route.error(ToolResult.error("Cannot classify project '" + projectName + "' (EDT may still be " //$NON-NLS-1$ //$NON-NLS-2$
+                + "loading it); the database was NOT updated. Retry once the project has settled.") //$NON-NLS-1$
+                .toJson());
+        }
         boolean dependent = project != null && dependents.isDependent(project);
         if (dependent && dependents.isExternalObjects(project))
         {
@@ -400,7 +415,7 @@ public class UpdateDatabaseTool implements IMcpTool
         if (dependent)
         {
             // Even with no known base and own applications: the base is determined again under the lock.
-            redirect.markDependent(projectName, () -> runtimeBaseName(project, dependents));
+            redirect.markDependent(projectName, base, () -> runtimeBaseName(project, dependents));
         }
         String notReady = notReadyRefusal(projectName, base, state);
         if (notReady != null)

@@ -2498,9 +2498,9 @@ public class UpdateDatabaseToolTest
             + "waiting; call again.", underLock); //$NON-NLS-1$
     }
 
-    /** Codex round 4 on #1074 (2): with own applications nothing was routed, the freshly determined base is checked. */
+    /** Codex round 5 on #1074 (1): own applications, routed to base A, relinked to B under the lock - refused. */
     @Test
-    public void testAnExtensionWithOwnApplicationsChecksWhicheverBaseIsNowResolved() throws Exception
+    public void testAnExtensionWithOwnApplicationsIsRefusedWhenItsBaseChangesUnderTheLock() throws Exception
     {
         IApplicationManager manager = mock(IApplicationManager.class);
         IProject trade = namedProject("Trade"); //$NON-NLS-1$
@@ -2509,14 +2509,57 @@ public class UpdateDatabaseToolTest
         when(manager.getApplications(extension)).thenReturn(List.of(mock(IApplication.class)));
         FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
         UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+        UpdateDatabaseTool.Route route = UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
+            name -> READY, p -> ownerOf(manager, p, dependents), redirect);
+        assertNull("own applications: not redirected", redirect.requestedProject()); //$NON-NLS-1$
+        assertEquals("Trade.Helper", route.projectName); //$NON-NLS-1$
+
+        dependents.dependent(extension, other);
+        List<String> asked = new java.util.ArrayList<>();
+        String underLock = redirect.notReady(name -> { asked.add(name); return READY; });
+
+        assertEquals("The base project of 'Trade.Helper' changed from 'Trade' to 'Other' while the update was " //$NON-NLS-1$
+            + "waiting; call again.", underLock); //$NON-NLS-1$
+        assertTrue("no state check runs against the new base", asked.isEmpty()); //$NON-NLS-1$
+    }
+
+    /** Codex round 5 on #1074 (1): the same base under the lock is still checked for readiness. */
+    @Test
+    public void testAnExtensionWithOwnApplicationsChecksTheUnchangedBaseUnderTheLock() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(List.of(mock(IApplication.class)));
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
         UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
             name -> READY, p -> ownerOf(manager, p, dependents), redirect);
 
-        dependents.dependent(extension, other);
         String underLock = redirect.notReady(
-            name -> "Other".equals(name) ? "Project is building: model. Please wait and retry." : READY); //$NON-NLS-1$ //$NON-NLS-2$
+            name -> "Trade".equals(name) ? "Project is building: model. Please wait and retry." : READY); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertTrue(underLock, underLock.startsWith("Base project 'Other' of 'Trade.Helper': ")); //$NON-NLS-1$
+        assertTrue(underLock, underLock.startsWith("Base project 'Trade' of 'Trade.Helper': ")); //$NON-NLS-1$
+        assertNull(redirect.notReady(name -> READY));
+    }
+
+    /** Codex round 5 on #1074 (2): a project that cannot be classified is refused, nothing is read or updated. */
+    @Test
+    public void testAnUnclassifiableProjectIsRefusedBeforeAnythingIsReadOrUpdated()
+    {
+        IProject broken = namedProject("Trade.Helper"); //$NON-NLS-1$
+        FakeDependentProjects dependents = new FakeDependentProjects().unclassifiable(broken);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+
+        UpdateDatabaseTool.Route route = UpdateDatabaseTool.route("Trade.Helper", broken, dependents, //$NON-NLS-1$
+            name -> { throw new AssertionError("no state check"); }, //$NON-NLS-1$
+            p -> { throw new AssertionError("nothing is read"); }, redirect); //$NON-NLS-1$
+
+        assertNull(route.projectName);
+        String error = JsonParser.parseString(route.errorJson).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
+        assertTrue(error, error.startsWith("Cannot classify project 'Trade.Helper'")); //$NON-NLS-1$
+        assertTrue(error, error.contains("the database was NOT updated")); //$NON-NLS-1$
+        assertFalse(redirect.guardsDependentProject());
     }
 
     /** Codex round 4 on #1074 (3): a closed or manifest-only base is a refusal, not a null pass. */

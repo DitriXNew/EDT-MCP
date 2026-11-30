@@ -706,6 +706,15 @@ public final class ApplicationSupport
         /** @return whether the project is an extension or external-objects project */
         boolean isDependent(IProject project);
 
+        /**
+         * @return whether the project cannot be classified as dependent or not (no runtime project and its
+         *         natures cannot be read), so a caller about to write must refuse instead of guessing
+         */
+        default boolean isClassificationUnknown(IProject project)
+        {
+            return false;
+        }
+
         /** @return whether the project is a loaded external-objects project (dependent, not an extension) */
         boolean isExternalObjects(IProject project);
 
@@ -726,6 +735,12 @@ public final class ApplicationSupport
         public boolean isDependent(IProject project)
         {
             return ExtensionOriginUtils.isDependentProject(project);
+        }
+
+        @Override
+        public boolean isClassificationUnknown(IProject project)
+        {
+            return ExtensionOriginUtils.isClassificationUnknown(project);
         }
 
         @Override

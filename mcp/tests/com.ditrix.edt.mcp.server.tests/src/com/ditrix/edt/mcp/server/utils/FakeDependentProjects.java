@@ -22,6 +22,7 @@ import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject;
 public final class FakeDependentProjects implements ApplicationSupport.DependentProjects
 {
     private final Set<IProject> dependents = new HashSet<>();
+    private final Set<IProject> unknown = new HashSet<>();
     private final Set<IProject> externalObjects = new HashSet<>();
     private final Map<IProject, IProject> bases = new HashMap<>();
     private final Map<IProject, DeclaredBaseProject> declared = new HashMap<>();
@@ -33,6 +34,13 @@ public final class FakeDependentProjects implements ApplicationSupport.Dependent
         dependents.add(project);
         bases.put(project, base);
         return this;
+    }
+
+    /** Marks {@code project} as one that cannot be classified (no runtime project, natures unreadable). */
+    public FakeDependentProjects unclassifiable(IProject project)
+    {
+        unknown.add(project);
+        return dependent(project, null);
     }
 
     /** Marks {@code project} as a loaded external-objects project (dependent, not an extension). */
@@ -54,6 +62,12 @@ public final class FakeDependentProjects implements ApplicationSupport.Dependent
     public boolean isDependent(IProject project)
     {
         return dependents.contains(project);
+    }
+
+    @Override
+    public boolean isClassificationUnknown(IProject project)
+    {
+        return unknown.contains(project);
     }
 
     @Override

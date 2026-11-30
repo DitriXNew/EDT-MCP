@@ -31,6 +31,7 @@ import com.ditrix.edt.mcp.server.tools.impl.InfobaseSessionsTool.ResolvedApplica
 import com.ditrix.edt.mcp.server.utils.FakeDependentProjects;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject;
+import com.e1c.g5.dt.applications.ApplicationException;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport.ReadResult;
@@ -1105,5 +1106,55 @@ public class InfobaseSessionsToolTest
         assertEquals("Trade", inherited.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(inherited.get("error").getAsString().contains("Infobase sessions failed")); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(own.has("inheritedFromProject")); //$NON-NLS-1$
+    }
+
+    /** Codex round 5 on #1074 (3): the application lookup of the base throws - the error still names the base. */
+    @Test
+    public void testAThrowingApplicationLookupOfTheBaseStillNamesTheBaseProject() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication application = mock(IApplication.class);
+        when(manager.getApplications(extension)).thenReturn(List.of());
+        when(manager.getApplications(trade)).thenReturn(List.of(application));
+        when(manager.getApplication(trade, "Infobase.Trade")) //$NON-NLS-1$
+            .thenThrow(new ApplicationException("boom")); //$NON-NLS-1$
+
+        ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
+            "Trade.Helper", "Infobase.Trade", 60_000L, //$NON-NLS-1$ //$NON-NLS-2$
+            new FakeDependentProjects().dependent(extension, trade));
+
+        JsonObject json = JsonParser.parseString(resolved.errorJson).getAsJsonObject();
+        assertEquals("Trade", json.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(json.get("error").getAsString().contains("Infobase sessions failed")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** Codex round 5 on #1074 (4): a ready extension whose base is building is refused before any session read. */
+    @Test
+    public void testABuildingBaseRefusesARedirectedCallBeforeTheSessions()
+    {
+        ResolvedApplication resolved = ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> asked = new java.util.ArrayList<>();
+
+        String refusal = InfobaseSessionsTool.ownerNotReadyJson("Trade.Helper", resolved, name -> { //$NON-NLS-1$
+            asked.add(name);
+            return "Project is building: model. Please wait and retry."; //$NON-NLS-1$
+        });
+
+        assertEquals(List.of("Trade"), asked); //$NON-NLS-1$
+        JsonObject json = JsonParser.parseString(refusal).getAsJsonObject();
+        assertTrue(json.get("error").getAsString().startsWith("Base project 'Trade' of 'Trade.Helper': ")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Trade", json.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testNoBaseReadinessCheckWithoutARedirectOrWithAReadyBase()
+    {
+        assertNull(InfobaseSessionsTool.ownerNotReadyJson("Trade", //$NON-NLS-1$
+            ResolvedApplication.of(mock(IApplication.class), "Trade", null), //$NON-NLS-1$
+            name -> { throw new AssertionError("not redirected: nothing more to check"); })); //$NON-NLS-1$
+        assertNull(InfobaseSessionsTool.ownerNotReadyJson("Trade.Helper", //$NON-NLS-1$
+            ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"), name -> null)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 }

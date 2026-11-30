@@ -133,8 +133,9 @@ public final class ExtensionOriginUtils
      * {@code Base-Project} ({@link #readDeclaredBaseProject(IProject)}), is dependent too.
      *
      * @param project the workspace project (may be {@code null})
-     * @return {@code true} for a dependent project; {@code false} for a configuration project, a
-     *         non-1C project, or when neither the project managers nor the manifest say otherwise
+     * @return {@code true} for a dependent project, and also (fail closed) when the natures of an
+     *         unloaded project cannot be read; {@code false} for a configuration project, a non-1C
+     *         project, or when neither the project managers nor the manifest say otherwise
      */
     public static boolean isDependentProject(IProject project)
     {
@@ -165,14 +166,49 @@ public final class ExtensionOriginUtils
         // The persistent natures come first: an extension without a Base-Project in its manifest is still
         // dependent, and a runtime registration that is missing for a moment must not turn it into a
         // configuration project.
-        if (hasDependentNature(project))
+        Boolean nature = hasDependentNature(project);
+        if (nature == null)
+        {
+            return true; // fail closed: an unreadable classification is never "an ordinary configuration"
+        }
+        if (nature)
         {
             return true;
         }
         return readDeclaredBaseProject(project) == DeclaredBaseProject.DECLARED;
     }
 
-    private static boolean hasDependentNature(IProject project)
+    /**
+     * Whether the project can be classified neither by the runtime project nor by its natures: EDT has
+     * not loaded it and {@code .project} cannot be read. {@link #isDependentProject(IProject)} then
+     * answers {@code true} (fail closed), and a caller that writes must refuse the project.
+     *
+     * @param project the workspace project (may be {@code null})
+     * @return {@code true} when the classification is unknown
+     */
+    public static boolean isClassificationUnknown(IProject project)
+    {
+        IV8Project v8Project = null;
+        try
+        {
+            v8Project = resolveV8Project(project);
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logError("Error checking whether a project can be classified: " //$NON-NLS-1$
+                + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
+        }
+        return isClassificationUnknown(project, v8Project);
+    }
+
+    /** The decision of {@link #isClassificationUnknown(IProject)} for an already resolved runtime project. */
+    static boolean isClassificationUnknown(IProject project, IV8Project v8Project)
+    {
+        return v8Project == null && project != null && project.isAccessible() && hasDependentNature(project) == null;
+    }
+
+    /** @return whether a dependent nature is set, or {@code null} when the natures cannot be read */
+    private static Boolean hasDependentNature(IProject project)
     {
         try
         {
@@ -181,7 +217,7 @@ public final class ExtensionOriginUtils
         catch (CoreException e)
         {
             Activator.logError("Error reading the natures of project: " + project.getName(), e); //$NON-NLS-1$
-            return false;
+            return null;
         }
     }
 

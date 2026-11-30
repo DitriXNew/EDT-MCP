@@ -333,6 +333,35 @@ public class ExtensionOriginUtilsTest
         assertTrue(ExtensionOriginUtils.isExternalObjectsProject(project, (IV8Project)null));
     }
 
+    /** Codex round 5 on #1074: unreadable natures, no runtime project - unknown, and dependent (fail closed). */
+    @Test
+    public void unreadableNaturesWithoutARuntimeProjectFailClosedAsDependent() throws Exception
+    {
+        IProject project = projectWithManifest("Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n"); //$NON-NLS-1$
+        when(project.isAccessible()).thenReturn(true);
+        when(project.getName()).thenReturn("Broken"); //$NON-NLS-1$
+        when(project.hasNature(org.mockito.ArgumentMatchers.anyString()))
+            .thenThrow(new org.eclipse.core.runtime.CoreException(org.eclipse.core.runtime.Status.CANCEL_STATUS));
+
+        assertTrue(ExtensionOriginUtils.isDependentProject(project, null));
+        assertTrue(ExtensionOriginUtils.isClassificationUnknown(project, null));
+    }
+
+    @Test
+    public void aReadableProjectOrALoadedRuntimeProjectIsNeverUnclassifiable() throws Exception
+    {
+        IProject configuration = projectWithManifest("Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n"); //$NON-NLS-1$
+        when(configuration.isAccessible()).thenReturn(true);
+        IProject broken = mock(IProject.class);
+        when(broken.isAccessible()).thenReturn(true);
+        when(broken.hasNature(org.mockito.ArgumentMatchers.anyString()))
+            .thenThrow(new org.eclipse.core.runtime.CoreException(org.eclipse.core.runtime.Status.CANCEL_STATUS));
+
+        assertFalse(ExtensionOriginUtils.isClassificationUnknown(configuration, null));
+        assertFalse(ExtensionOriginUtils.isClassificationUnknown(broken, mock(IV8Project.class)));
+        assertFalse(ExtensionOriginUtils.isClassificationUnknown(null, null));
+    }
+
     private static IV8Project failingLookup()
     {
         throw new IllegalStateException("runtime restarting"); //$NON-NLS-1$
