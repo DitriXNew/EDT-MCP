@@ -79,7 +79,15 @@ public final class AdoptedPropertyStates
 
     /** One planned change of one property. */
     public record Step(String property, MdPropertyState from, MdPropertyState to, boolean copyValue,
-        Object baseValue, String note, boolean changed) { }
+        Object baseValue, String note, boolean changed, String baseText)
+    {
+        /** A step that holds no base snapshot (it does not go to Checked). */
+        Step(String property, MdPropertyState from, MdPropertyState to, boolean copyValue, Object baseValue,
+            String note, boolean changed)
+        {
+            this(property, from, to, copyValue, baseValue, note, changed, null);
+        }
+    }
 
     /** The outcome of planning: the steps, or the refusal. */
     public static final class Plan
@@ -442,10 +450,10 @@ public final class AdoptedPropertyStates
             return failed(request, "'" + feature.getName() + "' cannot be " + request.state().getName() //$NON-NLS-1$ //$NON-NLS-2$
                 + ": EDT offers " + offeredText(offered) + " for it, as its editor does. Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        if (request.state() == MdPropertyState.CHECKED && (feature.isMany() || feature instanceof EReference
-            && ((EReference)feature).isContainment()))
+        if (request.state() == MdPropertyState.CHECKED && feature instanceof EReference
+            && ((EReference)feature).isContainment())
         {
-            return failed(request, "'" + feature.getName() + "' is a collection or a containment, whose base " //$NON-NLS-1$ //$NON-NLS-2$
+            return failed(request, "'" + feature.getName() + "' is a containment, whose base " //$NON-NLS-1$ //$NON-NLS-2$
                 + "value cannot be copied into the extension; check it in EDT. Nothing was changed."); //$NON-NLS-1$
         }
         return new Prepared(request, feature, stateFeature, current, null);
@@ -495,14 +503,14 @@ public final class AdoptedPropertyStates
                         + "EDT. Nothing was changed."); //$NON-NLS-1$
                 }
                 return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " is now Checked; its " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + "value (" + own.text() + ") already is the base configuration's.", true); //$NON-NLS-1$ //$NON-NLS-2$
+                    + "value (" + own.text() + ") already is the base configuration's.", true, baseSnap.text()); //$NON-NLS-1$ //$NON-NLS-2$
             }
             boolean same = Objects.equals(own.value(), baseSnap.value());
             return new Step(name, from, to, !same, baseSnap.value(), "'" + name + "' of " + fqn //$NON-NLS-1$ //$NON-NLS-2$
                 + " is now Checked" + (same ? "; its value (" + own.text() + ") already is the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + "configuration's." //$NON-NLS-1$
                     : "; the base configuration's value " + baseSnap.text() + " was copied into the extension " //$NON-NLS-1$ //$NON-NLS-2$
-                        + "(it held " + own.text() + "), so the control matches."), true); //$NON-NLS-1$ //$NON-NLS-2$
+                        + "(it held " + own.text() + "), so the control matches."), true, baseSnap.text()); //$NON-NLS-1$ //$NON-NLS-2$
         case EXTENDED:
             return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " is now Extended: the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + "extension keeps a value of its own, currently " + own.text() + ".", true); //$NON-NLS-1$ //$NON-NLS-2$
@@ -575,7 +583,8 @@ public final class AdoptedPropertyStates
     /**
      * {@link #apply(EObject, Plan, IMdAdoptedPropertyAccess)} that first re-checks, inside the write
      * transaction and before anything is touched, that every changing step still starts from the state the
-     * plan saw and - for a step that copies - that the base value is still the one the plan copies.
+     * plan saw and - for every step to Checked, copying or not - that the base value is still the one the plan
+     * saw.
      *
      * @param project the extension project, for re-reading the base
      * @param applyTo the object, re-fetched in the write transaction
@@ -609,6 +618,11 @@ public final class AdoptedPropertyStates
                 {
                     applyTo.eUnset(feature);
                 }
+                else if (feature.isMany() && step.baseValue() instanceof Collection)
+                {
+                    // the plan's list is shared with the Plan: hand EMF its own copy
+                    applyTo.eSet(feature, new ArrayList<>((Collection<?>)step.baseValue()));
+                }
                 else
                 {
                     applyTo.eSet(feature, step.baseValue());
@@ -640,8 +654,9 @@ public final class AdoptedPropertyStates
             {
                 throw new ConcurrentChangeException("'" + step.property() + "' changed concurrently, nothing changed"); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            if (step.copyValue())
+            if (step.copyValue() || step.to() == MdPropertyState.CHECKED)
             {
+                // every Checked step, copying or not: its value was planned against a base that may change
                 toRead.add(feature);
             }
         }
@@ -655,7 +670,8 @@ public final class AdoptedPropertyStates
             Step step = plan.steps().stream().filter(one -> one.property().equals(feature.getName())).findFirst()
                 .orElseThrow();
             Snap base = read.status() == BaseRead.Status.FOUND ? read.value().get(feature.getName()) : null;
-            if (base == null || !Objects.equals(base.value(), step.baseValue()))
+            if (base == null || step.copyValue() && !Objects.equals(base.value(), step.baseValue())
+                || step.baseText() != null && !Objects.equals(base.text(), step.baseText()))
             {
                 throw new ConcurrentChangeException("the base value of '" + step.property() //$NON-NLS-1$
                     + "' changed concurrently, nothing changed"); //$NON-NLS-1$

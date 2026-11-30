@@ -418,4 +418,84 @@ public class AdoptedPropertyStatesTest
         AdoptedPropertyStates.apply(null, root, plan, access, baseHolding(literal(COMPAT, 0)));
         assertEquals(literal(COMPAT, 0), root.eGet(COMPAT));
     }
+
+    // ==================== #1063 review round 1: many-valued Checked, base recheck ====================
+
+    private static final EStructuralFeature DEFAULT_ROLES = MdClassPackage.Literals.CONFIGURATION__DEFAULT_ROLES;
+
+    @Test
+    public void testCheckedOnAManyValuedAttributeCopiesTheBaseList()
+    {
+        Configuration root = root(MdPropertyState.NONE);
+        ((ConfigurationExtension)root.getExtension()).setUsePurposes(MdPropertyState.NONE);
+        root.getUsePurposes().add(com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose.PERSONAL_COMPUTER);
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        base.getUsePurposes().add(com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose.PERSONAL_COMPUTER);
+        base.getUsePurposes().add(com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose.MOBILE_DEVICE);
+        FakePlatform platform = platform().propertyTypes(PURPOSES, MdPropertyType.CHECKABLE);
+        AdoptedPropertyStates.Plan plan = plan(root, platform, readingFrom(base), "usePurposes", "Checked"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(plan.error(), plan.error());
+        assertTrue(plan.steps().get(0).copyValue());
+        FakeAccess access = new FakeAccess();
+        AdoptedPropertyStates.apply(root, plan, access);
+        assertEquals(base.getUsePurposes(), root.getUsePurposes());
+        assertEquals(List.of("setPropertyState usePurposes CHECKED"), access.calls); //$NON-NLS-1$
+
+        // an equal list is not copied
+        Configuration equal = root(MdPropertyState.NONE);
+        ((ConfigurationExtension)equal.getExtension()).setUsePurposes(MdPropertyState.NONE);
+        equal.getUsePurposes().addAll(base.getUsePurposes());
+        AdoptedPropertyStates.Plan same = plan(equal, platform, readingFrom(base), "usePurposes", "Checked"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(same.error(), same.error());
+        assertFalse(same.steps().get(0).copyValue());
+    }
+
+    @Test
+    public void testCheckedOnAManyValuedReferenceNeedsTheSameNamesAsTheBase()
+    {
+        Configuration root = root(MdPropertyState.NONE);
+        root.getExtension().eSet(root.getExtension().eClass().getEStructuralFeature("defaultRoles"), //$NON-NLS-1$
+            MdPropertyState.NONE);
+        com._1c.g5.v8.dt.metadata.mdclass.Role role = MdClassFactory.eINSTANCE.createRole();
+        role.setName("Admin"); //$NON-NLS-1$
+        @SuppressWarnings("unchecked")
+        List<Object> roles = (List<Object>)root.eGet(DEFAULT_ROLES);
+        roles.add(role);
+        FakePlatform platform = platform().propertyTypes(DEFAULT_ROLES, MdPropertyType.CHECKABLE);
+        AdoptedPropertyStates.BaseReader sameNames = (p, a, f) -> new BaseValue<>(BaseRead.Status.FOUND, null,
+            Map.of("defaultRoles", new AdoptedPropertyStates.Snap(List.of("Admin"), "Admin", true))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        AdoptedPropertyStates.BaseReader otherNames = (p, a, f) -> new BaseValue<>(BaseRead.Status.FOUND, null,
+            Map.of("defaultRoles", new AdoptedPropertyStates.Snap(List.of("Admin", "User"), "Admin, User", true))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        AdoptedPropertyStates.Plan ok = plan(root, platform, sameNames, "defaultRoles", "Checked"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(ok.error(), ok.error());
+        assertFalse(ok.steps().get(0).copyValue());
+        String refusal = plan(root, platform, otherNames, "defaultRoles", "Checked").error(); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("cannot be copied") && refusal.contains("User"));
+    }
+
+    @Test
+    public void testApplyRefusesAChangedBaseForACheckedStepThatCopiesNothing()
+    {
+        Configuration root = root(MdPropertyState.NONE);
+        // the extension's value (literal 1) already equals the base's at planning: nothing to copy
+        AdoptedPropertyStates.Plan plan = plan(root, platform(), baseHolding(literal(COMPAT, 1)),
+            "compatibilityMode", "Checked"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(plan.error(), plan.error());
+        assertFalse(plan.steps().get(0).copyValue());
+        FakeAccess access = new FakeAccess();
+        try
+        {
+            AdoptedPropertyStates.apply(null, root, plan, access, baseHolding(literal(COMPAT, 2)));
+            org.junit.Assert.fail("a base that changed since the plan must be refused even without a copy"); //$NON-NLS-1$
+        }
+        catch (AdoptedPropertyStates.ConcurrentChangeException e)
+        {
+            assertTrue(e.getMessage(), e.getMessage().contains("changed concurrently, nothing changed")); //$NON-NLS-1$
+        }
+        assertTrue(access.calls.isEmpty());
+        assertEquals(MdPropertyState.NONE, AdoptedPropertyRouter.stateOf(root, COMPAT));
+        AdoptedPropertyStates.apply(null, root, plan, access, baseHolding(literal(COMPAT, 1)));
+        assertEquals(MdPropertyState.CHECKED, AdoptedPropertyRouter.stateOf(root, COMPAT));
+    }
 }

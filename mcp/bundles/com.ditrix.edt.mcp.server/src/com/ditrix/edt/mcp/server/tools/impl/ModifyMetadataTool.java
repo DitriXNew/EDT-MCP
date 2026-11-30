@@ -1602,6 +1602,12 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                         + "while it is off carry no extendedConfigurationObject UUID and stay without one after it " //$NON-NLS-1$
                         + "is turned on again"); //$NON-NLS-1$
                 }
+                else if (value != null && value.isJsonPrimitive() && "true".equalsIgnoreCase(value.getAsString())) //$NON-NLS-1$
+                {
+                    warnings.add("keepMappingToExtendedConfigurationObjectsByIDs is now true: EDT does not " //$NON-NLS-1$
+                        + "backfill extendedConfigurationObject for objects adopted while mapping was off, so those " //$NON-NLS-1$
+                        + "objects stay without a UUID"); //$NON-NLS-1$
+                }
             }
         }
         return warnings;

@@ -112,9 +112,11 @@ public class ModifyMetadataConfigurationRootTest
         assertTrue(warnings.get(0), warnings.get(0).contains("renames nothing") //$NON-NLS-1$
             && warnings.get(0).contains("no longer match")); //$NON-NLS-1$
         assertTrue(warnings.get(1), warnings.get(1).contains("without one after it is turned on again")); //$NON-NLS-1$
-        assertTrue(ModifyMetadataTool.rootWarnings(props(
-            "{name:'keepMappingToExtendedConfigurationObjectsByIDs', value:true}", "{name:'version', value:'1'}")) //$NON-NLS-1$ //$NON-NLS-2$
-            .isEmpty());
+        List<String> enabling = ModifyMetadataTool.rootWarnings(props(
+            "{name:'keepMappingToExtendedConfigurationObjectsByIDs', value:true}", "{name:'version', value:'1'}")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(enabling.toString(), 1, enabling.size());
+        assertTrue(enabling.get(0), enabling.get(0).contains("does not backfill extendedConfigurationObject") //$NON-NLS-1$
+            && enabling.get(0).contains("adopted while mapping was off")); //$NON-NLS-1$
     }
 
     @Test

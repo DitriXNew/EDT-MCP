@@ -185,6 +185,28 @@ def test_extension_states_none_removes_value_and_state_then_checked_restores_the
 
 
 @e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_extension_states_many_valued_usepurposes_none_then_checked():
+    """A many-valued property EDT offers Checked for (usePurposes) goes None -> Checked like a single one."""
+    def body():
+        r = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
+                                     "properties": [{"name": "usePurposes", "state": "None"}]})
+        _applied(r, ["usePurposes"], "usePurposes -> None")
+        poll_disk_contains_all(ROOT_MDO, ["<compatibilityMode>Checked</compatibilityMode>"],
+                               fixture_rel=TESTS_PROJECT_REL, ctx="None drops the usePurposes state line",
+                               check=lambda t: "<usePurposes>Checked</usePurposes>" not in t)
+        back = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
+                                        "properties": [{"name": "usePurposes", "state": "Checked"}]})
+        _applied(back, ["usePurposes"], "usePurposes None -> Checked")
+        poll_disk_contains_all(ROOT_MDO, ["<usePurposes>Checked</usePurposes>"],
+                               fixture_rel=TESTS_PROJECT_REL, ctx="Checked is written back for a list")
+        if not re.search(r"\| Configuration \| usePurposes \| Checked: PersonalComputer \| PersonalComputer \| MATCH \|",
+                         _states()):
+            _fail("usePurposes is Checked and equals the base's again")
+
+    _restoring("a many-valued state write on the extension root", body)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
 def test_extension_states_extended_is_set_where_edt_offers_it():
     def body():
         r = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
