@@ -1158,6 +1158,47 @@ public class InfobaseSessionsToolTest
             ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"), name -> null)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
+    /** Codex round 7 on #1074: the base started building while the call waited for the lock. */
+    @Test
+    public void testABaseThatStartedBuildingUnderTheLockIsRefusedBeforeTheSessions()
+    {
+        ResolvedApplication resolved = ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String refusal = InfobaseSessionsTool.ownerStillValidJson("Trade.Helper", resolved, //$NON-NLS-1$
+            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
+                mock(IProject.class), "Trade", null), //$NON-NLS-1$
+            name -> "Project 'Trade' is building."); //$NON-NLS-1$
+
+        JsonObject json = JsonParser.parseString(refusal).getAsJsonObject();
+        assertTrue(json.get("error").getAsString().contains("Base project 'Trade' of 'Trade.Helper'")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Trade", json.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** Codex round 7 on #1074: the same check runs again after the consent prompt, with a changed owner. */
+    @Test
+    public void testAnOwnerChangedAfterTheConsentIsRefusedBeforeTheTermination()
+    {
+        ResolvedApplication resolved = ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String refusal = InfobaseSessionsTool.ownerStillValidJson("Trade.Helper", resolved, //$NON-NLS-1$
+            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
+                mock(IProject.class), null, null),
+            name -> null);
+
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("changed from its base project 'Trade' to the project itself")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAReadyUnchangedOwnerPassesTheRecheck()
+    {
+        assertNull(InfobaseSessionsTool.ownerStillValidJson("Trade.Helper", //$NON-NLS-1$
+            ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"), //$NON-NLS-1$ //$NON-NLS-2$
+            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
+                mock(IProject.class), "Trade", null), //$NON-NLS-1$
+            name -> null));
+    }
+
     /** Codex round 6 on #1074 (P1): the extension relinked to another base while waiting for the lock. */
     @Test
     public void testARelinkedBaseUnderTheLockIsRefusedBeforeTheSessions()

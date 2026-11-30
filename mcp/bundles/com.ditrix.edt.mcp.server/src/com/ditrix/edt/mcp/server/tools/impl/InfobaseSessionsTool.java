@@ -237,16 +237,18 @@ public class InfobaseSessionsTool implements IMcpTool
             try
             {
                 // The lock can wait: the extension may have been relinked, lost its base or gained an
-                // application of its own meanwhile, so the owner is resolved again before anything is read.
-                String ownerChanged = ownerChangedJson(projectName, resolved,
-                    () -> reresolveOwner(projectName));
-                if (ownerChanged != null)
+                // application of its own meanwhile, or its base may have started building, so both are
+                // checked again before anything is read.
+                java.util.function.Supplier<String> recheck = () -> ownerStillValidJson(projectName, resolved,
+                    () -> reresolveOwner(projectName), name -> ProjectStateChecker.buildingErrorOrNull(name));
+                String stale = recheck.get();
+                if (stale != null)
                 {
-                    return ownerChanged;
+                    return stale;
                 }
                 return ApplicationSupport.markInherited(ACTION_LIST.equals(action)
                     ? list(projectName, resolved.application) : terminate(projectName,
-                        resolved.application, sessionId, all, message, resolved.inheritedFromProject),
+                        resolved.application, sessionId, all, message, resolved.inheritedFromProject, recheck),
                     projectName, resolved.inheritedFromProject, null);
             }
             finally
@@ -284,6 +286,23 @@ public class InfobaseSessionsTool implements IMcpTool
         return ApplicationSupport.markInherited(ToolResult.error("Base project '" //$NON-NLS-1$
             + resolved.ownerProjectName + "' of '" + projectName + "': " + verdict //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + " " + NOTHING_DONE + ".").toJson(), projectName, resolved.inheritedFromProject, null); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The refusal when, under the lock or after the termination consent, the owner of the application
+     * changed or the base that owns it is no longer ready; {@code null} when the target is still valid.
+     *
+     * @param projectName the requested project
+     * @param resolved the application resolved before the lock
+     * @param reader resolves the owner afresh
+     * @param state the readiness check of a project name ({@code null} = ready)
+     */
+    static String ownerStillValidJson(String projectName, ResolvedApplication resolved,
+        java.util.function.Supplier<ApplicationSupport.ApplicationOwner> reader,
+        Function<String, String> state)
+    {
+        String changed = ownerChangedJson(projectName, resolved, reader);
+        return changed != null ? changed : ownerNotReadyJson(projectName, resolved, state);
     }
 
     /** Resolves the application owner of the project afresh (used under the per-infobase lock). */
@@ -499,7 +518,8 @@ public class InfobaseSessionsTool implements IMcpTool
 
     /** Lists first, applies Designer selection rules, obtains consent, and terminates the selection. */
     private static String terminate(String projectName, IApplication application,
-        String requestedSessionId, boolean all, String message, String inheritedFromProject)
+        String requestedSessionId, boolean all, String message, String inheritedFromProject,
+        java.util.function.Supplier<String> recheck)
     {
         ReadResult current = InfobaseSessionSupport.listSessions(application);
         if (!current.isReadable())
@@ -547,6 +567,13 @@ public class InfobaseSessionsTool implements IMcpTool
         {
             return baseError(DestructiveConsentGate.consentDeniedMessage(decision, NAME),
                 projectName, application).put(KEY_REACHABLE, true).toJson();
+        }
+
+        // The consent prompt can stay open for long: the owner may have changed meanwhile.
+        String stale = recheck.get();
+        if (stale != null)
+        {
+            return stale;
         }
 
         List<SessionInfo> attempted = new ArrayList<>();
