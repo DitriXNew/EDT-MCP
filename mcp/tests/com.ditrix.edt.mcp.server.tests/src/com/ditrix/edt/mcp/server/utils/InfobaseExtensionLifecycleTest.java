@@ -313,6 +313,58 @@ public class InfobaseExtensionLifecycleTest
         assertEquals("notVerified", result.get("verification").getAsString());
     }
 
+    private Request flagUpdate(Boolean safeMode, String expectedVersion) throws Exception
+    {
+        Request original = request("update", true);
+        return new Request("update", "Runtime", original.cfePath(), safeMode, null, expectedVersion, true, null);
+    }
+
+    @Test public void sameVersionUpdateWithChangedFlagIsVerifiedFlagsOnly() throws Exception
+    {
+        Fake backend = new Fake();
+        backend.states = List.of(new Extension("Runtime", "1", true, true, true, "old"), OTHER);
+        backend.ignoreLoad = true;
+        JsonObject result = run(flagUpdate(false, null), backend);
+        assertTrue(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("verifiedFlagsOnly", result.get("verification").getAsString());
+        assertFalse(result.getAsJsonObject("actualState").get("safeMode").getAsBoolean());
+        assertTrue(result.get("verificationScope").getAsString().contains("NOT verified"));
+        assertTrue(result.has("verificationReason"));
+    }
+
+    @Test public void changedFlagNotConfirmedByReadBackIsAnError() throws Exception
+    {
+        Fake backend = new Fake();
+        backend.states = List.of(new Extension("Runtime", "1", true, true, true, "old"));
+        backend.ignoreLoad = true;
+        backend.ignoreFlags = true;
+        JsonObject result = run(flagUpdate(false, null), backend);
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("mismatched", result.get("verification").getAsString());
+        assertTrue(result.get("error").getAsString().contains("read back safeMode=true"));
+    }
+
+    @Test public void unchangedFlagWithoutNewVersionStaysNotVerified() throws Exception
+    {
+        Fake backend = new Fake();
+        backend.states = List.of(new Extension("Runtime", "1", true, true, true, "old"));
+        backend.ignoreLoad = true;
+        JsonObject result = run(flagUpdate(true, null), backend);
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("notVerified", result.get("verification").getAsString());
+    }
+
+    @Test public void unreportedVersionWithChangedFlagIsVerifiedFlagsOnly() throws Exception
+    {
+        Fake backend = new Fake();
+        backend.states = List.of(new Extension("Runtime", null, true, true, true, "old"));
+        backend.ignoreLoad = true;
+        JsonObject result = run(flagUpdate(false, "2"), backend);
+        assertTrue(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("verifiedFlagsOnly", result.get("verification").getAsString());
+        assertFalse(result.getAsJsonObject("actualState").has("version"));
+    }
+
     @Test public void replacedCfeSincePreviewIsRejectedBeforeConsentOrWrite() throws Exception
     {
         Fake backend = new Fake();
