@@ -478,16 +478,6 @@ public class UniversalMetadataFormatterTest
             md.contains("Subsystem.Sales")); //$NON-NLS-1$
     }
 
-    @Test
-    public void testNestedSubsystemInContentIsShownByItsWholeChainInCompactMode()
-    {
-        String md = f.format(optionWithSubsystems(), false, EN);
-        assertTrue("a nested subsystem must show its whole chain, got:\n" + md, //$NON-NLS-1$
-            md.contains("| Subsystem.Sales.Subsystem.Orders |")); //$NON-NLS-1$
-        assertTrue("a top-level subsystem keeps its short address, got:\n" + md, //$NON-NLS-1$
-            md.contains("| Subsystem.Sales |")); //$NON-NLS-1$
-    }
-
     // ==================== full-mode dynamic dump (formatAllDynamicProperties) ====================
 
     @Test

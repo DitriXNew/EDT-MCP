@@ -642,6 +642,32 @@ public class AbstractMetadataFormatterTest
         assertEquals("", sb.toString()); //$NON-NLS-1$
     }
 
+    // ==================== issue #1053: nested subsystem in a reference list ====================
+
+    @Test
+    public void testFormatReferenceCollectionShowsANestedSubsystemByItsWholeChain()
+    {
+        // The compact reference table (formatReferenceCollection -> appendMdObjectRow) must address a
+        // nested subsystem by its whole chain; a top-level one keeps its short Subsystem.Name address.
+        com._1c.g5.v8.dt.metadata.mdclass.Subsystem top = MdClassFactory.eINSTANCE.createSubsystem();
+        top.setName("Sales"); //$NON-NLS-1$
+        com._1c.g5.v8.dt.metadata.mdclass.Subsystem child = MdClassFactory.eINSTANCE.createSubsystem();
+        child.setName("Orders"); //$NON-NLS-1$
+        top.getSubsystems().add(child);
+        child.setParentSubsystem(top);
+        List<MdObject> content = new ArrayList<>();
+        content.add(child);
+        content.add(top);
+
+        StringBuilder sb = new StringBuilder();
+        f.formatReferenceCollection(sb, "content", content, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String out = sb.toString();
+        assertTrue("a nested subsystem must show its whole chain, got:\n" + out, //$NON-NLS-1$
+            out.contains("| Subsystem.Sales.Subsystem.Orders |")); //$NON-NLS-1$
+        assertTrue("a top-level subsystem keeps its short address, got:\n" + out, //$NON-NLS-1$
+            out.contains("| Subsystem.Sales |")); //$NON-NLS-1$
+    }
+
     // ==================== formatDynamicPropertiesSeparated ====================
 
     @Test
