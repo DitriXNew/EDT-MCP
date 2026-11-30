@@ -264,6 +264,9 @@ public class UpdateDatabaseTool implements IMcpTool
         private String guardedProject;
         private String routedBase;
         private Supplier<String> baseResolver;
+        private IProject ownerProject;
+        private String routedOwnerBase;
+        private Function<IProject, ApplicationSupport.ApplicationOwner> ownerReader;
 
         /**
          * Records that the request names a dependent project (extension), whether or not its base is known
@@ -280,6 +283,19 @@ public class UpdateDatabaseTool implements IMcpTool
             this.guardedProject = dependentProject;
             this.routedBase = routedBase;
             this.baseResolver = baseResolver;
+        }
+
+        /**
+         * Records who owned the application when the request was routed: the base project it was inherited
+         * from, or {@code null} when the dependent project owns an application itself. Under the lock the
+         * owner is resolved again ("own application first") and must be the same.
+         */
+        void markOwner(IProject dependent, String inheritedFromProject,
+            Function<IProject, ApplicationSupport.ApplicationOwner> reader)
+        {
+            this.ownerProject = dependent;
+            this.routedOwnerBase = inheritedFromProject;
+            this.ownerReader = reader;
         }
 
         /** @return whether the request names a dependent project whose base is re-checked under the lock */
@@ -311,7 +327,45 @@ public class UpdateDatabaseTool implements IMcpTool
                 return "The base project of '" + guardedProject + "' changed from '" + expected //$NON-NLS-1$ //$NON-NLS-2$
                     + "' to '" + fresh + "' while the update was waiting; call again."; //$NON-NLS-1$ //$NON-NLS-2$
             }
-            return notReadyRefusal(guardedProject, fresh, state);
+            String notReady = notReadyRefusal(guardedProject, fresh, state);
+            if (notReady != null)
+            {
+                return notReady;
+            }
+            return ownerChanged();
+        }
+
+        /** Refuses when the application owner is no longer the one the request was routed to ({@code null} = same). */
+        private String ownerChanged()
+        {
+            if (ownerReader == null)
+            {
+                return null;
+            }
+            ApplicationSupport.ApplicationOwner owner;
+            try
+            {
+                owner = ownerReader.apply(ownerProject);
+            }
+            catch (RuntimeException e)
+            {
+                Activator.logError("Error re-resolving the application owner of " + guardedProject, e); //$NON-NLS-1$
+                owner = null;
+            }
+            if (owner == null || !owner.ok())
+            {
+                return "The application owner of '" + guardedProject + "' could not be resolved again " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "under the lock, so the target infobase cannot be confirmed."; //$NON-NLS-1$
+            }
+            String now = owner.inheritedFromProject();
+            if (!java.util.Objects.equals(now, routedOwnerBase))
+            {
+                return "The application owner of '" + guardedProject + "' changed from " //$NON-NLS-1$ //$NON-NLS-2$
+                    + (routedOwnerBase == null ? "the project itself" : "its base project '" + routedOwnerBase + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + " to " + (now == null ? "the project itself" : "its base project '" + now + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                    + " while the update was waiting; call again."; //$NON-NLS-1$
+            }
+            return null;
         }
 
         void set(String requestedProject, String baseProject)
@@ -431,6 +485,7 @@ public class UpdateDatabaseTool implements IMcpTool
         {
             return Route.error(owner.errorJson());
         }
+        redirect.markOwner(project, owner.inheritedFromProject(), ownerReader);
         return Route.of(effectiveProject(projectName, owner, redirect));
     }
 
@@ -538,19 +593,24 @@ public class UpdateDatabaseTool implements IMcpTool
         }
     }
 
-    /** The open project of that name, or {@code null} when it is missing or closed (named by later checks). */
+    /**
+     * The open project of that name, or {@code null} when it is missing or closed (named by later checks).
+     * A failing lookup is NOT absence: it propagates, so the caller refuses instead of skipping the
+     * classification of an extension / external-objects project.
+     */
     private static IProject openProjectOrNull(String projectName)
     {
-        try
-        {
-            ProjectContext ctx = ProjectContext.of(projectName);
-            return ctx.isOpen() ? ctx.project() : null;
-        }
-        catch (Exception e)
-        {
-            Activator.logError("Error looking up project " + projectName, e); //$NON-NLS-1$
-            return null;
-        }
+        ProjectContext ctx = ProjectContext.of(projectName);
+        return ctx.isOpen() ? ctx.project() : null;
+    }
+
+    /** The refusal for a project lookup that failed (as opposed to a missing or closed project). */
+    static String lookupFailureRefusal(String projectName, Exception e)
+    {
+        Activator.logError("Error looking up project " + projectName, e); //$NON-NLS-1$
+        return ToolResult.error("Cannot look up project '" + projectName + "' (EDT may still be loading the " //$NON-NLS-1$ //$NON-NLS-2$
+            + "workspace): " + PlatformFailures.describe(e) + ". The database was NOT updated. Retry once " //$NON-NLS-1$ //$NON-NLS-2$
+            + "the project has settled.").toJson(); //$NON-NLS-1$
     }
 
     private String executeRequest(Map<String, String> params, Redirect redirect)
@@ -632,7 +692,16 @@ public class UpdateDatabaseTool implements IMcpTool
         // holds the previous branch's model; an update now would load that model into the infobase
         // (#922). For an extension both it and its base are checked BEFORE any application is read.
         ApplicationSupport.DependentProjects dependents = ApplicationSupport.EDT_DEPENDENT_PROJECTS;
-        Route route = route(projectName, openProjectOrNull(projectName), dependents,
+        IProject requestedProject;
+        try
+        {
+            requestedProject = openProjectOrNull(projectName);
+        }
+        catch (Exception e)
+        {
+            return lookupFailureRefusal(projectName, e);
+        }
+        Route route = route(projectName, requestedProject, dependents,
             name -> ProjectStateChecker.strictWriteErrorOrNull(name),
             p -> resolveUpdateOwner(p, dependents), redirect);
         if (route.errorJson != null)

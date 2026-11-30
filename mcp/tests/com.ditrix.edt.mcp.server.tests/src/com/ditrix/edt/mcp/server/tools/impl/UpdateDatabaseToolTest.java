@@ -2915,4 +2915,68 @@ public class UpdateDatabaseToolTest
         assertTrue("readiness re-checked after the lock", recheck > lock); //$NON-NLS-1$
         assertTrue("and before the first side effect", sideEffect > recheck); //$NON-NLS-1$
     }
+
+    /** Codex round 6 on #1074 (P1): an extension that gains an application of its own while waiting is refused. */
+    @Test
+    public void testAnInheritedCallIsRefusedWhenTheExtensionGainsItsOwnApplicationUnderTheLock() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        List<IApplication> baseApplications = List.of(mock(IApplication.class));
+        when(manager.getApplications(trade)).thenReturn(baseApplications);
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+        UpdateDatabaseTool.Route route = UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
+            name -> READY, p -> ownerOf(manager, p, dependents), redirect);
+        assertEquals("Trade", route.projectName); //$NON-NLS-1$
+        assertNull("nothing changed yet", redirect.notReady(name -> READY)); //$NON-NLS-1$
+
+        List<IApplication> ownApplications = List.of(mock(IApplication.class));
+        when(manager.getApplications(extension)).thenReturn(ownApplications);
+
+        String underLock = redirect.notReady(name -> READY);
+        assertNotNull(underLock);
+        assertTrue(underLock, underLock.contains("application owner") && underLock.contains("changed")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** Codex round 6 on #1074 (P1): the owner that cannot be resolved again under the lock fails closed. */
+    @Test
+    public void testAnOwnerThatCannotBeResolvedAgainUnderTheLockIsRefused() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        List<IApplication> baseApplications = List.of(mock(IApplication.class));
+        when(manager.getApplications(trade)).thenReturn(baseApplications);
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+        boolean[] fail = {false};
+        UpdateDatabaseTool.route("Trade.Helper", extension, dependents, name -> READY, //$NON-NLS-1$
+            p -> {
+                if (fail[0])
+                {
+                    throw new IllegalStateException("model unavailable"); //$NON-NLS-1$
+                }
+                return ownerOf(manager, p, dependents);
+            }, redirect);
+        fail[0] = true;
+
+        String underLock = redirect.notReady(name -> READY);
+
+        assertNotNull(underLock);
+        assertTrue(underLock, underLock.contains("could not be resolved again")); //$NON-NLS-1$
+    }
+
+    /** Codex round 6 on #1074 (P1): a failed workspace lookup is a refusal, not the "missing project" sentinel. */
+    @Test
+    public void testAFailedProjectLookupIsARefusalNotAbsence()
+    {
+        String json = UpdateDatabaseTool.lookupFailureRefusal("Trade.Helper", //$NON-NLS-1$
+            new IllegalStateException("workspace is closed")); //$NON-NLS-1$
+
+        String error = JsonParser.parseString(json).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
+        assertTrue(error, error.startsWith("Cannot look up project 'Trade.Helper'")); //$NON-NLS-1$
+        assertTrue(error, error.contains("NOT updated")); //$NON-NLS-1$
+    }
 }

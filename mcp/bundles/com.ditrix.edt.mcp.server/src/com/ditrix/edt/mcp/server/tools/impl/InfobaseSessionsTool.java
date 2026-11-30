@@ -236,6 +236,14 @@ public class InfobaseSessionsTool implements IMcpTool
             }
             try
             {
+                // The lock can wait: the extension may have been relinked, lost its base or gained an
+                // application of its own meanwhile, so the owner is resolved again before anything is read.
+                String ownerChanged = ownerChangedJson(projectName, resolved,
+                    () -> reresolveOwner(projectName));
+                if (ownerChanged != null)
+                {
+                    return ownerChanged;
+                }
                 return ApplicationSupport.markInherited(ACTION_LIST.equals(action)
                     ? list(projectName, resolved.application) : terminate(projectName,
                         resolved.application, sessionId, all, message, resolved.inheritedFromProject),
@@ -276,6 +284,60 @@ public class InfobaseSessionsTool implements IMcpTool
         return ApplicationSupport.markInherited(ToolResult.error("Base project '" //$NON-NLS-1$
             + resolved.ownerProjectName + "' of '" + projectName + "': " + verdict //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + " " + NOTHING_DONE + ".").toJson(), projectName, resolved.inheritedFromProject, null); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** Resolves the application owner of the project afresh (used under the per-infobase lock). */
+    private static ApplicationSupport.ApplicationOwner reresolveOwner(String projectName)
+    {
+        ApplicationSupport.ManagerResult managerResult = ApplicationSupport.resolveManager(projectName);
+        if (!managerResult.ok())
+        {
+            return new ApplicationSupport.ApplicationOwner(null, null, managerResult.errorJson());
+        }
+        return ApplicationSupport.resolveApplicationOwner(managerResult.manager(), managerResult.project(),
+            APPLICATION_LOOKUP_TIMEOUT_MS, NOTHING_DONE, ApplicationSupport.EDT_DEPENDENT_PROJECTS);
+    }
+
+    /**
+     * The refusal when, after the lock was acquired, the owner of the application is no longer the one the
+     * request resolved to (relinked to another base, base lost, own application gained or lost);
+     * {@code null} when it is the same. Fail closed: an owner that cannot be resolved again is a refusal.
+     *
+     * @param projectName the requested project
+     * @param resolved the application resolved before the lock
+     * @param reader resolves the owner afresh
+     */
+    static String ownerChangedJson(String projectName, ResolvedApplication resolved,
+        java.util.function.Supplier<ApplicationSupport.ApplicationOwner> reader)
+    {
+        ApplicationSupport.ApplicationOwner owner;
+        try
+        {
+            owner = reader.get();
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logError("Error re-resolving the application owner of " + projectName, e); //$NON-NLS-1$
+            owner = null;
+        }
+        if (owner == null || !owner.ok())
+        {
+            return ApplicationSupport.markInherited(ToolResult.error("The application owner of '" //$NON-NLS-1$
+                + projectName + "' could not be resolved again under the lock, so the target infobase " //$NON-NLS-1$
+                + "cannot be confirmed. " + NOTHING_DONE + ". Call infobase_sessions again.").toJson(), //$NON-NLS-1$ //$NON-NLS-2$
+                projectName, resolved.inheritedFromProject, null);
+        }
+        String now = owner.inheritedFromProject();
+        if (java.util.Objects.equals(now, resolved.inheritedFromProject))
+        {
+            return null;
+        }
+        return ApplicationSupport.markInherited(ToolResult.error("The application owner of '" + projectName //$NON-NLS-1$
+            + "' changed from " + (resolved.inheritedFromProject == null ? "the project itself" //$NON-NLS-1$ //$NON-NLS-2$
+                : "its base project '" + resolved.inheritedFromProject + "'") //$NON-NLS-1$ //$NON-NLS-2$
+            + " to " + (now == null ? "the project itself" : "its base project '" + now + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            + " while the call waited for the lock. " + NOTHING_DONE + ". Call infobase_sessions again.") //$NON-NLS-1$ //$NON-NLS-2$
+            .toJson(), projectName, resolved.inheritedFromProject, null);
     }
 
     /** The error result of an unexpected failure; it names the base project when the call was redirected to it. */

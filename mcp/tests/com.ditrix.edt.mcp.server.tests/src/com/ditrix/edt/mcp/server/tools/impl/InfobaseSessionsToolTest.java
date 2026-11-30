@@ -1157,4 +1157,53 @@ public class InfobaseSessionsToolTest
         assertNull(InfobaseSessionsTool.ownerNotReadyJson("Trade.Helper", //$NON-NLS-1$
             ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"), name -> null)); //$NON-NLS-1$ //$NON-NLS-2$
     }
+
+    /** Codex round 6 on #1074 (P1): the extension relinked to another base while waiting for the lock. */
+    @Test
+    public void testARelinkedBaseUnderTheLockIsRefusedBeforeTheSessions()
+    {
+        ResolvedApplication resolved = ResolvedApplication.of(mock(IApplication.class), "TradeA", "TradeA"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String refusal = InfobaseSessionsTool.ownerChangedJson("Trade.Helper", resolved, //$NON-NLS-1$
+            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
+                mock(IProject.class), "TradeB", null)); //$NON-NLS-1$
+
+        JsonObject json = JsonParser.parseString(refusal).getAsJsonObject();
+        assertTrue(json.get("error").getAsString().contains("changed from its base project 'TradeA'")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(json.get("error").getAsString().contains("No session was listed or terminated")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("TradeA", json.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testAnOwnerThatDisappearsOrGainsAnApplicationUnderTheLockIsRefused()
+    {
+        ResolvedApplication resolved = ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String gained = InfobaseSessionsTool.ownerChangedJson("Trade.Helper", resolved, //$NON-NLS-1$
+            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
+                mock(IProject.class), null, null));
+        String lost = InfobaseSessionsTool.ownerChangedJson("Trade.Helper", resolved, //$NON-NLS-1$
+            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
+                null, null, "{\"error\":\"no base\"}")); //$NON-NLS-1$
+        String thrown = InfobaseSessionsTool.ownerChangedJson("Trade.Helper", resolved, //$NON-NLS-1$
+            () -> { throw new IllegalStateException("boom"); }); //$NON-NLS-1$
+
+        assertNotNull(gained);
+        assertTrue(gained, gained.contains("changed from its base project 'Trade' to the project itself")); //$NON-NLS-1$
+        assertTrue(lost, lost.contains("could not be resolved again")); //$NON-NLS-1$
+        assertTrue(thrown, thrown.contains("could not be resolved again")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheSameOwnerUnderTheLockPasses()
+    {
+        assertNull(InfobaseSessionsTool.ownerChangedJson("Trade.Helper", //$NON-NLS-1$
+            ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"), //$NON-NLS-1$ //$NON-NLS-2$
+            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
+                mock(IProject.class), "Trade", null))); //$NON-NLS-1$
+        assertNull(InfobaseSessionsTool.ownerChangedJson("Trade", //$NON-NLS-1$
+            ResolvedApplication.of(mock(IApplication.class), "Trade", null), //$NON-NLS-1$
+            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
+                mock(IProject.class), null, null)));
+    }
 }
