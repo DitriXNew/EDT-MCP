@@ -928,7 +928,8 @@ public final class Backend
         return events.get(events.size() - 1);
     }
 
-    private String buildJsonRpcRequest(String method, JsonObject params)
+    /** Package-visible so a test can pin the id shape of the proxy's own requests. */
+    String buildJsonRpcRequest(String method, JsonObject params)
     {
         JsonObject request = new JsonObject();
         request.addProperty("jsonrpc", "2.0"); //$NON-NLS-1$ //$NON-NLS-2$
