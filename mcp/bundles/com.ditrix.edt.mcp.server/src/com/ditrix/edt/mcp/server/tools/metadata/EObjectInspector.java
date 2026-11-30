@@ -449,10 +449,11 @@ public final class EObjectInspector
         }
         
         // A nested subsystem is shown by its whole chain: Subsystem.<Name> alone names a top-level one
-        // (issue #1053). A walk cut short has no chain, and falls back to Type.Name.
+        // (issue #1053). A walk cut short, or a parent that does not list
+        // the level below it, has no confirmed chain and falls back to Type.Name.
         if (eObj instanceof Subsystem)
         {
-            String chain = SubsystemUtils.lineage((Subsystem) eObj).chainFqn();
+            String chain = SubsystemUtils.confirmedChainFqn((Subsystem) eObj);
             if (chain != null)
             {
                 return chain;

@@ -248,4 +248,25 @@ public class MetadataPropertyApplierTest
             MetadataPropertyApplier.namesakeRefusal(scope, MdClassPackage.Literals.FUNCTIONAL_OPTION__CONTENT,
                 "content", "Subsystem.Orders"));
     }
+
+    @Test
+    public void subsystemHierarchyLinksDoNotTakeTheNestedChain()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        Subsystem orders = nested("Orders", nested("Sales", null, config), config);
+        MetadataScope scope = MetadataScope.ofConfiguration(config);
+        String chain = "Subsystem.Sales.Subsystem.Orders";
+
+        assertNull("parentSubsystem keeps the master not-found for a chain", MetadataPropertyApplier
+            .resolveReferenceTarget(scope, null, chain, MdClassPackage.Literals.SUBSYSTEM__PARENT_SUBSYSTEM));
+        assertNull("subsystems keeps the master not-found for a chain", MetadataPropertyApplier
+            .resolveReferenceTarget(scope, null, chain, MdClassPackage.Literals.SUBSYSTEM__SUBSYSTEMS));
+        assertSame("a top-level value still resolves for the hierarchy links", config.getSubsystems().get(0),
+            MetadataPropertyApplier.resolveReferenceTarget(scope, null, "Subsystem.Sales",
+                MdClassPackage.Literals.SUBSYSTEM__PARENT_SUBSYSTEM));
+        assertSame("FunctionalOption.content resolves the chain", orders, MetadataPropertyApplier
+            .resolveReferenceTarget(scope, null, chain, MdClassPackage.Literals.FUNCTIONAL_OPTION__CONTENT));
+        assertNull("no namesake hint on a hierarchy link", MetadataPropertyApplier.namesakeRefusal(scope,
+            MdClassPackage.Literals.SUBSYSTEM__PARENT_SUBSYSTEM, "parentSubsystem", "Subsystem.Orders"));
+    }
 }

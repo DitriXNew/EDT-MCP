@@ -106,6 +106,21 @@ public class EObjectInspectorTest
         assertEquals("Subsystem.Sales", EObjectInspector.formatReference(top)); //$NON-NLS-1$
     }
 
+    @Test
+    public void testFormatReferenceInconsistentSubsystemLinksDoNotInventAChain()
+    {
+        com._1c.g5.v8.dt.metadata.mdclass.Subsystem sales = MdClassFactory.eINSTANCE.createSubsystem();
+        sales.setName("Sales"); //$NON-NLS-1$
+        com._1c.g5.v8.dt.metadata.mdclass.Subsystem planning = MdClassFactory.eINSTANCE.createSubsystem();
+        planning.setName("Planning"); //$NON-NLS-1$
+        com._1c.g5.v8.dt.metadata.mdclass.Subsystem stray = MdClassFactory.eINSTANCE.createSubsystem();
+        stray.setName("Stray"); //$NON-NLS-1$
+        // Sales lists Stray, but Stray's back-reference names Planning, which does not list it.
+        sales.getSubsystems().add(stray);
+        stray.setParentSubsystem(planning);
+        assertEquals("Subsystem.Stray", EObjectInspector.formatReference(stray)); //$NON-NLS-1$
+    }
+
     // ==================== getCleanClassName ====================
 
     @Test
