@@ -31,6 +31,9 @@ final class ForwardedCalls
 
     static final int MARK_LIMIT = 256;
 
+    /** The longest id key a mark keeps (see {@code McpServer.EARLY_CANCELLATION_MAX_ID_CHARS}). */
+    static final int MARK_MAX_ID_CHARS = 1024;
+
     private sealed interface Slot permits Call, Mark { }
 
     /** A cancellation that arrived before its call, with its arrival time in ms. */
@@ -169,6 +172,10 @@ final class ForwardedCalls
             {
                 return new Mark(now);
             }
+            if (idKey.length() > MARK_MAX_ID_CHARS)
+            {
+                return null;
+            }
             // Reserve before inserting, so concurrent cancellations of different ids cannot overshoot the bound.
             if (marks.incrementAndGet() > MARK_LIMIT)
             {
@@ -226,7 +233,8 @@ final class ForwardedCalls
         JsonPrimitive primitive = id.getAsJsonPrimitive();
         if (primitive.isNumber())
         {
-            return "n:" + primitive.getAsBigDecimal().stripTrailingZeros().toPlainString(); //$NON-NLS-1$
+            // toString keeps the exponent: toPlainString would write out every digit of an id like 1e100000000.
+            return "n:" + primitive.getAsBigDecimal().stripTrailingZeros().toString(); //$NON-NLS-1$
         }
         return primitive.isString() ? "s:" + primitive.getAsString() : null; //$NON-NLS-1$
     }

@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.Test;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
 
 /** The proxy's tickets for forwarded calls: early marks, their lifetime and bound, and the cancel/send order. */
@@ -132,6 +133,24 @@ public class ForwardedCallsTest
         // docs/clients.md and proxy/README.md promise these two numbers.
         assertEquals(10_000L, ForwardedCalls.MARK_TTL_MS);
         assertEquals(256, ForwardedCalls.MARK_LIMIT);
+    }
+
+    @Test(timeout = 5000)
+    public void anExponentIdIsKeyedWithoutWritingOutItsDigits()
+    {
+        JsonElement id = com.google.gson.JsonParser.parseString("1e100000000");
+        assertEquals("n:1E+100000000", ForwardedCalls.idKey(id));
+        assertEquals("equal numbers share a key", ForwardedCalls.idKey(com.google.gson.JsonParser.parseString("100")),
+            ForwardedCalls.idKey(com.google.gson.JsonParser.parseString("1.00e2")));
+    }
+
+    @Test
+    public void anOversizedIdLeavesNoMark()
+    {
+        ForwardedCalls calls = new ForwardedCalls();
+        String huge = "x".repeat(ForwardedCalls.MARK_MAX_ID_CHARS);
+        calls.cancel("s", new JsonPrimitive(huge));
+        assertNotNull("no mark keeps an id that long", calls.open("s", new JsonPrimitive(huge), backend));
     }
 
     @Test

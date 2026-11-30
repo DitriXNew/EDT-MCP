@@ -94,6 +94,13 @@ public class McpServer
 
     private static final int EARLY_CANCELLATION_LIMIT = 256;
 
+    /**
+     * The longest string request id an early-cancellation mark keeps. A mark holds its id; a longer one -
+     * no client needs it - would let 256 marks hold megabytes each. Such a cancellation still reaches a
+     * call that is already registered.
+     */
+    static final int EARLY_CANCELLATION_MAX_ID_CHARS = 1024;
+
     /** How many tool operations the HTTP transport runs at once. */
     public static final int TOOL_EXECUTION_PERMITS = 8;
 
@@ -786,6 +793,10 @@ public class McpServer
             {
                 // A repeated cancellation refreshes its mark rather than adding one.
                 return new Cancelled(now);
+            }
+            if (k.get(1) instanceof String text && text.length() > EARLY_CANCELLATION_MAX_ID_CHARS)
+            {
+                return null;
             }
             // Reserve before inserting, so concurrent cancellations of different ids cannot overshoot the bound.
             if (cancellationMarks.incrementAndGet() > EARLY_CANCELLATION_LIMIT)

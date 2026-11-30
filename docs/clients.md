@@ -114,7 +114,8 @@ This holds over HTTP, stdio and the Multi-EDT proxy, which forwards the cancella
 runs the call, under that client's own session there (not to an EDT that issues no sessions: there it
 could reach another client's call). Over HTTP and the proxy a cancellation may also
 arrive before its call (concurrent requests can overtake each other): the call then never starts, as
-long as it follows within 10 s and fewer than 256 such cancellations are pending; one the proxy stops
+long as it follows within 10 s, fewer than 256 such cancellations are pending and its id is at most
+1024 characters long; one the proxy stops
 never reaches EDT and has no `get_mcp_history` row. Over stdio the bridge
 forwards a cancellation only for a request it has already sent to EDT. A tool call does not hold an HTTP request thread while it runs,
 so EDT answers a cancellation, `ping` or `tools/list` even when every tool slot is busy. EDT runs at

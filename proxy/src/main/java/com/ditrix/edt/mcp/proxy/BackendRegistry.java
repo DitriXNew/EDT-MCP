@@ -263,6 +263,17 @@ public final class BackendRegistry
         return snapshot.live;
     }
 
+    /**
+     * Returns every backend this registry has created - live or missed by the latest scan - whose state
+     * (client sessions above all) survives refreshes.
+     *
+     * @return a snapshot list; never {@code null}
+     */
+    List<Backend> known()
+    {
+        return List.copyOf(backendsByPort.values());
+    }
+
     /** One immutable view keeps workspace identity and projects on the same discovery snapshot. */
     List<BackendView> backendViews()
     {

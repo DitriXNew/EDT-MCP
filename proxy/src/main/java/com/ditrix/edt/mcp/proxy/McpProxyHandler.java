@@ -275,7 +275,9 @@ public final class McpProxyHandler implements HttpHandler
         // client that is already gone cannot skip it, and run off this worker thread.
         if (sessionId != null)
         {
-            for (Backend backend : registry.live())
+            // Every backend the registry knows, not only the live ones: a backend a scan missed for a moment
+            // keeps its client sessions until it is closed here.
+            for (Backend backend : registry.known())
             {
                 backend.closeClientSessionLater(sessionId);
             }
@@ -546,24 +548,38 @@ public final class McpProxyHandler implements HttpHandler
     {
         boolean isToolCall = METHOD_TOOLS_CALL.equals(jsonRpcMethod);
         ProjectRouter.RouteResult route = router.route(jsonRpcMethod, requestJson);
+        String proxySession = exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID);
+        JsonElement id = requestJson.get(KEY_ID);
+        ForwardedCalls.Call local = null;
         if (isToolCall && route.kind != ProjectRouter.RouteResult.Kind.BACKEND)
         {
             // A tool call the proxy serves itself (the list_projects fan-out, a router tool, a routing error)
-            // honours an early cancellation too; once it runs, there is no single backend to forward one to.
-            String proxySession = exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID);
-            JsonElement id = requestJson.get(KEY_ID);
-            ForwardedCalls.Call ticket = forwarded.open(proxySession, id, null);
-            if (ticket != null)
-            {
-                forwarded.close(proxySession, id, ticket);
-            }
-            // Also a cancellation that reached the ticket between open and close: the call has not begun.
-            if (ticket == null || ticket.isCancelled())
+            // stays registered until it is answered: a cancellation before it ends it with an empty 202, and
+            // one while it runs suppresses its answer - there is no single backend to forward one to.
+            local = forwarded.open(proxySession, id, null);
+            if (local == null)
             {
                 endCancelled(exchange);
                 return;
             }
         }
+        try
+        {
+            answerRouted(exchange, route, isToolCall, rawBody, requestJson, requestId, allowStructuredContent, local);
+        }
+        finally
+        {
+            if (local != null)
+            {
+                forwarded.close(proxySession, id, local);
+            }
+        }
+    }
+
+    private void answerRouted(HttpExchange exchange, ProjectRouter.RouteResult route, boolean isToolCall,
+        String rawBody, JsonObject requestJson, Object requestId, boolean allowStructuredContent,
+        ForwardedCalls.Call local) throws IOException
+    {
         switch (route.kind)
         {
             case BACKEND:
@@ -579,19 +595,30 @@ public final class McpProxyHandler implements HttpHandler
                 break;
             case FAN_OUT_LIST_PROJECTS:
                 handleFanOut(exchange, requestId, wantsJsonFormat(requestJson), allowStructuredContent,
-                    WorkspaceRouting.workspacePath(WorkspaceRouting.arguments(requestJson)));
+                    WorkspaceRouting.workspacePath(WorkspaceRouting.arguments(requestJson)), local);
                 break;
             case PROXY_SELF:
-                handleProxySelf(exchange, requestJson, requestId, allowStructuredContent);
+                handleProxySelf(exchange, requestJson, requestId, allowStructuredContent, local);
                 break;
             case ERROR:
             default:
                 String body = isToolCall
                     ? RouterTools.toolCallError(route.errorMessage, requestId, allowStructuredContent)
                     : buildJsonRpcError(ERROR_BACKEND_UNREACHABLE, route.errorMessage, requestId);
-                sendMcpResponse(exchange, 200, body, null);
+                answerLocal(exchange, body, local);
                 break;
         }
+    }
+
+    /** Answers a call the proxy served itself, or ends it with an empty 202 when its client cancelled it. */
+    private void answerLocal(HttpExchange exchange, String body, ForwardedCalls.Call local) throws IOException
+    {
+        if (local != null && local.isCancelled())
+        {
+            endCancelled(exchange);
+            return;
+        }
+        sendMcpResponse(exchange, 200, body, null);
     }
 
     /**
@@ -833,7 +860,7 @@ public final class McpProxyHandler implements HttpHandler
      * itself, so the backends never saw the capability and the gate has to be applied here.
      */
     private void handleFanOut(HttpExchange exchange, Object requestId, boolean jsonFormat,
-        boolean allowStructuredContent, String workspacePath) throws IOException
+        boolean allowStructuredContent, String workspacePath, ForwardedCalls.Call local) throws IOException
     {
         List<Backend> live = registry.backendViews().stream()
             .filter(view -> workspacePath == null || workspacePath.equals(view.workspacePath()))
@@ -872,20 +899,19 @@ public final class McpProxyHandler implements HttpHandler
         {
             registry.refresh();
         }
-        sendMcpResponse(exchange, 200,
-            FanOut.mergeListProjects(responses, requestId, jsonFormat, allowStructuredContent,
-                authenticationFailures), null);
+        answerLocal(exchange, FanOut.mergeListProjects(responses, requestId, jsonFormat, allowStructuredContent,
+            authenticationFailures), local);
     }
 
     /** Answers {@code router_status} / {@code router_refresh} itself via {@link RouterTools}. */
     private void handleProxySelf(HttpExchange exchange, JsonObject requestJson, Object requestId,
-        boolean allowStructuredContent) throws IOException
+        boolean allowStructuredContent, ForwardedCalls.Call local) throws IOException
     {
         String toolName = Json.str(Json.obj(requestJson, KEY_PARAMS), KEY_NAME);
         String body = ProjectRouter.TOOL_ROUTER_REFRESH.equals(toolName)
             ? RouterTools.routerRefresh(registry, requestId, allowStructuredContent)
             : RouterTools.routerStatus(registry, requestId, allowStructuredContent);
-        sendMcpResponse(exchange, 200, body, null);
+        answerLocal(exchange, body, local);
     }
 
     /**

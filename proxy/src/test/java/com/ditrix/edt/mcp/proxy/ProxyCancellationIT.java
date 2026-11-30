@@ -157,6 +157,26 @@ public class ProxyCancellationIT
     }
 
     @Test
+    public void aFanOutCallCancelledWhileItRunsEndsWithoutItsResult() throws Exception
+    {
+        String session = handshake();
+        FakeBackend.RequestGate gate = backendA.pauseNextRequest();
+        CompletableFuture<HttpResponse<String>> call = post(session, listProjects(19));
+        try
+        {
+            assertTrue("the fan-out reached a backend", gate.entered.await(5, TimeUnit.SECONDS));
+            assertEmpty202(post(session, cancellation(19)).get(5, TimeUnit.SECONDS));
+        }
+        finally
+        {
+            gate.close();
+        }
+        assertEmpty202(call.get(10, TimeUnit.SECONDS));
+        HttpResponse<String> next = post(session, listProjects(20)).get(10, TimeUnit.SECONDS);
+        assertEquals("no mark was left behind for a later call", 200, next.statusCode());
+    }
+
+    @Test
     public void aCallCancelledWhileItsBackendSessionIsBeingOpenedIsNeverSent() throws Exception
     {
         String session = handshake();

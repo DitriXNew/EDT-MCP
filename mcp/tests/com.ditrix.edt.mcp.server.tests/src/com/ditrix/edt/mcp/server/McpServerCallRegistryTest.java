@@ -78,6 +78,20 @@ public class McpServerCallRegistryTest
     }
 
     @Test
+    public void anOversizedIdLeavesNoMarkButStillReachesARegisteredCall()
+    {
+        McpServer server = new McpServer();
+        String huge = "x".repeat(McpServer.EARLY_CANCELLATION_MAX_ID_CHARS + 1);
+        server.cancelToolCall("s", huge);
+        assertTrue("no mark keeps an id that long", server.registerToolCall("s", call(huge)));
+        ActiveToolCall registered = call("y".repeat(McpServer.EARLY_CANCELLATION_MAX_ID_CHARS + 1));
+        assertTrue(server.registerToolCall("s", registered));
+        assertTrue("a registered call is still reached",
+            server.cancelToolCall("s", "y".repeat(McpServer.EARLY_CANCELLATION_MAX_ID_CHARS + 1)));
+        assertTrue(registered.hasResponded());
+    }
+
+    @Test
     public void cancellationAfterRegistrationSelectsCancelledOnce()
     {
         McpServer server = new McpServer();
