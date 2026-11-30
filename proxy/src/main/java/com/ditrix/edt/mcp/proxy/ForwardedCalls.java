@@ -42,7 +42,7 @@ final class ForwardedCalls
     /** A forwarded call; also the {@link Backend.Dispatch} that learns its backend session. */
     static final class Call implements Slot, Backend.Dispatch
     {
-        private final Backend backend;
+        private Backend backend;
         private boolean cancelled;
         private boolean sent;
         private String backendSession;
@@ -91,6 +91,24 @@ final class ForwardedCalls
         {
             onCancel = end;
             return !cancelled;
+        }
+
+        /**
+         * Hands a call registered before its route was known to the backend that will run it: from now on a
+         * cancellation is forwarded there, and the backend's answer ends the exchange.
+         *
+         * @param target the backend
+         * @return false when the call was already cancelled (its exchange is ended): it must not be forwarded
+         */
+        synchronized boolean handOff(Backend target)
+        {
+            if (cancelled)
+            {
+                return false;
+            }
+            backend = target;
+            onCancel = null;
+            return true;
         }
 
         /** @return true for the one caller that may answer the exchange: the result or the cancellation */
@@ -219,6 +237,7 @@ final class ForwardedCalls
         boolean sent;
         String session;
         Runnable end;
+        Backend backendOfTarget;
         synchronized (target)
         {
             if (target.cancelled)
@@ -231,6 +250,7 @@ final class ForwardedCalls
             sent = target.sent;
             session = target.backendSession;
             end = target.onCancel;
+            backendOfTarget = target.backend;
         }
         if (end != null)
         {
@@ -239,7 +259,7 @@ final class ForwardedCalls
         }
         // A session-less backend cannot tell clients apart: a cancellation sent there could end another
         // client's call with the same id, so it is not forwarded.
-        return sent && session != null ? new Target(target.backend, session) : null;
+        return sent && session != null ? new Target(backendOfTarget, session) : null;
     }
 
     private void pruneMarks(long now)
@@ -273,10 +293,11 @@ final class ForwardedCalls
     }
 
     /**
-     * The key of a JSON number: its digits without trailing zeros and its exponent, so equal numbers ({@code 100},
-     * {@code 1.00e2}) share one. Built from text, never by expanding the number ({@code 1e100000000}) or by
-     * {@code BigDecimal} arithmetic, which overflows its scale ({@code 100e2147483647}); a literal that does not
-     * even parse keys by its own text.
+     * The key of a JSON number. An integral value that fits in a {@code long} is keyed by that {@code long}, so
+     * {@code 100}, {@code 100.0} and {@code 1e2} share a key; every other number is keyed by its raw text. A
+     * client correlates a cancellation by echoing its own request id, so the spelling matches; equal exotic
+     * spellings such as {@code 1e2147483649} and {@code 100e2147483647} deliberately do not. Total: nothing is
+     * expanded and nothing throws.
      */
     static String numberKey(JsonPrimitive number)
     {
@@ -287,18 +308,16 @@ final class ForwardedCalls
             {
                 return "n:0"; //$NON-NLS-1$
             }
-            String digits = value.unscaledValue().abs().toString();
-            int end = digits.length();
-            while (digits.charAt(end - 1) == '0')
+            // At most 19 integer digits: anything longer cannot be a long, and is never expanded to find out.
+            if ((long) value.precision() - value.scale() <= 19)
             {
-                end--;
+                return "n:" + value.longValueExact(); //$NON-NLS-1$
             }
-            long exponent = (long) (digits.length() - end) - value.scale();
-            return "n:" + (value.signum() < 0 ? "-" : "") + digits.substring(0, end) + "e" + exponent; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         }
-        catch (RuntimeException e)
+        catch (ArithmeticException | NumberFormatException e)
         {
-            return "r:" + number.getAsString(); //$NON-NLS-1$
+            // a fraction, or a long overflow: keyed by its text below
         }
+        return "r:" + number.getAsString(); //$NON-NLS-1$
     }
 }

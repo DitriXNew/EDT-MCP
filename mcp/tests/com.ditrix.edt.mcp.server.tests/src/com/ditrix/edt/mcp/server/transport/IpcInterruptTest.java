@@ -47,6 +47,10 @@ public class IpcInterruptTest extends StdioTestSupport
             stage.release.countDown(); f.awaitWaiter(active); p.barrier(); p.assertIds(71, "barrier");
             assertFalse(stage.interrupted.get());
             assertEquals(1, f.history.snapshot().stream().filter(r -> TOOL.equals(r.getToolName())).count());
+            // The signal ended the delivery long ago; the worker attaches the late outcome when the tool returns.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (f.history.snapshot().stream().filter(r -> TOOL.equals(r.getToolName())).findFirst().orElseThrow()
+                .getBackgroundOutcome() == null && System.nanoTime() < deadline) { Thread.sleep(10); }
             assertEquals("success", f.history.snapshot().stream().filter(r -> TOOL.equals(r.getToolName()))
                 .findFirst().orElseThrow().getBackgroundOutcome().getStatus());
         }

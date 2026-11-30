@@ -547,15 +547,15 @@ public final class McpProxyHandler implements HttpHandler
         Object requestId, boolean allowStructuredContent) throws IOException
     {
         boolean isToolCall = METHOD_TOOLS_CALL.equals(jsonRpcMethod);
-        ProjectRouter.RouteResult route = router.route(jsonRpcMethod, requestJson);
         String proxySession = exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID);
         JsonElement id = requestJson.get(KEY_ID);
         ForwardedCalls.Call local = null;
-        if (isToolCall && route.kind != ProjectRouter.RouteResult.Kind.BACKEND)
+        if (isToolCall)
         {
-            // A tool call the proxy serves itself (the list_projects fan-out, a router tool, a routing error)
-            // stays registered until it is answered: a cancellation before it ends it with an empty 202, and
-            // one while it runs suppresses its answer - there is no single backend to forward one to.
+            // Registered before its route is resolved - that can rescan the backends and take seconds. Until the
+            // call is handed to a backend, a cancellation ends it at once with an empty 202; a tool call the
+            // proxy serves itself (the list_projects fan-out, a router tool, a routing error) stays so until it
+            // is answered, its late answer suppressed - there is no single backend to forward one to.
             local = forwarded.open(proxySession, id, null);
             ForwardedCalls.Call call = local;
             if (call == null || !call.onCancel(() -> {
@@ -575,6 +575,12 @@ public final class McpProxyHandler implements HttpHandler
         }
         try
         {
+            ProjectRouter.RouteResult route = router.route(jsonRpcMethod, requestJson);
+            if (local != null && route.kind == ProjectRouter.RouteResult.Kind.BACKEND && !local.handOff(route.backend))
+            {
+                // Cancelled while its route was resolved: the cancellation already ended the exchange.
+                return;
+            }
             answerRouted(exchange, route, isToolCall, rawBody, requestJson, requestId, allowStructuredContent, local);
         }
         finally
@@ -595,7 +601,7 @@ public final class McpProxyHandler implements HttpHandler
             case BACKEND:
                 if (isToolCall)
                 {
-                    forwardToolCall(exchange, route.backend, rawBody, requestJson, requestId, allowStructuredContent);
+                    forwardToolCall(exchange, route.backend, rawBody, requestJson, requestId, allowStructuredContent, local);
                 }
                 else
                 {
@@ -736,26 +742,12 @@ public final class McpProxyHandler implements HttpHandler
      * can follow it to the backend. A call its session cancelled before it arrived is not forwarded.
      */
     private void forwardToolCall(HttpExchange exchange, Backend backend, String rawBody, JsonObject requestJson,
-        Object requestId, boolean allowStructuredContent) throws IOException
+        Object requestId, boolean allowStructuredContent, ForwardedCalls.Call call) throws IOException
     {
-        String proxySession = exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID);
-        JsonElement id = requestJson.get(KEY_ID);
-        ForwardedCalls.Call call = forwarded.open(proxySession, id, backend);
-        if (call == null)
-        {
-            endCancelled(exchange);
-            return;
-        }
-        try
-        {
-            forwardToBackend(exchange, backend, WorkspaceRouting.backendRequest(rawBody, requestJson),
-                WorkspaceRouting.workspacePath(WorkspaceRouting.arguments(requestJson)), true, requestId,
-                allowStructuredContent, call, proxySession);
-        }
-        finally
-        {
-            forwarded.close(proxySession, id, call);
-        }
+        // The call was registered by handleRouted and handed to this backend there; it closes it too.
+        forwardToBackend(exchange, backend, WorkspaceRouting.backendRequest(rawBody, requestJson),
+            WorkspaceRouting.workspacePath(WorkspaceRouting.arguments(requestJson)), true, requestId,
+            allowStructuredContent, call, exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID));
     }
 
     /**

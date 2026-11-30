@@ -135,25 +135,30 @@ public class ForwardedCallsTest
         assertEquals(256, ForwardedCalls.MARK_LIMIT);
     }
 
+    /** The rule: an integral value that fits in a long keys by that long, every other number by its raw text. */
     @Test(timeout = 5000)
-    public void anExponentIdIsKeyedWithoutWritingOutItsDigits()
+    public void numbersKeyByTheirLongValueOrElseByTheirText()
     {
-        JsonElement id = com.google.gson.JsonParser.parseString("1e100000000");
-        assertEquals("n:1e100000000", ForwardedCalls.idKey(id));
-        assertEquals("equal numbers share a key", ForwardedCalls.idKey(com.google.gson.JsonParser.parseString("100")),
-            ForwardedCalls.idKey(com.google.gson.JsonParser.parseString("1.00e2")));
-        assertEquals("n:-12e-1", ForwardedCalls.idKey(com.google.gson.JsonParser.parseString("-1.20")));
-        assertEquals("n:0", ForwardedCalls.idKey(com.google.gson.JsonParser.parseString("0.000")));
-    }
-
-    @Test(timeout = 5000)
-    public void anExponentBeyondTheScaleRangeStillHasAKey()
-    {
-        // stripTrailingZeros() throws on this valid number: its scale would underflow.
-        assertEquals("n:1e2147483649", ForwardedCalls.idKey(com.google.gson.JsonParser.parseString("100e2147483647")));
+        assertEquals("n:100", key("100"));
+        assertEquals("100.0 and 1e2 are the same long", key("100"), key("100.0"));
+        assertEquals(key("100"), key("1e2"));
+        assertEquals("n:-7", key("-7"));
+        assertEquals("n:0", key("0.000"));
+        assertEquals("a fraction keys by its text", "r:1.5", key("1.5"));
+        assertEquals("beyond a long: by its text", "r:9223372036854775808", key("9223372036854775808"));
+        // Never expanded, never thrown on - and equal exotic spellings deliberately do not match.
+        assertEquals("r:1e100000000", key("1e100000000"));
+        assertEquals("r:100e2147483647", key("100e2147483647"));
+        assertEquals("r:1e2147483649", key("1e2147483649"));
         ForwardedCalls calls = new ForwardedCalls();
         assertNull(calls.cancel("s", com.google.gson.JsonParser.parseString("100e2147483647")));
-        assertNull("the mark is found again", calls.open("s", com.google.gson.JsonParser.parseString("100e2147483647"), backend));
+        assertNull("the same spelling finds its mark", calls.open("s", com.google.gson.JsonParser.parseString("100e2147483647"), backend));
+    }
+
+    private static String key(String literal)
+    {
+        JsonElement id = com.google.gson.JsonParser.parseString(literal);
+        return ForwardedCalls.idKey(id);
     }
 
     @Test

@@ -202,7 +202,7 @@ public class StdioRelayTest extends StdioTestSupport
                 assertTrue("the tool must start", started.await(5, TimeUnit.SECONDS));
                 // A JSON-RPC id is a string or a number; none of these names a request.
                 // 100e2147483647 is a valid number whose BigDecimal scale overflows when its zeros are stripped.
-                for (String bad : List.of("null", "[]", "{}", "true", "100e2147483647"))
+                for (String bad : List.of("null", "[]", "{}", "true", "100e2147483647", "1e2147483649"))
                 {
                     bootstrap.accept("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":"
                         + bad + "}}");

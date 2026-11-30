@@ -439,23 +439,21 @@ public final class StdioBootstrap implements AutoCloseable
         return primitive.isString() ? "s:" + primitive.getAsString() : null;
     }
     /**
-     * Digits without trailing zeros plus the exponent, so equal numbers share a key. Built from text: BigDecimal
-     * arithmetic overflows its scale on a valid id like {@code 100e2147483647}, and that must not stop the bridge.
-     * A literal that does not even parse keys by its own text.
+     * An integral value that fits in a {@code long} is keyed by that {@code long} ({@code 100}, {@code 100.0} and
+     * {@code 1e2} share a key); every other number by its raw text. A client echoes its own request id, so the
+     * spelling matches; equal exotic spellings ({@code 1e2147483649}, {@code 100e2147483647}) deliberately do not.
+     * Total: nothing is expanded and nothing throws, so a valid id can never stop the bridge.
      */
     static String numberKey(com.google.gson.JsonPrimitive number)
     {
         try
         {
-            java.math.BigDecimal value = number.getAsBigDecimal();
+            var value = number.getAsBigDecimal();
             if (value.signum() == 0) { return "n:0"; }
-            String digits = value.unscaledValue().abs().toString();
-            int end = digits.length();
-            while (digits.charAt(end - 1) == '0') { end--; }
-            long exponent = (long) (digits.length() - end) - value.scale();
-            return "n:" + (value.signum() < 0 ? "-" : "") + digits.substring(0, end) + "e" + exponent;
+            if ((long) value.precision() - value.scale() <= 19) { return "n:" + value.longValueExact(); }
         }
-        catch (RuntimeException e) { return "r:" + number.getAsString(); }
+        catch (ArithmeticException | NumberFormatException e) { /* a fraction or a long overflow: raw text below */ }
+        return "r:" + number.getAsString();
     }
     public static String success(JsonElement id, JsonElement result)
     {

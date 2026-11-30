@@ -357,7 +357,7 @@ Two extra tools are injected into `tools/list` (both take no parameters):
 |------------------------|-----------------------------------------------------------------------------|
 | `GET /health`          | `200` with `{"status":"ok","role":"proxy","backends":<live count>}`  |
 | `POST /mcp`            | Requires the proxy token when configured; MCP Streamable HTTP with SSE `data:` frames and `Mcp-Session-Id` |
-| `DELETE /mcp`          | Requires the same authentication as POST; closes the client's session **on the proxy**; backend sessions are untouched |
+| `DELETE /mcp`          | Requires the same authentication as POST; closes the client's session on the proxy and the backend sessions opened for it (one still used by a request closes when that request ends) |
 | `POST /admin/shutdown` | Requires the proxy token when configured and an immediate loopback TCP peer: `200 {"status":"stopping"}` then graceful shutdown; authenticated non-loopback peers get `403`; other authenticated HTTP methods get `405`. Reverse proxies must never forward this path. This is the `stop` subcommand's target. |
 
 ## Zero-backend behaviour

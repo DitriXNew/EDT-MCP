@@ -157,6 +157,27 @@ public class ProxyCancellationIT
     }
 
     @Test
+    public void aCallCancelledWhileItsRouteIsBeingResolvedEndsAtOnceAndIsNeverSent() throws Exception
+    {
+        String session = handshake();
+        // A project no cache knows: routing rescans the backends first. Hold that scan at backend A.
+        FakeBackend.RequestGate gate = backendA.pauseNextRequest();
+        CompletableFuture<HttpResponse<String>> call = post(session, waitingCall(21, "ProjectNotYetKnown"));
+        try
+        {
+            assertTrue("the route lookup rescans", gate.entered.await(5, TimeUnit.SECONDS));
+            assertEmpty202(post(session, cancellation(21)).get(5, TimeUnit.SECONDS));
+            assertEmpty202(call.get(5, TimeUnit.SECONDS));
+        }
+        finally
+        {
+            gate.close();
+        }
+        Thread.sleep(300);
+        assertEquals("never sent to a backend", 0, backendA.waitingCalls() + backendB.waitingCalls());
+    }
+
+    @Test
     public void aFanOutCallCancelledWhileItRunsEndsWithoutItsResult() throws Exception
     {
         String session = handshake();
