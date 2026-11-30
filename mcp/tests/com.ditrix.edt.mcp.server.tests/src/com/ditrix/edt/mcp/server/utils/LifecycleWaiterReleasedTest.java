@@ -202,7 +202,7 @@ public class LifecycleWaiterReleasedTest
      * The failure is delivered through a private job manager, not the shared platform one: the real
      * manager runs the job and its listeners on pool threads whose latency under a loaded runner is
      * unbounded, which made a wall-clock bound on the whole round trip flaky. Here the only timing is
-     * the waiter's own 1 s re-poll, far below the 60 s budget and the 30 s guard.
+     * the waiter's own 1 s re-poll, far below the 600 s budget and the 30 s guards.
      */
     @Test
     public void testAFailedRestartJobEndsTheWaitInsteadOfSpendingTheBudget() throws Exception
@@ -223,21 +223,26 @@ public class LifecycleWaiterReleasedTest
         when(done.getResult()).thenReturn(new Status(IStatus.ERROR, "test", "restart failed"));
         AtomicBoolean result = new AtomicBoolean(true);
         AtomicReference<Throwable> error = new AtomicReference<>();
+        // The budget dwarfs every guard below (30 s parking + 30 s join), so a waiter that ignores
+        // the failure cannot time out within the test's own limits and pass by accident.
+        final long budgetMillis = 600_000;
+        Thread waiting = null;
         try (RestartJobFailureSignal failure = new RestartJobFailureSignal(manager, job::equals))
         {
             ArgumentCaptor<IJobChangeListener> captor = ArgumentCaptor.forClass(IJobChangeListener.class);
             verify(manager).addJobChangeListener(captor.capture());
             events.fire(NAME, ProjectStopType.CLEAN, ServiceState.STOPPED);
-            Thread waiting = new Thread(() -> {
+            waiting = new Thread(() -> {
                 try
                 {
-                    result.set(waiter.await(60_000, failure));
+                    result.set(waiter.await(budgetMillis, failure));
                 }
                 catch (Throwable e)
                 {
                     error.set(e);
                 }
             }, "lifecycle-waiter-test");
+            waiting.setDaemon(true);
             waiting.start();
             // Fire the failure only once the waiter is parked in its STARTED phase, so the wait
             // really has to be ended by the event and not by an already-set flag.
@@ -250,15 +255,22 @@ public class LifecycleWaiterReleasedTest
             long start = System.nanoTime();
             captor.getValue().done(done);
             waiting.join(30_000);
-            assertFalse("the wait must end on the failure, not spend its 60 s budget", waiting.isAlive());
-            assertTrue("a failed restart must end the wait within a re-poll or two",
-                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 30_000);
+            assertFalse("the wait must end on the failure, not spend its 600 s budget", waiting.isAlive());
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertTrue("a failed restart must end the wait within a re-poll or two, took " + elapsedMillis,
+                elapsedMillis < 30_000);
+            assertTrue("only a small part of the budget may be spent", elapsedMillis < budgetMillis / 10);
             assertNull(error.get());
             assertFalse(result.get());
             assertTrue(failure.hasFailed());
         }
         finally
         {
+            if (waiting != null)
+            {
+                waiting.interrupt();
+                waiting.join(10_000);
+            }
             waiter.cleanup();
         }
         events.removedOnce();
