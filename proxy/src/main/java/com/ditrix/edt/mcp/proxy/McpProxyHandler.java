@@ -557,8 +557,18 @@ public final class McpProxyHandler implements HttpHandler
             // stays registered until it is answered: a cancellation before it ends it with an empty 202, and
             // one while it runs suppresses its answer - there is no single backend to forward one to.
             local = forwarded.open(proxySession, id, null);
-            if (local == null)
+            ForwardedCalls.Call call = local;
+            if (call == null || !call.onCancel(() -> {
+                if (call.claimAnswer())
+                {
+                    endCancelled(exchange);
+                }
+            }))
             {
+                if (call != null)
+                {
+                    forwarded.close(proxySession, id, call);
+                }
                 endCancelled(exchange);
                 return;
             }
@@ -610,12 +620,14 @@ public final class McpProxyHandler implements HttpHandler
         }
     }
 
-    /** Answers a call the proxy served itself, or ends it with an empty 202 when its client cancelled it. */
+    /**
+     * Answers a call the proxy served itself - unless its cancellation already ended the exchange with an empty
+     * 202 (see {@link ForwardedCalls.Call#onCancel}): only one of the two answers it.
+     */
     private void answerLocal(HttpExchange exchange, String body, ForwardedCalls.Call local) throws IOException
     {
-        if (local != null && local.isCancelled())
+        if (local != null && !local.claimAnswer())
         {
-            endCancelled(exchange);
             return;
         }
         sendMcpResponse(exchange, 200, body, null);

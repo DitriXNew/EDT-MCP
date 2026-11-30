@@ -139,18 +139,33 @@ public class ForwardedCallsTest
     public void anExponentIdIsKeyedWithoutWritingOutItsDigits()
     {
         JsonElement id = com.google.gson.JsonParser.parseString("1e100000000");
-        assertEquals("n:1E+100000000", ForwardedCalls.idKey(id));
+        assertEquals("n:1e100000000", ForwardedCalls.idKey(id));
         assertEquals("equal numbers share a key", ForwardedCalls.idKey(com.google.gson.JsonParser.parseString("100")),
             ForwardedCalls.idKey(com.google.gson.JsonParser.parseString("1.00e2")));
+        assertEquals("n:-12e-1", ForwardedCalls.idKey(com.google.gson.JsonParser.parseString("-1.20")));
+        assertEquals("n:0", ForwardedCalls.idKey(com.google.gson.JsonParser.parseString("0.000")));
+    }
+
+    @Test(timeout = 5000)
+    public void anExponentBeyondTheScaleRangeStillHasAKey()
+    {
+        // stripTrailingZeros() throws on this valid number: its scale would underflow.
+        assertEquals("n:1e2147483649", ForwardedCalls.idKey(com.google.gson.JsonParser.parseString("100e2147483647")));
+        ForwardedCalls calls = new ForwardedCalls();
+        assertNull(calls.cancel("s", com.google.gson.JsonParser.parseString("100e2147483647")));
+        assertNull("the mark is found again", calls.open("s", com.google.gson.JsonParser.parseString("100e2147483647"), backend));
     }
 
     @Test
-    public void anOversizedIdLeavesNoMark()
+    public void theIdBoundIsMeasuredOnTheIdItself()
     {
         ForwardedCalls calls = new ForwardedCalls();
-        String huge = "x".repeat(ForwardedCalls.MARK_MAX_ID_CHARS);
-        calls.cancel("s", new JsonPrimitive(huge));
-        assertNotNull("no mark keeps an id that long", calls.open("s", new JsonPrimitive(huge), backend));
+        String longest = "x".repeat(ForwardedCalls.MARK_MAX_ID_CHARS);
+        calls.cancel("s", new JsonPrimitive(longest));
+        assertNull("an id of exactly the bound keeps its mark", calls.open("s", new JsonPrimitive(longest), backend));
+        String tooLong = longest + "x";
+        calls.cancel("s", new JsonPrimitive(tooLong));
+        assertNotNull("no mark keeps a longer id", calls.open("s", new JsonPrimitive(tooLong), backend));
     }
 
     @Test

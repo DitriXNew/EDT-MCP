@@ -846,6 +846,12 @@ public class McpServer
         });
     }
 
+    /** @return how many early-cancellation marks are kept; package-visible for tests */
+    int cancellationMarkCount()
+    {
+        return cancellationMarks.get();
+    }
+
     /** @return how many calls are registered for cancellation; package-visible for tests */
     int registeredCallCount()
     {
@@ -936,7 +942,10 @@ public class McpServer
             // Gson hands ids over as Double, normalized to Long; an integral id built in code must meet it.
             id = ((Number) id).longValue();
         }
-        return session != null && id != null ? List.of(session, id) : null;
+        // A JSON-RPC id is a string or a number; an array or object (Gson's List / Map) names no call, and a
+        // mark must not keep one.
+        boolean validId = id instanceof String || id instanceof Number;
+        return session != null && validId ? List.of(session, id) : null;
     }
 
     /**

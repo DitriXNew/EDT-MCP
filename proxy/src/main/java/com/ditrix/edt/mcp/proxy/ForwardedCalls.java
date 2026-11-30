@@ -77,6 +77,32 @@ final class ForwardedCalls
         {
             return cancelled;
         }
+
+        private Runnable onCancel;
+        private boolean answered;
+
+        /**
+         * For a call the proxy serves itself: what ends its exchange when its client cancels it.
+         *
+         * @param end ends the exchange
+         * @return false when the call was already cancelled: the caller ends it
+         */
+        synchronized boolean onCancel(Runnable end)
+        {
+            onCancel = end;
+            return !cancelled;
+        }
+
+        /** @return true for the one caller that may answer the exchange: the result or the cancellation */
+        synchronized boolean claimAnswer()
+        {
+            if (answered)
+            {
+                return false;
+            }
+            answered = true;
+            return true;
+        }
     }
 
     /** Where a cancellation goes: the backend, under the session its call went out on. */
@@ -172,7 +198,8 @@ final class ForwardedCalls
             {
                 return new Mark(now);
             }
-            if (idKey.length() > MARK_MAX_ID_CHARS)
+            // The id itself, without the two-character type prefix of its key.
+            if (idKey.length() - 2 > MARK_MAX_ID_CHARS)
             {
                 return null;
             }
@@ -191,6 +218,7 @@ final class ForwardedCalls
         }
         boolean sent;
         String session;
+        Runnable end;
         synchronized (target)
         {
             if (target.cancelled)
@@ -202,6 +230,12 @@ final class ForwardedCalls
             target.cancelled = true;
             sent = target.sent;
             session = target.backendSession;
+            end = target.onCancel;
+        }
+        if (end != null)
+        {
+            // A call the proxy serves itself: its client stops waiting now, while its work finishes.
+            end.run();
         }
         // A session-less backend cannot tell clients apart: a cancellation sent there could end another
         // client's call with the same id, so it is not forwarded.
@@ -233,9 +267,38 @@ final class ForwardedCalls
         JsonPrimitive primitive = id.getAsJsonPrimitive();
         if (primitive.isNumber())
         {
-            // toString keeps the exponent: toPlainString would write out every digit of an id like 1e100000000.
-            return "n:" + primitive.getAsBigDecimal().stripTrailingZeros().toString(); //$NON-NLS-1$
+            return numberKey(primitive);
         }
         return primitive.isString() ? "s:" + primitive.getAsString() : null; //$NON-NLS-1$
+    }
+
+    /**
+     * The key of a JSON number: its digits without trailing zeros and its exponent, so equal numbers ({@code 100},
+     * {@code 1.00e2}) share one. Built from text, never by expanding the number ({@code 1e100000000}) or by
+     * {@code BigDecimal} arithmetic, which overflows its scale ({@code 100e2147483647}); a literal that does not
+     * even parse keys by its own text.
+     */
+    static String numberKey(JsonPrimitive number)
+    {
+        try
+        {
+            java.math.BigDecimal value = number.getAsBigDecimal();
+            if (value.signum() == 0)
+            {
+                return "n:0"; //$NON-NLS-1$
+            }
+            String digits = value.unscaledValue().abs().toString();
+            int end = digits.length();
+            while (digits.charAt(end - 1) == '0')
+            {
+                end--;
+            }
+            long exponent = (long) (digits.length() - end) - value.scale();
+            return "n:" + (value.signum() < 0 ? "-" : "") + digits.substring(0, end) + "e" + exponent; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+        catch (RuntimeException e)
+        {
+            return "r:" + number.getAsString(); //$NON-NLS-1$
+        }
     }
 }

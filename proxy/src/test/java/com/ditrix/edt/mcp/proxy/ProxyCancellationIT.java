@@ -166,12 +166,13 @@ public class ProxyCancellationIT
         {
             assertTrue("the fan-out reached a backend", gate.entered.await(5, TimeUnit.SECONDS));
             assertEmpty202(post(session, cancellation(19)).get(5, TimeUnit.SECONDS));
+            // Ended at once, while the fan-out is still held at the backend.
+            assertEmpty202(call.get(5, TimeUnit.SECONDS));
         }
         finally
         {
             gate.close();
         }
-        assertEmpty202(call.get(10, TimeUnit.SECONDS));
         HttpResponse<String> next = post(session, listProjects(20)).get(10, TimeUnit.SECONDS);
         assertEquals("no mark was left behind for a later call", 200, next.statusCode());
     }

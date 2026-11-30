@@ -435,8 +435,27 @@ public final class StdioBootstrap implements AutoCloseable
     {
         if (id == null || !id.isJsonPrimitive()) { return null; }
         var primitive = id.getAsJsonPrimitive();
-        if (primitive.isNumber()) { return "n:" + primitive.getAsBigDecimal().stripTrailingZeros().toString(); }
+        if (primitive.isNumber()) { return numberKey(primitive); }
         return primitive.isString() ? "s:" + primitive.getAsString() : null;
+    }
+    /**
+     * Digits without trailing zeros plus the exponent, so equal numbers share a key. Built from text: BigDecimal
+     * arithmetic overflows its scale on a valid id like {@code 100e2147483647}, and that must not stop the bridge.
+     * A literal that does not even parse keys by its own text.
+     */
+    static String numberKey(com.google.gson.JsonPrimitive number)
+    {
+        try
+        {
+            java.math.BigDecimal value = number.getAsBigDecimal();
+            if (value.signum() == 0) { return "n:0"; }
+            String digits = value.unscaledValue().abs().toString();
+            int end = digits.length();
+            while (digits.charAt(end - 1) == '0') { end--; }
+            long exponent = (long) (digits.length() - end) - value.scale();
+            return "n:" + (value.signum() < 0 ? "-" : "") + digits.substring(0, end) + "e" + exponent;
+        }
+        catch (RuntimeException e) { return "r:" + number.getAsString(); }
     }
     public static String success(JsonElement id, JsonElement result)
     {

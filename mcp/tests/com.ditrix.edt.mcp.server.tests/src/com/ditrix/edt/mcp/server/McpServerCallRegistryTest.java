@@ -92,6 +92,16 @@ public class McpServerCallRegistryTest
     }
 
     @Test
+    public void aCompositeIdLeavesNoMark()
+    {
+        // Gson hands an array or object requestId over as a List / Map: it names no call and must not be kept.
+        McpServer server = new McpServer();
+        assertFalse(server.cancelToolCall("s", java.util.List.of("x".repeat(100))));
+        assertFalse(server.cancelToolCall("s", java.util.Map.of("k", "v")));
+        assertEquals(0, server.cancellationMarkCount());
+    }
+
+    @Test
     public void cancellationAfterRegistrationSelectsCancelledOnce()
     {
         McpServer server = new McpServer();
