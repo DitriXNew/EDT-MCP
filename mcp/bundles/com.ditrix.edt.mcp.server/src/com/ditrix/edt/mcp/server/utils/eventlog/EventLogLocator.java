@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.eclipse.core.resources.IProject;
@@ -21,6 +22,8 @@ import com._1c.g5.v8.dt.platform.services.model.ServerConnectionString;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
+import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport;
+import com.ditrix.edt.mcp.server.utils.StandaloneServerSupport;
 import com.e1c.g5.dt.applications.ApplicationException;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
@@ -44,6 +47,11 @@ import com.e1c.g5.dt.applications.infobases.IInfobaseApplication;
  *     resolution ({@code projectName}/{@code applicationId} are ignored); used for off-host / offline
  *     copies and for SERVER-mode infobases.</li>
  * <li><b>FILE</b> ({@link #TYPE_FILE}) &mdash; resolves {@code <connectionString.file>/1Cv8Log}.</li>
+ * <li><b>STANDALONE_SERVER</b> ({@link #TYPE_STANDALONE_SERVER}) &mdash; a standalone-server (wst-server)
+ *     application serving a FILE database: {@code <databaseDirectory>/1Cv8Log}, the directory through the
+ *     shared {@link StandaloneServerSupport#servedDatabaseDirOrThrow}. A server over an RDBMS has no local
+ *     directory and gets a "pass logDir" error. Without {@code applicationId} such applications are
+ *     candidates only when the project has no ordinary infobase application.</li>
  * <li><b>SERVER</b> &mdash; the log lives inside the 1C cluster data directory ({@code srvinfo}) on the
  *     server host and is NOT derivable from the connection string, so this returns an actionable error
  *     asking the caller to pass {@code logDir} (no default {@code srvinfo} paths are guessed).</li>
@@ -65,6 +73,9 @@ public final class EventLogLocator
 
     /** Echoed {@code infobaseType} for a log resolved from a FILE infobase. */
     public static final String TYPE_FILE = "FILE"; //$NON-NLS-1$
+
+    /** Echoed {@code infobaseType} for a log taken from the database served by a standalone server. */
+    public static final String TYPE_STANDALONE_SERVER = "STANDALONE_SERVER"; //$NON-NLS-1$
 
     /** Echoed {@code infobaseType} for a log supplied directly via a {@code logDir} override. */
     public static final String TYPE_OVERRIDE = "OVERRIDE"; //$NON-NLS-1$
@@ -199,7 +210,42 @@ public final class EventLogLocator
             return Resolution.failed(ApplicationSupport.markInherited(ToolResult.error(stale
                 + " No event log was read.").toJson(), projectName, inheritedFrom, null)); //$NON-NLS-1$
         }
-        return fromInfobaseReference(sel.app.getInfobase()).withInheritedFrom(projectName, inheritedFrom);
+        // An ordinary infobase and a standalone server (wst-server) take the same selection and the same
+        // re-check above; only where the log directory comes from differs.
+        Resolution resolved = sel.app instanceof IInfobaseApplication
+            ? fromInfobaseReference(((IInfobaseApplication)sel.app).getInfobase())
+            : fromStandaloneServer(sel.app);
+        return resolved.withInheritedFrom(projectName, inheritedFrom);
+    }
+
+    /**
+     * Resolves the {@code 1Cv8Log} directory of a standalone-server (wst-server) application:
+     * {@code <databaseDirectory>/1Cv8Log} (validated for existence). A server over an RDBMS, or one whose
+     * directory cannot be read, is an actionable "pass logDir" error.
+     */
+    static Resolution fromStandaloneServer(IApplication app)
+    {
+        String id = app == null ? "" : safe(app.getId()); //$NON-NLS-1$
+        Path dbDir;
+        try
+        {
+            dbDir = StandaloneServerSupport.servedDatabaseDirOrThrow(app);
+        }
+        catch (Exception e)
+        {
+            Activator.logError("get_event_log: could not read the standalone server's database directory", e); //$NON-NLS-1$
+            return Resolution.failed(ToolResult.error(
+                "Could not read the database directory of the standalone server '" + id + "': " //$NON-NLS-1$ //$NON-NLS-2$
+                    + e.getMessage() + "; pass logDir to point at the 1Cv8Log directory directly.").toJson()); //$NON-NLS-1$
+        }
+        if (dbDir == null)
+        {
+            return Resolution.failed(ToolResult.error(
+                "The standalone server '" + id + "' serves a database that is not file-based, so its " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "1Cv8Log directory cannot be located. Pass logDir with the absolute path to the " //$NON-NLS-1$
+                    + "1Cv8Log directory to read it.").toJson()); //$NON-NLS-1$
+        }
+        return validateExistingLogDir(dbDir.resolve(LOG_DIR_NAME), TYPE_STANDALONE_SERVER);
     }
 
     /**
@@ -222,21 +268,28 @@ public final class EventLogLocator
     }
 
     /**
-     * Selects the single target infobase application from the project's application list. When an
-     * {@code applicationId} is given it is looked up exactly; otherwise a lone infobase is used, an
-     * empty list yields a "no infobase / pass logDir" error, and more than one yields an ambiguity
-     * error listing the candidate ids.
+     * Selects the single target application from the project's application list. An explicit
+     * {@code applicationId} is looked up exactly among the ordinary infobase applications and the
+     * standalone-server (wst-server) ones. Without it the choice is made among the ordinary infobases
+     * exactly as before (a lone one is used, more than one is an ambiguity error listing the ids);
+     * standalone-server applications are candidates only when there is no ordinary infobase at all.
+     * With neither, a "no infobase / pass logDir" error.
      */
     static SelectResult selectInfobase(List<IApplication> apps, String applicationId, String projectName)
     {
-        List<IInfobaseApplication> infobases = new ArrayList<>();
+        List<IApplication> infobases = new ArrayList<>();
+        List<IApplication> servers = new ArrayList<>();
         if (apps != null)
         {
             for (IApplication app : apps)
             {
                 if (app instanceof IInfobaseApplication)
                 {
-                    infobases.add((IInfobaseApplication)app);
+                    infobases.add(app);
+                }
+                else if (InfobaseSessionSupport.appliesTo(app))
+                {
+                    servers.add(app);
                 }
             }
         }
@@ -245,11 +298,14 @@ public final class EventLogLocator
         if (hasId)
         {
             String wanted = applicationId.trim();
-            for (IInfobaseApplication ib : infobases)
+            for (List<IApplication> group : Arrays.asList(infobases, servers))
             {
-                if (wanted.equals(ib.getId()))
+                for (IApplication candidate : group)
                 {
-                    return SelectResult.of(ib);
+                    if (wanted.equals(candidate.getId()))
+                    {
+                        return SelectResult.of(candidate);
+                    }
                 }
             }
             return SelectResult.failed(ToolResult.error(
@@ -257,7 +313,8 @@ public final class EventLogLocator
                     + "'. Use get_applications to list available application IDs.").toJson()); //$NON-NLS-1$
         }
 
-        if (infobases.isEmpty())
+        List<IApplication> candidates = infobases.isEmpty() ? servers : infobases;
+        if (candidates.isEmpty())
         {
             return SelectResult.failed(ToolResult.error(
                 "No infobase applications found in project '" + projectName //$NON-NLS-1$
@@ -265,14 +322,15 @@ public final class EventLogLocator
                     + "(see create_infobase) or pass logDir to point at a 1Cv8Log directory " //$NON-NLS-1$
                     + "directly.").toJson()); //$NON-NLS-1$
         }
-        if (infobases.size() > 1)
+        if (candidates.size() > 1)
         {
             return SelectResult.failed(ToolResult.error(
-                "Project '" + projectName + "' has " + infobases.size() //$NON-NLS-1$ //$NON-NLS-2$
-                    + " infobase applications; pass applicationId to select one. Available IDs: " //$NON-NLS-1$
-                    + joinIds(infobases) + " (see get_applications).").toJson()); //$NON-NLS-1$
+                "Project '" + projectName + "' has " + candidates.size() //$NON-NLS-1$ //$NON-NLS-2$
+                    + (infobases.isEmpty() ? " standalone server applications" : " infobase applications") //$NON-NLS-1$ //$NON-NLS-2$
+                    + "; pass applicationId to select one. Available IDs: " //$NON-NLS-1$
+                    + joinIds(candidates) + " (see get_applications).").toJson()); //$NON-NLS-1$
         }
-        return SelectResult.of(infobases.get(0));
+        return SelectResult.of(candidates.get(0));
     }
 
     /**
@@ -349,10 +407,10 @@ public final class EventLogLocator
     }
 
     /** Joins the infobase application ids for an ambiguity message. */
-    private static String joinIds(List<IInfobaseApplication> infobases)
+    private static String joinIds(List<IApplication> infobases)
     {
         StringBuilder ids = new StringBuilder();
-        for (IInfobaseApplication ib : infobases)
+        for (IApplication ib : infobases)
         {
             if (ids.length() > 0)
             {
@@ -427,7 +485,7 @@ public final class EventLogLocator
         }
 
         /**
-         * @return the infobase-type tag ({@link #TYPE_FILE} / {@link #TYPE_OVERRIDE}), or {@code null}
+         * @return the infobase-type tag ({@link #TYPE_FILE} / {@link #TYPE_STANDALONE_SERVER} / {@link #TYPE_OVERRIDE}), or {@code null}
          *         on error
          */
         public String getInfobaseType()
@@ -452,9 +510,9 @@ public final class EventLogLocator
     static final class SelectResult
     {
         final String errorJson;
-        final IInfobaseApplication app;
+        final IApplication app;
 
-        private SelectResult(String errorJson, IInfobaseApplication app)
+        private SelectResult(String errorJson, IApplication app)
         {
             this.errorJson = errorJson;
             this.app = app;
@@ -465,7 +523,7 @@ public final class EventLogLocator
             return new SelectResult(errorJson, null);
         }
 
-        static SelectResult of(IInfobaseApplication app)
+        static SelectResult of(IApplication app)
         {
             return new SelectResult(null, app);
         }

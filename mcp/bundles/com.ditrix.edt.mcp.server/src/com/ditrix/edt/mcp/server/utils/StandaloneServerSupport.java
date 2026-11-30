@@ -10,6 +10,8 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -1059,6 +1061,37 @@ public final class StandaloneServerSupport
             throw new IllegalStateException("the file-backed server's directory is unreadable: " + dir); //$NON-NLS-1$
         }
         return (String)dir;
+    }
+
+    /**
+     * The on-disk directory of the database a wst-server application serves: {@link #moduleOrThrow} then
+     * {@link #databaseDirOrThrow}, the one place that chains the two steps (shared by
+     * {@code delete_infobase}, the branch-binding check and {@code get_event_log}). The caller has
+     * already established that the application is of type {@link #WST_SERVER_APP_TYPE}.
+     *
+     * @param app the standalone-server application (never {@code null})
+     * @return the served database directory, or {@code null} ONLY for an RDBMS-backed server
+     * @throws ReflectiveOperationException when the platform accessors could not be invoked
+     * @throws IllegalStateException when the server exposes no module, or the file-backed server names no
+     *             readable directory
+     */
+    public static Path servedDatabaseDirOrThrow(IApplication app) throws ReflectiveOperationException
+    {
+        Object module = moduleOrThrow(app);
+        if (module == null)
+        {
+            throw new IllegalStateException("the standalone server exposes no module"); //$NON-NLS-1$
+        }
+        String dir = databaseDirOrThrow(module);
+        if (dir == null)
+        {
+            return null;
+        }
+        if (dir.isBlank())
+        {
+            throw new IllegalStateException("the file-backed server names no directory"); //$NON-NLS-1$
+        }
+        return Paths.get(dir.trim());
     }
 
     /**

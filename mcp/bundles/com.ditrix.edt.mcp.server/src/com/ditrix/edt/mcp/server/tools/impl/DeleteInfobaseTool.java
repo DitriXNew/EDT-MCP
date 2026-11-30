@@ -1974,21 +1974,7 @@ public class DeleteInfobaseTool implements IMcpTool
         }
         if (StandaloneServerSupport.WST_SERVER_APP_TYPE.equals(typeId))
         {
-            Object module = StandaloneServerSupport.moduleOrThrow(app);
-            if (module == null)
-            {
-                throw new IllegalStateException("the standalone server exposes no module"); //$NON-NLS-1$
-            }
-            String dir = StandaloneServerSupport.databaseDirOrThrow(module);
-            if (dir == null)
-            {
-                return null;
-            }
-            if (dir.isBlank())
-            {
-                throw new IllegalStateException("the file-backed server names no directory"); //$NON-NLS-1$
-            }
-            return Paths.get(dir);
+            return StandaloneServerSupport.servedDatabaseDirOrThrow(app);
         }
         return null;
     }

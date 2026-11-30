@@ -30,9 +30,12 @@ import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com._1c.g5.v8.dt.platform.services.model.ServerConnectionString;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject;
 import com.ditrix.edt.mcp.server.utils.FakeDependentProjects;
+import com.ditrix.edt.mcp.server.utils.StandaloneServerSupport;
 import com.ditrix.edt.mcp.server.utils.eventlog.EventLogLocator.Resolution;
 import com.ditrix.edt.mcp.server.utils.eventlog.EventLogLocator.SelectResult;
+import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
+import com.e1c.g5.dt.applications.IApplicationType;
 import com.e1c.g5.dt.applications.infobases.IInfobaseApplication;
 
 /**
@@ -366,7 +369,216 @@ public class EventLogLocatorTest
         assertContains(res, "\"inheritedFromProject\":\"Trade\""); //$NON-NLS-1$
     }
 
+    // ==================== Standalone-server (wst-server) applications (#1052) ====================
+
+    @Test
+    public void testExplicitServerApplicationIdIsSelectedEvenWithAnInfobase()
+    {
+        IInfobaseApplication ib = infobaseApp("ib-1"); //$NON-NLS-1$
+        IApplication server = serverApp("ServerApplication.Dev", null); //$NON-NLS-1$
+
+        SelectResult res = EventLogLocator.selectInfobase(
+            Arrays.<IApplication>asList(ib, server), "ServerApplication.Dev", "Proj"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertNull(res.errorJson);
+        assertSame(server, res.app);
+    }
+
+    @Test
+    public void testServerApplicationResolvesLogDirUnderDatabaseDirectory() throws IOException
+    {
+        Path dbDir = Files.createTempDirectory("evlog-wst"); //$NON-NLS-1$
+        Path logDir = dbDir.resolve(EventLogLocator.LOG_DIR_NAME);
+        Files.createDirectories(logDir);
+        IApplication server = serverApp("ServerApplication.Dev", dbDir.toString()); //$NON-NLS-1$
+
+        Resolution res = EventLogLocator.fromStandaloneServer(server);
+
+        assertNull("a file-backed server with a 1Cv8Log must resolve", res.getError()); //$NON-NLS-1$
+        assertEquals(logDir.toAbsolutePath(), res.getLogDir().toAbsolutePath());
+        assertEquals(EventLogLocator.TYPE_STANDALONE_SERVER, res.getInfobaseType());
+    }
+
+    @Test
+    public void testServerApplicationWithoutLogDirNamesResolvedPath() throws IOException
+    {
+        Path dbDir = Files.createTempDirectory("evlog-wst-nolog"); //$NON-NLS-1$
+
+        Resolution res = EventLogLocator.fromStandaloneServer(serverApp("ServerApplication.Dev", dbDir.toString())); //$NON-NLS-1$
+
+        assertError(res);
+        assertContains(res, "No event log directory"); //$NON-NLS-1$
+        assertContains(res, EventLogLocator.LOG_DIR_NAME);
+    }
+
+    @Test
+    public void testServerApplicationWithoutFileDirectoryAsksForLogDir()
+    {
+        // An RDBMS-backed server: the database has no directory accessor at all.
+        IApplication server = serverApp("ServerApplication.Dev", null); //$NON-NLS-1$
+
+        Resolution res = EventLogLocator.fromStandaloneServer(server);
+
+        assertError(res);
+        assertContains(res, "logDir"); //$NON-NLS-1$
+        assertContains(res, "ServerApplication.Dev"); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testServerApplicationWithUnreadableDirectoryAsksForLogDir() throws Exception
+    {
+        IWstApplication server = mock(IWstApplication.class);
+        when(server.getId()).thenReturn("ServerApplication.Dev"); //$NON-NLS-1$
+        when(server.getModule()).thenReturn(null);
+
+        Resolution res = EventLogLocator.fromStandaloneServer(server);
+
+        assertError(res);
+        assertContains(res, "logDir"); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testNoApplicationIdKeepsTheLoneOrdinaryInfobaseOverAServer()
+    {
+        IInfobaseApplication ib = infobaseApp("ib-1"); //$NON-NLS-1$
+        IApplication server = serverApp("ServerApplication.Dev", null); //$NON-NLS-1$
+
+        SelectResult res = EventLogLocator.selectInfobase(
+            Arrays.<IApplication>asList(server, ib), null, "Proj"); //$NON-NLS-1$
+
+        assertNull("the ordinary infobase must still be chosen", res.errorJson); //$NON-NLS-1$
+        assertSame(ib, res.app);
+    }
+
+    @Test
+    public void testNoApplicationIdAndOnlyAServerSelectsTheServer()
+    {
+        IApplication server = serverApp("ServerApplication.Dev", null); //$NON-NLS-1$
+
+        SelectResult res = EventLogLocator.selectInfobase(
+            Collections.singletonList(server), null, "Proj"); //$NON-NLS-1$
+
+        assertNull(res.errorJson);
+        assertSame(server, res.app);
+    }
+
+    @Test
+    public void testSeveralServersWithoutApplicationIdListTheirIds()
+    {
+        List<IApplication> apps = Arrays.asList(serverApp("ServerApplication.A", null), //$NON-NLS-1$
+            serverApp("ServerApplication.B", null)); //$NON-NLS-1$
+
+        SelectResult res = EventLogLocator.selectInfobase(apps, null, "Proj"); //$NON-NLS-1$
+
+        assertNotNull(res.errorJson);
+        assertTrue(res.errorJson.contains("applicationId")); //$NON-NLS-1$
+        assertTrue(res.errorJson.contains("ServerApplication.A")); //$NON-NLS-1$
+        assertTrue(res.errorJson.contains("ServerApplication.B")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testSeveralOrdinaryInfobasesIgnoreServersInTheAmbiguityList()
+    {
+        List<IApplication> apps = Arrays.<IApplication>asList(infobaseApp("ib-1"), infobaseApp("ib-2"), //$NON-NLS-1$ //$NON-NLS-2$
+            serverApp("ServerApplication.Dev", null)); //$NON-NLS-1$
+
+        SelectResult res = EventLogLocator.selectInfobase(apps, null, "Proj"); //$NON-NLS-1$
+
+        assertNotNull(res.errorJson);
+        assertFalse("the prior ambiguity list must not change", //$NON-NLS-1$
+            res.errorJson.contains("ServerApplication.Dev")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testNonServerNonInfobaseApplicationIsNotACandidate()
+    {
+        IApplication other = mock(IApplication.class);
+        IApplicationType type = mock(IApplicationType.class);
+        when(type.getId()).thenReturn("some.other.type"); //$NON-NLS-1$
+        when(other.getType()).thenReturn(type);
+        when(other.getId()).thenReturn("other-1"); //$NON-NLS-1$
+
+        SelectResult res = EventLogLocator.selectInfobase(
+            Collections.singletonList(other), "other-1", "Proj"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertNotNull(res.errorJson);
+        assertTrue(res.errorJson.contains("not found")); //$NON-NLS-1$
+    }
+
     // ==================== helpers ====================
+
+    /** A wst-server application exposing {@code getModule()} the way the platform's server application does. */
+    public interface IWstApplication extends IApplication
+    {
+        Object getModule();
+    }
+
+    /** Stand-ins for the platform's server configuration chain, read reflectively by the shared helper. */
+    public static class FakeModule
+    {
+        private final Object configuration;
+
+        FakeModule(Object configuration)
+        {
+            this.configuration = configuration;
+        }
+
+        public Object getStandaloneServerConfiguration()
+        {
+            return configuration;
+        }
+    }
+
+    /** A server configuration holding a database. */
+    public static class FakeConfiguration
+    {
+        private final Object database;
+
+        FakeConfiguration(Object database)
+        {
+            this.database = database;
+        }
+
+        public Object getDatabase()
+        {
+            return database;
+        }
+    }
+
+    /** A file database: carries a directory accessor. */
+    public static class FakeFileDatabase
+    {
+        private final String dir;
+
+        FakeFileDatabase(String dir)
+        {
+            this.dir = dir;
+        }
+
+        public String getConfigDirectory()
+        {
+            return dir;
+        }
+    }
+
+    /** A database without a directory accessor (RDBMS-backed). */
+    public static class FakeRdbmsDatabase
+    {
+    }
+
+    /** A wst-server application; a {@code null} directory means an RDBMS-backed database. */
+    private static IApplication serverApp(String id, String databaseDir)
+    {
+        IWstApplication app = mock(IWstApplication.class);
+        IApplicationType type = mock(IApplicationType.class);
+        when(type.getId()).thenReturn(StandaloneServerSupport.WST_SERVER_APP_TYPE);
+        when(app.getType()).thenReturn(type);
+        when(app.getId()).thenReturn(id);
+        Object database = databaseDir == null ? new FakeRdbmsDatabase() : new FakeFileDatabase(databaseDir);
+        FakeModule module = new FakeModule(new FakeConfiguration(database));
+        when(app.getModule()).thenReturn(module);
+        return app;
+    }
 
     private static InfobaseReference fileRef(String filePath)
     {
