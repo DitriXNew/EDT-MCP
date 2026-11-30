@@ -342,4 +342,72 @@ public class ApplicationSupportInheritanceTest
         assertSame(json, ApplicationSupport.markInherited(json, "Trade", null, "NOTE.")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("not json", ApplicationSupport.markInherited("not json", "Trade.Helper", "Trade", null)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
+
+    // ==================== #1056 audit: the one shared re-check of a routed target ====================
+
+    /** A check that throws proves nothing: the target is refused, never passed. */
+    @Test
+    public void testATargetCheckThatThrowsIsARefusalNotAPass()
+    {
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        int[] calls = {0};
+        ApplicationSupport.DependentProjects flaky = new ApplicationSupport.DependentProjects()
+        {
+            @Override
+            public boolean isDependent(IProject p)
+            {
+                calls[0]++;
+                if (calls[0] > 1)
+                {
+                    throw new IllegalStateException("model disposed"); //$NON-NLS-1$
+                }
+                return false;
+            }
+
+            @Override
+            public boolean isExternalObjects(IProject p)
+            {
+                return false;
+            }
+
+            @Override
+            public IProject baseOf(IProject p)
+            {
+                return null;
+            }
+
+            @Override
+            public DeclaredBaseProject declaredBase(IProject p)
+            {
+                return DeclaredBaseProject.NONE;
+            }
+
+            @Override
+            public String declaredBaseName(IProject p)
+            {
+                return null;
+            }
+        };
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade", trade, flaky, true); //$NON-NLS-1$
+
+        String refusal = target.recheck(name -> null);
+
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("could not be checked again")); //$NON-NLS-1$
+    }
+
+    /** A dependent target whose owner was never recorded cannot be confirmed: fail closed. */
+    @Test
+    public void testADependentTargetWithoutAnOwnerIsRefused()
+    {
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade.Helper", //$NON-NLS-1$
+            extension, new FakeDependentProjects().dependent(extension, trade), false);
+
+        String refusal = target.recheck(null);
+
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("could not be resolved again")); //$NON-NLS-1$
+    }
 }

@@ -13,7 +13,6 @@ import java.util.Optional;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
@@ -261,111 +260,41 @@ public class UpdateDatabaseTool implements IMcpTool
     {
         private String requestedProject;
         private String baseProject;
-        private String guardedProject;
-        private String routedBase;
-        private Supplier<String> baseResolver;
-        private IProject ownerProject;
-        private String routedOwnerBase;
-        private Function<IProject, ApplicationSupport.ApplicationOwner> ownerReader;
+        private ApplicationSupport.PinnedTarget target;
 
-        /**
-         * Records that the request names a dependent project (extension), whether or not its base is known
-         * yet and whether or not the application is inherited. Under the lock the base is determined again
-         * through {@code baseResolver}, which must answer only with a RUNTIME-resolved, open base project; a
-         * dependent project whose base does not resolve that way then fails closed.
-         *
-         * @param routedBase the runtime-resolved base seen while routing - also for a project with its own
-         *        applications, which is not redirected - or {@code null} when none resolved; under the lock
-         *        the freshly determined base must equal it
-         */
-        void markDependent(String dependentProject, String routedBase, Supplier<String> baseResolver)
+        /** Pins what the routing saw; {@link #recheck(Function)} confirms it after every wait. */
+        void pin(ApplicationSupport.PinnedTarget pinned)
         {
-            this.guardedProject = dependentProject;
-            this.routedBase = routedBase;
-            this.baseResolver = baseResolver;
+            this.target = pinned;
         }
 
-        /**
-         * Records who owned the application when the request was routed: the base project it was inherited
-         * from, or {@code null} when the dependent project owns an application itself. Under the lock the
-         * owner is resolved again ("own application first") and must be the same.
-         */
-        void markOwner(IProject dependent, String inheritedFromProject,
-            Function<IProject, ApplicationSupport.ApplicationOwner> reader)
+        /** @param id the application the update targets, checked again by {@link #recheck(Function)} */
+        void application(String id)
         {
-            this.ownerProject = dependent;
-            this.routedOwnerBase = inheritedFromProject;
-            this.ownerReader = reader;
+            if (target != null)
+            {
+                target.application(id);
+            }
         }
 
-        /** @return whether the request names a dependent project whose base is re-checked under the lock */
+        /** @return whether the request names a dependent project whose base is re-checked after every wait */
         boolean guardsDependentProject()
         {
-            return guardedProject != null;
+            return target != null && target.dependent();
         }
 
         /**
-         * The under-lock verdict of the guarded dependent project and then of its base ({@code null} = ready).
-         * The base is determined afresh and must be runtime-resolved and open: no fall back to a name seen
-         * earlier or to the manifest. A call routed to base A is refused when the base is now another project.
+         * The shared re-check of the routed target ({@link ApplicationSupport.PinnedTarget#recheck}), run under
+         * the lock right before the first side effect and again before every update attempt. A request that was
+         * never routed has nothing to confirm and is refused (fail closed).
+         *
+         * @param state the strict-write readiness check of a project name ({@code null} = ready)
+         * @return the refusal sentence, or {@code null} when the target is unchanged and ready
          */
-        String notReady(Function<String, String> state)
+        String recheck(Function<String, String> state)
         {
-            if (!guardsDependentProject())
-            {
-                return null; // an ordinary configuration keeps the caller's own readiness check
-            }
-            String fresh = baseResolver == null ? null : baseResolver.get();
-            if (fresh == null)
-            {
-                return "The base project of '" + guardedProject + "' could not be resolved (EDT may " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "still be loading it, or the base project is closed), so its readiness cannot be checked."; //$NON-NLS-1$
-            }
-            String expected = baseProject != null ? baseProject : routedBase;
-            if (expected != null && !expected.equals(fresh))
-            {
-                return "The base project of '" + guardedProject + "' changed from '" + expected //$NON-NLS-1$ //$NON-NLS-2$
-                    + "' to '" + fresh + "' while the update was waiting; call again."; //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            String notReady = notReadyRefusal(guardedProject, fresh, state);
-            if (notReady != null)
-            {
-                return notReady;
-            }
-            return ownerChanged();
-        }
-
-        /** Refuses when the application owner is no longer the one the request was routed to ({@code null} = same). */
-        private String ownerChanged()
-        {
-            if (ownerReader == null)
-            {
-                return null;
-            }
-            ApplicationSupport.ApplicationOwner owner;
-            try
-            {
-                owner = ownerReader.apply(ownerProject);
-            }
-            catch (RuntimeException e)
-            {
-                Activator.logError("Error re-resolving the application owner of " + guardedProject, e); //$NON-NLS-1$
-                owner = null;
-            }
-            if (owner == null || !owner.ok())
-            {
-                return "The application owner of '" + guardedProject + "' could not be resolved again " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "under the lock, so the target infobase cannot be confirmed."; //$NON-NLS-1$
-            }
-            String now = owner.inheritedFromProject();
-            if (!java.util.Objects.equals(now, routedOwnerBase))
-            {
-                return "The application owner of '" + guardedProject + "' changed from " //$NON-NLS-1$ //$NON-NLS-2$
-                    + (routedOwnerBase == null ? "the project itself" : "its base project '" + routedOwnerBase + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + " to " + (now == null ? "the project itself" : "its base project '" + now + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                    + " while the update was waiting; call again."; //$NON-NLS-1$
-            }
-            return null;
+            return target == null ? "The update target was not routed, so it cannot be confirmed." //$NON-NLS-1$
+                : target.recheck(state);
         }
 
         void set(String requestedProject, String baseProject)
@@ -459,24 +388,22 @@ public class UpdateDatabaseTool implements IMcpTool
                 + "loading it); the database was NOT updated. Retry once the project has settled.") //$NON-NLS-1$
                 .toJson());
         }
-        boolean dependent = project != null && dependents.isDependent(project);
-        if (dependent && dependents.isExternalObjects(project))
+        // Pinned BEFORE anything is read: the re-check after every wait compares against what routing saw. An
+        // update goes through the base, so a dependent project needs a resolved base even with own applications.
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture(projectName, project,
+            dependents, true);
+        if (target.dependent() && target.externalObjects())
         {
             return Route.error(externalObjectsRefusal(projectName, project, dependents));
         }
+        redirect.pin(target);
         // Only a runtime-resolved, open base is a base: a name from the manifest proves nothing.
-        String base = dependent ? runtimeBaseName(project, dependents) : null;
-        if (dependent)
-        {
-            // Even with no known base and own applications: the base is determined again under the lock.
-            redirect.markDependent(projectName, base, () -> runtimeBaseName(project, dependents));
-        }
-        String notReady = notReadyRefusal(projectName, base, state);
+        String notReady = ApplicationSupport.notReadyRefusal(projectName, target.routedBase(), state);
         if (notReady != null)
         {
             return Route.error(ToolResult.error(notReady).toJson());
         }
-        if (!dependent)
+        if (!target.dependent())
         {
             return Route.of(projectName);
         }
@@ -485,7 +412,7 @@ public class UpdateDatabaseTool implements IMcpTool
         {
             return Route.error(owner.errorJson());
         }
-        redirect.markOwner(project, owner.inheritedFromProject(), ownerReader);
+        target.owner(owner.inheritedFromProject(), () -> ownerReader.apply(project));
         return Route.of(effectiveProject(projectName, owner, redirect));
     }
 
@@ -505,46 +432,11 @@ public class UpdateDatabaseTool implements IMcpTool
         return owner.inheritedFromProject();
     }
 
-    /** The name of the runtime-resolved, open base project, or {@code null} when there is none. */
-    static String runtimeBaseName(IProject project, ApplicationSupport.DependentProjects dependents)
-    {
-        IProject base = dependents.baseOf(project);
-        return base != null && base.exists() && base.isOpen() ? base.getName() : null;
-    }
-
     /** The base project's name for a message: the resolved one, else the one the manifest declares. */
     private static String baseProjectName(IProject project, ApplicationSupport.DependentProjects dependents)
     {
         IProject base = dependents.baseOf(project);
         return base != null ? base.getName() : dependents.declaredBaseName(project);
-    }
-
-    /**
-     * The first not-ready verdict of the requested project and then of its base project, naming the one that
-     * is not ready; with no base project the plain verdict of the project is returned unchanged.
-     *
-     * @param projectName the requested project
-     * @param baseProject its base project, or {@code null}
-     * @param state the strict-write state check of a project name ({@code null} = ready)
-     * @return the refusal text, or {@code null} when both are ready
-     */
-    static String notReadyRefusal(String projectName, String baseProject, Function<String, String> state)
-    {
-        boolean related = baseProject != null && !baseProject.equals(projectName);
-        String own = state.apply(projectName);
-        if (own != null)
-        {
-            return related ? "Project '" + projectName + "': " + own : own; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        if (related)
-        {
-            String inherited = state.apply(baseProject);
-            if (inherited != null)
-            {
-                return "Base project '" + baseProject + "' of '" + projectName + "': " + inherited; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            }
-        }
-        return null;
     }
 
     /**
@@ -745,6 +637,7 @@ public class UpdateDatabaseTool implements IMcpTool
             }
         }
 
+        redirect.application(applicationId);
         if (confirm)
         {
             String targetProject = projectName;
@@ -1352,6 +1245,7 @@ public class UpdateDatabaseTool implements IMcpTool
             // Bounded: queueing behind another operation on this infobase is correct, but a holder
             // wedged in a platform call must not park this call forever.
             ApplicationUpdateState stateAfter;
+            Function<String, String> readiness = name -> ProjectStateChecker.strictWriteErrorOrNull(name);
             LaunchLifecycleUtils.LaunchLock updateLock =
                 LaunchLifecycleUtils.lockFor(projectName, applicationId);
             LaunchLifecycleUtils.Acquisition acquisition =
@@ -1365,21 +1259,20 @@ public class UpdateDatabaseTool implements IMcpTool
             }
             try
             {
-                // Consent, the job queue and the lock can wait long: re-check before the first side effect.
-                // A dependent project re-checks BOTH itself and its base, even when it has applications of its own.
-                String notReady = redirect.guardsDependentProject()
-                    ? redirect.notReady(name -> ProjectStateChecker.strictWriteErrorOrNull(name))
-                    : ProjectStateChecker.strictWriteErrorOrNull(projectName);
-                if (notReady != null)
-                {
-                    return ToolResult.error(notReady + " The infobase was not updated and no client was " //$NON-NLS-1$
-                        + "terminated.").toJson(); //$NON-NLS-1$
-                }
                 String bindingRefusal = ignoreBranchBinding ? null
                     : BranchInfobaseBinding.refusalOrNull(project, application, applicationId);
                 if (bindingRefusal != null)
                 {
                     return bindingRefusalResult(bindingRefusal, false);
+                }
+                // Consent, the job queue and the lock can wait long: the one shared re-check of the routed
+                // target (owner, base, kind, application, readiness of the project and of its base) runs
+                // after the last of them and immediately before the first side effect.
+                String stale = redirect.recheck(readiness);
+                if (stale != null)
+                {
+                    return ToolResult.error(stale + " The infobase was not updated and no client was " //$NON-NLS-1$
+                        + "terminated.").toJson(); //$NON-NLS-1$
                 }
                 if (terminateRunningClients)
                 {
@@ -1455,6 +1348,13 @@ public class UpdateDatabaseTool implements IMcpTool
                             @Override
                             public String refusalOrNull()
                             {
+                                // The client termination, the session check and a recovery stop wait too:
+                                // the same re-check runs again before every update attempt.
+                                String changed = redirect.recheck(readiness);
+                                if (changed != null)
+                                {
+                                    return changed + " The infobase was not updated."; //$NON-NLS-1$
+                                }
                                 return ignoreBranchBinding ? null
                                     : BranchInfobaseBinding.refusalOrNull(project, application, applicationId);
                             }
@@ -1474,7 +1374,7 @@ public class UpdateDatabaseTool implements IMcpTool
                     }
                     catch (ApplicationException ex)
                     {
-                        // The binding guard refused an attempt: nothing was published.
+                        // The attempt guard (target re-check, branch binding) refused: nothing was published.
                         if (findInChain(ex, StandaloneServerStateRecovery.AttemptRefusedException.class::isInstance) != null)
                         {
                             return bindingRefusalResult(ex.getMessage(), terminatedClient);

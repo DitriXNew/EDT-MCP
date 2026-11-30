@@ -1130,121 +1130,189 @@ public class InfobaseSessionsToolTest
         assertTrue(json.get("error").getAsString().contains("Infobase sessions failed")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    /** Codex round 5 on #1074 (4): a ready extension whose base is building is refused before any session read. */
-    @Test
-    public void testABuildingBaseRefusesARedirectedCallBeforeTheSessions()
+    // ==================== #1056: the one shared re-check after every wait ====================
+
+    private static final String BUILDING = "Project is building: model. Please wait and retry."; //$NON-NLS-1$
+
+    /** Routes "Trade.Helper" to the application "Infobase.Trade" of its base "Trade". */
+    private static ResolvedApplication routedThroughTheBase(IApplicationManager manager, IProject trade,
+        IProject extension, FakeDependentProjects dependents) throws Exception
     {
-        ResolvedApplication resolved = ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"); //$NON-NLS-1$ //$NON-NLS-2$
-        List<String> asked = new java.util.ArrayList<>();
+        IApplication application = mock(IApplication.class);
+        when(application.getId()).thenReturn("Infobase.Trade"); //$NON-NLS-1$
+        List<IApplication> baseApplications = List.of(application);
+        when(manager.getApplications(extension)).thenReturn(List.of());
+        when(manager.getApplications(trade)).thenReturn(baseApplications);
+        when(manager.getApplication(trade, "Infobase.Trade")).thenReturn(Optional.of(application)); //$NON-NLS-1$
+        ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
+            "Trade.Helper", "Infobase.Trade", 60_000L, dependents); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(resolved.errorJson);
+        assertEquals("Trade", resolved.inheritedFromProject); //$NON-NLS-1$
+        return resolved;
+    }
 
-        String refusal = InfobaseSessionsTool.ownerNotReadyJson("Trade.Helper", resolved, name -> { //$NON-NLS-1$
-            asked.add(name);
-            return "Project is building: model. Please wait and retry."; //$NON-NLS-1$
-        });
-
-        assertEquals(List.of("Trade"), asked); //$NON-NLS-1$
-        JsonObject json = JsonParser.parseString(refusal).getAsJsonObject();
-        assertTrue(json.get("error").getAsString().startsWith("Base project 'Trade' of 'Trade.Helper': ")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("Trade", json.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+    private static String recheckError(ResolvedApplication resolved, java.util.function.Function<String, String> state)
+    {
+        String json = InfobaseSessionsTool.recheckJson("Trade.Helper", resolved, state); //$NON-NLS-1$
+        assertNotNull("the re-check must have refused", json); //$NON-NLS-1$
+        JsonObject object = JsonParser.parseString(json).getAsJsonObject();
+        assertEquals("Trade", object.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        String error = object.get("error").getAsString(); //$NON-NLS-1$
+        assertTrue(error, error.endsWith("No session was listed or terminated.")); //$NON-NLS-1$
+        return error;
     }
 
     @Test
-    public void testNoBaseReadinessCheckWithoutARedirectOrWithAReadyBase()
+    public void testAReadyUnchangedTargetPassesTheRecheck() throws Exception
     {
-        assertNull(InfobaseSessionsTool.ownerNotReadyJson("Trade", //$NON-NLS-1$
-            ResolvedApplication.of(mock(IApplication.class), "Trade", null), //$NON-NLS-1$
-            name -> { throw new AssertionError("not redirected: nothing more to check"); })); //$NON-NLS-1$
-        assertNull(InfobaseSessionsTool.ownerNotReadyJson("Trade.Helper", //$NON-NLS-1$
-            ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"), name -> null)); //$NON-NLS-1$ //$NON-NLS-2$
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        ResolvedApplication resolved = routedThroughTheBase(manager, trade, extension,
+            new FakeDependentProjects().dependent(extension, trade));
+
+        assertNull(InfobaseSessionsTool.recheckJson("Trade.Helper", resolved, name -> null)); //$NON-NLS-1$
     }
 
-    /** Codex round 7 on #1074: the base started building while the call waited for the lock. */
+    /** Codex round 7 on #1074 (4745879836): the base started building while the call waited for the lock. */
     @Test
-    public void testABaseThatStartedBuildingUnderTheLockIsRefusedBeforeTheSessions()
+    public void testABaseThatStartedBuildingIsRefusedBeforeTheSessions() throws Exception
     {
-        ResolvedApplication resolved = ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"); //$NON-NLS-1$ //$NON-NLS-2$
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        ResolvedApplication resolved = routedThroughTheBase(manager, trade, extension,
+            new FakeDependentProjects().dependent(extension, trade));
 
-        String refusal = InfobaseSessionsTool.ownerStillValidJson("Trade.Helper", resolved, //$NON-NLS-1$
-            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
-                mock(IProject.class), "Trade", null), //$NON-NLS-1$
-            name -> "Project 'Trade' is building."); //$NON-NLS-1$
+        String error = recheckError(resolved, name -> "Trade".equals(name) ? BUILDING : null); //$NON-NLS-1$
 
-        JsonObject json = JsonParser.parseString(refusal).getAsJsonObject();
-        assertTrue(json.get("error").getAsString().contains("Base project 'Trade' of 'Trade.Helper'")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("Trade", json.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(error, error.startsWith("Base project 'Trade' of 'Trade.Helper': ")); //$NON-NLS-1$
     }
 
-    /** Codex round 7 on #1074: the same check runs again after the consent prompt, with a changed owner. */
+    /** Codex round 7 on #1074 (4745879824): the extension gained its own application during the consent. */
     @Test
-    public void testAnOwnerChangedAfterTheConsentIsRefusedBeforeTheTermination()
+    public void testAnOwnerChangedAfterTheConsentIsRefusedBeforeTheTermination() throws Exception
     {
-        ResolvedApplication resolved = ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"); //$NON-NLS-1$ //$NON-NLS-2$
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        ResolvedApplication resolved = routedThroughTheBase(manager, trade, extension,
+            new FakeDependentProjects().dependent(extension, trade));
+        List<IApplication> ownApplications = List.of(mock(IApplication.class));
 
-        String refusal = InfobaseSessionsTool.ownerStillValidJson("Trade.Helper", resolved, //$NON-NLS-1$
-            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
-                mock(IProject.class), null, null),
-            name -> null);
+        when(manager.getApplications(extension)).thenReturn(ownApplications);
+        String error = recheckError(resolved, name -> null);
+
+        assertTrue(error, error.contains("changed from its base project 'Trade' to the project itself")); //$NON-NLS-1$
+    }
+
+    /** Codex round 6 on #1074: the extension was relinked to another base while waiting. */
+    @Test
+    public void testARelinkedBaseIsRefusedBeforeTheSessions() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject other = namedProject("Other"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        ResolvedApplication resolved = routedThroughTheBase(manager, trade, extension, dependents);
+
+        dependents.dependent(extension, other);
+        String error = recheckError(resolved, name -> null);
+
+        assertTrue(error, error.contains("changed from 'Trade' to 'Other'")); //$NON-NLS-1$
+    }
+
+    /** A failing owner read is an error, not "no owner": refused, nothing listed or terminated. */
+    @Test
+    public void testAnOwnerThatCannotBeReadAgainIsRefused() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        ResolvedApplication resolved = routedThroughTheBase(manager, trade, extension,
+            new FakeDependentProjects().dependent(extension, trade));
+
+        when(manager.getApplications(trade)).thenThrow(new IllegalStateException("model unavailable")); //$NON-NLS-1$
+        String error = recheckError(resolved, name -> null);
+
+        assertTrue(error, error.contains("could not be resolved again")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnApplicationRemovedFromTheBaseIsRefused() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        ResolvedApplication resolved = routedThroughTheBase(manager, trade, extension,
+            new FakeDependentProjects().dependent(extension, trade));
+        IApplication other = mock(IApplication.class);
+        when(other.getId()).thenReturn("Infobase.Other"); //$NON-NLS-1$
+        List<IApplication> remaining = List.of(other);
+
+        when(manager.getApplications(trade)).thenReturn(remaining);
+        String error = recheckError(resolved, name -> null);
+
+        assertTrue(error, error.contains("'Infobase.Trade' is no longer among the applications of project 'Trade'")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAClosedExtensionOrAChangedKindIsRefused() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        ResolvedApplication resolved = routedThroughTheBase(manager, trade, extension, dependents);
+
+        dependents.externalObjects(extension, trade);
+        String kind = recheckError(resolved, name -> null);
+        when(extension.isOpen()).thenReturn(false);
+        String closed = recheckError(resolved, name -> null);
+
+        assertTrue(kind, kind.startsWith("The kind of project 'Trade.Helper'")); //$NON-NLS-1$
+        assertTrue(closed, closed.startsWith("Project 'Trade.Helper' is no longer open")); //$NON-NLS-1$
+    }
+
+    /** An extension with an application of its own does not depend on its base being ready. */
+    @Test
+    public void testAnExtensionWithItsOwnApplicationIgnoresItsBaseReadiness() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication own = mock(IApplication.class);
+        when(own.getId()).thenReturn("Infobase.Helper"); //$NON-NLS-1$
+        List<IApplication> ownApplications = List.of(own);
+        when(manager.getApplications(extension)).thenReturn(ownApplications);
+        when(manager.getApplication(extension, "Infobase.Helper")).thenReturn(Optional.of(own)); //$NON-NLS-1$
+        ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
+            "Trade.Helper", "Infobase.Helper", 60_000L, //$NON-NLS-1$ //$NON-NLS-2$
+            new FakeDependentProjects().dependent(extension, trade));
+        assertNull(resolved.inheritedFromProject);
+
+        assertNull(InfobaseSessionsTool.recheckJson("Trade.Helper", resolved, //$NON-NLS-1$
+            name -> "Trade".equals(name) ? BUILDING : null)); //$NON-NLS-1$
+        assertNotNull("its own readiness still counts", InfobaseSessionsTool.recheckJson("Trade.Helper", //$NON-NLS-1$ //$NON-NLS-2$
+            resolved, name -> "Trade.Helper".equals(name) ? BUILDING : null)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAConfigurationProjectReChecksOnlyItsOwnReadinessWithoutReading() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IApplication application = mock(IApplication.class);
+        when(manager.getDefaultApplication(trade)).thenReturn(Optional.of(application));
+        ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, trade, "Trade", //$NON-NLS-1$
+            null, 60_000L, new FakeDependentProjects());
+
+        String refusal = InfobaseSessionsTool.recheckJson("Trade", resolved, name -> BUILDING); //$NON-NLS-1$
 
         assertNotNull(refusal);
-        assertTrue(refusal, refusal.contains("changed from its base project 'Trade' to the project itself")); //$NON-NLS-1$
-    }
-
-    @Test
-    public void testAReadyUnchangedOwnerPassesTheRecheck()
-    {
-        assertNull(InfobaseSessionsTool.ownerStillValidJson("Trade.Helper", //$NON-NLS-1$
-            ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"), //$NON-NLS-1$ //$NON-NLS-2$
-            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
-                mock(IProject.class), "Trade", null), //$NON-NLS-1$
-            name -> null));
-    }
-
-    /** Codex round 6 on #1074 (P1): the extension relinked to another base while waiting for the lock. */
-    @Test
-    public void testARelinkedBaseUnderTheLockIsRefusedBeforeTheSessions()
-    {
-        ResolvedApplication resolved = ResolvedApplication.of(mock(IApplication.class), "TradeA", "TradeA"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String refusal = InfobaseSessionsTool.ownerChangedJson("Trade.Helper", resolved, //$NON-NLS-1$
-            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
-                mock(IProject.class), "TradeB", null)); //$NON-NLS-1$
-
-        JsonObject json = JsonParser.parseString(refusal).getAsJsonObject();
-        assertTrue(json.get("error").getAsString().contains("changed from its base project 'TradeA'")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(json.get("error").getAsString().contains("No session was listed or terminated")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("TradeA", json.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    @Test
-    public void testAnOwnerThatDisappearsOrGainsAnApplicationUnderTheLockIsRefused()
-    {
-        ResolvedApplication resolved = ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String gained = InfobaseSessionsTool.ownerChangedJson("Trade.Helper", resolved, //$NON-NLS-1$
-            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
-                mock(IProject.class), null, null));
-        String lost = InfobaseSessionsTool.ownerChangedJson("Trade.Helper", resolved, //$NON-NLS-1$
-            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
-                null, null, "{\"error\":\"no base\"}")); //$NON-NLS-1$
-        String thrown = InfobaseSessionsTool.ownerChangedJson("Trade.Helper", resolved, //$NON-NLS-1$
-            () -> { throw new IllegalStateException("boom"); }); //$NON-NLS-1$
-
-        assertNotNull(gained);
-        assertTrue(gained, gained.contains("changed from its base project 'Trade' to the project itself")); //$NON-NLS-1$
-        assertTrue(lost, lost.contains("could not be resolved again")); //$NON-NLS-1$
-        assertTrue(thrown, thrown.contains("could not be resolved again")); //$NON-NLS-1$
-    }
-
-    @Test
-    public void testTheSameOwnerUnderTheLockPasses()
-    {
-        assertNull(InfobaseSessionsTool.ownerChangedJson("Trade.Helper", //$NON-NLS-1$
-            ResolvedApplication.of(mock(IApplication.class), "Trade", "Trade"), //$NON-NLS-1$ //$NON-NLS-2$
-            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
-                mock(IProject.class), "Trade", null))); //$NON-NLS-1$
-        assertNull(InfobaseSessionsTool.ownerChangedJson("Trade", //$NON-NLS-1$
-            ResolvedApplication.of(mock(IApplication.class), "Trade", null), //$NON-NLS-1$
-            () -> new com.ditrix.edt.mcp.server.utils.ApplicationSupport.ApplicationOwner(
-                mock(IProject.class), null, null)));
+        assertTrue(refusal, refusal.contains("Project is building")); //$NON-NLS-1$
+        assertNull(InfobaseSessionsTool.recheckJson("Trade", resolved, name -> null)); //$NON-NLS-1$
+        verify(manager, never()).getApplications(any(IProject.class));
     }
 }

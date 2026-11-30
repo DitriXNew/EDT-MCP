@@ -114,6 +114,26 @@ public final class EventLogLocator
     }
 
     /**
+     * The shared {@link ApplicationSupport.PinnedTarget#recheck} of an inherited resolution, with the
+     * listing just read standing for the owner (no second read): the requested project must still be an
+     * open dependent project of the same kind whose runtime base is the project the applications came from.
+     *
+     * @return the refusal sentence, or {@code null} when the resolution still holds
+     */
+    static String inheritedTargetChanged(IProject project, String projectName,
+        ApplicationSupport.InheritedApplications found, String applicationId,
+        ApplicationSupport.DependentProjects dependents)
+    {
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture(projectName, project,
+            dependents, false);
+        ApplicationSupport.ApplicationOwner listed = new ApplicationSupport.ApplicationOwner(
+            found.applicationsProject(), found.inheritedFromProject(), null, found.applications());
+        target.owner(found.inheritedFromProject(), () -> listed);
+        target.application(applicationId);
+        return target.recheck(null);
+    }
+
+    /**
      * Resolves the log directory of an infobase of an OPEN project. A dependent (extension or
      * external-objects) project without applications of its own uses its base project's, the same
      * rule {@code get_applications} applies; the result then names that base project.
@@ -165,6 +185,17 @@ public final class EventLogLocator
         {
             return Resolution.failed(ApplicationSupport.markInherited(sel.errorJson, projectName,
                 inheritedFrom, null));
+        }
+        if (inheritedFrom != null)
+        {
+            // The base listing is a bounded wait: the shared re-check confirms, right before the log of
+            // another project's infobase is read, that the request still resolves to that base.
+            String stale = inheritedTargetChanged(project, projectName, found, sel.app.getId(), dependents);
+            if (stale != null)
+            {
+                return Resolution.failed(ApplicationSupport.markInherited(ToolResult.error(stale
+                    + " No event log was read.").toJson(), projectName, inheritedFrom, null)); //$NON-NLS-1$
+            }
         }
         return fromInfobaseReference(sel.app.getInfobase()).withInheritedFrom(projectName, inheritedFrom);
     }

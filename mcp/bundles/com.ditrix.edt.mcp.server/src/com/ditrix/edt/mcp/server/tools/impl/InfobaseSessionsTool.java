@@ -210,13 +210,6 @@ public class InfobaseSessionsTool implements IMcpTool
                 return resolved.errorJson;
             }
             inheritedFrom = resolved.inheritedFromProject;
-            // The base owns the application now: it must be as ready as a call named after it would need.
-            String ownerNotReady = ownerNotReadyJson(projectName, resolved,
-                name -> ProjectStateChecker.buildingErrorOrNull(name));
-            if (ownerNotReady != null)
-            {
-                return ownerNotReady;
-            }
             // Bounded, and short: this tool advertises an answer in seconds, so queueing behind a
             // publish would break its own contract - it refuses with the reason instead.
             // Keyed by the project that OWNS the application, so a call through an extension
@@ -236,11 +229,10 @@ public class InfobaseSessionsTool implements IMcpTool
             }
             try
             {
-                // The lock can wait: the extension may have been relinked, lost its base or gained an
-                // application of its own meanwhile, or its base may have started building, so both are
-                // checked again before anything is read.
-                java.util.function.Supplier<String> recheck = () -> ownerStillValidJson(projectName, resolved,
-                    () -> reresolveOwner(projectName), name -> ProjectStateChecker.buildingErrorOrNull(name));
+                // The lock can wait: the one shared re-check of the routed target (owner, base, kind,
+                // application, readiness) runs before anything is read, and again after the consent.
+                java.util.function.Supplier<String> recheck = () -> recheckJson(projectName, resolved,
+                    name -> ProjectStateChecker.buildingErrorOrNull(name));
                 String stale = recheck.get();
                 if (stale != null)
                 {
@@ -263,100 +255,20 @@ public class InfobaseSessionsTool implements IMcpTool
     }
 
     /**
-     * The refusal when the application of a request redirected to a base project belongs to a base that
-     * is not ready (building / reloading); {@code null} for a request that was not redirected or whose
-     * base is ready. Nothing is read from the sessions before it.
+     * The refusal when the routed target of the request no longer holds after a wait - the shared
+     * {@link ApplicationSupport.PinnedTarget#recheck} of {@code update_database} and {@code get_event_log}
+     * too; {@code null} when the target is unchanged and ready.
      *
      * @param projectName the requested project
-     * @param resolved the resolved application
+     * @param resolved the application resolved before the wait
      * @param state the readiness check of a project name ({@code null} = ready)
      */
-    static String ownerNotReadyJson(String projectName, ResolvedApplication resolved,
-        Function<String, String> state)
+    static String recheckJson(String projectName, ResolvedApplication resolved, Function<String, String> state)
     {
-        if (resolved.inheritedFromProject == null)
-        {
-            return null;
-        }
-        String verdict = state.apply(resolved.ownerProjectName);
-        if (verdict == null)
-        {
-            return null;
-        }
-        return ApplicationSupport.markInherited(ToolResult.error("Base project '" //$NON-NLS-1$
-            + resolved.ownerProjectName + "' of '" + projectName + "': " + verdict //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + " " + NOTHING_DONE + ".").toJson(), projectName, resolved.inheritedFromProject, null); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    /**
-     * The refusal when, under the lock or after the termination consent, the owner of the application
-     * changed or the base that owns it is no longer ready; {@code null} when the target is still valid.
-     *
-     * @param projectName the requested project
-     * @param resolved the application resolved before the lock
-     * @param reader resolves the owner afresh
-     * @param state the readiness check of a project name ({@code null} = ready)
-     */
-    static String ownerStillValidJson(String projectName, ResolvedApplication resolved,
-        java.util.function.Supplier<ApplicationSupport.ApplicationOwner> reader,
-        Function<String, String> state)
-    {
-        String changed = ownerChangedJson(projectName, resolved, reader);
-        return changed != null ? changed : ownerNotReadyJson(projectName, resolved, state);
-    }
-
-    /** Resolves the application owner of the project afresh (used under the per-infobase lock). */
-    private static ApplicationSupport.ApplicationOwner reresolveOwner(String projectName)
-    {
-        ApplicationSupport.ManagerResult managerResult = ApplicationSupport.resolveManager(projectName);
-        if (!managerResult.ok())
-        {
-            return new ApplicationSupport.ApplicationOwner(null, null, managerResult.errorJson());
-        }
-        return ApplicationSupport.resolveApplicationOwner(managerResult.manager(), managerResult.project(),
-            APPLICATION_LOOKUP_TIMEOUT_MS, NOTHING_DONE, ApplicationSupport.EDT_DEPENDENT_PROJECTS);
-    }
-
-    /**
-     * The refusal when, after the lock was acquired, the owner of the application is no longer the one the
-     * request resolved to (relinked to another base, base lost, own application gained or lost);
-     * {@code null} when it is the same. Fail closed: an owner that cannot be resolved again is a refusal.
-     *
-     * @param projectName the requested project
-     * @param resolved the application resolved before the lock
-     * @param reader resolves the owner afresh
-     */
-    static String ownerChangedJson(String projectName, ResolvedApplication resolved,
-        java.util.function.Supplier<ApplicationSupport.ApplicationOwner> reader)
-    {
-        ApplicationSupport.ApplicationOwner owner;
-        try
-        {
-            owner = reader.get();
-        }
-        catch (RuntimeException e)
-        {
-            Activator.logError("Error re-resolving the application owner of " + projectName, e); //$NON-NLS-1$
-            owner = null;
-        }
-        if (owner == null || !owner.ok())
-        {
-            return ApplicationSupport.markInherited(ToolResult.error("The application owner of '" //$NON-NLS-1$
-                + projectName + "' could not be resolved again under the lock, so the target infobase " //$NON-NLS-1$
-                + "cannot be confirmed. " + NOTHING_DONE + ". Call infobase_sessions again.").toJson(), //$NON-NLS-1$ //$NON-NLS-2$
-                projectName, resolved.inheritedFromProject, null);
-        }
-        String now = owner.inheritedFromProject();
-        if (java.util.Objects.equals(now, resolved.inheritedFromProject))
-        {
-            return null;
-        }
-        return ApplicationSupport.markInherited(ToolResult.error("The application owner of '" + projectName //$NON-NLS-1$
-            + "' changed from " + (resolved.inheritedFromProject == null ? "the project itself" //$NON-NLS-1$ //$NON-NLS-2$
-                : "its base project '" + resolved.inheritedFromProject + "'") //$NON-NLS-1$ //$NON-NLS-2$
-            + " to " + (now == null ? "the project itself" : "its base project '" + now + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            + " while the call waited for the lock. " + NOTHING_DONE + ". Call infobase_sessions again.") //$NON-NLS-1$ //$NON-NLS-2$
-            .toJson(), projectName, resolved.inheritedFromProject, null);
+        String stale = resolved.target == null ? "The target of '" + projectName //$NON-NLS-1$
+            + "' was not routed, so it cannot be confirmed." : resolved.target.recheck(state); //$NON-NLS-1$
+        return stale == null ? null : ApplicationSupport.markInherited(ToolResult.error(stale + " " //$NON-NLS-1$
+            + NOTHING_DONE + ".").toJson(), projectName, resolved.inheritedFromProject, null); //$NON-NLS-1$
     }
 
     /** The error result of an unexpected failure; it names the base project when the call was redirected to it. */
@@ -449,6 +361,9 @@ public class InfobaseSessionsTool implements IMcpTool
         String projectName, String applicationId, long timeoutMs,
         ApplicationSupport.DependentProjects dependents)
     {
+        // Pinned before the owner is read: every later wait is followed by the re-check against it.
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture(projectName, project,
+            dependents, false);
         ApplicationSupport.ApplicationOwner owner = ApplicationSupport.resolveApplicationOwner(manager,
             project, timeoutMs, NOTHING_DONE, dependents);
         if (!owner.ok())
@@ -456,6 +371,8 @@ public class InfobaseSessionsTool implements IMcpTool
             return ResolvedApplication.error(owner.errorJson());
         }
         String inheritedFrom = owner.inheritedFromProject();
+        target.owner(inheritedFrom, () -> ApplicationSupport.resolveApplicationOwner(manager, project, timeoutMs,
+            NOTHING_DONE, dependents));
         String ownerName = inheritedFrom == null ? projectName : owner.project().getName();
         ResolvedApplication resolved;
         try
@@ -472,7 +389,8 @@ public class InfobaseSessionsTool implements IMcpTool
             return ResolvedApplication.error(
                 ApplicationSupport.markInherited(resolved.errorJson, projectName, inheritedFrom, null));
         }
-        return ResolvedApplication.of(resolved.application, ownerName, inheritedFrom);
+        target.application(resolved.application.getId());
+        return ResolvedApplication.of(resolved.application, ownerName, target);
     }
 
     /**
@@ -576,6 +494,9 @@ public class InfobaseSessionsTool implements IMcpTool
             return stale;
         }
 
+        // Not re-checked between the terminations: the consent named this application and these exact
+        // sessions, every command targets them by id, and no further prompt or lock wait follows; stopping
+        // half-way on an owner change would leave a partial termination that nobody consented to either.
         List<SessionInfo> attempted = new ArrayList<>();
         List<SessionInfo> notAttempted = List.of();
         long startedAt = System.nanoTime();
@@ -1063,14 +984,17 @@ public class InfobaseSessionsTool implements IMcpTool
         final String ownerProjectName;
         /** The base project name when the request was redirected to it, otherwise {@code null}. */
         final String inheritedFromProject;
+        /** What the routing saw, confirmed again after every wait; {@code null} until routed. */
+        final ApplicationSupport.PinnedTarget target;
 
         private ResolvedApplication(IApplication application, String errorJson, String ownerProjectName,
-            String inheritedFromProject)
+            ApplicationSupport.PinnedTarget target)
         {
             this.application = application;
             this.errorJson = errorJson;
             this.ownerProjectName = ownerProjectName;
-            this.inheritedFromProject = inheritedFromProject;
+            this.inheritedFromProject = target == null ? null : target.inheritedFromProject();
+            this.target = target;
         }
 
         static ResolvedApplication of(IApplication application)
@@ -1079,9 +1003,9 @@ public class InfobaseSessionsTool implements IMcpTool
         }
 
         static ResolvedApplication of(IApplication application, String ownerProjectName,
-            String inheritedFromProject)
+            ApplicationSupport.PinnedTarget target)
         {
-            return new ResolvedApplication(application, null, ownerProjectName, inheritedFromProject);
+            return new ResolvedApplication(application, null, ownerProjectName, target);
         }
 
         static ResolvedApplication error(String errorJson)
