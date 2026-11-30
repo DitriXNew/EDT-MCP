@@ -1506,12 +1506,24 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                     {
                         EObject applyTo = resolveApplyTarget(tx, topBmId, memberFeature, memberName, parts);
                         fileOwnerFqn[0] = ReferencedTopObjects.fileOwnerFqn(applyTo);
-                        AdoptedPropertyStates.apply(applyTo, plan, access);
+                        AdoptedPropertyStates.apply(project, applyTo, plan, access);
                         return null;
                     });
                 }
                 catch (Exception e)
                 {
+                    for (Throwable cause = e; cause != null; cause = cause.getCause())
+                    {
+                        if (cause instanceof AdoptedPropertyStates.ConcurrentChangeException)
+                        {
+                            return ToolResult.error("The property states of " + targetFqn + " were not set: " //$NON-NLS-1$ //$NON-NLS-2$
+                                + cause.getMessage() + ". Read the states again and retry.").toJson(); //$NON-NLS-1$
+                        }
+                        if (cause.getCause() == cause)
+                        {
+                            break;
+                        }
+                    }
                     Refusals.log("Error setting property states", e); //$NON-NLS-1$
                     return ToolResult.error("Failed to set the property states: " + unwrapCauseMessage(e)).toJson(); //$NON-NLS-1$
                 }
@@ -1544,13 +1556,80 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             });
             if (!decision.matches) return null;
             if (decision.error != null) return decision.error;
-            return applyGenericPropertyChanges(ctx, args.projectName, ConfigurationRoot.FQN, null,
-                args.properties, args.normReport);
+            return withRootWarnings(applyGenericPropertyChanges(ctx, args.projectName, ConfigurationRoot.FQN,
+                null, args.properties, args.normReport), args.properties);
         }
         return dispatchConfigurationRoot(ctx.scope, args.fqn, args.hasRolePayload, args.hasContentPayload,
             args.properties,
-            root -> applyGenericPropertyChanges(ctx, args.projectName, ConfigurationRoot.FQN, root,
-                args.properties, args.normReport));
+            root -> withRootWarnings(applyGenericPropertyChanges(ctx, args.projectName, ConfigurationRoot.FQN, root,
+                args.properties, args.normReport), args.properties));
+    }
+
+    /**
+     * The warnings a write of an extension root's own settings deserves (issue #1062): what EDT does NOT do
+     * when {@code namePrefix} changes or {@code keepMappingToExtendedConfigurationObjectsByIDs} is turned off.
+     * Package-visible for tests.
+     *
+     * @param properties the 'properties' entries of the call
+     * @return the warnings, empty when none applies
+     */
+    static List<String> rootWarnings(List<JsonObject> properties)
+    {
+        List<String> warnings = new ArrayList<>();
+        if (properties == null)
+        {
+            return warnings;
+        }
+        for (JsonObject entry : properties)
+        {
+            JsonElement name = entry.get("name"); //$NON-NLS-1$
+            if (name == null || !name.isJsonPrimitive())
+            {
+                continue;
+            }
+            String property = name.getAsString();
+            if ("namePrefix".equalsIgnoreCase(property)) //$NON-NLS-1$
+            {
+                warnings.add("namePrefix was changed, but EDT renames nothing: the objects the extension already " //$NON-NLS-1$
+                    + "has keep their names and no longer match the new prefix"); //$NON-NLS-1$
+            }
+            else if ("keepMappingToExtendedConfigurationObjectsByIDs".equalsIgnoreCase(property)) //$NON-NLS-1$
+            {
+                JsonElement value = entry.get("value"); //$NON-NLS-1$
+                if (value != null && value.isJsonPrimitive() && "false".equalsIgnoreCase(value.getAsString())) //$NON-NLS-1$
+                {
+                    warnings.add("keepMappingToExtendedConfigurationObjectsByIDs is now false: objects adopted " //$NON-NLS-1$
+                        + "while it is off carry no extendedConfigurationObject UUID and stay without one after it " //$NON-NLS-1$
+                        + "is turned on again"); //$NON-NLS-1$
+                }
+            }
+        }
+        return warnings;
+    }
+
+    /** Appends {@link #rootWarnings} to the confirmation message of a successful root write. */
+    private static String withRootWarnings(String result, List<JsonObject> properties)
+    {
+        List<String> warnings = rootWarnings(properties);
+        if (warnings.isEmpty() || result == null)
+        {
+            return result;
+        }
+        try
+        {
+            JsonObject json = JsonParser.parseString(result).getAsJsonObject();
+            JsonElement message = json.get(McpKeys.MESSAGE);
+            if (message == null || !message.isJsonPrimitive() || !json.has(KEY_APPLIED))
+            {
+                return result;
+            }
+            json.addProperty(McpKeys.MESSAGE, message.getAsString() + "; " + String.join("; ", warnings)); //$NON-NLS-1$ //$NON-NLS-2$
+            return json.toString();
+        }
+        catch (RuntimeException e)
+        {
+            return result;
+        }
     }
 
     private record RootDispatch(boolean matches, String error) { }

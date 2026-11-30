@@ -200,8 +200,8 @@ public class AdoptedPropertyStatesTest
     @Test
     public void testNoPropertyRulesIsARefusalNotAGuess()
     {
-        AdoptedPropertyStates.Plan plan = plan(root(MdPropertyState.CHECKED), platform().withoutPropertyTypes(),
-            baseHolding(null), "compatibilityMode", "None"); //$NON-NLS-1$ //$NON-NLS-2$
+        AdoptedPropertyStates.Plan plan = plan(root(MdPropertyState.EXTENDED), platform().withoutPropertyTypes(),
+            baseHolding(null), "compatibilityMode", "Checked"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(plan.error(), plan.error().contains("not available"));
     }
 
@@ -289,5 +289,133 @@ public class AdoptedPropertyStatesTest
     public void testNoStatesNoRows()
     {
         assertTrue(AdoptedPropertyStates.stateRows(null, root(MdPropertyState.NONE), baseHolding(null)).isEmpty());
+    }
+
+    // ==================== #1063 review: UUID mapping, lists, None, concurrency ====================
+
+    private static final EStructuralFeature MAPPING = MdClassPackage.Literals.MD_OBJECT__EXTENDED_CONFIGURATION_OBJECT;
+    private static final EStructuralFeature PURPOSES = MdClassPackage.Literals.CONFIGURATION__USE_PURPOSES;
+
+    /** A reader answering the way production does: through {@code baseSnapshot} of a base object. */
+    private static AdoptedPropertyStates.BaseReader readingFrom(Configuration base)
+    {
+        return (project, adopted, features) ->
+        {
+            Map<String, AdoptedPropertyStates.Snap> snaps = new LinkedHashMap<>();
+            for (EStructuralFeature feature : features)
+            {
+                snaps.put(feature.getName(), AdoptedPropertyStates.baseSnapshot(base, feature));
+            }
+            return new BaseValue<>(BaseRead.Status.FOUND, null, snaps);
+        };
+    }
+
+    @Test
+    public void testCheckedOnTheMappingCopiesTheUuidOfTheBaseObject()
+    {
+        java.util.UUID baseId = java.util.UUID.randomUUID();
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        base.setUuid(baseId);
+        Configuration root = root(MdPropertyState.CHECKED);
+        ((ConfigurationExtension)root.getExtension()).setExtendedConfigurationObject(MdPropertyState.NONE);
+        FakePlatform platform = platform().propertyTypes(MAPPING, MdPropertyType.CHECKABLE, MdPropertyType.NORMAL);
+        AdoptedPropertyStates.Plan plan = plan(root, platform, readingFrom(base), "extendedConfigurationObject", //$NON-NLS-1$
+            "Checked"); //$NON-NLS-1$
+        assertNull(plan.error(), plan.error());
+        assertTrue(plan.steps().get(0).copyValue());
+        assertEquals(baseId, plan.steps().get(0).baseValue());
+        AdoptedPropertyStates.apply(root, plan, new FakeAccess());
+        assertEquals("the by-ID link is restored, not unset", baseId, root.getExtendedConfigurationObject()); //$NON-NLS-1$
+
+        List<Row> rows = AdoptedPropertyStates.stateRows(null, root, readingFrom(base)).stream()
+            .filter(r -> r.property().equals("extendedConfigurationObject")).toList(); //$NON-NLS-1$
+        assertEquals(Status.MATCH, rows.get(0).status());
+        assertEquals(baseId.toString(), rows.get(0).base());
+        root.setExtendedConfigurationObject(null);
+        assertEquals(Status.MISMATCH, AdoptedPropertyStates.stateRows(null, root, readingFrom(base)).stream()
+            .filter(r -> r.property().equals("extendedConfigurationObject")).findFirst().orElseThrow().status()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAManyValuedPropertyIsComparedAsAListAndShownJoined()
+    {
+        Configuration root = root(MdPropertyState.NONE);
+        ((ConfigurationExtension)root.getExtension()).setUsePurposes(MdPropertyState.CHECKED);
+        root.getUsePurposes().add(com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose.PERSONAL_COMPUTER);
+        root.getUsePurposes().add(com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose.MOBILE_DEVICE);
+        Configuration same = MdClassFactory.eINSTANCE.createConfiguration();
+        same.getUsePurposes().addAll(root.getUsePurposes());
+        Row match = AdoptedPropertyStates.stateRows(null, root, readingFrom(same)).stream()
+            .filter(r -> r.property().equals("usePurposes")).findFirst().orElseThrow(); //$NON-NLS-1$
+        assertEquals(match.toString(), Status.MATCH, match.status());
+        assertTrue(match.controlled(), match.controlled().contains(", ")); //$NON-NLS-1$
+        assertEquals(match.controlled().substring("Checked: ".length()), match.base()); //$NON-NLS-1$
+        Configuration other = MdClassFactory.eINSTANCE.createConfiguration();
+        other.getUsePurposes().add(com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose.PERSONAL_COMPUTER);
+        Row mismatch = AdoptedPropertyStates.stateRows(null, root, readingFrom(other)).stream()
+            .filter(r -> r.property().equals("usePurposes")).findFirst().orElseThrow(); //$NON-NLS-1$
+        assertEquals(Status.MISMATCH, mismatch.status());
+        assertFalse(mismatch.controlled(), mismatch.controlled().endsWith(": -")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testNoneIsAllowedWhateverEDTOffersAndNamesTheExtensionsCompatibilityMode()
+    {
+        Configuration root = root(MdPropertyState.CHECKED);
+        root.setConfigurationExtensionCompatibilityMode(
+            (com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode)literal(COMPAT, 2));
+        // no property types at all: Checked would be refused, None is not
+        AdoptedPropertyStates.Plan plan = plan(root, new FakePlatform().withoutPropertyTypes(), baseHolding(null),
+            "compatibilityMode", "None"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(plan.error(), plan.error());
+        assertTrue(plan.changes());
+        String note = plan.notes().get(0);
+        assertTrue(note, note.contains("configurationExtensionCompatibilityMode")
+            && !note.contains("follows the base"));
+        // a MULTI_STATE property can be set to None as well
+        AdoptedPropertyStates.Plan multi = plan(root, platform().propertyTypes(COMPAT, MdPropertyType.MULTI_STATE),
+            baseHolding(null), "compatibilityMode", "None"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(multi.error(), multi.error());
+    }
+
+    @Test
+    public void testApplyRefusesAChangedStateAndTouchesNothing()
+    {
+        Configuration root = root(MdPropertyState.CHECKED);
+        AdoptedPropertyStates.Plan plan = plan(root, platform(), baseHolding(null), "compatibilityMode", "None"); //$NON-NLS-1$ //$NON-NLS-2$
+        ((ConfigurationExtension)root.getExtension()).setCompatibilityMode(MdPropertyState.EXTENDED);
+        FakeAccess access = new FakeAccess();
+        try
+        {
+            AdoptedPropertyStates.apply(null, root, plan, access, null);
+            org.junit.Assert.fail("a state that changed since the plan must be refused"); //$NON-NLS-1$
+        }
+        catch (AdoptedPropertyStates.ConcurrentChangeException e)
+        {
+            assertTrue(e.getMessage(), e.getMessage().contains("changed concurrently, nothing changed")); //$NON-NLS-1$
+        }
+        assertTrue(access.calls.isEmpty());
+    }
+
+    @Test
+    public void testApplyRefusesAChangedBaseValueForACopyingStep()
+    {
+        Configuration root = root(MdPropertyState.NONE);
+        AdoptedPropertyStates.Plan plan = plan(root, platform(), baseHolding(literal(COMPAT, 0)),
+            "compatibilityMode", "Checked"); //$NON-NLS-1$ //$NON-NLS-2$
+        FakeAccess access = new FakeAccess();
+        try
+        {
+            AdoptedPropertyStates.apply(null, root, plan, access, baseHolding(literal(COMPAT, 2)));
+            org.junit.Assert.fail("a base value that changed since the plan must be refused"); //$NON-NLS-1$
+        }
+        catch (AdoptedPropertyStates.ConcurrentChangeException e)
+        {
+            assertTrue(e.getMessage(), e.getMessage().contains("changed concurrently")); //$NON-NLS-1$
+        }
+        assertTrue(access.calls.isEmpty());
+        assertEquals(literal(COMPAT, 1), root.eGet(COMPAT));
+        AdoptedPropertyStates.apply(null, root, plan, access, baseHolding(literal(COMPAT, 0)));
+        assertEquals(literal(COMPAT, 0), root.eGet(COMPAT));
     }
 }

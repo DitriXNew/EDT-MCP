@@ -25,6 +25,7 @@ import re
 from harness import (
     E2ECallTimeout,
     PROJECT,
+    PROJECT_REL,
     TESTS_PROJECT,
     TESTS_PROJECT_REL,
     _fail,
@@ -38,6 +39,7 @@ from harness import (
     call,
     e2e_test,
     poll_disk_contains_all,
+    read_fixture_file,
     project_error_rows,
     restore_extension_fixture,
     wait_for_project_ready,
@@ -99,8 +101,13 @@ def test_extension_states_root_lists_each_controlled_property():
             _fail("%s is Checked and equal to the base's, so its row is a MATCH:\n%s" % (prop, text[:1500]))
     assert_contains(text, "**Mismatches:** 0", "a fresh extension has no mismatch on its root")
     # Extended ones are listed and not compared.
-    if not re.search(r"\| Configuration \| defaultRoles \| Extended: [^|]* \| [^|]* \| UNCHECKED \|", text):
-        _fail("defaultRoles is Extended, listed as UNCHECKED:\n%s" % text[:1500])
+    # A many-valued property shows its names, never "-" (the extension's defaultRoles holds one role).
+    if not re.search(r"\| Configuration \| defaultRoles \| Extended: tests_DefaultRole \| [^|]* \| UNCHECKED \|", text):
+        _fail("defaultRoles is Extended with the role tests_DefaultRole, listed as UNCHECKED:\n%s" % text[:1500])
+    # A many-valued attribute is compared as a list: equal to the base's, so MATCH, with both sides shown.
+    if not re.search(r"\| Configuration \| usePurposes \| Checked: PersonalComputer \| PersonalComputer \| MATCH \|",
+                     text):
+        _fail("usePurposes is Checked and equal to the base's, so its row is a MATCH:\n%s" % text[:1500])
     # A property without a state is not listed (anti-cheat: the list is not 'every property').
     assert_not_contains(text, "| Configuration | version |", "a property with no state is not a row")
     assert_no_diff("a read must not change the project")
@@ -148,12 +155,13 @@ def test_extension_states_none_removes_value_and_state_then_checked_restores_the
         assert_not_contains(text, "| compatibilityMode |", "a None state is not listed any more")
         assert_contains(text, "| defaultLanguage |", "the other states are untouched")
 
-        # The validator no longer has a Checked value to compare on the root.
+        # Regression guard only: the fixture never had a matching marker on the root (its Checked values equal
+        # the base's), so this proves no marker APPEARS after None, not that None clears one.
         wait_for_project_ready()
         rows = [row for row in project_error_rows("Configuration", project=TESTS_PROJECT)
                 if row[0] == MATCHING_CHECK and "compatibilityMode" in row[1]]
         if rows:
-            _fail("a None state must leave no matching marker for the root's compatibilityMode: %r" % rows)
+            _fail("a None state must not leave a matching marker for the root's compatibilityMode: %r" % rows)
 
         back = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
                                         "properties": [{"name": "compatibilityMode", "state": "Checked"}]})
@@ -204,13 +212,29 @@ def test_extension_states_extended_configuration_object_of_an_adopted_object():
             fixture_rel=TESTS_PROJECT_REL, ctx="the adopted language is mapped to the base's")
         if "<extendedConfigurationObject>Checked</extendedConfigurationObject>" not in before:
             _fail("the fixture's adopted language has its mapping Checked: %r" % before[:800])
+        # The UUID the mapping must carry is the base object's own, read from the base project's file.
+        base_mdo = read_fixture_file(PROJECT_REL, ROOT_MDO)
+        found = re.search(r'<languages uuid="([0-9a-f-]{36})"', base_mdo)
+        if not found:
+            _fail("the base configuration's language must have a uuid: %r" % base_mdo[:800])
+        base_uuid = found.group(1)
+        mapped = 'extendedConfigurationObject="%s"' % base_uuid
+        if mapped not in before:
+            _fail("the fixture maps the adopted language to the base's uuid %s: %r" % (base_uuid, before[:800]))
         r = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Language.English",
                                      "properties": [{"name": "extendedConfigurationObject", "state": "None"}]})
         _applied(r, ["extendedConfigurationObject"], "the language's mapping -> None")
         poll_disk_contains_all(
             ROOT_MDO, ["<name>English</name>"], fixture_rel=TESTS_PROJECT_REL,
             ctx="None drops the mapping value and its state line",
-            check=lambda t: "38ecdf43-3c5f-49b7-b0aa-26d365a57ee6" not in t)
+            check=lambda t: base_uuid not in t)
+        # Back to Checked: the mapping must come back as the base object's UUID, not be unset.
+        back = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Language.English",
+                                        "properties": [{"name": "extendedConfigurationObject", "state": "Checked"}]})
+        _applied(back, ["extendedConfigurationObject"], "the language's mapping -> Checked")
+        poll_disk_contains_all(
+            ROOT_MDO, [mapped, "<extendedConfigurationObject>Checked</extendedConfigurationObject>"],
+            fixture_rel=TESTS_PROJECT_REL, ctx="Checked restores the link to the base object's UUID")
 
     _restoring("a mapping state write on an adopted language", body)
 

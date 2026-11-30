@@ -60,7 +60,11 @@ public class PayloadMemberSchemaTest
         for (String tool : List.of("modify_metadata", "create_metadata")) //$NON-NLS-1$ //$NON-NLS-2$
         {
             JsonObject item = items(param(tool, "properties")); //$NON-NLS-1$
-            assertMembers(item, Set.of("name", "value", "language"), Set.of("name"), true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            // modify_metadata alone also takes the control state of an adopted property (issues #1063 / #1062)
+            Set<String> members = "modify_metadata".equals(tool) //$NON-NLS-1$
+                ? Set.of("name", "value", "language", "state") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                : Set.of("name", "value", "language"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertMembers(item, members, Set.of("name"), true); //$NON-NLS-1$
             assertEquals("value is untyped: its form depends on the property", 0, //$NON-NLS-1$
                 item.getAsJsonObject("properties").getAsJsonObject("value").size()); //$NON-NLS-1$ //$NON-NLS-2$
         }

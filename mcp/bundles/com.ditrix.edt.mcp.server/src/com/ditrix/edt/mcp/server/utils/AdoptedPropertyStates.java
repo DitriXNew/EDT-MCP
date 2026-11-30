@@ -408,6 +408,12 @@ public final class AdoptedPropertyStates
                 + "extension block, so it cannot be set. Properties of it that have a state: " //$NON-NLS-1$
                 + String.join(", ", states.keySet()) + ". Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        MdPropertyState current = currentState(target, stateFeature);
+        if (request.state() == MdPropertyState.NONE)
+        {
+            // None is always allowed: it removes control, whatever EDT offers for the property at this version.
+            return new Prepared(request, feature, stateFeature, current, null);
+        }
         if (version == null)
         {
             return failed(request, "the runtime version of the extension is not known yet, so EDT's property " //$NON-NLS-1$
@@ -431,7 +437,7 @@ public final class AdoptedPropertyStates
             return failed(request, "EDT offers no control state for '" + feature.getName() + "' at the runtime " //$NON-NLS-1$ //$NON-NLS-2$
                 + "version " + version + " (it is a plain value of an adopted object). Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        if (request.state() != MdPropertyState.NONE && !offered.contains(request.state()))
+        if (!offered.contains(request.state()))
         {
             return failed(request, "'" + feature.getName() + "' cannot be " + request.state().getName() //$NON-NLS-1$ //$NON-NLS-2$
                 + ": EDT offers " + offeredText(offered) + " for it, as its editor does. Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$
@@ -442,7 +448,7 @@ public final class AdoptedPropertyStates
             return failed(request, "'" + feature.getName() + "' is a collection or a containment, whose base " //$NON-NLS-1$ //$NON-NLS-2$
                 + "value cannot be copied into the extension; check it in EDT. Nothing was changed."); //$NON-NLS-1$
         }
-        return new Prepared(request, feature, stateFeature, currentState(target, stateFeature), null);
+        return new Prepared(request, feature, stateFeature, current, null);
     }
 
     private static Prepared failed(Request request, String why)
@@ -465,8 +471,8 @@ public final class AdoptedPropertyStates
         {
         case NONE:
             return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " is now None: the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + "extension no longer controls it and follows the base configuration; EDT's writer drops the " //$NON-NLS-1$
-                + "stored value (" + own.text() + ") from the .mdo together with the state.", true); //$NON-NLS-1$ //$NON-NLS-2$
+                + noneEffect(target, one.feature) + "; EDT's writer drops the stored value (" + own.text() //$NON-NLS-1$
+                + ") from the .mdo together with the state.", true); //$NON-NLS-1$
         case CHECKED:
             Snap baseSnap = base.get(name);
             if (baseSnap == null)
@@ -507,6 +513,21 @@ public final class AdoptedPropertyStates
         }
     }
 
+    /** What a property that is None means: the compatibility mode of an extension root is its own setting. */
+    private static String noneEffect(MdObject target, EStructuralFeature feature)
+    {
+        if (target instanceof Configuration && feature.getName().equals("compatibilityMode")) //$NON-NLS-1$
+        {
+            EStructuralFeature own = target.eClass().getEStructuralFeature("configurationExtensionCompatibilityMode"); //$NON-NLS-1$
+            if (own != null)
+            {
+                return "extension no longer controls it, and the extension's own " //$NON-NLS-1$
+                    + "configurationExtensionCompatibilityMode (" + snapshot(target, own).text() + ") applies"; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+        return "extension no longer controls it and follows the base configuration"; //$NON-NLS-1$
+    }
+
     private static Step refusedStep(Prepared one, String name, String why)
     {
         return new Step(name, one.from, one.request.state(), false, null,
@@ -537,10 +558,40 @@ public final class AdoptedPropertyStates
      */
     public static void apply(EObject applyTo, Plan plan, IMdAdoptedPropertyAccess access)
     {
+        apply(null, applyTo, plan, access, null);
+    }
+
+    /** The plan no longer matches the object in the write transaction: something changed it since. */
+    public static final class ConcurrentChangeException extends IllegalStateException
+    {
+        private static final long serialVersionUID = 1L;
+
+        ConcurrentChangeException(String message)
+        {
+            super(message);
+        }
+    }
+
+    /**
+     * {@link #apply(EObject, Plan, IMdAdoptedPropertyAccess)} that first re-checks, inside the write
+     * transaction and before anything is touched, that every changing step still starts from the state the
+     * plan saw and - for a step that copies - that the base value is still the one the plan copies.
+     *
+     * @param project the extension project, for re-reading the base
+     * @param applyTo the object, re-fetched in the write transaction
+     * @param plan the plan
+     * @param access EDT's adopted-property access
+     * @param reader re-reads the base values; {@code null} skips the base check
+     * @throws ConcurrentChangeException when the object or the base changed since the plan
+     */
+    public static void apply(IProject project, EObject applyTo, Plan plan, IMdAdoptedPropertyAccess access, // NOSONAR the call's context
+        BaseReader reader)
+    {
         if (!(applyTo instanceof MdObject) || ((MdObject)applyTo).getExtension() == null)
         {
             throw new IllegalStateException("The object has no extension block in the write transaction"); //$NON-NLS-1$
         }
+        verifyUnchanged(project, (MdObject)applyTo, plan, reader);
         for (Step step : plan.steps())
         {
             if (!step.changed())
@@ -564,6 +615,51 @@ public final class AdoptedPropertyStates
                 }
             }
             access.setPropertyState(applyTo, feature, step.to());
+        }
+    }
+
+    /** Production re-check for {@link #apply(IProject, EObject, Plan, IMdAdoptedPropertyAccess, BaseReader)}. */
+    public static void apply(IProject project, EObject applyTo, Plan plan, IMdAdoptedPropertyAccess access)
+    {
+        apply(project, applyTo, plan, access, PLATFORM_READER);
+    }
+
+    private static void verifyUnchanged(IProject project, MdObject owner, Plan plan, BaseReader reader)
+    {
+        Map<String, EAttribute> states = stateFeatures(owner);
+        List<EStructuralFeature> toRead = new ArrayList<>();
+        for (Step step : plan.steps())
+        {
+            if (!step.changed())
+            {
+                continue;
+            }
+            EStructuralFeature feature = findFeature(owner, step.property());
+            EAttribute stateFeature = feature == null ? null : states.get(feature.getName());
+            if (stateFeature == null || currentState(owner, stateFeature) != step.from())
+            {
+                throw new ConcurrentChangeException("'" + step.property() + "' changed concurrently, nothing changed"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            if (step.copyValue())
+            {
+                toRead.add(feature);
+            }
+        }
+        if (toRead.isEmpty() || reader == null)
+        {
+            return;
+        }
+        BaseValue<Map<String, Snap>> read = reader.read(project, owner, toRead);
+        for (EStructuralFeature feature : toRead)
+        {
+            Step step = plan.steps().stream().filter(one -> one.property().equals(feature.getName())).findFirst()
+                .orElseThrow();
+            Snap base = read.status() == BaseRead.Status.FOUND ? read.value().get(feature.getName()) : null;
+            if (base == null || !Objects.equals(base.value(), step.baseValue()))
+            {
+                throw new ConcurrentChangeException("the base value of '" + step.property() //$NON-NLS-1$
+                    + "' changed concurrently, nothing changed"); //$NON-NLS-1$
+            }
         }
     }
 
@@ -636,7 +732,7 @@ public final class AdoptedPropertyStates
     {
         if (feature.isMany())
         {
-            return new Snap(null, "-", false); //$NON-NLS-1$
+            return manySnapshot(object, feature);
         }
         Object value = object.eGet(feature);
         if (feature instanceof EAttribute)
@@ -657,6 +753,51 @@ public final class AdoptedPropertyStates
         return new Snap(null, "(unresolved)", false); //$NON-NLS-1$
     }
 
+    /** A many-valued property: attributes compare as lists, references as lists of names; shown joined. */
+    private static Snap manySnapshot(EObject object, EStructuralFeature feature)
+    {
+        List<?> values = (List<?>)object.eGet(feature);
+        List<Object> items = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
+        for (Object item : values)
+        {
+            if (feature instanceof EAttribute)
+            {
+                items.add(item);
+                texts.add(EcoreUtil.convertToString(((EAttribute)feature).getEAttributeType(), item));
+            }
+            else
+            {
+                String name = item instanceof MdObject && !((MdObject)item).eIsProxy() ? ((MdObject)item).getName()
+                    : null;
+                if (name == null)
+                {
+                    return new Snap(null, "(unresolved)", false); //$NON-NLS-1$
+                }
+                items.add(name);
+                texts.add(name);
+            }
+        }
+        return new Snap(items, texts.isEmpty() ? "-" : String.join(", ", texts), true); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The base side of a property. {@code extendedConfigurationObject} is the one property whose base value
+     * is not the same feature of the base object (it is null there): an adopted object links to its base
+     * object by the base object's UUID.
+     */
+    static Snap baseSnapshot(EObject source, EStructuralFeature feature)
+    {
+        if (EXTENDED_OBJECT.equals(feature.getName()) && source instanceof MdObject)
+        {
+            java.util.UUID uuid = ((MdObject)source).getUuid();
+            return new Snap(uuid, uuid == null ? "-" : uuid.toString(), true); //$NON-NLS-1$
+        }
+        return snapshot(source, feature);
+    }
+
+    private static final String EXTENDED_OBJECT = "extendedConfigurationObject"; //$NON-NLS-1$
+
     private static Map<String, Snap> snapshots(EObject source, List<EStructuralFeature> features)
     {
         Map<String, Snap> snaps = new LinkedHashMap<>();
@@ -665,7 +806,7 @@ public final class AdoptedPropertyStates
             EStructuralFeature own = source.eClass().getEStructuralFeature(feature.getName());
             if (own != null)
             {
-                snaps.put(feature.getName(), snapshot(source, own));
+                snaps.put(feature.getName(), baseSnapshot(source, own));
             }
         }
         return snaps;
