@@ -343,6 +343,9 @@ public class InfobaseExtensionLifecycleTest
         assertFalse(result.toString(), result.get("success").getAsBoolean());
         assertEquals("mismatched", result.get("verification").getAsString());
         assertTrue(result.get("error").getAsString().contains("read back safeMode=true"));
+        // Only the flag that failed is named: protection was requested and read back as true.
+        assertFalse(result.get("error").getAsString(),
+            result.get("error").getAsString().contains("protectionFromDangerousActions"));
     }
 
     @Test public void unchangedFlagWithoutNewVersionStaysNotVerified() throws Exception

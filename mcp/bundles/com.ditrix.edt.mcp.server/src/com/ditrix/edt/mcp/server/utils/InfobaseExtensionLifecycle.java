@@ -153,11 +153,14 @@ public final class InfobaseExtensionLifecycle
         }
         else
         {
-            if (actual.safeMode() != safe || actual.protectionFromDangerousActions() != protection)
+            if (actual.safeMode() != safe)
             {
-                parts.add("requested safeMode=" + safe + ", protectionFromDangerousActions=" + protection
-                    + "; read back safeMode=" + actual.safeMode() + ", protectionFromDangerousActions="
-                    + actual.protectionFromDangerousActions());
+                parts.add("requested safeMode=" + safe + "; read back safeMode=" + actual.safeMode());
+            }
+            if (actual.protectionFromDangerousActions() != protection)
+            {
+                parts.add("requested protectionFromDangerousActions=" + protection
+                    + "; read back protectionFromDangerousActions=" + actual.protectionFromDangerousActions());
             }
             if (previous != null && previous.active() != actual.active())
             {
