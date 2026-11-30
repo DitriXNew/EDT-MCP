@@ -17,7 +17,9 @@ import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com._1c.g5.v8.dt.mcore.ReferenceValue;
+import com.ditrix.edt.mcp.server.utils.SubsystemUtils;
 
 /**
  * Utility class for inspecting and analyzing EObject types in EDT EMF model.
@@ -446,6 +448,17 @@ public final class EObjectInspector
             return ""; //$NON-NLS-1$
         }
         
+        // A nested subsystem is shown by its whole chain: Subsystem.<Name> alone names a top-level one
+        // (issue #1053). A walk cut short has no chain, and falls back to Type.Name.
+        if (eObj instanceof Subsystem)
+        {
+            String chain = SubsystemUtils.lineage((Subsystem) eObj).chainFqn();
+            if (chain != null)
+            {
+                return chain;
+            }
+        }
+
         // MdObject: show as Type.Name
         if (eObj instanceof MdObject)
         {

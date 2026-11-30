@@ -1465,6 +1465,11 @@ public final class MetadataPropertyApplier
             return null;
         }
         MdObject targetMd = resolveReferenceTarget(scope, owner, value);
+        String shortSubsystem = targetMd == null ? namesakeRefusal(scope, name, value) : null;
+        if (shortSubsystem != null)
+        {
+            return shortSubsystem;
+        }
         String vErr = validateReferenceTarget(name, info.feature, targetMd, value, groupCatalogue, owner);
         if (vErr != null)
         {
@@ -1541,6 +1546,11 @@ public final class MetadataPropertyApplier
                     + "non-empty FQN string.").toJson(); //$NON-NLS-1$
             }
             MdObject t = resolveReferenceTarget(scope, null, fqn);
+            String shortSubsystem = t == null ? namesakeRefusal(scope, name, fqn) : null;
+            if (shortSubsystem != null)
+            {
+                return shortSubsystem;
+            }
             String vErr = validateReferenceTarget(name, info.feature, t, fqn);
             if (vErr != null)
             {
@@ -1851,6 +1861,28 @@ public final class MetadataPropertyApplier
         return "comment".equalsIgnoreCase(name) ? normReport.apply(name, value) : value; //$NON-NLS-1$
     }
 
+    /**
+     * The refusal of a SHORT subsystem reference ({@code Subsystem.<Name>}) that names no top-level
+     * subsystem but names nested ones: it lists their whole chains, so the caller repeats the call with a
+     * full FQN instead of the name being guessed (issue #1053). The short address is never resolved to one
+     * of them - same-named subsystems can live under different parents.
+     *
+     * @param scope the resolution root
+     * @param prop the property name
+     * @param fqn the reference value as supplied by the caller, which resolved to nothing
+     * @return a JSON error, or {@code null} when the value is not such a short address
+     */
+    static String namesakeRefusal(MetadataScope scope, String prop, String fqn)
+    {
+        String hint = SubsystemUtils.nestedNamesakesHint(scope, MetadataTypeUtils.normalizeFqn(fqn));
+        if (hint.isEmpty())
+        {
+            return null;
+        }
+        return ToolResult.error(MSG_REFERENCE_TARGET + fqn + MSG_FOR_PROP + prop + "' was not found." //$NON-NLS-1$
+            + hint).toJson();
+    }
+
     public static MdObject resolveReferenceTarget(Configuration config, EObject owner, String fqn)
     {
         return resolveReferenceTarget(MetadataScope.ofConfiguration(config), owner, fqn);
@@ -1873,6 +1905,18 @@ public final class MetadataPropertyApplier
         if (n != null)
         {
             return n.object;
+        }
+        // A nested subsystem is a separate BM top object its parent only refers to, so the containment
+        // descent above has no step to it (issue #1053). The shared chain descent resolves it; it
+        // answers nothing for an external-objects root, which holds no subsystems.
+        if (scope != null && !scope.isExternalObjects() && SubsystemUtils.nestedChain(norm) != null)
+        {
+            MetadataNodeResolver.MetadataNode nested =
+                MetadataNodeResolver.resolveNestedSubsystem(scope, norm, true).node;
+            if (nested != null)
+            {
+                return nested.object;
+            }
         }
         String formPath = FormElementWriter.parseFormPath(norm);
         if (formPath != null)

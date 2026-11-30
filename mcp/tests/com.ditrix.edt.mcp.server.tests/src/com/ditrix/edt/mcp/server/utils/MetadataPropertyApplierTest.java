@@ -7,7 +7,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.Test;
+import com._1c.g5.v8.dt.metadata.mdclass.CommandGroup;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -102,5 +106,130 @@ public class MetadataPropertyApplierTest
                 JsonParser.parseString(result).getAsJsonObject().get("error").getAsString());
             assertTrue(changes.isEmpty());
         }
+    }
+
+    // ===== issue #1053: a nested subsystem as a reference target (FunctionalOption.content) =========
+
+    private static Subsystem nested(String name, Subsystem parent, Configuration config)
+    {
+        Subsystem sub = MdClassFactory.eINSTANCE.createSubsystem();
+        sub.setName(name);
+        if (parent == null)
+        {
+            config.getSubsystems().add(sub);
+        }
+        else
+        {
+            parent.getSubsystems().add(sub);
+            sub.setParentSubsystem(parent);
+        }
+        return sub;
+    }
+
+    private static String contentRefusal(MetadataScope scope, String fqn)
+    {
+        var option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        var info = MetadataPropertyIntrospector.find(option, "content");
+        assertNotNull("precondition: 'content' must be an addressable property", info);
+        JsonObject prop = new JsonObject();
+        prop.addProperty("name", "content");
+        prop.add("value", new com.google.gson.JsonArray());
+        prop.getAsJsonArray("value").add(fqn);
+        return MetadataPropertyApplier.prepareManyReference(scope, "content", prop, info, new ArrayList<>());
+    }
+
+    @Test
+    public void nestedSubsystemFqnResolvesToTheLeafNotItsParent()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        Subsystem sales = nested("Sales", null, config);
+        Subsystem orders = nested("Orders", sales, config);
+        Subsystem backlog = nested("Backlog", orders, config);
+
+        assertSame(orders, MetadataPropertyApplier.resolveReferenceTarget(config, null,
+            "Subsystem.Sales.Subsystem.Orders"));
+        assertSame(backlog, MetadataPropertyApplier.resolveReferenceTarget(config, null,
+            "Subsystem.Sales.Subsystem.Orders.Subsystem.Backlog"));
+        // Russian type tokens at every level.
+        assertSame(orders, MetadataPropertyApplier.resolveReferenceTarget(config, null,
+            "\u041f\u043e\u0434\u0441\u0438\u0441\u0442\u0435\u043c\u0430.Sales."
+                + "\u041f\u043e\u0434\u0441\u0438\u0441\u0442\u0435\u043c\u0430.Orders"));
+        // A top-level subsystem still resolves as before.
+        assertSame(sales, MetadataPropertyApplier.resolveReferenceTarget(config, null, "Subsystem.Sales"));
+    }
+
+    @Test
+    public void missingNestedSubsystemFqnStillDoesNotResolve()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        nested("Orders", nested("Sales", null, config), config);
+
+        assertNull(MetadataPropertyApplier.resolveReferenceTarget(config, null, "Subsystem.Sales.Subsystem.Missing"));
+        assertNull(MetadataPropertyApplier.resolveReferenceTarget(config, null, "Subsystem.Missing.Subsystem.Orders"));
+    }
+
+    @Test
+    public void nestedSubsystemFqnDoesNotResolveInAnExternalObjectsScope()
+    {
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        nested("Orders", nested("Sales", null, base), base);
+        MetadataScope scope = MetadataScopeTestFixtures.externalObjectsWithBase(base);
+
+        assertNull(MetadataPropertyApplier.resolveReferenceTarget(scope, null, "Subsystem.Sales.Subsystem.Orders"));
+    }
+
+    @Test
+    public void ordinaryReferenceTargetResolutionIsUnchanged()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        CommandGroup group = MdClassFactory.eINSTANCE.createCommandGroup();
+        group.setName("MyGroup");
+        config.getCommandGroups().add(group);
+
+        MdObject resolved = MetadataPropertyApplier.resolveReferenceTarget(config, null, "CommandGroup.MyGroup");
+        assertSame(group, resolved);
+        assertNull(MetadataPropertyApplier.resolveReferenceTarget(config, null, "CommandGroup.Nope"));
+    }
+
+    @Test
+    public void shortNestedSubsystemNameIsRefusedWithTheFullChains()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        nested("Orders", nested("Sales", null, config), config);
+        nested("Orders", nested("Purchases", null, config), config);
+
+        assertNull("a bare child name is never guessed",
+            MetadataPropertyApplier.resolveReferenceTarget(config, null, "Subsystem.Orders"));
+        String error = contentRefusal(MetadataScope.ofConfiguration(config), "Subsystem.Orders");
+        assertNotNull(error);
+        assertTrue(error, error.contains("Reference target 'Subsystem.Orders' for 'content' was not found."));
+        assertTrue(error, error.contains("Subsystem.Sales.Subsystem.Orders"));
+        assertTrue(error, error.contains("Subsystem.Purchases.Subsystem.Orders"));
+        assertTrue(error, error.contains("whole chain"));
+    }
+
+    @Test
+    public void shortNameOfAnUnknownSubsystemKeepsTheGenericNotFound()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        nested("Orders", nested("Sales", null, config), config);
+
+        String error = contentRefusal(MetadataScope.ofConfiguration(config), "Subsystem.Nothing");
+        assertNotNull(error);
+        assertTrue(error, error.contains("was not found."));
+        assertFalse(error, error.contains("nested"));
+        assertTrue(error, error.contains("Use a valid FQN"));
+    }
+
+    @Test
+    public void shortNameOfATopLevelSubsystemGetsNoNamesakeRefusal()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        Subsystem topOrders = nested("Orders", null, config);
+        nested("Orders", nested("Sales", null, config), config);
+
+        assertNull(MetadataPropertyApplier.namesakeRefusal(MetadataScope.ofConfiguration(config), "content",
+            "Subsystem.Orders"));
+        assertSame(topOrders, MetadataPropertyApplier.resolveReferenceTarget(config, null, "Subsystem.Orders"));
     }
 }
