@@ -49,7 +49,7 @@ public class InfobaseExtensionsTool implements IMcpTool
     {
         return "List installed infobase extensions and install, update or uninstall .cfe files. "
             + "DESTRUCTIVE: call once WITHOUT confirm to preview a write, then with confirm=true and expectedHash from the preview's contentHash; "
-            + "writes require user consent; update verification requires a changed expectedVersion. "
+            + "writes require user consent; update verification requires a changed expectedVersion, or a changed safeMode/protectionFromDangerousActions confirmed by read-back with no new version claimed (verifiedFlagsOnly, content not verified). "
             + "Full parameters and examples: call get_tool_guide('infobase_extensions').";
     }
 
@@ -64,7 +64,7 @@ public class InfobaseExtensionsTool implements IMcpTool
             .stringProperty("cfePath", "Required for install/update: absolute path on the EDT host.")
             .booleanProperty("safeMode", "Install defaults true; update preserves the installed value.")
             .booleanProperty("protectionFromDangerousActions", "Install defaults true; update preserves the installed value.")
-            .stringProperty("expectedVersion", "Optional exact read-back version; update verification requires a value different from the installed version.")
+            .stringProperty("expectedVersion", "Optional exact read-back version; update verification requires a value different from the installed version unless only a runtime flag changed and no new version is claimed.")
             .booleanProperty("confirm", "Default false previews; true requests consent and executes the write.")
             .stringProperty("expectedHash", "Required with confirm=true: contentHash from the preview; changed inputs require a fresh preview.")
             .integerProperty("timeoutSeconds", "Operation deadline, 10..600; default 120. A timeout does not imply rollback.")
@@ -90,7 +90,7 @@ public class InfobaseExtensionsTool implements IMcpTool
             .booleanProperty("requiresConfirmation", "True for a write preview.")
             .stringProperty("contentHash", "Preview state hash; pass as expectedHash with confirm=true.")
             .booleanProperty("extensionInstalled", "Actual presence after a completed write.")
-            .stringProperty("verification", "verified, mismatched or notVerified.")
+            .stringProperty("verification", "verified, verifiedFlagsOnly (changed flags confirmed, content not verified), mismatched or notVerified.")
             .stringProperty("verificationReason", "Why read-back could not verify the operation.")
             .stringProperty("verificationScope", "The observations this verification proves.")
             .booleanProperty("mutationOutcomeUnknown", "A failed or cancelled write may have changed the infobase.")

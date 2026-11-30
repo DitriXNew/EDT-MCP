@@ -1,6 +1,6 @@
 # infobase_extensions
 
-List installed infobase extensions and install, update or uninstall .cfe files. DESTRUCTIVE: call once WITHOUT confirm to preview a write, then with confirm=true and expectedHash from the preview's contentHash; writes require user consent; update verification requires a changed expectedVersion. Full parameters and examples: call get_tool_guide('infobase_extensions').
+List installed infobase extensions and install, update or uninstall .cfe files. DESTRUCTIVE: call once WITHOUT confirm to preview a write, then with confirm=true and expectedHash from the preview's contentHash; writes require user consent; update verification requires a changed expectedVersion, or a changed safeMode/protectionFromDangerousActions confirmed by read-back with no new version claimed (verifiedFlagsOnly, content not verified). Full parameters and examples: call get_tool_guide('infobase_extensions').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -12,7 +12,7 @@ List installed infobase extensions and install, update or uninstall .cfe files. 
 | cfePath | — | string | Required for install/update: absolute path on the EDT host. |
 | safeMode | — | boolean | Install defaults true; update preserves the installed value. |
 | protectionFromDangerousActions | — | boolean | Install defaults true; update preserves the installed value. |
-| expectedVersion | — | string | Optional exact read-back version; update verification requires a value different from the installed version. |
+| expectedVersion | — | string | Optional exact read-back version; update verification requires a value different from the installed version unless only a runtime flag changed and no new version is claimed. |
 | confirm | — | boolean | Default false previews; true requests consent and executes the write. |
 | expectedHash | — | string | Required with confirm=true: contentHash from the preview; changed inputs require a fresh preview. |
 | timeoutSeconds | — | integer | Operation deadline, 10..600; default 120. A timeout does not imply rollback. |
@@ -37,7 +37,8 @@ blocks writes. A Designer session is reported only by kind; it is not assumed to
 - `expectedVersion` optionally requires an exact version in the post-operation read-back. Supply it
   for versioned deployment acceptance. Updates additionally require a transition from the installed
   version to this value. If the other checks match but that evidence is missing, they return
-  `success:false`, `verification:"notVerified"` even if the operation returned normally. A read-back
+  `success:false`, `verification:"notVerified"` even if the operation returned normally, unless a changed runtime flag was confirmed by read-back and no new
+  version was claimed (`verifiedFlagsOnly`). A read-back
   mismatch remains `mismatched`. Neither a version nor an inventory hash proves binary identity.
 - `confirm` defaults false. Request the preview first, back up the infobase, then repeat with true
   and `expectedHash` set to the preview's `contentHash`. The shared `ContentHash` staleness check binds
@@ -75,12 +76,16 @@ The Designer agent built into a standalone server (8.3.27, 8.5) answers with the
 the version, and the version is lost. The tool restores `active` from that answer and returns
 `versionReported:false` instead of a version; it never guesses one. On such an application
 `expectedVersion` cannot be read back, so a write that supplies it ends `notVerified` with
-`verificationReason`; check the version in the infobase.
+`verificationReason`; check the version in the infobase. A flag-changing update on such an application that supplies no
+`expectedVersion` ends `verifiedFlagsOnly`; with an `expectedVersion` it stays an error.
 
 Writes reread the inventory after consent and after the Designer operation. `verification:"verified"`
 means presence/absence, requested runtime flags, preserved active state, unchanged other extensions,
 and `expectedVersion` if supplied all matched. An update additionally requires a transition from the
-previous version to `expectedVersion`; without that evidence it is `notVerified`. `actualState` carries
+previous version to `expectedVersion`; without that evidence it is `notVerified`, except when the update
+changed `safeMode` or `protectionFromDangerousActions`, claims no new version (`expectedVersion` absent or
+equal to the installed one) and the read-back confirms the new values (the other checks matching): then it succeeds with `verification:"verifiedFlagsOnly"`, which proves the flags
+only, not that the `.cfe` content was applied (see `verificationScope`, `verificationReason`). `actualState` carries
 the observed extension after install/update; `extensionInstalled:false` proves absence after uninstall.
 This does not prove binary
 file identity or runtime applicability in a newly opened application session.
