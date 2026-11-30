@@ -3481,14 +3481,17 @@ def assert_no_marker_fields(structured, ctx=""):
         _fail("unexpected marker members %s [%s]: %r" % (present, ctx, structured))
 
 
-def project_error_rows(fqn, project=PROJECT, include_modules=False):
+def project_error_rows(fqn, project=PROJECT, include_modules=False, loose=False):
     """The settled `get_project_errors objectFqns=[fqn]` rows as (checkId, message, location).
+
+    loose=True sends `objects` (a case-insensitive substring of the reported location) instead of the
+    exact `objectFqns`: the project's root has no addressable FQN for the exact filter.
 
     BSL-module rows (a non-empty Module path cell) are left out unless asked for: they are keyed
     by module URI and are outside the write tools' per-object slice."""
-    r = call("get_project_errors", {"projectName": project, "objectFqns": [fqn],
+    r = call("get_project_errors", {"projectName": project, "objects" if loose else "objectFqns": [fqn],
                                     "limit": 1000})
-    assert_ok(r, "get_project_errors objectFqns=[%s]" % fqn)
+    assert_ok(r, "get_project_errors %s=[%s]" % ("objects" if loose else "objectFqns", fqn))
     structured = r.structured if isinstance(r.structured, dict) else {}
     report = structured.get("report") if isinstance(structured.get("report"), str) else (r.text or "")
     rows = []

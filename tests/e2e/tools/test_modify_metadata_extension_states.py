@@ -158,7 +158,7 @@ def test_extension_states_none_removes_value_and_state_then_checked_restores_the
         # Regression guard only: the fixture never had a matching marker on the root (its Checked values equal
         # the base's), so this proves no marker APPEARS after None, not that None clears one.
         wait_for_project_ready()
-        rows = [row for row in project_error_rows("Configuration", project=TESTS_PROJECT)
+        rows = [row for row in project_error_rows("Configuration", project=TESTS_PROJECT, loose=True)
                 if row[0] == MATCHING_CHECK and "compatibilityMode" in row[1]]
         if rows:
             _fail("a None state must not leave a matching marker for the root's compatibilityMode: %r" % rows)
@@ -252,8 +252,18 @@ def test_extension_states_keep_mapping_by_ids_is_settable_on_the_extension_root(
         off = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
                                        "properties": [{"name": KEEP, "value": False}]})
         _applied(off, [KEEP], "keep mapping true -> false")
-        text = poll_disk_contains_all(ROOT_MDO, [tag % (KEEP, "false", KEEP), "<namePrefix>tests_</namePrefix>"],
-                                      fixture_rel=TESTS_PROJECT_REL, ctx="false must reach the root's .mdo")
+        # false is the feature's default and EDT's writer does not serialize a default value, so false
+        # shows as the ABSENCE of the element (the fixture holds it only because true is not the default).
+        text = poll_disk_contains_all(ROOT_MDO, ["<namePrefix>tests_</namePrefix>"],
+                                      fixture_rel=TESTS_PROJECT_REL, ctx="false must leave the root's .mdo",
+                                      check=lambda t: tag % (KEEP, "true", KEEP) not in t)
+        assert_not_contains(text, "<%s>" % KEEP, "the default value false is not written")
+        view = call("get_metadata_details", {"projectName": TESTS_PROJECT, "objectFqns": ["Configuration"],
+                                             "assignable": True})
+        assert_ok(view, "the extension root's assignable view after false")
+        rows = [l for l in (view.text or "").splitlines() if l.startswith("| %s |" % KEEP)]
+        if len(rows) != 1 or "false" not in rows[0].lower() or "true" in rows[0].lower():
+            _fail("the read must report false for %s, rows: %r" % (KEEP, rows))
         if "<compatibilityMode>Checked</compatibilityMode>" not in text:
             _fail("the property states of the root must be left as they were:\n%s" % text[:900])
         on = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
@@ -301,7 +311,7 @@ def test_extension_states_refusals_change_nothing():
 
     err = assert_error(call("modify_metadata", dict(root, properties=[
         {"name": "compatibilityMode", "state": "Controlled"}])), "an unknown state")
-    assert_error_quality(err, names=["Controlled"], suggests=["None, Checked, Extended, Notify"],
+    assert_error_quality(err, names=["Controlled"], suggests=["'None'", "'Checked'", "'Extended'", "'Notify'"],
                          ctx="the four states are named")
 
     err = assert_error(call("modify_metadata", dict(root, properties=[
