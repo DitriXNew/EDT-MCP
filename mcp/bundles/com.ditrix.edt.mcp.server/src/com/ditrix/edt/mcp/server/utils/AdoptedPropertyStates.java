@@ -198,6 +198,14 @@ public final class AdoptedPropertyStates
                 return refusedParse("'" + name + "' has both a 'state' and a 'value' / 'language'. A state entry is " //$NON-NLS-1$ //$NON-NLS-2$
                     + "{name, state} only: Checked copies the base configuration's value itself."); //$NON-NLS-1$
             }
+            for (String key : entry.keySet())
+            {
+                if (!"name".equals(key) && !"state".equals(key)) //$NON-NLS-1$ //$NON-NLS-2$
+                {
+                    return refusedParse("'" + name + "' has the unknown field '" + key + "'. A state entry takes " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        + "only the fields 'name' and 'state'. Nothing was changed."); //$NON-NLS-1$
+                }
+            }
             String stateText = text(entry.get("state")); //$NON-NLS-1$
             MdPropertyState state = parseState(stateText);
             if (state == null)
@@ -363,7 +371,7 @@ public final class AdoptedPropertyStates
             prepared.add(one);
         }
         List<EStructuralFeature> toRead = prepared.stream()
-            .filter(one -> one.request.state() == MdPropertyState.CHECKED && one.from != MdPropertyState.CHECKED)
+            .filter(one -> one.request.state() == MdPropertyState.CHECKED)
             .map(one -> one.feature).toList();
         Map<String, Snap> base = Map.of();
         if (!toRead.isEmpty())
@@ -470,7 +478,7 @@ public final class AdoptedPropertyStates
         MdPropertyState to = one.request.state();
         MdPropertyState from = one.from;
         Snap own = snapshot(target, one.feature);
-        if (to == from)
+        if (to == from && to != MdPropertyState.CHECKED)
         {
             return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " already has the state " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + to.getName() + ", left as it is.", false); //$NON-NLS-1$
@@ -502,10 +510,26 @@ public final class AdoptedPropertyStates
                         + "cannot be copied. Make the extension's value the base's first, or check it in " //$NON-NLS-1$
                         + "EDT. Nothing was changed."); //$NON-NLS-1$
                 }
+                if (to == from)
+                {
+                    return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " already has the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        + "state Checked and its value (" + own.text() + ") is the base configuration's, left as " //$NON-NLS-1$ //$NON-NLS-2$
+                        + "it is.", false, baseSnap.text()); //$NON-NLS-1$
+                }
                 return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " is now Checked; its " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + "value (" + own.text() + ") already is the base configuration's.", true, baseSnap.text()); //$NON-NLS-1$ //$NON-NLS-2$
             }
             boolean same = Objects.equals(own.value(), baseSnap.value());
+            if (to == from)
+            {
+                // already Checked: only a value that drifted from the base is repaired, by copying the base's
+                return new Step(name, from, to, !same, baseSnap.value(), "'" + name + "' of " + fqn //$NON-NLS-1$ //$NON-NLS-2$
+                    + (same ? " already has the state Checked and its value (" + own.text() //$NON-NLS-1$
+                        + ") is the base configuration's, left as it is." //$NON-NLS-1$
+                        : " already had the state Checked but its value " + own.text() + " differed from the base " //$NON-NLS-1$ //$NON-NLS-2$
+                            + "configuration's; the base value " + baseSnap.text() + " was copied into the " //$NON-NLS-1$ //$NON-NLS-2$
+                            + "extension, so the control matches."), !same, baseSnap.text()); //$NON-NLS-1$
+            }
             return new Step(name, from, to, !same, baseSnap.value(), "'" + name + "' of " + fqn //$NON-NLS-1$ //$NON-NLS-2$
                 + " is now Checked" + (same ? "; its value (" + own.text() + ") already is the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + "configuration's." //$NON-NLS-1$
@@ -628,7 +652,10 @@ public final class AdoptedPropertyStates
                     applyTo.eSet(feature, step.baseValue());
                 }
             }
-            access.setPropertyState(applyTo, feature, step.to());
+            if (step.from() != step.to())
+            {
+                access.setPropertyState(applyTo, feature, step.to());
+            }
         }
     }
 

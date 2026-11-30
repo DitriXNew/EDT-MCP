@@ -118,6 +118,8 @@ public class AdoptedPropertyStatesTest
     {
         String mixed = AdoptedPropertyStates.parse(props("{name:'a', state:'None', value:'x'}")).error(); //$NON-NLS-1$
         assertTrue(mixed, mixed.contains("'a'") && mixed.contains("'value'")); //$NON-NLS-1$ //$NON-NLS-2$
+        String unknown = AdoptedPropertyStates.parse(props("{name:'a', state:'None', valuee:'x'}")).error(); //$NON-NLS-1$
+        assertTrue(unknown, unknown.contains("'a'") && unknown.contains("'valuee'") && unknown.contains("'name' and 'state'")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         String noState = AdoptedPropertyStates.parse(props("{name:'a', state:'None'}", "{name:'b', value:'x'}")).error(); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(noState, noState.contains("'b'") && noState.contains("no 'state'")); //$NON-NLS-1$ //$NON-NLS-2$
         String bad = AdoptedPropertyStates.parse(props("{name:'a', state:'Controlled'}")).error(); //$NON-NLS-1$
@@ -206,13 +208,40 @@ public class AdoptedPropertyStatesTest
     }
 
     @Test
-    public void testAStateTheObjectAlreadyHasChangesNothing()
+    public void testANoneStateTheObjectAlreadyHasChangesNothing()
     {
-        AdoptedPropertyStates.Plan plan = plan(root(MdPropertyState.CHECKED), platform(), baseHolding(null),
-            "compatibilityMode", "Checked"); //$NON-NLS-1$ //$NON-NLS-2$
+        AdoptedPropertyStates.Plan plan = plan(root(MdPropertyState.NONE), platform(), baseHolding(null),
+            "compatibilityMode", "None"); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull(plan.error());
         assertFalse(plan.changes());
+        assertTrue(plan.notes().get(0), plan.notes().get(0).contains("already has the state None"));
+    }
+
+    @Test
+    public void testCheckedAgainOverAMatchingValueChangesNothing()
+    {
+        AdoptedPropertyStates.Plan plan = plan(root(MdPropertyState.CHECKED), platform(),
+            baseHolding(literal(COMPAT, 1)), "compatibilityMode", "Checked"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(plan.error(), plan.error());
+        assertFalse(plan.changes());
         assertTrue(plan.notes().get(0), plan.notes().get(0).contains("already has the state Checked"));
+    }
+
+    @Test
+    public void testCheckedAgainRecopiesAMismatchedBaseValue()
+    {
+        Configuration root = root(MdPropertyState.CHECKED);
+        AdoptedPropertyStates.Plan plan = plan(root, platform(), baseHolding(literal(COMPAT, 0)),
+            "compatibilityMode", "Checked"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(plan.error(), plan.error());
+        assertTrue(plan.changes());
+        assertTrue(plan.steps().get(0).copyValue());
+        assertTrue(plan.notes().get(0), plan.notes().get(0).contains("was copied into the extension"));
+        FakeAccess access = new FakeAccess();
+        AdoptedPropertyStates.apply(null, root, plan, access, baseHolding(literal(COMPAT, 0)));
+        assertEquals(literal(COMPAT, 0), root.eGet(COMPAT));
+        assertEquals(MdPropertyState.CHECKED, AdoptedPropertyRouter.stateOf(root, COMPAT));
+        assertTrue(access.calls.isEmpty());
     }
 
     @Test
