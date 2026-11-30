@@ -27,6 +27,7 @@ import com.ditrix.edt.mcp.server.utils.AdoptedModuleState;
 import com.ditrix.edt.mcp.server.utils.AdoptedModuleStateTestFixtures;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
+import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -3010,5 +3011,87 @@ public class WriteModuleSourceToolTest
             false, Arrays.asList("#\u041E\u0431\u043B\u0430\u0441\u0442\u044C \u0410", "#\u0415\u0441\u043B\u0438 \u0421\u0435\u0440\u0432\u0435\u0440 \u0422\u043E\u0433\u0434\u0430", "\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430 \u041F1() \u042D\u043A\u0441\u043F\u043E\u0440\u0442", "\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B", "#\u041A\u043E\u043D\u0435\u0446\u041E\u0431\u043B\u0430\u0441\u0442\u0438", "\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430 \u041F2() \u042D\u043A\u0441\u043F\u043E\u0440\u0442", "\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B", "#\u041A\u043E\u043D\u0435\u0446\u0415\u0441\u043B\u0438"), true, 1, null, null, AdoptedModuleState.Result.notApplicable());
         assertTrue(response, response.contains("status: success")); //$NON-NLS-1$
         assertTrue(response, response.contains("warning: ") && response.contains("EDT cannot parse")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** A fixed answer of EDT's validation, for the response shape of #1067. */
+    private static ModuleMarkers.Report markersReport(boolean validationFinishes)
+    {
+        ModuleMarkers.Environment env = new ModuleMarkers.Environment()
+        {
+            @Override
+            public boolean autoBuilding()
+            {
+                return true;
+            }
+
+            @Override
+            public BuildUtils.BuildWait awaitBuild(long timeoutMs)
+            {
+                return BuildUtils.BuildWait.DRAINED;
+            }
+
+            @Override
+            public Map<String, Long> resolveTopObjects(String projectName, List<String> fqns, long timeoutMs)
+            {
+                return new HashMap<>();
+            }
+
+            @Override
+            public BuildUtils.ValidationState awaitValidation(String projectName, java.util.Collection<Long> ids,
+                long timeoutMs)
+            {
+                return BuildUtils.ValidationState.COMPLETE;
+            }
+
+            @Override
+            public boolean awaitDerivedData(String projectName, long timeoutMs)
+            {
+                return validationFinishes;
+            }
+
+            @Override
+            public List<ModuleMarkers.Entry> read(String projectName, String modulePath)
+            {
+                return Arrays.asList(new ModuleMarkers.Entry(
+                    com._1c.g5.v8.dt.validation.marker.MarkerSeverity.MINOR, "doc-comment-type", "msg", 4)); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+
+            @Override
+            public boolean checksDisabled()
+            {
+                return false;
+            }
+        };
+        return ModuleMarkers.collect(env, "P", "CommonModules/OK/Module.bsl", new ArrayList<String>(), //$NON-NLS-1$ //$NON-NLS-2$
+            new ArrayList<ModuleMarkers.Entry>(), 10_000L);
+    }
+
+    @Test
+    public void testTheResponseCarriesTheModuleMarkers()
+    {
+        String response = WriteModuleSourceTool.buildSuccessResponse("P", "CommonModules/OK/Module.bsl", "append", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            false, twoLines(), true, 1, "0123456789abcdef", null, AdoptedModuleState.Result.notApplicable(), null, //$NON-NLS-1$
+            markersReport(true));
+        assertTrue(response, response.contains("\nmarkersIncomplete: false\nmarkerCount: 1\nnewMarkerCount: 1\n---\n")); //$NON-NLS-1$
+        assertTrue(response, response.contains("EDT validation of the written module finished: 1 markers (1 new).")); //$NON-NLS-1$
+        assertTrue(response, response.contains("| MINOR | doc-comment-type | 4 | msg |")); //$NON-NLS-1$
+        assertTrue(response, response.indexOf("**New markers (1)**") < response.indexOf("**Markers (1)**")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testAnUnfinishedValidationIsFlaggedInTheFrontmatter()
+    {
+        String response = WriteModuleSourceTool.buildSuccessResponse("P", "CommonModules/OK/Module.bsl", "append", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            false, twoLines(), true, 1, null, null, AdoptedModuleState.Result.notApplicable(), null, markersReport(false));
+        assertTrue(response, response.contains("markersIncomplete: true\nmarkersIncompleteReason: validationPending\n")); //$NON-NLS-1$
+        assertTrue(response, response.contains("do not treat it as clean")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAResponseWithoutMarkersIsUnchanged()
+    {
+        String response = WriteModuleSourceTool.buildSuccessResponse("P", "CommonModules/OK/Module.bsl", "append", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            false, twoLines(), true, 1, null, null, AdoptedModuleState.Result.notApplicable(), null, null);
+        assertFalse(response, response.contains("marker")); //$NON-NLS-1$
     }
 }

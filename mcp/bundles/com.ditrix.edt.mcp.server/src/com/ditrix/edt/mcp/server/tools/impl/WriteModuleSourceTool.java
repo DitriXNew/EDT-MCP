@@ -51,10 +51,12 @@ import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.InvalidFileCharacters;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
+import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
 
 /**
  * Tool to write BSL source code to 1C metadata object modules.
@@ -107,8 +109,8 @@ public class WriteModuleSourceTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Create or edit BSL source, or remove a blank object/manager module. Parameters and examples: " //$NON-NLS-1$
-            + "get_tool_guide('write_module_source')."; //$NON-NLS-1$
+        return "Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT " //$NON-NLS-1$
+            + "markers and newMarkers. Parameters and examples: get_tool_guide('write_module_source')."; //$NON-NLS-1$
     }
 
     @Override
@@ -601,6 +603,11 @@ public class WriteModuleSourceTool implements IMcpTool
             return plan.error;
         }
 
+        // The module's markers BEFORE the write (#1067), read without waiting: the base of newMarkers. A refusal
+        // above has already returned, so a refused write costs nothing here.
+        List<ModuleMarkers.Entry> markersBefore = ModuleMarkers.baseline(ModuleMarkers.PLATFORM, req.projectName,
+            req.modulePath, fileExists);
+
         // Method-targeted writes always carry a hash and build a whole replacement module in
         // memory, so a concurrent change must not be overwritten. Re-reading the hash and then
         // writing as two operations leaves a window between them; the two run inside ONE
@@ -692,7 +699,12 @@ public class WriteModuleSourceTool implements IMcpTool
             () -> AdoptedModuleState.ensureExtended(file.getProject(), scope, file.getProjectRelativePath().toString()),
             moduleState -> buildSuccessResponse(req.projectName, req.modulePath, req.mode, req.skipSyntaxCheck,
                 newLines, fileExists, totalOriginal, contentHash, charFix.summary(), moduleState,
-                methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll)));
+                methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll),
+                // The wait for EDT's validation runs here: after the write and the adopted-module step, outside
+                // the modify rule and every transaction.
+                ModuleMarkers.collect(ModuleMarkers.PLATFORM, req.projectName, req.modulePath,
+                    ModuleMarkers.topObjectCandidates(file.getProjectRelativePath().toString()), markersBefore,
+                    WrittenObjectMarkers.VALIDATION_BUDGET_MS)));
     }
 
     private static String deleteModule(WriteRequest req, IFile file, MetadataScope scope,
@@ -1850,6 +1862,22 @@ public class WriteModuleSourceTool implements IMcpTool
         boolean skipSyntaxCheck, List<String> newLines, boolean fileExists, int totalOriginal,
         String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts)
     {
+        return buildSuccessResponse(projectName, modulePath, mode, skipSyntaxCheck, newLines, fileExists,
+            totalOriginal, contentHash, normalizedCharacters, moduleState, facts, null);
+    }
+
+    /**
+     * {@link #buildSuccessResponse(String, String, String, boolean, List, boolean, int, String, String,
+     * AdoptedModuleState.Result, MethodFacts)} plus the EDT markers of the written module (#1067): the
+     * frontmatter counts and the {@code Markers} / {@code New markers} tables. Package-visible for tests.
+     *
+     * @param markers the module's markers after the write, or {@code null} to leave them out
+     */
+    static String buildSuccessResponse(String projectName, String modulePath, String mode, // NOSONAR the response's facts; a parameter object would only rename them
+        boolean skipSyntaxCheck, List<String> newLines, boolean fileExists, int totalOriginal,
+        String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts,
+        ModuleMarkers.Report markers)
+    {
         FrontMatter fm = FrontMatter.create()
             .put("tool", NAME) //$NON-NLS-1$
             .put(PROJECT_NAME, projectName)
@@ -1935,6 +1963,10 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             fm.put(AdoptedModuleState.FRONT_MATTER_KEY, extensionState);
         }
+        if (markers != null)
+        {
+            ModuleMarkers.putFrontMatter(fm, markers);
+        }
         String note = moduleState.bodySentence();
         String body = note == null ? "File written successfully" //$NON-NLS-1$
             : "File written successfully\n\n" + note; //$NON-NLS-1$
@@ -1942,6 +1974,10 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             body += "\n\nTo finish a move, call mode=deleteMethods on fromModulePath with the same methodNames and " //$NON-NLS-1$
                 + "expectedHash=" + facts.fromContentHash + "."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (markers != null)
+        {
+            body += "\n\n" + ModuleMarkers.markdown(markers); //$NON-NLS-1$
         }
         return fm.wrapContent(body);
     }

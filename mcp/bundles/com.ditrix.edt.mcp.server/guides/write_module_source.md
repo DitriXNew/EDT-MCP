@@ -180,6 +180,18 @@ Insert a new method before an existing anchor:
 - `source` is `\r\n`->`\n` normalized and a module with code always ends with a newline; a module left with no lines (every method deleted) is written empty.
 - In an extension, writing the module of an ADOPTED object also switches that module's state from `None` to `Extended` and exports the object's `.mdo`; `Checked`, `Notify` and a missing extension block are left as they are (see Modules of adopted objects).
 
+## EDT markers of the written module
+
+After a successful write (every mode except `deleteModule`) the call waits, within about 10 s, for EDT to validate the written module and reports:
+
+- Frontmatter: `markerCount` (all markers of the module after the write), `newMarkerCount` (markers the write added), `markersIncomplete` (`true` when EDT's validation was not confirmed finished) and, when incomplete, `markersIncompleteReason`: `validationPending` (not finished within the budget), `validationUnobservable`, `autoBuildDisabled` (Eclipse automatic build is off, so EDT has not seen the write yet), `checksDisabled`, `readFailed`.
+- Body: the sentence `EDT validation of the written module finished: N markers (M new).`, then a `New markers` table and a `Markers` table (Severity, Check, Line, Message; most severe first, at most 50 rows each).
+- `New markers` are matched by `checkId` + `message` as a multiset against the module's markers read just before the write; the line number is not compared, because the edit shifts lines. A marker the edit fixed is in neither table. A message that quotes a line or a name the edit changed reads as one fixed marker plus one new one.
+- When the markers before the write could not be read, `newMarkerCount` is absent and the sentence says the new ones are unknown; `Markers` is still reported.
+- `markersIncomplete: true` means an empty or short list is NOT clean: re-check with `get_project_errors` `modulePaths`.
+- The write is never blocked or rolled back by markers. They are the module's own markers only; problems the edit causes in other modules or objects are not included.
+- The markers before the write are those EDT knew at that moment; if an earlier write to the same module was still being validated, `newMarkers` can include markers that belong to it.
+
 ## Addressing the module
 
 `modulePath` and the `objectName` + `moduleType` pair are mutually exclusive - give one shape or the other, never both.
