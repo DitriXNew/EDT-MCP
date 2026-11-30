@@ -77,6 +77,12 @@ public final class LgpParser
         /** {@code true} when the file ended inside a record (the last record is cut short). */
         public boolean incompleteTail;
 
+        /**
+         * {@code true} when the last complete record tokenised could not be decoded (reset by every
+         * decoded record): the partition's real end is then unknown. Earlier skips do not set it.
+         */
+        public boolean trailingUndecodable;
+
         /** Newest decoded record date, {@code YYYYMMDDhhmmss}; {@code 0} when none was decoded. */
         public long newestDateRaw;
     }
@@ -127,6 +133,7 @@ public final class LgpParser
         {
             stats.tokenized++;
             EventRecord ev = decode(rec);
+            stats.trailingUndecodable = ev == null && !tk.endedInsideRecord();
             if (ev == null)
             {
                 // A record cut short by EOF is reported as incompleteTail, not as skipped.

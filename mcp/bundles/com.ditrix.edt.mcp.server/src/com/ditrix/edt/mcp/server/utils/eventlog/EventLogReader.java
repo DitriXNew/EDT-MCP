@@ -178,10 +178,14 @@ public final class EventLogReader
         boolean newestPartitionRead;
 
         /**
-         * Whether the newest partition holds a record that was not decoded (skipped, or cut off at
-         * its end): the date of its last decoded event is then not proof of where the log ends.
+         * Whether the newest partition's last record was not decoded (cut off at its end, or a
+         * complete record that failed to decode): the date of its last decoded event is then not
+         * proof of where the log ends. A skipped record in the middle does not set this.
          */
         boolean newestPartitionUndecoded;
+
+        /** Whether the newest partition's last complete record was skipped (not the torn tail). */
+        boolean newestTrailingSkipped;
 
         /** The partitions that ended inside a record, in the order read. */
         final List<Path> incompleteParts = new ArrayList<>();
@@ -262,7 +266,7 @@ public final class EventLogReader
             // The log ends before the requested window: either nothing happened or the files
             // lack the recent tail (not flushed by 1C yet, or an outdated copy). The log dates
             // carry no time zone; the file time is in the host's zone, hence the note.
-            // Not said when the newest partition holds an undecoded record (skipped or cut off):
+            // Not said when the newest partition's last record is undecoded (skipped or cut off):
             // the newest DECODED date is then not where the log ends, and the warnings below say so.
             warnings.add("The log ends at " + newestIso
                 + (modifiedIso == null ? "" : " (file modified " + modifiedIso + ", host time zone)")
@@ -281,7 +285,7 @@ public final class EventLogReader
         if (state.skipped > 0)
         {
             warnings.add(state.skipped + " record(s) could not be decoded and were skipped"
-                + (state.newestPartitionUndecoded ? "; where the log ends is not established." : "."));
+                + (state.newestTrailingSkipped ? "; where the log ends is not established." : "."));
         }
         return warnings;
     }
@@ -414,9 +418,10 @@ public final class EventLogReader
                     state.incompleteParts.add(part);
                 }
                 state.newestPartitionRead |= part.equals(newestPartition);
-                if (part.equals(newestPartition) && (here.skipped > 0 || here.incompleteTail))
+                if (part.equals(newestPartition) && (here.trailingUndecodable || here.incompleteTail))
                 {
                     state.newestPartitionUndecoded = true;
+                    state.newestTrailingSkipped = here.trailingUndecodable;
                 }
                 state.newestDateRaw = Math.max(state.newestDateRaw, here.newestDateRaw);
             }

@@ -613,6 +613,24 @@ public class EventLogReaderTest
     }
 
     @Test
+    public void newestPartitionWithUndecodableRecordBeforeLastEvent_stillSaysLogEnds() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        writeLgp(dir, "20260601000000.lgp", List.of(
+            "{20261126100000,N,{0,0},2,1,1}",
+            evt(20261126111507L, "I", 2, 1, "a", 5)));
+
+        EventLogReader.Page page = new EventLogReader().read(dir, new EventLogQuery().from("2026-11-26T15:55:00"));
+
+        assertEquals(1, page.skippedRecords);
+        assertEquals(page.warnings.toString(), 2, page.warnings.size());
+        assertTrue(page.warnings.get(0), page.warnings.get(0).startsWith("The log ends at 2026-11-26T11:15:07"));
+        assertTrue(page.warnings.get(1), page.warnings.get(1).startsWith("1 record(s)"));
+        assertFalse(page.warnings.get(1), page.warnings.get(1).contains("not established"));
+    }
+
+    @Test
     public void newestPartitionWithTornTailAfterLastEvent_noLogEndsClaim() throws Exception
     {
         Path dir = newFolder("log");
