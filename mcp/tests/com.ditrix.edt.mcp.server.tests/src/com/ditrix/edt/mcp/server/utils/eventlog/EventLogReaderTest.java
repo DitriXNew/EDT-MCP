@@ -594,6 +594,45 @@ public class EventLogReaderTest
     }
 
     @Test
+    public void newestPartitionWithUndecodableRecordAfterLastEvent_noLogEndsClaim() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        writeLgp(dir, "20260601000000.lgp", List.of(
+            evt(20261126111507L, "I", 2, 1, "a", 5),
+            "{20261126120000,N,{0,0},2,1,1}"));
+
+        EventLogReader.Page page = new EventLogReader().read(dir, new EventLogQuery().from("2026-11-26T15:55:00"));
+
+        assertEquals(1, page.skippedRecords);
+        assertEquals("2026-11-26T11:15:07", page.newestEventIso);
+        assertEquals(page.warnings.toString(), 1, page.warnings.size());
+        assertFalse(page.warnings.toString(), page.warnings.get(0).contains("log ends at"));
+        assertTrue(page.warnings.get(0), page.warnings.get(0).startsWith("1 record(s)"));
+        assertTrue(page.warnings.get(0), page.warnings.get(0).contains("not established"));
+    }
+
+    @Test
+    public void newestPartitionWithTornTailAfterLastEvent_noLogEndsClaim() throws Exception
+    {
+        Path dir = newFolder("log");
+        writeMinimalLgf(dir);
+        String torn = evt(20261126120000L, "I", 2, 1, "b", 5);
+        Files.writeString(dir.resolve("20260601000000.lgp"),
+            "1CV8LOG(ver 2.0)\nuuid\n\n" + evt(20261126111507L, "I", 2, 1, "a", 5) + ",\n"
+                + torn.substring(0, torn.length() / 2),
+            StandardCharsets.UTF_8);
+
+        EventLogReader.Page page = new EventLogReader().read(dir, new EventLogQuery().from("2026-11-26T15:55:00"));
+
+        assertTrue(page.incompleteTail);
+        assertEquals(page.warnings.toString(), 1, page.warnings.size());
+        assertFalse(page.warnings.toString(), page.warnings.get(0).contains("log ends at"));
+        assertTrue(page.warnings.get(0), page.warnings.get(0).contains("middle of a record"));
+        assertTrue(page.warnings.get(0), page.warnings.get(0).contains("not established"));
+    }
+
+    @Test
     public void modifiedTimeCarriesUtcOffset() throws Exception
     {
         Path dir = newFolder("log");

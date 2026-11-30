@@ -177,6 +177,12 @@ public final class EventLogReader
         /** Whether the directory's newest partition was read through to its end. */
         boolean newestPartitionRead;
 
+        /**
+         * Whether the newest partition holds a record that was not decoded (skipped, or cut off at
+         * its end): the date of its last decoded event is then not proof of where the log ends.
+         */
+        boolean newestPartitionUndecoded;
+
         /** The partitions that ended inside a record, in the order read. */
         final List<Path> incompleteParts = new ArrayList<>();
     }
@@ -250,11 +256,14 @@ public final class EventLogReader
                 warnings.add("No decodable events were found in the log files read.");
             }
         }
-        else if (state.newestPartitionRead && q.dateFromRaw > 0 && q.dateFromRaw > state.newestDateRaw)
+        else if (state.newestPartitionRead && !state.newestPartitionUndecoded && q.dateFromRaw > 0
+            && q.dateFromRaw > state.newestDateRaw)
         {
             // The log ends before the requested window: either nothing happened or the files
             // lack the recent tail (not flushed by 1C yet, or an outdated copy). The log dates
             // carry no time zone; the file time is in the host's zone, hence the note.
+            // Not said when the newest partition holds an undecoded record (skipped or cut off):
+            // the newest DECODED date is then not where the log ends, and the warnings below say so.
             warnings.add("The log ends at " + newestIso
                 + (modifiedIso == null ? "" : " (file modified " + modifiedIso + ", host time zone)")
                 + "; there are no events after it in the files read. 1C may not have flushed"
@@ -265,13 +274,14 @@ public final class EventLogReader
             String name = String.valueOf(part.getFileName());
             warnings.add(part.equals(newestPartition)
                 ? "Log file " + name + " ends in the middle of a record (the file may still be written to);"
-                    + " the last event may be missing or incomplete."
+                    + " the last event may be missing or incomplete, so where the log ends is not established."
                 : "Log file " + name + " ends in the middle of a record (a truncated copy);"
                     + " events after that point are missing.");
         }
         if (state.skipped > 0)
         {
-            warnings.add(state.skipped + " record(s) could not be decoded and were skipped.");
+            warnings.add(state.skipped + " record(s) could not be decoded and were skipped"
+                + (state.newestPartitionUndecoded ? "; where the log ends is not established." : "."));
         }
         return warnings;
     }
@@ -404,6 +414,10 @@ public final class EventLogReader
                     state.incompleteParts.add(part);
                 }
                 state.newestPartitionRead |= part.equals(newestPartition);
+                if (part.equals(newestPartition) && (here.skipped > 0 || here.incompleteTail))
+                {
+                    state.newestPartitionUndecoded = true;
+                }
                 state.newestDateRaw = Math.max(state.newestDateRaw, here.newestDateRaw);
             }
             catch (IOException e)
