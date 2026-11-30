@@ -123,6 +123,17 @@ public final class ExistingProjectFolder
     }
 
     /**
+     * @param other another inspection of a folder
+     * @return whether it has the same path and the same inspected inputs: name, kind, base project, runtime
+     */
+    public boolean sameInputs(ExistingProjectFolder other)
+    {
+        return other != null && path.equals(other.path) && name.equals(other.name) && kind == other.kind
+            && java.util.Objects.equals(baseProject, other.baseProject)
+            && java.util.Objects.equals(runtimeVersion, other.runtimeVersion);
+    }
+
+    /**
      * Checks a folder without touching the workspace: it exists, is a directory, holds a readable
      * {@code .project} with a name and a 1C nature, and a complete {@code DT-INF/PROJECT.PMF}.
      *

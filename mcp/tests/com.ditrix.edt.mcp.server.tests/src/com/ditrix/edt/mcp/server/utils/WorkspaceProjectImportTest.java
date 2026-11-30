@@ -91,6 +91,35 @@ public class WorkspaceProjectImportTest
     }
 
     @Test
+    public void testNameTakenByAProjectElsewhereIsRefusedInsideTheOperation() throws Exception
+    {
+        wire();
+        when(project.exists()).thenReturn(true);
+        when(project.getLocation()).thenReturn(IPath.fromOSString("/elsewhere/Fixture"));
+        try
+        {
+            WorkspaceProjectImport.register(workspace, folder, "Fixture", null);
+            org.junit.Assert.fail("a project that took the name elsewhere must be refused");
+        }
+        catch (WorkspaceProjectImport.DescriptorChangedException e)
+        {
+            assertTrue(e.getStatus().getMessage(), e.getStatus().getMessage().contains("/elsewhere/Fixture"));
+        }
+        verify(project, never()).open(any());
+        verify(project, never()).create(any(IProjectDescription.class), any());
+    }
+
+    @Test
+    public void testExistingClosedProjectAtTheFolderIsOpenedWhenNameIsExpected() throws Exception
+    {
+        wire();
+        when(project.exists()).thenReturn(true);
+        when(project.getLocation()).thenReturn(folder);
+        assertFalse(WorkspaceProjectImport.register(workspace, folder, "Fixture", null).created());
+        verify(project).open(null);
+    }
+
+    @Test
     public void testExistingClosedProjectIsOnlyOpened() throws Exception
     {
         wire();

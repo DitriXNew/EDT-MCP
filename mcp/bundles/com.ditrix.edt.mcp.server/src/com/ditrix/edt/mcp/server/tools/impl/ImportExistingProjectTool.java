@@ -70,7 +70,7 @@ public class ImportExistingProjectTool implements IMcpTool
         + "(delete_project with deleteContent=false keeps its files)."; //$NON-NLS-1$
 
     /** The production registration: the workspace operation shared with the startup importer. */
-    private static final IProjectRegistrar WORKSPACE_REGISTRAR = (folder, expectedName) -> WorkspaceProjectImport.registerInWorkspace(folder, expectedName).project();
+    private static final IProjectRegistrar WORKSPACE_REGISTRAR = folder -> WorkspaceProjectImport.registerInWorkspace(folder).project();
 
     @Override
     public String getName()
@@ -221,7 +221,7 @@ public class ImportExistingProjectTool implements IMcpTool
         IProject imported;
         try
         {
-            imported = registrar.register(folder.path(), folder.name());
+            imported = registrar.register(folder);
         }
         catch (WorkspaceProjectImport.DescriptorChangedException e)
         {
@@ -235,6 +235,13 @@ public class ImportExistingProjectTool implements IMcpTool
                 + folder.path() + ": " + PlatformFailures.describe(e) //$NON-NLS-1$
                 + ". Check list_projects for a half-created project of that name before retrying.").toJson(); //$NON-NLS-1$
             IProject created = ProjectContext.of(folder.name()).project();
+            if (reopened && created != null && created.exists() && !created.isOpen())
+            {
+                // The project existed closed before and still is: the failed open changed nothing.
+                return ToolResult.error("EDT could not open the closed project '" + folder.name() //$NON-NLS-1$
+                    + "' from " + folder.path() + ": " + PlatformFailures.describe(e) //$NON-NLS-1$ //$NON-NLS-2$
+                    + ". The project is still closed; retry after fixing the cause.").toJson(); //$NON-NLS-1$
+            }
             return created != null && created.exists() ? ToolResult.markErrorAfterMutation(error)
                 : ToolResult.markErrorWithUnknownMutationOutcome(error);
         }
@@ -464,11 +471,10 @@ public class ImportExistingProjectTool implements IMcpTool
     interface IProjectRegistrar
     {
         /**
-         * @param folder the normalized absolute project folder
-         * @param expectedName the project name inspected and validated; {@code .project} must still name it
+         * @param folder the inspected and validated project folder; its metadata must be unchanged
          * @return the registered, open project
-         * @throws CoreException when the platform refuses or {@code .project} changed
+         * @throws CoreException when the platform refuses or the project metadata changed
          */
-        IProject register(Path folder, String expectedName) throws CoreException;
+        IProject register(ExistingProjectFolder folder) throws CoreException;
     }
 }

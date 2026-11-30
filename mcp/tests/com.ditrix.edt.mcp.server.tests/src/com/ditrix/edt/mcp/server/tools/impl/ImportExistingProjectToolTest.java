@@ -41,6 +41,7 @@ import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportLifecycle;
 import com.ditrix.edt.mcp.server.tools.impl.ImportExistingProjectTool.IProjectRegistrar;
+import com.ditrix.edt.mcp.server.utils.ExistingProjectFolder;
 import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -444,6 +445,21 @@ public class ImportExistingProjectToolTest
     }
 
     @Test
+    public void testFailedReopenOfAClosedProjectIsPlainErrorWithoutMutationMarker() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        createWorkspaceProjectAt(name, folder);
+        registrar.failure = new CoreException(Status.error("cannot open"));
+
+        String answer = ImportExistingProjectTool.executeWith(params(folder.toString()), registrar,
+            new FakeLifecycle(true), 50L);
+
+        assertRefused(answer, "cannot open", "still closed");
+        assertNull(ImportConfigurationFromXmlTool.importClaimedAt(name));
+    }
+
+    @Test
     public void testNoRefusalReachesTheRegistrar() throws Exception
     {
         run("relative");
@@ -547,13 +563,13 @@ public class ImportExistingProjectToolTest
         CoreException failure;
 
         @Override
-        public IProject register(Path folder, String expectedName) throws CoreException
+        public IProject register(ExistingProjectFolder folder) throws CoreException
         {
             if (failure != null)
             {
                 throw failure;
             }
-            folders.add(folder);
+            folders.add(folder.path());
             return mock(IProject.class);
         }
     }

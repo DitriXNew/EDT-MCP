@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -91,6 +92,30 @@ public class ExistingProjectFolderTest
         assertEquals(DeclaredBaseProject.UNREADABLE, ExtensionOriginUtils.classifyManifest(null));
         assertNull("a missing file reads as no headers",
             ExtensionOriginUtils.readManifestHeaders(temporary.getRoot().toPath().resolve("absent.pmf")));
+    }
+
+    @Test
+    public void testSameInputsDetectsChangedNaturesAndManifest() throws Exception
+    {
+        Path folder = write(ProjectImportValidation.NATURE_EXTENSION, "Runtime-Version: 8.5.1\nBase-Project: Trade\n");
+        ExistingProjectFolder before = ExistingProjectFolder.inspect(folder).folder();
+        assertTrue(before.sameInputs(ExistingProjectFolder.inspect(folder).folder()));
+
+        Files.writeString(folder.resolve("DT-INF/PROJECT.PMF"),
+            "Manifest-Version: 1.0\nRuntime-Version: 9.9.9\nBase-Project: Trade\n", StandardCharsets.UTF_8);
+        assertFalse("runtime changed", before.sameInputs(ExistingProjectFolder.inspect(folder).folder()));
+
+        Files.writeString(folder.resolve("DT-INF/PROJECT.PMF"),
+            "Manifest-Version: 1.0\nRuntime-Version: 8.5.1\nBase-Project: Other\n", StandardCharsets.UTF_8);
+        assertFalse("base changed", before.sameInputs(ExistingProjectFolder.inspect(folder).folder()));
+
+        Files.writeString(folder.resolve("DT-INF/PROJECT.PMF"),
+            "Manifest-Version: 1.0\nRuntime-Version: 8.5.1\nBase-Project: Trade\n", StandardCharsets.UTF_8);
+        Files.writeString(folder.resolve(".project"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><projectDescription><name>Fixture</name><natures>"
+                + "<nature>" + ProjectImportValidation.NATURE_CONFIGURATION + "</nature>"
+                + "</natures></projectDescription>", StandardCharsets.UTF_8);
+        assertFalse("kind changed", before.sameInputs(ExistingProjectFolder.inspect(folder).folder()));
     }
 
     private Path write(String nature, String manifestBody) throws Exception

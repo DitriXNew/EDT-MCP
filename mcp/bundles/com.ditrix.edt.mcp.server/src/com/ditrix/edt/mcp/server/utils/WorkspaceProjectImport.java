@@ -97,8 +97,13 @@ public final class WorkspaceProjectImport
 
         DescriptorChangedException(String expected, String found)
         {
-            super(Status.error(".project changed while importing (expected '" + expected + "', found '" + found //$NON-NLS-1$ //$NON-NLS-2$
-                + "'); nothing was imported - call again")); //$NON-NLS-1$
+            this(".project changed while importing (expected '" + expected + "', found '" + found //$NON-NLS-1$ //$NON-NLS-2$
+                + "'); nothing was imported - call again"); //$NON-NLS-1$
+        }
+
+        DescriptorChangedException(String message)
+        {
+            super(Status.error(message));
         }
     }
 
@@ -125,6 +130,15 @@ public final class WorkspaceProjectImport
         }
         IProject project = workspace.getRoot().getProject(description.getName());
         boolean created = !project.exists();
+        if (!created && expectedName != null && !isLocatedAt(project, projectDir.toFile().toPath()))
+        {
+            // Another writer took the name after the caller's check; opening it would report the
+            // wrong folder as imported.
+            throw new DescriptorChangedException("Project '" + description.getName() //$NON-NLS-1$
+                + "' appeared in the workspace while importing" //$NON-NLS-1$
+                + (project.getLocation() == null ? "" : ", located at " + project.getLocation().toOSString()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + ", not at " + projectDir.toOSString() + "; nothing was imported - call again"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
         if (created)
         {
             // A folder that is the default place of the project needs no explicit location (as in
@@ -258,17 +272,25 @@ public final class WorkspaceProjectImport
      * Registers the folder in the live workspace as one workspace operation, so one batch yields one
      * build/start pass.
      *
-     * @param folder the normalized absolute project folder
-     * @param expectedName the project name the caller validated; {@code .project} must still name it
+     * @param inspected the folder as the caller inspected and validated it; the folder is inspected again
+     *        inside the workspace operation and must still match (name, kind, base project, runtime)
      * @return the registered, open project
-     * @throws CoreException when the platform refuses or {@code .project} changed
+     * @throws CoreException when the platform refuses or the project metadata changed
      */
-    public static Result registerInWorkspace(Path folder, String expectedName) throws CoreException
+    public static Result registerInWorkspace(ExistingProjectFolder inspected) throws CoreException
     {
+        Path folder = inspected.path();
         IWorkspace workspace = ResourcesPlugin.getWorkspace();
         AtomicReference<Result> imported = new AtomicReference<>();
-        IWorkspaceRunnable operation = monitor -> imported
-            .set(register(workspace, IPath.fromOSString(folder.toString()), expectedName, monitor));
+        IWorkspaceRunnable operation = monitor -> {
+            ExistingProjectFolder.Inspection fresh = ExistingProjectFolder.inspect(folder);
+            if (fresh.error() != null || !inspected.sameInputs(fresh.folder()))
+            {
+                throw new DescriptorChangedException(".project or DT-INF/PROJECT.PMF in " + folder //$NON-NLS-1$
+                    + " changed while importing; nothing was imported - call again"); //$NON-NLS-1$
+            }
+            imported.set(register(workspace, IPath.fromOSString(folder.toString()), inspected.name(), monitor));
+        };
         workspace.run(operation, workspace.getRoot(), IWorkspace.AVOID_UPDATE, new NullProgressMonitor());
         return imported.get();
     }
