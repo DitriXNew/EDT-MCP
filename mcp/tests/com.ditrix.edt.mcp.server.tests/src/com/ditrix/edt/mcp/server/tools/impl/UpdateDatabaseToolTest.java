@@ -2443,7 +2443,7 @@ public class UpdateDatabaseToolTest
         assertTrue(redirect.guardsDependentProject());
         String underLock = redirect.notReady(name -> READY);
         assertEquals("The base project of 'Trade.Helper' could not be resolved (EDT may still be loading it), " //$NON-NLS-1$
-            + "so its readiness cannot be checked. The database was NOT updated.", underLock); //$NON-NLS-1$
+            + "so its readiness cannot be checked.", underLock); //$NON-NLS-1$
     }
 
     /** Codex round 3 on #1074: a configuration project is not dependent, nothing to resolve under the lock. */

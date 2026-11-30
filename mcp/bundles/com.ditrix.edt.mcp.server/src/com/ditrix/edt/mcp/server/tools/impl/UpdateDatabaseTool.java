@@ -306,8 +306,7 @@ public class UpdateDatabaseTool implements IMcpTool
                 else if (base == null)
                 {
                     return "The base project of '" + guardedProject + "' could not be resolved (EDT may " //$NON-NLS-1$ //$NON-NLS-2$
-                        + "still be loading it), so its readiness cannot be checked. The database was NOT " //$NON-NLS-1$
-                        + "updated."; //$NON-NLS-1$
+                        + "still be loading it), so its readiness cannot be checked."; //$NON-NLS-1$
                 }
             }
             return notReadyRefusal(guardedProject, base, state);
