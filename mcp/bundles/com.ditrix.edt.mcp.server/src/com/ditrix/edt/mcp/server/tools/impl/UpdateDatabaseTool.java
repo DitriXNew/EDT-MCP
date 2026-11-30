@@ -289,6 +289,10 @@ public class UpdateDatabaseTool implements IMcpTool
          */
         String notReady(Function<String, String> state)
         {
+            if (!guardsDependentProject())
+            {
+                return null; // an ordinary configuration keeps the caller's own readiness check
+            }
             String fresh = baseResolver == null ? null : baseResolver.get();
             if (fresh == null)
             {
