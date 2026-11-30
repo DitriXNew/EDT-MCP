@@ -64,6 +64,15 @@ On Windows, with this flag, EDT's own form designer shows a **grey rectangle ins
 
 If a screenshot is blank or gray, check the EDT log for `AccessDeniedException` on `dtgraphics-form.bin`. A typical cause is `-Djava.io.tmpdir=C:\edt_tmp` without a trailing separator: EDT tries `C:\edt_tmpdtgraphics-form.bin`. Change the line to `-Djava.io.tmpdir=C:\edt_tmp\` and fully restart EDT. Also verify that `-vmargs` precedes the JVM options. If nothing helps, remove the buffered-render flag and restart EDT.
 
+## Optional JVM flag for diagnosing exceptions
+
+After about five thousand throws of the same exception in one place, HotSpot may replace it with a preallocated
+instance that has no message and no stack trace (`NullPointerException` with an empty trace in the EDT log). The e2e/CI
+runs start EDT with `-XX:-OmitStackTraceInFastThrow` after `-vmargs`, so such errors keep their full stack. Besides
+complete traces in the EDT log, the kept stack lets the plugin recognise a transient error of a restarting project (its
+top frame) and retry the read instead of reporting a failure, so a read that would otherwise fail may succeed. Add it to
+`1cedt.ini` if you want that, or complete traces when reporting a problem.
+
 ## Starting HTTP
 
 HTTP auto-start is **off by default**. For HTTP clients, click the status-bar indicator and choose **Start**, or use **Start** in **Window → Preferences → MCP Server → General**. Select **Auto-start** there to start HTTP on future EDT launches. The default endpoint is `http://localhost:8765/mcp`.
