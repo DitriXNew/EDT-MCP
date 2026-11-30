@@ -16,7 +16,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyZeroInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.Collections;
@@ -77,7 +77,7 @@ public class ApplicationSupportInheritanceTest
         assertTrue(owner.ok());
         assertSame(trade, owner.project());
         assertNull(owner.inheritedFromProject());
-        verifyNoInteractions(manager);
+        verifyZeroInteractions(manager);
     }
 
     @Test
