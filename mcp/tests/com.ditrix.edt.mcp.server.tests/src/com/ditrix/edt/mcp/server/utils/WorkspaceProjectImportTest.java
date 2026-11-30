@@ -59,6 +59,38 @@ public class WorkspaceProjectImportTest
     }
 
     @Test
+    public void testDescriptorNamingAnotherProjectCreatesAndOpensNothing() throws Exception
+    {
+        wire();
+        when(description.getName()).thenReturn("Changed");
+        IProject other = mock(IProject.class);
+        when(root.getProject("Changed")).thenReturn(other);
+        try
+        {
+            WorkspaceProjectImport.register(workspace, folder, "Fixture", null);
+            org.junit.Assert.fail("a changed .project must be refused");
+        }
+        catch (WorkspaceProjectImport.DescriptorChangedException e)
+        {
+            assertEquals(".project changed while importing (expected 'Fixture', found 'Changed'); "
+                + "nothing was imported - call again", e.getStatus().getMessage());
+        }
+        verify(project, never()).create(any(IProjectDescription.class), any());
+        verify(project, never()).open(any());
+        verify(other, never()).create(any(IProjectDescription.class), any());
+        verify(other, never()).open(any());
+        verify(description, never()).setLocation(any());
+    }
+
+    @Test
+    public void testDescriptorWithTheExpectedNameIsRegistered() throws Exception
+    {
+        wire();
+        assertTrue(WorkspaceProjectImport.register(workspace, folder, "Fixture", null).created());
+        verify(project).create(description, null);
+    }
+
+    @Test
     public void testExistingClosedProjectIsOnlyOpened() throws Exception
     {
         wire();

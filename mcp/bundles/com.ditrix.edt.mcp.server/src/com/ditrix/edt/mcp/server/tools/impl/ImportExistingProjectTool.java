@@ -70,7 +70,7 @@ public class ImportExistingProjectTool implements IMcpTool
         + "(delete_project with deleteContent=false keeps its files)."; //$NON-NLS-1$
 
     /** The production registration: the workspace operation shared with the startup importer. */
-    private static final IProjectRegistrar WORKSPACE_REGISTRAR = folder -> WorkspaceProjectImport.registerInWorkspace(folder).project();
+    private static final IProjectRegistrar WORKSPACE_REGISTRAR = (folder, expectedName) -> WorkspaceProjectImport.registerInWorkspace(folder, expectedName).project();
 
     @Override
     public String getName()
@@ -221,7 +221,12 @@ public class ImportExistingProjectTool implements IMcpTool
         IProject imported;
         try
         {
-            imported = registrar.register(folder.path());
+            imported = registrar.register(folder.path(), folder.name());
+        }
+        catch (WorkspaceProjectImport.DescriptorChangedException e)
+        {
+            // Refused before anything was created or opened.
+            return ToolResult.error(e.getStatus().getMessage()).toJson();
         }
         catch (CoreException | RuntimeException e)
         {
@@ -309,12 +314,12 @@ public class ImportExistingProjectTool implements IMcpTool
     }
 
     /**
-     * A configuration is opened with the runtime its manifest declares, so an unsupported one is
-     * refused before the project is created.
+     * A project without a base (a configuration or standalone external objects) is opened with the
+     * runtime its own manifest declares, so an unsupported one is refused before the project is created.
      */
     private static String runtimeRefusal(ExistingProjectFolder folder)
     {
-        if (folder.kind() != ExistingProjectFolder.Kind.CONFIGURATION || folder.baseProject() != null)
+        if (folder.baseProject() != null)
         {
             return null;
         }
@@ -460,9 +465,10 @@ public class ImportExistingProjectTool implements IMcpTool
     {
         /**
          * @param folder the normalized absolute project folder
+         * @param expectedName the project name inspected and validated; {@code .project} must still name it
          * @return the registered, open project
-         * @throws CoreException when the platform refuses
+         * @throws CoreException when the platform refuses or {@code .project} changed
          */
-        IProject register(Path folder) throws CoreException;
+        IProject register(Path folder, String expectedName) throws CoreException;
     }
 }

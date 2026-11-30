@@ -23,6 +23,7 @@ import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.Status;
 
 /**
  * Registers an existing project folder in the workspace in place - the "Import existing projects
@@ -86,7 +87,42 @@ public final class WorkspaceProjectImport
     public static Result register(IWorkspace workspace, IPath projectDir, IProgressMonitor monitor)
         throws CoreException
     {
+        return register(workspace, projectDir, null, monitor);
+    }
+
+    /** Thrown by {@link #register(IWorkspace, IPath, String, IProgressMonitor)} before anything is created. */
+    public static final class DescriptorChangedException extends CoreException
+    {
+        private static final long serialVersionUID = 1L;
+
+        DescriptorChangedException(String expected, String found)
+        {
+            super(Status.error(".project changed while importing (expected '" + expected + "', found '" + found //$NON-NLS-1$ //$NON-NLS-2$
+                + "'); nothing was imported - call again")); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Like {@link #register(IWorkspace, IPath, IProgressMonitor)}, but binds the registration to the
+     * project the caller has inspected: when the reloaded descriptor names another project, nothing is
+     * created or opened.
+     *
+     * @param workspace the workspace
+     * @param projectDir the folder holding {@code .project}
+     * @param expectedName the project name the caller validated, or {@code null} for no check
+     * @param monitor the progress monitor, may be {@code null}
+     * @return the project and whether this call created it
+     * @throws DescriptorChangedException when {@code .project} now names another project
+     * @throws CoreException when the descriptor cannot be loaded or the platform refuses to create or open
+     */
+    public static Result register(IWorkspace workspace, IPath projectDir, String expectedName,
+        IProgressMonitor monitor) throws CoreException
+    {
         IProjectDescription description = workspace.loadProjectDescription(descriptorOf(projectDir));
+        if (expectedName != null && !expectedName.equals(description.getName()))
+        {
+            throw new DescriptorChangedException(expectedName, description.getName());
+        }
         IProject project = workspace.getRoot().getProject(description.getName());
         boolean created = !project.exists();
         if (created)
@@ -223,15 +259,16 @@ public final class WorkspaceProjectImport
      * build/start pass.
      *
      * @param folder the normalized absolute project folder
+     * @param expectedName the project name the caller validated; {@code .project} must still name it
      * @return the registered, open project
-     * @throws CoreException when the platform refuses
+     * @throws CoreException when the platform refuses or {@code .project} changed
      */
-    public static Result registerInWorkspace(Path folder) throws CoreException
+    public static Result registerInWorkspace(Path folder, String expectedName) throws CoreException
     {
         IWorkspace workspace = ResourcesPlugin.getWorkspace();
         AtomicReference<Result> imported = new AtomicReference<>();
         IWorkspaceRunnable operation = monitor -> imported
-            .set(register(workspace, IPath.fromOSString(folder.toString()), monitor));
+            .set(register(workspace, IPath.fromOSString(folder.toString()), expectedName, monitor));
         workspace.run(operation, workspace.getRoot(), IWorkspace.AVOID_UPDATE, new NullProgressMonitor());
         return imported.get();
     }

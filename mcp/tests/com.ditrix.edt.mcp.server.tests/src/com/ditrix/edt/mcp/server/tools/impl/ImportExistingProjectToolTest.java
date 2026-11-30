@@ -332,6 +332,14 @@ public class ImportExistingProjectToolTest
     }
 
     @Test
+    public void testMalformedRuntimeVersionOfExternalObjectsWithoutBaseIsRefusedBeforeRegistration() throws Exception
+    {
+        Path folder = project(unique(), ProjectImportValidation.NATURE_EXTERNAL_OBJECTS, null, "8.3");
+        assertRefused(run(folder.toString()), "invalid Runtime-Version '8.3'");
+        assertTrue("a refusal must never create anything", registrar.folders.isEmpty());
+    }
+
+    @Test
     public void testConfigurationWithANumericBuildSuffixPassesTheRuntimeSyntax() throws Exception
     {
         Path folder = project(unique(), ProjectImportValidation.NATURE_CONFIGURATION, null, "8.5.1.1234");
@@ -539,7 +547,7 @@ public class ImportExistingProjectToolTest
         CoreException failure;
 
         @Override
-        public IProject register(Path folder) throws CoreException
+        public IProject register(Path folder, String expectedName) throws CoreException
         {
             if (failure != null)
             {
