@@ -37,26 +37,47 @@ def _table(text, title):
     for i, line in enumerate(lines):
         if line.startswith("**%s (" % title):
             rows = []
-            for row in lines[i + 3:]:
+            header_seen = False
+            for row in lines[i + 1:]:
+                if not row.strip():
+                    if header_seen:
+                        break
+                    continue
                 cells = split_markdown_row(row)
                 if len(cells) != 4:
                     break
+                if not header_seen:
+                    header_seen = True          # | Severity | Check | Line | Message |
+                    continue
+                if set("".join(cells)) <= set("-: "):
+                    continue                    # the | --- | --- | separator row is not a marker
                 rows.append(cells)
             return rows
     return []
 
 
-def _module_errors():
-    """The (checkId, line) rows get_project_errors reports for exactly this module."""
-    r = call("get_project_errors", {"projectName": PROJECT, "modulePaths": [MODULE],
-                                    "responseFormat": "detailed", "limit": 1000})
+def _module_errors(module=MODULE):
+    """The (checkId, line) rows get_project_errors reports for exactly this module.
+
+    The columns are found by their header names: the detailed format adds Offset/Length/Has docs columns, so a
+    fixed column count or position would silently match nothing."""
+    r = call("get_project_errors", {"projectName": PROJECT, "modulePaths": [module], "limit": 1000})
     assert_ok(r, "get_project_errors of the module")
+    structured = r.structured if isinstance(r.structured, dict) else {}
+    text = structured.get("report") if isinstance(structured.get("report"), str) else (r.text or "")
     rows = []
-    for line in (r.text or "").splitlines():
+    index = None
+    for line in text.splitlines():
         cells = split_markdown_row(line)
-        # Description | Location | Module path | Line | Check code | Fix registered | Docs
-        if len(cells) == 7 and cells[2] == MODULE:
-            rows.append((cells[4].strip("`"), cells[3]))
+        if not cells:
+            continue
+        if "Module path" in cells and "Check code" in cells and "Line" in cells:
+            index = (cells.index("Module path"), cells.index("Check code"), cells.index("Line"))
+            continue
+        if index is None or set("".join(cells)) <= set("-: ") or len(cells) <= max(index):
+            continue
+        if cells[index[0]] == module:
+            rows.append((cells[index[1]].strip("`"), cells[index[2]]))
     return rows
 
 
@@ -132,12 +153,18 @@ def test_a_write_that_fixes_the_marker_has_no_new_markers_and_fewer_markers():
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_a_harmless_write_does_not_turn_the_modules_old_markers_into_new_ones():
     """A line inserted BEFORE the marker shifts its line; matching by checkId + message still sees nothing new."""
-    _write("append", source=BAD)           # the module now has a marker the next write must not re-report
+    seeded = _write("append", must_finish=True, source=BAD)   # the module now has a marker of its own
+    if int(_field(seeded.text, "newMarkerCount")) < 1:
+        raise E2EAssertion("the seeding write produced no marker, so the test would prove nothing:\n%s"
+                           % seeded.text[:800])
     before = _module_errors()
+    if not before:
+        raise E2EAssertion("get_project_errors shows no marker of the module after the seeding write, which "
+                           "reported %s:\n%s" % (_field(seeded.text, "markerCount"), seeded.text[:800]))
     r = _write("searchReplace", oldSource="E2eMarkersProbeXyz\n",
                source="// shifts the marker down\nE2eMarkersProbeXyz\n")
     after = _module_errors()
-    if sorted(line for _, line in before) == sorted(line for _, line in after):
+    if sorted(int(line) for _, line in before) == sorted(int(line) for _, line in after):
         raise E2EAssertion("the inserted line did not move the old marker (%s -> %s): the test proves nothing about "
                            "matching without a line number" % (before, after))
     if _field(r.text, "newMarkerCount") != "0":
@@ -154,12 +181,15 @@ SECOND_ADD = "\n\u0424\u0443\u043d\u043a\u0446\u0438\u044f add(A, B)\n\t\u0412\u
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_a_validation_marker_that_is_not_a_syntax_error_is_reported_as_new():
     """A validation CHECK, not the parser: a second declaration of Add (forced with skipSyntaxCheck) is marked
-    method-already-defined by EDT's validator after the build (test_duplicate_method_names pins that marker)."""
+    by EDT's validator after the build (check bsl-legacy-check-method-names-are-unique on EDT 2026.2)."""
     r = _write("append", module=CALC, skipSyntaxCheck=True, source=SECOND_ADD)
     checks = [row[1] for row in _table(r.text, "New markers")]
-    if not any("method-already-defined" in check for check in checks):
-        raise E2EAssertion("the validation finished but New markers has no method-already-defined (got %s):\n%s"
+    if "bsl-legacy-check-method-names-are-unique" not in checks:
+        raise E2EAssertion("the validation finished but New markers has no method-names-are-unique check (got %s):\n%s"
                            % (checks, r.text[:800]))
+    reported = {check for check, _ in _module_errors(CALC)}
+    if "bsl-legacy-check-method-names-are-unique" not in reported:
+        raise E2EAssertion("get_project_errors does not report the check the write called new: %s" % sorted(reported))
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
