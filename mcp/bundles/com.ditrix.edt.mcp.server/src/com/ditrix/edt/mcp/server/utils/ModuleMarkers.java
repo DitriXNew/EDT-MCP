@@ -694,8 +694,10 @@ public final class ModuleMarkers
             {
                 return Pass.UNOBSERVABLE;
             }
-            // A build whose end is still to be notified counts as moving: its outcome is not on record yet.
-            boolean moved = watch.events() != mark || watch.buildUnfinished();
+            // A build whose end is still to be notified counts as moving: its outcome is not on record yet. The
+            // unfinished mark is read BEFORE the count: the watch counts a completion before clearing that mark, so
+            // a build ending between the two reads is seen by one of them.
+            boolean moved = watch.buildUnfinished() || watch.events() != mark;
             if (!moved && watch.buildFailed())
             {
                 // The build that failed is not coming back by itself: nothing has moved since the mark.
@@ -771,7 +773,8 @@ public final class ModuleMarkers
          */
         private boolean quietSince(long mark)
         {
-            return watch != null && watch.events() == mark && !watch.buildUnfinished() && !watch.buildFailed();
+            // Unfinished and failed are read before the count (the watch's write order makes this race-free).
+            return watch != null && !watch.buildUnfinished() && !watch.buildFailed() && watch.events() == mark;
         }
 
         /** Stops the build watch; needed on every path that does not end in {@link #report}. Idempotent. */

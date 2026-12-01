@@ -69,6 +69,11 @@ public class ModuleMarkersTest
         boolean buildFailed;
         /** Whether the watch saw a build moving whose end has not been notified yet. */
         boolean buildUnfinished;
+        /**
+         * When set, the unfinished build ends exactly while the watch is asked about it: counted first, then its
+         * unfinished mark cleared - the watch's own write order.
+         */
+        boolean endsWhileAskedUnfinished;
         int watchesOpened;
         int watchesClosed;
         /** The platform calls in order: {@code watch}, {@code probe}, {@code awaitBuild}, {@code derivedData}, {@code read}. */
@@ -172,6 +177,11 @@ public class ModuleMarkersTest
                 @Override
                 public boolean buildUnfinished()
                 {
+                    if (buildUnfinished && endsWhileAskedUnfinished)
+                    {
+                        events++;
+                        buildUnfinished = false;
+                    }
                     return buildUnfinished;
                 }
 
@@ -772,6 +782,20 @@ public class ModuleMarkersTest
         Observation observation = open(late, true);
         late.buildUnfinished = true;
         confirmUnderModifyRule(late, observation);
+        assertNull(observation.baseline());
+        observation.close();
+    }
+
+    @Test
+    public void aBuildEndingBetweenTheChecksOfTheWatchIsStillSeen()
+    {
+        // Codex 4748943045: the count used to be read before the unfinished mark, so a build that ended between
+        // the two reads (counted, then cleared) left both looking quiet. The unfinished mark is read first now.
+        Scripted env = new Scripted();
+        Observation observation = open(env, true);
+        env.buildUnfinished = true;
+        env.endsWhileAskedUnfinished = true;
+        confirmUnderModifyRule(env, observation);
         assertNull(observation.baseline());
         observation.close();
     }

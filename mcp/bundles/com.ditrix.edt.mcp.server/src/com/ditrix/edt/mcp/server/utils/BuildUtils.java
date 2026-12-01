@@ -411,8 +411,10 @@ public final class BuildUtils
             {
                 failed.remove(event.getJob());
             }
-            unfinished.remove(event.getJob());
+            // Count before clearing the unfinished mark: a reader that asks for an unfinished build FIRST and then
+            // compares the count sees this completion in one of the two (see Observation for the reader's order).
             events.incrementAndGet();
+            unfinished.remove(event.getJob());
         }
 
         private void note(IJobChangeEvent event)
