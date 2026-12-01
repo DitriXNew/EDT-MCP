@@ -10,6 +10,7 @@ re-implement them. See SKILL.md for the full guide.
 Python stdlib only. No third-party dependencies.
 """
 
+import collections
 import fnmatch
 import hashlib
 import http.client
@@ -304,6 +305,8 @@ _REQUEST_ID = 0
 # every call below would be refused.
 _SESSION_ID = None
 
+SESSION_HEADER = "Mcp-Session-Id"
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Errors
@@ -435,19 +438,42 @@ _TIMED_OUT = False
 _ABORT_REASON = "an earlier call timed out and may still be running"
 
 
-def _post(method, params):
-    global _REQUEST_ID, _SESSION_ID
-    _REQUEST_ID += 1
-    body = json.dumps({
-        "jsonrpc": "2.0", "id": _REQUEST_ID, "method": method, "params": params,
-    }).encode("utf-8")
+def _request_headers(session=None, origin=None):
+    """The headers of every MCP request this suite sends; the session and the Origin only when given."""
     headers = {
         "Content-Type": "application/json; charset=utf-8",
         "Accept": "application/json, text/event-stream",
         "MCP-Protocol-Version": PROTOCOL_VERSION,
     }
-    if _SESSION_ID:
-        headers["Mcp-Session-Id"] = _SESSION_ID
+    if session:
+        headers[SESSION_HEADER] = session
+    if origin:
+        headers["Origin"] = origin
+    return headers
+
+
+_NO_PARAMS = object()
+
+
+def rpc_message(method, params=_NO_PARAMS, request_id=None):
+    """A JSON-RPC 2.0 message: a request when `request_id` is given, a notification otherwise.
+
+    The `params` member is sent exactly as given - None as a JSON null - and left out when the argument
+    is omitted, so a wire-contract test decides the envelope."""
+    message = {"jsonrpc": "2.0"}
+    if request_id is not None:
+        message["id"] = request_id
+    message["method"] = method
+    if params is not _NO_PARAMS:
+        message["params"] = params
+    return message
+
+
+def _post(method, params):
+    global _REQUEST_ID, _SESSION_ID
+    _REQUEST_ID += 1
+    body = json.dumps(rpc_message(method, params, _REQUEST_ID)).encode("utf-8")
+    headers = _request_headers(_SESSION_ID)
     if _TIMED_OUT:
         raise E2ECallTimeout(
             "refusing to send %s: %s, so the run is over. (The latch, not a new timeout - see "
@@ -455,7 +481,7 @@ def _post(method, params):
     req = urllib.request.Request(MCP_URL, data=body, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=CALL_TIMEOUT) as resp:
-            sid = resp.headers.get("Mcp-Session-Id")
+            sid = resp.headers.get(SESSION_HEADER)
             if sid:
                 _SESSION_ID = sid
             text = resp.read().decode("utf-8", "replace")
@@ -1431,16 +1457,8 @@ def model_is_pristine():
 
 def _notify(method, params):
     """Send a JSON-RPC notification (no id, no response expected)."""
-    global _SESSION_ID
-    body = json.dumps({"jsonrpc": "2.0", "method": method, "params": params}).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json; charset=utf-8",
-        "Accept": "application/json, text/event-stream",
-        "MCP-Protocol-Version": PROTOCOL_VERSION,
-    }
-    if _SESSION_ID:
-        headers["Mcp-Session-Id"] = _SESSION_ID
-    req = urllib.request.Request(MCP_URL, data=body, headers=headers)
+    body = json.dumps(rpc_message(method, params)).encode("utf-8")
+    req = urllib.request.Request(MCP_URL, data=body, headers=_request_headers(_SESSION_ID))
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             resp.read()  # notifications return 202 Accepted / empty body
@@ -1463,6 +1481,96 @@ def initialize(capabilities=None):
     })
     _notify("notifications/initialized", {})
     return result
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Raw transport access, for tests of the wire contract itself
+#
+# call() hides what these tests assert: it turns an HTTP error status into a parsed JSON-RPC payload,
+# speaks only on the suite's session and never sends a malformed or foreign request. A test of the
+# transport - sessions, the Origin allow-list, cancellation - goes through raw_request() instead, on
+# sessions it opens and closes itself, so the suite's own session is never touched. Raw requests bypass
+# the mutation bookkeeping of call(): use them for requests that change nothing.
+# ──────────────────────────────────────────────────────────────────────────────
+class RawResponse(collections.namedtuple("RawResponse", "status headers text")):
+    """What the server answered to raw_request(): the HTTP status, the response headers (an
+    http.client.HTTPMessage, so a lookup ignores the case the server spelled a name in) and the body text."""
+
+    __slots__ = ()
+
+    @property
+    def body(self):
+        """The body as JSON - a bare object, or the JSON-RPC message of an SSE frame; None when the body is
+        empty, {"_unparsed": text} when it is not JSON."""
+        if not self.text.strip():
+            return None
+        try:
+            return _parse_response(self.text)
+        except ValueError:
+            return {"_unparsed": self.text.strip()}
+
+
+def raw_request(message=None, session=None, origin=None, http_method="POST", url=None, timeout=60):
+    """One HTTP request to the MCP endpoint, answered as a RawResponse.
+
+    An HTTP error status is a result here, not an exception: the status is what such a test asserts.
+    `message` is sent as the JSON body (see rpc_message); None sends no body, as a DELETE does."""
+    data = json.dumps(message).encode("utf-8") if message is not None else None
+    req = urllib.request.Request(url or MCP_URL, data=data, headers=_request_headers(session, origin),
+                                 method=http_method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return RawResponse(resp.status, resp.headers, resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        return RawResponse(e.code, e.headers, e.read().decode("utf-8", "replace"))
+
+
+def open_raw_session(client_name, url=None, opened=None):
+    """Opens a session of the test's own with a full handshake and returns its id.
+
+    The id is appended to `opened` (when given) as soon as it is issued, so the caller's cleanup closes
+    the session even when the rest of the handshake fails."""
+    response = raw_request(rpc_message("initialize", {
+        "protocolVersion": PROTOCOL_VERSION,
+        "capabilities": {},
+        "clientInfo": {"name": client_name, "version": "1.0"},
+    }, request_id="init"), url=url)
+    if response.status != 200:
+        _fail("initialize must be answered 200, got %s: %s" % (response.status, response.text))
+    session = response.headers.get(SESSION_HEADER)
+    if not session:
+        _fail("initialize must issue an %s header; got headers %s" % (SESSION_HEADER, sorted(response.headers)))
+    if opened is not None:
+        opened.append(session)
+    raw_request(rpc_message("notifications/initialized"), session=session, url=url)
+    return session
+
+
+def close_raw_session(session, url=None):
+    """DELETE of a session opened by open_raw_session(); the RawResponse of the DELETE."""
+    return raw_request(session=session, http_method="DELETE", url=url)
+
+
+def raw_tool_call(request_id, tool, arguments, session=None, timeout=None):
+    """A tools/call sent as a raw request under an id the test chose - the way to keep a call running on
+    a background thread, or to read its HTTP status. Waits for the answer, up to CALL_TIMEOUT by default."""
+    return raw_request(rpc_message("tools/call", {"name": tool, "arguments": arguments}, request_id),
+                       session=session, timeout=CALL_TIMEOUT if timeout is None else timeout)
+
+
+def running_calls(tool, project_name=None, snapshot=None):
+    """The calls of `tool` that get_server_status lists as running now.
+
+    get_server_status reports a running call by its tool and its string `projectName` argument only, so a
+    test that must tell its own call from another of the same tool passes a unique `projectName` with it
+    and filters on it here. `snapshot` is a get_server_status payload already in hand; without one the
+    server is asked."""
+    if snapshot is None:
+        status = call("get_server_status", {})
+        assert_ok(status, "get_server_status, to see the running %s calls" % tool)
+        snapshot = status.structured or {}
+    return [entry for entry in (snapshot.get("activeCalls") or [])
+            if entry.get("tool") == tool and (project_name is None or entry.get("projectName") == project_name)]
 
 
 def wait_for_server(timeout=60):

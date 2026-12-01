@@ -19,83 +19,33 @@ The contract:
 The EDT operation of a cancelled call keeps running until it returns, and so does its execution
 slot; the test waits for it to end so the rest of the suite starts with every slot free.
 
-Why raw urllib instead of harness.call(): the contract is HTTP statuses and empty bodies, which the
-shared client hides, and the cancellation must come from sessions this test owns. Every session is
-minted here and closed here; the harness's own session is never touched.
+Why harness.raw_request() instead of harness.call(): the contract is HTTP statuses and empty bodies,
+which the shared client hides, and the cancellation must come from sessions this test owns. Every
+session is minted here and closed here; the harness's own session is never touched.
 """
 
-import json
 import threading
 import time
-import urllib.error
-import urllib.request
 import uuid
 
-import harness
-from harness import MCP_URL, call, assert_ok, assert_no_diff, e2e_test, _fail
+from harness import (
+    call, assert_ok, assert_no_diff, close_raw_session, e2e_test, open_raw_session, raw_request, raw_tool_call,
+    rpc_message, running_calls, _fail,
+)
 
 
-PROTOCOL_VERSION = harness.PROTOCOL_VERSION
-SESSION_HEADER = "Mcp-Session-Id"
+CLIENT_NAME = "e2e-transport-cancellation"
+SLOW_TOOL = "wait_for_break"
 TOOL_TIMEOUT_SECONDS = 15
 
 
-def _post(message, session=None, http_method="POST", timeout=60):
-    """One request, returning (status, raw body text). An HTTP error status is a result here."""
-    headers = {
-        "Content-Type": "application/json; charset=utf-8",
-        "Accept": "application/json, text/event-stream",
-        "MCP-Protocol-Version": PROTOCOL_VERSION,
-    }
-    if session:
-        headers[SESSION_HEADER] = session
-    data = json.dumps(message).encode("utf-8") if message is not None else None
-    req = urllib.request.Request(MCP_URL, data=data, headers=headers, method=http_method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, resp.read().decode("utf-8", "replace"), resp.headers
-    except urllib.error.HTTPError as e:
-        return e.code, e.read().decode("utf-8", "replace"), e.headers
-
-
-def _open_session(sessions):
-    """Opens a session and adds it to `sessions` as soon as it is issued, so the caller's cleanup closes it
-    even when the rest of the handshake fails."""
-    status, body, headers = _post({
-        "jsonrpc": "2.0", "id": "init", "method": "initialize",
-        "params": {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
-                   "clientInfo": {"name": "e2e-transport-cancellation", "version": "1.0"}},
-    })
-    if status != 200:
-        _fail("initialize must be answered 200, got %s: %s" % (status, body))
-    session = {k.lower(): v for k, v in headers.items()}.get(SESSION_HEADER.lower())
-    if not session:
-        _fail("initialize must issue an %s header" % SESSION_HEADER)
-    sessions.append(session)
-    _post({"jsonrpc": "2.0", "method": "notifications/initialized"}, session=session)
-    return session
-
-
 def _cancel(session, request_id):
-    return _post({"jsonrpc": "2.0", "method": "notifications/cancelled",
-                  "params": {"requestId": request_id, "reason": "e2e cancellation"}}, session=session)
-
-
-def _running(marker):
-    """Whether get_server_status lists the call carrying this marker.
-
-    get_server_status reports a running call by its tool and its string `projectName` argument only, so
-    the probe passes a unique `projectName` (wait_for_break does not read it) to be told apart from any
-    other wait_for_break that may be running.
-    """
-    status = call("get_server_status", {})
-    assert_ok(status, "get_server_status while the probe runs")
-    calls = (status.structured or {}).get("activeCalls") or []
-    return any(c.get("tool") == "wait_for_break" and c.get("projectName") == marker for c in calls)
+    return raw_request(rpc_message("notifications/cancelled",
+                                   {"requestId": request_id, "reason": "e2e cancellation"}), session=session)
 
 
 def _history_rows(request_id):
-    history = call("get_mcp_history", {"tool": "wait_for_break", "limit": 1000, "includeBodies": True})
+    history = call("get_mcp_history", {"tool": SLOW_TOOL, "limit": 1000, "includeBodies": True})
     assert_ok(history, "read the cancelled call back from history")
     return [rec for rec in (history.structured or {}).get("records") or []
             if request_id in (rec.get("requestJson") or "")]
@@ -122,43 +72,48 @@ def _quietly(action):
 def test_a_cancelled_http_call_ends_at_once_and_is_recorded_as_interrupted():
     sessions = []
     request_id = "e2e-cancel-" + uuid.uuid4().hex
+    # wait_for_break does not read projectName; it is passed so that this call can be told apart from any
+    # other wait_for_break in the list of running calls.
     marker = "e2e-cancel-marker-" + uuid.uuid4().hex
     outcome = {}
+
+    def running():
+        return bool(running_calls(SLOW_TOOL, marker))
 
     def run_call():
         started = time.monotonic()
         try:
-            outcome["status"], outcome["body"], _ = _post({
-                "jsonrpc": "2.0", "id": request_id, "method": "tools/call",
-                "params": {"name": "wait_for_break",
-                           "arguments": {"applicationId": "e2e-cancel-probe-" + uuid.uuid4().hex,
-                                         "timeout": TOOL_TIMEOUT_SECONDS, "projectName": marker}},
-            }, session=own, timeout=TOOL_TIMEOUT_SECONDS + 30)
+            answer = raw_tool_call(
+                request_id, SLOW_TOOL,
+                {"applicationId": "e2e-cancel-probe-" + uuid.uuid4().hex,
+                 "timeout": TOOL_TIMEOUT_SECONDS, "projectName": marker},
+                session=own, timeout=TOOL_TIMEOUT_SECONDS + 30)
+            outcome["status"], outcome["body"] = answer.status, answer.text
         except Exception as e:
             outcome["error"] = repr(e)
         outcome["seconds"] = time.monotonic() - started
 
     caller = threading.Thread(target=run_call, name="e2e-cancel-probe", daemon=True)
     try:
-        own = _open_session(sessions)
-        other = _open_session(sessions)
+        own = open_raw_session(CLIENT_NAME, opened=sessions)
+        other = open_raw_session(CLIENT_NAME, opened=sessions)
         caller.start()
         # Running, not merely sent: the cancellations below must reach this very call in progress.
-        _wait_for("the probe call to run", lambda: _running(marker), 10)
+        _wait_for("the probe call to run", running, 10)
 
         # 2. Another session cannot cancel it.
-        status, body, _ = _cancel(other, request_id)
-        if status != 202 or body != "":
-            _fail("a cancellation is answered 202 with no body, got %s: %r" % (status, body))
+        answer = _cancel(other, request_id)
+        if answer.status != 202 or answer.text != "":
+            _fail("a cancellation is answered 202 with no body, got %s: %r" % (answer.status, answer.text))
         caller.join(1.0)
-        if not caller.is_alive() or not _running(marker):
+        if not caller.is_alive() or not running():
             _fail("a cancellation naming another session's request must not end the call: %r" % outcome)
 
         # 1 + 3. Its own session cancels it: 202 with no body, and the wait ends at once - with an
         # empty 202 on the call's own POST, not a dropped connection.
-        status, body, _ = _cancel(own, request_id)
-        if status != 202 or body != "":
-            _fail("a cancellation is answered 202 with no body, got %s: %r" % (status, body))
+        answer = _cancel(own, request_id)
+        if answer.status != 202 or answer.text != "":
+            _fail("a cancellation is answered 202 with no body, got %s: %r" % (answer.status, answer.text))
         caller.join(10)
         if caller.is_alive():
             _fail("the cancelled call must end long before the tool's %ss timeout" % TOOL_TIMEOUT_SECONDS)
@@ -183,7 +138,7 @@ def test_a_cancelled_http_call_ends_at_once_and_is_recorded_as_interrupted():
             _fail("the cancelled call must have exactly one history row, interrupted: %r" % rows)
 
         # 6. When the operation returns, its outcome is attached to that same row - no second row.
-        _wait_for("the probe operation to return", lambda: not _running(marker), TOOL_TIMEOUT_SECONDS + 15)
+        _wait_for("the probe operation to return", lambda: not running(), TOOL_TIMEOUT_SECONDS + 15)
         late = {}
 
         def outcome_attached():
@@ -197,21 +152,24 @@ def test_a_cancelled_http_call_ends_at_once_and_is_recorded_as_interrupted():
             _fail("the operation's outcome must be attached to the one interrupted row: %r" % rows)
     finally:
         # The operation keeps its execution slot until it returns; let it, so later tests start clean.
-        _quietly(lambda: _wait_for("the probe operation to return", lambda: not _running(marker),
+        _quietly(lambda: _wait_for("the probe operation to return", lambda: not running(),
                                    TOOL_TIMEOUT_SECONDS + 15))
         for session in sessions:
-            _quietly(lambda session=session: _post(None, session=session, http_method="DELETE"))
+            _quietly(lambda session=session: close_raw_session(session))
     assert_no_diff("a cancelled read must not change the project")
 
 
+# How many tool operations the server runs at once: McpServer.TOOL_EXECUTION_PERMITS.
 EXECUTION_SLOTS = 8
+# How long a call waits for a slot before it is answered "not started": McpServer.TOOL_QUEUE_WAIT_MS, in s.
+QUEUE_WAIT_SECONDS = 30
 HOLD_SECONDS = 6
 
 
 @e2e_test(tool="_transport_cancellation", kind="read")
 def test_a_call_beyond_the_eight_slots_waits_and_then_runs():
-    """With all 8 execution slots busy, a 9th tools/call is neither refused nor answered "not started": it
-    waits for a slot (no 503) and runs once one frees. The slots are held by 8 read-only wait_for_break calls
+    """With all EXECUTION_SLOTS busy, one more tools/call is neither refused nor answered "not started": it
+    waits for a slot (no 503) and runs once one frees. The slots are held by read-only wait_for_break calls
     of HOLD_SECONDS on made-up application ids. While they run every tool call queues - get_server_status too -
     so the wait is measured by time, not by asking the server."""
     sessions = []
@@ -219,44 +177,45 @@ def test_a_call_beyond_the_eight_slots_waits_and_then_runs():
     held = {}
 
     def hold(index, session):
-        held[index] = _post({
-            "jsonrpc": "2.0", "id": "e2e-hold-%d-%s" % (index, uuid.uuid4().hex), "method": "tools/call",
-            "params": {"name": "wait_for_break",
-                       "arguments": {"applicationId": "e2e-hold-" + uuid.uuid4().hex, "timeout": HOLD_SECONDS}},
-        }, session=session, timeout=HOLD_SECONDS + 60)
+        held[index] = raw_tool_call(
+            "e2e-hold-%d-%s" % (index, uuid.uuid4().hex), SLOW_TOOL,
+            {"applicationId": "e2e-hold-" + uuid.uuid4().hex, "timeout": HOLD_SECONDS},
+            session=session, timeout=HOLD_SECONDS + 60)
 
     try:
-        session = _open_session(sessions)
+        session = open_raw_session(CLIENT_NAME, opened=sessions)
         for i in range(EXECUTION_SLOTS):
             thread = threading.Thread(target=hold, args=(i, session), name="e2e-hold-%d" % i, daemon=True)
             thread.start()
             holders.append(thread)
-        time.sleep(1.5)  # all 8 are running by now: nothing else holds a slot in a serial e2e run
+        time.sleep(1.5)  # every holder is running by now: nothing else holds a slot in a serial e2e run
 
         started = time.monotonic()
-        status, body, _ = _post({
-            "jsonrpc": "2.0", "id": "e2e-ninth-" + uuid.uuid4().hex, "method": "tools/call",
-            "params": {"name": "wait_for_break",
-                       "arguments": {"applicationId": "e2e-ninth-" + uuid.uuid4().hex, "timeout": 1}},
-        }, session=session, timeout=HOLD_SECONDS + 60)
+        answer = raw_tool_call(
+            "e2e-beyond-" + uuid.uuid4().hex, SLOW_TOOL,
+            {"applicationId": "e2e-beyond-" + uuid.uuid4().hex, "timeout": 1},
+            session=session, timeout=HOLD_SECONDS + 60)
         waited = time.monotonic() - started
 
-        if status != 200:
-            _fail("a call beyond the 8 slots must wait, not get HTTP %s: %r" % (status, body))
-        if "did not start" in body:
-            _fail("a call that can get a slot within 30 s must run, not be answered 'not started': %r" % body)
-        if '"result"' not in body:
-            _fail("the 9th call must end with its tool result: %r" % body)
+        if answer.status != 200:
+            _fail("a call beyond the %d slots must wait, not get HTTP %s: %r"
+                  % (EXECUTION_SLOTS, answer.status, answer.text))
+        if "did not start" in answer.text:
+            _fail("a call that can get a slot within %d s must run, not be answered 'not started': %r"
+                  % (QUEUE_WAIT_SECONDS, answer.text))
+        if '"result"' not in answer.text:
+            _fail("the call beyond the slots must end with its tool result: %r" % answer.text)
         if waited < HOLD_SECONDS - 2.5:
-            _fail("the 9th call ran after %.1fs: it did not wait for a slot of the %ss holders" % (waited, HOLD_SECONDS))
+            _fail("the call beyond the slots ran after %.1fs: it did not wait for a slot of the %ss holders"
+                  % (waited, HOLD_SECONDS))
         for thread in holders:
             thread.join(HOLD_SECONDS + 60)
-        for index, (status, body, _) in held.items():
-            if status != 200 or '"result"' not in body:
-                _fail("holder %d must end with its own result: %s %r" % (index, status, body))
+        for index, kept in held.items():
+            if kept.status != 200 or '"result"' not in kept.text:
+                _fail("holder %d must end with its own result: %s %r" % (index, kept.status, kept.text))
     finally:
         for thread in holders:
             _quietly(lambda thread=thread: thread.join(HOLD_SECONDS + 60))
         for session in sessions:
-            _quietly(lambda session=session: _post(None, session=session, http_method="DELETE"))
+            _quietly(lambda session=session: close_raw_session(session))
     assert_no_diff("waiting reads must not change the project")

@@ -45,7 +45,6 @@ the project on disk.
 import json
 import threading
 import time
-import urllib.request
 
 import harness
 from harness import (
@@ -214,27 +213,6 @@ SLOW_SECONDS = 8
 NO_SUCH_APP = "attach:NoSuchApp_ZZZ_e2e993"
 
 
-def _post_on_this_session(request_id, tool, arguments):
-    """A tools/call on the harness's session, sent from a background thread. harness._post keeps
-    a global request counter, so the thread sends its own envelope with its own id instead."""
-    body = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": "tools/call",
-                       "params": {"name": tool, "arguments": arguments}}).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json; charset=utf-8",
-        "Accept": "application/json, text/event-stream",
-        "MCP-Protocol-Version": harness.PROTOCOL_VERSION,
-    }
-    if harness._SESSION_ID:
-        headers["Mcp-Session-Id"] = harness._SESSION_ID
-    req = urllib.request.Request(harness.MCP_URL, data=body, headers=headers)
-    with urllib.request.urlopen(req, timeout=harness.CALL_TIMEOUT) as resp:
-        return resp.read().decode("utf-8", "replace")
-
-
-def _entries(snapshot, tool):
-    return [c for c in (snapshot.get("activeCalls") or []) if c.get("tool") == tool]
-
-
 @e2e_test(tool="get_server_status", kind="read")
 def test_lists_a_running_call_of_another_request_and_drops_it_once_answered():
     """A call still executing is listed by get_server_status asked on another request, with its
@@ -246,9 +224,12 @@ def test_lists_a_running_call_of_another_request_and_drops_it_once_answered():
 
     def slow():
         try:
-            outcome["response"] = _post_on_this_session(
+            # On the harness's own session, under an id of its own: harness.call keeps one request
+            # counter for the whole run, which a background thread must not advance.
+            outcome["response"] = harness.raw_tool_call(
                 993001, SLOW_TOOL,
-                {"applicationId": NO_SUCH_APP, "timeout": SLOW_SECONDS, "projectName": PROJECT})
+                {"applicationId": NO_SUCH_APP, "timeout": SLOW_SECONDS, "projectName": PROJECT},
+                session=harness._SESSION_ID)
         except Exception as e:  # reported by the main thread
             outcome["error"] = e
 
@@ -271,7 +252,7 @@ def test_lists_a_running_call_of_another_request_and_drops_it_once_answered():
                 raise AssertionError(
                     "the asking get_server_status call must not list itself: %r"
                     % (last["activeCalls"],))
-            found = _entries(last, SLOW_TOOL)
+            found = harness.running_calls(SLOW_TOOL, snapshot=last)
             if found and found[0].get("elapsedMs", 0) > 0:
                 seen = found[0]
                 break
@@ -297,7 +278,7 @@ def test_lists_a_running_call_of_another_request_and_drops_it_once_answered():
         raise AssertionError("runningJobs must always be present as an array: %r" % (last,))
 
     # The reply may arrive as an SSE frame (the request accepts text/event-stream): parse it like the harness.
-    answered = harness.Result(harness._parse_response(outcome["response"]))
+    answered = harness.Result(harness._parse_response(outcome["response"].text))
     assert_ok(answered, "the slow call itself must succeed with its timeout status")
     if (answered.structured or {}).get("reason") != "timeout":
         raise AssertionError("the slow call must answer reason=timeout: %r" % (answered.structured,))
@@ -305,7 +286,7 @@ def test_lists_a_running_call_of_another_request_and_drops_it_once_answered():
     # The entry is removed before the response is built, so the first look after the answer is final.
     after = call("get_server_status", {})
     assert_ok(after, "get_server_status after the slow call answered")
-    if _entries(after.structured or {}, SLOW_TOOL):
+    if harness.running_calls(SLOW_TOOL, snapshot=after.structured or {}):
         raise AssertionError(
             "an answered call must no longer be listed: %r" % ((after.structured or {}).get("activeCalls"),))
 
