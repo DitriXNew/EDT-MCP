@@ -6,6 +6,11 @@
 
 package com.ditrix.edt.mcp.server.protocol.jsonrpc;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+
 /**
  * JSON-RPC 2.0 response object.
  */
@@ -48,6 +53,96 @@ public class JsonRpcResponse
         return response;
     }
     
+    /**
+     * A response with a result, as the text that goes on the wire. Unlike the DTO form above, which the shared
+     * Gson writes without its nulls, this keeps the message exactly: a null inside {@code result} stays a null,
+     * and the id is the token that is passed in. The form for whoever relays or assembles JSON itself.
+     *
+     * @param id the request id: a {@link JsonElement}, a {@link String}, a {@link Number}, or {@code null}
+     * @param result the result
+     * @return the JSON-RPC message
+     */
+    public static String resultEnvelope(Object id, JsonElement result)
+    {
+        JsonObject envelope = envelope(id);
+        envelope.add("result", result); //$NON-NLS-1$
+        return envelope.toString();
+    }
+
+    /**
+     * An error response, as the text that goes on the wire. A request whose id could not be determined - it
+     * could not be read, or it is not a request - is answered with an explicit {@code "id":null}, as JSON-RPC
+     * requires; pass {@code null} for it.
+     *
+     * @param id the request id: a {@link JsonElement}, a {@link String}, a {@link Number}, or {@code null}
+     * @param code the JSON-RPC error code
+     * @param message the error message, or {@code null} for none
+     * @return the JSON-RPC message
+     */
+    public static String errorEnvelope(Object id, int code, String message)
+    {
+        JsonObject failure = new JsonObject();
+        failure.addProperty("code", code); //$NON-NLS-1$
+        if (message != null)
+        {
+            failure.addProperty("message", message); //$NON-NLS-1$
+        }
+        JsonObject envelope = envelope(id);
+        envelope.add("error", failure); //$NON-NLS-1$
+        return envelope.toString();
+    }
+
+    /**
+     * A notification, as the text that goes on the wire.
+     *
+     * @param method the method
+     * @param params its parameters, or {@code null} for none
+     * @return the JSON-RPC message
+     */
+    public static String notification(String method, JsonElement params)
+    {
+        JsonObject message = new JsonObject();
+        message.addProperty("jsonrpc", VERSION); //$NON-NLS-1$
+        message.addProperty("method", method); //$NON-NLS-1$
+        if (params != null)
+        {
+            message.add("params", params); //$NON-NLS-1$
+        }
+        return message.toString();
+    }
+
+    private static final String VERSION = "2.0"; //$NON-NLS-1$
+
+    private static JsonObject envelope(Object id)
+    {
+        JsonObject envelope = new JsonObject();
+        envelope.addProperty("jsonrpc", VERSION); //$NON-NLS-1$
+        JsonElement token;
+        if (id == null)
+        {
+            token = JsonNull.INSTANCE;
+        }
+        else if (id instanceof JsonElement element)
+        {
+            token = element;
+        }
+        else if (id instanceof String text)
+        {
+            token = new com.google.gson.JsonPrimitive(text);
+        }
+        else if (id instanceof Number number)
+        {
+            token = new com.google.gson.JsonPrimitive(number);
+        }
+        else
+        {
+            // Not a valid id, but whatever the client sent is what it gets back.
+            token = new Gson().toJsonTree(id);
+        }
+        envelope.add("id", token); //$NON-NLS-1$
+        return envelope;
+    }
+
     public String getJsonrpc()
     {
         return jsonrpc;

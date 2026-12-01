@@ -27,11 +27,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CompletableFuture;
+import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.WireIds;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolCallResult;
+import com.ditrix.edt.mcp.server.utils.DaemonThreads;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
@@ -42,6 +46,8 @@ import com.google.gson.JsonParser;
 public final class StdioBootstrap implements AutoCloseable
 {
     static final long ATTACH_WAIT_MS = 2000;
+    /** The notification that tells a client to read the tool list again. */
+    public static final String TOOLS_CHANGED = "notifications/tools/list_changed";
     @FunctionalInterface public interface RegistryProvider { EndpointRegistry open() throws IOException; }
     private final RegistryProvider registries;
     private final StartupCoordinator.Starter starter;
@@ -50,9 +56,8 @@ public final class StdioBootstrap implements AutoCloseable
     private final JsonObject catalog;
     private final boolean headless;
     private final Boolean plainTextMode;
-    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "edt-mcp-attach"); t.setDaemon(true); return t;
-    });
+    private final ScheduledExecutorService worker =
+        Executors.newSingleThreadScheduledExecutor(DaemonThreads.named("edt-mcp-attach"));
     private final AtomicBoolean attaching = new AtomicBoolean();
     /** How many requests of this client may be outstanding at once: sent to EDT, or waiting for it to be attached. */
     private static final int MAX_OUTSTANDING = 128;
@@ -73,7 +78,8 @@ public final class StdioBootstrap implements AutoCloseable
      */
     private final java.util.ArrayDeque<Waiting> waiting = new java.util.ArrayDeque<>();
     /** Ends the wait of a parked call after {@link #ATTACH_WAIT_MS}; a cancelled timeout is dropped at once. */
-    private final ScheduledThreadPoolExecutor attachTimeouts = attachTimeouts();
+    private final ScheduledThreadPoolExecutor attachTimeouts =
+        DaemonThreads.timer(DaemonThreads.named("edt-mcp-attach-wait"), 10L);
     /** The attached EDT connection, or null while none is attached. */
     private final AtomicReference<JsonFrames.Socket> connection = new AtomicReference<>();
     private volatile String status = "EDT is connecting. Retry the same call in about 2 seconds. No tool ran.";
@@ -219,19 +225,19 @@ public final class StdioBootstrap implements AutoCloseable
         try
         {
             var value = JsonParser.parseString(frame);
-            if (!value.isJsonObject()) { send(error(JsonNull.INSTANCE, -32600, "Expected a JSON-RPC object")); return; }
+            if (!value.isJsonObject()) { send(JsonRpcResponse.errorEnvelope(JsonNull.INSTANCE, -32600, "Expected a JSON-RPC object")); return; }
             request = value.getAsJsonObject();
         }
-        catch (RuntimeException e) { send(error(JsonNull.INSTANCE, -32700, "Invalid JSON")); return; }
-        JsonElement id = request.has("id") ? request.get("id") : JsonNull.INSTANCE;
-        if (!isString(request.get("method")) || !isString(request.get("jsonrpc"))
-            || !"2.0".equals(request.get("jsonrpc").getAsString())
-            || (!id.isJsonNull() && (!id.isJsonPrimitive() || id.getAsJsonPrimitive().isBoolean())))
-        { send(error(id, -32600, "Invalid JSON-RPC request")); return; }
-        String method = request.get("method").getAsString();
+        catch (RuntimeException e) { send(JsonRpcResponse.errorEnvelope(JsonNull.INSTANCE, -32700, "Invalid JSON")); return; }
+        // What every transport asks of a message, asked the same way; a request's id must also name it.
+        JsonRpcRequest head = JsonRpcRequest.headerOf(request);
+        JsonElement id = head.idToken();
+        if (!head.isValid() || (!id.isJsonNull() && WireIds.key(id) == null))
+        { send(JsonRpcResponse.errorEnvelope(id, -32600, "Invalid JSON-RPC request")); return; }
+        String method = head.getMethod();
         if (method.equals("initialize"))
         {
-            if (initialize != null) { send(error(id, -32600, "Already initialized")); return; }
+            if (initialize != null) { send(JsonRpcResponse.errorEnvelope(id, -32600, "Already initialized")); return; }
             initialize = request.deepCopy();
             JsonObject result = catalog.getAsJsonObject("initialize").deepCopy();
             String version = request.has("params") && request.get("params").isJsonObject()
@@ -239,7 +245,7 @@ public final class StdioBootstrap implements AutoCloseable
                 ? request.getAsJsonObject("params").get("protocolVersion").getAsString() : "";
             for (JsonElement supported : catalog.getAsJsonArray("versions"))
             { if (supported.getAsString().equals(version)) { result.addProperty("protocolVersion", version); } }
-            send(success(id, result)); return;
+            send(JsonRpcResponse.resultEnvelope(id, result)); return;
         }
         if (method.equals("notifications/initialized")) { initialized = initialize != null; return; }
         if (id.isJsonNull())
@@ -249,8 +255,8 @@ public final class StdioBootstrap implements AutoCloseable
             if (current != null) { try { current.write(frame); } catch (IOException e) { disconnected(current); } }
             return;
         }
-        if (method.equals("ping")) { send(success(id, new JsonObject())); return; }
-        if (!initialized) { send(error(id, -32600, "Initialize this MCP connection first")); return; }
+        if (method.equals("ping")) { send(JsonRpcResponse.resultEnvelope(id, new JsonObject())); return; }
+        if (!initialized) { send(JsonRpcResponse.errorEnvelope(id, -32600, "Initialize this MCP connection first")); return; }
         JsonFrames.Socket current = connection.get();
         if (current != null) { forwardInOrder(request, id, current); return; }
         if (method.equals("tools/list"))
@@ -267,19 +273,19 @@ public final class StdioBootstrap implements AutoCloseable
             }
             if (structuredOptOut())
             { for (JsonElement tool : result.getAsJsonArray("tools")) { tool.getAsJsonObject().remove("outputSchema"); } }
-            send(success(id, result)); return;
+            send(JsonRpcResponse.resultEnvelope(id, result)); return;
         }
         if (!method.equals("tools/call"))
-        { send(error(id, -32002, "EDT is not attached. Call a tool to start or attach EDT.")); return; }
+        { send(JsonRpcResponse.errorEnvelope(id, -32002, "EDT is not attached. Call a tool to start or attach EDT.")); return; }
         JsonObject params = request.has("params") && request.get("params").isJsonObject() ? request.getAsJsonObject("params") : null;
         if (params == null || !params.has("name") || !params.get("name").isJsonPrimitive()
             || !params.get("name").getAsJsonPrimitive().isString() || params.get("name").getAsString().isBlank())
-        { send(error(id, -32602, "tools/call requires a nonblank name; use tools/list")); return; }
+        { send(JsonRpcResponse.errorEnvelope(id, -32602, "tools/call requires a nonblank name; use tools/list")); return; }
         String name = params.get("name").getAsString();
         boolean known = "debug_launch".equals(name);
         for (var tool : catalog.getAsJsonObject("tools").getAsJsonArray("tools"))
         { known |= tool.getAsJsonObject().get("name").getAsString().equals(name); }
-        if (!known) { send(error(id, -32601, "Unknown tool; use tools/list")); return; }
+        if (!known) { send(JsonRpcResponse.errorEnvelope(id, -32601, "Unknown tool; use tools/list")); return; }
         awaitAttach(request, id);
     }
 
@@ -396,9 +402,9 @@ public final class StdioBootstrap implements AutoCloseable
         String key = WireIds.key(id);
         if (pending.values().stream().anyMatch(call -> WireIds.key(call.id()).equals(key))
             || waiting.stream().anyMatch(call -> WireIds.key(call.id).equals(key)))
-        { send(error(id, -32600, "Duplicate outstanding request id")); return true; }
+        { send(JsonRpcResponse.errorEnvelope(id, -32600, "Duplicate outstanding request id")); return true; }
         if (pending.size() + waiting.size() >= MAX_OUTSTANDING)
-        { send(error(id, -32000, "Too many outstanding EDT requests")); return true; }
+        { send(JsonRpcResponse.errorEnvelope(id, -32000, "Too many outstanding EDT requests")); return true; }
         return false;
     }
 
@@ -429,16 +435,12 @@ public final class StdioBootstrap implements AutoCloseable
         return preparation;
     }
 
+    /** Whether the client declined structuredContent; the catalog cannot promise an opted-out channel. */
     private boolean structuredOptOut()
     {
-        try
-        {
-            var capability = initialize.getAsJsonObject("params").getAsJsonObject("capabilities");
-            // Mirrors ClientCapabilities.allowsStructuredContent; catalog cannot promise an opted-out channel.
-            JsonElement flag = capability.getAsJsonObject("experimental").get("structuredContent");
-            return flag != null && flag.isJsonPrimitive() && flag.getAsJsonPrimitive().isBoolean() && !flag.getAsBoolean();
-        }
-        catch (RuntimeException e) { return false; }
+        JsonElement params = initialize.get("params");
+        return !ClientCapabilities.from(params != null && params.isJsonObject()
+            ? params.getAsJsonObject().get("capabilities") : null).allowsStructuredContent();
     }
 
     private static boolean isString(JsonElement value)
@@ -479,7 +481,7 @@ public final class StdioBootstrap implements AutoCloseable
                 socket.write(replay.toString());
                 var response = JsonParser.parseString(socket.read()).getAsJsonObject();
                 if (!response.has("result")) { throw new IOException("EDT rejected initialize"); }
-                socket.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
+                socket.write(JsonRpcResponse.notification("notifications/initialized", null));
                 ready.set(true);
                 // Publishing the socket and closing the bridge are decided under one monitor: a bridge that was
                 // closed never gets a connection, and one that gets it is closed with it.
@@ -489,9 +491,8 @@ public final class StdioBootstrap implements AutoCloseable
                     connection.set(socket);
                 }
                 launchFailure = null;
-                Thread receiver = new Thread(() -> receive(socket), "edt-mcp-replies");
-                receiver.setDaemon(true); receiver.start();
-                send("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}");
+                DaemonThreads.named("edt-mcp-replies").newThread(() -> receive(socket)).start();
+                send(JsonRpcResponse.notification(TOOLS_CHANGED, null));
             }
             catch (Exception e) { socket.close(); throw e; }
         }
@@ -543,7 +544,7 @@ public final class StdioBootstrap implements AutoCloseable
                 {
                     String message = "EDT disconnected during the request. Outcome is unknown; a write may have committed. "
                         + "Read back the state before deciding whether to retry. The bootstrap has not replayed the call.";
-                    send(call.toolCall() ? toolError(call.id(), message) : error(call.id(), -32002, "EDT disconnected; reconnect and retry this request."));
+                    send(call.toolCall() ? toolError(call.id(), message) : JsonRpcResponse.errorEnvelope(call.id(), -32002, "EDT disconnected; reconnect and retry this request."));
                 }
                 catch (IOException ignored) { /* The client channel is gone; no one is left to tell. */ }
             }
@@ -551,32 +552,10 @@ public final class StdioBootstrap implements AutoCloseable
     }
 
     private void send(String json) throws IOException { output.write(json); }
-    private static ScheduledThreadPoolExecutor attachTimeouts()
-    {
-        var timer = new ScheduledThreadPoolExecutor(1, r -> {
-            Thread t = new Thread(r, "edt-mcp-attach-wait"); t.setDaemon(true); return t;
-        });
-        timer.setRemoveOnCancelPolicy(true); timer.setKeepAliveTime(10, TimeUnit.SECONDS); timer.allowCoreThreadTimeOut(true);
-        return timer;
-    }
-    // The JSON-RPC envelope is written here rather than through JsonRpcResponse.success / .error, which it mirrors:
-    // that DTO goes through the null-omitting Gson, which would drop the "id":null an unreadable request must be
-    // answered with, and every null inside a result this bridge relays from its catalog.
-    public static String success(JsonElement id, JsonElement result)
-    {
-        JsonObject response = envelope(id); response.add("result", result); return response.toString();
-    }
-    private static JsonObject envelope(JsonElement id)
-    { JsonObject response = new JsonObject(); response.addProperty("jsonrpc", "2.0"); response.add("id", id); return response; }
-    public static String error(JsonElement id, int code, String message)
-    {
-        JsonObject error = new JsonObject(); error.addProperty("code", code); error.addProperty("message", message);
-        JsonObject response = envelope(id); response.add("error", error); return response.toString();
-    }
     public static String toolError(JsonElement id, String message)
     {
         // The refusal payload in the text channel, flagged as an error and capped like every tool error text.
-        return success(id, GsonProvider.get().toJsonTree(ToolCallResult.errorText(ToolResult.error(message).toJson())));
+        return JsonRpcResponse.resultEnvelope(id, GsonProvider.get().toJsonTree(ToolCallResult.errorText(ToolResult.error(message).toJson())));
     }
     @Override public void close()
     {

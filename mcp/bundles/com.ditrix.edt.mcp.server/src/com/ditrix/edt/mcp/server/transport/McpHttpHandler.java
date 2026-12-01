@@ -408,7 +408,7 @@ public class McpHttpHandler implements HttpHandler
         String response;
         boolean isInitialize = route == Route.INITIALIZE;
         // Only a JSON-RPC 2.0 message takes the tool path; any other is refused by the dispatch below.
-        boolean isToolCall = route == Route.TOOL_CALL && McpConstants.JSONRPC_VERSION.equals(request.getJsonrpc());
+        boolean isToolCall = route == Route.TOOL_CALL && request.isValid();
 
         // Session admission. initialize needs no session - it is what mints one; a body that did
         // not parse never had a method to attach to a session and is answered as the invalid
@@ -434,8 +434,8 @@ public class McpHttpHandler implements HttpHandler
         // Only a JSON-RPC 2.0 notification cancels, here as on IPC and stdio. A message of another version, or
         // one that carries an id and so is a request, falls through to the dispatch below, which answers it as
         // what it is.
-        if (request != null && McpConstants.METHOD_CANCELLED.equals(request.getMethod())
-            && McpConstants.JSONRPC_VERSION.equals(request.getJsonrpc()) && request.getId() == null)
+        if (request != null && request.isNotification()
+            && McpConstants.METHOD_CANCELLED.equals(request.getMethod()))
         {
             // Only a call of the presenting session can be cancelled: its request ids are its own.
             server.cancelToolCall(presentedSessionId, request.getCancelledRequestId());

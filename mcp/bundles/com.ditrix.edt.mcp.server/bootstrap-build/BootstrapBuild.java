@@ -50,7 +50,10 @@ public final class BootstrapBuild
             // The bridge's classes outside ipc/, each with everything it needs: none may reach OSGi or Eclipse.
             for (String name : List.of("protocol/ToolResult", "protocol/GsonProvider", "protocol/WireIds",
                 "protocol/McpKeys", "protocol/jsonrpc/ToolCallResult", "protocol/jsonrpc/ToolCallResult$ContentItem",
-                "protocol/jsonrpc/ToolCallResult$ResourceInfo", "utils/OutputSizeGuard"))
+                "protocol/jsonrpc/ToolCallResult$ResourceInfo", "utils/OutputSizeGuard",
+                "protocol/jsonrpc/JsonRpcResponse", "protocol/jsonrpc/JsonRpcError",
+                "protocol/jsonrpc/JsonRpcRequest", "protocol/jsonrpc/JsonRpcRequestAdapter",
+                "protocol/ClientCapabilities", "utils/DaemonThreads"))
             {
                 String resource = "com/ditrix/edt/mcp/server/" + name + ".class";
                 add(jar, resource, Files.readAllBytes(classes.resolve(resource)));

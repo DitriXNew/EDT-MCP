@@ -13,6 +13,7 @@ import java.util.Map;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
 import com.google.gson.TypeAdapter;
@@ -38,8 +39,6 @@ final class JsonRpcRequestAdapter extends TypeAdapter<JsonRpcRequest>
     private static final TypeAdapter<JsonRpcRequest> FIELDS = DEFAULTS.getAdapter(JsonRpcRequest.class);
 
     private static final TypeAdapter<Object> VALUE = DEFAULTS.getAdapter(Object.class);
-
-    private static final TypeAdapter<String> TEXT = DEFAULTS.getAdapter(String.class);
 
     private static final Gson READER =
         new GsonBuilder().registerTypeAdapter(JsonRpcRequest.class, new JsonRpcRequestAdapter()).create();
@@ -77,23 +76,15 @@ final class JsonRpcRequestAdapter extends TypeAdapter<JsonRpcRequest>
             switch (in.nextName())
             {
                 case "jsonrpc": //$NON-NLS-1$
-                    // The version is the JSON string "2.0"; a number that prints the same is not it.
-                    if (in.peek() == JsonToken.STRING)
-                    {
-                        request.setJsonrpc(in.nextString());
-                    }
-                    else
-                    {
-                        // Also over an earlier string: the last member decides, as in any JSON object.
-                        in.skipValue();
-                        request.setJsonrpc(null);
-                    }
+                    request.setJsonrpc(string(in));
                     break;
                 case "id": //$NON-NLS-1$
-                    request.setId(id(in));
+                    JsonElement token = JsonParser.parseReader(in);
+                    request.setIdToken(token);
+                    request.setId(exact(token));
                     break;
                 case "method": //$NON-NLS-1$
-                    request.setMethod(TEXT.read(in));
+                    request.setMethod(string(in));
                     break;
                 case "params": //$NON-NLS-1$
                     request.setParams(params(in));
@@ -119,7 +110,8 @@ final class JsonRpcRequestAdapter extends TypeAdapter<JsonRpcRequest>
         while (in.hasNext())
         {
             String name = in.nextName();
-            Object value = JsonRpcRequest.PARAM_REQUEST_ID.equals(name) ? id(in) : VALUE.read(in);
+            Object value = JsonRpcRequest.PARAM_REQUEST_ID.equals(name) ? exact(JsonParser.parseReader(in))
+                : VALUE.read(in);
             if (params.put(name, value) != null)
             {
                 throw new JsonSyntaxException("duplicate key: " + name); //$NON-NLS-1$
@@ -129,14 +121,43 @@ final class JsonRpcRequestAdapter extends TypeAdapter<JsonRpcRequest>
         return params;
     }
 
-    /** A number as the {@link Number} that prints its literal; any other value as Gson reads it by default. */
-    private static Object id(JsonReader in)
+    /**
+     * The version and the method are JSON strings. Anything else leaves the member unset - also over an earlier
+     * string: the last member decides, as in any JSON object - and the message is then not a valid one.
+     */
+    private static String string(JsonReader in) throws IOException
     {
-        JsonElement value = JsonParser.parseReader(in);
+        if (in.peek() == JsonToken.STRING)
+        {
+            return in.nextString();
+        }
+        in.skipValue();
+        return null; // NOSONAR null is the unset member
+    }
+
+    /** A number as the {@link Number} that prints its literal; any other value as Gson reads it by default. */
+    private static Object exact(JsonElement value)
+    {
         if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber())
         {
             return value.getAsNumber();
         }
         return VALUE.fromJsonTree(value);
+    }
+
+    private static final String[] HEADER = { "jsonrpc", "id", "method" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    /** See {@link JsonRpcRequest#headerOf}. */
+    static JsonRpcRequest header(JsonObject message)
+    {
+        JsonObject head = new JsonObject();
+        for (String member : HEADER)
+        {
+            if (message.has(member))
+            {
+                head.add(member, message.get(member));
+            }
+        }
+        return READER.fromJson(head, JsonRpcRequest.class);
     }
 }

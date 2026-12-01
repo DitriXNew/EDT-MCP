@@ -97,28 +97,8 @@ public final class JsonUtils
      */
     public static String buildJsonRpcError(int code, String message, Object requestId)
     {
-        JsonObject response = new JsonObject();
-        response.addProperty("jsonrpc", "2.0"); //$NON-NLS-1$ //$NON-NLS-2$
-        
-        JsonObject error = new JsonObject();
-        error.addProperty("code", code); //$NON-NLS-1$
-        error.addProperty("message", message != null ? message : "Unknown error"); //$NON-NLS-1$ //$NON-NLS-2$
-        response.add("error", error); //$NON-NLS-1$
-        
-        if (requestId == null)
-        {
-            response.add("id", null); //$NON-NLS-1$
-        }
-        else if (requestId instanceof String)
-        {
-            response.addProperty("id", (String) requestId); //$NON-NLS-1$
-        }
-        else if (requestId instanceof Number)
-        {
-            response.addProperty("id", (Number) requestId); //$NON-NLS-1$
-        }
-        
-        return GsonProvider.toJson(response);
+        return com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.errorEnvelope(requestId, code,
+            message != null ? message : "Unknown error"); //$NON-NLS-1$
     }
     
     /**

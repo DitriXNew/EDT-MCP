@@ -57,7 +57,7 @@ public final class HttpTransport
      * How much of a refused body is read off before the connection is given up instead, and for how long.
      * A body is refused at {@link #MAX_BODY_BYTES}, but the client goes on sending it: closing the exchange
      * then resets the connection (the JDK reads off at most 64 KB on close), and the reset can reach the
-     * client before the {@code 413} does. Mirrors {@code McpProxyHandler.DRAIN_MAX_BYTES} /
+     * client before the {@code 413} does. The same two values as {@code McpProxyHandler.DRAIN_MAX_BYTES} /
      * {@code DRAIN_MAX_MILLIS} of the Multi-EDT proxy, a separate build that cannot share this class.
      */
     static final long DRAIN_MAX_BYTES = 4L * MAX_BODY_BYTES;
@@ -94,17 +94,29 @@ public final class HttpTransport
         return new String(bytes, StandardCharsets.UTF_8);
     }
 
+    // <mirrored region: refused-body drain>
     /**
-     * Reads off and drops what is left of a body that is being refused, within the two bounds. When a bound
-     * is passed, or the client's stream breaks, the rest stays unread and the response is marked
+     * Reads off and drops what is left of a request body that is being refused, within two bounds. A body is
+     * refused at the cap while its client goes on sending it: closing the exchange then resets the connection
+     * (the JDK reads off at most 64 KB on close), and the reset can reach the client before the refusal does.
+     * When a bound is passed, or the client's stream breaks, the rest stays unread and the response is marked
      * {@code Connection: close}: the server closes such a connection, and the client must not send its next
-     * request on it. Mirrors {@code McpProxyHandler.discardRefusedBody} of the Multi-EDT proxy.
+     * request on it.
      * <p>
      * The time bound is checked between reads, so it ends a body that keeps arriving slowly; a sender that
      * stops altogether holds this thread inside the read, exactly as a stalled body under the cap does.
+     * <p>
+     * This region is kept identical in the plugin's {@code HttpTransport} and the proxy's
+     * {@code McpProxyHandler}, two builds that share no code; the proxy's {@code MirroredSourcesTest} compares
+     * them.
+     *
+     * @param exchange the exchange whose request is refused
+     * @param in its request body
+     * @param drainMaxBytes how much of the body is read off at most
+     * @param drainMaxMillis for how long at most
      */
-    private static void discardRefusedBody(HttpExchange exchange, InputStream in, long drainMaxBytes,
-        long drainMaxMillis)
+    static void discardRefusedBody(com.sun.net.httpserver.HttpExchange exchange, java.io.InputStream in,
+        long drainMaxBytes, long drainMaxMillis)
     {
         long left = drainMaxBytes;
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(drainMaxMillis);
@@ -121,12 +133,13 @@ public final class HttpTransport
                 left -= read;
             }
         }
-        catch (IOException e)
+        catch (java.io.IOException e)
         {
             // The client stopped mid-body: nothing more comes on this connection.
         }
         exchange.getResponseHeaders().set("Connection", "close"); //$NON-NLS-1$ //$NON-NLS-2$
     }
+    // </mirrored region>
 
     /**
      * Answers {@code 202 Accepted} with no body: a notification that was taken, or a request whose response

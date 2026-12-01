@@ -108,7 +108,7 @@ public class JsonRpcDtoTest
     @Test
     public void aMalformedRequestIsStillASyntaxError()
     {
-        for (String json : new String[] { "[]", "\"text\"", "{\"params\":[]}", "{\"params\":\"x\"}", "{\"method\":{}}",
+        for (String json : new String[] { "[]", "\"text\"", "{\"params\":[]}", "{\"params\":\"x\"}",
             "{\"params\":{\"a\":1,\"a\":2}}", "{\"id\":", "{\"params\":{\"requestId\":}}" })
         {
             try
@@ -131,12 +131,57 @@ public class JsonRpcDtoTest
     }
 
     @Test
+    public void oneViewOfAMessageSaysWhetherItIsValidANotificationAndWhatItsIdIs()
+    {
+        JsonRpcRequest call = JsonRpcRequest.fromJson("{\"jsonrpc\":\"2.0\",\"id\":9007199254740993,\"method\":\"m\"}");
+        assertTrue(call.isValid());
+        assertFalse("it carries an id: a request", call.isNotification());
+        assertTrue(call.hasIdMember());
+        assertEquals("the id token exactly as written", "9007199254740993", call.idToken().toString());
+
+        JsonRpcRequest notification = JsonRpcRequest.fromJson("{\"jsonrpc\":\"2.0\",\"method\":\"m\"}");
+        assertTrue(notification.isNotification());
+        assertFalse(notification.hasIdMember());
+        assertTrue(notification.idToken().isJsonNull());
+
+        JsonRpcRequest nullId = JsonRpcRequest.fromJson("{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"m\"}");
+        assertTrue("a null id counts as none", nullId.isNotification());
+        assertTrue("but the member is there", nullId.hasIdMember());
+
+        for (String invalid : new String[] { "{\"jsonrpc\":\"1.0\",\"method\":\"m\"}", "{\"jsonrpc\":2.0,\"method\":\"m\"}",
+            "{\"method\":\"m\"}", "{\"jsonrpc\":\"2.0\"}", "{\"jsonrpc\":\"2.0\",\"method\":5}",
+            "{\"jsonrpc\":\"2.0\",\"method\":{}}", "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"method\":null}" })
+        {
+            JsonRpcRequest request = JsonRpcRequest.fromJson(invalid);
+            assertFalse(invalid, request.isValid());
+            assertFalse(invalid, request.isNotification());
+        }
+    }
+
+    @Test
+    public void theHeaderOfAParsedMessageIsReadByTheSameRules()
+    {
+        com.google.gson.JsonObject message = com.google.gson.JsonParser.parseString(
+            "{\"jsonrpc\":\"2.0\",\"id\":9007199254740993,\"method\":\"tools/call\",\"params\":{\"name\":\"x\"}}")
+            .getAsJsonObject();
+        JsonRpcRequest head = JsonRpcRequest.headerOf(message);
+        assertTrue(head.isValid());
+        assertEquals("tools/call", head.getMethod());
+        assertEquals("9007199254740993", head.idToken().toString());
+        assertNull("the parameters stay with the message", head.getParams());
+        assertFalse(JsonRpcRequest.headerOf(com.google.gson.JsonParser.parseString(
+            "{\"jsonrpc\":2.0,\"method\":\"m\"}").getAsJsonObject()).isValid());
+    }
+
+    @Test
     public void theReaderFillsEveryFieldARequestHas() throws Exception
     {
         // The reader names the members of a request itself; a field added to the class must be added there too.
         for (java.lang.reflect.Field field : JsonRpcRequest.class.getDeclaredFields())
         {
-            if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || field.isSynthetic())
+            // A transient field is derived by the reader, not a member of the message.
+            if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || field.isSynthetic()
+                || java.lang.reflect.Modifier.isTransient(field.getModifiers()))
             {
                 continue;
             }

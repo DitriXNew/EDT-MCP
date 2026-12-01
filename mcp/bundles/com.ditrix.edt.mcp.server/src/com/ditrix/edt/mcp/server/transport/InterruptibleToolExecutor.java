@@ -26,6 +26,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
+import com.ditrix.edt.mcp.server.utils.DaemonThreads;
 
 /**
  * Starts a {@code tools/call} on its own worker thread and returns at once; the call's
@@ -46,12 +47,7 @@ import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 public class InterruptibleToolExecutor
 {
     /** The worker thread every tool call runs on. */
-    public static final ThreadFactory DEFAULT_WORKER_THREADS = r -> {
-        Thread thread = new Thread(r, "MCP-Tool-Executor"); //$NON-NLS-1$
-        // A stuck tool must not keep the JVM alive after the workbench closes (#135).
-        thread.setDaemon(true);
-        return thread;
-    };
+    public static final ThreadFactory DEFAULT_WORKER_THREADS = DaemonThreads.named("MCP-Tool-Executor"); //$NON-NLS-1$
 
     /**
      * What a client is told when its operation failed after it began: it may have changed something, so the
@@ -178,11 +174,9 @@ public class InterruptibleToolExecutor
             // by the thread of its own request, as a request that is not a tool call is.
             if (!server.reserveDeferredExchange())
             {
-                if (call.selectNotStarted(
-                    notStartedText(toolName, "EDT is still answering too many earlier tool calls", admission))) //$NON-NLS-1$
-                {
-                    call.deliver();
-                }
+                ActiveToolCall.handOver(call.selectNotStarted(
+                    notStartedText(toolName, "EDT is still answering too many earlier tool calls", admission)), //$NON-NLS-1$
+                    call, ActiveToolCall::deliver);
                 return call;
             }
             call.whenDelivered(server::releaseDeferredExchange);
@@ -251,12 +245,10 @@ public class InterruptibleToolExecutor
                 break;
             case FULL:
             default:
-                if (call.selectNotStarted(notStartedText(toolName, String.format(
+                ActiveToolCall.handOver(call.selectNotStarted(notStartedText(toolName, String.format(
                     "all %d %s are taken and %d more calls are already waiting", //$NON-NLS-1$
-                    admission.permits(), admission.slots(), admission.queueLimit()), admission)))
-                {
-                    server.deliverLater(call);
-                }
+                    admission.permits(), admission.slots(), admission.queueLimit()), admission)),
+                    call, server::deliverLater);
                 break;
         }
         return call;
@@ -339,11 +331,8 @@ public class InterruptibleToolExecutor
         // as a cause only - reading it (its message, its log line) could fail as well.
         releasePermit.run();
         closeExecution.run();
-        if (call.select(Outcome.FAILED_HANDOFF, errorResponse(start, requestId,
-            new IllegalStateException(NOT_RUN, e))))
-        {
-            server.deliverLater(call);
-        }
+        ActiveToolCall.handOver(call.select(Outcome.FAILED_HANDOFF, errorResponse(start, requestId,
+            new IllegalStateException(NOT_RUN, e))), call, server::deliverLater);
         try
         {
             Activator.logError("Cannot start the tool worker for " + toolName, e); //$NON-NLS-1$
@@ -363,12 +352,9 @@ public class InterruptibleToolExecutor
         long waitMillis = start.queueWaitMillis();
         Runnable giveUp = () -> {
             // Only a call still in the queue: one taken out of it has been launched or has ended otherwise.
-            if (admission.remove(call) && call.selectNotStarted(notStartedText(toolName, String.format(
+            ActiveToolCall.handOver(admission.remove(call) && call.selectNotStarted(notStartedText(toolName, String.format(
                 "it waited %d s and none of the %d %s became free", //$NON-NLS-1$
-                waitMillis / 1000, admission.permits(), admission.slots()), admission)))
-            {
-                server.deliverLater(call);
-            }
+                waitMillis / 1000, admission.permits(), admission.slots()), admission)), call, server::deliverLater);
         };
         try
         {
@@ -484,12 +470,11 @@ public class InterruptibleToolExecutor
         }
         long seconds = start.deadlineMillis() / 1000;
         arm(() -> {
-            if (call.selectTimeout(seconds))
+            // Delivered off the timer thread: one slow client must not delay the other deadlines.
+            if (ActiveToolCall.handOver(call.selectTimeout(seconds), call, server::deliverLater))
             {
                 Activator.logInfo("Tool call " + call.getToolName() + " outlived its " + seconds //$NON-NLS-1$ //$NON-NLS-2$
                     + " s response deadline; the operation may still be running"); //$NON-NLS-1$
-                // Off the timer thread: one slow client must not delay the other deadlines.
-                server.deliverLater(call);
             }
         }, start.deadlineMillis(), deadline, call::hasResponded);
     }
@@ -527,10 +512,7 @@ public class InterruptibleToolExecutor
             {
                 server.unbindToolCall();
             }
-            if (call.select(Outcome.RESULT, response))
-            {
-                call.deliver();
-            }
+            ActiveToolCall.handOver(call.select(Outcome.RESULT, response), call, ActiveToolCall::deliver);
         }
         finally
         {

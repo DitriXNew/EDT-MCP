@@ -21,6 +21,8 @@ import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
+import com.ditrix.edt.mcp.server.utils.DaemonThreads;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonElement;
@@ -40,10 +42,11 @@ public final class IpcConnection implements AutoCloseable
     private static final long RECEIPT_TIMEOUT_MILLIS = 5000;
 
     /** A shutdown notification frame; {@code params} is null for the plain accepted/refused ones. */
-    private static String receipt(String method, String params)
+    private static String receipt(String method, Boolean success)
     {
-        return "{\"jsonrpc\":\"2.0\",\"method\":\"" + method + "\""
-            + (params == null ? "" : ",\"params\":{" + params + "}") + "}";
+        com.google.gson.JsonObject params = null;
+        if (success != null) { params = new com.google.gson.JsonObject(); params.addProperty("success", success); }
+        return JsonRpcResponse.notification(method, params);
     }
     /** The tool calls of this connection still in flight; guarded by itself. */
     private final TrackedCalls calls = new TrackedCalls();
@@ -85,15 +88,14 @@ public final class IpcConnection implements AutoCloseable
         JsonRpcRequest request;
         try { request = JsonRpcRequest.fromJson(frame); }
         catch (RuntimeException e)
-        { send(StdioBootstrap.error(JsonNull.INSTANCE, -32700, "Invalid JSON")); return; }
-        if (request == null || !"2.0".equals(request.getJsonrpc()) || request.getMethod() == null)
-        { send(StdioBootstrap.error(JsonNull.INSTANCE, -32600, "Invalid JSON-RPC request")); return; }
-        var tree = JsonParser.parseString(frame).getAsJsonObject();
-        var id = tree.has("id") ? tree.get("id") : JsonNull.INSTANCE;
+        { send(JsonRpcResponse.errorEnvelope(null, -32700, "Invalid JSON")); return; }
+        if (request == null || !request.isValid())
+        { send(JsonRpcResponse.errorEnvelope(null, -32600, "Invalid JSON-RPC request")); return; }
+        var id = request.idToken();
         if ("initialize".equals(request.getMethod()))
         {
             if (initializeReceived)
-            { send(StdioBootstrap.error(id, -32600, "Already initialized")); return; }
+            { send(JsonRpcResponse.errorEnvelope(id, -32600, "Already initialized")); return; }
             capabilities = McpProtocolHandler.parseClientCapabilities(request).withPlainTextMode(plainTextMode);
             initializeReceived = true;
         }
@@ -101,7 +103,7 @@ public final class IpcConnection implements AutoCloseable
         { initialized = initializeReceived; return; }
         else if (!initialized && !"ping".equals(request.getMethod()))
         {
-            if (!id.isJsonNull()) { send(StdioBootstrap.error(id, -32600, "Initialize this MCP connection first")); }
+            if (!id.isJsonNull()) { send(JsonRpcResponse.errorEnvelope(id, -32600, "Initialize this MCP connection first")); }
             return;
         }
         else if (McpConstants.METHOD_HOST_SHUTDOWN.equals(request.getMethod()))
@@ -109,20 +111,20 @@ public final class IpcConnection implements AutoCloseable
             // The connection's handshake secret plus this gate are the whole authorization. The
             // answer is immediate: "accepted" means this host is going down and the caller must
             // wait for the exit, "refused" means it keeps running and must NOT be killed.
-            if (!tree.has("id")) {
+            if (!request.hasIdMember()) {
                 // Answer before starting: the accepted receipt must reach the client before the
                 // host begins closing, and the refused one tells it the process keeps running.
                 boolean accepted = server.hostShutdownArmed();
                 sendBounded(receipt(accepted ? McpConstants.METHOD_HOST_SHUTDOWN_ACCEPTED
                     : McpConstants.METHOD_HOST_SHUTDOWN_REFUSED, null));
                 server.requestHostShutdown(success -> sendBounded(receipt(
-                    McpConstants.METHOD_HOST_SHUTDOWN_COMPLETE, "\"success\":" + success)));
+                    McpConstants.METHOD_HOST_SHUTDOWN_COMPLETE, success)));
             }
             else
             {
                 // A request with an id expects a response, and an unanswered id leaves the
                 // client waiting forever. Answer it, without starting anything.
-                send(StdioBootstrap.error(id, -32600,
+                send(JsonRpcResponse.errorEnvelope(id, -32600,
                     McpConstants.METHOD_HOST_SHUTDOWN + " is a notification; send it without an id."));
             }
             return;
@@ -167,7 +169,7 @@ public final class IpcConnection implements AutoCloseable
             executor.start(new InterruptibleToolExecutor.Start(responder, frame, request, start, capabilities,
                 this, execution, delivery, null, calls, e -> {
                     Activator.logError("IPC tool execution failed", e);
-                    return StdioBootstrap.error(id, -32603, e.getMessage());
+                    return JsonRpcResponse.errorEnvelope(id, -32603, e.getMessage());
                 }, 0, null, 0));
         }
         catch (RuntimeException | Error e)
@@ -181,7 +183,7 @@ public final class IpcConnection implements AutoCloseable
             }
             if (!id.isJsonNull())
             {
-                send(StdioBootstrap.error(id, -32603, InterruptibleToolExecutor.NOT_RUN));
+                send(JsonRpcResponse.errorEnvelope(id, -32603, InterruptibleToolExecutor.NOT_RUN));
             }
             if (e instanceof VirtualMachineError fatal)
             {
@@ -209,11 +211,7 @@ public final class IpcConnection implements AutoCloseable
      */
     private void sendBounded(String response)
     {
-        var writer = Executors.newSingleThreadExecutor(task -> {
-            Thread thread = new Thread(task, "edt-mcp-shutdown-receipt");
-            thread.setDaemon(true);
-            return thread;
-        });
+        var writer = Executors.newSingleThreadExecutor(DaemonThreads.named("edt-mcp-shutdown-receipt"));
         try
         {
             writer.submit(() -> send(response)).get(RECEIPT_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
@@ -238,7 +236,7 @@ public final class IpcConnection implements AutoCloseable
 
     public void toolsChanged()
     {
-        if (initialized) { send("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}"); }
+        if (initialized) { send(JsonRpcResponse.notification(StdioBootstrap.TOOLS_CHANGED, null)); }
     }
 
     @Override public void close()
@@ -249,7 +247,7 @@ public final class IpcConnection implements AutoCloseable
         for (ActiveToolCall call : open)
         {
             // Nothing is written for an aborted call on this transport, so it is delivered here.
-            if (call.select(ActiveToolCall.Outcome.ABORTED, null)) { call.deliver(); }
+            ActiveToolCall.handOver(call.select(ActiveToolCall.Outcome.ABORTED, null), call, ActiveToolCall::deliver);
         }
         // No frame of this connection can arrive any more, so its cancellation marks can name nothing.
         server.forgetCancellations(this);

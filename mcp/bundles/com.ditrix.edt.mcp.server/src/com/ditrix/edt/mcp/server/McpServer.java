@@ -40,6 +40,7 @@ import com.ditrix.edt.mcp.server.transport.InterruptibleToolExecutor;
 import com.ditrix.edt.mcp.server.transport.McpHttpHandler;
 import com.ditrix.edt.mcp.server.transport.ToolAdmission;
 import com.ditrix.edt.mcp.server.transport.TrackedCalls;
+import com.ditrix.edt.mcp.server.utils.DaemonThreads;
 import com.sun.net.httpserver.HttpServer;
 
 /**
@@ -149,7 +150,7 @@ public class McpServer
      * it refuse.
      */
     ExecutorService deliveries = new ThreadPoolExecutor(0, DEFERRED_EXCHANGE_LIMIT, 30L, TimeUnit.SECONDS,
-        new SynchronousQueue<>(), daemon("MCP-Tool-Delivery")); //$NON-NLS-1$
+        new SynchronousQueue<>(), DaemonThreads.numbered("MCP-Tool-Delivery")); //$NON-NLS-1$
 
     /**
      * Closes, without writing, the exchange of an outcome {@link #deliveries} refused. One thread: a close
@@ -301,15 +302,10 @@ public class McpServer
         // sseExecutor and never enters this pool.
         // Daemon threads: a worker still handling a request at EDT shutdown
         // must not keep the JVM alive after the workbench has closed (#135).
-        AtomicInteger mainThreadCounter = new AtomicInteger();
         mainExecutor = new ThreadPoolExecutor(
             8, 8, 60L, TimeUnit.SECONDS,
             new LinkedBlockingQueue<>(200),
-            r -> {
-                Thread t = new Thread(r, "MCP-Main-" + mainThreadCounter.incrementAndGet()); //$NON-NLS-1$
-                t.setDaemon(true);
-                return t;
-            });
+            DaemonThreads.numbered("MCP-Main")); //$NON-NLS-1$
         mainExecutor.allowCoreThreadTimeOut(true);
         server.setExecutor(mainExecutor);
 
@@ -320,11 +316,7 @@ public class McpServer
         sseExecutor = new ThreadPoolExecutor(
             0, 10, 60L, TimeUnit.SECONDS,
             new SynchronousQueue<>(),
-            r -> {
-                Thread t = new Thread(r, "MCP-SSE-" + System.currentTimeMillis()); //$NON-NLS-1$
-                t.setDaemon(true);
-                return t;
-            });
+            DaemonThreads.numbered("MCP-SSE")); //$NON-NLS-1$
         server.start();
         running = true;
         
@@ -889,12 +881,7 @@ public class McpServer
      */
     public boolean endToolCall(ActiveToolCall call, ActiveToolCall.Outcome outcome)
     {
-        if (!call.select(outcome, null))
-        {
-            return false;
-        }
-        deliverLater(call);
-        return true;
+        return ActiveToolCall.handOver(call.select(outcome, null), call, this::deliverLater);
     }
 
     /**
@@ -941,31 +928,17 @@ public class McpServer
         }
     }
 
-    private static ThreadFactory daemon(String name)
-    {
-        AtomicInteger counter = new AtomicInteger();
-        return r -> {
-            Thread t = new Thread(r, name + "-" + counter.incrementAndGet()); //$NON-NLS-1$
-            t.setDaemon(true);
-            return t;
-        };
-    }
-
     private static ExecutorService singleCloser()
     {
         ThreadPoolExecutor closer = new ThreadPoolExecutor(1, 1, 30L, TimeUnit.SECONDS,
-            new LinkedBlockingQueue<>(DEFERRED_EXCHANGE_LIMIT), daemon("MCP-Tool-Delivery-Close")); //$NON-NLS-1$
+            new LinkedBlockingQueue<>(DEFERRED_EXCHANGE_LIMIT), DaemonThreads.numbered("MCP-Tool-Delivery-Close")); //$NON-NLS-1$
         closer.allowCoreThreadTimeOut(true);
         return closer;
     }
 
     private static ScheduledThreadPoolExecutor newDeadlineTimer()
     {
-        ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1, daemon("MCP-Tool-Deadline")); //$NON-NLS-1$
-        timer.setRemoveOnCancelPolicy(true);
-        timer.setKeepAliveTime(30L, TimeUnit.SECONDS);
-        timer.allowCoreThreadTimeOut(true);
-        return timer;
+        return DaemonThreads.timer(DaemonThreads.numbered("MCP-Tool-Deadline"), 30L); //$NON-NLS-1$
     }
 
     /**
@@ -977,11 +950,6 @@ public class McpServer
      */
     public boolean interruptToolCall(ActiveToolCall call, UserSignal signal)
     {
-        if (call == null || !call.selectSignal(signal))
-        {
-            return false;
-        }
-        deliverLater(call);
-        return true;
+        return call != null && ActiveToolCall.handOver(call.selectSignal(signal), call, this::deliverLater);
     }
 }

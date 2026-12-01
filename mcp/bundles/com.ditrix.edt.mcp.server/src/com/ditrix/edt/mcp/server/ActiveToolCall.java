@@ -320,6 +320,27 @@ public class ActiveToolCall
         return selection.get() == null && select(Outcome.TIMED_OUT, buildTimeoutResponse(seconds));
     }
 
+    /**
+     * Hands the call to its delivery if a selection just won: the one place where "this path ended the call"
+     * becomes "and this is who delivers it", so a winner is never left without a delivery and a loser never
+     * delivers. The delivery is the caller's policy - off its thread ({@code McpServer.deliverLater}) for a
+     * path that must not write to a socket, {@link #deliver} for one that may.
+     *
+     * @param won what a {@code select...} call on {@code call} made just now returned
+     * @param call the call
+     * @param delivery takes the call when {@code won}
+     * @return {@code won}
+     */
+    public static boolean handOver(boolean won, ActiveToolCall call,
+        java.util.function.Consumer<ActiveToolCall> delivery)
+    {
+        if (won)
+        {
+            delivery.accept(call);
+        }
+        return won;
+    }
+
     /** @return the selected outcome, or {@code null} while the call is still undecided */
     public Outcome getOutcome()
     {

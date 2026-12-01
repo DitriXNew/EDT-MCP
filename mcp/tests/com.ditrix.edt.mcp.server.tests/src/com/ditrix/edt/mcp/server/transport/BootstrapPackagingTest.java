@@ -565,7 +565,8 @@ public class BootstrapPackagingTest extends StdioTestSupport
                 throw new IllegalStateException("no EDT in this test");
             };
             Object catalog = Class.forName("com.google.gson.JsonParser", true, loader)
-                .getMethod("parseString", String.class).invoke(null, "{}");
+                .getMethod("parseString", String.class)
+                .invoke(null, "{\"versions\":[],\"initialize\":{},\"tools\":{\"tools\":[]}}");
             var written = new ByteArrayOutputStream();
             Object instance = bridge.getConstructor(registries, starter, OutputStream.class,
                 Class.forName("com.google.gson.JsonObject", true, loader)).newInstance(
@@ -574,6 +575,11 @@ public class BootstrapPackagingTest extends StdioTestSupport
             var accept = bridge.getMethod("accept", String.class);
             accept.invoke(instance, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}");
             accept.invoke(instance, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"ping\"}");
+            // The cold tool list asks the client's capabilities, through the class the server itself uses.
+            accept.invoke(instance, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}");
+            accept.invoke(instance, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
+            accept.invoke(instance, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}");
+            assertTrue(written.toString(StandardCharsets.UTF_8), written.toString(StandardCharsets.UTF_8).contains("\"id\":3,\"result\""));
             assertTrue(written.toString(StandardCharsets.UTF_8), written.toString(StandardCharsets.UTF_8).contains("\"id\":8"));
             bridge.getMethod("close").invoke(instance);
         }
