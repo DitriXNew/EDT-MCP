@@ -1350,7 +1350,7 @@ def test_adopted_module_in_state_checked_is_kept_and_named():
 def _reject_payload(r, ctx):
     """The JSON payload of a write that rejectOnNewMarkers refused."""
     assert_error(r, ctx)
-    if isinstance(r.structured, dict) and "status" in r.structured:
+    if isinstance(r.structured, dict) and "error" in r.structured:
         return r.structured
     try:
         return json.loads(r.text)
