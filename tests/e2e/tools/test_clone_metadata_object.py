@@ -1053,7 +1053,8 @@ def test_clone_common_template_copies_its_content_byte_for_byte():
                                       "properties": [{"name": "templateType", "value": "TextDocument"}]}), "seed text template")
     wait_for_project_ready()
     assert_ok(call("template_content", {"method": "modify", "projectName": PROJECT, "fqn": "CommonTemplate.E2ETextSource",
-                                       "template": {"mode": "replace", "text": text}}), "seed text content")
+                                       "template": {"mode": "replace", "text": text,
+                                                    "expectedHash": hashlib.sha256(b"").hexdigest()[:16]}}), "seed text content")
     wait_for_project_ready()
     text_bytes = _read_bytes("src/CommonTemplates/E2ETextSource/Template.txt")
     assert text_bytes.decode("utf-8") == text, text_bytes
