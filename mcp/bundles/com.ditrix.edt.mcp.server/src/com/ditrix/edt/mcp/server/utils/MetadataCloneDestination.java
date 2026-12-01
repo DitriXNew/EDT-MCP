@@ -214,11 +214,18 @@ public final class MetadataCloneDestination
             return null;
         }
         String origin = BmUriUtil.extractNamespace(uri);
-        if (resolve.apply(retarget(origin == null ? sourceNamespace : origin, top, path)) == null)
+        EObject found = resolve.apply(retarget(origin == null ? sourceNamespace : origin, top, path));
+        if (found == null)
         {
             return null;
         }
-        return member && resolve.apply(retarget(namespace, top, null)) != null ? top + "#" + path : top;
+        if (!member || resolve.apply(retarget(namespace, top, null)) == null)
+        {
+            return top;
+        }
+        // A missing member that has a metadata address is named by it: adopt_metadata_object takes that FQN.
+        String address = found instanceof MdObject ? MetadataNodeResolver.resolvableAddressOf((MdObject)found) : null;
+        return address != null ? address : top + "#" + path;
     }
 
     private static URI retarget(String namespace, String top, String path)

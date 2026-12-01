@@ -12,7 +12,17 @@ import java.util.List;
 import org.eclipse.emf.ecore.EClass;
 import org.junit.Test;
 
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.InternalEObject;
+
 import com._1c.g5.v8.dt.form.model.FormFactory;
+import com._1c.g5.v8.dt.mcore.McoreFactory;
+import com._1c.g5.v8.dt.mcore.McorePackage;
+import com._1c.g5.v8.dt.mcore.TypeDescription;
+import com._1c.g5.v8.dt.metadata.mdclass.CommonCommand;
+import com._1c.g5.v8.dt.metadata.mdclass.Constant;
+import com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption;
+import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.InformationRegister;
@@ -128,7 +138,8 @@ public class MetadataCloneKindsTest
         String error = MetadataClonePlan.requestError("AccumulationRegister.Stock", null, false, null, null);
         assertNotNull(error);
         for (String kind : List.of("Catalog", "Document", "Report", "DataProcessor", "Constant", "Enum",
-            "InformationRegister", "ScheduledJob", "CommonModule", "Role", "CommonForm", "ExchangePlan"))
+            "InformationRegister", "ScheduledJob", "CommonModule", "Role", "CommonForm", "ExchangePlan",
+            "CommonTemplate", "CommonCommand", "FunctionalOption"))
         {
             assertTrue(kind + " missing from: " + error, error.contains(kind));
         }
@@ -263,6 +274,142 @@ public class MetadataCloneKindsTest
             assertTrue(type.getName(),
                 MetadataClonePlan.kindWarningsFor((MdObject)MdClassFactory.eINSTANCE.create(type)).isEmpty());
         }
+    }
+
+    @Test
+    public void templateCommandAndOptionHaveTheirConfigurationCollections()
+    {
+        assertCollection(MdClassPackage.Literals.COMMON_TEMPLATE, "commonTemplates");
+        assertCollection(MdClassPackage.Literals.COMMON_COMMAND, "commonCommands");
+        assertCollection(MdClassPackage.Literals.FUNCTIONAL_OPTION, "functionalOptions");
+    }
+
+    @Test
+    public void templateCommandAndOptionResolveByNameInBothLanguages()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        var template = MdClassFactory.eINSTANCE.createCommonTemplate();
+        template.setName("PrintForm");
+        template.getSynonym().put("en", "PrintLabel");
+        config.getCommonTemplates().add(template);
+        var command = MdClassFactory.eINSTANCE.createCommonCommand();
+        command.setName("Open");
+        config.getCommonCommands().add(command);
+        FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("\u041e\u043f\u0446\u0438\u044f");
+        config.getFunctionalOptions().add(option);
+
+        assertSame(template, MetadataClonePlan.source(config, "CommonTemplate.PrintForm"));
+        assertSame(template, MetadataClonePlan.source(config, "\u041e\u0431\u0449\u0438\u0439\u041c\u0430\u043a\u0435\u0442.PrintForm"));
+        assertThrows(IllegalArgumentException.class,
+            () -> MetadataClonePlan.source(config, "CommonTemplate.PrintLabel"));
+        assertSame(command, MetadataClonePlan.source(config, "CommonCommand.Open"));
+        assertSame(command, MetadataClonePlan.source(config,
+            "\u041e\u0431\u0449\u0430\u044f\u041a\u043e\u043c\u0430\u043d\u0434\u0430.Open"));
+        assertSame(option, MetadataClonePlan.source(config, "FunctionalOption." + option.getName()));
+        assertSame(option, MetadataClonePlan.source(config,
+            "\u0424\u0443\u043d\u043a\u0446\u0438\u043e\u043d\u0430\u043b\u044c\u043d\u0430\u044f\u041e\u043f\u0446\u0438\u044f."
+                + option.getName()));
+    }
+
+    /** The command module is a file (an external property), not a graph node; help pages are nodes. */
+    @Test
+    public void commonCommandGraphHoldsItsHelpPagesButNotItsModule()
+    {
+        CommonCommand command = MdClassFactory.eINSTANCE.createCommonCommand();
+        command.setName("Open");
+        var help = McoreFactory.eINSTANCE.createHelp();
+        var page = McoreFactory.eINSTANCE.createHelpPage();
+        page.setLang("en");
+        help.getPages().add(page);
+        command.setHelp(help);
+        command.setCommandModule(com._1c.g5.v8.dt.bsl.model.BslFactory.eINSTANCE.createModule());
+
+        var graph = MetadataClonePlan.graph(command);
+        assertSame(command, graph.get(""));
+        assertTrue(graph.containsValue(page));
+        assertTrue(graph.containsValue(help));
+        assertTrue(graph.values().stream().noneMatch(node -> node instanceof com._1c.g5.v8.dt.bsl.model.Module));
+    }
+
+    /** Only an HTML template is a model; other template types are files compared byte for byte. */
+    @Test
+    public void spreadsheetTemplateGraphIsTheTemplateAlone()
+    {
+        var template = MdClassFactory.eINSTANCE.createCommonTemplate();
+        template.setName("PrintForm");
+        template.setTemplateType(TemplateType.SPREADSHEET_DOCUMENT);
+        var graph = MetadataClonePlan.graph(template);
+        assertEquals(java.util.Set.of(""), graph.keySet());
+    }
+
+    @Test
+    public void commonCommandWithParameterTypesWarnsAboutFormsOnlyInTheSameProject()
+    {
+        CommonCommand command = MdClassFactory.eINSTANCE.createCommonCommand();
+        command.setName("Open");
+        assertTrue(MetadataClonePlan.kindWarningsFor(command).isEmpty());
+
+        TypeDescription types = McoreFactory.eINSTANCE.createTypeDescription();
+        command.setCommandParameterType(types);
+        assertTrue("A command without parameter types is placed nowhere",
+            MetadataClonePlan.kindWarningsFor(command).isEmpty());
+
+        types.getTypes().add(proxy(McorePackage.Literals.TYPE, "unresolved:/Catalog.Goods"));
+        var group = MdClassFactory.eINSTANCE.createCommandGroup();
+        group.setName("Tools");
+        command.setGroup(group);
+        List<String> warnings = MetadataClonePlan.kindWarningsFor(command);
+        assertEquals(1, warnings.size());
+        String warning = warnings.get(0);
+        assertTrue(warning, warning.startsWith("CommonCommand.Open has commandParameterType 1 type(s)"));
+        assertTrue(warning, warning.contains("group 'CommandGroup.Tools'"));
+        assertTrue(warning, warning.contains("modify_metadata"));
+        assertEquals(warnings, MetadataClonePlan.kindWarningsFor(command, true));
+        assertTrue("Another project holds another object, not a second button next to the source",
+            MetadataClonePlan.kindWarningsFor(command, false).isEmpty());
+
+        command.setGroup(McoreFactory.eINSTANCE.createStandardCommandGroup());
+        assertTrue(MetadataClonePlan.kindWarningsFor(command).get(0).contains("group '(unnamed)'"));
+        command.setGroup(proxy(MdClassPackage.Literals.COMMAND_GROUP, "unresolved:/CommandGroup.Gone"));
+        assertTrue(MetadataClonePlan.kindWarningsFor(command).get(0).contains("group '(unresolved)'"));
+    }
+
+    @Test
+    public void functionalOptionWarnsThatTheCloneSharesTheStorageInTheSameProject()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        config.getFunctionalOptions().add(option);
+        assertTrue("No storage and no content: nothing is shared", MetadataClonePlan.kindWarningsFor(option).isEmpty());
+
+        Constant flag = MdClassFactory.eINSTANCE.createConstant();
+        flag.setName("Flag");
+        config.getConstants().add(flag);
+        option.setLocation(flag);
+        option.getContent().add(proxy(MdClassPackage.Literals.CATALOG, "unresolved:/Catalog.Goods"));
+        List<String> warnings = MetadataClonePlan.kindWarningsFor(option);
+        assertEquals(1, warnings.size());
+        String warning = warnings.get(0);
+        assertTrue(warning, warning.startsWith("FunctionalOption.Premium: the clone keeps location Constant.Flag "
+            + "and 1 content item(s)"));
+        assertTrue(warning, warning.contains("modify_metadata"));
+        assertTrue(MetadataClonePlan.kindWarningsFor(option, false).isEmpty());
+
+        option.setLocation(proxy(MdClassPackage.Literals.CONSTANT, "unresolved:/Constant.Gone"));
+        assertTrue(MetadataClonePlan.kindWarningsFor(option).get(0).contains("location the source's storage"));
+        option.setLocation(null);
+        assertTrue(MetadataClonePlan.kindWarningsFor(option).get(0)
+            .startsWith("FunctionalOption.Premium: the clone keeps 1 content item(s)"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends org.eclipse.emf.ecore.EObject> T proxy(EClass type, String uri)
+    {
+        org.eclipse.emf.ecore.EObject result = org.eclipse.emf.ecore.util.EcoreUtil.create(type);
+        ((InternalEObject)result).eSetProxyURI(URI.createURI(uri));
+        return (T)result;
     }
 
     private static List<Integer> lines(JsonArray refs)

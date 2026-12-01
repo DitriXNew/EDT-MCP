@@ -40,8 +40,12 @@ import com._1c.g5.v8.dt.form.pictures.PictureFqnParts;
 import com._1c.g5.v8.dt.form.pictures.PictureFqnUtil;
 import com._1c.g5.v8.dt.htmldocument.model.HtmlDocumentPage;
 import com._1c.g5.v8.dt.mcore.HelpPage;
+import com._1c.g5.v8.dt.mcore.NamedElement;
+import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
+import com._1c.g5.v8.dt.metadata.mdclass.CommonCommand;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
+import com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.InformationRegister;
 import com._1c.g5.v8.dt.metadata.mdclass.RegisterWriteMode;
@@ -70,7 +74,7 @@ public final class MetadataClonePlan
     /** Each kind is enabled only together with its own live acceptance (fixture + e2e). */
     private static final List<String> KINDS = List.of("Catalog", "Document", "Report", "DataProcessor",
         "Constant", "Enum", "InformationRegister", "ScheduledJob", "CommonModule", "Role",
-        "CommonForm", "ExchangePlan");
+        "CommonForm", "ExchangePlan", "CommonTemplate", "CommonCommand", "FunctionalOption");
     public static final Set<String> SUPPORTED = Set.copyOf(KINDS);
     private static final String KIND_LIST = String.join(", ", KINDS.subList(0, KINDS.size() - 1))
         + " or " + KINDS.get(KINDS.size() - 1);
@@ -260,7 +264,33 @@ public final class MetadataClonePlan
     /** Kind-specific consequences of a native copy the caller must act on; empty when there are none. */
     public static List<String> kindWarningsFor(MdObject source)
     {
+        return kindWarningsFor(source, true);
+    }
+
+    /**
+     * {@link #kindWarningsFor(MdObject)} for a clone into the same project ({@code sameProject}) or another one:
+     * the consequences of a CommonCommand placed next to its source and of a FunctionalOption sharing its source's
+     * storage exist only when both objects live in one project. Reads the source's own features only.
+     */
+    public static List<String> kindWarningsFor(MdObject source, boolean sameProject)
+    {
         List<String> warnings = new ArrayList<>();
+        if (sameProject && source instanceof CommonCommand)
+        {
+            String warning = commandWarning((CommonCommand)source);
+            if (warning != null)
+            {
+                warnings.add(warning);
+            }
+        }
+        if (sameProject && source instanceof FunctionalOption)
+        {
+            String warning = optionWarning((FunctionalOption)source);
+            if (warning != null)
+            {
+                warnings.add(warning);
+            }
+        }
         if (source instanceof ScheduledJob && ((ScheduledJob)source).isUse())
         {
             warnings.add("ScheduledJob." + source.getName() + " is enabled (use=true) and the clone keeps "
@@ -276,6 +306,62 @@ public final class MetadataClonePlan
                 + "or set the clone's writeMode to Independent.");
         }
         return warnings;
+    }
+
+    private static String commandWarning(CommonCommand command)
+    {
+        TypeDescription parameterType = command.getCommandParameterType();
+        int types = parameterType == null ? 0 : parameterType.getTypes().size();
+        if (types == 0)
+        {
+            return null;
+        }
+        return "CommonCommand." + command.getName() + " has commandParameterType " + types + " type(s) and group '"
+            + groupName(command) + "': the clone appears next to the source, with the same presentation, in the "
+            + "forms of those types. Change the clone's synonym or group with modify_metadata.";
+    }
+
+    private static String groupName(CommonCommand command)
+    {
+        EObject group = command.getGroup();
+        if (group == null)
+        {
+            return "(none)";
+        }
+        if (group.eIsProxy())
+        {
+            return "(unresolved)";
+        }
+        if (group instanceof MdObject)
+        {
+            return "CommandGroup." + ((MdObject)group).getName();
+        }
+        String name = group instanceof NamedElement ? ((NamedElement)group).getName() : null;
+        return name == null || name.isEmpty() ? "(unnamed)" : name;
+    }
+
+    private static String optionWarning(FunctionalOption option)
+    {
+        MdObject location = option.getLocation();
+        int content = option.getContent().size();
+        if (location == null && content == 0)
+        {
+            return null;
+        }
+        String storage = location == null ? null : location.eIsProxy() ? "the source's storage"
+            : MetadataNodeResolver.resolvableAddressOf(location);
+        StringBuilder kept = new StringBuilder("the clone keeps ");
+        if (location != null)
+        {
+            kept.append("location ").append(storage == null ? "the source's storage" : storage);
+        }
+        if (content > 0)
+        {
+            kept.append(location == null ? "" : " and ").append(content).append(" content item(s)");
+        }
+        return "FunctionalOption." + option.getName() + ": " + kept + ": both options read the same storage, and an "
+            + "object listed in several options is available when any of them is on. Point the clone's location to "
+            + "its own storage and edit its content with modify_metadata.";
     }
 
     /**
@@ -485,7 +571,7 @@ public final class MetadataClonePlan
         grouped.sort(java.util.Comparator.comparing(item -> item.getAsJsonObject().get("kind").getAsString()));
         JsonArray incoming = new JsonArray();
         grouped.forEach(incoming::add);
-        List<String> warnings = new ArrayList<>(kindWarningsFor(source));
+        List<String> warnings = new ArrayList<>(kindWarningsFor(source, destination == null));
         String prefix = !extensionProject ? null
             : prefixWarning(destination == null ? config : destination.configuration, source, newName);
         if (prefix != null)

@@ -19,6 +19,8 @@ import org.junit.Test;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupport;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.Constant;
+import com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneFilesFixture;
@@ -57,6 +59,37 @@ public class CloneMetadataObjectKindWarningsTest
         MetadataClonePlan quiet = MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, job,
             "NightlyCopy", List.of(), fs, false);
         assertEquals("Base warning.", CloneMetadataObjectTool.withKindWarnings("Base warning.", quiet));
+    }
+
+    /** Issue #1057: a same-project clone of an option with storage and content carries the shared-storage warning. */
+    @Test
+    public void functionalOptionWarningReachesTheToolWarning() throws Exception
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        config.getFunctionalOptions().add(option);
+        Constant flag = MdClassFactory.eINSTANCE.createConstant();
+        flag.setName("Flag");
+        config.getConstants().add(flag);
+        option.setLocation(flag);
+        IProjectFileSystemSupport fs = mock(IProjectFileSystemSupport.class);
+        IFile file = MetadataCloneFilesFixture.file("Premium/Premium.mdo", true, "<FunctionalOption/>");
+        IFolder folder = mock(IFolder.class);
+        IFolder collection = mock(IFolder.class);
+        when(fs.getFile(option)).thenReturn(file);
+        when(file.getParent()).thenReturn(folder);
+        when(folder.getProjectRelativePath()).thenReturn(new Path("src/Catalogs/Premium"));
+        when(folder.getParent()).thenReturn(collection);
+        when(collection.getFolder(any(org.eclipse.core.runtime.IPath.class))).thenReturn(mock(IFolder.class));
+
+        MetadataClonePlan plan = MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, option,
+            "PremiumCopy", List.of(), fs, false);
+        assertEquals(1, plan.kindWarnings.size());
+        String warning = CloneMetadataObjectTool.withKindWarnings("Base warning.", plan);
+        assertTrue(warning, warning.startsWith("Base warning. "));
+        assertTrue(warning, warning.contains("location Constant.Flag"));
+        assertTrue(warning, warning.contains("both options read the same storage"));
     }
 
     /** Review #940: a partial apply may leave the clone in place, so its kind warning must survive. */

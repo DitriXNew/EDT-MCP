@@ -83,6 +83,66 @@ public class MetadataCloneDestinationTest
             MetadataCloneDestination.missingReferences(source, SRC, DST, resolver(resolvable)));
     }
 
+    /** The label of a missing member is its metadata FQN, which adopt_metadata_object accepts as it is. */
+    @Test
+    public void aMissingMemberOfAnExistingObjectIsNamedByItsMetadataAddress()
+    {
+        Configuration sourceConfig = MdClassFactory.eINSTANCE.createConfiguration();
+        Catalog goods = catalog("Goods");
+        CatalogAttribute weight = MdClassFactory.eINSTANCE.createCatalogAttribute();
+        weight.setName("Weight");
+        goods.getAttributes().add(weight);
+        sourceConfig.getCatalogs().add(goods);
+        com._1c.g5.v8.dt.metadata.mdclass.Constant flag = MdClassFactory.eINSTANCE.createConstant();
+        flag.setName("Flag");
+        sourceConfig.getConstants().add(flag);
+
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        URI weightUri = member(SRC, "Catalog.Goods", "/attributes/0");
+        option.setLocation(proxy(MdClassPackage.Literals.CONSTANT, top(SRC, "Constant.Flag")));
+        option.getContent().add(proxy(MdClassPackage.Literals.CATALOG_ATTRIBUTE, weightUri));
+
+        java.util.Map<String, EObject> known = new java.util.HashMap<>();
+        known.put(top(SRC, "Constant.Flag").toString(), flag);
+        known.put(top(SRC, "Catalog.Goods").toString(), goods);
+        known.put(weightUri.toString(), weight);
+        // The destination has the catalog, but neither its attribute nor the constant.
+        known.put(top(DST, "Catalog.Goods").toString(), catalog("Goods"));
+        List<String> missing = MetadataCloneDestination.missingReferences(option, SRC, DST,
+            uri -> known.get(uri.toString()));
+        assertEquals(List.of("Catalog.Goods.Attribute.Weight", "Constant.Flag"), missing);
+
+        // A member without a metadata address (a produced type) keeps the BM path label.
+        known.put(top(DST, "Constant.Flag").toString(), flag);
+        known.put(weightUri.toString(), MdClassFactory.eINSTANCE.createCatalog());
+        assertEquals(List.of("Catalog.Goods#" + BmUriUtil.extractContainmentPath(weightUri)),
+            MetadataCloneDestination.missingReferences(option, SRC, DST,
+            uri -> known.get(uri.toString())));
+    }
+
+    @Test
+    public void aCommandsGroupAndParameterTypesAreCheckedAndStandardGroupsAreNot()
+    {
+        com._1c.g5.v8.dt.metadata.mdclass.CommonCommand command = MdClassFactory.eINSTANCE.createCommonCommand();
+        command.setName("Open");
+        command.setGroup(proxy(MdClassPackage.Literals.COMMAND_GROUP, top(SRC, "CommandGroup.Tools")));
+        TypeDescription types = McoreFactory.eINSTANCE.createTypeDescription();
+        types.getTypes().add(proxy(com._1c.g5.v8.dt.mcore.McorePackage.Literals.TYPE,
+            member(SRC, "Catalog.Gone", "/producedTypes/refType/type")));
+        command.setCommandParameterType(types);
+        Set<String> resolvable = new HashSet<>(Set.of(top(SRC, "CommandGroup.Tools").toString(),
+            member(SRC, "Catalog.Gone", "/producedTypes/refType/type").toString()));
+        assertEquals(List.of("Catalog.Gone", "CommandGroup.Tools"),
+            MetadataCloneDestination.missingReferences(command, SRC, DST, resolver(resolvable)));
+
+        // A standard group is not a BM object: it exists in every project.
+        command.setGroup(proxy(com._1c.g5.v8.dt.mcore.McorePackage.Literals.STANDARD_COMMAND_GROUP,
+            URI.createURI("platform:/plugin/com._1c.g5.v8.dt.mcore/model/standard.mcore#//FormCommandBarImportant")));
+        assertEquals(List.of("Catalog.Gone"),
+            MetadataCloneDestination.missingReferences(command, SRC, DST, resolver(resolvable)));
+    }
+
     @Test
     public void exchangePlanContentRequiresTheReferencedObjectInTheDestination()
     {
