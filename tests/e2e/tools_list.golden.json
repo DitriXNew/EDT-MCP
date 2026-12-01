@@ -4998,7 +4998,7 @@
           "type": "string"
         },
         "properties": {
-          "description": "Properties to set, as [{name, value, language?}], e.g. {name: 'synonym', value: 'Products', language: 'en'}; 'language' defaults to the configuration's default language. Required unless a Role payload (rights / templates / roleProperties) is given.",
+          "description": "Properties to set, as [{name, value, language?}], e.g. {name: 'synonym', value: 'Products', language: 'en'}; 'language' defaults to the configuration's default language. In an extension project, {name, state: None|Checked|Extended|Notify} (no value, not mixed with value entries) sets the control state of an adopted property of 'Configuration' or of any adopted object, e.g. {name: 'compatibilityMode', state: 'None'}; Checked copies the base value. Required unless a Role payload (rights / templates / roleProperties) is given.",
           "items": {
             "type": "object"
           },

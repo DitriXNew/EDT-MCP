@@ -83,16 +83,40 @@ public class ModifyMetadataConfigurationRootTest
     }
 
     @Test
-    public void testAnExtensionsOwnSettingsAreRefusedByName()
+    public void testAnExtensionsOwnSettingsAreRefusedByNameOnAConfigurationRoot()
     {
         for (String name : new String[] { "keepMappingToExtendedConfigurationObjectsByIDs", "namePrefix", //$NON-NLS-1$ //$NON-NLS-2$
-            "configurationExtensionPurpose", "configurationExtensionCompatibilityMode" }) //$NON-NLS-1$ //$NON-NLS-2$
+            "configurationExtensionCompatibilityMode" }) //$NON-NLS-1$
         {
             String refusal = ModifyMetadataTool.configurationRootPropertiesError(
                 props("{name:'" + name + "', value:'x'}")); //$NON-NLS-1$ //$NON-NLS-2$
             assertNotNull(name, refusal);
-            assertTrue(refusal, refusal.startsWith("'" + name + "' is not settable")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(refusal, refusal.startsWith("'" + name + "' is a setting of an extension")); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        // the purpose stays closed everywhere, an extension's root included
+        for (boolean extension : new boolean[] { false, true })
+        {
+            String refusal = ModifyMetadataTool.configurationRootPropertiesError(
+                props("{name:'configurationExtensionPurpose', value:'x'}"), extension); //$NON-NLS-1$
+            assertNotNull(refusal);
+            assertTrue(refusal, refusal.startsWith("'configurationExtensionPurpose' is not settable")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testNamePrefixAndKeepMappingOffCarryAWarning()
+    {
+        List<String> warnings = ModifyMetadataTool.rootWarnings(props("{name:'namePrefix', value:'p_'}", //$NON-NLS-1$
+            "{name:'keepMappingToExtendedConfigurationObjectsByIDs', value:false}")); //$NON-NLS-1$
+        assertEquals(warnings.toString(), 2, warnings.size());
+        assertTrue(warnings.get(0), warnings.get(0).contains("renames nothing") //$NON-NLS-1$
+            && warnings.get(0).contains("no longer match")); //$NON-NLS-1$
+        assertTrue(warnings.get(1), warnings.get(1).contains("without one after it is turned on again")); //$NON-NLS-1$
+        List<String> enabling = ModifyMetadataTool.rootWarnings(props(
+            "{name:'keepMappingToExtendedConfigurationObjectsByIDs', value:true}", "{name:'version', value:'1'}")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(enabling.toString(), 1, enabling.size());
+        assertTrue(enabling.get(0), enabling.get(0).contains("does not backfill extendedConfigurationObject") //$NON-NLS-1$
+            && enabling.get(0).contains("adopted while mapping was off")); //$NON-NLS-1$
     }
 
     @Test
@@ -171,7 +195,8 @@ public class ModifyMetadataConfigurationRootTest
         assertTrue(guide, guide.contains("## Configuration root")); //$NON-NLS-1$
         String listed = "`" + String.join("`, `", NINE.subList(0, NINE.size() - 1)) + "` and `" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + NINE.get(NINE.size() - 1) + "`"; //$NON-NLS-1$
-        assertTrue(guide, guide.contains("Only `properties` is accepted there, and only these nine: " + listed //$NON-NLS-1$
+        assertTrue(guide, guide.contains("Only `properties` is accepted there, and only these nine (an extension's " //$NON-NLS-1$
+            + "root also takes three more, below): " + listed //$NON-NLS-1$
             + " - nine of the properties EDT's own editor lets you edit on an extension root (the others stay " //$NON-NLS-1$
             + "closed, see below), and an extension root keeps all nine on disk.")); //$NON-NLS-1$
         assertTrue(guide, guide.contains("`get_configuration_properties` also reads the root's name, behaviour " //$NON-NLS-1$
@@ -259,5 +284,22 @@ public class ModifyMetadataConfigurationRootTest
         assertTrue(message, message.startsWith("Node not found: Catalog.Missing. Use 'Type.Name' for a top " //$NON-NLS-1$
             + "object, 'Type.Name.Kind.Name' for a member, or 'Configuration' for the configuration root. Use " //$NON-NLS-1$
             + "get_metadata_objects to find an FQN.")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnExtensionRootTakesItsOwnSettingsAndAConfigurationRootDoesNot()
+    {
+        List<JsonObject> own = props("{name:'keepMappingToExtendedConfigurationObjectsByIDs', value:false}", //$NON-NLS-1$
+            "{name:'namePrefix', value:'p_'}", "{name:'configurationExtensionCompatibilityMode', value:'8.3.27'}"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(ModifyMetadataTool.configurationRootPropertiesError(own, true));
+        String refusal = ModifyMetadataTool.configurationRootPropertiesError(own, false);
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("not an extension")); //$NON-NLS-1$
+        String closed = ModifyMetadataTool.configurationRootPropertiesError(
+            props("{name:'configurationExtensionPurpose', value:'Patch'}"), true); //$NON-NLS-1$
+        assertNotNull(closed);
+        assertTrue(closed, closed.contains("state: None|Checked")); //$NON-NLS-1$
+        assertNull(ModifyMetadataTool.configurationRootRefusal(null, false, false, own, true));
+        assertNotNull(ModifyMetadataTool.configurationRootRefusal(null, false, false, own));
     }
 }

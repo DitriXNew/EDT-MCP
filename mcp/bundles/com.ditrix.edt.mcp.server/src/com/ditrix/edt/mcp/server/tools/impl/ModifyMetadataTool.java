@@ -82,6 +82,8 @@ import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
 import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 import com.ditrix.edt.mcp.server.utils.AdjustableBooleanSupport;
 import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter;
+import com.ditrix.edt.mcp.server.utils.AdoptedPropertyStates;
+import com.ditrix.edt.mcp.server.utils.ExtensionServices;
 import com.ditrix.edt.mcp.server.utils.AppearanceValueBuilder;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.QueryWriteValidation;
@@ -288,6 +290,12 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     /** Payload / output key: the command-interface changes array / applied-counts object. */
     static final String KEY_COMMANDS = "commands"; //$NON-NLS-1$
 
+    /** Input schema of 'properties': the shared entry schema plus the optional control {@code state}. */
+    private static final String MODIFY_PROPERTY_ENTRIES_SCHEMA = PROPERTY_ENTRIES_SCHEMA.replace(
+        "\"language\":{\"type\":\"string\"}", //$NON-NLS-1$
+        "\"language\":{\"type\":\"string\"},\"state\":{\"type\":\"string\",\"enum\":" //$NON-NLS-1$
+            + "[\"None\",\"Checked\",\"Extended\",\"Notify\"]}"); //$NON-NLS-1$
+
     /** Input schema of {@link #KEY_RIGHTS}: the members {@code RoleRightsWriter} reads. */
     private static final String RIGHTS_SCHEMA = "{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{" //$NON-NLS-1$
         + "\"object\":{\"type\":\"string\"},\"right\":{\"type\":\"string\"}," //$NON-NLS-1$
@@ -392,8 +400,11 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             .property("properties", //$NON-NLS-1$
                 "Properties to set, as [{name, value, language?}], e.g. {name: 'synonym', value: " //$NON-NLS-1$
                 + "'Products', language: 'en'}; 'language' defaults to the configuration's default " //$NON-NLS-1$
-                + "language. Required unless a Role payload (rights / templates / roleProperties) is given.", //$NON-NLS-1$
-                PROPERTY_ENTRIES_SCHEMA)
+                + "language. In an extension project, {name, state: None|Checked|Extended|Notify} (no value, not " //$NON-NLS-1$
+                + "mixed with value entries) sets the control state of an adopted property of 'Configuration' or of " //$NON-NLS-1$
+                + "any adopted object, e.g. {name: 'compatibilityMode', state: 'None'}; Checked copies the base " //$NON-NLS-1$
+                + "value. Required unless a Role payload (rights / templates / roleProperties) is given.", //$NON-NLS-1$
+                MODIFY_PROPERTY_ENTRIES_SCHEMA)
             .property(KEY_RIGHTS,
                 "ROLE only: [{object, right, value?, rls?, rlsFields?}]. object = metadata FQN; right = " //$NON-NLS-1$
                 + "right name, English or Russian ('Read' / 'Чтение'); value = 'set' (default) / 'unset' / " //$NON-NLS-1$
@@ -567,6 +578,13 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         if (commandInterfaceResult != null)
         {
             return commandInterfaceResult;
+        }
+
+        // A call that sets the control STATE of adopted properties ({name, state}) of the root or of any
+        // adopted object (issues #1063 / #1062) is its own write: it changes the extension block, not a value.
+        if (AdoptedPropertyStates.hasStateEntries(args.properties))
+        {
+            return modifyPropertyStates(ctx, args, normFqn);
         }
 
         // The configuration ROOT ('Configuration', issue #741) is its own address with a fixed set of
@@ -1385,6 +1403,189 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     }
 
     /**
+     * Sets the control state of adopted properties ({@code properties=[{name, state}]}) on the root of an
+     * extension or on any adopted object (issues #1063 / #1062). It is a write of its own, not a value write:
+     * it decides everything in the read preparation ({@link AdoptedPropertyStates#plan}), then sets the
+     * states in ONE BM write transaction through EDT's {@code IMdAdoptedPropertyAccess} - Checked after the
+     * base value was copied in - and exports the object's top object. The write transaction first decides
+     * every requested step again and refuses the whole call when one differs from the plan, so the answer is
+     * true of each of them; a call that changes nothing answers from the read preparation and writes nothing.
+     */
+    private String modifyPropertyStates(ProjectContext ctx, ModifyArgs args, String normFqn)
+    {
+        if (args.hasRolePayload || args.hasContentPayload || args.hasCommandsPayload)
+        {
+            return ToolResult.error("A call that sets property states takes only 'properties' entries of the form " //$NON-NLS-1$
+                + "{name, state}; send rights / templates / roleProperties / content / commands in another call." //$NON-NLS-1$
+                + NOTHING_CHANGED).toJson();
+        }
+        AdoptedPropertyStates.Parsed parsed = AdoptedPropertyStates.parse(args.properties);
+        if (parsed.error() != null)
+        {
+            return ToolResult.error(parsed.error() + NOTHING_CHANGED).toJson();
+        }
+        if (!ExtensionOriginUtils.isExtensionProject(ctx.project))
+        {
+            return ToolResult.error("Project '" + ctx.project.getName() + "' is not an extension, so it has no " //$NON-NLS-1$ //$NON-NLS-2$
+                + "adopted properties whose state could be set. Select an extension project with list_projects." //$NON-NLS-1$
+                + NOTHING_CHANGED).toJson();
+        }
+        return prepareWrite(ctx.project, () -> {
+            boolean headless = HostKind.current() == HostKind.HEADLESS;
+            ProjectContext current = headless ? resolveProjectAndScope(args.projectName, normFqn) : ctx;
+            if (current.hasError())
+            {
+                return () -> current.error;
+            }
+            MetadataScope scope = headless ? current.scope : preparationScope(ctx);
+            ResolvedTarget resolved = resolveStateTarget(scope, args.fqn, normFqn);
+            if (resolved.error != null)
+            {
+                return () -> resolved.error;
+            }
+            MetadataNodeResolver.MetadataNode node = resolved.node;
+            final String targetFqn = resolved.normFqn;
+            MdObject target = node.object;
+            String[] parts = targetFqn.split("\\."); //$NON-NLS-1$
+            BmFetchPlan fetch = resolveBmFetchPlan(scope, node, target, parts);
+            if (fetch.error != null)
+            {
+                return () -> fetch.error;
+            }
+            AdoptedPropertyStates.Plan plan = AdoptedPropertyStates.plan(current.project, target, targetFqn,
+                resolvePlatformVersion(current), parsed.requests());
+            if (plan.error() != null)
+            {
+                return () -> ToolResult.error(plan.error()).toJson();
+            }
+            if (!plan.changes())
+            {
+                WriteScope.recordNothingQueued();
+                return () -> buildModifiedResult(targetFqn, List.of(), false, args.normReport, List.of(), null,
+                    TypeChangeDefaults.Reset.NONE, plan.notes());
+            }
+            var access = ExtensionServices.adoptedPropertyAccess();
+            if (access == null)
+            {
+                return () -> ToolResult.error("EDT's IMdAdoptedPropertyAccess service is unavailable, so the " //$NON-NLS-1$
+                    + "states cannot be set. Retry once EDT has finished starting." + NOTHING_CHANGED).toJson(); //$NON-NLS-1$
+            }
+            IBmModelManager bmModelManager = Activator.getDefault().getBmModelManager();
+            if (bmModelManager == null)
+            {
+                return () -> ToolResult.error(ERR_NO_BM_MANAGER).toJson();
+            }
+            IBmModel bmModel = BmModelResolver.resolve(current.project, bmModelManager).getModel();
+            if (bmModel == null)
+            {
+                return () -> ToolResult.error(ERR_NO_BM_MODEL + args.projectName).toJson();
+            }
+            final long topBmId = fetch.topBmId;
+            final EStructuralFeature memberFeature = fetch.memberFeature;
+            final String memberName = fetch.memberName;
+            final IProject project = current.project;
+            return () -> {
+                final String[] fileOwnerFqn = { null };
+                try
+                {
+                    BmTransactions.<Void>write(bmModel, "ModifyPropertyStates", (tx, pm) -> //$NON-NLS-1$
+                    {
+                        EObject applyTo = resolveApplyTarget(tx, topBmId, memberFeature, memberName, parts);
+                        fileOwnerFqn[0] = ReferencedTopObjects.fileOwnerFqn(applyTo);
+                        // Every requested step is confirmed on this transaction's object, and on the base read
+                        // again, before anything is written. The base is another BM model: its read cannot be
+                        // held across this commit without a cross-model lock order, so a base edit that lands
+                        // after that read is left to EDT's validator (AdoptedPropertyStates#confirm).
+                        AdoptedPropertyStates.apply(project, applyTo, plan, access);
+                        return null;
+                    });
+                }
+                catch (Exception e)
+                {
+                    for (Throwable cause = e; cause != null; cause = cause.getCause())
+                    {
+                        if (cause instanceof AdoptedPropertyStates.ConcurrentChangeException)
+                        {
+                            return ToolResult.error("The property states of " + targetFqn + " were not set: " //$NON-NLS-1$ //$NON-NLS-2$
+                                + cause.getMessage() + ". Read the states again and retry.").toJson(); //$NON-NLS-1$
+                        }
+                        if (cause.getCause() == cause)
+                        {
+                            break;
+                        }
+                    }
+                    Refusals.log("Error setting property states", e); //$NON-NLS-1$
+                    return ToolResult.error("Failed to set the property states: " + unwrapCauseMessage(e)).toJson(); //$NON-NLS-1$
+                }
+                boolean persisted = BmTransactions.forceExportToDisk(project, List.of(fileOwnerFqn[0]));
+                return buildModifiedResult(targetFqn, plan.changedNames(), persisted, args.normReport, List.of(), null,
+                    TypeChangeDefaults.Reset.NONE, plan.notes());
+            };
+        });
+    }
+
+    /**
+     * Resolves the object a property-state call addresses (issues #1063 / #1062) through the resolver the
+     * value write of the same kind of address uses, in the order {@link #executeOnUiThread} dispatches them:
+     * the configuration root ({@link ConfigurationRoot#resolve}), an owned form's metadata object
+     * ({@link MetadataNodeResolver#formNode}, as {@link #routeOwnedForm} and {@link #resolveGenericWriteNode}
+     * find it - a state lives in the extension block of that object, never in {@code Form.form}), then
+     * everything {@link #resolveModifyTarget} reaches: a top object, its members at any depth, a common form,
+     * a nested subsystem by its chain. The addresses of the other dispatches name no metadata object - a form
+     * member and an XDTO package member live in content that has no extension block, a predefined item keeps
+     * one state of the whole item ({@code PredefinedItemPropertyState}), not a state per property - and are
+     * refused with that reason, not with the generic "Node not found". Package-visible for tests.
+     *
+     * @param scope the resolution root
+     * @param fqn the address as the caller wrote it
+     * @param normFqn the normalized address
+     * @return the node and the address to go on with, or the refusal
+     */
+    static ResolvedTarget resolveStateTarget(MetadataScope scope, String fqn, String normFqn)
+    {
+        ConfigurationRoot.Resolution root = ConfigurationRoot.resolve(scope, fqn);
+        if (root != null)
+        {
+            return root.error != null ? ResolvedTarget.notFound(ToolResult.error(root.error).toJson())
+                : ResolvedTarget.of(root.node, ConfigurationRoot.FQN);
+        }
+        if (FormElementWriter.parse(normFqn) != null)
+        {
+            return stateAddressRefusal(fqn, "a member of a form (an item, an attribute, a command or a handler)", //$NON-NLS-1$
+                "it lives in the form's content (Form.form), which has no extension block", //$NON-NLS-1$
+                "The adopted form itself has states: address 'Type.Name.Form.FormName'."); //$NON-NLS-1$
+        }
+        String formPath = FormElementWriter.parseFormPath(normFqn);
+        if (shouldDispatchFormRoot(formPath, null, List.of()))
+        {
+            MetadataNodeResolver.MetadataNode form = MetadataNodeResolver.formNode(scope, formPath);
+            return form == null ? ResolvedTarget.notFound(formRootNotFoundError(formPath))
+                : ResolvedTarget.of(form, normFqn);
+        }
+        if (PredefinedWriter.parseRef(normFqn) != null)
+        {
+            return stateAddressRefusal(fqn, "a predefined item", //$NON-NLS-1$
+                "its block keeps one state of the whole item, not a None / Checked / Extended / Notify state " //$NON-NLS-1$
+                    + "per property", //$NON-NLS-1$
+                "The state of the whole list is the owner's: {name: 'predefined', state} on 'Type.Name'."); //$NON-NLS-1$
+        }
+        if (XdtoWriter.parseMemberRef(normFqn) != null)
+        {
+            return stateAddressRefusal(fqn, "a member of an XDTO package (an object type or a property)", //$NON-NLS-1$
+                "it lives in the package's content (Package.xdto), which has no extension block", //$NON-NLS-1$
+                "The adopted package itself has states: address 'XDTOPackage.Name'."); //$NON-NLS-1$
+        }
+        return resolveModifyTarget(scope, fqn, normFqn);
+    }
+
+    /** The refusal of a property-state call on an address that names no metadata object. */
+    private static ResolvedTarget stateAddressRefusal(String fqn, String kind, String why, String instead)
+    {
+        return ResolvedTarget.notFound(ToolResult.error("'" + fqn + "' is " + kind + ": " + why //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + ", so it has no control state to set here. " + instead + NOTHING_CHANGED).toJson()); //$NON-NLS-1$
+    }
+
+    /**
      * Dispatches the configuration ROOT (issue #741): {@code Configuration}, its Russian token, or
      * {@code Configuration.<its Name>}. The root takes only 'properties', and of them only
      * {@link ConfigurationRoot#settableProperties()}; every refusal comes before anything is written. An
@@ -1401,18 +1602,91 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                 var root = ConfigurationRoot.resolve(preparationScope(ctx), args.fqn);
                 if (root == null) return new RootDispatch(false, null);
                 String refusal = configurationRootRefusal(root.error, args.hasRolePayload,
-                    args.hasContentPayload, args.properties);
+                    args.hasContentPayload, args.properties, ExtensionOriginUtils.isExtensionProject(ctx.project));
                 return new RootDispatch(true, refusal == null ? null : ToolResult.error(refusal).toJson());
             });
             if (!decision.matches) return null;
             if (decision.error != null) return decision.error;
-            return applyGenericPropertyChanges(ctx, args.projectName, ConfigurationRoot.FQN, null,
-                args.properties, args.normReport);
+            return withRootWarnings(applyGenericPropertyChanges(ctx, args.projectName, ConfigurationRoot.FQN,
+                null, args.properties, args.normReport), args.properties);
         }
         return dispatchConfigurationRoot(ctx.scope, args.fqn, args.hasRolePayload, args.hasContentPayload,
             args.properties,
-            root -> applyGenericPropertyChanges(ctx, args.projectName, ConfigurationRoot.FQN, root,
-                args.properties, args.normReport));
+            root -> withRootWarnings(applyGenericPropertyChanges(ctx, args.projectName, ConfigurationRoot.FQN, root,
+                args.properties, args.normReport), args.properties));
+    }
+
+    /**
+     * The warnings a write of an extension root's own settings deserves (issue #1062): what EDT does NOT do
+     * when {@code namePrefix} changes or {@code keepMappingToExtendedConfigurationObjectsByIDs} is turned off.
+     * Package-visible for tests.
+     *
+     * @param properties the 'properties' entries of the call
+     * @return the warnings, empty when none applies
+     */
+    static List<String> rootWarnings(List<JsonObject> properties)
+    {
+        List<String> warnings = new ArrayList<>();
+        if (properties == null)
+        {
+            return warnings;
+        }
+        for (JsonObject entry : properties)
+        {
+            JsonElement name = entry.get("name"); //$NON-NLS-1$
+            if (name == null || !name.isJsonPrimitive())
+            {
+                continue;
+            }
+            String property = name.getAsString();
+            if ("namePrefix".equalsIgnoreCase(property)) //$NON-NLS-1$
+            {
+                warnings.add("namePrefix was changed, but EDT renames nothing: the objects the extension already " //$NON-NLS-1$
+                    + "has keep their names and no longer match the new prefix"); //$NON-NLS-1$
+            }
+            else if ("keepMappingToExtendedConfigurationObjectsByIDs".equalsIgnoreCase(property)) //$NON-NLS-1$
+            {
+                JsonElement value = entry.get("value"); //$NON-NLS-1$
+                if (value != null && value.isJsonPrimitive() && "false".equalsIgnoreCase(value.getAsString())) //$NON-NLS-1$
+                {
+                    warnings.add("keepMappingToExtendedConfigurationObjectsByIDs is now false: objects adopted " //$NON-NLS-1$
+                        + "while it is off carry no extendedConfigurationObject UUID and stay without one after it " //$NON-NLS-1$
+                        + "is turned on again"); //$NON-NLS-1$
+                }
+                else if (value != null && value.isJsonPrimitive() && "true".equalsIgnoreCase(value.getAsString())) //$NON-NLS-1$
+                {
+                    warnings.add("keepMappingToExtendedConfigurationObjectsByIDs is now true: EDT does not " //$NON-NLS-1$
+                        + "backfill extendedConfigurationObject for objects adopted while mapping was off, so those " //$NON-NLS-1$
+                        + "objects stay without a UUID"); //$NON-NLS-1$
+                }
+            }
+        }
+        return warnings;
+    }
+
+    /** Appends {@link #rootWarnings} to the confirmation message of a successful root write. */
+    private static String withRootWarnings(String result, List<JsonObject> properties)
+    {
+        List<String> warnings = rootWarnings(properties);
+        if (warnings.isEmpty() || result == null)
+        {
+            return result;
+        }
+        try
+        {
+            JsonObject json = JsonParser.parseString(result).getAsJsonObject();
+            JsonElement message = json.get(McpKeys.MESSAGE);
+            if (message == null || !message.isJsonPrimitive() || !json.has(KEY_APPLIED))
+            {
+                return result;
+            }
+            json.addProperty(McpKeys.MESSAGE, message.getAsString() + "; " + String.join("; ", warnings)); //$NON-NLS-1$ //$NON-NLS-2$
+            return json.toString();
+        }
+        catch (RuntimeException e)
+        {
+            return result;
+        }
     }
 
     private record RootDispatch(boolean matches, String error) { }
@@ -1442,7 +1716,8 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         {
             return null;
         }
-        String refusal = configurationRootRefusal(root.error, rolePayload, contentPayload, properties);
+        String refusal = configurationRootRefusal(root.error, rolePayload, contentPayload, properties,
+            scope.project() != null && ExtensionOriginUtils.isExtensionProject(scope.project()));
         if (refusal != null)
         {
             return ToolResult.error(refusal).toJson();
@@ -1464,12 +1739,25 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     static String configurationRootRefusal(String resolutionError, boolean rolePayload, boolean contentPayload,
         List<JsonObject> properties)
     {
+        return configurationRootRefusal(resolutionError, rolePayload, contentPayload, properties, false);
+    }
+
+    /**
+     * The refusal of a call on the configuration root of a project of the given kind (the extension's own
+     * settings are taken on an extension's root only, issue #1062). Package-visible for tests.
+     *
+     * @param extension whether the project is an extension
+     * @return the first refusal that applies, or {@code null} when the call may proceed
+     */
+    static String configurationRootRefusal(String resolutionError, boolean rolePayload, boolean contentPayload,
+        List<JsonObject> properties, boolean extension)
+    {
         if (resolutionError != null)
         {
             return resolutionError;
         }
         String payloadError = configurationRootPayloadError(rolePayload, contentPayload);
-        return payloadError != null ? payloadError : configurationRootPropertiesError(properties);
+        return payloadError != null ? payloadError : configurationRootPropertiesError(properties, extension);
     }
 
     /**
@@ -1510,6 +1798,16 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
      */
     static String configurationRootPropertiesError(List<JsonObject> properties)
     {
+        return configurationRootPropertiesError(properties, false);
+    }
+
+    /**
+     * {@link #configurationRootPropertiesError(List)} for a root of the given project kind.
+     *
+     * @param extension whether the project is an extension: its root also takes the extension's own settings
+     */
+    static String configurationRootPropertiesError(List<JsonObject> properties, boolean extension)
+    {
         if (properties == null)
         {
             return null;
@@ -1521,9 +1819,9 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             {
                 return "Each entry in 'properties' needs a non-empty 'name'."; //$NON-NLS-1$
             }
-            if (!ConfigurationRoot.isSettable(name))
+            if (!ConfigurationRoot.isSettable(name, extension))
             {
-                return ConfigurationRoot.notSettableMessage(name);
+                return ConfigurationRoot.notSettableMessage(name, extension);
             }
         }
         return null;

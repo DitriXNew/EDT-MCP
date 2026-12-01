@@ -162,8 +162,13 @@ def test_configuration_root_assignable_lists_only_the_settable_nine():
     assert_ok(ext, "the extension root's assignable view")
     assert_contains(ext.text, ROOT_HEADING, "an extension's own root is addressable")
     assert_contains(ext.text, "| version |", "an extension root offers its version")
-    for closed in EXTENSION_ONLY_ROWS + CLOSED_ROWS:
+    # Issue #1062: three of the extension's own settings are offered on an extension root (and only there).
+    for own in EXTENSION_ONLY_ROWS[:2] + EXTENSION_ONLY_ROWS[3:]:
+        assert_contains(ext.text, own, "an extension root offers %s" % own)
+    for closed in [EXTENSION_ONLY_ROWS[2]] + CLOSED_ROWS:
         assert_not_contains(ext.text, closed, "an extension root never offers %s" % closed)
+    for own in EXTENSION_ONLY_ROWS:
+        assert_not_contains(r.text, own, "a configuration root never offers %s" % own)
     assert_no_diff("a read must not change the project")
 
 
@@ -288,11 +293,11 @@ def test_configuration_root_refuses_what_it_does_not_take():
 
     err = assert_error(call("modify_metadata", {
         "projectName": TESTS_PROJECT, "fqn": "Configuration",
-        "properties": [{"name": "keepMappingToExtendedConfigurationObjectsByIDs", "value": False}]}),
-        "an extension's own setting")
-    assert_error_quality(err, names=["keepMappingToExtendedConfigurationObjectsByIDs"],
+        "properties": [{"name": "configurationExtensionPurpose", "value": "Patch"}]}),
+        "an extension's own setting that stays with EDT")
+    assert_error_quality(err, names=["configurationExtensionPurpose"],
                          suggests=["configuration root", "version"],
-                         ctx="an extension's own setting stays with EDT")
+                         ctx="the extension purpose stays with EDT")
 
     err = assert_error(call("modify_metadata", {"projectName": PROJECT, "fqn": "Configuration",
                                                 "content": [{"metadata": "Catalog.Catalog"}]}),
