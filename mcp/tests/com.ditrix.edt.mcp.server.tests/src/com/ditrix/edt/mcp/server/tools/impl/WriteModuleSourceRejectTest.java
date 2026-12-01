@@ -340,7 +340,8 @@ public class WriteModuleSourceRejectTest
         assertTrue(baseline, baseline.contains("\nnewMarkerCheck: undecided\n")); //$NON-NLS-1$
         assertTrue(baseline, baseline.contains("\nnewMarkerCheckReason: baselineUnknown\n")); //$NON-NLS-1$
         assertTrue(baseline, baseline.contains("The write was KEPT")); //$NON-NLS-1$
-        assertTrue(baseline, baseline.contains("get_project_errors modulePaths=[\"" + MODULE + "\"]")); //$NON-NLS-1$ //$NON-NLS-2$
+        // The warning is a quoted frontmatter value, so its own quotes are escaped there.
+        assertTrue(baseline, baseline.contains("get_project_errors modulePaths=[\\\"" + MODULE + "\\\"]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         Steps incomplete = new Steps();
         incomplete.report = ModuleMarkers.Report.uiThread(MODULE);
