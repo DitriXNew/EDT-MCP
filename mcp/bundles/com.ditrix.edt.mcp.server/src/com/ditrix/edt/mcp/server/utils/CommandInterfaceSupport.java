@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -147,6 +148,44 @@ public final class CommandInterfaceSupport
         public String extensionState;
         /** Whether this write changed the owner's state to Extended. */
         public boolean stateSwitched;
+        /**
+         * Every top object the committed write changed - the section's command interface, the owner whose state
+         * it switched - in the order its export was submitted, with whether EDT accepted the export.
+         */
+        public final Map<String, Boolean> exports = new LinkedHashMap<>();
+        /** Whether the write changed something and EDT accepted the export of every top object it changed. */
+        public boolean persisted;
+        /**
+         * Why the section could not be read back after the write committed, or {@code null}. The change stands
+         * and its exports were submitted before the read was tried; {@link #stored} is {@code null}.
+         */
+        public String readBackError;
+
+        /** Takes over what the write's transaction changed. */
+        void record(Applied applied)
+        {
+            writtenFqn = applied.writtenFqn;
+            if (applied.state != null)
+            {
+                extensionState = MdPropertyState.EXTENDED.getName();
+                stateSwitched = applied.state.switched;
+                ownerFqn = applied.state.switched ? applied.state.ownerTopFqn : null;
+            }
+        }
+    }
+
+    /**
+     * Queues the export of one top object to disk once the write has committed; outside tests
+     * {@code BmTransactions.forceExportToDisk}.
+     */
+    @FunctionalInterface
+    public interface Exporter
+    {
+        /**
+         * @param topObjectFqn the top object whose file to export
+         * @return {@code true} when EDT accepted the export
+         */
+        boolean submit(String topObjectFqn);
     }
 
     /** Who owns a section, which decides what a batch may change in it. */
@@ -188,6 +227,24 @@ public final class CommandInterfaceSupport
         {
             this.switched = switched;
             this.ownerTopFqn = ownerTopFqn;
+        }
+    }
+
+    /**
+     * What one write transaction changed, returned from the transaction itself, so a transaction the engine
+     * runs again reports only its own, committed, attempt.
+     */
+    static final class Applied
+    {
+        /** The FQN of the section's command interface, or {@code null} when the section's own file was not touched. */
+        final String writtenFqn;
+        /** The state step of an adopted section, or {@code null} for a section of the project's own. */
+        final StateStep state;
+
+        Applied(String writtenFqn, StateStep state)
+        {
+            this.writtenFqn = writtenFqn;
+            this.state = state;
         }
     }
 
@@ -598,53 +655,48 @@ public final class CommandInterfaceSupport
     // ===== edit =====================================================================================
 
     /**
-     * Validates a {@code commands} payload against the section and, when it changes anything (or an adopted owner still needs its state switched),
-     * re-plans and applies it in ONE BM write transaction through the platform's customization
-     * tasks, then reads back what the command interface stores. The caller force-exports
-     * {@link EditResult#writtenFqn}.
-     *
-     * @param model the project's BM model
-     * @param address the parsed address
-     * @param entries the payload entries
-     * @return the outcome
-     */
-    public static EditResult edit(IBmModel model, CommandInterfaceAddress address, List<JsonObject> entries)
-    {
-        return edit(model, address, entries, null);
-    }
-
-    /**
-     * {@link #edit(IBmModel, CommandInterfaceAddress, List)} in an extension project: an adopted section
-     * is changed only through the extension's own commands, and its owner's command-interface state is
-     * set to Extended in the same transaction, so the platform takes the settings.
+     * Validates a {@code commands} payload against the section and, when it changes anything (or an adopted
+     * owner still needs its state switched), re-plans and applies it in ONE BM write transaction through the
+     * platform's customization tasks: in an extension project an adopted section is changed only through the
+     * extension's own commands, and its owner's command-interface state is set to Extended in the same
+     * transaction, so the platform takes the settings.
+     * <p>
+     * <b>After the commit the exports come first.</b> The write changes at most two top objects - the section's
+     * command interface ({@link EditResult#writtenFqn}) and the owner whose state it switched
+     * ({@link EditResult#ownerFqn}) - and the export of each is submitted through {@code exporter} as the first
+     * thing after the transaction returns, each on its own, before the section is read back. Nothing that runs
+     * later can keep a committed change from being submitted: a read-back that fails is reported in
+     * {@link EditResult#readBackError}, never thrown, and a submission that throws counts as refused. The
+     * transaction itself refuses a change whose top object it cannot name ({@link #exportFqn}), so there is
+     * no committed change without an FQN to submit.
+     * <p>
+     * What this cannot close, by the platform's design:
+     * <ul>
+     * <li>A failure thrown out of {@code IBmModel.execute} is taken for a rollback, as everywhere in this
+     * plugin ({@link BmTransactions#write} records a commit only once {@code execute} has returned). EDT rolls
+     * back a task that throws and rethrows its failure; a failure of EDT's own commit step, which follows the
+     * task, does not say whether the commit took place, so nothing is exported after it.</li>
+     * <li>An accepted export is queued, not written ({@link BmTransactions#forceExportToDisk(IProject, String)}),
+     * and the two files are separate save tasks with no order between them: the base tool waits for the queue
+     * to drain, it cannot make the two land together.</li>
+     * <li>A refused export is reported ({@link EditResult#persisted} is {@code false}), not retried; a later
+     * call that finds the owner already Extended does not export it again.</li>
+     * </ul>
      *
      * @param model the project's BM model
      * @param address the parsed address
      * @param entries the payload entries
      * @param ext the services an adopted section needs, or {@code null} outside an extension
+     * @param exporter queues the export of one changed top object; never {@code null}
      * @return the outcome
      */
     public static EditResult edit(IBmModel model, CommandInterfaceAddress address, List<JsonObject> entries,
-        ExtensionWrite ext)
+        ExtensionWrite ext, Exporter exporter)
     {
-        StateStep[] step = new StateStep[1];
-        EditResult result = edit(model, entries, (tx, e) -> planInTx(tx, address, e, ext),
+        return edit(model, entries, (tx, e) -> planInTx(tx, address, e, ext),
             (tx, plan) -> staleReason(storedInTx(tx, address), plan),
-            (tx, pm, plan) -> applyInTx(tx, pm, address, plan, ext, step), address.ownerFqn());
-        if (result.error == null && step[0] != null)
-        {
-            result.extensionState = MdPropertyState.EXTENDED.getName();
-            result.stateSwitched = step[0].switched;
-            result.ownerFqn = step[0].switched ? step[0].ownerTopFqn : null;
-        }
-        if (result.writtenFqn != null)
-        {
-            String writtenFqn = result.writtenFqn;
-            Plan plan = result.plan;
-            result.stored = BmTransactions.read(model, "Read back command interface", //$NON-NLS-1$
-                (tx, pm) -> storedState(tx, writtenFqn, plan));
-        }
-        return result;
+            (tx, pm, plan) -> applyInTx(tx, pm, address, plan, ext), CommandInterfaceSupport::storedState, exporter,
+            address.ownerFqn());
     }
 
     /** Validates and plans a batch against the section as one transaction sees it. */
@@ -661,20 +713,31 @@ public final class CommandInterfaceSupport
         String staleReason(IBmTransaction tx, Plan plan);
     }
 
-    /** Applies a plan inside a write transaction and returns the written command interface's FQN. */
+    /** Applies a plan inside a write transaction and returns what it changed. */
     @FunctionalInterface
     interface Applier
     {
-        String apply(IBmTransaction tx, IProgressMonitor pm, Plan plan);
+        Applied apply(IBmTransaction tx, IProgressMonitor pm, Plan plan);
+    }
+
+    /** Reads what a written command interface stores, in a read transaction after the write. */
+    @FunctionalInterface
+    interface ReadBack
+    {
+        JsonObject read(IBmTransaction tx, String writtenFqn, Plan plan);
     }
 
     /**
-     * The edit without the read-back. A refused batch never opens a write; an accepted one is planned
-     * again inside the write, verified against the stored section, and that plan is the one applied.
+     * The edit over its seams. A refused batch never opens a write; an accepted one is planned again inside
+     * the write, verified against the stored section, and that plan is the one applied. Once the write has
+     * committed, the exports are submitted ({@link #submitExports}) and only then is the section read back;
+     * neither step throws.
      */
-    static EditResult edit(IBmModel model, List<JsonObject> entries, Planner planner, Verifier verifier,
-        Applier applier, String ownerFqn)
+    static EditResult edit(IBmModel model, List<JsonObject> entries, Planner planner, Verifier verifier, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
+        Applier applier, ReadBack readBack, Exporter exporter, String ownerFqn)
     {
+        // Asked before anything is written: a write that could not submit its exports must not start.
+        Objects.requireNonNull(exporter, "exporter"); //$NON-NLS-1$
         EditResult result = new EditResult();
         String[] staleNoOp = new String[1];
         PlanResult planned = BmTransactions.read(model, "Plan command interface edit", (tx, pm) -> { //$NON-NLS-1$
@@ -701,10 +764,11 @@ public final class CommandInterfaceSupport
         {
             return result;
         }
+        EditResult written;
         try
         {
             // The earlier read may be stale by now, and a deadlock retry re-runs this body afresh.
-            return BmTransactions.write(model, "Edit command interface", (tx, pm) -> { //$NON-NLS-1$
+            written = BmTransactions.write(model, "Edit command interface", (tx, pm) -> { //$NON-NLS-1$
                 PlanResult fresh = planner.plan(tx, entries);
                 if (fresh.error != null)
                 {
@@ -717,7 +781,10 @@ public final class CommandInterfaceSupport
                 }
                 EditResult applied = new EditResult();
                 applied.plan = fresh.plan;
-                applied.writtenFqn = fresh.plan.isEmpty() && !fresh.stateWrite ? null : applier.apply(tx, pm, fresh.plan);
+                if (!fresh.plan.isEmpty() || fresh.stateWrite)
+                {
+                    applied.record(applier.apply(tx, pm, fresh.plan));
+                }
                 return applied;
             });
         }
@@ -726,6 +793,71 @@ public final class CommandInterfaceSupport
             result.plan = null;
             result.error = sectionChangedError(ownerFqn, e.getMessage());
             return result;
+        }
+        // The write committed. Its exports go first: nothing below may run ahead of them or skip them.
+        submitExports(written, exporter);
+        readBack(model, written, readBack);
+        return written;
+    }
+
+    /**
+     * Submits the export of every top object a committed write changed: the section's own file and the owner
+     * whose state the write switched. Each is attempted on its own - a refused export of the section, or one
+     * that throws, must not leave a switched owner's {@code .mdo} unqueued. A write that only switched the
+     * owner's state has no section file to export; one that changed nothing submits nothing. Never throws.
+     * Package-visible for tests.
+     *
+     * @param written the committed write; gets {@link EditResult#exports} and {@link EditResult#persisted}
+     * @param exporter queues one top object's export
+     */
+    static void submitExports(EditResult written, Exporter exporter)
+    {
+        for (String fqn : new String[] { written.writtenFqn, written.ownerFqn })
+        {
+            if (fqn != null && !written.exports.containsKey(fqn))
+            {
+                written.exports.put(fqn, Boolean.valueOf(submitted(exporter, fqn)));
+            }
+        }
+        written.persisted = !written.exports.isEmpty() && !written.exports.containsValue(Boolean.FALSE);
+    }
+
+    private static boolean submitted(Exporter exporter, String fqn)
+    {
+        try
+        {
+            return exporter.submit(fqn);
+        }
+        catch (RuntimeException e) // NOSONAR one export that fails must not skip the next one, nor the answer
+        {
+            Activator.logError("Cannot submit the export of " + fqn + " after its write committed", e); //$NON-NLS-1$ //$NON-NLS-2$
+            return false;
+        }
+    }
+
+    /**
+     * Reads back what the written section stores, after its exports were submitted. A write that left the
+     * section's own file alone has nothing to read back. Never throws: the write is committed, so a read that
+     * fails is recorded in {@link EditResult#readBackError} for the answer to say so.
+     */
+    private static void readBack(IBmModel model, EditResult written, ReadBack readBack)
+    {
+        String writtenFqn = written.writtenFqn;
+        if (writtenFqn == null)
+        {
+            return;
+        }
+        Plan plan = written.plan;
+        try
+        {
+            written.stored = BmTransactions.read(model, "Read back command interface", //$NON-NLS-1$
+                (tx, pm) -> readBack.read(tx, writtenFqn, plan));
+        }
+        catch (RuntimeException e) // NOSONAR the change is committed and exported: reported, never thrown
+        {
+            Activator.logError("Cannot read back " + writtenFqn + " after its write committed", e); //$NON-NLS-1$ //$NON-NLS-2$
+            written.readBackError = e.getMessage() != null && !e.getMessage().isEmpty() ? e.getMessage()
+                : e.getClass().getSimpleName();
         }
     }
 
@@ -937,21 +1069,27 @@ public final class CommandInterfaceSupport
         return role == null ? null : ROLE_PREFIX + role.getName();
     }
 
-    private static String applyInTx(IBmTransaction tx, IProgressMonitor pm, CommandInterfaceAddress address,
-        Plan plan, ExtensionWrite ext, StateStep[] stepOut)
+    private static Applied applyInTx(IBmTransaction tx, IProgressMonitor pm, CommandInterfaceAddress address,
+        Plan plan, ExtensionWrite ext)
     {
         Configuration config = (Configuration)tx.getTopObjectByFqn(CONFIGURATION_FQN);
         EObject owner = ownerInTx(config, address);
+        StateStep step = null;
         if (owner instanceof MdObject && ((MdObject)owner).getObjectBelonging() == ObjectBelonging.ADOPTED)
         {
             // The editor's own order: the state first, then the customization tasks.
-            stepOut[0] = ensureExtendedInTx(tx, owner, featureOf(address), ext, address.canonicalFqn());
+            step = ensureExtendedInTx(tx, owner, featureOf(address), ext, address.canonicalFqn());
+            if (step.switched)
+            {
+                exportFqn(step.ownerTopFqn, "its owner", address.canonicalFqn()); //$NON-NLS-1$
+            }
         }
         if (plan.isEmpty())
         {
-            return null; // only the state was switched: the section's own file is not touched
+            return new Applied(null, step); // only the state was switched: the section's own file is not touched
         }
         Target target = commandInterfaceInTx(tx, config, address);
+        String writtenFqn = exportFqn(target.fqn, "its command interface", address.canonicalFqn()); //$NON-NLS-1$
         CommandInterface commandInterface = target.commandInterface;
         for (Map.Entry<Item, Visibility> e : plan.visibility().entrySet())
         {
@@ -974,7 +1112,28 @@ public final class CommandInterfaceSupport
             SetCommandOrderTask.create(commandInterface, (CommandGroup)e.getKey().handle(), commands)
                 .execute(tx, pm);
         }
-        return target.fqn;
+        return new Applied(writtenFqn, step);
+    }
+
+    /**
+     * The FQN a top object changed by the write is exported under. A change whose top object cannot be named
+     * could be committed but never submitted for export, so it is refused here, inside the write, which rolls
+     * the whole transaction back. Package-visible for tests.
+     *
+     * @param fqn the top object's FQN as the transaction reports it, may be {@code null}
+     * @param what the object, for the refusal: {@code "its owner"}, {@code "its command interface"}
+     * @param sectionFqn the section, named in the refusal
+     * @return {@code fqn}
+     * @throws IllegalStateException when there is no FQN: the transaction rolls back
+     */
+    static String exportFqn(String fqn, String what, String sectionFqn)
+    {
+        if (fqn == null || fqn.isEmpty())
+        {
+            throw new IllegalStateException(sectionFqn + ": " + what + " has no top-object FQN in the model, so " //$NON-NLS-1$ //$NON-NLS-2$
+                + "the change could not be exported to disk. Nothing was changed."); //$NON-NLS-1$
+        }
+        return fqn;
     }
 
     /** The section's command interface in a write transaction and the FQN it is registered under. */

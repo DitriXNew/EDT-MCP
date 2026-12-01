@@ -1895,8 +1895,11 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     }
 
     /**
-     * Validates the whole 'commands' batch against the section, applies it in one BM write through
-     * EDT's own command interface tasks and exports the command interface's own file.
+     * Validates the whole 'commands' batch against the section and applies it in one BM write through
+     * EDT's own command interface tasks. The edit itself submits the export of every top object it changed -
+     * the command interface's own file, the owner whose state it switched - as the first thing after the
+     * commit ({@link CommandInterfaceSupport#edit}), so nothing this method does afterwards can leave a
+     * committed change unsubmitted; a read-back that fails after that is answered as a committed write.
      */
     private String modifyCommandInterface(ProjectContext ctx, CommandInterfaceAddress address,
         List<JsonObject> entries)
@@ -1915,36 +1918,61 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             ? new CommandInterfaceSupport.ExtensionWrite(resolvePlatformVersion(ctx),
                 ExtensionServices.adoptedPropertyAccess(), ExtensionServices.propertyTypeProvider())
             : null;
-        CommandInterfaceSupport.EditResult edit = CommandInterfaceSupport.edit(bmModel, address, entries, ext);
+        CommandInterfaceSupport.EditResult edit = CommandInterfaceSupport.edit(bmModel, address, entries, ext,
+            fqn -> BmTransactions.forceExportToDisk(ctx.project, fqn));
         if (edit.error != null)
         {
+            // Set only by a refusal made before the write, or inside it: the transaction rolled back.
             return ToolResult.error(edit.error).toJson();
         }
-        boolean persisted = exportCommandInterfaceWrite(edit.writtenFqn, edit.ownerFqn,
-            fqn -> BmTransactions.forceExportToDisk(ctx.project, fqn));
-        return buildCommandInterfaceResult(address.canonicalFqn(), edit, persisted);
+        if (edit.readBackError != null)
+        {
+            return buildCommandInterfaceReadBackFailure(address.canonicalFqn(), edit);
+        }
+        return buildCommandInterfaceResult(address.canonicalFqn(), edit, edit.persisted);
     }
 
     /**
-     * Queues the exports of a 'commands' write: the section's own file and the owner whose state the write
-     * switched. Each is attempted on its own - a refused section export must not leave a switched owner's
-     * {@code .mdo} unqueued. A write that only switched the owner's state has no section file to export.
-     * Package-visible for tests.
-     *
-     * @param writtenFqn the top object of the section's file, or {@code null} when the section was not written
-     * @param ownerFqn the owner whose state the write switched, or {@code null}
-     * @param export queues one top object's export; {@code true} when the platform accepted it
-     * @return whether something was written and every export was accepted
+     * The answer to a 'commands' write that committed and submitted its exports, but whose section could not
+     * be read back afterwards. It is an error, because the proof of what the section now stores is missing,
+     * but one that carries {@code mutationCommitted} and says what was committed and which exports EDT took:
+     * the change stands and must not be repeated blindly. Package-visible for tests.
      */
-    static boolean exportCommandInterfaceWrite(String writtenFqn, String ownerFqn, Predicate<String> export)
+    static String buildCommandInterfaceReadBackFailure(String fqn, CommandInterfaceSupport.EditResult edit)
     {
-        if (writtenFqn == null && ownerFqn == null)
+        String canonical = MetadataTypeUtils.toCanonicalEnglishFqn(fqn);
+        List<String> accepted = new ArrayList<>();
+        List<String> refused = new ArrayList<>();
+        edit.exports.forEach((top, taken) -> (Boolean.TRUE.equals(taken) ? accepted : refused).add(top));
+        StringBuilder message = new StringBuilder("The change to ").append(canonical) //$NON-NLS-1$
+            .append(" was committed"); //$NON-NLS-1$
+        if (edit.stateSwitched)
         {
-            return false;
+            message.append(", and the section's command interface was marked Extended in ").append(edit.ownerFqn); //$NON-NLS-1$
         }
-        boolean section = writtenFqn == null || export.test(writtenFqn);
-        boolean owner = ownerFqn == null || export.test(ownerFqn);
-        return section && owner;
+        message.append(". "); //$NON-NLS-1$
+        if (!accepted.isEmpty())
+        {
+            message.append("Its export to disk was submitted for ").append(String.join(", ", accepted)) //$NON-NLS-1$ //$NON-NLS-2$
+                .append(". "); //$NON-NLS-1$
+        }
+        if (!refused.isEmpty())
+        {
+            message.append("EDT did not accept the export of ").append(String.join(", ", refused)) //$NON-NLS-1$ //$NON-NLS-2$
+                .append(": write it out with resync_to_disk. "); //$NON-NLS-1$
+        }
+        message.append("Only the read-back of what the section now stores failed: ").append(edit.readBackError) //$NON-NLS-1$
+            .append(". Nothing was rolled back, so do not repeat the call as if it had failed: read the section ") //$NON-NLS-1$
+            .append("with get_metadata_details first."); //$NON-NLS-1$
+        ToolResult result = ToolResult.errorAfterMutation(message.toString())
+            .put("fqn", canonical) //$NON-NLS-1$
+            .put(KEY_PERSISTED, edit.persisted);
+        if (edit.extensionState != null)
+        {
+            result.put(KEY_EXTENSION_STATE, edit.extensionState);
+            result.put(KEY_STATE_SWITCHED, edit.stateSwitched);
+        }
+        return result.toJson();
     }
 
     /** The success JSON of a 'commands' change. Package-visible for tests. */

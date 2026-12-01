@@ -73,6 +73,8 @@ public class CommandInterfaceSupportEditTest
     private final IBmTransaction writeTx = mock(IBmTransaction.class);
     private final IBmModel model = mock(IBmModel.class);
     private final List<Plan> applied = new ArrayList<>();
+    /** Every top object whose export the edit submitted, in order. */
+    private final List<String> exported = new ArrayList<>();
     /** What the write's staleness check reports; {@code null} means the computed view agrees. */
     private String stale;
 
@@ -99,6 +101,7 @@ public class CommandInterfaceSupportEditTest
         assertTrue(result[0].error, result[0].error.contains("'CommonCommand.Print' is not in the command interface")); //$NON-NLS-1$
         verify(model, never()).execute(any());
         assertTrue(applied.isEmpty());
+        assertTrue("a refusal exports nothing", exported.isEmpty()); //$NON-NLS-1$
         assertFalse("a refusal must not be reported as a committed write", scope.hasRecordedWrite()); //$NON-NLS-1$
     }
 
@@ -120,6 +123,8 @@ public class CommandInterfaceSupportEditTest
         assertNull(result[0].writtenFqn);
         verify(model, times(1)).execute(any());
         assertTrue("nothing may be applied from the stale read", applied.isEmpty()); //$NON-NLS-1$
+        assertTrue("a rolled-back write exports nothing", exported.isEmpty()); //$NON-NLS-1$
+        assertFalse(result[0].persisted);
         assertFalse("the write threw, so it did not commit", scope.hasRecordedWrite()); //$NON-NLS-1$
     }
 
@@ -148,6 +153,10 @@ public class CommandInterfaceSupportEditTest
         // The read's order would have dropped Archive, which joined the group in between.
         assertEquals(Arrays.asList(EXPORT, PRINT, ARCHIVE), order);
         assertEquals(SECTION_FQN, result.writtenFqn);
+        assertEquals("the section's own file is exported, and nothing else", //$NON-NLS-1$
+            Collections.singletonList(SECTION_FQN), exported);
+        assertTrue(result.persisted);
+        assertNull(result.readBackError);
     }
 
     @Test
@@ -208,6 +217,8 @@ public class CommandInterfaceSupportEditTest
         assertNull(result.writtenFqn);
         assertTrue(result.plan.isEmpty());
         assertEquals(Collections.singletonList(PRINT), result.plan.unchanged());
+        assertTrue("a write that changed nothing exports nothing", exported.isEmpty()); //$NON-NLS-1$
+        assertFalse(result.persisted);
     }
 
     @Test
@@ -221,6 +232,11 @@ public class CommandInterfaceSupportEditTest
         verify(model, times(1)).execute(any());
         assertEquals("the applier ran once, for the state step", 1, applied.size()); //$NON-NLS-1$
         assertNull("no section file was written", result.writtenFqn); //$NON-NLS-1$
+        assertTrue(result.stateSwitched);
+        assertEquals("Extended", result.extensionState); //$NON-NLS-1$
+        assertEquals("a state-only write exports the owner alone", Collections.singletonList(OWNER), exported); //$NON-NLS-1$
+        assertTrue(result.persisted);
+        assertNull("nothing of the section was written, so nothing is read back", result.stored); //$NON-NLS-1$
     }
 
     @Test
@@ -243,6 +259,8 @@ public class CommandInterfaceSupportEditTest
         assertNull(result.error, result.error);
         assertTrue(result.plan.isEmpty());
         verify(model, never()).execute(any());
+        assertTrue(exported.isEmpty());
+        assertFalse(result.persisted);
     }
 
     @Test
@@ -405,9 +423,10 @@ public class CommandInterfaceSupportEditTest
         CommandInterfaceSupport.Applier applier = (tx, pm, plan) -> {
             assertSame("applied inside the write transaction", writeTx, tx); //$NON-NLS-1$
             applied.add(plan);
-            return SECTION_FQN;
+            return new CommandInterfaceSupport.Applied(SECTION_FQN, null);
         };
-        return CommandInterfaceSupport.edit(model, entries, planner, verifier, applier, OWNER);
+        return CommandInterfaceSupport.edit(model, entries, planner, verifier, applier,
+            (tx, fqn, plan) -> new JsonObject(), exported::add, OWNER);
     }
 
     /** The read's plan is flagged as needing the state write; the write's own planning is not. */
@@ -421,9 +440,12 @@ public class CommandInterfaceSupportEditTest
         CommandInterfaceSupport.Applier applier = (tx, pm, plan) -> {
             assertSame("applied inside the write transaction", writeTx, tx); //$NON-NLS-1$
             applied.add(plan);
-            return null;
+            return new CommandInterfaceSupport.Applied(null, new CommandInterfaceSupport.StateStep(true, OWNER));
         };
-        return CommandInterfaceSupport.edit(model, entries, planner, verifier, applier, OWNER);
+        return CommandInterfaceSupport.edit(model, entries, planner, verifier, applier, (tx, fqn, plan) -> {
+            fail("a write that left the section's own file alone has nothing to read back"); //$NON-NLS-1$
+            return null;
+        }, exported::add, OWNER);
     }
 
     private static List<JsonObject> entries(String json)

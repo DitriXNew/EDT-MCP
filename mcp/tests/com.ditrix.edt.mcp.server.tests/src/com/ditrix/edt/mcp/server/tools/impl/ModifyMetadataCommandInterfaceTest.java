@@ -18,18 +18,25 @@ import java.util.Map;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSupport;
+import com.ditrix.edt.mcp.server.utils.CommandInterfaceTestEdits;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceTestSections;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /**
  * Tests for the command-interface surface of {@link ModifyMetadataTool} (issue #666): the declared
- * {@code commands} payload, its refusals and the success shape.
+ * {@code commands} payload, its refusals, the success shape, and the answer to a write that committed but
+ * could not be read back (issue #1049).
  */
 public class ModifyMetadataCommandInterfaceTest
 {
+    private static final String OWNER = CommandInterfaceTestEdits.OWNER;
+
+    private static final String SECTION = CommandInterfaceTestEdits.SECTION_FQN;
+
     @Test
     public void testSchemaDeclaresCommandsAsAnOptionalPayload()
     {
@@ -190,46 +197,70 @@ public class ModifyMetadataCommandInterfaceTest
     }
 
     @Test
-    public void testARefusedSectionExportStillQueuesTheSwitchedOwner()
+    public void testAReadBackThatFailsAfterTheCommitIsAnsweredAsACommittedWrite()
     {
-        List<String> asked = new ArrayList<>();
-        boolean persisted = ModifyMetadataTool.exportCommandInterfaceWrite(
-            "Subsystem.Sales", "Subsystem.Owner", fqn -> { //$NON-NLS-1$ //$NON-NLS-2$
-                asked.add(fqn);
-                return !"Subsystem.Sales".equals(fqn); //$NON-NLS-1$
-            });
-        assertFalse(persisted);
-        assertEquals(List.of("Subsystem.Sales", "Subsystem.Owner"), asked); //$NON-NLS-1$ //$NON-NLS-2$
+        WriteScope scope = new WriteScope();
+        CommandInterfaceTestEdits.Run[] ran = new CommandInterfaceTestEdits.Run[1];
+        WriteScope.runWithScope(scope, () -> ran[0] = CommandInterfaceTestEdits.hidePrint(OWNER, fqn -> true, null,
+            new IllegalStateException("the model was disposed"))); //$NON-NLS-1$
+        CommandInterfaceTestEdits.Run run = ran[0];
+        assertNull(run.thrown);
+        assertEquals("both exports were submitted before the read-back threw", //$NON-NLS-1$
+            List.of(CommandInterfaceTestEdits.APPLY, CommandInterfaceTestEdits.COMMIT,
+                CommandInterfaceTestEdits.export(SECTION), CommandInterfaceTestEdits.export(OWNER),
+                CommandInterfaceTestEdits.READ_BACK),
+            run.events);
+        assertNull("not a refusal, so the tool does not answer 'nothing was changed'", run.result.error); //$NON-NLS-1$
+
+        String answer = ModifyMetadataTool.buildCommandInterfaceReadBackFailure(SECTION, run.result);
+        JsonObject result = JsonParser.parseString(answer).getAsJsonObject();
+        assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertTrue("the answer says the write was committed", result.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result.get("persisted").getAsBoolean()); //$NON-NLS-1$
+        assertEquals(SECTION, result.get("fqn").getAsString()); //$NON-NLS-1$
+        assertEquals("Extended", result.get("extensionState").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result.get("stateSwitched").getAsBoolean()); //$NON-NLS-1$
+        assertNull("nothing was read back", result.get("stored")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("The change to Subsystem.Sales.CommandInterface was committed, and the section's command " //$NON-NLS-1$
+            + "interface was marked Extended in Subsystem.Sales. Its export to disk was submitted for " //$NON-NLS-1$
+            + "Subsystem.Sales.CommandInterface, Subsystem.Sales. Only the read-back of what the section now " //$NON-NLS-1$
+            + "stores failed: the model was disposed. Nothing was rolled back, so do not repeat the call as if it " //$NON-NLS-1$
+            + "had failed: read the section with get_metadata_details first.", result.get("error").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        // The base tool's return path keeps the answer as it is: the commit is on the scope's record too.
+        assertTrue(scope.hasRecordedWrite());
+        assertEquals(result, JsonParser.parseString(scope.markErrorAfterRecordedWrite(answer)));
     }
 
     @Test
-    public void testARefusedOwnerExportIsNotPersisted()
+    public void testAReadBackFailureNamesTheExportEdtRefused()
     {
-        List<String> asked = new ArrayList<>();
-        boolean persisted = ModifyMetadataTool.exportCommandInterfaceWrite(
-            "Subsystem.Sales", "Subsystem.Owner", fqn -> asked.add(fqn) && "Subsystem.Sales".equals(fqn)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertFalse(persisted);
-        assertEquals(List.of("Subsystem.Sales", "Subsystem.Owner"), asked); //$NON-NLS-1$ //$NON-NLS-2$
+        CommandInterfaceTestEdits.Run run = CommandInterfaceTestEdits.hidePrint(OWNER, fqn -> SECTION.equals(fqn),
+            null, new IllegalStateException("the model was disposed")); //$NON-NLS-1$
+
+        JsonObject result = JsonParser.parseString(
+            ModifyMetadataTool.buildCommandInterfaceReadBackFailure(SECTION, run.result)).getAsJsonObject();
+        assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(result.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$
+        assertFalse("a refused export is not persisted", result.get("persisted").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
+        String error = result.get("error").getAsString(); //$NON-NLS-1$
+        assertTrue(error, error.contains("Its export to disk was submitted for Subsystem.Sales.CommandInterface. " //$NON-NLS-1$
+            + "EDT did not accept the export of Subsystem.Sales: write it out with resync_to_disk. ")); //$NON-NLS-1$
     }
 
     @Test
-    public void testExportsOfAWrite()
+    public void testAReadBackFailureOfAnOwnSectionHasNoStateFields()
     {
-        List<String> asked = new ArrayList<>();
-        assertTrue(ModifyMetadataTool.exportCommandInterfaceWrite("Subsystem.Sales", "Subsystem.Owner", //$NON-NLS-1$ //$NON-NLS-2$
-            fqn -> asked.add(fqn)));
-        assertEquals(List.of("Subsystem.Sales", "Subsystem.Owner"), asked); //$NON-NLS-1$ //$NON-NLS-2$
-        asked.clear();
-        assertTrue("a state-only write exports only the owner", //$NON-NLS-1$
-            ModifyMetadataTool.exportCommandInterfaceWrite(null, "Subsystem.Owner", fqn -> asked.add(fqn))); //$NON-NLS-1$
-        assertEquals(List.of("Subsystem.Owner"), asked); //$NON-NLS-1$
-        asked.clear();
-        assertTrue(ModifyMetadataTool.exportCommandInterfaceWrite("Subsystem.Sales", null, fqn -> asked.add(fqn))); //$NON-NLS-1$
-        assertEquals(List.of("Subsystem.Sales"), asked); //$NON-NLS-1$
-        asked.clear();
-        assertFalse("nothing written, nothing persisted", //$NON-NLS-1$
-            ModifyMetadataTool.exportCommandInterfaceWrite(null, null, fqn -> asked.add(fqn)));
-        assertTrue(asked.isEmpty());
+        CommandInterfaceTestEdits.Run run = CommandInterfaceTestEdits.hidePrint(null, fqn -> true, null,
+            new IllegalStateException("the model was disposed")); //$NON-NLS-1$
+
+        JsonObject result = JsonParser.parseString(
+            ModifyMetadataTool.buildCommandInterfaceReadBackFailure(SECTION, run.result)).getAsJsonObject();
+        assertTrue(result.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(result.get("persisted").getAsBoolean()); //$NON-NLS-1$
+        assertNull(result.get("extensionState")); //$NON-NLS-1$
+        assertNull(result.get("stateSwitched")); //$NON-NLS-1$
+        assertTrue(result.get("error").getAsString().startsWith("The change to Subsystem.Sales.CommandInterface " //$NON-NLS-1$ //$NON-NLS-2$
+            + "was committed. Its export to disk was submitted for Subsystem.Sales.CommandInterface. ")); //$NON-NLS-1$
     }
 
     private static CommandInterfaceSection.Plan plan(String json)
