@@ -17,9 +17,14 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Logger;
 
 import com.google.gson.JsonObject;
 
@@ -261,13 +266,46 @@ public final class Backend
      */
     static final int MAX_CLIENT_SESSIONS = 256;
 
-    /** Closes backend sessions off the request threads. */
-    private static final java.util.concurrent.ExecutorService SESSION_CLOSER =
-        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-            Thread thread = new Thread(r, "edt-mcp-proxy-session-closer"); //$NON-NLS-1$
+    private static final Logger LOG = Logger.getLogger(Backend.class.getName());
+
+    private static final int NOTIFIER_THREADS = 4;
+    private static final int NOTIFIER_QUEUE = 256;
+
+    /**
+     * What the proxy tells a backend off the request threads: a client's cancellation, and the DELETE of a session
+     * the proxy closed. One pool for both, bounded in threads and in queue: a backend that is slow to answer holds
+     * one of its threads and not every other backend's notification, and a flood cannot grow memory.
+     */
+    private static final ThreadPoolExecutor NOTIFIER = new ThreadPoolExecutor(NOTIFIER_THREADS, NOTIFIER_THREADS, 30L,
+        TimeUnit.SECONDS, new ArrayBlockingQueue<>(NOTIFIER_QUEUE), r -> {
+            Thread thread = new Thread(r, "edt-mcp-proxy-backend-notifier"); //$NON-NLS-1$
             thread.setDaemon(true);
             return thread;
         });
+
+    static
+    {
+        NOTIFIER.allowCoreThreadTimeOut(true);
+    }
+
+    /**
+     * Runs a notification to a backend off the calling thread.
+     *
+     * @param notification sends it
+     * @return false when too many are waiting already: this one is dropped, and its caller says what that means
+     */
+    static boolean notifyLater(Runnable notification)
+    {
+        try
+        {
+            NOTIFIER.execute(notification);
+            return true;
+        }
+        catch (RejectedExecutionException e)
+        {
+            return false;
+        }
+    }
 
     /**
      * Creates a backend handle for an EDT-MCP instance on {@code 127.0.0.1:<port>}.
@@ -435,6 +473,15 @@ public final class Backend
         {
             session.closing = true;
         }
+        dispose(session);
+    }
+
+    /**
+     * Ends a client session that is out of the map and marked closing, whichever way it got there: nothing is
+     * handed out or published on it from now on, and the id it held is deleted on the backend.
+     */
+    private void dispose(ClientSession session)
+    {
         String held = session.state.close();
         if (held != null)
         {
@@ -482,17 +529,17 @@ public final class Backend
             }
             victim.closing = true;
         }
-        String held = victim.state.close();
-        if (held != null)
-        {
-            deleteBackendSessionLater(held);
-        }
+        dispose(victim);
         return true;
     }
 
     private void deleteBackendSessionLater(String id)
     {
-        SESSION_CLOSER.execute(() -> deleteBackendSession(id));
+        if (!notifyLater(() -> deleteBackendSession(id)))
+        {
+            LOG.info("Too many notifications to backends are waiting; the DELETE of a closed session on backend :" //$NON-NLS-1$
+                + port + " is dropped, and the session stays there until that backend forgets it"); //$NON-NLS-1$
+        }
     }
 
     /** {@code DELETE /mcp} for one backend session id. */
@@ -692,23 +739,35 @@ public final class Backend
     {
         private static final long serialVersionUID = 1L;
 
-        private final boolean timedOut;
+        private final boolean connectionBroke;
 
-        OutcomeUnknownException(IOException cause, int timeoutSeconds)
+        private OutcomeUnknownException(String what, boolean connectionBroke, Exception cause)
         {
-            super(cause instanceof java.net.http.HttpTimeoutException
-                ? "it did not answer within " + timeoutSeconds + " s" //$NON-NLS-1$ //$NON-NLS-2$
-                : "the connection broke (" + cause.getMessage() + ")", cause); //$NON-NLS-1$ //$NON-NLS-2$
-            this.timedOut = cause instanceof java.net.http.HttpTimeoutException;
+            super(what, cause);
+            this.connectionBroke = connectionBroke;
+        }
+
+        /** The backend did not answer within the timeout, or the connection to it broke. */
+        static OutcomeUnknownException of(IOException cause, int timeoutSeconds)
+        {
+            return cause instanceof java.net.http.HttpTimeoutException
+                ? new OutcomeUnknownException("it did not answer within " + timeoutSeconds + " s", false, cause) //$NON-NLS-1$ //$NON-NLS-2$
+                : new OutcomeUnknownException("the connection broke (" + cause.getMessage() + ")", true, cause); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        /** The proxy's worker was interrupted while it waited for the answer. */
+        static OutcomeUnknownException interrupted(InterruptedException cause)
+        {
+            return new OutcomeUnknownException("the proxy stopped waiting for its answer", false, cause); //$NON-NLS-1$
         }
 
         /**
-         * @return whether the backend was merely slower than the timeout - busy, not gone - rather than the
-         *         connection to it breaking
+         * @return whether the connection to the backend broke - it may be gone - rather than the backend being
+         *         merely slower than the timeout, or the proxy giving up the wait
          */
-        boolean timedOut()
+        boolean connectionBroke()
         {
-            return timedOut;
+            return connectionBroke;
         }
     }
 
@@ -812,8 +871,7 @@ public final class Backend
      * Hands the request itself to the backend - the point past which a failure no longer means "nothing ran".
      * A refused authentication and a connection that was never made are still the latter.
      */
-    private HttpResponse<InputStream> dispatch(HttpRequest request, int requestTimeoutSeconds)
-        throws IOException, InterruptedException
+    private HttpResponse<InputStream> dispatch(HttpRequest request, int requestTimeoutSeconds) throws IOException
     {
         try
         {
@@ -825,7 +883,13 @@ public final class Backend
         }
         catch (IOException e)
         {
-            throw new OutcomeUnknownException(e, requestTimeoutSeconds);
+            throw OutcomeUnknownException.of(e, requestTimeoutSeconds);
+        }
+        catch (InterruptedException e)
+        {
+            // The backend may have the request already. The interrupt stays set for whoever owns this thread.
+            Thread.currentThread().interrupt();
+            throw OutcomeUnknownException.interrupted(e);
         }
     }
 
@@ -978,6 +1042,28 @@ public final class Backend
     String callToolBlocking(String toolName, JsonObject arguments, int timeoutSecondsOverride, String workspacePath)
         throws IOException, InterruptedException
     {
+        return callTool(toolName, arguments, timeoutSecondsOverride, workspacePath).body();
+    }
+
+    /**
+     * A backend's answer to a tool call, with the HTTP status it came under: a body alone cannot tell an answer
+     * from a refusal.
+     *
+     * @param status the HTTP status
+     * @param body the JSON-RPC response, its SSE framing stripped
+     */
+    record ToolResponse(int status, String body)
+    {
+    }
+
+    /**
+     * As {@link #callToolBlocking(String, JsonObject, int)}, keeping the HTTP status of the answer.
+     *
+     * @param workspacePath the workspace the backend must confirm first, or {@code null}
+     */
+    ToolResponse callTool(String toolName, JsonObject arguments, int timeoutSecondsOverride, String workspacePath)
+        throws IOException, InterruptedException
+    {
         JsonObject params = new JsonObject();
         params.addProperty("name", toolName); //$NON-NLS-1$
         params.add("arguments", arguments == null ? new JsonObject() : arguments); //$NON-NLS-1$
@@ -986,7 +1072,7 @@ public final class Backend
         HttpResponse<InputStream> response =
             sendWithStaleSessionRetry(buildJsonRpcRequest("tools/call", params), null, effectiveTimeoutSeconds, //$NON-NLS-1$
                 workspacePath, null, null);
-        return readToolResponse(response, toolName);
+        return new ToolResponse(response.statusCode(), readToolResponse(response, toolName));
     }
 
     private String readToolResponse(HttpResponse<InputStream> response, String toolName) throws IOException

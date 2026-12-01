@@ -171,8 +171,13 @@ public final class RouterTools
     {
         Map<String, List<Integer>> duplicates = registry.duplicateProjects();
         JsonArray backends = new JsonArray();
+        JsonArray unansweredJson = new JsonArray();
         for (BackendRegistry.BackendView view : registry.backendViews())
         {
+            if (!view.projectsKnown())
+            {
+                unansweredJson.add(view.backend().getPort());
+            }
             JsonObject backend = new JsonObject();
             backend.addProperty("port", view.backend().getPort()); //$NON-NLS-1$
             String authenticationError = view.backend().authenticationError();
@@ -227,12 +232,7 @@ public final class RouterTools
         // the output size cap, and the fix is a smaller project list rather than an upgrade.
         structured.add("truncatedBackends", truncatedJson); //$NON-NLS-1$
         // A third cause, and a passing one: the EDT did not answer the project listing, so the proxy does not
-        // know its projects and refuses to route a call that names only a project.
-        JsonArray unansweredJson = new JsonArray();
-        for (Integer port : unroutable.unanswered())
-        {
-            unansweredJson.add(port);
-        }
+        // know its projects and refuses to route a call that names only a project. Read with the backends above.
         structured.add("unansweredBackends", unansweredJson); //$NON-NLS-1$
         structured.add("duplicates", duplicatesJson); //$NON-NLS-1$
         structured.addProperty("lastRefreshMs", registry.lastRefreshMillis()); //$NON-NLS-1$

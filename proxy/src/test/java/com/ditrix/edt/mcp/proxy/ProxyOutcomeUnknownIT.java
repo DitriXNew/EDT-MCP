@@ -118,6 +118,33 @@ public class ProxyOutcomeUnknownIT
     }
 
     @Test
+    public void aWorkerInterruptedAfterItsCallWasSentAnswersOutcomeUnknown() throws Exception
+    {
+        String session = RecordingExchange.openSession(handler);
+        int scans = backend.listProjectsCount();
+        RecordingExchange call =
+            RecordingExchange.post(session, toolCallRequest(57, FakeBackend.TOOL_WAIT_FOR_CANCEL, PROJECT));
+        boolean[] interruptKept = new boolean[1];
+        Thread worker = new Thread(() -> {
+            call.handledBy(handler);
+            interruptKept[0] = Thread.currentThread().isInterrupted();
+        });
+        worker.start();
+        Await.until("the EDT runs the call", () -> backend.waitingCalls() == 1); //$NON-NLS-1$
+
+        worker.interrupt();
+        worker.join(10_000);
+
+        String answer = call.body();
+        assertEquals("a tool result the agent reads, not a bare 500: " + answer, List.of(200), call.headerWrites()); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("\"isError\":true")); //$NON-NLS-1$
+        assertTrue("the EDT had taken the call: " + answer, answer.contains("outcome is unknown") //$NON-NLS-1$ //$NON-NLS-2$
+            && answer.contains(":" + backend.getPort()) && answer.contains("before repeating")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the interrupt is kept for the worker's owner", interruptKept[0]); //$NON-NLS-1$
+        assertEquals("an interrupted worker tells nothing about the EDT: no rescan", scans, backend.listProjectsCount()); //$NON-NLS-1$
+    }
+
+    @Test
     public void aCallThatCannotConnectToItsEdtSaysNothingRan()
     {
         String session = RecordingExchange.openSession(handler);

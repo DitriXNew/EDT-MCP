@@ -31,7 +31,25 @@ import com.sun.net.httpserver.HttpPrincipal;
  */
 final class RecordingExchange extends HttpExchange
 {
-    private final Headers requestHeaders = new Headers();
+    private final AtomicReference<Runnable> whenSessionIsCheckedAgain = new AtomicReference<>();
+    private final AtomicInteger sessionHeaderReads = new AtomicInteger();
+    private final List<Long> headerLengths = new CopyOnWriteArrayList<>();
+    private final Headers requestHeaders = new Headers()
+    {
+        @Override
+        public String getFirst(String key)
+        {
+            if ("Mcp-Session-Id".equals(key) && sessionHeaderReads.incrementAndGet() == 2) //$NON-NLS-1$
+            {
+                Runnable action = whenSessionIsCheckedAgain.getAndSet(null);
+                if (action != null)
+                {
+                    action.run();
+                }
+            }
+            return super.getFirst(key);
+        }
+    };
     private final Headers responseHeaders = new Headers();
     private final String method;
     private final InputStream requestBody;
@@ -137,6 +155,26 @@ final class RecordingExchange extends HttpExchange
         return this;
     }
 
+    /**
+     * Runs {@code action} once, on the handler's thread, when the handler reads the session header a second time:
+     * after it looked the session up and found it open, and before it acts on the request - where a
+     * {@code DELETE} of that session can slip in.
+     */
+    RecordingExchange whenSessionIsCheckedAgain(Runnable action)
+    {
+        whenSessionIsCheckedAgain.set(action);
+        return this;
+    }
+
+    /**
+     * @return the response length passed with each attempt to write response headers: {@code -1} for no body,
+     *         {@code 0} for a chunked one
+     */
+    List<Long> headerLengths()
+    {
+        return List.copyOf(headerLengths);
+    }
+
     /** @return the status of every attempt to write response headers, in order - one per writer */
     List<Integer> headerWrites()
     {
@@ -235,6 +273,7 @@ final class RecordingExchange extends HttpExchange
     public void sendResponseHeaders(int code, long responseLength) throws IOException
     {
         headerWrites.add(code);
+        headerLengths.add(responseLength);
         if (clientGoneAtHeaders)
         {
             throw new IOException("Broken pipe"); //$NON-NLS-1$

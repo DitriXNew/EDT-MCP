@@ -7,7 +7,6 @@
 package com.ditrix.edt.mcp.proxy;
 
 import java.util.List;
-import java.util.Map;
 
 import com.google.gson.JsonObject;
 
@@ -120,11 +119,10 @@ public final class ProjectRouter
             {
                 if (workspace != null)
                 {
+                    // The listing goes to the backend selected here: selecting again later, from another
+                    // snapshot, could list a workspace this selection would have refused as ambiguous.
                     RouteResult selected = routeScoped(null, workspace);
-                    if (selected.kind == RouteResult.Kind.ERROR)
-                    {
-                        return selected;
-                    }
+                    return selected.kind == RouteResult.Kind.ERROR ? selected : RouteResult.fanOut(selected.backend);
                 }
                 return RouteResult.fanOut();
             }
@@ -155,11 +153,12 @@ public final class ProjectRouter
         {
             return rescanned;
         }
+        List<BackendRegistry.BackendView> views = registry.backendViews();
         return RouteResult.error((project == null ? "No running EDT instance matches" //$NON-NLS-1$
             : "No running EDT instance serves project '" + project + "'") //$NON-NLS-1$ //$NON-NLS-2$
             + (workspace == null ? "" : " in workspacePath '" + workspace + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + ". Live backends: " + describeLiveBackends() //$NON-NLS-1$
-            + describeUnansweredBackends()
+            + ". Live backends: " + describeLiveBackends(views) //$NON-NLS-1$
+            + describeUnansweredBackends(views)
             + describeUnsupportedBackends()
             + describeAuthenticationFailures()
             + (workspace == null ? "" : ". Copy workspacePath exactly from list_projects or router_status; " //$NON-NLS-1$ //$NON-NLS-2$
@@ -198,15 +197,21 @@ public final class ProjectRouter
         return note.toString();
     }
 
+    /** The ports, of the backends one snapshot saw, whose project listing got no answer. */
+    private static List<Integer> unansweredPorts(List<BackendRegistry.BackendView> views)
+    {
+        return views.stream().filter(view -> !view.projectsKnown()).map(view -> view.backend().getPort()).toList();
+    }
+
     /**
      * A clause naming the live backends whose project listing got no answer, or {@code ""} when every one
      * answered: "projects: none" would be wrong for them.
      *
      * @return the clause to append to a routing error, possibly empty
      */
-    private String describeUnansweredBackends()
+    private static String describeUnansweredBackends(List<BackendRegistry.BackendView> views)
     {
-        List<Integer> unanswered = registry.unroutableBackends().unanswered();
+        List<Integer> unanswered = unansweredPorts(views);
         return unanswered.isEmpty() ? "" : ". NOTE: the EDT instance(s) on port(s) " + joinPorts(unanswered) //$NON-NLS-1$ //$NON-NLS-2$
             + " did not answer the project listing (busy, or still starting), so their projects are unknown"; //$NON-NLS-1$
     }
@@ -233,7 +238,10 @@ public final class ProjectRouter
      */
     private RouteResult lookup(String project, String workspace)
     {
-        List<BackendRegistry.BackendView> candidates = registry.backendViews().stream()
+        // One read of the registry: who holds the project and whose answer is missing must come from the same
+        // snapshot, or a refresh in between could route a call that neither snapshot permits.
+        List<BackendRegistry.BackendView> views = registry.backendViews();
+        List<BackendRegistry.BackendView> candidates = views.stream()
             .filter(view -> project == null || view.projects().contains(project))
             .filter(view -> workspace == null || workspace.equals(view.workspacePath()))
             .toList();
@@ -252,7 +260,7 @@ public final class ProjectRouter
         {
             return null;
         }
-        List<Integer> unanswered = registry.unroutableBackends().unanswered();
+        List<Integer> unanswered = unansweredPorts(views);
         if (workspace == null && !unanswered.isEmpty())
         {
             // One EDT is known to hold the project, and another did not say what it holds. Routing on what is
@@ -289,24 +297,22 @@ public final class ProjectRouter
      * {@code :8765 (projects: Alpha, Beta); :8766 (projects: none)}, or {@code none}. A backend that did not
      * answer the project listing shows {@code projects: unknown}.
      */
-    private String describeLiveBackends()
+    private static String describeLiveBackends(List<BackendRegistry.BackendView> views)
     {
-        Map<Integer, List<String>> byPort = registry.projectsByPort();
-        List<Integer> unanswered = registry.unroutableBackends().unanswered();
-        if (byPort.isEmpty())
+        if (views.isEmpty())
         {
             return "none"; //$NON-NLS-1$
         }
         StringBuilder sb = new StringBuilder();
-        for (Map.Entry<Integer, List<String>> entry : byPort.entrySet())
+        for (BackendRegistry.BackendView view : views)
         {
             if (sb.length() > 0)
             {
                 sb.append("; "); //$NON-NLS-1$
             }
-            sb.append(':').append(entry.getKey()).append(" (projects: "); //$NON-NLS-1$
-            sb.append(unanswered.contains(entry.getKey()) ? "unknown" //$NON-NLS-1$
-                : entry.getValue().isEmpty() ? "none" : String.join(", ", entry.getValue())); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append(':').append(view.backend().getPort()).append(" (projects: "); //$NON-NLS-1$
+            sb.append(!view.projectsKnown() ? "unknown" //$NON-NLS-1$
+                : view.projects().isEmpty() ? "none" : String.join(", ", view.projects())); //$NON-NLS-1$ //$NON-NLS-2$
             sb.append(')');
         }
         return sb.toString();
@@ -347,7 +353,10 @@ public final class ProjectRouter
         /** The decision kind; never {@code null}. */
         public final Kind kind;
 
-        /** The target backend; non-{@code null} only for {@link Kind#BACKEND}. */
+        /**
+         * The target backend: always set for {@link Kind#BACKEND}; for {@link Kind#FAN_OUT_LIST_PROJECTS} the one
+         * backend a {@code workspacePath} selected, or {@code null} to list every live backend.
+         */
         public final Backend backend;
 
         /** The actionable error text; non-{@code null} only for {@link Kind#ERROR}. */
@@ -378,7 +387,18 @@ public final class ProjectRouter
          */
         public static RouteResult fanOut()
         {
-            return new RouteResult(Kind.FAN_OUT_LIST_PROJECTS, null, null);
+            return fanOut(null);
+        }
+
+        /**
+         * Creates the {@code list_projects} decision for one selected backend.
+         *
+         * @param only the backend a workspace selected, or {@code null} for every live backend
+         * @return the FAN_OUT_LIST_PROJECTS decision
+         */
+        static RouteResult fanOut(Backend only)
+        {
+            return new RouteResult(Kind.FAN_OUT_LIST_PROJECTS, only, null);
         }
 
         /**

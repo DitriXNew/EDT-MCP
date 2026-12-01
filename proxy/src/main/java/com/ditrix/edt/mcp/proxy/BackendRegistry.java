@@ -140,7 +140,7 @@ public final class BackendRegistry
      * For every port in {@code scanFrom..scanTo} (inclusive): probe {@code /health}; when
      * live, fetch the backend's project names via {@code list_projects}. A backend whose
      * project list cannot be fetched stays LIVE (it is still reachable for unscoped calls and
-     * fan-out) with its projects UNKNOWN - not "none": see {@link UnroutableBackends#unanswered()}.
+     * fan-out) with its projects UNKNOWN - not "none": see {@link BackendView#projectsKnown()}.
      * The new snapshot replaces the old one in a single volatile write, so readers never observe
      * a half-updated registry.
      * <p>
@@ -291,12 +291,37 @@ public final class BackendRegistry
         for (Backend backend : current.live)
         {
             views.add(new BackendView(backend, current.workspaces.get(backend.getPort()),
-                current.projectsByPort.get(backend.getPort())));
+                current.projectsByPort.get(backend.getPort()), !current.unanswered.contains(backend.getPort())));
+        }
+        Runnable afterRead = afterViewsReadForTest;
+        if (afterRead != null)
+        {
+            afterRead.run();
         }
         return List.copyOf(views);
     }
 
-    record BackendView(Backend backend, String workspacePath, List<String> projects)
+    /**
+     * Test seam: runs right after {@link #backendViews()} has read its snapshot, so a test can publish another
+     * one at exactly that point - what a refresh does to a caller that reads the registry twice.
+     */
+    volatile Runnable afterViewsReadForTest;
+
+    /**
+     * One live backend as one snapshot saw it.
+     *
+     * @param backend the backend
+     * @param workspacePath the workspace it reported, or {@code null}
+     * @param projects the projects it listed
+     * @param projectsKnown {@code false} when its last project listing got no answer - a timeout, a broken
+     *            connection, a refused request, a tool error such as "EDT is busy". Its projects are then UNKNOWN,
+     *            which is not "none": it may hold a project that another backend is known to hold, so a call
+     *            naming only that project cannot be routed safely. Carried with the view, so that a routing
+     *            decision reads "who holds it" and "whose answer is missing" from the same snapshot. One answered
+     *            listing makes it {@code true} again; a backend whose {@code /health} stops answering is not live
+     *            at all, and one that refuses the proxy's credentials is known to serve nothing.
+     */
+    record BackendView(Backend backend, String workspacePath, List<String> projects, boolean projectsKnown)
     {
     }
 
@@ -360,7 +385,7 @@ public final class BackendRegistry
     }
 
     /**
-     * The unroutable-backend classifications taken from ONE snapshot.
+     * Both unroutable-backend classifications taken from ONE snapshot.
      * <p>
      * Reading {@link #unsupportedBackends()} and {@link #truncatedBackends()} separately can straddle
      * a refresh and report the same port in both lists, which would tell the operator two different
@@ -371,7 +396,7 @@ public final class BackendRegistry
     public UnroutableBackends unroutableBackends()
     {
         Snapshot current = snapshot;
-        return new UnroutableBackends(current.unsupported, current.truncated, current.unanswered);
+        return new UnroutableBackends(current.unsupported, current.truncated);
     }
 
     /** The ports that cannot serve routing, by cause - see {@link #unroutableBackends()}. */
@@ -379,27 +404,11 @@ public final class BackendRegistry
     {
         private final List<Integer> unsupported;
         private final List<Integer> truncated;
-        private final List<Integer> unanswered;
 
-        private UnroutableBackends(List<Integer> unsupported, List<Integer> truncated, List<Integer> unanswered)
+        private UnroutableBackends(List<Integer> unsupported, List<Integer> truncated)
         {
             this.unsupported = unsupported;
             this.truncated = truncated;
-            this.unanswered = unanswered;
-        }
-
-        /**
-         * Live backends whose last project listing got no answer - a timeout, a broken connection, a tool error
-         * such as "EDT is busy". Their projects are UNKNOWN, which is not "none": such an EDT may hold a project
-         * that another one is known to hold, so a call naming only that project cannot be routed safely. One
-         * answered listing takes a backend off this list; one whose {@code /health} stops answering is not live
-         * at all, and one that refuses the proxy's credentials is not on it either - nothing is routed there.
-         *
-         * @return the ascending ports, possibly empty
-         */
-        public List<Integer> unanswered()
-        {
-            return unanswered;
         }
 
         /** @return ports whose plugin has no machine project list at all */
@@ -568,7 +577,7 @@ public final class BackendRegistry
 
     /**
      * Fetches a backend's project names via {@code list_projects}, defensively: any
-     * transport failure or tool error yields {@link ProjectsProbe#unanswered()} and the backend
+     * transport failure, refused request or tool error yields {@link ProjectsProbe#unanswered()} and the backend
      * stays live. Bounded by the SHORT discovery timeout rather than the backend's own end-user
      * {@link ProxyConfig#backendTimeoutSeconds} - a backend that answers {@code /health} but
      * hangs on this call must not be able to stall the whole scan.
@@ -587,7 +596,16 @@ public final class BackendRegistry
             // such a backend is reported as an unsupported plugin version instead.
             JsonObject arguments = new JsonObject();
             arguments.addProperty(ARG_FORMAT, FORMAT_JSON);
-            String raw = backend.callToolBlocking("list_projects", arguments, timeoutSeconds); //$NON-NLS-1$
+            Backend.ToolResponse response = backend.callTool("list_projects", arguments, timeoutSeconds, null); //$NON-NLS-1$
+            String raw = response.body();
+            if (response.status() / 100 != 2 || Json.isJsonRpcError(raw))
+            {
+                // The request itself was refused - an HTTP failure, a JSON-RPC error. That says nothing about the
+                // plugin's version and nothing about the workspace: the listing went unanswered.
+                LOGGER.log(Level.FINE, "list_projects(format=json) was refused on backend :" + backend.getPort() //$NON-NLS-1$
+                    + " (HTTP " + response.status() + ") - its projects are unknown"); //$NON-NLS-1$ //$NON-NLS-2$
+                return ProjectsProbe.unanswered();
+            }
             if (isToolError(raw))
             {
                 // A CURRENT plugin can fail this call transiently (its own ToolResult.error - "EDT is busy"

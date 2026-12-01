@@ -89,6 +89,27 @@ public class UnknownOwnershipIT
     }
 
     @Test
+    public void aListingRefusedAsARequestLeavesTheEdtsProjectsUnknownNotItsPluginUnsupported()
+    {
+        for (int httpStatus : new int[] { 200, 503 })
+        {
+            // Not a tool that ran and failed: the request itself is refused - with a JSON-RPC error under HTTP 200,
+            // or with an HTTP failure and no JSON-RPC message at all.
+            backendB.setListProjectsRefusal(httpStatus);
+            String status = call("router_refresh", new JsonObject()); //$NON-NLS-1$
+            assertTrue("HTTP " + httpStatus + " - unknown, not an old plugin: " + status, //$NON-NLS-1$ //$NON-NLS-2$
+                status.contains("\"unansweredBackends\":[" + backendB.getPort() + "]") //$NON-NLS-1$ //$NON-NLS-2$
+                    && status.contains("\"unsupportedBackends\":[]")); //$NON-NLS-1$
+
+            String refused = call(ECHO, project(SHARED));
+
+            assertTrue("HTTP " + httpStatus + " - refused, not routed: " + refused, //$NON-NLS-1$ //$NON-NLS-2$
+                refused.contains("\"isError\":true")); //$NON-NLS-1$
+            assertTrue("the call reached no EDT", backendA.toolCallSessions(ECHO).isEmpty()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
     public void anExplicitWorkspaceStillRoutesWhileAnotherEdtsProjectsAreUnknown()
     {
         backendB.setFailingListProjects(true);

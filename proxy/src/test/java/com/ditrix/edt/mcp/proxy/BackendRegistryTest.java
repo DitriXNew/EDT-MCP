@@ -157,8 +157,7 @@ public class BackendRegistryTest
         registry.refresh();
 
         assertEquals("both are live", 2, registry.live().size()); //$NON-NLS-1$
-        assertEquals("the silent one's projects are unknown", List.of(ports[1]), //$NON-NLS-1$
-            registry.unroutableBackends().unanswered());
+        assertEquals("the silent one's projects are unknown", List.of(ports[1]), unansweredPorts(registry)); //$NON-NLS-1$
         ProjectRouter.RouteResult refused = new ProjectRouter(registry).route("tools/call", request); //$NON-NLS-1$
         assertEquals("not routed to the one backend known to hold the project", //$NON-NLS-1$
             ProjectRouter.RouteResult.Kind.ERROR, refused.kind);
@@ -169,7 +168,7 @@ public class BackendRegistryTest
         backendTwo.setProjects("Other"); //$NON-NLS-1$
         registry.refresh();
 
-        assertTrue("an answered listing makes it known again", registry.unroutableBackends().unanswered().isEmpty()); //$NON-NLS-1$
+        assertTrue("an answered listing makes it known again", unansweredPorts(registry).isEmpty()); //$NON-NLS-1$
         ProjectRouter.RouteResult routed = new ProjectRouter(registry).route("tools/call", request); //$NON-NLS-1$
         assertEquals(ProjectRouter.RouteResult.Kind.BACKEND, routed.kind);
         assertEquals(ports[0], routed.backend.getPort());
@@ -343,6 +342,13 @@ public class BackendRegistryTest
         com.google.gson.JsonObject response = new com.google.gson.JsonObject();
         response.add("result", result); //$NON-NLS-1$
         return response.toString();
+    }
+
+    /** The ports of the live backends whose project listing got no answer. */
+    private static List<Integer> unansweredPorts(BackendRegistry registry)
+    {
+        return registry.backendViews().stream().filter(view -> !view.projectsKnown())
+            .map(view -> view.backend().getPort()).toList();
     }
 
     private static ProxyConfig scanningConfig(int from, int to)

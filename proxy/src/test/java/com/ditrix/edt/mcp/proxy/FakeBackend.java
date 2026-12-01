@@ -71,6 +71,8 @@ public final class FakeBackend
     private volatile Runnable afterNextListProjects;
     private volatile boolean brokenListProjects;
     private volatile boolean failingListProjects;
+    private volatile int listProjectsRefusalStatus;
+    private volatile CountDownLatch deleteGate;
     private volatile long listProjectsDelayMillis;
 
     private HttpServer server;
@@ -274,6 +276,29 @@ public final class FakeBackend
     }
 
     /**
+     * Makes {@code tools/call list_projects} refuse the request itself - not a tool that ran and failed. With
+     * {@code 200} the refusal is a JSON-RPC {@code error}; with any other status it is that HTTP status and a
+     * body that is no JSON-RPC message at all. {@code 0} restores the normal answer.
+     *
+     * @param httpStatus the HTTP status of the refusal, e.g. 200 or 503
+     */
+    void setListProjectsRefusal(int httpStatus)
+    {
+        this.listProjectsRefusalStatus = httpStatus;
+    }
+
+    /**
+     * Holds every {@code DELETE /mcp} before it is recorded, until the returned latch is counted down: a backend
+     * that is slow to close a session.
+     */
+    CountDownLatch holdDeletes()
+    {
+        CountDownLatch gate = new CountDownLatch(1);
+        deleteGate = gate;
+        return gate;
+    }
+
+    /**
      * Delays every {@code tools/call list_projects} response by the given number of
      * milliseconds (0 = no delay, the default) before answering - simulates a backend that
      * answers {@code /health} promptly but hangs on a tool call, for testing the registry's
@@ -414,6 +439,18 @@ public final class FakeBackend
             if ("DELETE".equals(exchange.getRequestMethod()))
             {
                 String closing = exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID);
+                CountDownLatch held = deleteGate;
+                if (held != null)
+                {
+                    try
+                    {
+                        held.await(30, TimeUnit.SECONDS);
+                    }
+                    catch (InterruptedException e)
+                    {
+                        Thread.currentThread().interrupt();
+                    }
+                }
                 if (closing != null)
                 {
                     liveSessions.remove(closing);
@@ -567,6 +604,17 @@ public final class FakeBackend
             if (brokenListProjects)
             {
                 sendSseRaw(exchange, "this-is-not-json");
+                return;
+            }
+            int refusal = listProjectsRefusalStatus;
+            if (refusal == 200)
+            {
+                sendPlain(exchange, refusal, VALUE_APPLICATION_JSON, jsonRpcError(id, -32603, "EDT cannot take the request now"));
+                return;
+            }
+            if (refusal != 0)
+            {
+                sendPlain(exchange, refusal, "text/plain", "service unavailable");
                 return;
             }
             if (failingListProjects)

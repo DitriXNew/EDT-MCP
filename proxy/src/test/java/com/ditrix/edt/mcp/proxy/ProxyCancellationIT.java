@@ -121,6 +121,53 @@ public class ProxyCancellationIT
     }
 
     @Test
+    public void aCancellationThatIsNotAJsonRpcNotificationIsNeitherAppliedNorForwarded() throws Exception
+    {
+        McpTestClient client = connect();
+        CompletableFuture<HttpResponse<String>> call = client.sendAsync(waitingCall(18, PROJECT_A));
+        Await.until("the backend runs the call", () -> backendA.waitingCalls() == 1);
+
+        HttpResponse<String> answered = client.send(cancellation(18).replace("\"2.0\"", "\"1.0\"")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals("answered as the invalid request it is: " + answered.body(), 200, answered.statusCode());
+        assertTrue(answered.body(), answered.body().contains("-32600")); //$NON-NLS-1$
+        Thread.sleep(300);
+        assertTrue("nothing is forwarded", backendA.cancellations().isEmpty());
+        assertFalse("and the call goes on", call.isDone());
+
+        assertEmpty202(client.send(cancellation(18)));
+        assertEmpty202(call.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void aBackendThatIsSlowToCloseASessionDoesNotHoldUpAnotherClientsClose() throws Exception
+    {
+        McpTestClient slowOne = connect();
+        McpTestClient slowTwo = connect();
+        McpTestClient other = connect();
+        assertEquals(200, slowOne.send(echoCall(1, PROJECT_A)).statusCode());
+        assertEquals(200, slowTwo.send(echoCall(1, PROJECT_A)).statusCode());
+        assertEquals(200, other.send(echoCall(1, PROJECT_B)).statusCode());
+        String otherOnB = backendB.toolCallSessions(ECHO).get(0);
+        java.util.concurrent.CountDownLatch slow = backendA.holdDeletes();
+        try
+        {
+            // Two clients' DELETEs hang at backend A; a third client's goes to backend B.
+            assertEquals(200, slowOne.delete().statusCode());
+            assertEquals(200, slowTwo.delete().statusCode());
+            assertEquals(200, other.delete().statusCode());
+
+            Await.until("backend B hears of its closed session while backend A is still busy with others",
+                () -> backendB.deletedSessions().equals(List.of(otherOnB)));
+            assertTrue("backend A has not finished its DELETE", backendA.deletedSessions().isEmpty());
+        }
+        finally
+        {
+            slow.countDown();
+        }
+    }
+
+    @Test
     public void twoClientsWithTheSameIdCannotCancelEachOther() throws Exception
     {
         McpTestClient first = connect();

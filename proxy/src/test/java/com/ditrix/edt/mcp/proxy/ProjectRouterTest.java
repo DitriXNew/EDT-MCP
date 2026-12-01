@@ -223,6 +223,46 @@ public class ProjectRouterTest
     }
 
     @Test
+    public void testARefreshBetweenTwoRegistryReadsCannotRouteACallNeitherSnapshotPermits()
+    {
+        BackendRegistry registry = newRegistry(8765, 8766);
+        Backend first = backend(8765);
+        Backend second = backend(8766);
+        // Before the refresh: the first backend holds the project and the second did not say what it holds.
+        registry.installStateForTest(List.of(first, second), Map.of("Alpha", List.of(first)), List.of(8766), //$NON-NLS-1$
+            Map.of());
+        // After it: both hold the project. Either way the call must not be routed.
+        registry.afterViewsReadForTest = () -> {
+            registry.afterViewsReadForTest = null;
+            registry.installStateForTest(List.of(first, second), Map.of("Alpha", List.of(first, second)), List.of(), //$NON-NLS-1$
+                Map.of());
+        };
+
+        ProjectRouter.RouteResult result = new ProjectRouter(registry)
+            .route(METHOD_TOOLS_CALL, toolCallRequest("some_tool", projectArgs("projectName", "Alpha"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+        assertEquals("one snapshot says unknown, the other says ambiguous: neither routes it", //$NON-NLS-1$
+            ProjectRouter.RouteResult.Kind.ERROR, result.kind);
+    }
+
+    @Test
+    public void testAWorkspaceScopedListProjectsCarriesTheBackendItSelected()
+    {
+        BackendRegistry registry = newRegistry(8765, 8766);
+        Backend first = backend(8765);
+        Backend second = backend(8766);
+        registry.installStateForTest(List.of(first, second), Map.of(), List.of(), Map.of(8765, "/work/a", 8766, "/work/b")); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject arguments = new JsonObject();
+        arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, "/work/b"); //$NON-NLS-1$
+
+        ProjectRouter.RouteResult result = new ProjectRouter(registry)
+            .route(METHOD_TOOLS_CALL, toolCallRequest(ProjectRouter.TOOL_LIST_PROJECTS, arguments));
+
+        assertEquals(ProjectRouter.RouteResult.Kind.FAN_OUT_LIST_PROJECTS, result.kind);
+        assertSame("the listing goes to the backend the route selected, not to a later lookup", second, result.backend); //$NON-NLS-1$
+    }
+
+    @Test
     public void testExplicitWorkspaceRoutesWhileALiveBackendDidNotAnswerTheProjectListing()
     {
         BackendRegistry registry = newRegistry(8765, 8766);

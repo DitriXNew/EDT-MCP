@@ -263,7 +263,8 @@ following redirects or using the JVM's default HTTP proxy selector.
 On startup, and then every `--refresh` seconds, the proxy scans localhost ports in the
 `--scan` range, probes `GET /health` on each, and calls `list_projects` on every live
 backend to build the *project → backend* routing table. A backend whose `list_projects`
-gets no answer - a timeout, a broken connection, a tool error such as "EDT is busy" - stays
+gets no answer - a timeout, a broken connection, a refused request (an HTTP failure or a
+JSON-RPC error), a tool error such as "EDT is busy" - stays
 registered (it still serves unscoped calls and fan-out), but its projects are **unknown**, not
 "none": `router_status` lists it under `unansweredBackends` until a later scan gets an answer,
 and project-only routing is held back meanwhile (see the rules below). A backend whose
@@ -332,6 +333,8 @@ the additional argument.
   the next eligible backend is tried, then the last cached descriptors. With no cache
   and no eligible donor, authentication failures remain explicit in the response.
 - `notifications/*` — accepted with `202`, mirroring the plugin; never shed by the overload check.
+  A `notifications/cancelled` takes effect only as a JSON-RPC 2.0 notification (`"jsonrpc":"2.0"`, no `id`);
+  anything else under that method name cancels nothing and is answered as an invalid request (`-32600`).
   A `notifications/cancelled` is also forwarded to the backend that runs the named `tools/call`, with
   the client's own request id; if the cancellation wins over the result, the backend ends that call and
   its request ends with an empty `202`, otherwise the result is relayed as usual.
@@ -350,7 +353,9 @@ the additional argument.
   client to, so request ids - which only their client keeps unique - stay unique on the backend, and a
   cancellation can only reach a call of the client that sent it. `DELETE /mcp` closes the client's
   backend sessions too, at once - also one a call of that client still waits on, which is what takes a
-  call out of EDT's wait queue. A request of the closed session that the proxy has not sent yet is
+  call out of EDT's wait queue. Those DELETEs and the forwarded cancellations leave the request threads
+  through one bounded pool (4 threads, 256 waiting), so one slow EDT does not hold up the others; past
+  that bound a notification is dropped and logged. A request of the closed session that the proxy has not sent yet is
   answered `404` and never sent; no backend session is opened or reopened for it. The proxy's own
   traffic (discovery, `tools/list`, the `list_projects` fan-out) uses a session of its own.
 - Concurrency: at most 28 requests wait on backends at once - tool calls, the `list_projects` fan-out,

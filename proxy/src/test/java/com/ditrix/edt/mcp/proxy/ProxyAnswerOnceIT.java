@@ -201,6 +201,70 @@ public class ProxyAnswerOnceIT
     }
 
     @Test
+    public void aCancellationThatIsNotAJsonRpcNotificationCancelsNothing()
+    {
+        String session = openSession();
+        String valid = cancellationRequest(39);
+        String[] invalid = {
+            valid.replace("\"jsonrpc\":\"2.0\"", "\"jsonrpc\":\"1.0\""), //$NON-NLS-1$ //$NON-NLS-2$
+            valid.replace("\"jsonrpc\":\"2.0\",", ""), //$NON-NLS-1$ //$NON-NLS-2$
+            valid.replace("\"jsonrpc\":\"2.0\"", "\"jsonrpc\":2.0"), //$NON-NLS-1$ //$NON-NLS-2$
+            valid.replace("\"jsonrpc\":\"2.0\"", "\"jsonrpc\":\"2.0\",\"id\":5"), //$NON-NLS-1$ //$NON-NLS-2$
+            valid.replace("\"jsonrpc\":\"2.0\"", "\"jsonrpc\":\"2.0\",\"id\":null"), //$NON-NLS-1$ //$NON-NLS-2$
+        };
+        for (String message : invalid)
+        {
+            RecordingExchange answer = RecordingExchange.post(session, message);
+            handle(answer);
+
+            assertEquals(message + " leaves no mark", 0, handler.cancellationMarkCount()); //$NON-NLS-1$
+            assertEquals(message, List.of(200), answer.headerWrites());
+            assertTrue(message + " is answered as an invalid request: " + answer.body(), //$NON-NLS-1$
+                answer.body().contains("-32600")); //$NON-NLS-1$
+        }
+        // The call it named was never cancelled.
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(39, ECHO, PROJECT_A));
+        handle(call);
+        assertEquals(List.of(200), call.headerWrites());
+        assertEquals(1, backendA.toolCallSessions(ECHO).size());
+
+        RecordingExchange acknowledged = RecordingExchange.post(session, valid);
+        handle(acknowledged);
+        assertEquals("a notification gets its empty 202", List.of(202), acknowledged.headerWrites()); //$NON-NLS-1$
+        assertEquals(1, handler.cancellationMarkCount());
+    }
+
+    @Test
+    public void aCancellationThatRacesTheClosingOfItsSessionLeavesNoMark()
+    {
+        String session = openSession();
+        // The session is found open, and closed before the cancellation is applied.
+        RecordingExchange cancellation = RecordingExchange.post(session, cancellationRequest(40))
+            .whenSessionIsCheckedAgain(() -> handle(RecordingExchange.delete(session)));
+
+        handle(cancellation);
+
+        assertEquals("the ids of a closed session can no longer arrive", 0, handler.cancellationMarkCount()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aCallItsBackendEndedWithAnEmpty202IsRelayedAsOneWithoutABody() throws Exception
+    {
+        String session = openSession();
+        RecordingExchange call =
+            RecordingExchange.post(session, toolCallRequest(41, FakeBackend.TOOL_WAIT_FOR_CANCEL, PROJECT_A));
+        Thread worker = new Thread(() -> handle(call));
+        worker.start();
+        Await.until("the backend runs the call", () -> backendA.waitingCalls() == 1); //$NON-NLS-1$
+
+        handle(RecordingExchange.post(session, cancellationRequest(41)));
+        worker.join(10_000);
+
+        assertEquals(List.of(202), call.headerWrites());
+        assertEquals("no body, as the proxy's own empty 202 - not a chunked one", List.of(-1L), call.headerLengths()); //$NON-NLS-1$
+    }
+
+    @Test
     public void closingASessionDropsTheCancellationsThatWaitedForItsCalls()
     {
         String closing = openSession();
