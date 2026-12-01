@@ -34,6 +34,7 @@ import org.eclipse.emf.ecore.EReference;
 import org.eclipse.swt.widgets.Display;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -53,8 +54,11 @@ import com.ditrix.edt.mcp.server.utils.InvalidFileCharacters;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
+import com.ditrix.edt.mcp.server.utils.ModuleRollback;
+import com.ditrix.edt.mcp.server.utils.NewMarkerGate;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.RejectLevel;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
@@ -87,6 +91,9 @@ public class WriteModuleSourceTool implements IMcpTool
     private static final String FROM_MODULE_PATH = "fromModulePath"; //$NON-NLS-1$
     private static final String METHOD_NAMES = "methodNames"; //$NON-NLS-1$
     private static final String AWAIT_MARKERS = "awaitMarkers"; //$NON-NLS-1$
+    /** Undo the write when it adds markers of this severity or higher (#1067). */
+    private static final String REJECT_ON_NEW_MARKERS = "rejectOnNewMarkers"; //$NON-NLS-1$
+    private static final String REJECT_SOURCE = "rejectOnNewMarkersSource"; //$NON-NLS-1$
     /** The revision token read_module_source reports; a write answers it for the text it wrote (#978). */
     private static final String CONTENT_HASH = "contentHash"; //$NON-NLS-1$
 
@@ -105,6 +112,9 @@ public class WriteModuleSourceTool implements IMcpTool
     /** The platform calls of the marker observation (#1067); only a test replaces them. */
     private final ModuleMarkers.Environment markerEnvironment;
 
+    /** The default of {@code rejectOnNewMarkers} when a call does not pass it (#1067): the Preferences, else none. */
+    private final Supplier<RejectLevel> preferenceLevel;
+
     /** The tool over the live EDT. */
     public WriteModuleSourceTool()
     {
@@ -119,7 +129,27 @@ public class WriteModuleSourceTool implements IMcpTool
      */
     WriteModuleSourceTool(ModuleMarkers.Environment markerEnvironment)
     {
+        this(markerEnvironment, WriteModuleSourceTool::levelFromPreferences);
+    }
+
+    /**
+     * The tool over any platform seam of the marker observation and of the Preferences default of
+     * {@code rejectOnNewMarkers}; package-visible for tests.
+     *
+     * @param markerEnvironment the platform calls of the marker observation
+     * @param preferenceLevel the level the Preferences name; read once per call
+     */
+    WriteModuleSourceTool(ModuleMarkers.Environment markerEnvironment, Supplier<RejectLevel> preferenceLevel)
+    {
         this.markerEnvironment = markerEnvironment;
+        this.preferenceLevel = preferenceLevel;
+    }
+
+    private static RejectLevel levelFromPreferences()
+    {
+        RejectLevel level = RejectLevel.fromWire(
+            ToolParameterSettings.getInstance().getChoiceValue(NAME, REJECT_ON_NEW_MARKERS));
+        return level == null ? RejectLevel.NONE : level;
     }
 
     @Override
@@ -192,6 +222,11 @@ public class WriteModuleSourceTool implements IMcpTool
                 + "and deleteMethods/deleteModule.") //$NON-NLS-1$
             .booleanProperty(AWAIT_MARKERS,
                 "Wait for EDT's validation and return the module's markers (default true); false returns at once.") //$NON-NLS-1$
+            .enumProperty(REJECT_ON_NEW_MARKERS,
+                "Undo the write when it adds EDT markers of this severity or higher to the module: errors " //$NON-NLS-1$
+                    + "(ERRORS/BLOCKER/CRITICAL), major (+MAJOR), all. Default none, or the Preferences " //$NON-NLS-1$
+                    + "setting. Needs awaitMarkers.", //$NON-NLS-1$
+                RejectLevel.wires().toArray(new String[0]))
             .build();
     }
 
@@ -270,6 +305,15 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return argError;
         }
+
+        RejectSetting reject = resolveRejectSetting(req.rejectOnNewMarkers, req.awaitMarkers, req.isDeleteModule(),
+            preferenceLevel);
+        if (reject.error != null)
+        {
+            return reject.error;
+        }
+        req.rejectLevel = reject.level;
+        req.rejectFromPreferences = reject.fromPreferences;
 
         // 3. Resolve the module target.
         ModuleTargetResult target = resolveModuleTarget(req.modulePath, req.objectName,
@@ -527,6 +571,12 @@ public class WriteModuleSourceTool implements IMcpTool
         final String expectedHash;
         /** Whether to wait for EDT's validation and report the module's markers (#1067). */
         final boolean awaitMarkers;
+        /** The {@code rejectOnNewMarkers} the caller sent, or {@code null} (#1067). */
+        final String rejectOnNewMarkers;
+        /** The effective level, set by {@link #executeObserved} once the arguments passed. */
+        RejectLevel rejectLevel = RejectLevel.NONE;
+        /** Whether {@link #rejectLevel} comes from the Preferences and not from the call. */
+        boolean rejectFromPreferences;
         /** The module the methods are copied from, or {@code null} (#978). */
         final String fromModulePath;
         /** The names sent in {@code methodNames}, trimmed (blank entries kept, to be refused), or {@code null}. */
@@ -562,6 +612,8 @@ public class WriteModuleSourceTool implements IMcpTool
             this.overwrite = JsonUtils.extractBooleanArgument(params, "overwrite", false); //$NON-NLS-1$
             this.expectedHash = JsonUtils.extractStringArgument(params, "expectedHash"); //$NON-NLS-1$
             this.awaitMarkers = JsonUtils.extractBooleanArgument(params, AWAIT_MARKERS, true);
+            String reject = JsonUtils.extractStringArgument(params, REJECT_ON_NEW_MARKERS);
+            this.rejectOnNewMarkers = reject == null || reject.isEmpty() ? null : reject;
         }
 
         static WriteRequest from(Map<String, String> params)
@@ -718,6 +770,11 @@ public class WriteModuleSourceTool implements IMcpTool
         // plan - the replaced fragment, the appended text, the repeated-method-name verdict - is judged against the
         // text the file holds under the rule, so an edit saved after the first read is neither overwritten nor
         // left out of the duplicate check.
+        boolean guarded = req.rejectLevel != RejectLevel.NONE;
+        // What a rollback needs (#1067), taken in the very operation that writes: the raw bytes the write replaces,
+        // then the stamp it leaves. Only when the call asks for a check; with none nothing is read for it.
+        ModuleRollback.Snapshot[] rollbackSnapshot = new ModuleRollback.Snapshot[1];
+        List<IFolder> createdFolders = new ArrayList<>();
         if (fileExists)
         {
             WritePlan[] locked = new WritePlan[1];
@@ -745,9 +802,17 @@ public class WriteModuleSourceTool implements IMcpTool
                     // After the final plan and right before setContents: the rule excludes other workspace
                     // writers, so no save can land between this check and the write. Non-blocking probes only -
                     // no wait, no job and no marker read under the rule.
+                    // The raw bytes the write replaces, read under this very rule and only kept when they decode to
+                    // the text the plan was built from; otherwise no rollback is offered (decision: undecided).
+                    byte[] before = guarded ? readBeforeBytes(file, current.readHash) : null;
                     markers.confirmBaseline();
                     mutationEntered.set(true);
                     writtenHash.set(writeFile(file, current.newLines, current.hasBom, fileExists, current.lineDelimiter));
+                    if (before != null)
+                    {
+                        rollbackSnapshot[0] = ModuleRollback.Snapshot.existing(before, current.readHash,
+                            file.getModificationStamp(), writtenHash.get());
+                    }
                     mutationCommitted.set(true);
                 }
                 catch (Exception e)
@@ -773,8 +838,16 @@ public class WriteModuleSourceTool implements IMcpTool
         else
         {
             // Write file (the mutating step — kept inline under the passed guards)
+            if (guarded)
+            {
+                createdFolders.addAll(missingParentFolders(file));
+            }
             mutationEntered.set(true);
             writtenHash.set(writeFile(file, plan.newLines, plan.hasBom, fileExists, plan.lineDelimiter));
+            if (guarded)
+            {
+                rollbackSnapshot[0] = ModuleRollback.Snapshot.created(file.getModificationStamp(), writtenHash.get());
+            }
             // IFile.setContents/create has returned: any later exception is response work after the
             // workspace mutation, not a refusal that left the module untouched.
             mutationCommitted.set(true);
@@ -793,17 +866,265 @@ public class WriteModuleSourceTool implements IMcpTool
         // answers as before. A dry run (#465) must skip this step - it changes the model and exports the
         // owner's .mdo.
         String contentHash = writtenHash.get();
-        return finishWrite(contentHash,
+        RejectSetting setting = new RejectSetting(req.rejectLevel, req.rejectFromPreferences, null);
+        // The wait for EDT's validation runs in the report: after the write, outside the modify rule and every
+        // transaction. The observation has been open across the adopted-module step too, so a build that failed
+        // while an adopted module's .mdo was exported is on its record.
+        Supplier<ModuleMarkers.Report> report = () -> markerReport(req.awaitMarkers, onUiThread(), req.modulePath,
+            () -> markers.report(WrittenObjectMarkers.VALIDATION_BUDGET_MS,
+                () -> moduleStillHolds(file, contentHash)));
+        return finishGuardedWrite(setting.level, rollbackSnapshot[0] != null, report,
+            () -> ModuleRollback.restore(rollbackSnapshot[0], ModuleRollback.platform(file, createdFolders)),
             () -> AdoptedModuleState.ensureExtended(file.getProject(), scope, file.getProjectRelativePath().toString()),
-            moduleState -> buildSuccessResponse(req.projectName, req.modulePath, req.mode, req.skipSyntaxCheck,
-                newLines, fileExists, totalOriginal, contentHash, normalizedCharacters, moduleState,
-                methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll),
-                // The wait for EDT's validation runs here: after the write and the adopted-module step, outside
-                // the modify rule and every transaction. The observation has been open across that step too, so
-                // a build that failed while an adopted module's .mdo was exported is on its record.
-                markerReport(req.awaitMarkers, onUiThread(), req.modulePath,
-                    () -> markers.report(WrittenObjectMarkers.VALIDATION_BUDGET_MS,
-                        () -> moduleStillHolds(file, contentHash)))));
+            contentHash, new GuardedResponses()
+            {
+                @Override
+                public String success(AdoptedModuleState.Result moduleState, ModuleMarkers.Report markerReport,
+                    NewMarkerGate.Decision decision)
+                {
+                    return buildSuccessResponse(req.projectName, req.modulePath, req.mode, req.skipSyntaxCheck,
+                        newLines, fileExists, totalOriginal, contentHash, normalizedCharacters, moduleState,
+                        methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll), markerReport,
+                        setting.level == RejectLevel.NONE ? null : new Guard(setting, decision, req.modulePath));
+                }
+
+                @Override
+                public String rejected(ModuleMarkers.Report markerReport, NewMarkerGate.Decision decision,
+                    ModuleRollback.Outcome outcome)
+                {
+                    return rejectedResponse(req.projectName, req.modulePath, req.mode, req.isCopy(), setting,
+                        markerReport, decision, outcome, rollbackSnapshot[0].beforeHash());
+                }
+            });
+    }
+
+    /** What {@code rejectOnNewMarkers} found for a write it KEPT (#1067). */
+    static final class Guard
+    {
+        private final RejectSetting setting;
+        private final NewMarkerGate.Decision decision;
+        private final String modulePath;
+
+        Guard(RejectSetting setting, NewMarkerGate.Decision decision, String modulePath)
+        {
+            this.setting = setting;
+            this.decision = decision;
+            this.modulePath = modulePath;
+        }
+
+        private String check()
+        {
+            switch (decision.kind())
+            {
+            case PASSED:
+                return "passed"; //$NON-NLS-1$
+            case SKIPPED:
+                return "skipped"; //$NON-NLS-1$
+            default:
+                return "undecided"; //$NON-NLS-1$
+            }
+        }
+
+        void putFrontMatter(FrontMatter fm)
+        {
+            fm.put(REJECT_ON_NEW_MARKERS, setting.level.wire())
+                .put(REJECT_SOURCE, setting.fromPreferences ? "preferences" : "parameter") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("newMarkerCheck", check()); //$NON-NLS-1$
+            if (decision.kind() == NewMarkerGate.Kind.UNDECIDED)
+            {
+                fm.put("newMarkerCheckReason", decision.reason().wire()); //$NON-NLS-1$
+            }
+        }
+
+        /** @return the sentence that says the check did not decide and the write was kept, or {@code null} */
+        String warning()
+        {
+            String level = REJECT_ON_NEW_MARKERS + "=" + setting.level.wire(); //$NON-NLS-1$
+            if (decision.kind() == NewMarkerGate.Kind.SKIPPED)
+            {
+                return "The " + (setting.fromPreferences ? "Preferences default " : "") + level //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + " was not applied: " + AWAIT_MARKERS + "=false. The write was KEPT."; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            if (decision.kind() != NewMarkerGate.Kind.UNDECIDED)
+            {
+                return null;
+            }
+            String why;
+            switch (decision.reason())
+            {
+            case BASELINE_UNKNOWN:
+                why = "the module's markers before the write are not known, so the new ones are not either"; //$NON-NLS-1$
+                break;
+            case ROLLBACK_UNAVAILABLE:
+                why = "the text before the write could not be captured safely, so it cannot be restored"; //$NON-NLS-1$
+                break;
+            case MARKERS_INCOMPLETE:
+            default:
+                why = "EDT's validation of the module was not confirmed finished"; //$NON-NLS-1$
+                break;
+            }
+            return level + " was not applied: " + why + ". The write was KEPT. Check get_project_errors " //$NON-NLS-1$ //$NON-NLS-2$
+                + "modulePaths=[\"" + modulePath + "\"] and fix or revert it yourself."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /**
+     * The answer to a write that {@code rejectOnNewMarkers} undid, or tried to (#1067). A rollback that is DONE
+     * proved the module back to its text before the call (read back under the rule), so it is a plain refusal
+     * ({@code status:"rejected"}); one that was refused or failed leaves the module in a state the caller must read
+     * first, so it carries {@code mutationCommitted:true}.
+     *
+     * @param beforeHash the {@code contentHash} of the text before the write; {@code null} for a new module
+     */
+    static String rejectedResponse(String projectName, String modulePath, String mode, boolean copy, // NOSONAR the response's facts
+        RejectSetting setting, ModuleMarkers.Report report, NewMarkerGate.Decision decision,
+        ModuleRollback.Outcome outcome, String beforeHash)
+    {
+        int rejecting = decision.rejecting().size();
+        String found = rejecting + " new marker(s) at " + REJECT_ON_NEW_MARKERS + "=" + setting.level.wire() //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + " or above (" + NewMarkerGate.describe(decision, 3) + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+        boolean newModule = beforeHash == null;
+        ToolResult result;
+        switch (outcome.kind())
+        {
+        case DONE:
+            result = ToolResult.error("Rejected: the write added " + found + ". " //$NON-NLS-1$ //$NON-NLS-2$
+                + (newModule ? "The new module was removed again" //$NON-NLS-1$
+                    : "The module was restored to the text it had before this call (contentHash " + beforeHash //$NON-NLS-1$
+                        + ")") //$NON-NLS-1$
+                + "; nothing of this write remains. " //$NON-NLS-1$
+                + (copy ? "The methods were not copied; the source module was not touched. " : "") //$NON-NLS-1$ //$NON-NLS-2$
+                + "Lines refer to the rejected text. Fix the code and write again, or pass " //$NON-NLS-1$
+                + REJECT_ON_NEW_MARKERS + "=none to write it anyway. EDT re-validates the restored text in the " //$NON-NLS-1$
+                + "background; its markers were not read after the rollback.") //$NON-NLS-1$
+                .put("status", "rejected") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("rollback", "done"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (newModule)
+            {
+                result.put("newFile", true); //$NON-NLS-1$
+            }
+            else
+            {
+                result.put(CONTENT_HASH, beforeHash);
+            }
+            if (!outcome.leftFolders().isEmpty())
+            {
+                result.put("warning", "The folders this call created could not be removed: " //$NON-NLS-1$ //$NON-NLS-2$
+                    + String.join(", ", outcome.leftFolders()) + "."); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            break;
+        case REFUSED:
+            result = ToolResult.errorAfterMutation("The write added " + found + ", but it was NOT rolled back: " //$NON-NLS-1$ //$NON-NLS-2$
+                + "the module was saved again after it, or is out of sync or gone. The rejected text may still be " //$NON-NLS-1$
+                + "in the module. Read it with read_module_source before the next write.") //$NON-NLS-1$
+                .put("rollback", "refused") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("rollbackReason", outcome.reason().wire()); //$NON-NLS-1$
+            break;
+        case FAILED:
+        default:
+            result = ToolResult.errorAfterMutation("The write added " + found + ", but rolling it back failed: " //$NON-NLS-1$ //$NON-NLS-2$
+                + outcome.detail() + ". The module's content is unknown - read it back with read_module_source " //$NON-NLS-1$
+                + "before any other write. The text before this call is in EDT's local history.") //$NON-NLS-1$
+                .put("rollback", "failed") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("rollbackReason", ModuleRollback.Reason.FAILED.wire()); //$NON-NLS-1$
+            break;
+        }
+        return result.put(PROJECT_NAME, projectName)
+            .put(MODULE_PATH, modulePath)
+            .put("mode", mode) //$NON-NLS-1$
+            .put(REJECT_ON_NEW_MARKERS, setting.level.wire())
+            .put(REJECT_SOURCE, setting.fromPreferences ? "preferences" : "parameter") //$NON-NLS-1$ //$NON-NLS-2$
+            .put("newMarkerCount", report.newMarkerCount()) //$NON-NLS-1$
+            .put("rejectingMarkerCount", rejecting) //$NON-NLS-1$
+            .put("newMarkers", NewMarkerGate.rows(report)) //$NON-NLS-1$
+            .toJson();
+    }
+
+    /** The two answers of a guarded write: the kept one and the one after a rejection. */
+    interface GuardedResponses
+    {
+        /**
+         * @param moduleState the adopted-module step's result
+         * @param report the module's marker report
+         * @param decision what the gate decided (never {@code REJECT}); {@code null} at level {@code none}
+         * @return the success response
+         */
+        String success(AdoptedModuleState.Result moduleState, ModuleMarkers.Report report,
+            NewMarkerGate.Decision decision);
+
+        /**
+         * @param report the module's marker report
+         * @param decision the {@code REJECT} decision
+         * @param outcome how the rollback ended
+         * @return the error response
+         */
+        String rejected(ModuleMarkers.Report report, NewMarkerGate.Decision decision,
+            ModuleRollback.Outcome outcome);
+    }
+
+    /**
+     * The end of a write whose text has landed, with {@code rejectOnNewMarkers} (#1067). With level {@code none}
+     * it is {@link #finishWrite}: the adopted-module step, then the report, the answer byte for byte as before. With
+     * a level the order is write, REPORT, decide, and then either the rollback (the adopted-module step is NOT
+     * run: a rejected write must not export the owner's .mdo) or the step and the success response. The write is
+     * rolled back only on a decided answer; an undecided one keeps it. Package-visible for tests.
+     *
+     * @param level the effective level
+     * @param rollbackAvailable whether the bytes before the write were captured
+     * @param report the marker report; called once, after the write
+     * @param rollback the rollback; called only for a rejection
+     * @param step the adopted-module step; run exactly once, unless the write is rejected
+     * @param contentHash the {@code contentHash} of the written text
+     * @param responses the answers
+     * @return the response
+     */
+    static String finishGuardedWrite(RejectLevel level, boolean rollbackAvailable,
+        Supplier<ModuleMarkers.Report> report, Supplier<ModuleRollback.Outcome> rollback,
+        Supplier<AdoptedModuleState.Result> step, String contentHash, GuardedResponses responses)
+    {
+        if (level == RejectLevel.NONE)
+        {
+            return finishWrite(contentHash, step, moduleState -> responses.success(moduleState, report.get(), null));
+        }
+        ModuleMarkers.Report markerReport = report.get();
+        NewMarkerGate.Decision decision = NewMarkerGate.decide(level, markerReport, rollbackAvailable);
+        if (decision.kind() == NewMarkerGate.Kind.REJECT)
+        {
+            return responses.rejected(markerReport, decision, rollback.get());
+        }
+        return finishWrite(contentHash, step, moduleState -> responses.success(moduleState, markerReport, decision));
+    }
+
+    /**
+     * The module's raw bytes right now, for a rollback: read WITHOUT force (an out-of-sync file refuses) and kept
+     * only when they decode to the text the write's plan was built from.
+     *
+     * @return the bytes, or {@code null} when no rollback may be offered
+     */
+    private static byte[] readBeforeBytes(IFile file, String planReadHash)
+    {
+        try (InputStream in = file.getContents(false))
+        {
+            return ModuleRollback.verifiedBefore(in.readAllBytes(), planReadHash,
+                raw -> BslModuleUtils.decodeWrittenText(file, raw));
+        }
+        catch (Exception e)
+        {
+            return null;
+        }
+    }
+
+    /** The folders {@code file} lies in that do not exist yet, deepest first: what creating the file will make. */
+    private static List<IFolder> missingParentFolders(IFile file)
+    {
+        List<IFolder> missing = new ArrayList<>();
+        IResource parent = file.getParent();
+        while (parent instanceof IFolder && !parent.exists())
+        {
+            missing.add((IFolder) parent);
+            parent = parent.getParent();
+        }
+        return missing;
     }
 
     /** Whether the module still holds the revision this call wrote (nobody saved it since). */
@@ -905,6 +1226,8 @@ public class WriteModuleSourceTool implements IMcpTool
         private BslWholeWordReplace.Result replaceAll;
         /** mode=replaceAll: the exact text this plan read and edited, checked again before the write; else null. */
         private String snapshot;
+        /** The {@code contentHash} of the text this plan was built from (an existing module), else {@code null}. */
+        private String readHash;
 
         WritePlan(String error, List<String> newLines, boolean hasBom, String lineDelimiter, int totalOriginal,
             List<String> stillCalled, List<String> deletedMethods)
@@ -936,6 +1259,13 @@ public class WriteModuleSourceTool implements IMcpTool
         WritePlan withSnapshot(String text)
         {
             this.snapshot = text;
+            return this;
+        }
+
+        /** Attaches the token of the text the plan was built from and returns this plan. */
+        WritePlan withReadHash(String hash)
+        {
+            this.readHash = hash;
             return this;
         }
 
@@ -1022,7 +1352,8 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         return new WritePlan(null, newLines, hasBom, lineDelimiter, totalOriginal, stillCalled, deletedMethods)
             .withDuplicateWarning(duplicates.warning).withReplaceAll(computed.replaceAll)
-            .withSnapshot(computed.replaceAll == null ? null : currentText);
+            .withSnapshot(computed.replaceAll == null ? null : currentText)
+            .withReadHash(currentText == null ? null : ContentHash.of(currentText));
     }
 
     /**
@@ -1253,6 +1584,71 @@ public class WriteModuleSourceTool implements IMcpTool
                 ? (currentText != null ? currentText : BslModuleUtils.readFileText(file)).replace("\r\n", "\n") //$NON-NLS-1$ //$NON-NLS-2$
                 : null;
         return evaluateExpectedHash(currentTextForHash, req.expectedHash, fileExists);
+    }
+
+    /** The effective {@code rejectOnNewMarkers} of a call (#1067), or the refusal that stops it. */
+    static final class RejectSetting
+    {
+        /** The effective level. */
+        final RejectLevel level;
+        /** Whether {@link #level} comes from the Preferences and not from the call. */
+        final boolean fromPreferences;
+        /** The error JSON to return before anything is written, or {@code null}. */
+        final String error;
+
+        RejectSetting(RejectLevel level, boolean fromPreferences, String error)
+        {
+            this.level = level;
+            this.fromPreferences = fromPreferences;
+            this.error = error;
+        }
+
+        static RejectSetting none()
+        {
+            return new RejectSetting(RejectLevel.NONE, false, null);
+        }
+    }
+
+    /**
+     * Resolves the effective {@code rejectOnNewMarkers} (#1067): the call's own value, else the Preferences
+     * default, else none; an explicit value, {@code none} included, overrides the Preferences. {@code deleteModule}
+     * reports no markers and ignores the parameter. An explicit level above {@code none} with
+     * {@code awaitMarkers=false} is refused (the write is judged by the markers); a Preferences level with it is
+     * kept and reported as skipped.
+     *
+     * @param requested the value the call sent, or {@code null}
+     * @param awaitMarkers the call's {@code awaitMarkers}
+     * @param deleteModule whether the call is {@code mode=deleteModule}
+     * @param preferences the Preferences default, read only when the call does not name a level
+     * @return the setting
+     */
+    static RejectSetting resolveRejectSetting(String requested, boolean awaitMarkers, boolean deleteModule,
+        Supplier<RejectLevel> preferences)
+    {
+        if (deleteModule)
+        {
+            return RejectSetting.none();
+        }
+        if (requested != null)
+        {
+            RejectLevel explicit = RejectLevel.fromWire(requested);
+            if (explicit == null)
+            {
+                return new RejectSetting(RejectLevel.NONE, false, ToolResult.error("invalid " + REJECT_ON_NEW_MARKERS //$NON-NLS-1$
+                    + " '" + requested + "'. Allowed: " + String.join(", ", RejectLevel.wires()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + ". Nothing was written.").toJson()); //$NON-NLS-1$
+            }
+            if (explicit != RejectLevel.NONE && !awaitMarkers)
+            {
+                return new RejectSetting(RejectLevel.NONE, false, ToolResult.error(REJECT_ON_NEW_MARKERS + "=" //$NON-NLS-1$
+                    + explicit.wire() + " needs " + AWAIT_MARKERS + "=true: the write is judged by the markers " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "EDT reports for it. Nothing was written.").toJson()); //$NON-NLS-1$
+            }
+            return new RejectSetting(explicit, false, null);
+        }
+        RejectLevel fromPreferences = preferences.get();
+        return fromPreferences == null || fromPreferences == RejectLevel.NONE ? RejectSetting.none()
+            : new RejectSetting(fromPreferences, true, null);
     }
 
     /**
@@ -2020,6 +2416,23 @@ public class WriteModuleSourceTool implements IMcpTool
         String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts,
         ModuleMarkers.Report markers)
     {
+        return buildSuccessResponse(projectName, modulePath, mode, skipSyntaxCheck, newLines, fileExists,
+            totalOriginal, contentHash, normalizedCharacters, moduleState, facts, markers, null);
+    }
+
+    /**
+     * {@link #buildSuccessResponse(String, String, String, boolean, List, boolean, int, String, String,
+     * AdoptedModuleState.Result, MethodFacts, ModuleMarkers.Report)} plus what {@code rejectOnNewMarkers} says about
+     * a write it kept (#1067): the level and its source, {@code newMarkerCheck} and, when the answer was open, why
+     * and what to do. Package-visible for tests.
+     *
+     * @param guard the check's outcome, or {@code null} at level {@code none}: the response is then unchanged
+     */
+    static String buildSuccessResponse(String projectName, String modulePath, String mode, // NOSONAR the response's facts; a parameter object would only rename them
+        boolean skipSyntaxCheck, List<String> newLines, boolean fileExists, int totalOriginal,
+        String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts,
+        ModuleMarkers.Report markers, Guard guard)
+    {
         FrontMatter fm = FrontMatter.create()
             .put("tool", NAME) //$NON-NLS-1$
             .put(PROJECT_NAME, projectName)
@@ -2091,6 +2504,11 @@ public class WriteModuleSourceTool implements IMcpTool
                 + "but EDT cannot parse them: EDT-based tools will not see the methods after this point. " //$NON-NLS-1$
                 + "Nest the blocks inside each other."); //$NON-NLS-1$
         }
+        String guardWarning = guard == null ? null : guard.warning();
+        if (guardWarning != null)
+        {
+            warnings.add(guardWarning);
+        }
         if (!warnings.isEmpty())
         {
             fm.put("warning", String.join(" ", warnings)); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2108,6 +2526,10 @@ public class WriteModuleSourceTool implements IMcpTool
         if (markers != null)
         {
             ModuleMarkers.putFrontMatter(fm, markers);
+        }
+        if (guard != null)
+        {
+            guard.putFrontMatter(fm);
         }
         String note = moduleState.bodySentence();
         String body = note == null ? "File written successfully" //$NON-NLS-1$

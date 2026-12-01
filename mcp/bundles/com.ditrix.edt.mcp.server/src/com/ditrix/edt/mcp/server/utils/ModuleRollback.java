@@ -94,17 +94,20 @@ public final class ModuleRollback
             this.leftFolders = leftFolders;
         }
 
-        static Outcome done(List<String> leftFolders)
+        /** @return the outcome, for the callers and tests that need to script one */
+        public static Outcome done(List<String> leftFolders)
         {
             return new Outcome(Kind.DONE, null, null, leftFolders);
         }
 
-        static Outcome refused(Reason reason)
+        /** @return the outcome, for the callers and tests that need to script one */
+        public static Outcome refused(Reason reason)
         {
             return new Outcome(Kind.REFUSED, reason, null, Collections.<String> emptyList());
         }
 
-        static Outcome failed(String detail)
+        /** @return the outcome, for the callers and tests that need to script one */
+        public static Outcome failed(String detail)
         {
             return new Outcome(Kind.FAILED, Reason.FAILED, detail, Collections.<String> emptyList());
         }
