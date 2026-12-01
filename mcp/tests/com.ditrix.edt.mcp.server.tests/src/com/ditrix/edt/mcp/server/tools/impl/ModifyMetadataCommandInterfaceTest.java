@@ -52,6 +52,8 @@ public class ModifyMetadataCommandInterfaceTest
         assertTrue(properties.has("commands")); //$NON-NLS-1$
         assertTrue(properties.has("stored")); //$NON-NLS-1$
         assertTrue(properties.has("unchanged")); //$NON-NLS-1$
+        assertTrue(properties.has("extensionState")); //$NON-NLS-1$
+        assertTrue(properties.has("stateSwitched")); //$NON-NLS-1$
     }
 
     @Test
@@ -119,6 +121,39 @@ public class ModifyMetadataCommandInterfaceTest
             .getAsJsonObject("CommonCommand.Print").get("group").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("nothing was a no-op", result.get("unchanged")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("Modified Subsystem.Sales.CommandInterface (visibility: 1, placement: 1, order: 0)", //$NON-NLS-1$
+            result.get("message").getAsString()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testResultOfAnAdoptedSectionCarriesTheState()
+    {
+        CommandInterfaceSupport.EditResult edit = new CommandInterfaceSupport.EditResult();
+        edit.plan = plan("[{command:'CommonCommand.Print', visible:false}]"); //$NON-NLS-1$
+        edit.writtenFqn = "Subsystem.Sales.CommandInterface"; //$NON-NLS-1$
+        edit.extensionState = "Extended"; //$NON-NLS-1$
+        edit.stateSwitched = true;
+        edit.ownerFqn = "Subsystem.Sales"; //$NON-NLS-1$
+        JsonObject result = JsonParser.parseString(
+            ModifyMetadataTool.buildCommandInterfaceResult("Subsystem.Sales.CommandInterface", edit, true)) //$NON-NLS-1$
+            .getAsJsonObject();
+        assertEquals("Extended", result.get("extensionState").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result.get("stateSwitched").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(result.get("message").getAsString() //$NON-NLS-1$
+            .endsWith("; marked the section's command interface Extended in Subsystem.Sales")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testResultOfAnOrdinarySectionHasNoStateFields()
+    {
+        CommandInterfaceSupport.EditResult edit = new CommandInterfaceSupport.EditResult();
+        edit.plan = plan("[{command:'CommonCommand.Print', visible:false}]"); //$NON-NLS-1$
+        edit.writtenFqn = "Subsystem.Sales.CommandInterface"; //$NON-NLS-1$
+        JsonObject result = JsonParser.parseString(
+            ModifyMetadataTool.buildCommandInterfaceResult("Subsystem.Sales.CommandInterface", edit, true)) //$NON-NLS-1$
+            .getAsJsonObject();
+        assertNull(result.get("extensionState")); //$NON-NLS-1$
+        assertNull(result.get("stateSwitched")); //$NON-NLS-1$
+        assertEquals("Modified Subsystem.Sales.CommandInterface (visibility: 1, placement: 0, order: 0)", //$NON-NLS-1$
             result.get("message").getAsString()); //$NON-NLS-1$
     }
 

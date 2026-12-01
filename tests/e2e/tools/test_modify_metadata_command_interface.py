@@ -71,9 +71,22 @@ def _groups(text):
         if current is None:
             continue
         cells = split_markdown_row(line)
+        if len(cells) == 6 and cells[0].isdigit():
+            # An extension's read adds an Origin column after the command: not part of the row compared here.
+            cells = cells[:2] + cells[3:]
         if len(cells) == 5 and cells[0].isdigit():
             groups[current][1].append(tuple(cells[1:]))
     return groups
+
+
+def _origins(text):
+    """{command: 'extension' | 'base'} of an extension's rendered section (the Origin column)."""
+    origins = {}
+    for line in text.splitlines():
+        cells = split_markdown_row(line)
+        if len(cells) == 6 and cells[0].isdigit():
+            origins[cells[1]] = cells[2]
+    return origins
 
 
 def _poll_section(predicate, what, timeout=60):
@@ -345,13 +358,18 @@ def test_command_interface_refusals_write_nothing():
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Extension (#1049): the extension's OWN section works like a configuration's; an adopted one is refused
+# Extension (#1049): the extension's OWN section works like a configuration's; an adopted one takes only
+# the extension's own commands (visibility, roles, group), and writing it marks the owner's state Extended
 # ══════════════════════════════════════════════════════════════════════════════
 
 EXT_SUBSYSTEM = "tests_E2ECiSection"
 EXT_COMMAND = "tests_E2ECiCmd"
 EXT_SECTION = "Subsystem.%s.CommandInterface" % EXT_SUBSYSTEM
-ADOPTED_SUFFIX = "stored as extension changes"
+ADOPTED_SUBSYSTEM = "Subsystem.Subsystem"
+ADOPTED_SECTION = ADOPTED_SUBSYSTEM + ".CommandInterface"
+ADOPTED_CMI = "src/Subsystems/Subsystem/CommandInterface.cmi"
+ADOPTED_MDO = "src/Subsystems/Subsystem/Subsystem.mdo"
+MAIN_SECTION = "Configuration.MainSectionCommandInterface"
 
 
 def _ext_read(fqn):
@@ -413,31 +431,201 @@ def test_command_interface_of_an_extension_own_subsystem():
         restore_extension_fixture("command interface of an extension's own subsystem")
 
 
+def _ext_poll(fqn, predicate, what, timeout=60):
+    """Re-read an extension's section until predicate(text) holds: EDT recomputes it asynchronously."""
+    deadline = time.time() + timeout
+    text = ""
+    while time.time() < deadline:
+        text = _ext_read(fqn)
+        if predicate(text):
+            return text
+        time.sleep(1.0)
+    raise AssertionError("%s did not show within %ss:\n%s" % (what, timeout, text[:2000]))
+
+
+def _ext_seed_adopted_section(command_name):
+    """Adopt the base subsystem and give it a common command the extension owns; returns the command FQN."""
+    command = "CommonCommand." + command_name
+    assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": ADOPTED_SUBSYSTEM}),
+              "adopt the base subsystem into the extension")
+    wait_for_project_ready()
+    assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": command}),
+              "seed a common command the extension owns")
+    wait_for_project_ready()
+    assert_ok(call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": ADOPTED_SUBSYSTEM,
+                                       "content": [{"op": "add", "metadata": command}]}),
+              "add the command to the adopted subsystem's content")
+    wait_for_project_ready()
+    return command
+
+
 @e2e_test(tool="modify_metadata", kind="write-metadata")
-def test_command_interface_of_an_adopted_section_is_refused_with_the_reason():
-    # An adopted subsystem and the adopted main section keep their command interface as extension
-    # changes, which the tool does not write yet: refused, saying why, and nothing is written.
+def test_command_interface_of_an_adopted_subsystem_own_command():
+    command = "CommonCommand.tests_E2ECiAdoptedCmd"
+    ctx = "command interface of an adopted subsystem"
     try:
-        assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": "Subsystem.Subsystem"}),
-                  "adopt the base subsystem into the extension")
+        _ext_seed_adopted_section("tests_E2ECiAdoptedCmd")
+        text = _ext_poll(ADOPTED_SECTION, lambda t: command in t, "the own command in the adopted section")
+        assert_contains(text, "Adopted section of a configuration extension",
+                        "the read of an adopted section says what it shows")
+        assert _origins(text).get(command) == "extension", "the own command is marked as the extension's"
+
+        w = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": ADOPTED_SECTION, "commands": [
+            {"command": command, "visible": False, "group": "NavigationPanelOrdinary"}]})
+        assert_ok(w, "hide and regroup the extension's own command in the adopted section")
+        s = _structured(w, "adopted section write")
+        assert s.get("persisted") is True, s
+        assert s.get("extensionState") == "Extended", s
+        assert isinstance(s.get("stateSwitched"), bool), s
+        poll_disk_contains_all(ADOPTED_CMI, ["<command>%s</command>" % command, "NavigationPanelOrdinary"],
+                               ctx="the settings land in the adopted subsystem's CommandInterface.cmi",
+                               fixture_rel=TESTS_PROJECT_REL)
+        poll_disk_contains_all(ADOPTED_MDO, ["<commandInterface>Extended</commandInterface>"],
+                               ctx="the owner's command interface stays Extended in the .mdo",
+                               fixture_rel=TESTS_PROJECT_REL)
+        text = _ext_poll(ADOPTED_SECTION,
+                         lambda t: (_row(_groups(t), command) or ("", ""))[1] == "no",
+                         "the command hidden in the read-back")
+        assert command in _commands_of(_groups(text), "NavigationPanelOrdinary"), text[:1500]
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture(ctx)
+        raise
+    else:
+        restore_extension_fixture(ctx)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_command_interface_of_the_extension_main_section_own_command():
+    # The extension has no subsystem included in the command interface, so its main section lists the
+    # commands of all its objects, the extension's own among them.
+    command = "CommonCommand.tests_E2ECiMainCmd"
+    ctx = "command interface of the extension's main section"
+    try:
+        assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": command}),
+                  "seed a common command the extension owns")
         wait_for_project_ready()
+        text = _ext_poll(MAIN_SECTION, lambda t: command in t, "the own command in the main section")
+        assert_contains(text, "Adopted section of a configuration extension",
+                        "the main section of an extension is an adopted one")
+        w = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": MAIN_SECTION,
+                                     "commands": [{"command": command, "visible": False}]})
+        assert_ok(w, "hide the extension's own command in the main section")
+        s = _structured(w, "main section write")
+        assert s.get("persisted") is True and s.get("extensionState") == "Extended", s
+        poll_disk_contains_all("src/Configuration/MainSectionCommandInterface.cmi",
+                               ["<command>%s</command>" % command],
+                               ctx="the settings land in the main section's .cmi", fixture_rel=TESTS_PROJECT_REL)
+        poll_disk_contains_all("src/Configuration/Configuration.mdo",
+                               ["<mainSectionCommandInterface>Extended</mainSectionCommandInterface>"],
+                               ctx="the root's main-section state is Extended", fixture_rel=TESTS_PROJECT_REL)
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture(ctx)
+        raise
+    else:
+        restore_extension_fixture(ctx)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_command_interface_main_section_without_the_command_explains_why():
+    # With an adopted subsystem included in the command interface the main section lists only commands
+    # added to it explicitly, which this tool cannot do: the refusal says so, and nothing is written.
+    command = "CommonCommand.tests_E2ECiMainCmd2"
+    ctx = "refused main section command"
+    try:
+        _ext_seed_adopted_section("tests_E2ECiMainCmd2")
         before = tree_snapshot(fixture_rel=TESTS_PROJECT_REL)
         err = assert_error(call("modify_metadata", {
-            "projectName": TESTS_PROJECT, "fqn": SECTION,
-            "commands": [{"command": OPEN_LIST, "visible": False}]}), "commands on an adopted section")
-        assert_error_quality(err, names=["Subsystem.Subsystem", "adopted"], suggests=[ADOPTED_SUFFIX],
-                             ctx="adopted subsystem section")
+            "projectName": TESTS_PROJECT, "fqn": MAIN_SECTION,
+            "commands": [{"command": command, "visible": False}]}), "a command the main section does not list")
+        assert_error_quality(err, names=[command],
+                             suggests=["adding a command to the main section is not supported"],
+                             ctx="own command absent from the main section")
+        assert_tree_unchanged(before, "a refused main-section write must not touch the disk",
+                              fixture_rel=TESTS_PROJECT_REL)
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture(ctx)
+        raise
+    else:
+        restore_extension_fixture(ctx)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_command_interface_adopted_section_refusals_write_nothing():
+    command = "CommonCommand.tests_E2ECiRefuseCmd"
+    ctx = "refusals of an adopted section"
+    try:
+        _ext_seed_adopted_section("tests_E2ECiRefuseCmd")
+        assert_ok(call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": ADOPTED_SUBSYSTEM,
+                                           "content": [{"op": "add", "metadata": "Catalog.Catalog"}]}),
+                  "add the adopted catalog to the adopted subsystem")
+        wait_for_project_ready()
+        text = _ext_poll(ADOPTED_SECTION, lambda t: OPEN_LIST in t and command in t,
+                         "the catalog's and the own command in the adopted section")
+        assert _origins(text).get(OPEN_LIST) == "base", "a command of an adopted object is marked as the base's"
+        before = tree_snapshot(fixture_rel=TESTS_PROJECT_REL)
+
         err = assert_error(call("modify_metadata", {
-            "projectName": TESTS_PROJECT, "fqn": "Configuration.MainSectionCommandInterface",
-            "commands": [{"command": OPEN_LIST, "visible": False}]}), "commands on the adopted main section")
-        assert_error_quality(err, names=["Configuration.MainSectionCommandInterface", "adopted"],
-                             suggests=[ADOPTED_SUFFIX], ctx="adopted main section")
+            "projectName": TESTS_PROJECT, "fqn": ADOPTED_SECTION,
+            "commands": [{"command": OPEN_LIST, "visible": False}]}), "a base command in an adopted section")
+        assert_error_quality(err, names=["Catalog.Catalog", "adopted from the base"],
+                             suggests=["own commands in this section"], ctx="base command refused")
+
+        err = assert_error(call("modify_metadata", {
+            "projectName": TESTS_PROJECT, "fqn": ADOPTED_SECTION,
+            "commands": [{"command": command, "after": OPEN_LIST}]}), "an order in an adopted section")
+        assert_error_quality(err, names=["after", ADOPTED_SECTION], suggests=["'visible', 'roles' or 'group'"],
+                             ctx="order refused")
         assert_tree_unchanged(before, "a refused extension write must not touch the disk",
                               fixture_rel=TESTS_PROJECT_REL)
     except E2ECallTimeout:
         raise
     except BaseException:
-        restore_extension_fixture("refused command interface of an adopted section")
+        restore_extension_fixture(ctx)
         raise
     else:
-        restore_extension_fixture("refused command interface of an adopted section")
+        restore_extension_fixture(ctx)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_command_interface_own_subsystem_under_an_adopted_parent():
+    command = "CommonCommand.tests_E2ECiChildCmd"
+    child = "tests_E2ECiChild"
+    section = "Subsystem.Subsystem.Subsystem.%s.CommandInterface" % child
+    ctx = "own subsystem under an adopted parent"
+    try:
+        assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": ADOPTED_SUBSYSTEM}),
+                  "adopt the base subsystem into the extension")
+        wait_for_project_ready()
+        assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT,
+                                           "fqn": "Subsystem.Subsystem.Subsystem." + child}),
+                  "create the extension's own subsystem under the adopted one")
+        assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": command}),
+                  "seed a common command the extension owns")
+        wait_for_project_ready()
+        assert_ok(call("modify_metadata", {"projectName": TESTS_PROJECT,
+                                           "fqn": "Subsystem.Subsystem.Subsystem." + child,
+                                           "content": [{"op": "add", "metadata": command}]}),
+                  "add the command to the own child subsystem")
+        wait_for_project_ready()
+        _ext_poll(section, lambda t: command in t, "the command in the child's section")
+        w = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": section,
+                                     "commands": [{"command": command, "visible": False}]})
+        assert_ok(w, "hide the command in the child's section")
+        s = _structured(w, "own child write")
+        assert s.get("persisted") is True and s.get("extensionState") is None, s
+        poll_disk_contains_all("src/Subsystems/Subsystem/Subsystems/%s/CommandInterface.cmi" % child,
+                               ["<command>%s</command>" % command],
+                               ctx="the settings land in the child's own .cmi", fixture_rel=TESTS_PROJECT_REL)
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture(ctx)
+        raise
+    else:
+        restore_extension_fixture(ctx)

@@ -620,7 +620,12 @@ public class GetMetadataDetailsTool implements IMcpTool
             return;
         }
         String note = Boolean.FALSE.equals(computed) ? CommandInterfaceSupport.staleNote() : null;
-        sb.append(snapshot.section.render(note));
+        if (snapshot.ownership == CommandInterfaceSupport.SectionOwnership.ADOPTED)
+        {
+            String adopted = CommandInterfaceSupport.adoptedSectionNote(snapshot.extensionState);
+            note = note == null ? adopted : note + " " + adopted; //$NON-NLS-1$
+        }
+        sb.append(snapshot.section.render(note, ctx.isExtensionProject));
         sb.append(SECTION_SEPARATOR);
     }
 

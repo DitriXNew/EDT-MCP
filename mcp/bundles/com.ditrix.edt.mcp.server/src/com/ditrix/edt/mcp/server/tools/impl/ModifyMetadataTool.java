@@ -333,6 +333,10 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     /** Output key: what a command interface stores after a {@link #KEY_COMMANDS} change. */
     private static final String KEY_STORED = "stored"; //$NON-NLS-1$
 
+    private static final String KEY_EXTENSION_STATE = "extensionState"; //$NON-NLS-1$
+
+    private static final String KEY_STATE_SWITCHED = "stateSwitched"; //$NON-NLS-1$
+
     /** Output key: the commands of {@link #KEY_COMMANDS} entries that changed nothing. */
     private static final String KEY_UNCHANGED = "unchanged"; //$NON-NLS-1$
 
@@ -495,6 +499,10 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             .objectProperty(KEY_STORED, "For a command-interface change: what the section now stores - " //$NON-NLS-1$
                 + "{commands: {<command>: {visible: 'default' | {common, roles}, group: 'default' | " //$NON-NLS-1$
                 + "<group>}}, order: {<group>: [commands]}}; 'default' means the platform's own value") //$NON-NLS-1$
+            .stringProperty(KEY_EXTENSION_STATE, "Only for an adopted section of a configuration extension: " //$NON-NLS-1$
+                + "the state of its owner's command interface after the write ('Extended')") //$NON-NLS-1$
+            .booleanProperty(KEY_STATE_SWITCHED, "Only for an adopted section of a configuration extension: " //$NON-NLS-1$
+                + "whether this call changed that state to Extended (false: it already was)") //$NON-NLS-1$
             .stringArrayProperty(KEY_UNCHANGED, "For a command-interface change: the commands whose " //$NON-NLS-1$
                 + "entries requested what the section already had") //$NON-NLS-1$
             .booleanProperty(KEY_PERSISTED, //$NON-NLS-1$
@@ -1903,13 +1911,18 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         {
             return ToolResult.error(ERR_NO_BM_MODEL + ctx.project.getName()).toJson();
         }
-        CommandInterfaceSupport.EditResult edit = CommandInterfaceSupport.edit(bmModel, address, entries);
+        CommandInterfaceSupport.ExtensionWrite ext = ExtensionOriginUtils.isExtensionProject(ctx.project)
+            ? new CommandInterfaceSupport.ExtensionWrite(resolvePlatformVersion(ctx),
+                ExtensionServices.adoptedPropertyAccess(), ExtensionServices.propertyTypeProvider())
+            : null;
+        CommandInterfaceSupport.EditResult edit = CommandInterfaceSupport.edit(bmModel, address, entries, ext);
         if (edit.error != null)
         {
             return ToolResult.error(edit.error).toJson();
         }
         boolean persisted = edit.writtenFqn != null
-            && BmTransactions.forceExportToDisk(ctx.project, edit.writtenFqn);
+            && BmTransactions.forceExportToDisk(ctx.project, edit.writtenFqn)
+            && (edit.ownerFqn == null || BmTransactions.forceExportToDisk(ctx.project, edit.ownerFqn));
         return buildCommandInterfaceResult(address.canonicalFqn(), edit, persisted);
     }
 
@@ -1937,11 +1950,17 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             plan.unchanged().forEach(unchanged::add);
             result.put(KEY_UNCHANGED, unchanged);
         }
+        if (edit.extensionState != null)
+        {
+            result.put(KEY_EXTENSION_STATE, edit.extensionState);
+            result.put(KEY_STATE_SWITCHED, edit.stateSwitched);
+        }
         String message = plan.isEmpty()
             ? "Nothing to change in " + MetadataTypeUtils.toCanonicalEnglishFqn(fqn)
                 + ": every entry requested what the section already has" //$NON-NLS-1$ //$NON-NLS-2$
             : MSG_MODIFIED_PREFIX + MetadataTypeUtils.toCanonicalEnglishFqn(fqn) + " (visibility: " + plan.visibility().size() + ", placement: " //$NON-NLS-1$ //$NON-NLS-2$
-                + plan.placement().size() + ", order: " + plan.order().size() + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+                + plan.placement().size() + ", order: " + plan.order().size() + ")" //$NON-NLS-1$ //$NON-NLS-2$
+                + (edit.stateSwitched ? "; marked the section's command interface Extended in " + edit.ownerFqn : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         return result.put(McpKeys.MESSAGE, message).toJson();
     }
 
