@@ -1405,6 +1405,18 @@ def test_reject_on_new_markers_in_an_adopted_module_leaves_its_state_and_keeps_a
         poll_disk_contains_all(_DRY_SIGNAL_MDO, [_ADOPTED, "<module>Extended</module>"],
                                timeout=_STATE_POLL_S, ctx="the kept write switched the module to Extended",
                                fixture_rel=TESTS_PROJECT_REL)
+
+        # EDT re-saves an adopted object's module outside the resource API after a write; the next guarded write
+        # (no FORCE) must still go through instead of being refused as out of sync on every retry.
+        again = call("write_module_source", {
+            "projectName": TESTS_PROJECT, "modulePath": _DRY_SIGNAL_MODULE, "mode": "append",
+            "source": "\n// e2e-1067-second-guarded-write\n", "rejectOnNewMarkers": "all",
+        })
+        if not again.is_error and "newMarkerCheck: undecided" in (again.text or ""):
+            raise E2ESkip("EDT did not finish validating the adopted module within the budget")
+        assert_ok(again, "a second guarded write into the adopted module")
+        assert_contains(read_fixture_file(TESTS_PROJECT_REL, "src/" + _DRY_SIGNAL_MODULE),
+                        "e2e-1067-second-guarded-write", "the second guarded write is on disk")
     except E2ECallTimeout:
         raise
     except BaseException:
