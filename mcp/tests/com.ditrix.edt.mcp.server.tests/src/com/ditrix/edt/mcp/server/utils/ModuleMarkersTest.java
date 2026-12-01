@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -19,6 +20,7 @@ import java.util.List;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
+import com.ditrix.edt.mcp.server.utils.ModuleMarkers.Baseline;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers.Entry;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers.Reason;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers.Report;
@@ -46,8 +48,22 @@ public class ModuleMarkersTest
         boolean autoBuilding = true;
         RuntimeException autoBuildingFailure;
         boolean validated = true;
-        /** A workspace build queued by an earlier save; {@link #awaitBuild} clears it when it drains. */
+        /** How many of the next {@link #validated} probes throw. */
+        int validatedFailures;
+        /**
+         * A workspace build queued by an earlier save; {@link #awaitBuild} clears it when the build ends, drained
+         * or failed: a failed job has left the queue too.
+         */
         boolean buildQueued;
+        /** What the open build watch answers. */
+        boolean sawBuild;
+        int watchesOpened;
+        int watchesClosed;
+        /** The module file's revision; negative when it is out of sync with the disk. */
+        long revision = 7L;
+        /** Set while the write holds its modify rule: every wait, join or marker read is then a defect. */
+        boolean underModifyRule;
+        final List<String> blockedUnderRule = new ArrayList<>();
         BuildUtils.BuildWait build = BuildUtils.BuildWait.DRAINED;
         boolean derivedDataDone = true;
         List<Entry> after = new ArrayList<>();
@@ -71,13 +87,47 @@ public class ModuleMarkersTest
         @Override
         public boolean validated(String projectName)
         {
+            if (validatedFailures > 0)
+            {
+                validatedFailures--;
+                throw new IllegalStateException("probe failed"); //$NON-NLS-1$
+            }
             return validated && !buildQueued;
+        }
+
+        @Override
+        public BuildUtils.BuildWatch watchBuilds()
+        {
+            watchesOpened++;
+            return new BuildUtils.BuildWatch()
+            {
+                @Override
+                public boolean sawBuild()
+                {
+                    return sawBuild;
+                }
+
+                @Override
+                public void close()
+                {
+                    watchesClosed++;
+                }
+            };
+        }
+
+        private void blocking(String what)
+        {
+            if (underModifyRule)
+            {
+                blockedUnderRule.add(what);
+            }
         }
 
         @Override
         public BuildUtils.BuildWait awaitBuild(long timeoutMs)
         {
-            if (build == BuildUtils.BuildWait.DRAINED)
+            blocking("awaitBuild"); //$NON-NLS-1$
+            if (build == BuildUtils.BuildWait.DRAINED || build == BuildUtils.BuildWait.FAILED)
             {
                 buildQueued = false;
             }
@@ -87,6 +137,7 @@ public class ModuleMarkersTest
         @Override
         public boolean awaitDerivedData(String projectName, long timeoutMs)
         {
+            blocking("awaitDerivedData"); //$NON-NLS-1$
             derivedDataWaits++;
             derivedDataTimeouts.add(Long.valueOf(timeoutMs));
             return derivedDataDone;
@@ -95,6 +146,7 @@ public class ModuleMarkersTest
         @Override
         public List<Entry> read(String projectName, String modulePath, long timeoutMs)
         {
+            blocking("read"); //$NON-NLS-1$
             readTimeouts.add(Long.valueOf(timeoutMs));
             if (readTimesOut)
             {
@@ -117,6 +169,33 @@ public class ModuleMarkersTest
     private static Report collect(Scripted env, List<Entry> before)
     {
         return ModuleMarkers.collect(env, PROJECT, MODULE, before, BUDGET_MS);
+    }
+
+    /** The part of a write before its modify rule: the settle and the marker read. */
+    private static Baseline take(Scripted env, boolean moduleExists)
+    {
+        return Baseline.take(env, PROJECT, MODULE, moduleExists, () -> env.revision);
+    }
+
+    /** A whole write of an existing module up to the file write: {@link #take}, then the step under the rule. */
+    private static List<Entry> baseline(Scripted env)
+    {
+        Baseline baseline = take(env, true);
+        confirmUnderModifyRule(env, baseline);
+        return baseline.entries();
+    }
+
+    private static void confirmUnderModifyRule(Scripted env, Baseline baseline)
+    {
+        env.underModifyRule = true;
+        try
+        {
+            baseline.confirm();
+        }
+        finally
+        {
+            env.underModifyRule = false;
+        }
     }
 
     @Test
@@ -274,9 +353,12 @@ public class ModuleMarkersTest
     public void baselineOfAMissingModuleIsEmptyAndAFailedReadIsNull()
     {
         Scripted env = new Scripted();
-        assertTrue(ModuleMarkers.baseline(env, PROJECT, MODULE, false).isEmpty());
+        assertTrue(take(env, false).entries().isEmpty());
         env.readFailure = new IllegalStateException("boom"); //$NON-NLS-1$
-        assertNull(ModuleMarkers.baseline(env, PROJECT, MODULE, true));
+        assertNull(baseline(env));
+        env.readFailure = null;
+        env.readTimesOut = true;
+        assertNull(baseline(env));
     }
 
     @Test
@@ -285,10 +367,10 @@ public class ModuleMarkersTest
         Scripted env = new Scripted();
         env.validated = false;
         env.after = Arrays.asList(entry("a", "m", 1)); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(ModuleMarkers.baseline(env, PROJECT, MODULE, true));
+        assertNull(baseline(env));
         assertTrue(env.readTimeouts.isEmpty());
         // A module that does not exist yet has no markers to be unvalidated.
-        assertTrue(ModuleMarkers.baseline(env, PROJECT, MODULE, false).isEmpty());
+        assertTrue(take(env, false).entries().isEmpty());
     }
 
     @Test
@@ -298,8 +380,7 @@ public class ModuleMarkersTest
         env.buildQueued = true;
         Entry old = entry("a", "old", 1); //$NON-NLS-1$ //$NON-NLS-2$
         env.after = Arrays.asList(old);
-        ModuleMarkers.settleBeforeWrite(env, PROJECT, true);
-        List<Entry> before = ModuleMarkers.baseline(env, PROJECT, MODULE, true);
+        List<Entry> before = baseline(env);
         assertEquals(Arrays.asList(old), before);
         assertEquals(1, env.derivedDataWaits);
         env.after = Arrays.asList(old, entry("b", "fresh", 2)); //$NON-NLS-1$ //$NON-NLS-2$
@@ -314,20 +395,193 @@ public class ModuleMarkersTest
         env.buildQueued = true;
         env.build = BuildUtils.BuildWait.TIMED_OUT;
         env.after = Arrays.asList(entry("a", "old", 1)); //$NON-NLS-1$ //$NON-NLS-2$
-        ModuleMarkers.settleBeforeWrite(env, PROJECT, true);
-        assertNull(ModuleMarkers.baseline(env, PROJECT, MODULE, true));
+        assertNull(baseline(env));
         assertEquals(0, env.derivedDataWaits);
         assertTrue(env.readTimeouts.isEmpty());
+    }
+
+    @Test
+    public void aBuildThatFailsBeforeTheWriteLeavesTheBaselineUnknownThoughTheQueueIsEmptyAgain()
+    {
+        // The failed job has left the queue and the derived data it never fed still reads idle: a second probe
+        // would say "validated" and the stale markers would be read.
+        Scripted env = new Scripted();
+        env.buildQueued = true;
+        env.build = BuildUtils.BuildWait.FAILED;
+        env.after = Arrays.asList(entry("a", "old", 1)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(baseline(env));
+        assertTrue("the queue is empty again, so only the settle's own outcome can tell", env.validated(PROJECT)); //$NON-NLS-1$
+        assertTrue(env.readTimeouts.isEmpty());
+        assertEquals(0, env.watchesOpened);
+    }
+
+    @Test
+    public void aSettleWhoseDerivedDataDoesNotCompleteLeavesTheBaselineUnknown()
+    {
+        Scripted env = new Scripted();
+        env.buildQueued = true;
+        env.derivedDataDone = false;
+        env.after = Arrays.asList(entry("a", "old", 1)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(baseline(env));
+        assertEquals(1, env.derivedDataWaits);
+        assertTrue(env.readTimeouts.isEmpty());
+    }
+
+    @Test
+    public void aValidationProbeThatThrowsLeavesTheBaselineUnknownEvenIfALaterOneWouldPass()
+    {
+        Scripted env = new Scripted();
+        env.validatedFailures = 1;
+        env.after = Arrays.asList(entry("a", "old", 1)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(baseline(env));
+        assertTrue(env.readTimeouts.isEmpty());
+    }
+
+    @Test
+    public void aBuildQueuedRightAfterTheSettleLeavesTheBaselineUnknown()
+    {
+        // The settle ends well, but the probe taken once the watch is open finds EDT not validated again.
+        Scripted env = new Scripted();
+        env.validated = false;
+        assertNull(baseline(env));
+        assertEquals(1, env.derivedDataWaits);
+        assertTrue(env.readTimeouts.isEmpty());
+        assertEquals(env.watchesOpened, env.watchesClosed);
     }
 
     @Test
     public void nothingIsAwaitedBeforeAWriteWhenEdtIsAlreadyValidatedOrTheModuleIsNew()
     {
         Scripted env = new Scripted();
-        ModuleMarkers.settleBeforeWrite(env, PROJECT, true);
+        assertNotNull(baseline(env));
         env.validated = false;
-        ModuleMarkers.settleBeforeWrite(env, PROJECT, false);
+        take(env, false);
         assertEquals(0, env.derivedDataWaits);
+    }
+
+    @Test
+    public void theBaselineIsReadBeforeTheModifyRuleAndConfirmingItNeitherWaitsNorReads()
+    {
+        Scripted env = new Scripted();
+        Entry old = entry("a", "old", 1); //$NON-NLS-1$ //$NON-NLS-2$
+        env.after = Arrays.asList(old);
+        Baseline baseline = take(env, true);
+        assertEquals("the one bounded read happens before the rule", 1, env.readTimeouts.size()); //$NON-NLS-1$
+        confirmUnderModifyRule(env, baseline);
+        assertEquals(Collections.<String> emptyList(), env.blockedUnderRule);
+        assertEquals(1, env.readTimeouts.size());
+        assertEquals(Arrays.asList(old), baseline.entries());
+    }
+
+    @Test
+    public void aBaselineThatWasNotConfirmedUnderTheRuleIsUnknown()
+    {
+        Scripted env = new Scripted();
+        env.after = Arrays.asList(entry("a", "old", 1)); //$NON-NLS-1$ //$NON-NLS-2$
+        Baseline baseline = take(env, true);
+        assertNull(baseline.entries());
+        baseline.close();
+        assertNull(baseline.entries());
+    }
+
+    @Test
+    public void aModuleSavedBetweenTheBaselineReadAndTheWriteLeavesTheBaselineUnknown()
+    {
+        Scripted env = new Scripted();
+        env.after = Arrays.asList(entry("a", "old", 1)); //$NON-NLS-1$ //$NON-NLS-2$
+        Baseline baseline = take(env, true);
+        env.revision++;
+        confirmUnderModifyRule(env, baseline);
+        assertNull(baseline.entries());
+        assertEquals(Collections.<String> emptyList(), env.blockedUnderRule);
+    }
+
+    @Test
+    public void aBuildSeenBetweenTheBaselineReadAndTheWriteLeavesTheBaselineUnknown()
+    {
+        // A build scheduled and finished while the read ran or the rule was waited for: the queue is empty and
+        // the derived data idle again under the rule, only the watch remembers it.
+        Scripted env = new Scripted();
+        env.after = Arrays.asList(entry("a", "old", 1)); //$NON-NLS-1$ //$NON-NLS-2$
+        Baseline baseline = take(env, true);
+        env.sawBuild = true;
+        confirmUnderModifyRule(env, baseline);
+        assertNull(baseline.entries());
+    }
+
+    @Test
+    public void aSaveStillBeingValidatedAtTheWriteLeavesTheBaselineUnknown()
+    {
+        Scripted env = new Scripted();
+        env.after = Arrays.asList(entry("a", "old", 1)); //$NON-NLS-1$ //$NON-NLS-2$
+        Baseline baseline = take(env, true);
+        env.buildQueued = true;
+        confirmUnderModifyRule(env, baseline);
+        assertNull(baseline.entries());
+        assertEquals(Collections.<String> emptyList(), env.blockedUnderRule);
+    }
+
+    @Test
+    public void aProbeThatThrowsUnderTheRuleLeavesTheBaselineUnknownAndClosesTheWatch()
+    {
+        Scripted env = new Scripted();
+        Baseline baseline = take(env, true);
+        env.validatedFailures = 1;
+        confirmUnderModifyRule(env, baseline);
+        assertNull(baseline.entries());
+        assertEquals(1, env.watchesClosed);
+    }
+
+    @Test
+    public void aModuleOutOfSyncWithTheDiskHasAnUnknownBaselineAndIsNotRead()
+    {
+        // EDT validated a text other than the one on disk the write starts from.
+        Scripted env = new Scripted();
+        env.revision = -1L;
+        env.after = Arrays.asList(entry("a", "old", 1)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(baseline(env));
+        assertTrue(env.readTimeouts.isEmpty());
+        assertEquals(env.watchesOpened, env.watchesClosed);
+    }
+
+    @Test
+    public void automaticBuildOffOrUnreadableLeavesTheBaselineUnknownWithoutWaitingOrReading()
+    {
+        // With automatic build off an earlier save was never handed to a build: the ready markers are not the
+        // ones of the text on disk, however idle EDT looks.
+        Scripted env = new Scripted();
+        env.autoBuilding = false;
+        env.buildQueued = true;
+        assertNull(baseline(env));
+        env.autoBuilding = true;
+        env.autoBuildingFailure = new IllegalStateException("no workspace"); //$NON-NLS-1$
+        assertNull(baseline(env));
+        assertEquals(0, env.derivedDataWaits);
+        assertTrue(env.readTimeouts.isEmpty());
+        assertEquals(0, env.watchesOpened);
+    }
+
+    @Test
+    public void theBuildWatchIsOpenFromBeforeTheReadUntilTheConfirmationAndClosedOnEveryPath()
+    {
+        Scripted env = new Scripted();
+        Baseline confirmed = take(env, true);
+        assertEquals(1, env.watchesOpened);
+        assertEquals(0, env.watchesClosed);
+        confirmUnderModifyRule(env, confirmed);
+        confirmed.close();
+        assertEquals(1, env.watchesClosed);
+        // A write refused under the rule never confirms: closing alone stops the watch.
+        Baseline refused = take(env, true);
+        refused.close();
+        refused.close();
+        assertEquals(2, env.watchesOpened);
+        assertEquals(2, env.watchesClosed);
+        // A new module and an opted-out report watch nothing.
+        take(env, false).confirm();
+        Baseline.unknown().confirm();
+        assertNull(Baseline.unknown().entries());
+        assertEquals(2, env.watchesOpened);
     }
 
     @Test
@@ -410,7 +664,7 @@ public class ModuleMarkersTest
     public void theBaselineIsOneBoundedReadWithinTwoSeconds()
     {
         Scripted env = new Scripted();
-        assertTrue(ModuleMarkers.baseline(env, PROJECT, MODULE, true).isEmpty());
+        assertTrue(baseline(env).isEmpty());
         assertEquals(Arrays.asList(Long.valueOf(2_000L)), env.readTimeouts);
         assertEquals(0, env.derivedDataWaits);
     }

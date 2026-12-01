@@ -3031,6 +3031,12 @@ public class WriteModuleSourceToolTest
             }
 
             @Override
+            public BuildUtils.BuildWatch watchBuilds()
+            {
+                throw new IllegalStateException("the response shape takes no baseline"); //$NON-NLS-1$
+            }
+
+            @Override
             public BuildUtils.BuildWait awaitBuild(long timeoutMs)
             {
                 return BuildUtils.BuildWait.DRAINED;

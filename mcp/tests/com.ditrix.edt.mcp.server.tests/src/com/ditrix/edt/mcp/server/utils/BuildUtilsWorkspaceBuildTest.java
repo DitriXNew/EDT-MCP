@@ -115,6 +115,46 @@ public class BuildUtilsWorkspaceBuildTest
     }
 
     @Test
+    public void testAWatchRemembersABuildThatWasScheduledAndHasFinishedSinceItWasOpened() throws Exception
+    {
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(Job.getJobManager(), List.of(family)))
+        {
+            assertFalse(watch.sawBuild());
+            Job other = new Job("test #1067 job of another family") //$NON-NLS-1$
+            {
+                @Override
+                protected IStatus run(IProgressMonitor monitor)
+                {
+                    return Status.OK_STATUS;
+                }
+            };
+            other.schedule();
+            other.join();
+            assertFalse("a job of another family is not a build", watch.sawBuild()); //$NON-NLS-1$
+            Job job = familyJob(0);
+            job.schedule();
+            job.join();
+            assertFalse("the finished build has left the queue", //$NON-NLS-1$
+                BuildUtils.hasPendingJobs(Job.getJobManager(), List.of(family)));
+            assertTrue("only the watch still knows a build ran", watch.sawBuild()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testAWatchSeesABuildThatIsOnlyScheduledAndAClosedWatchSeesNothing()
+    {
+        BuildUtils.BuildWatch closed = BuildUtils.watchJobFamilies(Job.getJobManager(), List.of(family));
+        closed.close();
+        closed.close();
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(Job.getJobManager(), List.of(family)))
+        {
+            familyJob(-1).schedule(60_000);
+            assertTrue("a sleeping build was scheduled", watch.sawBuild()); //$NON-NLS-1$
+        }
+        assertFalse(closed.sawBuild());
+    }
+
+    @Test
     public void testNoPendingJobReturnsAtOnce()
     {
         long start = System.nanoTime();

@@ -610,19 +610,17 @@ public class WriteModuleSourceTool implements IMcpTool
             return plan.error;
         }
 
-        // The module's markers BEFORE the write (#1067) are the base of newMarkers. They are read without waiting,
-        // and only at the last moment: after the write's FINAL plan has passed (for an existing module that is the
-        // plan under the modify rule below) and immediately before the file is written, so a marker a concurrent
-        // editor save brought is part of the base and a refused write reads nothing. On the SWT thread nothing is
-        // read or waited for at all.
+        // The module's markers BEFORE the write (#1067) are the base of newMarkers. Everything that can wait is
+        // done here, before any rule is taken: a build or validation an earlier save left behind is waited for
+        // (bounded; the build needs the workspace lock) and the markers are read (bounded, on a job of its own).
+        // Under the modify rule below the baseline is only CONFIRMED, without waiting: when the module or the
+        // workspace moved since the read it is unknown and newMarkers is not offered. On the SWT thread, and
+        // with awaitMarkers=false, nothing is read or waited for at all.
         boolean readMarkers = req.awaitMarkers && !onUiThread();
-        List<ModuleMarkers.Entry>[] markersBefore = newBaselineHolder();
-        if (readMarkers && fileExists)
-        {
-            // A build or validation an earlier save left behind is waited for here, bounded, before any rule is
-            // taken (the build needs the workspace lock); the baseline below then finds EDT validated.
-            ModuleMarkers.settleBeforeWrite(ModuleMarkers.PLATFORM, req.projectName, true);
-        }
+        ModuleMarkers.Baseline markersBefore = readMarkers
+            ? ModuleMarkers.Baseline.take(ModuleMarkers.PLATFORM, req.projectName, req.modulePath, fileExists,
+                () -> synchronizedStamp(file))
+            : ModuleMarkers.Baseline.unknown();
 
         // Method-targeted writes always carry a hash and build a whole replacement module in
         // memory, so a concurrent change must not be overwritten. Re-reading the hash and then
@@ -664,14 +662,10 @@ public class WriteModuleSourceTool implements IMcpTool
                             + "read_module_source and repeat the call.").toJson()); //$NON-NLS-1$
                         return;
                     }
-                    // A bounded read of ready markers (no wait, at most 2 s, on a job of its own), taken under the
-                    // rule right before setContents: the rule excludes other workspace writers, so no save can
-                    // land between this snapshot and the write. It needs no BM transaction and no UI thread.
-                    if (readMarkers)
-                    {
-                        markersBefore[0] = ModuleMarkers.baseline(ModuleMarkers.PLATFORM, req.projectName,
-                            req.modulePath, true);
-                    }
+                    // After the final plan and right before setContents: the rule excludes other workspace
+                    // writers, so no save can land between this check and the write. Non-blocking probes only -
+                    // no wait, no job and no marker read under the rule.
+                    markersBefore.confirm();
                     mutationEntered.set(true);
                     writtenHash.set(writeFile(file, current.newLines, current.hasBom, fileExists, current.lineDelimiter));
                     mutationCommitted.set(true);
@@ -684,8 +678,16 @@ public class WriteModuleSourceTool implements IMcpTool
             // The workspace comes from the resource itself - tools/impl must not add another
             // ResourcesPlugin.getWorkspace() copy (rule #4, enforced by ProjectContextAdoptionRatchetTest).
             IWorkspace workspace = file.getWorkspace();
-            workspace.run(operation, workspace.getRuleFactory().modifyRule(file),
-                IWorkspace.AVOID_UPDATE, null);
+            try
+            {
+                workspace.run(operation, workspace.getRuleFactory().modifyRule(file),
+                    IWorkspace.AVOID_UPDATE, null);
+            }
+            finally
+            {
+                // A refused or failed write never reaches the confirmation that stops the build watch.
+                markersBefore.close();
+            }
             if (failure[0] != null)
             {
                 throw failure[0];
@@ -699,11 +701,6 @@ public class WriteModuleSourceTool implements IMcpTool
         else
         {
             // Write file (the mutating step — kept inline under the passed guards)
-            if (readMarkers)
-            {
-                markersBefore[0] = ModuleMarkers.baseline(ModuleMarkers.PLATFORM, req.projectName, req.modulePath,
-                    false);
-            }
             mutationEntered.set(true);
             writtenHash.set(writeFile(file, plan.newLines, plan.hasBom, fileExists, plan.lineDelimiter));
             // IFile.setContents/create has returned: any later exception is response work after the
@@ -733,7 +730,7 @@ public class WriteModuleSourceTool implements IMcpTool
                 // the modify rule and every transaction.
                 markerReport(req.awaitMarkers, !readMarkers && req.awaitMarkers, req.modulePath,
                     () -> ModuleMarkers.collect(ModuleMarkers.PLATFORM, req.projectName, req.modulePath,
-                        markersBefore[0], WrittenObjectMarkers.VALIDATION_BUDGET_MS,
+                        markersBefore.entries(), WrittenObjectMarkers.VALIDATION_BUDGET_MS,
                         // An adopted module's export read-back may have outlived a failed build.
                         moduleState.outcome() != AdoptedModuleState.Outcome.NOT_APPLICABLE,
                         () -> moduleStillHolds(file, contentHash)))));
@@ -752,10 +749,14 @@ public class WriteModuleSourceTool implements IMcpTool
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private static List<ModuleMarkers.Entry>[] newBaselineHolder()
+    /**
+     * The module file's revision as the workspace knows it, for the marker baseline: its modification stamp, or
+     * {@link IResource#NULL_STAMP} (negative) when the file is out of sync with the disk - EDT then validated a
+     * text other than the one the write starts from. One file stat; never waits.
+     */
+    private static long synchronizedStamp(IFile file)
     {
-        return (List<ModuleMarkers.Entry>[]) new List<?>[1];
+        return file.isSynchronized(IResource.DEPTH_ZERO) ? file.getModificationStamp() : IResource.NULL_STAMP;
     }
 
     /** Whether the calling thread is the SWT thread (the in-process bridge runs on its caller's thread). */

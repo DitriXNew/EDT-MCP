@@ -24,8 +24,10 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.IJobManager;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 
 import com._1c.g5.v8.derived.IDerivedDataManager;
 import com._1c.g5.v8.dt.core.platform.IDerivedDataManagerProvider;
@@ -234,6 +236,131 @@ public final class BuildUtils
             }
         }
         return false;
+    }
+
+    /**
+     * Remembers whether a workspace build job did anything - was scheduled, woken, put to sleep, started or
+     * finished - since {@link #watchWorkspaceBuild} opened it. It listens to the job manager until it is closed.
+     */
+    public interface BuildWatch extends AutoCloseable
+    {
+        /** @return whether a workspace build job changed state since the watch was opened; never waits */
+        boolean sawBuild();
+
+        /** Stops listening. Idempotent. */
+        @Override
+        void close();
+    }
+
+    /**
+     * Opens a {@link BuildWatch} on the workspace build. With an {@link #isWorkspaceBuildPending} probe taken
+     * AFTER it is opened it proves that no build ran up to a later {@link BuildWatch#sawBuild}: a build that was
+     * not pending at the probe has to be scheduled before it can run, and the watch sees that. The two probes
+     * alone cannot: a build scheduled and finished between them leaves no trace in the queue.
+     * <p>
+     * Eclipse schedules a job of the auto-build family at the end of EVERY top-level workspace operation
+     * ({@code Workspace.endOperation} -> {@code BuildManager.endTopLevel} -> {@code AutoBuildJob.build}; with
+     * automatic build off it is the no-build stand-in of the same family; verified in org.eclipse.core.resources
+     * 3.23), so the watch also sees every workspace operation that completed meanwhile.
+     *
+     * @return the open watch; the caller closes it
+     */
+    public static BuildWatch watchWorkspaceBuild()
+    {
+        return watchJobFamilies(Job.getJobManager(), WORKSPACE_BUILD_FAMILIES);
+    }
+
+    /**
+     * {@link #watchWorkspaceBuild} over any job manager and families; package-visible so a test can drive it
+     * with its own job family.
+     *
+     * @param manager the job manager to listen to
+     * @param families the families to watch
+     * @return the open watch
+     */
+    static BuildWatch watchJobFamilies(IJobManager manager, List<Object> families)
+    {
+        FamilyWatch watch = new FamilyWatch(manager, families);
+        manager.addJobChangeListener(watch);
+        return watch;
+    }
+
+    /** The listener behind {@link #watchJobFamilies}: any state change of a job of the families is remembered. */
+    private static final class FamilyWatch extends JobChangeAdapter implements BuildWatch
+    {
+        private final IJobManager manager;
+        private final List<Object> families;
+        private final AtomicBoolean seen = new AtomicBoolean();
+
+        FamilyWatch(IJobManager manager, List<Object> families)
+        {
+            this.manager = manager;
+            this.families = families;
+        }
+
+        @Override
+        public boolean sawBuild()
+        {
+            return seen.get();
+        }
+
+        @Override
+        public void close()
+        {
+            manager.removeJobChangeListener(this);
+        }
+
+        @Override
+        public void scheduled(IJobChangeEvent event)
+        {
+            note(event);
+        }
+
+        @Override
+        public void awake(IJobChangeEvent event)
+        {
+            note(event);
+        }
+
+        @Override
+        public void sleeping(IJobChangeEvent event)
+        {
+            note(event);
+        }
+
+        @Override
+        public void aboutToRun(IJobChangeEvent event)
+        {
+            note(event);
+        }
+
+        @Override
+        public void running(IJobChangeEvent event)
+        {
+            note(event);
+        }
+
+        @Override
+        public void done(IJobChangeEvent event)
+        {
+            note(event);
+        }
+
+        private void note(IJobChangeEvent event)
+        {
+            if (seen.get())
+            {
+                return;
+            }
+            for (Object family : families)
+            {
+                if (event.getJob().belongsTo(family))
+                {
+                    seen.set(true);
+                    return;
+                }
+            }
+        }
     }
 
     /**
