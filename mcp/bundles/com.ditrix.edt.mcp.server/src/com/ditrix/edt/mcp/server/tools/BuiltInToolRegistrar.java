@@ -108,6 +108,7 @@ import com.ditrix.edt.mcp.server.tools.impl.SearchInDcsTool;
 import com.ditrix.edt.mcp.server.tools.impl.SetBranchInfobaseTool;
 import com.ditrix.edt.mcp.server.tools.impl.SetBreakpointTool;
 import com.ditrix.edt.mcp.server.tools.impl.SetErrorBreakpointTool;
+import com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool;
 import com.ditrix.edt.mcp.server.tools.impl.SetVariableTool;
 import com.ditrix.edt.mcp.server.tools.impl.ModifyMetadataTool;
 import com.ditrix.edt.mcp.server.tools.impl.TemplateContentTool;
@@ -174,6 +175,7 @@ public final class BuiltInToolRegistrar
         catalogue.add(new ExportConfigurationToFileTool());
         catalogue.add(new DeleteProjectTool());
         catalogue.add(new CreateProjectTool());
+        catalogue.add(new SetExtensionBaseProjectTool());
         catalogue.add(new GetProblemSummaryTool());
         catalogue.add(new ApplyQuickFixTool());
         catalogue.add(new GetProjectErrorsTool());

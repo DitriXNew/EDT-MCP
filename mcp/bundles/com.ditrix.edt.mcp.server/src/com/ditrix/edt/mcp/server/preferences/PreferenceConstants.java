@@ -131,8 +131,9 @@ public final class PreferenceConstants
      * 25 = recorded read-only profiles gain {@code template_content}, also disabled when its old
      * writer {@code modify_metadata} was disabled.
      * 26 = recorded read-only profiles gain {@code import_existing_project}.
+     * 27 = recorded read-only profiles gain {@code set_extension_base_project}.
      */
-    public static final int TOOL_PREFS_MIGRATION_VERSION = 26;
+    public static final int TOOL_PREFS_MIGRATION_VERSION = 27;
 
     /** Explicit opt-ins: raw git commands, the external Workmate agent and buffered form screenshots. */
     public static final String DEFAULT_DISABLED_TOOLS = "git,ask_workmate,get_form_screenshot"; //$NON-NLS-1$

@@ -64,6 +64,7 @@ public enum ToolPreset
             "create_git_branch", //$NON-NLS-1$
             "set_branch_infobase", //$NON-NLS-1$
             "create_project", //$NON-NLS-1$
+            "set_extension_base_project", //$NON-NLS-1$
             "resync_to_disk", //$NON-NLS-1$
             "manage_tech_log",
             "project_checks", //$NON-NLS-1$
