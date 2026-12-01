@@ -54,7 +54,7 @@ public class ModuleRollbackTest
     }
 
     /** A fake file and workspace; the journal records every call in order. */
-    private static final class FakeTarget implements ModuleRollback.Target
+    private static class FakeTarget implements ModuleRollback.Target
     {
         byte[] content;
         long stamp = 5L;
