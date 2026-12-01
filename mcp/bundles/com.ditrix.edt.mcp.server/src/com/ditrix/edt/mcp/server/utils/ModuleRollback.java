@@ -465,6 +465,28 @@ public final class ModuleRollback
         return new PlatformTarget(file, createdFolders);
     }
 
+    /**
+     * The scheduling rules one rollback needs, to be combined: it may rewrite the file ({@code modifyRule}), delete
+     * it ({@code deleteRule} - {@code IFile.delete} is not covered by the modify rule) or delete the folders the
+     * write created, and refresh an out-of-sync file.
+     *
+     * @param rules the workspace's rule factory
+     * @param file the module file
+     * @param createdFolders the folders the write created, deepest first; empty when it created none
+     * @return the rules: without created folders the modify and the delete rule of the file; with them the delete
+     *         rule of the topmost created folder, which covers the file and every folder below it; and always the
+     *         refresh rule of the file
+     */
+    static ISchedulingRule[] rollbackRules(IResourceRuleFactory rules, IFile file, List<IFolder> createdFolders)
+    {
+        if (createdFolders.isEmpty())
+        {
+            return new ISchedulingRule[] { rules.modifyRule(file), rules.deleteRule(file), rules.refreshRule(file) };
+        }
+        return new ISchedulingRule[] { rules.deleteRule(createdFolders.get(createdFolders.size() - 1)),
+            rules.refreshRule(file) };
+    }
+
     /** The workspace operation and the resource calls. */
     private static final class PlatformTarget implements Target
     {
@@ -487,19 +509,8 @@ public final class ModuleRollback
         public void runUnder(Step body) throws Exception
         {
             IWorkspace workspace = file.getWorkspace();
-            IResourceRuleFactory rules = workspace.getRuleFactory();
-            ISchedulingRule base;
-            if (folders.isEmpty())
-            {
-                base = rules.modifyRule(file);
-            }
-            else
-            {
-                // The deleteRule of the topmost created folder covers the file and every folder below it.
-                base = rules.deleteRule(folders.get(folders.size() - 1));
-            }
             // The refresh of an out-of-sync file runs under the same rule.
-            ISchedulingRule rule = MultiRule.combine(base, rules.refreshRule(file));
+            ISchedulingRule rule = MultiRule.combine(rollbackRules(workspace.getRuleFactory(), file, folders));
             Exception[] failure = new Exception[1];
             ICoreRunnable operation = monitor -> {
                 try

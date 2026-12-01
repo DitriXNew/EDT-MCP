@@ -18,8 +18,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
+import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IFolder;
+import org.eclipse.core.resources.IResourceRuleFactory;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.ModuleRollback.Kind;
@@ -495,5 +501,53 @@ public class ModuleRollbackTest
         assertArrayEquals(BEFORE, target.content);
         assertFalse(snapshot.isNewFile());
         assertTrue(Snapshot.created("h").isNewFile()); //$NON-NLS-1$
+    }
+
+    /** A rule factory that answers a distinct rule per kind and resource. */
+    private static IResourceRuleFactory ruleFactory(Map<String, ISchedulingRule> issued)
+    {
+        return ResourceFakes.script()
+            .on("modifyRule", args -> rule(issued, "modify", args[0])) //$NON-NLS-1$ //$NON-NLS-2$
+            .on("deleteRule", args -> rule(issued, "delete", args[0])) //$NON-NLS-1$ //$NON-NLS-2$
+            .on("refreshRule", args -> rule(issued, "refresh", args[0])) //$NON-NLS-1$ //$NON-NLS-2$
+            .as(IResourceRuleFactory.class);
+    }
+
+    private static ISchedulingRule rule(Map<String, ISchedulingRule> issued, String kind, Object resource)
+    {
+        return issued.computeIfAbsent(kind + "@" + System.identityHashCode(resource), //$NON-NLS-1$
+            key -> ResourceFakes.script().as(ISchedulingRule.class));
+    }
+
+    private static ISchedulingRule issued(Map<String, ISchedulingRule> issued, String kind, Object resource)
+    {
+        return issued.get(kind + "@" + System.identityHashCode(resource)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aNewFileInAnExistingFolderIsDeletedUnderItsOwnDeleteRule()
+    {
+        Map<String, ISchedulingRule> issued = new HashMap<>();
+        IFile file = ResourceFakes.script().as(IFile.class);
+        List<ISchedulingRule> rules = Arrays.asList(
+            ModuleRollback.rollbackRules(ruleFactory(issued), file, Collections.<IFolder> emptyList()));
+        // IFile.delete needs the delete rule; the modify rule alone does not cover it.
+        assertTrue(rules.contains(issued(issued, "delete", file))); //$NON-NLS-1$
+        assertTrue(rules.contains(issued(issued, "modify", file))); //$NON-NLS-1$
+        assertTrue(rules.contains(issued(issued, "refresh", file))); //$NON-NLS-1$
+    }
+
+    @Test
+    public void createdFoldersAreCoveredByTheDeleteRuleOfTheTopmostOne()
+    {
+        Map<String, ISchedulingRule> issued = new HashMap<>();
+        IFile file = ResourceFakes.script().as(IFile.class);
+        IFolder deepest = ResourceFakes.script().as(IFolder.class);
+        IFolder topmost = ResourceFakes.script().as(IFolder.class);
+        List<ISchedulingRule> rules = Arrays.asList(
+            ModuleRollback.rollbackRules(ruleFactory(issued), file, Arrays.asList(deepest, topmost)));
+        assertTrue(rules.contains(issued(issued, "delete", topmost))); //$NON-NLS-1$
+        assertFalse(rules.contains(issued(issued, "delete", deepest))); //$NON-NLS-1$
+        assertTrue(rules.contains(issued(issued, "refresh", file))); //$NON-NLS-1$
     }
 }

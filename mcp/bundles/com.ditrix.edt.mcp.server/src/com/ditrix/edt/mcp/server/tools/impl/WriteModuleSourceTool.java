@@ -23,9 +23,12 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.IResourceStatus;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.ProjectScope;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.ICoreRunnable;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.preferences.IScopeContext;
 import org.eclipse.core.runtime.preferences.InstanceScope;
@@ -571,7 +574,10 @@ public class WriteModuleSourceTool implements IMcpTool
         final String expectedHash;
         /** Whether to wait for EDT's validation and report the module's markers (#1067). */
         final boolean awaitMarkers;
-        /** The {@code rejectOnNewMarkers} the caller sent, or {@code null} (#1067). */
+        /**
+         * The {@code rejectOnNewMarkers} the caller sent, {@code null} only when it sent none (#1067): an empty
+         * value is a supplied one, refused as an unknown level and never replaced by the Preferences.
+         */
         final String rejectOnNewMarkers;
         /** The effective level, set by {@link #executeObserved} once the arguments passed. */
         RejectLevel rejectLevel = RejectLevel.NONE;
@@ -612,8 +618,7 @@ public class WriteModuleSourceTool implements IMcpTool
             this.overwrite = JsonUtils.extractBooleanArgument(params, "overwrite", false); //$NON-NLS-1$
             this.expectedHash = JsonUtils.extractStringArgument(params, "expectedHash"); //$NON-NLS-1$
             this.awaitMarkers = JsonUtils.extractBooleanArgument(params, AWAIT_MARKERS, true);
-            String reject = JsonUtils.extractStringArgument(params, REJECT_ON_NEW_MARKERS);
-            this.rejectOnNewMarkers = reject == null || reject.isEmpty() ? null : reject;
+            this.rejectOnNewMarkers = suppliedRejectLevel(params);
         }
 
         static WriteRequest from(Map<String, String> params)
@@ -807,7 +812,20 @@ public class WriteModuleSourceTool implements IMcpTool
                     byte[] before = guarded ? readBeforeBytes(file, current.readHash) : null;
                     markers.confirmBaseline();
                     mutationEntered.set(true);
-                    writtenHash.set(writeFile(file, current.newLines, current.hasBom, fileExists, current.lineDelimiter));
+                    try
+                    {
+                        writtenHash.set(writeFile(file, current.newLines, current.hasBom, fileExists,
+                            current.lineDelimiter, guarded, null));
+                    }
+                    catch (Exception e)
+                    {
+                        if (guarded && isStaleModuleRefusal(e))
+                        {
+                            locked[0] = WritePlan.refused(staleModuleError());
+                            return;
+                        }
+                        throw e;
+                    }
                     if (before != null)
                     {
                         rollbackSnapshot[0] = ModuleRollback.Snapshot.existing(before, current.readHash,
@@ -838,12 +856,27 @@ public class WriteModuleSourceTool implements IMcpTool
         else
         {
             // Write file (the mutating step — kept inline under the passed guards)
-            if (guarded)
-            {
-                createdFolders.addAll(missingParentFolders(file));
-            }
             mutationEntered.set(true);
-            writtenHash.set(writeFile(file, plan.newLines, plan.hasBom, fileExists, plan.lineDelimiter));
+            try
+            {
+                // createdFolders collects only the folders THIS call makes, deepest first (guarded only).
+                writtenHash.set(writeFile(file, plan.newLines, plan.hasBom, fileExists, plan.lineDelimiter, guarded,
+                    guarded ? createdFolders : null));
+            }
+            catch (Exception e)
+            {
+                if (!guarded)
+                {
+                    throw e;
+                }
+                // The file was not created: the folders this call made for it must not stay behind.
+                removeEmptyFolders(createdFolders);
+                if (isStaleModuleRefusal(e))
+                {
+                    return staleModuleError();
+                }
+                throw e;
+            }
             if (guarded)
             {
                 rollbackSnapshot[0] = ModuleRollback.Snapshot.created(writtenHash.get());
@@ -1114,17 +1147,74 @@ public class WriteModuleSourceTool implements IMcpTool
         }
     }
 
-    /** The folders {@code file} lies in that do not exist yet, deepest first: what creating the file will make. */
-    private static List<IFolder> missingParentFolders(IFile file)
+    /**
+     * The answer to a guarded write the platform refused because the module is no longer what this call read: a
+     * save landed after the call's snapshot (the file is out of sync, or it appeared or vanished). Nothing was
+     * written, so the answer is a plain error, not an error after a mutation.
+     */
+    static String staleModuleError()
     {
-        List<IFolder> missing = new ArrayList<>();
-        IResource parent = file.getParent();
-        while (parent instanceof IFolder && !parent.exists())
+        return ToolResult.error("The module changed on disk after this call read it (a concurrent save), so the " //$NON-NLS-1$
+            + "guarded write was refused to keep that save. Nothing was written. Read the module again with " //$NON-NLS-1$
+            + "read_module_source and repeat the call.").toJson(); //$NON-NLS-1$
+    }
+
+    /**
+     * Whether a failed write is the platform's refusal of a stale module: out of sync with the disk, already there
+     * on disk or in the workspace for a create, or gone for a set. The platform touched nothing.
+     *
+     * @param failure what {@code setContents} or {@code create} threw
+     * @return whether it is such a refusal
+     */
+    static boolean isStaleModuleRefusal(Exception failure)
+    {
+        return failure instanceof CoreException && staleStatus(((CoreException) failure).getStatus());
+    }
+
+    private static boolean staleStatus(IStatus status)
+    {
+        if (status == null)
         {
-            missing.add((IFolder) parent);
-            parent = parent.getParent();
+            return false;
         }
-        return missing;
+        int code = status.getCode();
+        if (code == IResourceStatus.OUT_OF_SYNC_LOCAL || code == IResourceStatus.EXISTS_LOCAL
+            || code == IResourceStatus.RESOURCE_EXISTS || code == IResourceStatus.RESOURCE_NOT_FOUND)
+        {
+            return true;
+        }
+        for (IStatus child : status.getChildren())
+        {
+            if (staleStatus(child))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Removes the folders this call created for a file that was then not created, only those that are empty,
+     * deepest first. Best effort: a folder that cannot be removed stays.
+     *
+     * @param created the folders this call created, deepest first
+     */
+    static void removeEmptyFolders(List<IFolder> created)
+    {
+        for (IFolder folder : created)
+        {
+            try
+            {
+                if (folder.exists() && folder.members().length == 0)
+                {
+                    folder.delete(IResource.KEEP_HISTORY, null);
+                }
+            }
+            catch (CoreException e)
+            {
+                // left behind: it is empty and the call's own
+            }
+        }
     }
 
     /** Whether the module still holds the revision this call wrote (nobody saved it since). */
@@ -1584,6 +1674,16 @@ public class WriteModuleSourceTool implements IMcpTool
                 ? (currentText != null ? currentText : BslModuleUtils.readFileText(file)).replace("\r\n", "\n") //$NON-NLS-1$ //$NON-NLS-2$
                 : null;
         return evaluateExpectedHash(currentTextForHash, req.expectedHash, fileExists);
+    }
+
+    /**
+     * @param params the call's arguments
+     * @return the {@code rejectOnNewMarkers} the call sent, exactly as sent ({@code ""} included), or {@code null}
+     *         when it sent none: an empty value is a supplied one and must reach {@link #resolveRejectSetting}
+     */
+    static String suppliedRejectLevel(Map<String, String> params)
+    {
+        return JsonUtils.extractStringArgument(params, REJECT_ON_NEW_MARKERS);
     }
 
     /** The effective {@code rejectOnNewMarkers} of a call (#1067), or the refusal that stops it. */
@@ -3056,13 +3156,18 @@ public class WriteModuleSourceTool implements IMcpTool
      * separator (see {@link #resolveLineDelimiter}); {@code lines} are LF-normalized (no {@code \r}),
      * so joining with it re-applies the file's convention verbatim.
      *
+     * @param guarded whether the write is a guarded one ({@code rejectOnNewMarkers} above {@code none}): then the
+     *     platform must refuse a module that changed since it was read, so nothing is forced (see
+     *     {@link #writeBytes})
+     * @param createdFolders for a guarded creation: receives the folders this call creates, deepest first; else
+     *     {@code null}
      * @return the {@code contentHash} of the text written (#978): {@link ContentHash#of} over the written
      *     bytes decoded as read_module_source decodes the file ({@link BslModuleUtils#decodeWrittenText}). It
      *     is computed from the bytes written, not by reading the file again: a re-read could vouch for a later
      *     write by someone else, which the next guarded edit must refuse.
      */
     private String writeFile(IFile file, List<String> lines, boolean withBom,
-        boolean fileExists, String lineDelimiter) throws Exception
+        boolean fileExists, String lineDelimiter, boolean guarded, List<IFolder> createdFolders) throws Exception
     {
         String content = fileContent(lines, lineDelimiter);
 
@@ -3080,7 +3185,7 @@ public class WriteModuleSourceTool implements IMcpTool
             output = contentBytes;
         }
 
-        writeBytes(file, output, fileExists);
+        writeBytes(file, output, fileExists, guarded, createdFolders);
         // The written bytes decoded the way read_module_source decodes the file (a leading EF BB BF is a BOM even
         // when the text itself began with U+FEFF; without a BOM the file's declared charset applies), so the token
         // is the one a read reports, whatever the charset - and still not taken from a second read of the file.
@@ -3088,41 +3193,59 @@ public class WriteModuleSourceTool implements IMcpTool
     }
 
     /**
-     * The one place the module's bytes reach the workspace: {@code setContents} (FORCE, KEEP_HISTORY) for an
-     * existing module, or the creation of the file with its missing parent folders.
+     * The one place the module's bytes reach the workspace: {@code setContents} for an existing module, or the
+     * creation of the file with its missing parent folders. Unguarded, an existing module is written with
+     * {@code FORCE | KEEP_HISTORY} and a new file with {@code force}, as ever. Guarded, nothing is forced: the
+     * platform refuses a module that is out of sync (a save landed after the snapshot the rollback restores), so
+     * that save is neither overwritten nor later rolled back to an older text.
+     *
+     * @param guarded whether the write is guarded
+     * @param createdFolders receives the folders this call creates, deepest first; {@code null} when not collected
      */
-    private void writeBytes(IFile file, byte[] output, boolean fileExists) throws Exception
+    static void writeBytes(IFile file, byte[] output, boolean fileExists, boolean guarded,
+        List<IFolder> createdFolders) throws Exception
     {
         InputStream stream = new ByteArrayInputStream(output);
 
         if (fileExists)
         {
-            file.setContents(stream, IResource.FORCE | IResource.KEEP_HISTORY, null);
+            file.setContents(stream, setContentsFlags(guarded), null);
         }
         else
         {
             // Create parent directories if needed
-            createParentFolders(file);
-            file.create(stream, true, null);
+            createParentFolders(file, createdFolders);
+            file.create(stream, !guarded, null);
         }
+    }
+
+    /** @return the {@code IFile.setContents} update flags: {@code KEEP_HISTORY}, plus {@code FORCE} unless guarded */
+    static int setContentsFlags(boolean guarded)
+    {
+        return guarded ? IResource.KEEP_HISTORY : IResource.FORCE | IResource.KEEP_HISTORY;
     }
 
     /**
      * Recursively creates parent folders for the given file.
+     *
+     * @param created receives each folder this call creates, deepest first; {@code null} when not collected
      */
-    private void createParentFolders(IFile file) throws Exception
+    private static void createParentFolders(IFile file, List<IFolder> created) throws Exception
     {
         IFolder parent = (IFolder)file.getParent();
         if (parent != null && !parent.exists())
         {
-            createFolder(parent);
+            createFolder(parent, created);
         }
     }
 
     /**
-     * Recursively creates a folder and its parents.
+     * Recursively creates a folder and its parents. With a collector, only a folder this call actually creates is
+     * recorded (a parent is made first, so inserting at the front keeps the list deepest first), and a folder that
+     * somebody else created in the meantime is not recorded and not an error: the rollback may remove only what
+     * this call made.
      */
-    private void createFolder(IFolder folder) throws Exception
+    static void createFolder(IFolder folder, List<IFolder> created) throws CoreException
     {
         if (folder.exists())
         {
@@ -3133,9 +3256,24 @@ public class WriteModuleSourceTool implements IMcpTool
             IFolder parentFolder = (IFolder)folder.getParent();
             if (!parentFolder.exists())
             {
-                createFolder(parentFolder);
+                createFolder(parentFolder, created);
             }
         }
-        folder.create(true, true, null);
+        try
+        {
+            folder.create(true, true, null);
+        }
+        catch (CoreException e)
+        {
+            if (created != null && folder.exists())
+            {
+                return;
+            }
+            throw e;
+        }
+        if (created != null)
+        {
+            created.add(0, folder);
+        }
     }
 }
