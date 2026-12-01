@@ -428,6 +428,116 @@ public class CommandInterfaceSectionTest
         assertFalse(section.render(null).contains("\n> ")); //$NON-NLS-1$
     }
 
+    // ===== adopted section policy (issue #1049) =====================================================
+
+    private static final String ADOPTED_SECTION = "Subsystem.Base.CommandInterface"; //$NON-NLS-1$
+
+    private Item ownCommand;
+    private Item baseCommand;
+
+    private CommandInterfaceSection adoptedSection()
+    {
+        Group tools = group("ActionsPanelTools", null, Panel.ACTIONS, false); //$NON-NLS-1$
+        Group ordinaryGroup = group("NavigationPanelOrdinary", null, Panel.NAVIGATION, false); //$NON-NLS-1$
+        ownCommand = new Item("CommonCommand.Mine", null, new Object(), //$NON-NLS-1$
+            new Visibility(true, Collections.emptyMap()), false, false, true, true);
+        baseCommand = new Item(CATALOG_OPEN_LIST, null, new Object(), new Visibility(true, Collections.emptyMap()),
+            false, false, true, false);
+        tools.items.add(ownCommand);
+        ordinaryGroup.items.add(baseCommand);
+        return new CommandInterfaceSection("Subsystem.Base", ADOPTED_SECTION, Arrays.asList(tools, ordinaryGroup)); //$NON-NLS-1$
+    }
+
+    private static CommandInterfaceSection.Policy adoptedPolicy()
+    {
+        return CommandInterfaceSection.Policy.extensionChanges(ADOPTED_SECTION, "Add the object first."); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAdoptedPolicyAllowsVisibilityRolesAndGroupOfAnOwnCommand()
+    {
+        CommandInterfaceSection adopted = adoptedSection();
+        PlanResult result = adopted.plan(entries("[{command:'CommonCommand.Mine', visible:false, " //$NON-NLS-1$
+            + "group:'NavigationPanelOrdinary'}]"), ROLES, adoptedPolicy()); //$NON-NLS-1$
+        assertNull(result.error, result.error);
+        assertEquals(1, result.plan.visibility().size());
+        assertEquals(1, result.plan.placement().size());
+        assertTrue("an adopted section writes no order", result.plan.order().isEmpty()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAdoptedPolicyRefusesABaseCommandNamingItsOwnerAndTheOwnCommands()
+    {
+        PlanResult result = adoptedSection().plan(entries("[{command:'" + CATALOG_OPEN_LIST //$NON-NLS-1$
+            + "', visible:false}]"), ROLES, adoptedPolicy()); //$NON-NLS-1$
+        assertNull(result.plan);
+        assertTrue(result.error, result.error.contains("commands[0].command '" + CATALOG_OPEN_LIST //$NON-NLS-1$
+            + "' belongs to Catalog.Products, an object adopted from the base configuration")); //$NON-NLS-1$
+        assertTrue(result.error, result.error.contains("(" + ADOPTED_SECTION + ")")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result.error, result.error.contains("Its own commands in this section: CommonCommand.Mine.")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAdoptedPolicyRefusesAfterAndBeforeEvenOnAnOwnCommand()
+    {
+        for (String key : new String[] { "after", "before" }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            PlanResult result = adoptedSection().plan(entries("[{command:'CommonCommand.Mine', " + key //$NON-NLS-1$
+                + ":'" + CATALOG_OPEN_LIST + "'}]"), ROLES, adoptedPolicy()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertNull(result.plan);
+            assertTrue(result.error, result.error.startsWith("commands[0] sets '" + key + "': the order of an " //$NON-NLS-1$ //$NON-NLS-2$
+                + "adopted section (" + ADOPTED_SECTION + ")")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(result.error, result.error.endsWith("Use 'visible', 'roles' or 'group' only.")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testAdoptedPolicyRefusesTheWholeBatchWhenALaterEntryIsRefused()
+    {
+        PlanResult result = adoptedSection().plan(entries("[{command:'CommonCommand.Mine', visible:false}, " //$NON-NLS-1$
+            + "{command:'" + CATALOG_OPEN_LIST + "', visible:false}]"), ROLES, adoptedPolicy()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull("no partial plan", result.plan); //$NON-NLS-1$
+        assertTrue(result.error, result.error.startsWith("commands[1].command")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAdoptedPolicyAddsItsHintToAnUnknownCommand()
+    {
+        PlanResult result = adoptedSection().plan(entries("[{command:'CommonCommand.Nope', visible:false}]"), //$NON-NLS-1$
+            ROLES, adoptedPolicy());
+        assertTrue(result.error, result.error.endsWith(" Add the object first.")); //$NON-NLS-1$
+        PlanResult plain = adoptedSection().plan(entries("[{command:'CommonCommand.Nope', visible:false}]"), ROLES); //$NON-NLS-1$
+        assertFalse(plain.error, plain.error.contains("Add the object first.")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testUnrestrictedPolicyPlansExactlyLikeThePlainOverload()
+    {
+        String batch = "[{command:'" + COMMON_PRINT + "', visible:false, group:'" + IMPORTANT + "', after:'" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + CATALOG_OPEN_LIST + "'}]"; //$NON-NLS-1$
+        Plan plain = section.plan(entries(batch), ROLES).plan;
+        Plan restricted = section.plan(entries(batch), ROLES, CommandInterfaceSection.Policy.UNRESTRICTED).plan;
+        assertEquals(plain.visibility(), restricted.visibility());
+        assertEquals(plain.placement(), restricted.placement());
+        assertEquals(plain.order(), restricted.order());
+        assertEquals(plain.unchanged(), restricted.unchanged());
+        assertFalse(plain.order().isEmpty());
+    }
+
+    @Test
+    public void testExtensionViewAddsAnOriginColumnAndTheOrdinaryRenderIsUnchanged()
+    {
+        CommandInterfaceSection adopted = adoptedSection();
+        String view = adopted.render(null, true);
+        assertTrue(view, view.contains("| # | Command | Origin | Visible | Role overrides | Customized |")); //$NON-NLS-1$
+        assertTrue(view, view.contains("| CommonCommand.Mine | extension | yes |")); //$NON-NLS-1$
+        assertTrue(view, view.contains("| " + CATALOG_OPEN_LIST + " | base | yes |")); //$NON-NLS-1$ //$NON-NLS-2$
+        String plain = adopted.render(null);
+        assertEquals(plain, adopted.render(null, false));
+        assertFalse(plain, plain.contains("Origin")); //$NON-NLS-1$
+        assertTrue(plain, plain.contains("| # | Command | Visible | Role overrides | Customized |")); //$NON-NLS-1$
+    }
+
     // ===== helpers ==================================================================================
 
     private static Group group(String id, String russianId, Panel panel, boolean custom)
