@@ -7,7 +7,11 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -27,27 +31,28 @@ import org.eclipse.swt.widgets.Display;
 
 /**
  * Undoes ONE module write of {@code write_module_source} (issue #1067, {@code rejectOnNewMarkers}): the exact
- * inverse of that write, and only while the write is still the last revision of the file.
+ * inverse of that write, and only while the file still holds, byte for byte, what the write put there.
  * <p>
  * <b>Invariant.</b> The restored bytes are the raw bytes the file held right before the write (read under the same
- * modify rule, in the same operation), not text rebuilt from lines. Under the file's modify rule the rollback first
- * refreshes the file from the disk when it is out of sync (EDT re-saves the module of an adopted object outside
- * the resource API right after the write, #1067), then proves that the file exists, is in sync and still holds the
- * written text - the identity of "what the write left" is the text hash, not the modification stamp; any
- * difference refuses it. It then writes without {@code FORCE} (the platform itself refuses an out-of-sync file)
- * and with {@code KEEP_HISTORY} (the rejected text stays in the local history), and reads the file back. A new
- * file is deleted the same way ({@link EmptyModuleRemoval#remove}: no {@code FORCE},
+ * modify rule, in the same operation), not text rebuilt from lines. Under the file's rule the rollback first
+ * refreshes the file from the disk when it is out of sync (something saved or touched it outside the resource
+ * API), then proves that the file exists, is in sync and holds exactly the bytes the write left. The identity of
+ * "what the write left" is the digest of the written BYTES - not the text and not the modification stamp: a save
+ * of the same text in other bytes (another line separator, a BOM added or dropped) is somebody else's save and
+ * refuses the rollback like any other. It then writes without {@code FORCE} (the platform itself refuses an
+ * out-of-sync file) and with {@code KEEP_HISTORY} (the rejected text stays in the local history), and reads the
+ * bytes back. A new file is deleted the same way ({@link EmptyModuleRemoval#remove}: no {@code FORCE},
  * {@code KEEP_HISTORY}), then the folders this call created, bottom up, only when empty.
  * <p>
- * Whatever goes wrong with the attribution of markers can therefore cost at most the write's own text - never text
- * somebody else saved. Never waits for anything but the rule, and never runs on the SWT thread.
+ * Whatever goes wrong with the attribution of markers can therefore cost at most the write's own bytes - never
+ * anything somebody else saved. Never waits for anything but the rule, and never runs on the SWT thread.
  */
 public final class ModuleRollback
 {
     /** Why a rollback was refused: nothing was touched. */
     public enum Reason
     {
-        /** The module holds another text than the write left (it was saved again with a different text). */
+        /** The module does not hold the bytes the write left: it was saved again, even if with the same text. */
         MODULE_CHANGED("moduleChanged"), //$NON-NLS-1$
         /** The file is out of sync with the disk and stays so after a refresh. */
         OUT_OF_SYNC("outOfSync"), //$NON-NLS-1$
@@ -73,7 +78,7 @@ public final class ModuleRollback
     /** How a rollback ended. */
     public enum Kind
     {
-        /** The module is back to its text before the write (a new file is gone), proven by reading it back. */
+        /** The module is back to its bytes before the write (a new file is gone), proven by reading it back. */
         DONE,
         /** Refused before anything was written: the module is as the write left it (or changed by someone else). */
         REFUSED,
@@ -147,14 +152,15 @@ public final class ModuleRollback
     {
         private final byte[] beforeBytes;
         private final String beforeHash;
-        private final String writtenHash;
+        /** The digest of the exact bytes the write handed to the workspace: what the file must still hold. */
+        private final byte[] writtenDigest;
         private final boolean newFile;
 
-        private Snapshot(byte[] beforeBytes, String beforeHash, String writtenHash, boolean newFile)
+        private Snapshot(byte[] beforeBytes, String beforeHash, byte[] writtenDigest, boolean newFile)
         {
             this.beforeBytes = beforeBytes;
             this.beforeHash = beforeHash;
-            this.writtenHash = writtenHash;
+            this.writtenDigest = writtenDigest;
             this.newFile = newFile;
         }
 
@@ -163,23 +169,29 @@ public final class ModuleRollback
          *
          * @param beforeBytes the raw bytes the write replaced
          * @param beforeHash the {@code contentHash} of those bytes decoded as {@code read_module_source} does
-         * @param writtenHash the {@code contentHash} of the written text
+         * @param writtenBytes the exact bytes the write handed to the workspace; only their digest is kept
          * @return the snapshot
          */
-        public static Snapshot existing(byte[] beforeBytes, String beforeHash, String writtenHash)
+        public static Snapshot existing(byte[] beforeBytes, String beforeHash, byte[] writtenBytes)
         {
-            return new Snapshot(beforeBytes.clone(), beforeHash, writtenHash, false);
+            return new Snapshot(beforeBytes.clone(), beforeHash, digest(writtenBytes), false);
         }
 
         /**
          * The write that created the file.
          *
-         * @param writtenHash the {@code contentHash} of the written text
+         * @param writtenBytes the exact bytes the write handed to the workspace; only their digest is kept
          * @return the snapshot
          */
-        public static Snapshot created(String writtenHash)
+        public static Snapshot created(byte[] writtenBytes)
         {
-            return new Snapshot(null, null, writtenHash, true);
+            return new Snapshot(null, null, digest(writtenBytes), true);
+        }
+
+        /** Whether these are, byte for byte, what the write left. */
+        private boolean wrote(byte[] bytes)
+        {
+            return Arrays.equals(writtenDigest, digest(bytes));
         }
 
         /** @return whether the write created the file */
@@ -247,10 +259,13 @@ public final class ModuleRollback
         void refresh() throws Exception;
 
         /**
-         * @return the file's text as {@code read_module_source} reads it
-         * @throws Exception when it cannot be read
+         * The file's raw bytes as the workspace holds them, read without force: the platform refuses a file that
+         * is out of sync, so a state the workspace has not seen is never vouched for.
+         *
+         * @return the bytes
+         * @throws Exception when they cannot be read
          */
-        String readText() throws Exception;
+        byte[] readBytes() throws Exception;
 
         /**
          * Writes the bytes into the existing file without {@code FORCE}, keeping the local history.
@@ -268,7 +283,7 @@ public final class ModuleRollback
         void deleteFile() throws Exception;
 
         /**
-         * @param failure what a write or a deletion threw
+         * @param failure what a read, a write or a deletion threw
          * @return whether the platform refused because the file is out of sync (it touched nothing)
          */
         boolean isOutOfSync(Exception failure);
@@ -346,8 +361,8 @@ public final class ModuleRollback
     {
         try
         {
-            // EDT re-saves the module of an adopted object outside the resource API right after the write, so the
-            // file may be out of sync with the very text the write left (#1067): take the disk state first.
+            // The file may be out of sync with the disk and still hold exactly what the write left (something
+            // saved or touched it outside the resource API): take the disk state first, then decide by the bytes.
             if (!target.isSynchronized())
             {
                 target.refresh();
@@ -360,13 +375,18 @@ public final class ModuleRollback
             {
                 return Outcome.refused(Reason.OUT_OF_SYNC);
             }
-            if (!snapshot.writtenHash.equals(ContentHash.of(target.readText())))
+            // The exact bytes, not the text: the same text in other bytes is somebody else's save.
+            if (!snapshot.wrote(target.readBytes()))
             {
                 return Outcome.refused(Reason.MODULE_CHANGED);
             }
         }
         catch (Exception e)
         {
+            if (target.isOutOfSync(e))
+            {
+                return Outcome.refused(Reason.OUT_OF_SYNC);
+            }
             return Outcome.failed("the module could not be checked before the rollback: " + describe(e)); //$NON-NLS-1$
         }
         return snapshot.newFile ? removeCreated(snapshot, target) : restoreBytes(snapshot, target);
@@ -384,9 +404,9 @@ public final class ModuleRollback
         }
         try
         {
-            if (!target.exists() || !snapshot.beforeHash.equals(ContentHash.of(target.readText())))
+            if (!target.exists() || !Arrays.equals(snapshot.beforeBytes, target.readBytes()))
             {
-                return Outcome.failed("the module does not hold its previous text after the rollback"); //$NON-NLS-1$
+                return Outcome.failed("the module does not hold its previous content after the rollback"); //$NON-NLS-1$
             }
         }
         catch (Exception e)
@@ -404,7 +424,11 @@ public final class ModuleRollback
         }
         catch (Exception e)
         {
-            if (target.isOutOfSync(e) || untouched(snapshot, target))
+            // The platform answers a deletion it refused with a checked failure; when that left the file exactly as
+            // the write did, nothing was touched. An unchecked failure is no answer of the platform (a scheduling
+            // rule that does not cover the deletion, a broken contract): it is reported as it is, never as "out of
+            // sync".
+            if (target.isOutOfSync(e) || (!(e instanceof RuntimeException) && untouched(snapshot, target)))
             {
                 return Outcome.refused(Reason.OUT_OF_SYNC);
             }
@@ -439,7 +463,7 @@ public final class ModuleRollback
     {
         try
         {
-            return target.exists() && snapshot.writtenHash.equals(ContentHash.of(target.readText()));
+            return target.exists() && snapshot.wrote(target.readBytes());
         }
         catch (Exception e)
         {
@@ -451,6 +475,20 @@ public final class ModuleRollback
     {
         String message = failure.getMessage();
         return message == null || message.isBlank() ? failure.getClass().getSimpleName() : message;
+    }
+
+    /** The SHA-256 of the bytes: the identity of a file's exact content. */
+    private static byte[] digest(byte[] bytes)
+    {
+        try
+        {
+            return MessageDigest.getInstance("SHA-256").digest(bytes); //$NON-NLS-1$
+        }
+        catch (NoSuchAlgorithmException e)
+        {
+            // SHA-256 is mandated on every conformant JRE, so this cannot happen.
+            throw new IllegalStateException("SHA-256 algorithm not available", e); //$NON-NLS-1$
+        }
     }
 
     /**
@@ -548,9 +586,14 @@ public final class ModuleRollback
         }
 
         @Override
-        public String readText() throws Exception
+        public byte[] readBytes() throws Exception
         {
-            return BslModuleUtils.readFileText(file);
+            // Without force, and with no fallback to the path on disk: a file the workspace is out of sync with is
+            // refused by the platform, never read past.
+            try (InputStream in = file.getContents(false))
+            {
+                return in.readAllBytes();
+            }
         }
 
         @Override

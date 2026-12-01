@@ -10,10 +10,12 @@ import java.util.Locale;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -761,147 +763,29 @@ public class WriteModuleSourceTool implements IMcpTool
         AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash,
         WritePlan firstPlan, String normalizedCharacters, ModuleMarkers.Observation markers) throws Exception
     {
-        WritePlan plan = firstPlan;
-        // Method-targeted writes always carry a hash and build a whole replacement module in
-        // memory, so a concurrent change must not be overwritten. Re-reading the hash and then
-        // writing as two operations leaves a window between them; the two run inside ONE
-        // workspace operation holding the file's modify rule, which is what actually excludes
-        // another workspace writer (an editor save, another tool) for the whole compare-and-write.
-        // A process writing the file outside Eclipse is not covered - IFile.setContents(FORCE)
-        // has no compare-and-swap - but it IS seen by the guard's own read.
-        // A deletion (expectedHash required) and a copy into an existing module splice whole methods the same
-        // way, so they take the same compare-and-write (#978). Under the rule the module is READ AGAIN and the
-        // plan recomputed from that text: a copy without expectedHash then splices into what the file holds
-        // now - an edit saved after the first read is kept, and a name that appeared meanwhile refuses the copy -
-        // and for a hashed write it is the same compare the late hash check always made.
-        // The text modes (searchReplace, append, replace) take the same path for an existing module (#987): their
-        // plan - the replaced fragment, the appended text, the repeated-method-name verdict - is judged against the
-        // text the file holds under the rule, so an edit saved after the first read is neither overwritten nor
-        // left out of the duplicate check.
         boolean guarded = req.rejectLevel != RejectLevel.NONE;
-        // What a rollback needs (#1067), taken in the very operation that writes: the raw bytes the write replaces,
-        // then the stamp it leaves. Only when the call asks for a check; with none nothing is read for it.
-        ModuleRollback.Snapshot[] rollbackSnapshot = new ModuleRollback.Snapshot[1];
+        // The folders THIS call makes for a new module, deepest first (collected for a guarded creation only): all
+        // a rollback may remove besides the file.
         List<IFolder> createdFolders = new ArrayList<>();
-        if (fileExists)
+        // An existing module is planned once more and written inside ONE workspace operation; a new one is created
+        // from the plan above. Either way the write is over when this returns.
+        Landed landed = fileExists
+            ? writeExisting(file, guarded, () -> planWrite(req, file, true), markers::confirmBaseline,
+                mutationEntered, mutationCommitted, writtenHash)
+            : writeNew(file, firstPlan, guarded, createdFolders, mutationEntered, mutationCommitted, writtenHash);
+        if (landed.plan.error != null)
         {
-            WritePlan[] locked = new WritePlan[1];
-            Exception[] failure = new Exception[1];
-            ICoreRunnable operation = monitor -> {
-                try
-                {
-                    // A guarded write must not FORCE (#1067), so a module out of sync with the disk would be refused
-                    // on every retry: EDT itself re-saves the module of an adopted object outside the resource API
-                    // after a write. Take the disk state first, under this very rule; the plan below is then built
-                    // from the text the file holds, and only a save landing after this point is refused.
-                    if (guarded && !file.isSynchronized(IResource.DEPTH_ZERO))
-                    {
-                        file.refreshLocal(IResource.DEPTH_ZERO, null);
-                    }
-                    WritePlan current = planWrite(req, file, fileExists);
-                    locked[0] = current;
-                    if (current.error != null)
-                    {
-                        return;
-                    }
-                    // A replaceAll edits the text its plan read: checked once more right before the write, so a save
-                    // from outside Eclipse (the modify rule does not exclude it) landing after that read is refused,
-                    // not overwritten (local review of #999). The window between this read and the write remains:
-                    // IFile has no compare-and-swap.
-                    if (current.snapshot != null && !current.snapshot.equals(BslModuleUtils.readFileText(file)))
-                    {
-                        locked[0] = WritePlan.refused(ToolResult.error("The module changed while replaceAll was " //$NON-NLS-1$
-                            + "planning its edit (saved from outside EDT). Nothing was written. Read it again with " //$NON-NLS-1$
-                            + "read_module_source and repeat the call.").toJson()); //$NON-NLS-1$
-                        return;
-                    }
-                    // After the final plan and right before setContents: the rule excludes other workspace
-                    // writers, so no save can land between this check and the write. Non-blocking probes only -
-                    // no wait, no job and no marker read under the rule.
-                    // The raw bytes the write replaces, read under this very rule and only kept when they decode to
-                    // the text the plan was built from; otherwise no rollback is offered (decision: undecided).
-                    byte[] before = guarded ? readBeforeBytes(file, current.readHash) : null;
-                    markers.confirmBaseline();
-                    mutationEntered.set(true);
-                    try
-                    {
-                        writtenHash.set(writeFile(file, current.newLines, current.hasBom, fileExists,
-                            current.lineDelimiter, guarded, null));
-                    }
-                    catch (Exception e)
-                    {
-                        if (guarded && isStaleModuleRefusal(e))
-                        {
-                            locked[0] = WritePlan.refused(staleModuleError());
-                            return;
-                        }
-                        throw e;
-                    }
-                    if (before != null)
-                    {
-                        rollbackSnapshot[0] = ModuleRollback.Snapshot.existing(before, current.readHash,
-                            writtenHash.get());
-                    }
-                    mutationCommitted.set(true);
-                }
-                catch (Exception e)
-                {
-                    failure[0] = e;
-                }
-            };
-            // The workspace comes from the resource itself - tools/impl must not add another
-            // ResourcesPlugin.getWorkspace() copy (rule #4, enforced by ProjectContextAdoptionRatchetTest).
-            IWorkspace workspace = file.getWorkspace();
-            workspace.run(operation, guardedWriteRule(workspace.getRuleFactory(), file, guarded),
-                IWorkspace.AVOID_UPDATE, null);
-            if (failure[0] != null)
-            {
-                throw failure[0];
-            }
-            if (locked[0].error != null)
-            {
-                return locked[0].error;
-            }
-            plan = locked[0];
+            return landed.plan.error;
         }
-        else
-        {
-            // Write file (the mutating step — kept inline under the passed guards)
-            mutationEntered.set(true);
-            try
-            {
-                // createdFolders collects only the folders THIS call makes, deepest first (guarded only).
-                writtenHash.set(writeFile(file, plan.newLines, plan.hasBom, fileExists, plan.lineDelimiter, guarded,
-                    guarded ? createdFolders : null));
-            }
-            catch (Exception e)
-            {
-                if (!guarded)
-                {
-                    throw e;
-                }
-                // The file was not created: the folders this call made for it must not stay behind.
-                removeEmptyFolders(createdFolders);
-                if (isStaleModuleRefusal(e))
-                {
-                    return staleModuleError();
-                }
-                throw e;
-            }
-            if (guarded)
-            {
-                rollbackSnapshot[0] = ModuleRollback.Snapshot.created(writtenHash.get());
-            }
-            // IFile.setContents/create has returned: any later exception is response work after the
-            // workspace mutation, not a refusal that left the module untouched.
-            mutationCommitted.set(true);
-        }
+        // The plan the write ran on - the one computed under the modify rule for an existing module.
+        WritePlan plan = landed.plan;
+        // What a rollback is checked against (#1067); null when none may be offered.
+        ModuleRollback.Snapshot rollback = landed.rollback;
         List<String> newLines = plan.newLines;
         int totalOriginal = plan.totalOriginal;
         List<String> stillCalled = plan.stillCalled;
         List<String> deletedMethods = plan.deletedMethods;
         String duplicateWarning = plan.duplicateWarning;
-        // The facts of the plan the write ran on - the one computed under the modify rule for an existing module.
         BslWholeWordReplace.Result replaceAll = plan.replaceAll;
 
         // The module of an object ADOPTED into an extension gets the state EDT's UI records in the owner's
@@ -917,8 +801,8 @@ public class WriteModuleSourceTool implements IMcpTool
         Supplier<ModuleMarkers.Report> report = () -> markerReport(req.awaitMarkers, onUiThread(), req.modulePath,
             () -> markers.report(WrittenObjectMarkers.VALIDATION_BUDGET_MS,
                 () -> moduleStillHolds(file, contentHash)));
-        return finishGuardedWrite(setting.level, rollbackSnapshot[0] != null, report,
-            () -> ModuleRollback.restore(rollbackSnapshot[0], ModuleRollback.platform(file, createdFolders)),
+        return finishGuardedWrite(setting.level, rollback != null, report,
+            () -> ModuleRollback.restore(rollback, ModuleRollback.platform(file, createdFolders)),
             () -> AdoptedModuleState.ensureExtended(file.getProject(), scope, file.getProjectRelativePath().toString()),
             contentHash, new GuardedResponses()
             {
@@ -937,9 +821,212 @@ public class WriteModuleSourceTool implements IMcpTool
                     ModuleRollback.Outcome outcome)
                 {
                     return rejectedResponse(req.projectName, req.modulePath, req.mode, req.isCopy(), setting,
-                        markerReport, decision, outcome, rollbackSnapshot[0].beforeHash());
+                        markerReport, decision, outcome, rollback.beforeHash());
                 }
             });
+    }
+
+    /**
+     * What a write left: the plan it ran on - or the refusal that stopped it before anything was written - and what
+     * a rollback of it is checked against. Package-visible for tests.
+     */
+    static final class Landed
+    {
+        /** The plan the write ran on; with an {@code error}, the answer of a write that did not happen. */
+        final WritePlan plan;
+        /** What a rollback of this write is checked against (#1067); {@code null} when none may be offered. */
+        final ModuleRollback.Snapshot rollback;
+
+        Landed(WritePlan plan, ModuleRollback.Snapshot rollback)
+        {
+            this.plan = plan;
+            this.rollback = rollback;
+        }
+
+        static Landed refused(String error)
+        {
+            return new Landed(WritePlan.refused(error), null);
+        }
+    }
+
+    /**
+     * The write of an EXISTING module: a compare-and-write inside ONE workspace operation that holds
+     * {@link #guardedWriteRule}. Package-visible for tests.
+     * <p>
+     * Method-targeted writes always carry a hash and build a whole replacement module in memory, so a concurrent
+     * change must not be overwritten. Re-reading the hash and then writing as two operations leaves a window
+     * between them; the two run inside one operation holding the file's modify rule, which is what actually
+     * excludes another workspace writer (an editor save, another tool) for the whole compare-and-write. A process
+     * writing the file outside Eclipse is not covered - {@code IFile.setContents(FORCE)} has no compare-and-swap -
+     * but it IS seen by the guard's own read. A deletion (expectedHash required) and a copy into an existing
+     * module splice whole methods the same way, so they take the same compare-and-write (#978), and so do the text
+     * modes - searchReplace, append, replace (#987). Under the rule the module is READ AGAIN and the plan recomputed
+     * from that text ({@code planner}): an edit saved after the first read is neither overwritten nor left out of
+     * the duplicate check, and a name that appeared meanwhile refuses a copy.
+     * <p>
+     * The steps, in this order:
+     * <ol>
+     * <li>guarded only: a module that is out of sync with the disk is refreshed. A guarded write does not FORCE
+     * (#1067), so without this a module that something saved outside the resource API would be refused on every
+     * retry; after it the plan is built from the text the disk holds, and only a save landing later is refused;</li>
+     * <li>the plan, from the text the module holds now; a refused plan ends the write;</li>
+     * <li>replaceAll only: the text the plan edited is compared with the file once more;</li>
+     * <li>guarded only: the raw bytes the write replaces are read (without force) and kept only when they decode
+     * to the text the plan was built from; otherwise no rollback is offered;</li>
+     * <li>the marker baseline is confirmed - a non-blocking probe: no wait, no job and no marker read under the
+     * rule;</li>
+     * <li>the write - guarded without FORCE, so the platform refuses a module that changed on disk after step 1,
+     * and that is answered as a stale module: nothing was written;</li>
+     * <li>guarded only: the rollback snapshot, holding the digest of the exact bytes written.</li>
+     * </ol>
+     *
+     * @param guarded whether the call asks for a marker check ({@code rejectOnNewMarkers} above {@code none})
+     * @param planner computes the plan from the text the module holds at the moment it is called
+     * @param confirmBaseline confirms the marker baseline right before the write
+     * @return the plan the write ran on with its rollback snapshot, or the refusal of a write that did not happen
+     */
+    static Landed writeExisting(IFile file, boolean guarded, Callable<WritePlan> planner, Runnable confirmBaseline,
+        AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash)
+        throws Exception
+    {
+        Landed[] landed = new Landed[1];
+        Exception[] failure = new Exception[1];
+        ICoreRunnable operation = monitor -> {
+            try
+            {
+                landed[0] = writeUnderRule(file, guarded, planner, confirmBaseline, mutationEntered,
+                    mutationCommitted, writtenHash);
+            }
+            catch (Exception e)
+            {
+                failure[0] = e;
+            }
+        };
+        // The workspace comes from the resource itself - tools/impl must not add another
+        // ResourcesPlugin.getWorkspace() copy (rule #4, enforced by ProjectContextAdoptionRatchetTest).
+        IWorkspace workspace = file.getWorkspace();
+        workspace.run(operation, guardedWriteRule(workspace.getRuleFactory(), file, guarded),
+            IWorkspace.AVOID_UPDATE, null);
+        if (failure[0] != null)
+        {
+            throw failure[0];
+        }
+        if (landed[0] == null)
+        {
+            throw new IllegalStateException("the workspace did not run the write"); //$NON-NLS-1$
+        }
+        return landed[0];
+    }
+
+    /** The body of {@link #writeExisting}: runs inside the workspace operation, under the rule. */
+    private static Landed writeUnderRule(IFile file, boolean guarded, Callable<WritePlan> planner,
+        Runnable confirmBaseline, AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted,
+        AtomicReference<String> writtenHash) throws Exception
+    {
+        // Take the disk state first, under this very rule; the plan below is then built from the text the file
+        // holds, and only a save landing after this point is refused.
+        if (guarded && !file.isSynchronized(IResource.DEPTH_ZERO))
+        {
+            file.refreshLocal(IResource.DEPTH_ZERO, null);
+        }
+        WritePlan current = planner.call();
+        if (current.error != null)
+        {
+            return new Landed(current, null);
+        }
+        // A replaceAll edits the text its plan read: checked once more right before the write, so a save from
+        // outside Eclipse (the modify rule does not exclude it) landing after that read is refused, not overwritten
+        // (local review of #999). The window between this read and the write remains: IFile has no
+        // compare-and-swap.
+        if (current.snapshot != null && !current.snapshot.equals(BslModuleUtils.readFileText(file)))
+        {
+            return Landed.refused(ToolResult.error("The module changed while replaceAll was " //$NON-NLS-1$
+                + "planning its edit (saved from outside EDT). Nothing was written. Read it again with " //$NON-NLS-1$
+                + "read_module_source and repeat the call.").toJson()); //$NON-NLS-1$
+        }
+        // After the final plan and right before setContents: the rule excludes other workspace writers, so no save
+        // can land between this check and the write.
+        byte[] before = guarded ? readBeforeBytes(file, current.readHash) : null;
+        confirmBaseline.run();
+        mutationEntered.set(true);
+        Written written;
+        try
+        {
+            written = writeFile(file, current.newLines, current.hasBom, true, current.lineDelimiter, guarded, null);
+        }
+        catch (Exception e)
+        {
+            if (guarded && isStaleModuleRefusal(e))
+            {
+                return Landed.refused(staleModuleError());
+            }
+            throw e;
+        }
+        // IFile.setContents has returned: any later exception is response work after the workspace mutation, not a
+        // refusal that left the module untouched.
+        writtenHash.set(written.contentHash);
+        mutationCommitted.set(true);
+        return new Landed(current, before == null ? null
+            : ModuleRollback.Snapshot.existing(before, current.readHash, written.bytes));
+    }
+
+    /**
+     * The creation of a NEW module from its plan, with the parent folders it lacks. Package-visible for tests.
+     * <p>
+     * Guarded ({@code rejectOnNewMarkers} above {@code none}), in this order:
+     * <ol>
+     * <li>a file that is already on disk at this path while the workspace does not know it (it was made outside
+     * EDT) is refused before anything is made: creating without force is refused by the platform, on every retry.
+     * The disk state is taken, so the repeated call sees the module and answers by its overwrite guard;</li>
+     * <li>the folders and the file are created without force; only the folders THIS call makes are collected in
+     * {@code createdFolders}, deepest first;</li>
+     * <li>when the file is then not created - a folder or the file itself failed - the folders collected so far
+     * are removed again, only when empty, before the failure is answered: a file that appeared meanwhile as a
+     * stale module (nothing was written), anything else as the failure it is;</li>
+     * <li>the rollback snapshot, holding the digest of the exact bytes written.</li>
+     * </ol>
+     * Unguarded, the file is created with force and nothing is collected or removed, as ever.
+     *
+     * @param plan the plan of the write, computed for a module that does not exist
+     * @param guarded whether the call asks for a marker check
+     * @param createdFolders receives the folders a guarded creation makes, deepest first
+     * @return the plan with its rollback snapshot, or the refusal of a write that did not happen
+     */
+    static Landed writeNew(IFile file, WritePlan plan, boolean guarded, List<IFolder> createdFolders,
+        AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash)
+        throws Exception
+    {
+        if (guarded && !file.isSynchronized(IResource.DEPTH_ZERO))
+        {
+            file.refreshLocal(IResource.DEPTH_ZERO, null);
+            return Landed.refused(staleModuleError());
+        }
+        mutationEntered.set(true);
+        Written written;
+        try
+        {
+            written = writeFile(file, plan.newLines, plan.hasBom, false, plan.lineDelimiter, guarded,
+                guarded ? createdFolders : null);
+        }
+        catch (Exception e)
+        {
+            if (!guarded)
+            {
+                throw e;
+            }
+            // The file was not created: the folders this call made for it must not stay behind.
+            removeEmptyFolders(createdFolders);
+            if (isStaleModuleRefusal(e))
+            {
+                return Landed.refused(staleModuleError());
+            }
+            throw e;
+        }
+        // IFile.create has returned: any later exception is response work after the workspace mutation, not a
+        // refusal that left the module untouched.
+        writtenHash.set(written.contentHash);
+        mutationCommitted.set(true);
+        return new Landed(plan, guarded ? ModuleRollback.Snapshot.created(written.bytes) : null);
     }
 
     /** What {@code rejectOnNewMarkers} found for a write it KEPT (#1067). */
@@ -1326,8 +1413,11 @@ public class WriteModuleSourceTool implements IMcpTool
             .wrapContent("Deleted blank module file. The owning metadata object was not changed."); //$NON-NLS-1$
     }
 
-    /** What {@link #planWrite} found: a ready refusal, or the lines to write and how to write them. */
-    private static final class WritePlan
+    /**
+     * What {@link #planWrite} found: a ready refusal, or the lines to write and how to write them. Package-visible
+     * for the tests of {@link #writeExisting} and {@link #writeNew}.
+     */
+    static final class WritePlan
     {
         final String error;
         final List<String> newLines;
@@ -3177,6 +3267,38 @@ public class WriteModuleSourceTool implements IMcpTool
         return offset == text.length() || text.startsWith(lineDelimiter, offset);
     }
 
+    /** What {@link #writeFile} put into the module file. */
+    private static final class Written
+    {
+        /** The {@code contentHash} of the written text, as {@code read_module_source} reports it. */
+        final String contentHash;
+        /** The exact bytes handed to the workspace: what a rollback proves the file still holds (#1067). */
+        final byte[] bytes;
+
+        Written(String contentHash, byte[] bytes)
+        {
+            this.contentHash = contentHash;
+            this.bytes = bytes;
+        }
+    }
+
+    /**
+     * The exact bytes a write of these lines puts into the module file: the BOM when the module has one, then
+     * {@link #fileContent} in UTF-8. Package-visible for tests.
+     */
+    static byte[] moduleBytes(List<String> lines, boolean withBom, String lineDelimiter)
+    {
+        byte[] contentBytes = fileContent(lines, lineDelimiter).getBytes(StandardCharsets.UTF_8);
+        if (!withBom)
+        {
+            return contentBytes;
+        }
+        byte[] output = new byte[UTF8_BOM.length + contentBytes.length];
+        System.arraycopy(UTF8_BOM, 0, output, 0, UTF8_BOM.length);
+        System.arraycopy(contentBytes, 0, output, UTF8_BOM.length, contentBytes.length);
+        return output;
+    }
+
     /**
      * Writes lines to the file, preserving BOM if needed. {@code lineDelimiter} is the module's own
      * separator (see {@link #resolveLineDelimiter}); {@code lines} are LF-normalized (no {@code \r}),
@@ -3187,35 +3309,20 @@ public class WriteModuleSourceTool implements IMcpTool
      *     {@link #writeBytes})
      * @param createdFolders for a guarded creation: receives the folders this call creates, deepest first; else
      *     {@code null}
-     * @return the {@code contentHash} of the text written (#978): {@link ContentHash#of} over the written
-     *     bytes decoded as read_module_source decodes the file ({@link BslModuleUtils#decodeWrittenText}). It
-     *     is computed from the bytes written, not by reading the file again: a re-read could vouch for a later
-     *     write by someone else, which the next guarded edit must refuse.
+     * @return the bytes written and the {@code contentHash} of their text (#978): {@link ContentHash#of} over the
+     *     written bytes decoded as read_module_source decodes the file ({@link BslModuleUtils#decodeWrittenText}).
+     *     Both come from the bytes handed to the workspace, not from reading the file again: a re-read could vouch
+     *     for a later write by someone else, which the next guarded edit - and a rollback - must refuse.
      */
-    private String writeFile(IFile file, List<String> lines, boolean withBom,
+    private static Written writeFile(IFile file, List<String> lines, boolean withBom,
         boolean fileExists, String lineDelimiter, boolean guarded, List<IFolder> createdFolders) throws Exception
     {
-        String content = fileContent(lines, lineDelimiter);
-
-        byte[] contentBytes = content.getBytes("UTF-8"); //$NON-NLS-1$
-
-        byte[] output;
-        if (withBom)
-        {
-            output = new byte[UTF8_BOM.length + contentBytes.length];
-            System.arraycopy(UTF8_BOM, 0, output, 0, UTF8_BOM.length);
-            System.arraycopy(contentBytes, 0, output, UTF8_BOM.length, contentBytes.length);
-        }
-        else
-        {
-            output = contentBytes;
-        }
-
+        byte[] output = moduleBytes(lines, withBom, lineDelimiter);
         writeBytes(file, output, fileExists, guarded, createdFolders);
         // The written bytes decoded the way read_module_source decodes the file (a leading EF BB BF is a BOM even
         // when the text itself began with U+FEFF; without a BOM the file's declared charset applies), so the token
         // is the one a read reports, whatever the charset - and still not taken from a second read of the file.
-        return ContentHash.of(BslModuleUtils.decodeWrittenText(file, output));
+        return new Written(ContentHash.of(BslModuleUtils.decodeWrittenText(file, output)), output);
     }
 
     /**

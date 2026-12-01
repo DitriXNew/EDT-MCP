@@ -24,7 +24,14 @@ import java.util.Map;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
+import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IResourceRuleFactory;
+import org.eclipse.core.resources.IResourceStatus;
+import org.eclipse.core.resources.IWorkspace;
+import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.MultiStatus;
+import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.junit.Test;
 
@@ -32,11 +39,15 @@ import com.ditrix.edt.mcp.server.utils.ModuleRollback.Kind;
 import com.ditrix.edt.mcp.server.utils.ModuleRollback.Outcome;
 import com.ditrix.edt.mcp.server.utils.ModuleRollback.Reason;
 import com.ditrix.edt.mcp.server.utils.ModuleRollback.Snapshot;
+import com.ditrix.edt.mcp.server.utils.ResourceFakes.DiskFile;
+import com.ditrix.edt.mcp.server.utils.ResourceFakes.DiskFolder;
+import com.ditrix.edt.mcp.server.utils.ResourceFakes.DiskWorkspace;
 
 /**
- * Tests the rollback of a module write (issue #1067) over a fake file: what is checked before anything is
+ * Tests the rollback of a module write (issue #1067): over a scripted target, what is checked before anything is
  * written, that every check and write runs inside the one rule, how each failure is classified, and that the bytes
- * come back one for one.
+ * come back one for one; over a fake workspace with the platform's own refusals, that the platform target makes
+ * exactly those calls - the rule, the refresh, the raw read, the write and the deletion without force.
  */
 public class ModuleRollbackTest
 {
@@ -78,7 +89,8 @@ public class ModuleRollbackTest
         /** Folder name to its number of members. */
         final java.util.Map<String, Integer> members = new java.util.HashMap<>();
         final java.util.Set<String> undeletable = new java.util.HashSet<>();
-        RuntimeException readFailure;
+        Exception readFailure;
+        boolean readFailureIsOutOfSync;
         /** What the refresh does to the fake file; {@code null}: nothing. */
         Runnable onRefresh;
         Exception refreshFailure;
@@ -145,14 +157,14 @@ public class ModuleRollbackTest
         }
 
         @Override
-        public String readText() throws Exception
+        public byte[] readBytes() throws Exception
         {
             note("read"); //$NON-NLS-1$
             if (readFailure != null)
             {
                 throw readFailure;
             }
-            return decode(content);
+            return content.clone();
         }
 
         @Override
@@ -181,7 +193,8 @@ public class ModuleRollbackTest
         public boolean isOutOfSync(Exception failure)
         {
             return (failure == writeFailure && writeFailureIsOutOfSync)
-                || (failure == deleteFailure && deleteFailureIsOutOfSync);
+                || (failure == deleteFailure && deleteFailureIsOutOfSync)
+                || (failure == readFailure && readFailureIsOutOfSync);
         }
 
         @Override
@@ -203,11 +216,20 @@ public class ModuleRollbackTest
     }
 
     private static final byte[] BEFORE = bomText("Procedure A()\r\nEndProcedure"); // BOM, CRLF, no final newline //$NON-NLS-1$
-    private static final byte[] WRITTEN = bomText("Procedure A()\r\nEndProcedure\r\nProcedure B()\r\nEndProcedure\r\n"); //$NON-NLS-1$
+    private static final String WRITTEN_TEXT = "Procedure A()\r\nEndProcedure\r\nProcedure B()\r\nEndProcedure\r\n"; //$NON-NLS-1$
+    private static final byte[] WRITTEN = bomText(WRITTEN_TEXT);
+    /** The written text saved again by somebody else: the same text and {@code contentHash}, other bytes. */
+    private static final byte[] SAME_TEXT_WITH_LF = bomText(WRITTEN_TEXT.replace("\r\n", "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+    private static final byte[] SAME_TEXT_WITHOUT_BOM = WRITTEN_TEXT.getBytes(StandardCharsets.UTF_8);
 
     private static Snapshot existing()
     {
-        return Snapshot.existing(BEFORE, ContentHash.of(decode(BEFORE)), ContentHash.of(decode(WRITTEN)));
+        return Snapshot.existing(BEFORE, ContentHash.of(decode(BEFORE)), WRITTEN);
+    }
+
+    private static Snapshot created()
+    {
+        return Snapshot.created(WRITTEN);
     }
 
     @Test
@@ -228,20 +250,53 @@ public class ModuleRollbackTest
     {
         byte[] before = { (byte) 0xCF, (byte) 0xF0, (byte) 0xE8, (byte) 0xE2, 0x0D, 0x0A, (byte) 0xE5 };
         FakeTarget target = new FakeTarget(WRITTEN);
-        Snapshot snapshot = Snapshot.existing(before, ContentHash.of(decode(before)),
-            ContentHash.of(decode(WRITTEN)));
+        Snapshot snapshot = Snapshot.existing(before, ContentHash.of(decode(before)), WRITTEN);
         assertEquals(Kind.DONE, ModuleRollback.restore(snapshot, target).kind());
         assertArrayEquals(before, target.content);
     }
 
     @Test
-    public void aSaveOfTheSameTextIsStillRolledBack()
+    public void aSaveOfTheVeryBytesIsStillRolledBack()
     {
-        // The stamp is not compared: a save that left the same text loses nobody's text.
-        FakeTarget target = new FakeTarget(WRITTEN);
+        // The stamp is not compared: a save that left the same bytes loses nobody's content.
+        FakeTarget target = new FakeTarget(WRITTEN.clone());
         Outcome outcome = ModuleRollback.restore(existing(), target);
         assertEquals(Kind.DONE, outcome.kind());
         assertArrayEquals(BEFORE, target.content);
+    }
+
+    @Test
+    public void aSaveOfTheSameTextInOtherBytesRefuses()
+    {
+        // Codex 4759815828: another writer saved the module with the same text - the same contentHash, which
+        // normalizes the line separator and never sees the BOM - in other bytes. That is its save, not this
+        // write's: restoring the older bytes over it would lose it.
+        for (byte[] theirs : new byte[][] { SAME_TEXT_WITH_LF, SAME_TEXT_WITHOUT_BOM })
+        {
+            assertEquals(ContentHash.of(decode(WRITTEN)), ContentHash.of(decode(theirs)));
+            FakeTarget target = new FakeTarget(theirs);
+            Outcome outcome = ModuleRollback.restore(existing(), target);
+            assertEquals(Kind.REFUSED, outcome.kind());
+            assertSame(Reason.MODULE_CHANGED, outcome.reason());
+            assertFalse(target.journal.contains("in:write")); //$NON-NLS-1$
+            assertArrayEquals(theirs, target.content);
+        }
+    }
+
+    @Test
+    public void aNewFileSavedAgainWithTheSameTextInOtherBytesIsNotDeleted()
+    {
+        for (byte[] theirs : new byte[][] { SAME_TEXT_WITH_LF, SAME_TEXT_WITHOUT_BOM })
+        {
+            FakeTarget target = new FakeTarget(theirs);
+            target.folders = Collections.singletonList("src/A"); //$NON-NLS-1$
+            Outcome outcome = ModuleRollback.restore(created(), target);
+            assertEquals(Kind.REFUSED, outcome.kind());
+            assertSame(Reason.MODULE_CHANGED, outcome.reason());
+            assertTrue(target.exists);
+            assertFalse(target.journal.contains("in:delete")); //$NON-NLS-1$
+            assertFalse(target.journal.contains("in:folder:src/A")); //$NON-NLS-1$
+        }
     }
 
     @Test
@@ -276,7 +331,7 @@ public class ModuleRollbackTest
     }
 
     @Test
-    public void anOutOfSyncFileWithTheSameTextAfterTheRefreshIsRolledBack()
+    public void anOutOfSyncFileWithTheSameBytesAfterTheRefreshIsRolledBack()
     {
         FakeTarget target = new FakeTarget(WRITTEN);
         target.inSync = false;
@@ -288,14 +343,31 @@ public class ModuleRollbackTest
     }
 
     @Test
-    public void anOutOfSyncNewFileWithTheSameTextAfterTheRefreshIsDeleted()
+    public void anOutOfSyncNewFileWithTheSameBytesAfterTheRefreshIsDeleted()
     {
         FakeTarget target = new FakeTarget(WRITTEN);
         target.inSync = false;
         target.onRefresh = () -> target.inSync = true;
-        Outcome outcome = ModuleRollback.restore(Snapshot.created(ContentHash.of(decode(WRITTEN))), target);
+        Outcome outcome = ModuleRollback.restore(created(), target);
         assertEquals(Kind.DONE, outcome.kind());
         assertFalse(target.exists);
+    }
+
+    @Test
+    public void anOutOfSyncFileWithTheSameTextInOtherBytesAfterTheRefreshRefuses()
+    {
+        // The save from outside the resource API is seen only after the refresh, and it is judged by its bytes.
+        FakeTarget target = new FakeTarget(WRITTEN);
+        target.inSync = false;
+        target.onRefresh = () -> {
+            target.inSync = true;
+            target.content = SAME_TEXT_WITH_LF;
+        };
+        Outcome outcome = ModuleRollback.restore(existing(), target);
+        assertEquals(Kind.REFUSED, outcome.kind());
+        assertSame(Reason.MODULE_CHANGED, outcome.reason());
+        assertFalse(target.journal.contains("in:write")); //$NON-NLS-1$
+        assertArrayEquals(SAME_TEXT_WITH_LF, target.content);
     }
 
     @Test
@@ -377,7 +449,19 @@ public class ModuleRollbackTest
         target.storesInstead = bomText("half of it"); //$NON-NLS-1$
         Outcome outcome = ModuleRollback.restore(existing(), target);
         assertEquals(Kind.FAILED, outcome.kind());
-        assertTrue(outcome.detail().contains("previous text")); //$NON-NLS-1$
+        assertTrue(outcome.detail().contains("previous content")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aReadBackOfTheSameTextInOtherBytesIsFailed()
+    {
+        // "Byte for byte" is proven on the bytes: the previous text without its BOM is not the previous content.
+        FakeTarget target = new FakeTarget(WRITTEN);
+        target.storesInstead = decode(BEFORE).getBytes(StandardCharsets.UTF_8);
+        assertEquals(ContentHash.of(decode(BEFORE)), ContentHash.of(decode(target.storesInstead)));
+        Outcome outcome = ModuleRollback.restore(existing(), target);
+        assertEquals(Kind.FAILED, outcome.kind());
+        assertTrue(outcome.detail().contains("previous content")); //$NON-NLS-1$
     }
 
     @Test
@@ -387,6 +471,19 @@ public class ModuleRollbackTest
         target.readFailure = new IllegalStateException("unreadable"); //$NON-NLS-1$
         Outcome outcome = ModuleRollback.restore(existing(), target);
         assertEquals(Kind.FAILED, outcome.kind());
+        assertFalse(target.journal.contains("in:write")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void thePlatformRefusingTheReadOfTheCheckAsOutOfSyncIsARefusal()
+    {
+        // A save landing between the sync check and the read: the platform refuses the read, nothing was touched.
+        FakeTarget target = new FakeTarget(WRITTEN);
+        target.readFailure = new IOException("out of sync"); //$NON-NLS-1$
+        target.readFailureIsOutOfSync = true;
+        Outcome outcome = ModuleRollback.restore(existing(), target);
+        assertEquals(Kind.REFUSED, outcome.kind());
+        assertSame(Reason.OUT_OF_SYNC, outcome.reason());
         assertFalse(target.journal.contains("in:write")); //$NON-NLS-1$
     }
 
@@ -406,7 +503,7 @@ public class ModuleRollbackTest
         FakeTarget target = new FakeTarget(WRITTEN);
         target.folders = Arrays.asList("src/A/B", "src/A"); //$NON-NLS-1$ //$NON-NLS-2$
         target.members.put("src/A", Integer.valueOf(1)); // somebody put a file there meanwhile //$NON-NLS-1$
-        Outcome outcome = ModuleRollback.restore(Snapshot.created(ContentHash.of(decode(WRITTEN))), target);
+        Outcome outcome = ModuleRollback.restore(created(), target);
         assertEquals(Kind.DONE, outcome.kind());
         assertFalse(target.exists);
         assertEquals(Collections.singletonList("src/A"), outcome.leftFolders()); //$NON-NLS-1$
@@ -422,7 +519,7 @@ public class ModuleRollbackTest
         FakeTarget target = new FakeTarget(WRITTEN);
         target.folders = Collections.singletonList("src/A"); //$NON-NLS-1$
         target.undeletable.add("src/A"); //$NON-NLS-1$
-        Outcome outcome = ModuleRollback.restore(Snapshot.created(ContentHash.of(decode(WRITTEN))), target);
+        Outcome outcome = ModuleRollback.restore(created(), target);
         assertEquals(Kind.DONE, outcome.kind());
         assertEquals(Collections.singletonList("src/A"), outcome.leftFolders()); //$NON-NLS-1$
     }
@@ -431,7 +528,7 @@ public class ModuleRollbackTest
     public void aNewFileSavedAgainWithAnotherTextIsNotDeleted()
     {
         FakeTarget target = new FakeTarget(bomText("saved again")); //$NON-NLS-1$
-        Outcome outcome = ModuleRollback.restore(Snapshot.created(ContentHash.of(decode(WRITTEN))), target);
+        Outcome outcome = ModuleRollback.restore(created(), target);
         assertEquals(Kind.REFUSED, outcome.kind());
         assertSame(Reason.MODULE_CHANGED, outcome.reason());
         assertTrue(target.exists);
@@ -443,7 +540,7 @@ public class ModuleRollbackTest
     {
         FakeTarget untouched = new FakeTarget(WRITTEN);
         untouched.deleteFailure = new IOException("multi status"); //$NON-NLS-1$
-        Outcome refused = ModuleRollback.restore(Snapshot.created(ContentHash.of(decode(WRITTEN))), untouched);
+        Outcome refused = ModuleRollback.restore(created(), untouched);
         assertEquals(Kind.REFUSED, refused.kind());
         assertSame(Reason.OUT_OF_SYNC, refused.reason());
 
@@ -457,8 +554,25 @@ public class ModuleRollbackTest
                 throw new IOException("partial"); //$NON-NLS-1$
             }
         };
-        Outcome failed = ModuleRollback.restore(Snapshot.created(ContentHash.of(decode(WRITTEN))), moved);
+        Outcome failed = ModuleRollback.restore(created(), moved);
         assertEquals(Kind.FAILED, failed.kind());
+    }
+
+    @Test
+    public void aDeletionThatFailsUncheckedIsFailedAndNeverOutOfSync()
+    {
+        // IFile.delete needs the parent's rule: under the modify rule alone the job manager throws. The file is
+        // then as the write left it, yet that is no refusal of the platform - a rule that does not cover the
+        // deletion must show as the failure it is, with its message, and never read as "out of sync".
+        FakeTarget target = new FakeTarget(WRITTEN);
+        target.deleteFailure = new IllegalArgumentException(
+            "Attempted to beginRule: P/x, does not match outer scope rule: L/x/Module.bsl"); //$NON-NLS-1$
+        Outcome outcome = ModuleRollback.restore(created(), target);
+        assertEquals(Kind.FAILED, outcome.kind());
+        assertSame(Reason.FAILED, outcome.reason());
+        assertTrue(outcome.detail(), outcome.detail().contains("Attempted to beginRule")); //$NON-NLS-1$
+        assertTrue(target.exists);
+        assertArrayEquals(WRITTEN, target.content);
     }
 
     @Test
@@ -494,13 +608,15 @@ public class ModuleRollbackTest
     public void aSnapshotKeepsItsOwnCopyOfTheBytes()
     {
         byte[] bytes = BEFORE.clone();
-        Snapshot snapshot = Snapshot.existing(bytes, ContentHash.of(decode(BEFORE)), ContentHash.of(decode(WRITTEN)));
+        byte[] written = WRITTEN.clone();
+        Snapshot snapshot = Snapshot.existing(bytes, ContentHash.of(decode(BEFORE)), written);
         bytes[5] = 'X';
+        written[5] = 'X';
         FakeTarget target = new FakeTarget(WRITTEN);
         assertEquals(Kind.DONE, ModuleRollback.restore(snapshot, target).kind());
         assertArrayEquals(BEFORE, target.content);
         assertFalse(snapshot.isNewFile());
-        assertTrue(Snapshot.created("h").isNewFile()); //$NON-NLS-1$
+        assertTrue(created().isNewFile());
     }
 
     /** A rule factory that answers a distinct rule per kind and resource. */
@@ -549,5 +665,136 @@ public class ModuleRollbackTest
         assertTrue(rules.contains(issued(issued, "delete", topmost))); //$NON-NLS-1$
         assertFalse(rules.contains(issued(issued, "delete", deepest))); //$NON-NLS-1$
         assertTrue(rules.contains(issued(issued, "refresh", file))); //$NON-NLS-1$
+    }
+
+    // === the platform target: the calls it really makes, over a workspace with the platform's own refusals ===
+
+    private static final String MODULE = "Module.bsl"; //$NON-NLS-1$
+    private static final String SYNC = MODULE + ".isSynchronized"; //$NON-NLS-1$
+    private static final String REFRESH = MODULE + ".refreshLocal"; //$NON-NLS-1$
+    /** The raw read without force. */
+    private static final String READ = MODULE + ".getContents(false)"; //$NON-NLS-1$
+    /** The write and the deletions keep the history and force nothing. */
+    private static final String WRITE = MODULE + ".setContents:" + IResource.KEEP_HISTORY; //$NON-NLS-1$
+    private static final String DELETE = MODULE + ".delete:" + IResource.KEEP_HISTORY; //$NON-NLS-1$
+
+    private static Outcome restoreOnPlatform(Snapshot snapshot, DiskFile module, IFolder... created)
+    {
+        return ModuleRollback.restore(snapshot, ModuleRollback.platform(module.file(), Arrays.asList(created)));
+    }
+
+    @Test
+    public void thePlatformRollbackRestoresTheBytesUnderTheFilesRulesWithoutForce()
+    {
+        DiskWorkspace workspace = new DiskWorkspace();
+        DiskFile module = new DiskFile(workspace, MODULE, WRITTEN.clone());
+        Outcome outcome = restoreOnPlatform(existing(), module);
+        assertEquals(Kind.DONE, outcome.kind());
+        assertArrayEquals(BEFORE, module.disk);
+        // One operation, under the modify, the delete and the refresh rule of the file together.
+        assertEquals(Arrays.asList(workspace.rule("modify", module.file()), workspace.rule("delete", module.file()), //$NON-NLS-1$ //$NON-NLS-2$
+            workspace.rule("refresh", module.file())), workspace.ranUnderRules()); //$NON-NLS-1$
+        assertEquals(IWorkspace.AVOID_UPDATE, workspace.ranWithFlags);
+        // In sync: no refresh. The identity is read raw and without force, the write does not force, and the
+        // bytes are read back - all of it inside the operation.
+        assertEquals(Arrays.asList("run", SYNC, SYNC, READ, WRITE, READ, "ran"), workspace.journal); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void thePlatformRollbackTakesTheDiskStateOfAnOutOfSyncFileBeforeItChecksIt()
+    {
+        // Something touched the file outside the resource API and left the very bytes of the write: without the
+        // refresh the platform would refuse every read and write of it.
+        DiskWorkspace workspace = new DiskWorkspace();
+        DiskFile module = new DiskFile(workspace, MODULE, WRITTEN.clone());
+        module.savedOutside(WRITTEN.clone());
+        Outcome outcome = restoreOnPlatform(existing(), module);
+        assertEquals(Kind.DONE, outcome.kind());
+        assertArrayEquals(BEFORE, module.disk);
+        assertEquals(Arrays.asList("run", SYNC, REFRESH, SYNC, READ, WRITE, READ, "ran"), workspace.journal); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void thePlatformRollbackKeepsASaveOfTheSameTextInOtherBytes()
+    {
+        // Codex 4759815828 on the real calls: saved outside the resource API with LF for CRLF, or without the BOM.
+        for (byte[] theirs : new byte[][] { SAME_TEXT_WITH_LF, SAME_TEXT_WITHOUT_BOM })
+        {
+            DiskWorkspace workspace = new DiskWorkspace();
+            DiskFile module = new DiskFile(workspace, MODULE, WRITTEN.clone());
+            module.savedOutside(theirs);
+            Outcome outcome = restoreOnPlatform(existing(), module);
+            assertEquals(Kind.REFUSED, outcome.kind());
+            assertSame(Reason.MODULE_CHANGED, outcome.reason());
+            assertArrayEquals(theirs, module.disk);
+            assertEquals(Arrays.asList("run", SYNC, REFRESH, SYNC, READ, "ran"), workspace.journal); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Test
+    public void thePlatformRollbackOfANewFileKeepsASaveOfTheSameTextInOtherBytes()
+    {
+        DiskWorkspace workspace = new DiskWorkspace();
+        DiskFile module = new DiskFile(workspace, MODULE, WRITTEN.clone());
+        module.savedOutside(SAME_TEXT_WITHOUT_BOM);
+        Outcome outcome = restoreOnPlatform(created(), module);
+        assertEquals(Kind.REFUSED, outcome.kind());
+        assertSame(Reason.MODULE_CHANGED, outcome.reason());
+        assertArrayEquals(SAME_TEXT_WITHOUT_BOM, module.disk);
+        assertFalse(workspace.journal.contains(DELETE));
+    }
+
+    @Test
+    public void thePlatformRollbackDeletesANewFileAndOnlyTheEmptyFoldersItWasGiven()
+    {
+        DiskWorkspace workspace = new DiskWorkspace();
+        DiskFolder top = new DiskFolder(workspace, "src/A", true); //$NON-NLS-1$
+        DiskFolder deepest = new DiskFolder(workspace, "src/A/B", true).in(top); //$NON-NLS-1$
+        DiskFile module = new DiskFile(workspace, MODULE, WRITTEN.clone()).in(deepest);
+        // Somebody put a file of theirs into the upper folder meanwhile.
+        DiskFile theirs = new DiskFile(workspace, "Theirs.bsl", BEFORE.clone()).in(top); //$NON-NLS-1$
+        Outcome outcome = restoreOnPlatform(created(), module, deepest.folder(), top.folder());
+        assertEquals(Kind.DONE, outcome.kind());
+        assertFalse(module.known);
+        assertNull(module.disk);
+        assertFalse(deepest.exists);
+        assertTrue(top.exists);
+        assertTrue(theirs.known);
+        assertEquals(Collections.singletonList("src/A"), outcome.leftFolders()); //$NON-NLS-1$
+        // The delete rule of the topmost created folder covers the file and the folders below it.
+        assertEquals(Arrays.asList(workspace.rule("delete", top.folder()), workspace.rule("refresh", module.file())), //$NON-NLS-1$ //$NON-NLS-2$
+            workspace.ranUnderRules());
+        assertEquals(Arrays.asList("run", SYNC, SYNC, READ, DELETE, "src/A/B.delete:" + IResource.KEEP_HISTORY, "ran"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            workspace.journal);
+    }
+
+    @Test
+    public void thePlatformRefusalOfAnOutOfSyncWriteOrDeletionIsToldApartFromAFailure()
+    {
+        // The file goes out of sync after the checks: the platform refuses the write and touches nothing.
+        DiskWorkspace workspace = new DiskWorkspace();
+        DiskFile refusedWrite = new DiskFile(workspace, MODULE, WRITTEN.clone());
+        refusedWrite.failure = ResourceFakes.refusal(IResourceStatus.OUT_OF_SYNC_LOCAL);
+        Outcome refused = restoreOnPlatform(existing(), refusedWrite);
+        assertEquals(Kind.REFUSED, refused.kind());
+        assertSame(Reason.OUT_OF_SYNC, refused.reason());
+        assertArrayEquals(WRITTEN, refusedWrite.disk);
+
+        DiskFile failedWrite = new DiskFile(workspace, MODULE, WRITTEN.clone());
+        failedWrite.failure = ResourceFakes.refusal(IResourceStatus.FAILED_WRITE_LOCAL);
+        Outcome failed = restoreOnPlatform(existing(), failedWrite);
+        assertEquals(Kind.FAILED, failed.kind());
+        assertSame(Reason.FAILED, failed.reason());
+
+        // A deletion the platform refuses answers a multi-status with the out-of-sync status inside.
+        DiskFile refusedDeletion = new DiskFile(workspace, MODULE, WRITTEN.clone());
+        MultiStatus status = new MultiStatus("test", IResourceStatus.FAILED_DELETE_LOCAL, "could not delete", null); //$NON-NLS-1$ //$NON-NLS-2$
+        status.add(new Status(IStatus.ERROR, "test", IResourceStatus.OUT_OF_SYNC_LOCAL, "out of sync", null)); //$NON-NLS-1$ //$NON-NLS-2$
+        refusedDeletion.failure = new CoreException(status);
+        Outcome deletion = restoreOnPlatform(created(), refusedDeletion);
+        assertEquals(Kind.REFUSED, deletion.kind());
+        assertSame(Reason.OUT_OF_SYNC, deletion.reason());
+        assertTrue(refusedDeletion.known);
+        assertArrayEquals(WRITTEN, refusedDeletion.disk);
     }
 }
