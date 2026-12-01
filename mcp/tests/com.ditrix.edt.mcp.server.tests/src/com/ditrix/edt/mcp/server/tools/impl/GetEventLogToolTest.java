@@ -122,6 +122,16 @@ public class GetEventLogToolTest
     }
 
     @Test
+    public void testSchemasDeclareTheStandaloneServerApplication()
+    {
+        GetEventLogTool tool = new GetEventLogTool();
+        assertTrue("outputSchema must declare the STANDALONE_SERVER infobaseType", //$NON-NLS-1$
+            tool.getOutputSchema().contains("STANDALONE_SERVER")); //$NON-NLS-1$
+        assertTrue("applicationId must say a wst-server id is accepted", //$NON-NLS-1$
+            tool.getInputSchema().contains("wst-server")); //$NON-NLS-1$
+    }
+
+    @Test
     public void testGuideDocumentsFormatSupportAndPii()
     {
         String guide = new GetEventLogTool().getGuide();
