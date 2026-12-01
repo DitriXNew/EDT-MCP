@@ -7,17 +7,24 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.e1c.g5.dt.applications.ApplicationException;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /**
  * Shared resolution for the application/infobase tools ({@code get_applications},
@@ -270,6 +277,21 @@ public final class ApplicationSupport
         {
             return BoundedRead.withoutValue(unavailable, read.outcome(), null);
         }
+    }
+
+    /**
+     * The id of the project's default application as EDT resolves it NOW, for a caller that re-runs the
+     * "default application" selection after a wait ({@link PinnedTarget#application(String, Supplier)}).
+     *
+     * @param manager the application manager (never {@code null})
+     * @param project the project that owns the applications
+     * @param timeoutMs how long the caller waits
+     * @return the id, or {@code null} when there is no default or the read did not conclude or failed
+     */
+    public static String defaultApplicationIdOrNull(IApplicationManager manager, IProject project, long timeoutMs)
+    {
+        BoundedRead<Optional<String>> read = getDefaultApplicationIdBounded(manager, project, timeoutMs);
+        return read.concluded() && read.failure() == null ? read.valueOrRethrow().orElse(null) : null;
     }
 
     /** Read the stored explicit choice; EDT's effective-default getter can clear it or infer a sole app. */
@@ -690,6 +712,731 @@ public final class ApplicationSupport
                 throw new IllegalStateException(failure);
             }
             return value;
+        }
+    }
+
+    /**
+     * The dependent-project queries the application tools need, behind a seam so a test can drive
+     * the resolution without a live EDT. The production instance is {@link #EDT_DEPENDENT_PROJECTS}.
+     */
+    public interface DependentProjects
+    {
+        /** @return whether the project is an extension or external-objects project */
+        boolean isDependent(IProject project);
+
+        /**
+         * @return whether the project cannot be classified as dependent or not (no runtime project and its
+         *         natures cannot be read), so a caller about to write must refuse instead of guessing
+         */
+        default boolean isClassificationUnknown(IProject project)
+        {
+            return false;
+        }
+
+        /** @return whether the project is a loaded external-objects project (dependent, not an extension) */
+        boolean isExternalObjects(IProject project);
+
+        /** @return the runtime base project, or {@code null} when it does not resolve */
+        IProject baseOf(IProject project);
+
+        /** @return whether the project's manifest declares a base project */
+        ExtensionOriginUtils.DeclaredBaseProject declaredBase(IProject project);
+
+        /** @return the base project name the manifest declares, or {@code null} */
+        String declaredBaseName(IProject project);
+    }
+
+    /** {@link DependentProjects} backed by {@link ExtensionOriginUtils}. */
+    public static final DependentProjects EDT_DEPENDENT_PROJECTS = new DependentProjects()
+    {
+        @Override
+        public boolean isDependent(IProject project)
+        {
+            return ExtensionOriginUtils.isDependentProject(project);
+        }
+
+        @Override
+        public boolean isClassificationUnknown(IProject project)
+        {
+            return ExtensionOriginUtils.isClassificationUnknown(project);
+        }
+
+        @Override
+        public boolean isExternalObjects(IProject project)
+        {
+            return ExtensionOriginUtils.isExternalObjectsProject(project);
+        }
+
+        @Override
+        public IProject baseOf(IProject project)
+        {
+            return ExtensionOriginUtils.resolveBaseProject(project);
+        }
+
+        @Override
+        public ExtensionOriginUtils.DeclaredBaseProject declaredBase(IProject project)
+        {
+            return ExtensionOriginUtils.readDeclaredBaseProject(project);
+        }
+
+        @Override
+        public String declaredBaseName(IProject project)
+        {
+            return ExtensionOriginUtils.declaredBaseProjectName(project);
+        }
+    };
+
+    /** Output key naming the base project whose applications a dependent project resolved to. */
+    public static final String KEY_INHERITED_FROM_PROJECT = "inheritedFromProject"; //$NON-NLS-1$
+
+    /**
+     * The applications a project resolves to: its own, or - for a dependent project that has none -
+     * those of its base project. This is the one rule {@code get_applications} and the tools that
+     * address an application ({@code infobase_sessions}, {@code update_database},
+     * {@code get_event_log}) share.
+     *
+     * @param applications the listing; {@code null} when the read did not conclude
+     * @param applicationsProject the project that supplied {@code applications}
+     * @param inheritedFromProject the base project name when inherited, otherwise {@code null}
+     * @param deadlineFailure the deadline diagnosis, or {@code null} when both listings concluded
+     */
+    public static record InheritedApplications(List<IApplication> applications,
+        IProject applicationsProject, String inheritedFromProject, String deadlineFailure)
+    {
+        /** @return {@code true} when every listing concluded inside its deadline */
+        public boolean concluded()
+        {
+            return deadlineFailure == null;
+        }
+    }
+
+    /**
+     * Lists the project's own applications and, when it has none and has an open base project, the
+     * base project's. Each listing is bounded separately; an unconcluded one is reported through
+     * {@link InheritedApplications#deadlineFailure()}, never as an empty list.
+     *
+     * @param manager the application manager (never {@code null})
+     * @param project the named project
+     * @param timeoutMs the caller-side deadline of each listing
+     * @param dependents how the base project is found
+     * @return the resolved applications; for no applications at all, the named project's empty list
+     */
+    public static InheritedApplications listApplicationsInheriting(IApplicationManager manager,
+        IProject project, long timeoutMs, DependentProjects dependents)
+    {
+        BoundedRead<List<IApplication>> own = getApplicationsBounded(manager, project, timeoutMs);
+        if (!own.concluded())
+        {
+            return new InheritedApplications(null, project, null, own.deadlineFailure());
+        }
+        List<IApplication> ownApplications = own.valueOrRethrow();
+        if (ownApplications != null && !ownApplications.isEmpty())
+        {
+            return new InheritedApplications(ownApplications, project, null, null);
+        }
+        IProject base = dependents.baseOf(project);
+        if (base != null && base.exists() && base.isOpen())
+        {
+            BoundedRead<List<IApplication>> inherited = getApplicationsBounded(manager, base, timeoutMs);
+            if (!inherited.concluded())
+            {
+                return new InheritedApplications(null, base, null, inherited.deadlineFailure());
+            }
+            List<IApplication> baseApplications = inherited.valueOrRethrow();
+            if (baseApplications != null && !baseApplications.isEmpty())
+            {
+                return new InheritedApplications(baseApplications, base, base.getName(), null);
+            }
+        }
+        return new InheritedApplications(ownApplications, project, null, null);
+    }
+
+    /**
+     * The project that owns the applications of the requested project.
+     *
+     * @param project the project whose applications are addressed; the base project on inheritance
+     * @param inheritedFromProject the base project name when the request was redirected, else {@code null}
+     * @param errorJson the refusal to return verbatim, or {@code null} on success
+     * @param applications the owner's applications as listed while resolving it, or {@code null} when none
+     *     were read (a configuration project, a refusal)
+     */
+    public static record ApplicationOwner(IProject project, String inheritedFromProject, String errorJson,
+        List<IApplication> applications)
+    {
+        /**
+         * An owner without the listing it was resolved from (a configuration project reads none).
+         *
+         * @param project the owning project, or {@code null} on a refusal
+         * @param inheritedFromProject the base project name when redirected, else {@code null}
+         * @param errorJson the refusal, or {@code null}
+         */
+        public ApplicationOwner(IProject project, String inheritedFromProject, String errorJson)
+        {
+            this(project, inheritedFromProject, errorJson, null);
+        }
+
+        /** @return {@code true} when an owner resolved */
+        public boolean ok()
+        {
+            return errorJson == null;
+        }
+    }
+
+    /**
+     * Finds the project that owns the applications a request addresses. A configuration project
+     * owns its own, with no read. A dependent project (extension, external objects) that has none
+     * resolves to its base project - the rule {@code get_applications} applies - and a dependent
+     * project whose base cannot supply applications is refused with the reason, so the caller never
+     * meets a bare "no default application" about a project that cannot have one.
+     *
+     * @param manager the application manager (never {@code null})
+     * @param project the requested open project
+     * @param timeoutMs the caller-side deadline of each listing
+     * @param nothingDone the caller's sentence saying what it did NOT do (no trailing period)
+     * @param dependents how dependent projects and their base are found
+     * @return the owner, or the refusal to return verbatim
+     */
+    public static ApplicationOwner resolveApplicationOwner(IApplicationManager manager, IProject project,
+        long timeoutMs, String nothingDone, DependentProjects dependents)
+    {
+        if (!dependents.isDependent(project))
+        {
+            return new ApplicationOwner(project, null, null);
+        }
+        String name = projectName(project);
+        InheritedApplications found;
+        try
+        {
+            found = listApplicationsInheriting(manager, project, timeoutMs, dependents);
+        }
+        catch (ApplicationException e)
+        {
+            Activator.logError("Could not list the applications of dependent project " + name, e); //$NON-NLS-1$
+            return refusedOwner("Could not list the applications of project '" + name //$NON-NLS-1$
+                + "' or of its base project: " + e.getMessage() + ". " + nothingDone //$NON-NLS-1$ //$NON-NLS-2$
+                + ". Retry once EDT is responsive."); //$NON-NLS-1$
+        }
+        if (!found.concluded())
+        {
+            return refusedOwner(found.deadlineFailure() + ". " + nothingDone //$NON-NLS-1$
+                + ", and this says nothing about whether project '" + name //$NON-NLS-1$
+                + "' or its base project has applications. Retry once EDT is responsive."); //$NON-NLS-1$
+        }
+        if (found.inheritedFromProject() != null)
+        {
+            return new ApplicationOwner(found.applicationsProject(), found.inheritedFromProject(), null,
+                found.applications());
+        }
+        if (found.applications() != null && !found.applications().isEmpty())
+        {
+            return new ApplicationOwner(project, null, null, found.applications());
+        }
+        return refusedOwner(noApplicationsReason(project, dependents) + " " + nothingDone + "."); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The refusal for a dependent project whose own listing and base listing both concluded empty,
+     * for a caller that already holds those listings ({@link #listApplicationsInheriting}) and must
+     * not read them a second time.
+     *
+     * @param project the requested dependent project
+     * @param nothingDone the caller's sentence saying what it did NOT do (no trailing period)
+     * @param dependents how the base project is found
+     * @return the error JSON to return verbatim
+     */
+    public static String noApplicationsRefusal(IProject project, String nothingDone,
+        DependentProjects dependents)
+    {
+        return refusedOwner(noApplicationsReason(project, dependents) + " " + nothingDone + ".").errorJson(); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static ApplicationOwner refusedOwner(String message)
+    {
+        return new ApplicationOwner(null, null, ToolResult.error(message).toJson());
+    }
+
+    /** Why a dependent project with no applications of its own resolved none through its base. */
+    private static String noApplicationsReason(IProject project, DependentProjects dependents)
+    {
+        String name = projectName(project);
+        IProject base = dependents.baseOf(project);
+        if (base == null)
+        {
+            ExtensionOriginUtils.DeclaredBaseProject declaration = dependents.declaredBase(project);
+            switch (declaration == null ? ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE : declaration)
+            {
+                case NONE:
+                    return "Project '" + name + "' is an extension/external-objects project that is not " //$NON-NLS-1$ //$NON-NLS-2$
+                        + "linked to any base configuration project and has no applications of its own. " //$NON-NLS-1$
+                        + "Link it to a base project in EDT, or pass the base configuration project name."; //$NON-NLS-1$
+                case DECLARED:
+                    String declared = dependents.declaredBaseName(project);
+                    return "Project '" + name + "' is linked to base project " //$NON-NLS-1$ //$NON-NLS-2$
+                        + (declared == null ? "(named in its manifest)" : "'" + declared + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        + " but EDT has not resolved it: that project is closed, missing from the " //$NON-NLS-1$
+                        + "workspace, or still loading (for example while EDT restarts). Open it or " //$NON-NLS-1$
+                        + "retry once it is loaded."; //$NON-NLS-1$
+                default:
+                    return "The base project of '" + name + "' could not be determined (its " //$NON-NLS-1$ //$NON-NLS-2$
+                        + "DT-INF/PROJECT.PMF manifest is missing or unreadable) and the project has no " //$NON-NLS-1$
+                        + "applications of its own. Retry once the project has settled, or pass the " //$NON-NLS-1$
+                        + "base configuration project name."; //$NON-NLS-1$
+            }
+        }
+        if (!base.exists() || !base.isOpen())
+        {
+            return "Base project '" + base.getName() + "' of '" + name + "' is " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + (base.exists() ? "closed" : "missing from the workspace") //$NON-NLS-1$ //$NON-NLS-2$
+                + ", so its applications cannot be read. Open it and retry."; //$NON-NLS-1$
+        }
+        return "Neither project '" + name + "' nor its base project '" + base.getName() //$NON-NLS-1$ //$NON-NLS-2$
+            + "' has applications. get_applications lists them; create_infobase on '" //$NON-NLS-1$
+            + base.getName() + "' adds one."; //$NON-NLS-1$
+    }
+
+    /**
+     * The name of the runtime-resolved, OPEN base project of a dependent project, or {@code null} when
+     * there is none. A base named only by the manifest is not a base here: it proves nothing about the
+     * project EDT would act through.
+     *
+     * @param project the dependent project
+     * @param dependents how the base project is found
+     * @return the open base project's name, or {@code null}
+     */
+    public static String runtimeBaseName(IProject project, DependentProjects dependents)
+    {
+        IProject base = dependents.baseOf(project);
+        return base != null && base.exists() && base.isOpen() ? base.getName() : null;
+    }
+
+    /**
+     * The first not-ready verdict of the requested project and then of its base project, naming the one
+     * that is not ready; with no base project the plain verdict of the project is returned unchanged.
+     *
+     * @param projectName the requested project
+     * @param baseProject its base project, or {@code null}
+     * @param state the readiness check of a project name ({@code null} = ready)
+     * @return the refusal text, or {@code null} when both are ready
+     */
+    public static String notReadyRefusal(String projectName, String baseProject, Function<String, String> state)
+    {
+        boolean related = baseProject != null && !baseProject.equals(projectName);
+        String own = state.apply(projectName);
+        if (own != null)
+        {
+            return related ? "Project '" + projectName + "': " + own : own; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (related)
+        {
+            String inherited = state.apply(baseProject);
+            if (inherited != null)
+            {
+                return "Base project '" + baseProject + "' of '" + projectName + "': " + inherited; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The application target a request was routed to, pinned when it was routed so that it can be
+     * confirmed again after every wait. This is the ONE re-check the application tools
+     * ({@code update_database}, {@code infobase_sessions}, {@code get_event_log}) run.
+     *
+     * <h2>What is pinned, and when</h2>
+     * <ul>
+     *   <li>BEFORE the first wait - the first bounded listing of the applications included -
+     *       {@link #capture} pins the requested project, its kind (configuration / extension / external
+     *       objects) and its runtime base.</li>
+     *   <li>{@link #owner(ApplicationOwner, Supplier)} adds the owner that first listing resolved ("own
+     *       applications first"). An owner inherited from any project but the base pinned before the listing
+     *       means the link changed while the applications were being listed, and is refused.</li>
+     *   <li>{@link #application(String, Supplier)} adds the application and HOW it was chosen: named by the
+     *       caller, or selected by a rule (the default application, the only application). A rule is run
+     *       again after every wait and must select the same application.</li>
+     * </ul>
+     *
+     * <h2>The invariant</h2>
+     * A tool calls {@link #recheck(Function)} after its LAST wait - a consent prompt, the update job
+     * queue, a lock, a bounded application read, a session listing, a server stop - and immediately before
+     * its FIRST side effect, and again before every later effect that a wait separates from the previous
+     * check. Nothing the routing saw is trusted across a wait: the requested project must still be open and
+     * of the same kind, its runtime base must still be the one pinned before the first listing, the owner of
+     * the application must re-resolve to the same project, the application must still be among the owner's
+     * applications and still be the one the selection rule picks, and the requested project and the base
+     * must be ready. Any change, and any check that cannot run, is a refusal (fail closed); the caller
+     * returns it without acting. {@link #recheckWithoutRead} confirms all of it without reading again: for
+     * the first owner read itself, and for a point that only a wait of the confirmation sequence (below)
+     * separates from the last {@link #recheck}.
+     *
+     * <h2>What no re-check can close</h2>
+     * EDT has no lock or snapshot over project links, natures or its application registry, and the owner
+     * and the selection can only be confirmed by reading (a bounded wait). The reads therefore run first
+     * and every non-blocking check follows them. What remains is (a) the time between the last non-blocking
+     * check and the platform call that acts ({@code IApplicationManager.update}, an {@code ibcmd} process);
+     * (b) inside one owner read, the time between the listing of the project's own applications and the
+     * listing of its base's - EDT offers no atomic read of both; (c) a confirmation that itself blocks -
+     * the owner read, the directory probe of the branch binding, arming the update dialog auto-confirmer on
+     * the UI thread - cannot be the last one twice: the caller runs them in that order and follows them with
+     * {@link #recheckWithoutRead}, so only the application listing is not read a second time behind the
+     * (bounded) probe and arming. None of these windows contains a consent, queue, lock, process or server
+     * wait.
+     */
+    public static final class PinnedTarget
+    {
+        private final String requestedProject;
+        private final IProject project;
+        private final DependentProjects dependents;
+        private final boolean dependent;
+        private final boolean externalObjects;
+        private final String routedBase;
+        private final boolean requireBase;
+        private String inheritedFromProject;
+        private Supplier<ApplicationOwner> ownerReader;
+        private ApplicationOwner lastOwner;
+        private String applicationId;
+        private Supplier<String> selection;
+        private String lastSelected;
+
+        private PinnedTarget(String requestedProject, IProject project, DependentProjects dependents, // NOSONAR the routing facts, captured together
+            boolean dependent, boolean externalObjects, String routedBase, boolean requireBase)
+        {
+            this.requestedProject = requestedProject;
+            this.project = project;
+            this.dependents = dependents;
+            this.dependent = dependent;
+            this.externalObjects = externalObjects;
+            this.routedBase = routedBase;
+            this.requireBase = requireBase;
+        }
+
+        /**
+         * Captures what the routing of a request sees, BEFORE the owner of the application is read.
+         *
+         * @param requestedProject the project name the caller passed
+         * @param project the open requested project, or {@code null} when it is missing or closed
+         * @param dependents how dependent projects and their base are found
+         * @param requireBase {@code true} when a dependent project needs a resolved base even with
+         *     applications of its own (an update goes through the base); {@code false} when only an
+         *     inherited application needs it
+         * @return the pinned target
+         */
+        public static PinnedTarget capture(String requestedProject, IProject project, DependentProjects dependents,
+            boolean requireBase)
+        {
+            boolean dependent = project != null && dependents.isDependent(project);
+            boolean externalObjects = dependent && dependents.isExternalObjects(project);
+            String routedBase = dependent ? runtimeBaseName(project, dependents) : null;
+            return new PinnedTarget(requestedProject, project, dependents, dependent, externalObjects, routedBase,
+                requireBase);
+        }
+
+        /**
+         * Records the owner the first read resolved, and how to resolve it again. That first read is a wait
+         * too: a caller follows it with {@link #recheckWithoutRead}, which confirms it against what
+         * {@link #capture} pinned before it.
+         *
+         * @param resolved the owner as first resolved; {@code null} when none was read yet (the read-free
+         *     re-check then fails closed)
+         * @param reader re-resolves the owner of the requested project (a wait of the re-check)
+         */
+        public void owner(ApplicationOwner resolved, Supplier<ApplicationOwner> reader)
+        {
+            this.lastOwner = resolved != null && resolved.ok() ? resolved : null;
+            this.inheritedFromProject = lastOwner == null ? null : lastOwner.inheritedFromProject();
+            this.ownerReader = reader;
+        }
+
+        /** @param id the application the caller NAMED, once resolved ({@code null} = not checked) */
+        public void application(String id)
+        {
+            application(id, null);
+        }
+
+        /**
+         * Records the application the request acts on and the rule that chose it. An application the
+         * caller did not name - the default application, the only application of the project - is whatever
+         * the rule picks at the moment it runs, so the rule runs again in every {@link #recheck} and a
+         * different (or no) pick is a refusal: a fresh call would act on another application.
+         *
+         * @param id the application the request acts on
+         * @param rule runs the selection again and returns the id it picks now, {@code null} for none (a
+         *     wait of the re-check); {@code null} when the caller named the application
+         */
+        public void application(String id, Supplier<String> rule)
+        {
+            this.applicationId = id;
+            this.selection = rule;
+            this.lastSelected = id;
+        }
+
+        /** @return whether the requested project was a dependent (extension / external-objects) project */
+        public boolean dependent()
+        {
+            return dependent;
+        }
+
+        /** @return whether the requested project was an external-objects project */
+        public boolean externalObjects()
+        {
+            return externalObjects;
+        }
+
+        /** @return the runtime-resolved open base seen when routed, or {@code null} */
+        public String routedBase()
+        {
+            return routedBase;
+        }
+
+        /** @return the base project the application was inherited from, or {@code null} */
+        public String inheritedFromProject()
+        {
+            return inheritedFromProject;
+        }
+
+        /**
+         * The re-check of the invariant (see the class comment).
+         *
+         * @param state the readiness check of a project name ({@code null} = ready), or {@code null} for a
+         *     caller that does not gate on readiness
+         * @return the refusal sentence (the caller appends what it did not do), or {@code null} when the
+         *     target is unchanged and ready
+         */
+        public String recheck(Function<String, String> state)
+        {
+            return run(state, true);
+        }
+
+        /**
+         * The same re-check without its reads: the owner and the selection of the LAST read stand for them.
+         * For the first owner read itself (pinned base, kind and readiness against what was just listed), and
+         * for a point that only a bounded wait of the confirmation sequence - the branch binding probe, arming
+         * the update dialog auto-confirmer, during which the owner must not be read - separates from the last
+         * {@link #recheck}: everything else - project open, kind, base, application id, readiness - is
+         * confirmed again. Fails closed when no owner was read.
+         *
+         * @param state the readiness check of a project name ({@code null} = ready), or {@code null}
+         * @return the refusal sentence, or {@code null} when the target is unchanged and ready
+         */
+        public String recheckWithoutRead(Function<String, String> state)
+        {
+            return run(state, false);
+        }
+
+        private String run(Function<String, String> state, boolean readAgain)
+        {
+            try
+            {
+                return check(state, readAgain);
+            }
+            catch (RuntimeException e)
+            {
+                Activator.logError("Error re-checking the application target of " + requestedProject, e); //$NON-NLS-1$
+                return "The target of '" + requestedProject + "' could not be checked again (" //$NON-NLS-1$ //$NON-NLS-2$
+                    + e.getClass().getSimpleName() + "), so it cannot be confirmed."; //$NON-NLS-1$
+            }
+        }
+
+        private String check(Function<String, String> state, boolean readAgain)
+        {
+            // The waits of the check run first: everything after them is non-blocking.
+            if (readAgain)
+            {
+                runReads();
+            }
+            if (project == null || !project.exists() || !project.isOpen())
+            {
+                return "Project '" + requestedProject + "' is no longer open, so the target cannot be confirmed."; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            boolean nowDependent = dependents.isDependent(project);
+            if (nowDependent != dependent || (dependent && dependents.isExternalObjects(project) != externalObjects))
+            {
+                return "The kind of project '" + requestedProject + "' (configuration, extension or " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "external objects) changed while the call was waiting; call again."; //$NON-NLS-1$
+            }
+            if (!dependent)
+            {
+                if (inheritedFromProject != null)
+                {
+                    // The applications came from a base, yet the project was not a dependent one when routed.
+                    return "The kind of project '" + requestedProject + "' (configuration, extension or " //$NON-NLS-1$ //$NON-NLS-2$
+                        + "external objects) was not confirmed when its applications were read from base project '" //$NON-NLS-1$
+                        + inheritedFromProject + "'; call again."; //$NON-NLS-1$
+                }
+                String reselected = selectionRefusal();
+                if (reselected != null)
+                {
+                    return reselected;
+                }
+                return state == null ? null : notReadyRefusal(requestedProject, null, state);
+            }
+            String fresh = runtimeBaseName(project, dependents);
+            boolean baseNeeded = inheritedFromProject != null || requireBase;
+            if (fresh == null && baseNeeded)
+            {
+                return "The base project of '" + requestedProject + "' could not be resolved (EDT may still be " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "loading it, or the base project is closed), so the target cannot be confirmed."; //$NON-NLS-1$
+            }
+            if (inheritedFromProject != null && !inheritedFromProject.equals(routedBase))
+            {
+                // The base pinned BEFORE the first listing decides: applications listed from another project
+                // mean the link changed during that listing, however consistent everything looks since.
+                return "The base project of '" + requestedProject + "' was " //$NON-NLS-1$ //$NON-NLS-2$
+                    + (routedBase == null ? "not resolved" : "'" + routedBase + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + " when the call was routed, but its applications were read from '" + inheritedFromProject //$NON-NLS-1$
+                    + "': the link changed while they were being listed; call again."; //$NON-NLS-1$
+            }
+            if (fresh != null && routedBase != null && !routedBase.equals(fresh))
+            {
+                return "The base project of '" + requestedProject + "' changed from '" + routedBase //$NON-NLS-1$ //$NON-NLS-2$
+                    + "' to '" + fresh + "' while the call was waiting; call again."; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            String ownerRefusal = ownerRefusal(lastOwner);
+            if (ownerRefusal != null)
+            {
+                return ownerRefusal;
+            }
+            String reselected = selectionRefusal();
+            if (reselected != null)
+            {
+                return reselected;
+            }
+            return state == null ? null : notReadyRefusal(requestedProject, baseNeeded ? fresh : null, state);
+        }
+
+        /** The reads of the re-check: the owner, then - for an owner that still resolves - the selection rule. */
+        private void runReads()
+        {
+            if (dependent)
+            {
+                readOwner();
+            }
+            if (selection != null && (!dependent || lastOwner != null))
+            {
+                readSelection();
+            }
+        }
+
+        /** Resolves the owner again; none is remembered when it cannot be (no reader, a refusal, a throw). */
+        private void readOwner()
+        {
+            lastOwner = null;
+            if (ownerReader == null)
+            {
+                return;
+            }
+            try
+            {
+                ApplicationOwner owner = ownerReader.get();
+                lastOwner = owner != null && owner.ok() ? owner : null;
+            }
+            catch (RuntimeException e)
+            {
+                // A failed read is not "no owner": it proves nothing, so the target is refused.
+                Activator.logError("Error re-resolving the application owner of " + requestedProject, e); //$NON-NLS-1$
+            }
+        }
+
+        /** Runs the selection rule again; no pick is remembered when it fails. */
+        private void readSelection()
+        {
+            lastSelected = null;
+            try
+            {
+                lastSelected = selection.get();
+            }
+            catch (RuntimeException e)
+            {
+                // A rule that could not run selected nothing: the target is refused, never assumed unchanged.
+                Activator.logError("Error re-selecting the application of " + requestedProject, e); //$NON-NLS-1$
+            }
+        }
+
+        private String selectionRefusal()
+        {
+            if (selection == null || Objects.equals(applicationId, lastSelected))
+            {
+                return null;
+            }
+            return "The application this call selected for project '" //$NON-NLS-1$
+                + (inheritedFromProject == null ? requestedProject : inheritedFromProject) + "' was '" //$NON-NLS-1$
+                + applicationId + "', but the same selection now gives " //$NON-NLS-1$
+                + (lastSelected == null ? "no application (or could not run)" : "'" + lastSelected + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "; call again, or pass applicationId to name the application."; //$NON-NLS-1$
+        }
+
+        private String ownerRefusal(ApplicationOwner owner)
+        {
+            if (owner == null)
+            {
+                return "The application owner of '" + requestedProject + "' could not be resolved again " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "after the wait, so the target infobase cannot be confirmed."; //$NON-NLS-1$
+            }
+            String now = owner.inheritedFromProject();
+            if (!Objects.equals(now, inheritedFromProject))
+            {
+                return "The application owner of '" + requestedProject + "' changed from " + ownerName(inheritedFromProject) //$NON-NLS-1$ //$NON-NLS-2$
+                    + " to " + ownerName(now) + " while the call was waiting; call again."; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            if (applicationId != null && owner.applications() != null
+                && owner.applications().stream().noneMatch(a -> a != null && applicationId.equals(a.getId())))
+            {
+                return "Application '" + applicationId + "' is no longer among the applications of project '" //$NON-NLS-1$ //$NON-NLS-2$
+                    + (now == null ? requestedProject : now) + "'; call again."; //$NON-NLS-1$
+            }
+            return null;
+        }
+
+        private static String ownerName(String inheritedFrom)
+        {
+            return inheritedFrom == null ? "the project itself" : "its base project '" + inheritedFrom + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+    }
+
+    /**
+     * Marks a tool result that was produced for the base project on behalf of a dependent project:
+     * names the base project under {@code inheritedFromProject}, echoes the REQUESTED project under
+     * {@code project} when the result carries one, and appends {@code messageNote} to a success
+     * {@code message} (once: marking a marked result again changes nothing). A {@code null} base
+     * project, or a payload that is not a JSON object, passes through unchanged.
+     *
+     * @param json the tool result
+     * @param requestedProject the project name the caller passed
+     * @param baseProject the base project the applications came from, or {@code null}
+     * @param messageNote text appended to a success {@code message}, or {@code null}
+     * @return the annotated result
+     */
+    public static String markInherited(String json, String requestedProject, String baseProject,
+        String messageNote)
+    {
+        if (baseProject == null || json == null)
+        {
+            return json;
+        }
+        try
+        {
+            JsonObject object = JsonParser.parseString(json).getAsJsonObject();
+            // ToolResult.parse keeps explicit nulls, so a redirected result has the same shape as
+            // the one the tool produced.
+            ToolResult result = ToolResult.parse(json);
+            if (object.has(McpKeys.PROJECT))
+            {
+                result.put(McpKeys.PROJECT, requestedProject);
+            }
+            result.put(KEY_INHERITED_FROM_PROJECT, baseProject);
+            JsonElement success = object.get("success"); //$NON-NLS-1$
+            JsonElement message = object.get(McpKeys.MESSAGE);
+            if (messageNote != null && success != null && success.isJsonPrimitive()
+                && success.getAsJsonPrimitive().isBoolean() && success.getAsBoolean()
+                && message != null && message.isJsonPrimitive()
+                && !message.getAsString().contains(messageNote))
+            {
+                result.put(McpKeys.MESSAGE, message.getAsString() + " " + messageNote); //$NON-NLS-1$
+            }
+            return result.toJson();
+        }
+        catch (RuntimeException e) // NOSONAR a result that cannot be annotated is still returned as it was
+        {
+            return json;
         }
     }
 

@@ -10,10 +10,12 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.runtime.CoreException;
 
 import com._1c.g5.v8.dt.core.platform.IDependentProject;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
@@ -64,6 +66,12 @@ public final class ExtensionOriginUtils
     /** Origin of an object owned by an external-objects project - neither core nor extension. */
     public static final String ORIGIN_EXTERNAL = "external object"; //$NON-NLS-1$
 
+    /** The nature that makes a project an external-objects one - a fact of {@code .project}, independent of startup. */
+    private static final String NATURE_EXTERNAL_OBJECTS = "com._1c.g5.v8.dt.core.V8ExternalObjectsNature"; //$NON-NLS-1$
+
+    /** The nature that makes a project a configuration extension - a fact of {@code .project}. */
+    private static final String NATURE_EXTENSION = "com._1c.g5.v8.dt.core.V8ExtensionNature"; //$NON-NLS-1$
+
     private ExtensionOriginUtils()
     {
         // Utility class
@@ -109,6 +117,162 @@ public final class ExtensionOriginUtils
             Activator.logError("Error resolving base project for: " //$NON-NLS-1$
                 + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
             return null;
+        }
+    }
+
+    /**
+     * Whether the project is an EDT dependent project - a configuration extension or an
+     * external-objects project ({@link IDependentProject}). Configuration projects are never
+     * dependent.
+     * <p>
+     * The runtime project answers it authoritatively while EDT has the project loaded - a loaded
+     * configuration is NOT dependent whatever a stale manifest says, and its manifest is not read.
+     * Only while it restarts (or has not loaded the project yet) is the runtime project missing and
+     * would make a dependent project look like a configuration one; then a project with the
+     * extension or external-objects nature, or whose {@code DT-INF/PROJECT.PMF} declares a
+     * {@code Base-Project} ({@link #readDeclaredBaseProject(IProject)}), is dependent too.
+     *
+     * @param project the workspace project (may be {@code null})
+     * @return {@code true} for a dependent project, and also (fail closed) when the natures of an
+     *         unloaded project cannot be read; {@code false} for a configuration project, a non-1C
+     *         project, or when neither the project managers nor the manifest say otherwise
+     */
+    public static boolean isDependentProject(IProject project)
+    {
+        IV8Project v8Project = null;
+        try
+        {
+            v8Project = resolveV8Project(project);
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logError("Error checking whether a project is dependent: " //$NON-NLS-1$
+                + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
+        }
+        return isDependentProject(project, v8Project);
+    }
+
+    /** The decision of {@link #isDependentProject(IProject)} for an already resolved runtime project. */
+    static boolean isDependentProject(IProject project, IV8Project v8Project)
+    {
+        if (v8Project != null)
+        {
+            return v8Project instanceof IDependentProject;
+        }
+        if (project == null || !project.isAccessible())
+        {
+            return false;
+        }
+        // The persistent natures come first: an extension without a Base-Project in its manifest is still
+        // dependent, and a runtime registration that is missing for a moment must not turn it into a
+        // configuration project.
+        Boolean nature = hasDependentNature(project);
+        if (nature == null)
+        {
+            return true; // fail closed: an unreadable classification is never "an ordinary configuration"
+        }
+        if (nature)
+        {
+            return true;
+        }
+        return readDeclaredBaseProject(project) == DeclaredBaseProject.DECLARED;
+    }
+
+    /**
+     * Whether the project can be classified neither by the runtime project nor by its natures: EDT has
+     * not loaded it and {@code .project} cannot be read. {@link #isDependentProject(IProject)} then
+     * answers {@code true} (fail closed), and a caller that writes must refuse the project.
+     *
+     * @param project the workspace project (may be {@code null})
+     * @return {@code true} when the classification is unknown
+     */
+    public static boolean isClassificationUnknown(IProject project)
+    {
+        IV8Project v8Project = null;
+        try
+        {
+            v8Project = resolveV8Project(project);
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logError("Error checking whether a project can be classified: " //$NON-NLS-1$
+                + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
+        }
+        return isClassificationUnknown(project, v8Project);
+    }
+
+    /** The decision of {@link #isClassificationUnknown(IProject)} for an already resolved runtime project. */
+    static boolean isClassificationUnknown(IProject project, IV8Project v8Project)
+    {
+        return v8Project == null && project != null && project.isAccessible() && hasDependentNature(project) == null;
+    }
+
+    /** @return whether a dependent nature is set, or {@code null} when the natures cannot be read */
+    private static Boolean hasDependentNature(IProject project)
+    {
+        try
+        {
+            return project.hasNature(NATURE_EXTENSION) || project.hasNature(NATURE_EXTERNAL_OBJECTS);
+        }
+        catch (CoreException e)
+        {
+            Activator.logError("Error reading the natures of project: " + project.getName(), e); //$NON-NLS-1$
+            return null;
+        }
+    }
+
+    /**
+     * Whether the project is an external-objects project: dependent, but not a configuration
+     * extension ({@link IExtensionProject}). A loaded project is classified by its runtime project;
+     * while EDT has not loaded it, by its stable {@code V8ExternalObjectsNature} in {@code .project},
+     * so a transient runtime state never changes this destructive-path classification. When neither the
+     * runtime project nor the nature can be read, the answer is {@code true} (fail closed).
+     *
+     * @param project the workspace project (may be {@code null})
+     * @return {@code true} for an external-objects project
+     */
+    public static boolean isExternalObjectsProject(IProject project)
+    {
+        return classifyExternalObjects(project, () -> resolveV8Project(project));
+    }
+
+    /**
+     * {@link #isExternalObjectsProject(IProject)} with the runtime lookup injectable. A lookup that
+     * throws is "runtime unavailable" - the same as {@link #isDependentProject(IProject)} treats it - so
+     * the project is classified by its stable nature instead of being assumed not external.
+     */
+    static boolean classifyExternalObjects(IProject project, Supplier<IV8Project> runtimeLookup)
+    {
+        IV8Project v8Project = null;
+        try
+        {
+            v8Project = runtimeLookup.get();
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logError("Error checking whether a project is an external-objects project: " //$NON-NLS-1$
+                + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
+        }
+        return isExternalObjectsProject(project, v8Project);
+    }
+
+    /** The decision of {@link #isExternalObjectsProject(IProject)} for an already resolved runtime project. */
+    static boolean isExternalObjectsProject(IProject project, IV8Project v8Project)
+    {
+        if (v8Project != null)
+        {
+            return v8Project instanceof IDependentProject && !(v8Project instanceof IExtensionProject);
+        }
+        try
+        {
+            return project != null && project.isAccessible() && project.hasNature(NATURE_EXTERNAL_OBJECTS);
+        }
+        catch (CoreException e)
+        {
+            // Fail closed: the callers refuse a destructive redirect for an external-objects project, and a
+            // project that cannot be classified must not be treated as an extension.
+            Activator.logError("Error reading the natures of project: " + project.getName(), e); //$NON-NLS-1$
+            return true;
         }
     }
 

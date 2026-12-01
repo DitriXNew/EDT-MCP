@@ -239,4 +239,20 @@ public class GetEventLogToolTest
         assertFalse(result, result.contains("\"skippedRecords\"")); //$NON-NLS-1$
         assertFalse(result, result.contains("\"incompleteTail\"")); //$NON-NLS-1$
     }
+
+    /** Codex round 2 on #1074: a read failure after inherited resolution still names the base project. */
+    @Test
+    public void readFailureAfterInheritedResolutionNamesTheBaseProject()
+    {
+        com.google.gson.JsonObject inherited = com.google.gson.JsonParser
+            .parseString(GetEventLogTool.readFailure("SQLite .lgd is not supported", "Trade")) //$NON-NLS-1$ //$NON-NLS-2$
+            .getAsJsonObject();
+        assertFalse(inherited.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("SQLite .lgd is not supported", inherited.get("error").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Trade", inherited.get("inheritedFromProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+
+        com.google.gson.JsonObject own = com.google.gson.JsonParser
+            .parseString(GetEventLogTool.readFailure("boom", null)).getAsJsonObject(); //$NON-NLS-1$
+        assertFalse(own.has("inheritedFromProject")); //$NON-NLS-1$
+    }
 }

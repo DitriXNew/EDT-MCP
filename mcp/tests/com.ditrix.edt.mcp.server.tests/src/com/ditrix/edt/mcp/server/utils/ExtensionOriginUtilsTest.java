@@ -7,7 +7,11 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
@@ -18,6 +22,9 @@ import org.eclipse.core.resources.IProject;
 
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.core.platform.IExtensionProject;
+import com._1c.g5.v8.dt.core.platform.IExternalObjectProject;
+import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.ProjectManifest;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 
@@ -153,6 +160,29 @@ public class ExtensionOriginUtilsTest
             ExtensionOriginUtils.readDeclaredBaseProject(null));
     }
 
+    /**
+     * While EDT restarts or has not loaded a project, the runtime project is missing. A project whose
+     * manifest declares a base project is still dependent (#1056): reading it as a configuration
+     * project would send the call down the configuration path and answer "no default application".
+     */
+    @Test
+    public void projectWithADeclaredBaseIsDependentWhileEdtHasNotLoadedIt() throws Exception
+    {
+        IProject linked = projectWithManifest(
+            "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nBase-Project: Base\n"); //$NON-NLS-1$
+        when(linked.isAccessible()).thenReturn(true);
+        IProject configuration = projectWithManifest("Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n"); //$NON-NLS-1$
+        when(configuration.isAccessible()).thenReturn(true);
+        IProject closed = projectWithManifest(
+            "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nBase-Project: Base\n"); //$NON-NLS-1$
+        when(closed.isAccessible()).thenReturn(false);
+
+        assertTrue(ExtensionOriginUtils.isDependentProject(linked));
+        assertFalse(ExtensionOriginUtils.isDependentProject(configuration));
+        assertFalse(ExtensionOriginUtils.isDependentProject(closed));
+        assertFalse(ExtensionOriginUtils.isDependentProject(null));
+    }
+
     private static IProject projectWithManifest(String content) throws Exception
     {
         IProject project = mock(IProject.class);
@@ -189,5 +219,162 @@ public class ExtensionOriginUtilsTest
 
         assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE,
             ExtensionOriginUtils.readDeclaredBaseProject(project));
+    }
+
+    /** Codex P2 on #1074: a loaded configuration is trusted over a stale Base-Project, manifest unread. */
+    @Test
+    public void loadedConfigurationIsNotDependentWhateverTheManifestSays() throws Exception
+    {
+        IProject project = projectWithManifest(
+            "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nBase-Project: Stale\n"); //$NON-NLS-1$
+        when(project.isAccessible()).thenReturn(true);
+        IV8Project configuration = mock(IV8Project.class);
+
+        assertFalse(ExtensionOriginUtils.isDependentProject(project, configuration));
+        verify(project, never()).getFile(ProjectManifest.DT_PROJECT_MANIFEST);
+    }
+
+    @Test
+    public void loadedDependentProjectIsDependentWithoutReadingTheManifest() throws Exception
+    {
+        IProject project = mock(IProject.class);
+        IV8Project extension = mock(IExtensionProject.class);
+
+        assertTrue(ExtensionOriginUtils.isDependentProject(project, extension));
+        verify(project, never()).getFile(ProjectManifest.DT_PROJECT_MANIFEST);
+    }
+
+    @Test
+    public void manifestIsConsultedOnlyWithoutARuntimeProject() throws Exception
+    {
+        IProject linked = projectWithManifest(
+            "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nBase-Project: Base\n"); //$NON-NLS-1$
+        when(linked.isAccessible()).thenReturn(true);
+
+        assertTrue(ExtensionOriginUtils.isDependentProject(linked, null));
+    }
+
+    /** Codex round 4 on #1074 (4): without a runtime project the extension nature makes a project dependent. */
+    @Test
+    public void extensionNatureIsDependentWithoutARuntimeProjectAndWithoutABaseInTheManifest() throws Exception
+    {
+        IProject extension = projectWithManifest("Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n"); //$NON-NLS-1$
+        when(extension.isAccessible()).thenReturn(true);
+        when(extension.hasNature("com._1c.g5.v8.dt.core.V8ExtensionNature")).thenReturn(true); //$NON-NLS-1$
+
+        assertTrue(ExtensionOriginUtils.isDependentProject(extension, null));
+        assertFalse(ExtensionOriginUtils.isExternalObjectsProject(extension, (IV8Project)null));
+    }
+
+    @Test
+    public void externalObjectsNatureIsDependentWithoutARuntimeProject() throws Exception
+    {
+        IProject external = projectWithManifest("Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n"); //$NON-NLS-1$
+        when(external.isAccessible()).thenReturn(true);
+        when(external.hasNature("com._1c.g5.v8.dt.core.V8ExternalObjectsNature")).thenReturn(true); //$NON-NLS-1$
+
+        assertTrue(ExtensionOriginUtils.isDependentProject(external, null));
+        assertTrue(ExtensionOriginUtils.isExternalObjectsProject(external, (IV8Project)null));
+    }
+
+    @Test
+    public void aProjectWithoutADependentNatureOrBaseIsAnOrdinaryConfiguration() throws Exception
+    {
+        IProject configuration = projectWithManifest("Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n"); //$NON-NLS-1$
+        when(configuration.isAccessible()).thenReturn(true);
+
+        assertFalse(ExtensionOriginUtils.isDependentProject(configuration, null));
+        assertFalse(ExtensionOriginUtils.isExternalObjectsProject(configuration, (IV8Project)null));
+    }
+
+    /** Codex P2 on #1074: the external-objects classification survives a missing runtime project. */
+    @Test
+    public void externalObjectsProjectIsRecognisedByItsNatureWithoutARuntimeProject() throws Exception
+    {
+        IProject external = mock(IProject.class);
+        when(external.isAccessible()).thenReturn(true);
+        when(external.hasNature("com._1c.g5.v8.dt.core.V8ExternalObjectsNature")).thenReturn(true); //$NON-NLS-1$
+        IProject extension = mock(IProject.class);
+        when(extension.isAccessible()).thenReturn(true);
+        when(extension.hasNature("com._1c.g5.v8.dt.core.V8ExternalObjectsNature")).thenReturn(false); //$NON-NLS-1$
+
+        assertTrue(ExtensionOriginUtils.isExternalObjectsProject(external, null));
+        assertFalse(ExtensionOriginUtils.isExternalObjectsProject(extension, null));
+        assertFalse(ExtensionOriginUtils.isExternalObjectsProject(null, null));
+    }
+
+    /** Codex round 2 on #1074: a throwing runtime lookup is "runtime unavailable" - classify by the nature. */
+    @Test
+    public void aThrowingRuntimeLookupFallsBackToTheNature() throws Exception
+    {
+        String nature = "com._1c.g5.v8.dt.core.V8ExternalObjectsNature"; //$NON-NLS-1$
+        IProject external = mock(IProject.class);
+        when(external.isAccessible()).thenReturn(true);
+        when(external.hasNature(nature)).thenReturn(true);
+        IProject extension = mock(IProject.class);
+        when(extension.isAccessible()).thenReturn(true);
+        when(extension.hasNature(nature)).thenReturn(false);
+
+        assertTrue(ExtensionOriginUtils.classifyExternalObjects(external, ExtensionOriginUtilsTest::failingLookup));
+        assertFalse(ExtensionOriginUtils.classifyExternalObjects(extension, ExtensionOriginUtilsTest::failingLookup));
+    }
+
+    /** Codex round 2 on #1074: neither runtime nor nature readable - fail closed (not an extension to redirect). */
+    @Test
+    public void anUnreadableKindFailsClosedAsExternalObjects() throws Exception
+    {
+        IProject project = mock(IProject.class);
+        when(project.isAccessible()).thenReturn(true);
+        when(project.getName()).thenReturn("Broken"); //$NON-NLS-1$
+        when(project.hasNature("com._1c.g5.v8.dt.core.V8ExternalObjectsNature")) //$NON-NLS-1$
+            .thenThrow(new org.eclipse.core.runtime.CoreException(org.eclipse.core.runtime.Status.CANCEL_STATUS));
+
+        assertTrue(ExtensionOriginUtils.classifyExternalObjects(project, ExtensionOriginUtilsTest::failingLookup));
+        assertTrue(ExtensionOriginUtils.isExternalObjectsProject(project, (IV8Project)null));
+    }
+
+    /** Codex round 5 on #1074: unreadable natures, no runtime project - unknown, and dependent (fail closed). */
+    @Test
+    public void unreadableNaturesWithoutARuntimeProjectFailClosedAsDependent() throws Exception
+    {
+        IProject project = projectWithManifest("Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n"); //$NON-NLS-1$
+        when(project.isAccessible()).thenReturn(true);
+        when(project.getName()).thenReturn("Broken"); //$NON-NLS-1$
+        when(project.hasNature(org.mockito.ArgumentMatchers.anyString()))
+            .thenThrow(new org.eclipse.core.runtime.CoreException(org.eclipse.core.runtime.Status.CANCEL_STATUS));
+
+        assertTrue(ExtensionOriginUtils.isDependentProject(project, null));
+        assertTrue(ExtensionOriginUtils.isClassificationUnknown(project, null));
+    }
+
+    @Test
+    public void aReadableProjectOrALoadedRuntimeProjectIsNeverUnclassifiable() throws Exception
+    {
+        IProject configuration = projectWithManifest("Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n"); //$NON-NLS-1$
+        when(configuration.isAccessible()).thenReturn(true);
+        IProject broken = mock(IProject.class);
+        when(broken.isAccessible()).thenReturn(true);
+        when(broken.hasNature(org.mockito.ArgumentMatchers.anyString()))
+            .thenThrow(new org.eclipse.core.runtime.CoreException(org.eclipse.core.runtime.Status.CANCEL_STATUS));
+
+        assertFalse(ExtensionOriginUtils.isClassificationUnknown(configuration, null));
+        assertFalse(ExtensionOriginUtils.isClassificationUnknown(broken, mock(IV8Project.class)));
+        assertFalse(ExtensionOriginUtils.isClassificationUnknown(null, null));
+    }
+
+    private static IV8Project failingLookup()
+    {
+        throw new IllegalStateException("runtime restarting"); //$NON-NLS-1$
+    }
+
+    @Test
+    public void loadedProjectIsClassifiedByItsRuntimeProjectNotItsNature() throws Exception
+    {
+        IProject project = mock(IProject.class);
+        when(project.isAccessible()).thenReturn(true);
+        when(project.hasNature("com._1c.g5.v8.dt.core.V8ExternalObjectsNature")).thenReturn(true); //$NON-NLS-1$
+
+        assertFalse(ExtensionOriginUtils.isExternalObjectsProject(project, mock(IExtensionProject.class)));
+        assertTrue(ExtensionOriginUtils.isExternalObjectsProject(project, mock(IExternalObjectProject.class)));
     }
 }

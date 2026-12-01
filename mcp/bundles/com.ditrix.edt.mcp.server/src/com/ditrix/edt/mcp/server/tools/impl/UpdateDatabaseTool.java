@@ -11,7 +11,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
@@ -48,6 +50,7 @@ import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.LaunchUpdateDialogAutoConfirmer;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerPortConflictPolicy;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery;
@@ -81,6 +84,16 @@ public class UpdateDatabaseTool implements IMcpTool
         this.jobs = jobs;
         this.updates = updates;
     }
+
+    /** What every refusal before the update ran says was NOT done. */
+    private static final String NOT_UPDATED = "The database was NOT updated"; //$NON-NLS-1$
+
+    /** Appended to a target refusal met before anything was stopped. */
+    private static final String NOTHING_TERMINATED =
+        " The infobase was not updated and no client was terminated."; //$NON-NLS-1$
+
+    /** Appended to a target refusal met after a client may have been terminated. */
+    private static final String NOT_UPDATED_NOTE = " The infobase was not updated."; //$NON-NLS-1$
 
     /** Output key: whether a running 1C client was terminated to free the infobase. */
     private static final String KEY_TERMINATED_CLIENT = "terminatedClient"; //$NON-NLS-1$
@@ -133,7 +146,9 @@ public class UpdateDatabaseTool implements IMcpTool
             .stringProperty("launchConfigurationName", //$NON-NLS-1$
                 "Exact runtime-client config name from list_configurations (preferred target).") //$NON-NLS-1$
             .stringProperty("projectName", //$NON-NLS-1$
-                "EDT project name; required if launchConfigurationName is omitted.") //$NON-NLS-1$
+                "EDT project name; required if launchConfigurationName is omitted. An extension " //$NON-NLS-1$
+                + "project without applications of its own targets its base project's application " //$NON-NLS-1$
+                + "(the whole infobase is updated); an external-objects project is refused.") //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID,
                 "Application ID from get_applications; required if launchConfigurationName is omitted.") //$NON-NLS-1$
             .booleanProperty("fullUpdate", //$NON-NLS-1$
@@ -171,7 +186,10 @@ public class UpdateDatabaseTool implements IMcpTool
             .stringProperty(McpKeys.ACTION, "Either 'preview' (nothing changed) or 'updated' (applied).") //$NON-NLS-1$
             .booleanProperty("confirmationRequired", //$NON-NLS-1$
                 "true on a preview (no infobase change made); absent/false once updated.") //$NON-NLS-1$
-            .stringProperty(McpKeys.PROJECT, "Target EDT project name.") //$NON-NLS-1$
+            .stringProperty(McpKeys.PROJECT, "Requested EDT project name.") //$NON-NLS-1$
+            .stringProperty(ApplicationSupport.KEY_INHERITED_FROM_PROJECT,
+                "Base project whose application is updated; present only when the requested " //$NON-NLS-1$
+                    + "extension project has no applications of its own.") //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID, "Target application ID.") //$NON-NLS-1$
             .stringProperty(KEY_APPLICATION_NAME, "Display name of the target application.") //$NON-NLS-1$
             .stringProperty(KEY_UPDATE_TYPE, "Update mode applied: FULL or INCREMENTAL.") //$NON-NLS-1$
@@ -236,6 +254,431 @@ public class UpdateDatabaseTool implements IMcpTool
     }
 
     private String executeRequest(Map<String, String> params)
+    {
+        Redirect redirect = new Redirect();
+        return redirect.annotate(executeRequest(params, redirect));
+    }
+
+    /**
+     * The base project a request through a dependent project was redirected to. Every result of
+     * such a call - preview, applied update, refusal, background-job result - names it, so the
+     * caller sees which project and which infobase were acted on.
+     */
+    static final class Redirect
+    {
+        private String requestedProject;
+        private String baseProject;
+        private ApplicationSupport.PinnedTarget target;
+
+        /** Pins what the routing saw; {@link #recheck(Function)} confirms it after every wait. */
+        void pin(ApplicationSupport.PinnedTarget pinned)
+        {
+            this.target = pinned;
+        }
+
+        /**
+         * @param id the application the update targets, checked again by {@link #recheck(Function)}
+         * @param rule runs the selection of an application the caller did not name again (the only application
+         *     of the project behind an unbound launch configuration); {@code null} when the id was named
+         */
+        void application(String id, Supplier<String> rule)
+        {
+            if (target != null)
+            {
+                target.application(id, rule);
+            }
+        }
+
+        /** @return whether the request names a dependent project whose base is re-checked after every wait */
+        boolean guardsDependentProject()
+        {
+            return target != null && target.dependent();
+        }
+
+        /**
+         * The shared re-check of the routed target ({@link ApplicationSupport.PinnedTarget#recheck}), run under
+         * the lock right before the first side effect and again before every update attempt. A request that was
+         * never routed has nothing to confirm and is refused (fail closed).
+         *
+         * @param state the strict-write readiness check of a project name ({@code null} = ready)
+         * @return the refusal sentence, or {@code null} when the target is unchanged and ready
+         */
+        String recheck(Function<String, String> state)
+        {
+            return target == null ? "The update target was not routed, so it cannot be confirmed." //$NON-NLS-1$
+                : target.recheck(state);
+        }
+
+        /**
+         * The re-check of {@link #recheck(Function)} without its reads ({@link
+         * ApplicationSupport.PinnedTarget#recheckWithoutRead}): behind the first owner read at routing, and
+         * behind a bounded wait of the confirmation sequence itself (the branch binding probe, arming the
+         * update dialog auto-confirmer), where the owner is not read a second time.
+         *
+         * @param state the strict-write readiness check of a project name ({@code null} = ready)
+         * @return the refusal sentence, or {@code null} when the target is unchanged and ready
+         */
+        String recheckWithoutRead(Function<String, String> state)
+        {
+            return target == null ? "The update target was not routed, so it cannot be confirmed." //$NON-NLS-1$
+                : target.recheckWithoutRead(state);
+        }
+
+        void set(String requestedProject, String baseProject)
+        {
+            this.requestedProject = requestedProject;
+            this.baseProject = baseProject;
+        }
+
+        /** @return the project the caller named when it was redirected, otherwise {@code null} */
+        String requestedProject()
+        {
+            return requestedProject;
+        }
+
+        String annotate(String json)
+        {
+            return ApplicationSupport.markInherited(json, requestedProject, baseProject, note());
+        }
+
+        private String note()
+        {
+            return requestedProject == null ? null : redirectNote(requestedProject, baseProject);
+        }
+    }
+
+    /**
+     * The check that runs before the server pre-flight and before every update attempt - each of them behind
+     * a wait (the client termination, the session read, the server-name lookup, the pre-flight, a recovery
+     * stop). It confirms the routed target with its owner READ AGAIN, then the branch binding.
+     *
+     * <h2>The update dialog auto-confirmer: armed for the platform update only</h2>
+     * The armed matchers answer dialogs by what they look like - the restructure matcher by the title alone -
+     * so while they are armed they also answer a dialog that some other operation raised. This check therefore
+     * owns the arming, and the confirmer is armed exactly from the end of a PASSING attempt check to the end
+     * of that attempt:
+     * <ul>
+     *   <li>{@link #preflightRefusalOrNull()} arms nothing: the pre-flight that follows waits for a server and
+     *       can raise none of this update's dialogs.</li>
+     *   <li>{@link #refusalOrNull()} arms last, behind the owner read and the branch binding (bounded waits
+     *       that are not the update), and confirms what needs no read once more behind the arming (a UI-thread
+     *       hand-off). When that last confirmation refuses or throws, it disarms before it returns.</li>
+     *   <li>{@link #attemptFinished()} disarms as soon as the platform update returned or threw - before a
+     *       recovery stop, the retry check, a restoration of the stopped server and the caller's handling.</li>
+     * </ul>
+     * Balance: {@code arm} either returns {@code true} (one disarm is owed, and {@link #suspend()} pays it
+     * exactly once), returns {@code false} (nothing was armed) or throws with nothing armed (it is atomic, see
+     * {@code LaunchUpdateDialogAutoConfirmer.armCounted}). The caller's {@code finally} calls
+     * {@link #suspend()} once more as a backstop; it is a no-op on every path above.
+     */
+    static final class AttemptCheck implements StandaloneServerStateRecovery.AttemptGuard
+    {
+        private final Supplier<String> targetRecheck;
+        private final Supplier<String> branchBinding;
+        private final Supplier<String> readFreeRecheck;
+        private final BooleanSupplier arm;
+        private final Runnable disarm;
+        private boolean armed;
+        private boolean entered;
+
+        /**
+         * @param targetRecheck the full re-check of the routed target (it reads the owner); returns the refusal,
+         *     or {@code null} when the target holds
+         * @param branchBinding returns the branch binding refusal, or {@code null} when bound or not checked
+         * @param readFreeRecheck the re-check of the target without its reads; returns the refusal or {@code null}
+         * @param arm arms the dialog auto-confirmer; {@code true} when a matching disarm is owed, {@code false}
+         *     or an exception when nothing was armed
+         * @param disarm the matching disarm; must not throw
+         */
+        AttemptCheck(Supplier<String> targetRecheck, Supplier<String> branchBinding,
+            Supplier<String> readFreeRecheck, BooleanSupplier arm, Runnable disarm)
+        {
+            this.targetRecheck = targetRecheck;
+            this.branchBinding = branchBinding;
+            this.readFreeRecheck = readFreeRecheck;
+            this.arm = arm;
+            this.disarm = disarm;
+        }
+
+        @Override
+        public String preflightRefusalOrNull()
+        {
+            suspend();
+            return confirmedByReading();
+        }
+
+        @Override
+        public String refusalOrNull()
+        {
+            suspend();
+            String refused = confirmedByReading();
+            if (refused != null)
+            {
+                return refused;
+            }
+            boolean passed = false;
+            // An arm that throws armed nothing (it is atomic), so nothing is owed for it.
+            armed = arm.getAsBoolean();
+            try
+            {
+                String moved = readFreeRecheck.get();
+                passed = moved == null;
+                return passed ? null : moved + NOT_UPDATED_NOTE;
+            }
+            finally
+            {
+                if (!passed)
+                {
+                    // No attempt follows a refusal or a failed check: nothing may stay armed behind it.
+                    suspend();
+                }
+            }
+        }
+
+        /** The confirmations that wait - the owner read, then the branch binding - with nothing armed. */
+        private String confirmedByReading()
+        {
+            String changed = targetRecheck.get();
+            if (changed != null)
+            {
+                return changed + NOT_UPDATED_NOTE;
+            }
+            return branchBinding.get();
+        }
+
+        @Override
+        public void updateEntered()
+        {
+            entered = true;
+        }
+
+        @Override
+        public void attemptFinished()
+        {
+            suspend();
+        }
+
+        /** @return whether the platform update was entered at least once */
+        boolean entered()
+        {
+            return entered;
+        }
+
+        /**
+         * Disarms the auto-confirmer when this check holds an arm. Idempotent: the arm is given up before the
+         * disarm runs, so it is never paid twice.
+         */
+        void suspend()
+        {
+            if (armed)
+            {
+                armed = false;
+                disarm.run();
+            }
+        }
+    }
+
+    /**
+     * What a redirected call acts on. Confirmed in EDT's own {@code IInfobaseSynchronizationManager}:
+     * {@code updateInfobase}/{@code reloadInfobase} of a project also process the extension projects
+     * that depend on it, so the update covers the whole infobase - not the requested project alone.
+     */
+    static String redirectNote(String requestedProject, String baseProject)
+    {
+        return "NOTE: project '" + requestedProject + "' has no applications of its own, so this " //$NON-NLS-1$ //$NON-NLS-2$
+            + "targets the application of its base project '" + baseProject + "'. EDT updates that " //$NON-NLS-1$ //$NON-NLS-2$
+            + "infobase as a whole through '" + baseProject + "' - the base configuration and the " //$NON-NLS-1$ //$NON-NLS-2$
+            + "extension projects it synchronizes - exactly as update_database on '" + baseProject //$NON-NLS-1$
+            + "' would, not '" + requestedProject + "' alone."; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Where an update request goes after the dependent-project rules: the project that the state check, the
+     * update job key, the per-infobase lock and the branch binding are keyed by, or the refusal to return.
+     */
+    static final class Route
+    {
+        final String projectName;
+        final String errorJson;
+
+        private Route(String projectName, String errorJson)
+        {
+            this.projectName = projectName;
+            this.errorJson = errorJson;
+        }
+
+        static Route of(String projectName)
+        {
+            return new Route(projectName, null);
+        }
+
+        static Route error(String errorJson)
+        {
+            return new Route(null, errorJson);
+        }
+    }
+
+    /**
+     * Routes a request through the dependent-project rules, in an order that never reads an application list
+     * of a project that is not ready: an external-objects project is refused (it is not deployed to the
+     * infobase); the requested project AND its base project are checked for building / reloading BEFORE any
+     * application is read; only then is the owner of the application resolved, and an extension without
+     * applications of its own continues as its base project. A configuration project, or a project that is
+     * not open (named by the checks that follow), is only state-checked.
+     *
+     * @param projectName the project the call names
+     * @param project the open project, or {@code null} when it is missing or closed
+     * @param dependents how dependent projects and their base are found
+     * @param state the strict-write state check of a project name ({@code null} = ready)
+     * @param ownerReader reads the applications and resolves the owner; called only after the state check
+     * @param redirect receives the requested/base pair when the request is redirected
+     * @return the project to continue with, or the refusal
+     */
+    static Route route(String projectName, IProject project, ApplicationSupport.DependentProjects dependents,
+        Function<String, String> state, Function<IProject, ApplicationSupport.ApplicationOwner> ownerReader,
+        Redirect redirect)
+    {
+        if (project != null && dependents.isClassificationUnknown(project))
+        {
+            // Neither the runtime project nor the natures could be read: not a configuration project to
+            // update as is, not an extension to redirect - nothing is assumed.
+            return Route.error(ToolResult.error("Cannot classify project '" + projectName + "' (EDT may still be " //$NON-NLS-1$ //$NON-NLS-2$
+                + "loading it); the database was NOT updated. Retry once the project has settled.") //$NON-NLS-1$
+                .toJson());
+        }
+        // Pinned BEFORE anything is read: the re-check after every wait compares against what routing saw. An
+        // update goes through the base, so a dependent project needs a resolved base even with own applications.
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture(projectName, project,
+            dependents, true);
+        if (target.dependent() && target.externalObjects())
+        {
+            return Route.error(externalObjectsRefusal(projectName, project, dependents));
+        }
+        redirect.pin(target);
+        // Only a runtime-resolved, open base is a base: a name from the manifest proves nothing.
+        String notReady = ApplicationSupport.notReadyRefusal(projectName, target.routedBase(), state);
+        if (notReady != null)
+        {
+            return Route.error(ToolResult.error(notReady).toJson());
+        }
+        if (!target.dependent())
+        {
+            return Route.of(projectName);
+        }
+        ApplicationSupport.ApplicationOwner owner = ownerReader.apply(project);
+        if (!owner.ok())
+        {
+            return Route.error(owner.errorJson());
+        }
+        target.owner(owner, () -> ownerReader.apply(project));
+        if (owner.inheritedFromProject() == null && target.routedBase() == null)
+        {
+            // An extension with applications of its own, whose base did not resolve: the confirmed update goes
+            // through the base and would be refused after the consent prompt, so the preview must not promise it.
+            return Route.error(ToolResult.error("The base project of '" + projectName + "' could not be " //$NON-NLS-1$ //$NON-NLS-2$
+                + "resolved (EDT may still be loading it, or the base project is closed), so the target " //$NON-NLS-1$
+                + "cannot be confirmed. " + NOT_UPDATED + ". Retry once the base project is open.").toJson()); //$NON-NLS-1$
+        }
+        // The owner read is a wait: the base, the kind and the readiness pinned before it are confirmed against
+        // what it listed, so neither the preview nor the job starts from a link that changed during the listing.
+        String moved = target.recheckWithoutRead(state);
+        if (moved != null)
+        {
+            return Route.error(ToolResult.error(moved + " " + NOT_UPDATED + ".").toJson()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return Route.of(effectiveProject(projectName, owner, redirect));
+    }
+
+    /**
+     * The project the rest of the call is keyed by: the base project when the owner of the application is
+     * the base of the requested project (recorded in {@code redirect}), otherwise the requested project.
+     */
+    static String effectiveProject(String projectName, ApplicationSupport.ApplicationOwner owner,
+        Redirect redirect)
+    {
+        if (owner.inheritedFromProject() == null)
+        {
+            return projectName;
+        }
+        // The call is routed to the base now: the re-check under the lock refuses when the base changed.
+        redirect.set(projectName, owner.inheritedFromProject());
+        return owner.inheritedFromProject();
+    }
+
+    /** The base project's name for a message: the resolved one, else the one the manifest declares. */
+    private static String baseProjectName(IProject project, ApplicationSupport.DependentProjects dependents)
+    {
+        IProject base = dependents.baseOf(project);
+        return base != null ? base.getName() : dependents.declaredBaseName(project);
+    }
+
+    /**
+     * An external-objects project is not deployed to the infobase: it is not redirected to its base. A
+     * project whose kind cannot be read (neither the runtime project nor its natures) is refused the same
+     * way, because redirecting it could update the infobase of a project that is not an extension.
+     */
+    static String externalObjectsRefusal(String projectName, IProject project,
+        ApplicationSupport.DependentProjects dependents)
+    {
+        String base = baseProjectName(project, dependents);
+        return ToolResult.error("Project '" + projectName + "' is an external-objects project (or its kind " //$NON-NLS-1$ //$NON-NLS-2$
+            + "could not be determined): it is not deployed to the infobase, so there is nothing to " //$NON-NLS-1$
+            + "update through it. " //$NON-NLS-1$
+            + (base == null ? "Update its base configuration project explicitly if you mean to update " //$NON-NLS-1$
+                + "the infobase. " //$NON-NLS-1$
+                : "Update the base project '" + base + "' explicitly if you mean to update the infobase. ") //$NON-NLS-1$ //$NON-NLS-2$
+            + NOT_UPDATED + ".").toJson(); //$NON-NLS-1$
+    }
+
+    /**
+     * Resolves the owner of the application an extension is updated through. Runs only after the state
+     * gate of {@link #route}: it reads the application lists.
+     */
+    private static ApplicationSupport.ApplicationOwner resolveUpdateOwner(IProject project,
+        ApplicationSupport.DependentProjects dependents)
+    {
+        String projectName = project.getName();
+        try
+        {
+            ApplicationSupport.ManagerResult mr = ApplicationSupport.resolveManager(projectName);
+            if (!mr.ok())
+            {
+                return new ApplicationSupport.ApplicationOwner(null, null, mr.errorJson());
+            }
+            return ApplicationSupport.resolveApplicationOwner(mr.manager(), mr.project(),
+                ApplicationSupport.LOOKUP_TIMEOUT_MS, NOT_UPDATED, dependents);
+        }
+        catch (Exception e)
+        {
+            Activator.logError("Error resolving the update target of project " + projectName, e); //$NON-NLS-1$
+            return new ApplicationSupport.ApplicationOwner(null, null, ToolResult.error(
+                "Could not resolve the applications of project '" + projectName + "': " //$NON-NLS-1$ //$NON-NLS-2$
+                + PlatformFailures.describe(e) + ". " + NOT_UPDATED + ". Retry, or pass the base " //$NON-NLS-1$ //$NON-NLS-2$
+                + "configuration project name (get_applications lists the applications).").toJson()); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * The open project of that name, or {@code null} when it is missing or closed (named by later checks).
+     * A failing lookup is NOT absence: it propagates, so the caller refuses instead of skipping the
+     * classification of an extension / external-objects project.
+     */
+    private static IProject openProjectOrNull(String projectName)
+    {
+        ProjectContext ctx = ProjectContext.of(projectName);
+        return ctx.isOpen() ? ctx.project() : null;
+    }
+
+    /** The refusal for a project lookup that failed (as opposed to a missing or closed project). */
+    static String lookupFailureRefusal(String projectName, Exception e)
+    {
+        Activator.logError("Error looking up project " + projectName, e); //$NON-NLS-1$
+        return ToolResult.error("Cannot look up project '" + projectName + "' (EDT may still be loading the " //$NON-NLS-1$ //$NON-NLS-2$
+            + "workspace): " + PlatformFailures.describe(e) + ". The database was NOT updated. Retry once " //$NON-NLS-1$ //$NON-NLS-2$
+            + "the project has settled.").toJson(); //$NON-NLS-1$
+    }
+
+    private String executeRequest(Map<String, String> params, Redirect redirect)
     {
         Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, "waitSeconds", //$NON-NLS-1$
             DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
@@ -305,16 +748,34 @@ public class UpdateDatabaseTool implements IMcpTool
             applicationId = target.applicationId;
         }
 
+        // An extension project has no applications of its own: its update goes through its base
+        // project's application. From here on projectName is the project that OWNS the application,
+        // so the state check, the per-infobase lock and the branch binding are all keyed by it - a
+        // call named after the base and one named after the extension exclude each other.
         // Refuse only the transient BUILDING state; a missing/closed project falls through
-        // to the value-naming "Project not found" below.
-        // A project this server just switched still holds the previous branch's model; an update now would load that
-        // model into the infobase (#922).
-        String building = ProjectStateChecker.strictWriteErrorOrNull(projectName);
-        if (building != null)
+        // to the value-naming "Project not found" below. A project this server just switched still
+        // holds the previous branch's model; an update now would load that model into the infobase
+        // (#922). For an extension both it and its base are checked BEFORE any application is read.
+        ApplicationSupport.DependentProjects dependents = ApplicationSupport.EDT_DEPENDENT_PROJECTS;
+        IProject requestedProject;
+        try
         {
-            return ToolResult.error(building).toJson();
+            requestedProject = openProjectOrNull(projectName);
         }
+        catch (Exception e)
+        {
+            return lookupFailureRefusal(projectName, e);
+        }
+        Route route = route(projectName, requestedProject, dependents,
+            name -> ProjectStateChecker.strictWriteErrorOrNull(name),
+            p -> resolveUpdateOwner(p, dependents), redirect);
+        if (route.errorJson != null)
+        {
+            return route.errorJson;
+        }
+        projectName = route.projectName;
 
+        Supplier<String> derivedSelection = null;
         if (applicationId == null || applicationId.isEmpty())
         {
             // Only reachable through the launch-configuration branch: validateDirectArguments
@@ -338,6 +799,9 @@ public class UpdateDatabaseTool implements IMcpTool
                     return fallback.errorJson;
                 }
                 applicationId = fallback.applicationId;
+                // Derived, not named: the same "exactly one application" rule runs again after every wait.
+                String owningProject = projectName;
+                derivedSelection = () -> soleApplicationIdOrNull(owningProject, configName);
             }
             catch (Exception e)
             {
@@ -350,18 +814,20 @@ public class UpdateDatabaseTool implements IMcpTool
             }
         }
 
+        redirect.application(applicationId, derivedSelection);
         if (confirm)
         {
             String targetProject = projectName;
             String targetApplication = applicationId;
+            // The job stores its own result, so the redirect is stated inside it too.
             return startUpdateJob(projectName, applicationId, waitSeconds,
-                () -> updateDatabase(targetProject, targetApplication, fullUpdate, true,
+                () -> redirect.annotate(updateDatabase(targetProject, targetApplication, fullUpdate, true,
                     terminateRunningClients, checkInfobaseSessions, ignoreBranchBinding,
-                    externalChanges, portPolicy));
+                    externalChanges, portPolicy, redirect)));
         }
         return updateDatabase(projectName, applicationId, fullUpdate, false,
             terminateRunningClients, checkInfobaseSessions, ignoreBranchBinding, externalChanges,
-            portPolicy);
+            portPolicy, redirect);
     }
 
     String startUpdateJob(String projectName, String applicationId, int waitSeconds,
@@ -570,6 +1036,17 @@ public class UpdateDatabaseTool implements IMcpTool
             ApplicationSupport.LOOKUP_TIMEOUT_MS);
     }
 
+    /**
+     * {@link #resolveSoleApplicationId} run again for the re-check after a wait: the id the rule picks now,
+     * or {@code null} when it no longer picks one (no project, several applications, a read that failed).
+     */
+    private static String soleApplicationIdOrNull(String projectName, String configName)
+    {
+        ApplicationSupport.ManagerResult mr = ApplicationSupport.resolveManager(projectName);
+        return mr.ok() ? resolveSoleApplicationId(mr.project(), mr.manager(), projectName, configName).applicationId
+            : null;
+    }
+
     /** Same fallback with an explicit deadline for the bounded application listing. */
     static ApplicationFallback resolveSoleApplicationId(IProject project,
             IApplicationManager appManager, String projectName, String configName, long timeoutMs)
@@ -605,9 +1082,7 @@ public class UpdateDatabaseTool implements IMcpTool
             return ApplicationFallback.error(noBindingPrefix(configName)
                 + "and project '" + projectName + "' has no applications of its own — nothing to " //$NON-NLS-1$ //$NON-NLS-2$
                 + "update. Bind the configuration to an application in EDT, or create an infobase " //$NON-NLS-1$
-                + "for the project. Use get_applications to see which project owns the " //$NON-NLS-1$
-                + "applications: for an extension project they belong to its base configuration " //$NON-NLS-1$
-                + "project, and update_database must then target THAT project."); //$NON-NLS-1$
+                + "for the project. Use get_applications to see the project's applications."); //$NON-NLS-1$
         }
         if (applications.size() > 1)
         {
@@ -837,13 +1312,14 @@ public class UpdateDatabaseTool implements IMcpTool
      * @param ignoreBranchBinding true skips the current-branch binding check of the target infobase
      * @param externalChanges how to answer EDT's "Infobase configuration changes" modal when the
      *            infobase was changed outside EDT since the last EDT interaction
+     * @param redirect the requested/base pair of a dependent project (redirect note, under-lock re-check)
      * @return JSON string with result
      */
     private String updateDatabase(String projectName, String applicationId, // NOSONAR one resolved plan, not a bag of concerns
             boolean fullUpdate, boolean confirm,
             boolean terminateRunningClients, boolean checkInfobaseSessions, boolean ignoreBranchBinding,
             ExternalInfobaseChangesPolicy externalChanges,
-            StandaloneServerPortConflictPolicy portPolicy)
+            StandaloneServerPortConflictPolicy portPolicy, Redirect redirect)
     {
         boolean terminatedClient = false;
         boolean portsReassigned = false;
@@ -917,6 +1393,8 @@ public class UpdateDatabaseTool implements IMcpTool
                 "This applies a " + updateType.name() //$NON-NLS-1$
                     + " configuration update to the database of application '" + application.getName() //$NON-NLS-1$
                     + "' (project " + projectName + "). This mutates the infobase and is irreversible." //$NON-NLS-1$ //$NON-NLS-2$
+                    + (redirect.requestedProject() == null ? ""
+                        : " " + redirectNote(redirect.requestedProject(), projectName)) //$NON-NLS-1$ //$NON-NLS-2$
                     + externalChangesConsentNote(externalChanges)
                     + portConflictConsentNote(portPolicy),
                 1, java.util.Collections.singletonList(application.getName()));
@@ -955,6 +1433,7 @@ public class UpdateDatabaseTool implements IMcpTool
             // Bounded: queueing behind another operation on this infobase is correct, but a holder
             // wedged in a platform call must not park this call forever.
             ApplicationUpdateState stateAfter;
+            Function<String, String> readiness = name -> ProjectStateChecker.strictWriteErrorOrNull(name);
             LaunchLifecycleUtils.LaunchLock updateLock =
                 LaunchLifecycleUtils.lockFor(projectName, applicationId);
             LaunchLifecycleUtils.Acquisition acquisition =
@@ -968,18 +1447,26 @@ public class UpdateDatabaseTool implements IMcpTool
             }
             try
             {
-                // Consent, the job queue and the lock can wait long: re-check before the first side effect.
-                String notReady = ProjectStateChecker.strictWriteErrorOrNull(projectName);
-                if (notReady != null)
+                // Consent, the job queue and the lock can wait long: the one shared re-check of the routed
+                // target (owner, base, kind, application, readiness of the project and of its base) runs
+                // after the last of them and immediately before the first side effect. It reads the owner (a
+                // wait), so the branch binding is checked after it, not before; the binding may probe a
+                // directory (a bounded wait too), so what needs no read is confirmed once more behind it.
+                String stale = redirect.recheck(readiness);
+                if (stale != null)
                 {
-                    return ToolResult.error(notReady + " The infobase was not updated and no client was " //$NON-NLS-1$
-                        + "terminated.").toJson(); //$NON-NLS-1$
+                    return ToolResult.error(stale + NOTHING_TERMINATED).toJson();
                 }
                 String bindingRefusal = ignoreBranchBinding ? null
                     : BranchInfobaseBinding.refusalOrNull(project, application, applicationId);
                 if (bindingRefusal != null)
                 {
                     return bindingRefusalResult(bindingRefusal, false);
+                }
+                String moved = ignoreBranchBinding ? null : redirect.recheckWithoutRead(readiness);
+                if (moved != null)
+                {
+                    return ToolResult.error(moved + NOTHING_TERMINATED).toJson();
                 }
                 if (terminateRunningClients)
                 {
@@ -993,6 +1480,13 @@ public class UpdateDatabaseTool implements IMcpTool
                 }
                 if (checkInfobaseSessions && InfobaseSessionSupport.appliesTo(application))
                 {
+                    // The client termination waits: the sessions are read only from a target that is confirmed
+                    // again behind it, owner included.
+                    String gone = terminateRunningClients ? redirect.recheck(readiness) : null;
+                    if (gone != null)
+                    {
+                        return bindingRefusalResult(gone + NOT_UPDATED_NOTE, terminatedClient);
+                    }
                     ReadResult sessions = InfobaseSessionSupport.listSessions(application);
                     if (sessions.isReadable())
                     {
@@ -1030,7 +1524,7 @@ public class UpdateDatabaseTool implements IMcpTool
                 String infobaseName = LaunchLifecycleUtils.conflictAttributionName(application);
                 // Resolved once, for the window AND the arm below: a port-conflict event is routed
                 // by this name, so the window must know it or it records a concurrent server's
-                // failure as its own.
+                // failure as its own. A bounded lookup - one more wait the attempt check below follows.
                 String armedServerName = LaunchLifecycleUtils.attributionServerName(appManager,
                     project, applicationId);
                 try (LaunchUpdateDialogAutoConfirmer.ConflictWatch watch =
@@ -1043,38 +1537,29 @@ public class UpdateDatabaseTool implements IMcpTool
                     StandaloneServerPortConflictPolicy armedPortPolicy =
                         DebugServerTargetSupport.isServerApplicationId(applicationId)
                             ? portPolicy : null;
-                    boolean autoConfirmerArmed = LaunchUpdateDialogAutoConfirmer.arm(false, false,
-                        true, externalChanges, infobaseName, armedPortPolicy, armedServerName);
-                    // The branch may have been switched while consent, the lock, the session check
-                    // or a recovery stop waited: re-checked before EVERY update attempt. The guard
-                    // also records whether the platform update was actually entered.
-                    AtomicBoolean platformUpdateEntered = new AtomicBoolean();
-                    StandaloneServerStateRecovery.AttemptGuard bindingGuard =
-                        new StandaloneServerStateRecovery.AttemptGuard()
-                        {
-                            @Override
-                            public String refusalOrNull()
-                            {
-                                return ignoreBranchBinding ? null
-                                    : BranchInfobaseBinding.refusalOrNull(project, application, applicationId);
-                            }
-
-                            @Override
-                            public void updateEntered()
-                            {
-                                platformUpdateEntered.set(true);
-                            }
-                        };
+                    // The client termination, the session read, the server-name lookup, the pre-flight and a
+                    // recovery stop all wait: the target (owner included) and the branch binding are confirmed
+                    // before the pre-flight and before EVERY update attempt. The check owns the dialog
+                    // auto-confirmer: armed behind its own reads, for the platform update only, and disarmed
+                    // when that attempt is over - never across the pre-flight or a recovery stop.
+                    AttemptCheck attemptCheck = new AttemptCheck(() -> redirect.recheck(readiness),
+                        () -> ignoreBranchBinding ? null
+                            : BranchInfobaseBinding.refusalOrNull(project, application, applicationId),
+                        () -> redirect.recheckWithoutRead(readiness),
+                        () -> LaunchUpdateDialogAutoConfirmer.arm(false, false, true, externalChanges,
+                            infobaseName, armedPortPolicy, armedServerName),
+                        () -> LaunchUpdateDialogAutoConfirmer.disarm(false, false, true, externalChanges,
+                            infobaseName, armedPortPolicy, armedServerName));
                     try
                     {
                         stateAfter = StandaloneServerStateRecovery.updateWithRecovery(appManager,
                             project, application, applicationId, updateType, context, monitor,
-                            bindingGuard);
+                            attemptCheck);
                         updateApiReturned = true;
                     }
                     catch (ApplicationException ex)
                     {
-                        // The binding guard refused an attempt: nothing was published.
+                        // The attempt guard (target re-check, branch binding) refused: nothing was published.
                         if (findInChain(ex, StandaloneServerStateRecovery.AttemptRefusedException.class::isInstance) != null)
                         {
                             return bindingRefusalResult(ex.getMessage(), terminatedClient);
@@ -1112,12 +1597,9 @@ public class UpdateDatabaseTool implements IMcpTool
                         // exception: once "Find free port" is pressed the server configuration is
                         // rewritten, and a RuntimeException on the way out must not swallow that.
                         portsReassigned = watch.portsReassigned();
-                        updateApiEntered = platformUpdateEntered.get();
-                        if (autoConfirmerArmed)
-                        {
-                            LaunchUpdateDialogAutoConfirmer.disarm(false, false, true, externalChanges,
-                                infobaseName, armedPortPolicy, armedServerName);
-                        }
+                        updateApiEntered = attemptCheck.entered();
+                        // A backstop: every attempt already disarmed when it ended (attemptFinished).
+                        attemptCheck.suspend();
                     }
                     // Same reasoning as the catch above, for the path where the cancelled server
                     // start lets update() return a (cached, therefore meaningless) state instead

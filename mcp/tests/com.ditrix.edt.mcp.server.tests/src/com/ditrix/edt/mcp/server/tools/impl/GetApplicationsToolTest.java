@@ -31,6 +31,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.impl.GetApplicationsTool.ApplicationListDeadline;
 import com.ditrix.edt.mcp.server.tools.impl.GetApplicationsTool.DefaultApplication;
+import com.ditrix.edt.mcp.server.utils.FakeDependentProjects;
 import com.ditrix.edt.mcp.server.utils.InfobaseAuthDialogSuppressor;
 import com.e1c.g5.dt.applications.ApplicationException;
 import com.e1c.g5.dt.applications.ApplicationUpdateState;
@@ -276,7 +277,8 @@ public class GetApplicationsToolTest
 
         try
         {
-            GetApplicationsTool.listBounded(manager, project, SHORT_DEADLINE_MS);
+            GetApplicationsTool.resolveApplications(manager, project, SHORT_DEADLINE_MS,
+                new FakeDependentProjects());
             fail("a wedged listing must not return a list at all"); //$NON-NLS-1$
         }
         catch (ApplicationListDeadline expected)
@@ -285,6 +287,48 @@ public class GetApplicationsToolTest
                 expected.getMessage().contains("the EDT application list for project 'Wedged'")); //$NON-NLS-1$
             assertFalse("a wedged listing must not be worded as an empty project", //$NON-NLS-1$
                 expected.getMessage().contains("No applications found")); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+            assertTrue(finished.await(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    public void testAWedgedBaseListingOfAnExtensionIsRaisedRatherThanReadAsEmpty() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject base = mock(IProject.class);
+        when(base.getName()).thenReturn("WedgedBase"); //$NON-NLS-1$
+        when(base.exists()).thenReturn(true);
+        when(base.isOpen()).thenReturn(true);
+        IProject extension = mock(IProject.class);
+        when(extension.getName()).thenReturn("Ext"); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch finished = new CountDownLatch(1);
+        when(manager.getApplications(base)).thenAnswer(invocation -> {
+            try
+            {
+                release.await(30, TimeUnit.SECONDS);
+                return Collections.emptyList();
+            }
+            finally
+            {
+                finished.countDown();
+            }
+        });
+
+        try
+        {
+            GetApplicationsTool.resolveApplications(manager, extension, SHORT_DEADLINE_MS,
+                new FakeDependentProjects().dependent(extension, base));
+            fail("a wedged base listing must not return a list at all"); //$NON-NLS-1$
+        }
+        catch (ApplicationListDeadline expected)
+        {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("'WedgedBase'")); //$NON-NLS-1$
         }
         finally
         {
@@ -395,7 +439,8 @@ public class GetApplicationsToolTest
             long startMs = System.currentTimeMillis();
             try
             {
-                GetApplicationsTool.listBounded(manager, project, SHORT_DEADLINE_MS);
+                GetApplicationsTool.resolveApplications(manager, project, SHORT_DEADLINE_MS,
+                new FakeDependentProjects());
                 fail("a wedged listing must not return"); //$NON-NLS-1$
             }
             catch (ApplicationListDeadline expected)
@@ -741,7 +786,7 @@ public class GetApplicationsToolTest
     @Test
     public void testAConcludedEmptyListingStillDeclaresNone()
     {
-        // The one success payload that never runs a default lookup. listBounded raises rather than
+        // The one success payload that never runs a default lookup. resolveApplications raises rather than
         // return an empty list, so reaching this branch IS a measured "this project has none" -
         // and it has to say so in the same key as every other success, or the field is unreliable
         // exactly where a caller would fall back to guessing.

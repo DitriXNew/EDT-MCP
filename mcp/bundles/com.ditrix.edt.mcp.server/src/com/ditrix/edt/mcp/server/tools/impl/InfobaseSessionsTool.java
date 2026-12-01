@@ -13,6 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
 
@@ -68,6 +69,9 @@ public class InfobaseSessionsTool implements IMcpTool
      */
     static final long APPLICATION_LOOKUP_TIMEOUT_MS = 15_000L;
 
+    /** What every refusal before the sessions are touched says was NOT done. */
+    private static final String NOTHING_DONE = "No session was listed or terminated"; //$NON-NLS-1$
+
     @Override
     public String getName()
     {
@@ -88,7 +92,9 @@ public class InfobaseSessionsTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
-                "EDT project whose standalone-server application owns the sessions (required).", true) //$NON-NLS-1$
+                "EDT project whose standalone-server application owns the sessions (required). An " //$NON-NLS-1$
+                    + "extension/external-objects project without applications of its own uses its " //$NON-NLS-1$
+                    + "base project's application.", true) //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID,
                 "Application ID from get_applications; defaults to the project's default application.") //$NON-NLS-1$
             .enumProperty(McpKeys.ACTION,
@@ -114,7 +120,10 @@ public class InfobaseSessionsTool implements IMcpTool
             .stringProperty("error", "Human-readable failure message when success=false.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.ACTION,
                 "The requested action that this result refers to: list or terminate.") //$NON-NLS-1$
-            .stringProperty(McpKeys.PROJECT, "Target EDT project name.") //$NON-NLS-1$
+            .stringProperty(McpKeys.PROJECT, "Requested EDT project name.") //$NON-NLS-1$
+            .stringProperty(ApplicationSupport.KEY_INHERITED_FROM_PROJECT,
+                "Base project whose application was used; present only when the requested " //$NON-NLS-1$
+                    + "extension/external-objects project has no applications of its own.") //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID, "Resolved standalone-server application ID.") //$NON-NLS-1$
             .booleanProperty(KEY_REACHABLE,
                 "true only when ibcmd produced a real result; false never means an empty list.") //$NON-NLS-1$
@@ -191,6 +200,8 @@ public class InfobaseSessionsTool implements IMcpTool
             return ToolResult.error(building).toJson();
         }
 
+        // Known once the application resolved through the base project: a later failure still names it.
+        String inheritedFrom = null;
         try
         {
             ResolvedApplication resolved = resolveApplication(projectName, applicationId);
@@ -198,25 +209,39 @@ public class InfobaseSessionsTool implements IMcpTool
             {
                 return resolved.errorJson;
             }
+            inheritedFrom = resolved.inheritedFromProject;
             // Bounded, and short: this tool advertises an answer in seconds, so queueing behind a
             // publish would break its own contract - it refuses with the reason instead.
-            LaunchLifecycleUtils.LaunchLock lock =
-                LaunchLifecycleUtils.lockFor(projectName, resolved.application.getId());
+            // Keyed by the project that OWNS the application, so a call through an extension
+            // project and one through its base project exclude each other.
+            LaunchLifecycleUtils.LaunchLock lock = lockFor(resolved);
             LaunchLifecycleUtils.Acquisition acquisition =
                 lock.tryAcquire(LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS, null);
             if (!acquisition.acquired())
             {
-                return ToolResult.error(LaunchLifecycleUtils.lockNotAcquiredMessage(acquisition,
-                    projectName, resolved.application.getId(),
-                    LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS)
+                return ApplicationSupport.markInherited(ToolResult.error(
+                    LaunchLifecycleUtils.lockNotAcquiredMessage(acquisition,
+                        resolved.ownerProjectName, resolved.application.getId(),
+                        LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS)
                     + " No session was listed or terminated. Wait for that operation to finish " //$NON-NLS-1$
-                    + "and call infobase_sessions again.").toJson(); //$NON-NLS-1$
+                    + "and call infobase_sessions again.").toJson(), //$NON-NLS-1$
+                    projectName, resolved.inheritedFromProject, null);
             }
             try
             {
-                return ACTION_LIST.equals(action)
+                // The lock can wait: the one shared re-check of the routed target (owner, base, kind,
+                // application, readiness) runs before anything is read, and again after the consent.
+                java.util.function.Supplier<String> recheck = () -> recheckJson(projectName, resolved,
+                    name -> ProjectStateChecker.buildingErrorOrNull(name));
+                String stale = recheck.get();
+                if (stale != null)
+                {
+                    return stale;
+                }
+                return ApplicationSupport.markInherited(ACTION_LIST.equals(action)
                     ? list(projectName, resolved.application) : terminate(projectName,
-                        resolved.application, sessionId, all, message);
+                        resolved.application, sessionId, all, message, resolved.inheritedFromProject, recheck),
+                    projectName, resolved.inheritedFromProject, null);
             }
             finally
             {
@@ -225,10 +250,33 @@ public class InfobaseSessionsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Infobase sessions failed for project " + projectName, e); //$NON-NLS-1$
-            return ToolResult.error("Infobase sessions failed: " //$NON-NLS-1$
-                + PlatformFailures.describe(e)).toJson();
+            return failure(projectName, e, inheritedFrom);
         }
+    }
+
+    /**
+     * The refusal when the routed target of the request no longer holds after a wait - the shared
+     * {@link ApplicationSupport.PinnedTarget#recheck} of {@code update_database} and {@code get_event_log}
+     * too; {@code null} when the target is unchanged and ready.
+     *
+     * @param projectName the requested project
+     * @param resolved the application resolved before the wait
+     * @param state the readiness check of a project name ({@code null} = ready)
+     */
+    static String recheckJson(String projectName, ResolvedApplication resolved, Function<String, String> state)
+    {
+        String stale = resolved.target == null ? "The target of '" + projectName //$NON-NLS-1$
+            + "' was not routed, so it cannot be confirmed." : resolved.target.recheck(state); //$NON-NLS-1$
+        return stale == null ? null : ApplicationSupport.markInherited(ToolResult.error(stale + " " //$NON-NLS-1$
+            + NOTHING_DONE + ".").toJson(), projectName, resolved.inheritedFromProject, null); //$NON-NLS-1$
+    }
+
+    /** The error result of an unexpected failure; it names the base project when the call was redirected to it. */
+    static String failure(String projectName, Exception e, String inheritedFromProject)
+    {
+        Activator.logError("Infobase sessions failed for project " + projectName, e); //$NON-NLS-1$
+        return ApplicationSupport.markInherited(ToolResult.error("Infobase sessions failed: " //$NON-NLS-1$
+            + PlatformFailures.describe(e)).toJson(), projectName, inheritedFromProject, null);
     }
 
     /** Normalizes a numeric selector before both validation and session matching. */
@@ -286,7 +334,88 @@ public class InfobaseSessionsTool implements IMcpTool
             return ResolvedApplication.error(managerResult.errorJson());
         }
         return resolveApplication(managerResult.manager(), managerResult.project(), projectName,
-            applicationId, APPLICATION_LOOKUP_TIMEOUT_MS);
+            applicationId, APPLICATION_LOOKUP_TIMEOUT_MS, ApplicationSupport.EDT_DEPENDENT_PROJECTS,
+            name -> ProjectStateChecker.buildingErrorOrNull(name));
+    }
+
+    /** The per-infobase lock of a resolved application, keyed by the project that OWNS it. */
+    static LaunchLifecycleUtils.LaunchLock lockFor(ResolvedApplication resolved)
+    {
+        return LaunchLifecycleUtils.lockFor(resolved.ownerProjectName, resolved.application.getId());
+    }
+
+    /**
+     * Resolution through the project that OWNS the applications: an extension or external-objects
+     * project that has none of its own addresses its base project's application, exactly as
+     * {@code get_applications} lists it. A refusal for such a project says which base project the
+     * lookup went to.
+     *
+     * @param manager the resolved application manager
+     * @param project the requested open project
+     * @param projectName the requested project name
+     * @param applicationId the explicit application id, or {@code null}/blank for the default
+     * @param timeoutMs the caller-side deadline of each application read
+     * @param dependents how dependent projects and their base are found
+     * @param state the readiness check of a project name ({@code null} = ready); the requested project and its
+     *     base are checked before any application of either is read
+     * @return the resolved application with its owning project, or the error JSON
+     */
+    static ResolvedApplication resolveApplication(IApplicationManager manager, IProject project,
+        String projectName, String applicationId, long timeoutMs,
+        ApplicationSupport.DependentProjects dependents, Function<String, String> state)
+    {
+        // Pinned before the owner is read: every later wait is followed by the re-check against it.
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture(projectName, project,
+            dependents, false);
+        // A base that is building is not listed: the owner read below lists its applications.
+        String notReady = ApplicationSupport.notReadyRefusal(projectName, target.routedBase(), state);
+        if (notReady != null)
+        {
+            return ResolvedApplication.error(ToolResult.error(notReady + " " + NOTHING_DONE + ".").toJson()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        ApplicationSupport.ApplicationOwner owner = ApplicationSupport.resolveApplicationOwner(manager,
+            project, timeoutMs, NOTHING_DONE, dependents);
+        if (!owner.ok())
+        {
+            return ResolvedApplication.error(owner.errorJson());
+        }
+        String inheritedFrom = owner.inheritedFromProject();
+        target.owner(owner, () -> ApplicationSupport.resolveApplicationOwner(manager, project, timeoutMs,
+            NOTHING_DONE, dependents));
+        if (target.dependent())
+        {
+            // The owner read is a wait: the base, the kind and the readiness pinned before it are confirmed
+            // against what it listed before the application is resolved through that owner.
+            String moved = target.recheckWithoutRead(state);
+            if (moved != null)
+            {
+                return ResolvedApplication.error(ApplicationSupport.markInherited(ToolResult.error(moved + " " //$NON-NLS-1$
+                    + NOTHING_DONE + ".").toJson(), projectName, inheritedFrom, null)); //$NON-NLS-1$
+            }
+        }
+        String ownerName = inheritedFrom == null ? projectName : owner.project().getName();
+        ResolvedApplication resolved;
+        try
+        {
+            resolved = resolveApplication(manager, owner.project(), ownerName, applicationId, timeoutMs);
+        }
+        catch (Exception e)
+        {
+            // The base is already known here: the failure must name it, like any later one.
+            return ResolvedApplication.error(failure(projectName, e, inheritedFrom));
+        }
+        if (resolved.errorJson != null)
+        {
+            return ResolvedApplication.error(
+                ApplicationSupport.markInherited(resolved.errorJson, projectName, inheritedFrom, null));
+        }
+        // An omitted applicationId selects the owner's default application: that rule is run again after
+        // every wait, so a default that moved to another application meanwhile is refused, not acted on.
+        boolean byDefault = applicationId == null || applicationId.isBlank();
+        IProject ownerProject = owner.project();
+        target.application(resolved.application.getId(), byDefault
+            ? () -> ApplicationSupport.defaultApplicationIdOrNull(manager, ownerProject, timeoutMs) : null);
+        return ResolvedApplication.of(resolved.application, ownerName, target);
     }
 
     /**
@@ -304,7 +433,7 @@ public class InfobaseSessionsTool implements IMcpTool
     {
         ApplicationSupport.ApplicationResolution resolution = ApplicationSupport.resolveApplication(
             manager, project, projectName, applicationId, timeoutMs,
-            "No session was listed or terminated"); //$NON-NLS-1$
+            NOTHING_DONE);
         return resolution.errorJson() != null ? ResolvedApplication.error(resolution.errorJson())
             : ResolvedApplication.of(resolution.application());
     }
@@ -332,7 +461,8 @@ public class InfobaseSessionsTool implements IMcpTool
 
     /** Lists first, applies Designer selection rules, obtains consent, and terminates the selection. */
     private static String terminate(String projectName, IApplication application,
-        String requestedSessionId, boolean all, String message)
+        String requestedSessionId, boolean all, String message, String inheritedFromProject,
+        java.util.function.Supplier<String> recheck)
     {
         ReadResult current = InfobaseSessionSupport.listSessions(application);
         if (!current.isReadable())
@@ -368,7 +498,11 @@ public class InfobaseSessionsTool implements IMcpTool
             "This terminates " + (designerSelected
                 ? "the exact Designer/configurator session" //$NON-NLS-1$
                 : selection.sessions.size() + " live non-agent session(s)") + " on " //$NON-NLS-1$ //$NON-NLS-2$
-                + "application '" + application.getName() + "'.", //$NON-NLS-1$ //$NON-NLS-2$
+                + "application '" + application.getName() + "'" //$NON-NLS-1$ //$NON-NLS-2$
+                + (inheritedFromProject == null ? "" //$NON-NLS-1$
+                    : " of base project '" + inheritedFromProject + "' (project '" + projectName //$NON-NLS-1$ //$NON-NLS-2$
+                        + "' has no applications of its own, so this is the base infobase's session list)") //$NON-NLS-1$
+                + ".", //$NON-NLS-1$
             selection.sessions.size(), targets);
         DestructiveConsentGate.ConsentDecision decision =
             DestructiveConsentGate.getInstance().requireConsent(NAME, preview);
@@ -378,6 +512,16 @@ public class InfobaseSessionsTool implements IMcpTool
                 projectName, application).put(KEY_REACHABLE, true).toJson();
         }
 
+        // The consent prompt can stay open for long: the owner may have changed meanwhile.
+        String stale = recheck.get();
+        if (stale != null)
+        {
+            return stale;
+        }
+
+        // Not re-checked between the terminations: the consent named this application and these exact
+        // sessions, every command targets them by id, and no further prompt or lock wait follows; stopping
+        // half-way on an owner change would leave a partial termination that nobody consented to either.
         List<SessionInfo> attempted = new ArrayList<>();
         List<SessionInfo> notAttempted = List.of();
         long startedAt = System.nanoTime();
@@ -861,21 +1005,37 @@ public class InfobaseSessionsTool implements IMcpTool
     {
         final IApplication application;
         final String errorJson;
+        /** The project that owns the application: the requested one, or its base project. */
+        final String ownerProjectName;
+        /** The base project name when the request was redirected to it, otherwise {@code null}. */
+        final String inheritedFromProject;
+        /** What the routing saw, confirmed again after every wait; {@code null} until routed. */
+        final ApplicationSupport.PinnedTarget target;
 
-        private ResolvedApplication(IApplication application, String errorJson)
+        private ResolvedApplication(IApplication application, String errorJson, String ownerProjectName,
+            ApplicationSupport.PinnedTarget target)
         {
             this.application = application;
             this.errorJson = errorJson;
+            this.ownerProjectName = ownerProjectName;
+            this.inheritedFromProject = target == null ? null : target.inheritedFromProject();
+            this.target = target;
         }
 
         static ResolvedApplication of(IApplication application)
         {
-            return new ResolvedApplication(application, null);
+            return new ResolvedApplication(application, null, null, null);
+        }
+
+        static ResolvedApplication of(IApplication application, String ownerProjectName,
+            ApplicationSupport.PinnedTarget target)
+        {
+            return new ResolvedApplication(application, null, ownerProjectName, target);
         }
 
         static ResolvedApplication error(String errorJson)
         {
-            return new ResolvedApplication(null, errorJson);
+            return new ResolvedApplication(null, errorJson, null, null);
         }
     }
 

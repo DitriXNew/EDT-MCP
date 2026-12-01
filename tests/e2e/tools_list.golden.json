@@ -2805,6 +2805,9 @@
         "infobaseType": {
           "type": "string"
         },
+        "inheritedFromProject": {
+          "type": "string"
+        },
         "limit": {
           "type": "integer"
         },
@@ -4287,6 +4290,9 @@
           "type": "integer"
         },
         "error": {
+          "type": "string"
+        },
+        "inheritedFromProject": {
           "type": "string"
         },
         "message": {
@@ -6999,6 +7005,9 @@
           "type": "boolean"
         },
         "error": {
+          "type": "string"
+        },
+        "inheritedFromProject": {
           "type": "string"
         },
         "jobId": {

@@ -6,11 +6,13 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -1417,5 +1419,69 @@ public class LaunchUpdateDialogAutoConfirmerTest
         }
         assertEquals("the test must leave the shared count as it found it", before,
             LaunchUpdateDialogAutoConfirmer.armCountsForTest()[0]);
+    }
+
+    /**
+     * Codex on #1074 (4748349946): an arm is atomic. Its UI reconciliation can fail after the arms were
+     * counted (the display is disposed during the hand-off, the UI thread refuses the runnable), and the
+     * caller - who learns of an owed disarm only from the returned value - would leave the matchers armed for
+     * good. The arm releases what it counted before the failure leaves it.
+     */
+    @Test
+    public void testAnArmWhoseReconciliationFailsReleasesWhatItCounted()
+    {
+        int[] before = LaunchUpdateDialogAutoConfirmer.armCountsForTest();
+        int portsBefore = LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest();
+        int conflictsBefore = LaunchUpdateDialogAutoConfirmer.conflictArmsForTest();
+        int[] counted = new int[1];
+        try
+        {
+            LaunchUpdateDialogAutoConfirmer.armCounted(true, true, true, ExternalInfobaseChangesPolicy.OVERRIDE,
+                "Trade", StandaloneServerPortConflictPolicy.CANCEL, "Trade server", () -> { //$NON-NLS-1$ //$NON-NLS-2$
+                    counted[0] = LaunchUpdateDialogAutoConfirmer.armCountsForTest()[2];
+                    throw new IllegalStateException("the UI thread refused the runnable"); //$NON-NLS-1$
+                });
+            fail("the failure of the reconciliation must reach the caller"); //$NON-NLS-1$
+        }
+        catch (IllegalStateException expected)
+        {
+            assertEquals("the UI thread refused the runnable", expected.getMessage()); //$NON-NLS-1$
+        }
+
+        assertEquals("the arm was counted when its reconciliation ran", before[2] + 1, counted[0]); //$NON-NLS-1$
+        assertArrayEquals("update, session and restructure arms are released", before, //$NON-NLS-1$
+            LaunchUpdateDialogAutoConfirmer.armCountsForTest());
+        assertEquals("the port-conflict arm is released", portsBefore, //$NON-NLS-1$
+            LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+        assertEquals("the external-changes arm is released", conflictsBefore, //$NON-NLS-1$
+            LaunchUpdateDialogAutoConfirmer.conflictArmsForTest());
+    }
+
+    /** The other half of the contract: an arm that reconciled stays counted until its one disarm. */
+    @Test
+    public void testAnArmThatReconciledStaysCountedUntilItsDisarm()
+    {
+        int[] before = LaunchUpdateDialogAutoConfirmer.armCountsForTest();
+        int portsBefore = LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest();
+        int conflictsBefore = LaunchUpdateDialogAutoConfirmer.conflictArmsForTest();
+
+        boolean armed = LaunchUpdateDialogAutoConfirmer.armCounted(false, false, true,
+            ExternalInfobaseChangesPolicy.OVERRIDE, "Trade", StandaloneServerPortConflictPolicy.CANCEL, //$NON-NLS-1$
+            "Trade server", () -> { /* reconciled */ }); //$NON-NLS-1$
+        try
+        {
+            assertTrue("a disarm is owed", armed); //$NON-NLS-1$
+            assertEquals(before[2] + 1, LaunchUpdateDialogAutoConfirmer.armCountsForTest()[2]);
+            assertEquals(portsBefore + 1, LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+            assertEquals(conflictsBefore + 1, LaunchUpdateDialogAutoConfirmer.conflictArmsForTest());
+        }
+        finally
+        {
+            LaunchUpdateDialogAutoConfirmer.disarm(false, false, true, ExternalInfobaseChangesPolicy.OVERRIDE,
+                "Trade", StandaloneServerPortConflictPolicy.CANCEL, "Trade server"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        assertArrayEquals(before, LaunchUpdateDialogAutoConfirmer.armCountsForTest());
+        assertEquals(portsBefore, LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+        assertEquals(conflictsBefore, LaunchUpdateDialogAutoConfirmer.conflictArmsForTest());
     }
 }

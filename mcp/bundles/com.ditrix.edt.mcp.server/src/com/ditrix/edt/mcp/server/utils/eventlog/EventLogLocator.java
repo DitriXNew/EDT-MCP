@@ -76,8 +76,9 @@ public final class EventLogLocator
     /**
      * Resolves the {@code 1Cv8Log} directory to read.
      *
-     * @param projectName the EDT configuration project the infobase belongs to (required unless
-     *            {@code logDir} is given)
+     * @param projectName the EDT project the infobase belongs to (required unless {@code logDir} is
+     *            given); an extension/external-objects project without applications of its own
+     *            resolves to its base project's
      * @param applicationId the infobase application id from {@code get_applications}; required only to
      *            disambiguate when the project has more than one infobase
      * @param logDir an explicit {@code 1Cv8Log} directory that short-circuits all resolution (may be
@@ -108,26 +109,54 @@ public final class EventLogLocator
         {
             return Resolution.failed(mr.errorJson());
         }
-        IProject project = mr.project();
-        IApplicationManager manager = mr.manager();
+        return resolveFromProject(mr.manager(), mr.project(), projectName, applicationId,
+            ApplicationSupport.LOOKUP_TIMEOUT_MS, ApplicationSupport.EDT_DEPENDENT_PROJECTS);
+    }
 
+    /**
+     * The shared {@link ApplicationSupport.PinnedTarget#recheck} of a resolution, with the listing just
+     * read standing for the owner (no second read). It runs for EVERY resolution, not only an inherited
+     * one: a project that keeps applications of its own was listed behind a bounded wait too. The requested
+     * project must still be open and of the kind pinned before the listing; a dependent project must still
+     * have the base pinned then, and inherited applications must come from exactly that base.
+     *
+     * @param target the target pinned BEFORE the listings were read, so a change during them is seen
+     * @return the refusal sentence, or {@code null} when the resolution still holds
+     */
+    static String targetChanged(ApplicationSupport.PinnedTarget target,
+        ApplicationSupport.InheritedApplications found, String applicationId)
+    {
+        ApplicationSupport.ApplicationOwner listed = new ApplicationSupport.ApplicationOwner(
+            found.applicationsProject(), found.inheritedFromProject(), null, found.applications());
+        target.owner(listed, () -> listed);
+        target.application(applicationId);
+        return target.recheck(null);
+    }
+
+    /**
+     * Resolves the log directory of an infobase of an OPEN project. A dependent (extension or
+     * external-objects) project without applications of its own uses its base project's, the same
+     * rule {@code get_applications} applies; the result then names that base project.
+     *
+     * @param manager the application manager
+     * @param project the requested open project
+     * @param projectName the requested project name
+     * @param applicationId the infobase application id, or {@code null}/blank
+     * @param timeoutMs the caller-side deadline of each application listing
+     * @param dependents how dependent projects and their base are found
+     * @return the resolution
+     */
+    static Resolution resolveFromProject(IApplicationManager manager, IProject project, String projectName,
+        String applicationId, long timeoutMs, ApplicationSupport.DependentProjects dependents)
+    {
+        // Pinned BEFORE the listings: they are waits, and a change during them must be seen afterwards.
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture(projectName, project,
+            dependents, false);
         // Bounded (#622): an unbounded listing here would hold get_event_log open indefinitely.
-        ApplicationSupport.BoundedRead<List<IApplication>> read =
-            ApplicationSupport.getApplicationsBounded(manager, project,
-                ApplicationSupport.LOOKUP_TIMEOUT_MS);
-        if (!read.concluded())
-        {
-            Activator.logError("get_event_log: " + read.deadlineFailure(), null); //$NON-NLS-1$
-            return Resolution.failed(ToolResult.error(
-                "Could not list applications for project '" + projectName + "': " //$NON-NLS-1$ //$NON-NLS-2$
-                    + read.deadlineFailure()
-                    + ". Retry once EDT is responsive, or pass logDir to point at a 1Cv8Log " //$NON-NLS-1$
-                    + "directory directly.").toJson()); //$NON-NLS-1$
-        }
-        List<IApplication> apps;
+        ApplicationSupport.InheritedApplications found;
         try
         {
-            apps = read.valueOrRethrow();
+            found = ApplicationSupport.listApplicationsInheriting(manager, project, timeoutMs, dependents);
         }
         catch (ApplicationException e)
         {
@@ -136,13 +165,41 @@ public final class EventLogLocator
                 "Could not list applications for project '" + projectName + "': " //$NON-NLS-1$ //$NON-NLS-2$
                     + e.getMessage()).toJson());
         }
+        if (!found.concluded())
+        {
+            Activator.logError("get_event_log: " + found.deadlineFailure(), null); //$NON-NLS-1$
+            return Resolution.failed(ToolResult.error(
+                "Could not list applications for project '" + projectName + "': " //$NON-NLS-1$ //$NON-NLS-2$
+                    + found.deadlineFailure()
+                    + ". Retry once EDT is responsive, or pass logDir to point at a 1Cv8Log " //$NON-NLS-1$
+                    + "directory directly.").toJson()); //$NON-NLS-1$
+        }
+        List<IApplication> apps = found.applications();
+        String inheritedFrom = found.inheritedFromProject();
+        if (inheritedFrom == null && (apps == null || apps.isEmpty()) && dependents.isDependent(project))
+        {
+            return Resolution.failed(ApplicationSupport.noApplicationsRefusal(project,
+                "No event log was read (pass logDir to point at a 1Cv8Log directory directly)", //$NON-NLS-1$
+                dependents));
+        }
 
-        SelectResult sel = selectInfobase(apps, applicationId, projectName);
+        SelectResult sel = selectInfobase(apps, applicationId, inheritedFrom == null ? projectName : inheritedFrom);
         if (sel.errorJson != null)
         {
-            return Resolution.failed(sel.errorJson);
+            return Resolution.failed(ApplicationSupport.markInherited(sel.errorJson, projectName,
+                inheritedFrom, null));
         }
-        return fromInfobaseReference(sel.app.getInfobase());
+        // Every listing above is a bounded wait - the project's own as much as its base's: the shared
+        // re-check confirms, right before a log is read, that the request still resolves the way it did when
+        // it was pinned (project open, same kind, same base). A project with applications of its own is
+        // checked too; only the base-specific parts of the check do not apply to it.
+        String stale = targetChanged(target, found, sel.app.getId());
+        if (stale != null)
+        {
+            return Resolution.failed(ApplicationSupport.markInherited(ToolResult.error(stale
+                + " No event log was read.").toJson(), projectName, inheritedFrom, null)); //$NON-NLS-1$
+        }
+        return fromInfobaseReference(sel.app.getInfobase()).withInheritedFrom(projectName, inheritedFrom);
     }
 
     /**
@@ -322,22 +379,39 @@ public final class EventLogLocator
         private final String error;
         private final Path logDir;
         private final String infobaseType;
+        private final String inheritedFromProject;
 
-        private Resolution(String error, Path logDir, String infobaseType)
+        private Resolution(String error, Path logDir, String infobaseType, String inheritedFromProject)
         {
             this.error = error;
             this.logDir = logDir;
             this.infobaseType = infobaseType;
+            this.inheritedFromProject = inheritedFromProject;
+        }
+
+        /**
+         * The same outcome, recording that the infobase belongs to the base project of the
+         * requested dependent project. An error then names that base project too.
+         */
+        Resolution withInheritedFrom(String requestedProject, String baseProject)
+        {
+            if (baseProject == null)
+            {
+                return this;
+            }
+            return new Resolution(error == null ? null
+                : ApplicationSupport.markInherited(error, requestedProject, baseProject, null),
+                logDir, infobaseType, baseProject);
         }
 
         static Resolution failed(String error)
         {
-            return new Resolution(error, null, null);
+            return new Resolution(error, null, null, null);
         }
 
         static Resolution of(Path logDir, String infobaseType)
         {
-            return new Resolution(null, logDir, infobaseType);
+            return new Resolution(null, logDir, infobaseType, null);
         }
 
         /** @return the ready-to-return error JSON on failure, or {@code null} on success. */
@@ -359,6 +433,15 @@ public final class EventLogLocator
         public String getInfobaseType()
         {
             return infobaseType;
+        }
+
+        /**
+         * @return the base project whose infobase was read when the requested project is an
+         *         extension/external-objects project without applications of its own, else {@code null}
+         */
+        public String getInheritedFromProject()
+        {
+            return inheritedFromProject;
         }
     }
 

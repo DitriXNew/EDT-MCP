@@ -21,7 +21,6 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
-import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.InfobaseAuthDialogSuppressor;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
@@ -140,7 +139,7 @@ public class GetApplicationsTool implements IMcpTool
             .stringProperty(KEY_DEFAULT_APPLICATION_ID,
                 "Id of the project's default application (present only with " //$NON-NLS-1$
                     + "defaultApplication='resolved').") //$NON-NLS-1$
-            .stringProperty("inheritedFromProject", //$NON-NLS-1$
+            .stringProperty(ApplicationSupport.KEY_INHERITED_FROM_PROJECT,
                 "Base/parent project the applications are inherited from (present only for " //$NON-NLS-1$
                     + "external-objects/extension projects whose applications come from their base project).") //$NON-NLS-1$
             .build();
@@ -231,7 +230,7 @@ public class GetApplicationsTool implements IMcpTool
             // come from its base configuration project).
             if (resolved.baseProjectName != null)
             {
-                result.put("inheritedFromProject", resolved.baseProjectName); //$NON-NLS-1$
+                result.put(ApplicationSupport.KEY_INHERITED_FROM_PROJECT, resolved.baseProjectName);
             }
 
             return result.toJson();
@@ -287,7 +286,7 @@ public class GetApplicationsTool implements IMcpTool
      *
      * <p>Extracted so the serialized answer of this branch can be pinned: it is the one success
      * payload that never runs a default-application lookup, and it still has to carry the
-     * discriminator. {@code none} is a measured answer here — {@link #listBounded} raises rather
+     * discriminator. {@code none} is a measured answer here — {@link #resolveApplications} raises rather
      * than return an empty list, so reaching this branch means both listings concluded, and a
      * project with no applications has no default application.
      *
@@ -327,47 +326,36 @@ public class GetApplicationsTool implements IMcpTool
     private ResolvedApplications resolveApplications(IApplicationManager appManager, IProject project)
         throws ApplicationException
     {
-        List<IApplication> applications =
-            listBounded(appManager, project, ApplicationSupport.LOOKUP_TIMEOUT_MS);
-        if (applications != null && !applications.isEmpty())
-        {
-            return new ResolvedApplications(applications, project, null);
-        }
-
-        IProject base = ExtensionOriginUtils.resolveBaseProject(project);
-        if (base != null && base.exists() && base.isOpen())
-        {
-            List<IApplication> baseApplications =
-                listBounded(appManager, base, ApplicationSupport.LOOKUP_TIMEOUT_MS);
-            if (baseApplications != null && !baseApplications.isEmpty())
-            {
-                return new ResolvedApplications(baseApplications, base, base.getName());
-            }
-        }
-
-        return new ResolvedApplications(applications, project, null);
+        return resolveApplications(appManager, project, ApplicationSupport.LOOKUP_TIMEOUT_MS,
+            ApplicationSupport.EDT_DEPENDENT_PROJECTS);
     }
 
     /**
-     * One bounded application listing.
+     * The bounded own-first, base-second listing with the deadline explicit.
      *
      * @param appManager the application manager
-     * @param project the project to list
-     * @param timeoutMs the caller-side deadline for this one read
-     * @return the project's applications
-     * @throws ApplicationListDeadline when the read did not conclude — never an empty list, which
-     *     is the one answer this tool must not invent, because the caller acts on "no applications"
+     * @param project the named project
+     * @param timeoutMs the caller-side deadline of each listing
+     * @param dependents how dependent projects and their base are found
+     * @return the resolved applications with their supplying project
+     * @throws ApplicationListDeadline when a read did not conclude - never an empty list, which is the one
+     *     answer this tool must not invent, because the caller acts on "no applications"
+     * @throws ApplicationException if the application list cannot be read
      */
-    static List<IApplication> listBounded(IApplicationManager appManager, IProject project,
-        long timeoutMs)
+    static ResolvedApplications resolveApplications(IApplicationManager appManager, IProject project,
+        long timeoutMs, ApplicationSupport.DependentProjects dependents) throws ApplicationException
     {
-        ApplicationSupport.BoundedRead<List<IApplication>> read =
-            ApplicationSupport.getApplicationsBounded(appManager, project, timeoutMs);
-        if (!read.concluded())
+        // The own-first, base-second rule is shared with infobase_sessions, update_database and
+        // get_event_log (ApplicationSupport), so the four tools cannot disagree about which
+        // project's applications a dependent project resolves to.
+        ApplicationSupport.InheritedApplications found = ApplicationSupport.listApplicationsInheriting(
+            appManager, project, timeoutMs, dependents);
+        if (!found.concluded())
         {
-            throw new ApplicationListDeadline(read.deadlineFailure());
+            throw new ApplicationListDeadline(found.deadlineFailure());
         }
-        return read.valueOrRethrow();
+        return new ResolvedApplications(found.applications(), found.applicationsProject(),
+            found.inheritedFromProject());
     }
 
     /** An application listing that did not conclude inside its deadline (#622). */
@@ -557,7 +545,7 @@ public class GetApplicationsTool implements IMcpTool
      * Holds the applications resolved for a project together with the project that supplied them
      * and, only when inherited from a base configuration project, that base project's name.
      */
-    private static final class ResolvedApplications
+    static final class ResolvedApplications
     {
         final List<IApplication> applications;
         final IProject applicationsProject;

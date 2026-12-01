@@ -1141,7 +1141,9 @@ public final class LaunchUpdateDialogAutoConfirmer
      *            {@code REASSIGN} answer is pressed only on a dialog quoting exactly this name;
      *            {@code null} means the write is refused rather than aimed by guesswork
      * @return {@code true} when this call installed its requested arms; {@code false} when it
-     *         requested nothing or no workbench display was available
+     *         requested nothing or no workbench display was available. A call that THROWS installed
+     *         nothing either: it releases what it had counted before the failure leaves it (see
+     *         {@link #armCounted}), so no disarm is owed for it
      */
     public static boolean arm(boolean updateDialog, boolean sessionDialog, boolean restructureDialog, // NOSONAR mirrors the existing arm-flag list; a parameter object would move the arity, not remove it
         ExternalInfobaseChangesPolicy conflictPolicy, String infobaseName,
@@ -1162,6 +1164,46 @@ public final class LaunchUpdateDialogAutoConfirmer
         {
             return false;
         }
+        // A filter another operation already installed protects this arm immediately: the
+        // listener reads the live counters under LOCK. What still needs the UI thread is the
+        // sweep of shells ALREADY on screen, and nothing in this call depends on when that
+        // runs - so an arm that finds a filter present queues the work instead of waiting.
+        // A bounded wait that expires is equally safe: it leaves the install QUEUED, SWT runs
+        // queued runnables in order so it precedes anything the not-yet-dispatched work can
+        // raise, and a UI thread too busy to run it cannot show a modal either.
+        return armCounted(updateDialog, sessionDialog, restructureDialog, conflictPolicy, infobaseName,
+            portPolicy, serverName, () -> reconcileOnUiThread(display,
+                filterInstalledOn(display) ? QUEUE_ONLY_MS : UI_RECONCILE_TIMEOUT_MS));
+    }
+
+    /**
+     * Counts the arms and reconciles the filter as ONE step: when the reconciliation fails, the arms
+     * just counted are released again before the failure leaves this method.
+     *
+     * <p>A caller learns that it owes a disarm only from the returned {@code true}. An arm that
+     * counted and then threw would therefore stay counted for good, and a matcher that stays armed
+     * answers the dialogs of every later, unrelated operation - the restructure matcher goes by the
+     * title alone. The reconciliation can fail: the display is disposed between the check and the
+     * hand-off, the UI thread refuses the runnable, or the reconcile itself throws when it runs
+     * inline on the UI thread.
+     *
+     * <p>Package-private for unit tests, which have no display to reconcile on.
+     *
+     * @param reconcile brings the display filter in line with the counts
+     * @return {@code true} - the arms are installed and one matching {@code disarm} is owed
+     */
+    static boolean armCounted(boolean updateDialog, boolean sessionDialog, boolean restructureDialog, // NOSONAR mirrors arm(...) plus the reconciliation
+        ExternalInfobaseChangesPolicy conflictPolicy, String infobaseName,
+        StandaloneServerPortConflictPolicy portPolicy, String serverName, Runnable reconcile)
+    {
+        // Built before anything is counted, so nothing between the first count and the last can throw.
+        // Armed by every arm that CAN meet the modal — see PORT_CONFLICT_ARMS. A null policy
+        // means the caller cannot raise it at all (an Attach starts no server), and arming it
+        // anyway would let that window answer another operation's dialog.
+        PortConflictArm portArm = portPolicy == null ? null
+            : new PortConflictArm(portPolicy, trimToNull(infobaseName), trimToNull(serverName));
+        ConflictArm conflictArm = conflictPolicy == null ? null
+            : new ConflictArm(trimToNull(infobaseName), attributableAnswer(infobaseName, conflictPolicy));
         synchronized (LOCK)
         {
             if (updateDialog)
@@ -1176,29 +1218,31 @@ public final class LaunchUpdateDialogAutoConfirmer
             {
                 restructureArmCount++;
             }
-            // Armed by every arm that CAN meet the modal — see PORT_CONFLICT_ARMS. A null policy
-            // means the caller cannot raise it at all (an Attach starts no server), and arming it
-            // anyway would let that window answer another operation's dialog.
-            if (portPolicy != null)
+            if (portArm != null)
             {
-                PORT_CONFLICT_ARMS.add(new PortConflictArm(portPolicy, trimToNull(infobaseName),
-                    trimToNull(serverName)));
+                PORT_CONFLICT_ARMS.add(portArm);
             }
-            if (conflictPolicy != null)
+            if (conflictArm != null)
             {
-                CONFLICT_ARMS.add(new ConflictArm(trimToNull(infobaseName),
-                    attributableAnswer(infobaseName, conflictPolicy)));
+                CONFLICT_ARMS.add(conflictArm);
             }
         }
-        // A filter another operation already installed protects this arm immediately: the
-        // listener reads the live counters under LOCK. What still needs the UI thread is the
-        // sweep of shells ALREADY on screen, and nothing in this call depends on when that
-        // runs - so an arm that finds a filter present queues the work instead of waiting.
-        // A bounded wait that expires is equally safe: it leaves the install QUEUED, SWT runs
-        // queued runnables in order so it precedes anything the not-yet-dispatched work can
-        // raise, and a UI thread too busy to run it cannot show a modal either.
-        reconcileOnUiThread(display,
-            filterInstalledOn(display) ? QUEUE_ONLY_MS : UI_RECONCILE_TIMEOUT_MS);
+        boolean reconciled = false;
+        try
+        {
+            reconcile.run();
+            reconciled = true;
+        }
+        finally
+        {
+            if (!reconciled)
+            {
+                // The same release the caller would have made; it never throws, so the failure of the
+                // reconciliation is what the caller sees.
+                disarm(updateDialog, sessionDialog, restructureDialog, conflictPolicy, infobaseName,
+                    portPolicy, serverName);
+            }
+        }
         return true;
     }
 
@@ -1317,6 +1361,10 @@ public final class LaunchUpdateDialogAutoConfirmer
      * @param restructureDialog release one restructure-matcher arm
      * @param conflictPolicy release one conflict-matcher arm of THIS policy, or {@code null}
      * @param infobaseName the name passed to {@code arm} (may be {@code null})
+     * <p>Never throws. The counts are released first, under {@code LOCK}; a filter reconciliation
+     * that fails afterwards is logged, because this runs in the {@code finally} of the operation it
+     * guarded and a failure thrown from there would replace that operation's outcome.
+     *
      * @param portPolicy the port-conflict policy passed to {@code arm} (may be {@code null})
      * @param serverName the server name passed to {@code arm} (may be {@code null})
      */
@@ -1369,7 +1417,17 @@ public final class LaunchUpdateDialogAutoConfirmer
             // sees the decremented counters and is skipped).
             return;
         }
-        reconcileOnUiThread(display);
+        try
+        {
+            reconcileOnUiThread(display);
+        }
+        catch (RuntimeException e)
+        {
+            // Nothing is left armed: the counts are released above and the listener acts on the live
+            // counts only, so a filter this could not remove answers nothing and goes with the next
+            // reconciliation.
+            Activator.logError("Could not reconcile the dialog auto-confirmer filter after a disarm", e); //$NON-NLS-1$
+        }
     }
 
     /**
@@ -2983,6 +3041,15 @@ public final class LaunchUpdateDialogAutoConfirmer
     static void notePortConflictForTest(String detail, String reason)
     {
         notePortConflict(detail, reason);
+    }
+
+    /** Test seam: how many external-changes conflict arms are outstanding. */
+    static int conflictArmsForTest()
+    {
+        synchronized (LOCK)
+        {
+            return CONFLICT_ARMS.size();
+        }
     }
 
     /** Test seam: how many port-conflict arms are outstanding. */

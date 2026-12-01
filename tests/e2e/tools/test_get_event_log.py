@@ -46,10 +46,13 @@ from harness import (
     assert_ok,
     assert_error,
     assert_error_quality,
+    assert_contains,
+    assert_not_contains,
     assert_no_diff,
     e2e_test,
     E2ESkip,
     PROJECT,
+    TESTS_PROJECT,
 )
 
 NONEXISTENT_PROJECT = "NoSuchProject_gel_zzz"
@@ -91,6 +94,44 @@ def test_nonexistent_project_errors_with_hint():
     err = assert_error(r, "nonexistent project")
     assert_error_quality(err, names=[NONEXISTENT_PROJECT], suggests=["list_projects"],
                          ctx="nonexistent project is named in the not-found error")
+    assert_no_diff("a rejected call must not touch the fixture")
+
+
+@e2e_test(tool="get_event_log", kind="read")
+def test_extension_project_resolves_to_its_base_project_like_get_applications():
+    """An extension project owns no infobase; get_applications resolves it to the base project's
+    and get_event_log must as well (issue #1056). The fixtures have no infobase application, so
+    the CI-safe branch is the refusal: it names the BASE project and what was not read, instead of
+    "No infobase applications found in project '<extension>'"."""
+    listed = call("get_applications", {"projectName": TESTS_PROJECT})
+    assert_ok(listed, "get_applications on the extension fixture")
+    if (listed.structured or {}).get("applications"):
+        # An infobase exists in this environment: the log may be unreadable for other reasons
+        # (server infobase, no log yet), so only the resolution echo is pinned when it succeeds.
+        r = call("get_event_log", {"projectName": TESTS_PROJECT, "limit": 1})
+        if r.is_error:
+            # The log may be unreadable for environment reasons (server infobase, no log yet), but
+            # such a refusal must still say it was reached through the base project, and must not
+            # be the extension's own empty application list.
+            e = assert_error(r, "extension project with an inherited application")
+            assert_not_contains(e, "No infobase applications found",
+                                "the extension's own empty list is not the cause")
+            sc = r.structured
+            if isinstance(sc, dict) and sc.get("inheritedFromProject") not in (None, PROJECT):
+                raise AssertionError("a refusal must name the base project it used: %r" % sc)
+            return
+        if (r.structured or {}).get("inheritedFromProject") != PROJECT:
+            raise AssertionError("a log read through an extension must name its base project: %r"
+                                 % r.structured)
+        return
+    r = call("get_event_log", {"projectName": TESTS_PROJECT})
+    e = assert_error(r, "extension project with no inherited application")
+    # The extension's own name contains the base name as a substring, so the BASE project is
+    # pinned by its quoted form in the refusal's own wording.
+    assert_contains(e, "base project '%s'" % PROJECT, "the refusal names the base project")
+    assert_contains(e, "No event log was read", "the refusal says nothing was read")
+    assert_not_contains(e, "No infobase applications found",
+                        "the extension's own empty list is not the cause")
     assert_no_diff("a rejected call must not touch the fixture")
 
 
