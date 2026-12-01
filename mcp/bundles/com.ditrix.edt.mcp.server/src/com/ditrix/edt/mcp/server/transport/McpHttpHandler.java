@@ -14,7 +14,6 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.ActiveToolCall;
 import com.ditrix.edt.mcp.server.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.SseStreamRegistry;
@@ -239,15 +238,7 @@ public class McpHttpHandler implements HttpHandler
                 sessions.close(closing);
                 if (closing != null)
                 {
-                    // Taken out of the queue in one step, under its lock: a permit freeing meanwhile cannot start
-                    // one of them.
-                    for (ActiveToolCall waiting : server.getToolPermits().removeQueuedOf(closing))
-                    {
-                        if (waiting.select(ActiveToolCall.Outcome.CANCELLED, null))
-                        {
-                            server.deliverLater(waiting);
-                        }
-                    }
+                    server.endQueuedCallsOf(closing);
                 }
                 HttpTransport.sendResponse(exchange, 200, ""); //$NON-NLS-1$
             }
@@ -551,6 +542,12 @@ public class McpHttpHandler implements HttpHandler
                 admission != null ? admission.delivery() : null, null, toolCalls,
                 failure -> internalError(failure, requestId), deferredResponseDeadlineMs, server.getToolPermits(),
                 server.getToolQueueWaitMs()));
+            if (!sessions.isValid(sessionId))
+            {
+                // A DELETE closed the session after this request's lookup, and swept the queue before the call
+                // was in it. The session is closed before the sweep, so one of the two sweeps finds the call.
+                server.endQueuedCallsOf(sessionId);
+            }
         }
         catch (RuntimeException | Error e)
         {

@@ -128,7 +128,13 @@ arrival order, and start as slots free; a cancellation, closing the session or s
 waiting call before it starts. A call that gets no slot within 30 s, or finds 42 calls already waiting, is
 answered with a tool error result that says it was not started - so retrying is safe, even for a tool that
 writes - and lists what EDT is busy with. A call keeps its slot until its EDT operation returns and its
-result is written - a cancelled one too, until the operation returns.
+result is written - a cancelled one too, until the operation returns. A background job the operation
+started keeps the slot as well, until the job ends: a tool that stopped waiting for its job and reported a
+timeout (`clean_project`, for one) still occupies one of the 8 while that job runs.
+At most 64 tool calls have an answer outstanding at once - the running, the waiting, and those whose
+"not started" or empty `202` is on its way; one past that is answered "not started" directly. If EDT
+cannot deliver an answer at all (every delivery thread held by clients that do not read), it closes that
+connection without a response instead of writing it from a thread that serves other requests.
 The proxy answers a cancellation and `ping` at once too; its other requests, `tools/list` included,
 share its [budget of backend requests](../proxy/README.md). A tool call past that budget is answered with a
 tool error result that says the proxy did not forward it, so retrying is safe.

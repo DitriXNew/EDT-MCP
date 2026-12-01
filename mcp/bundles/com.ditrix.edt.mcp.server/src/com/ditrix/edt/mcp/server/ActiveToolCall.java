@@ -7,7 +7,11 @@
 package com.ditrix.edt.mcp.server;
 
 import java.io.IOException;
+import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.ditrix.edt.mcp.server.history.McpCallHistory.CallCapture;
@@ -28,7 +32,11 @@ import com.sun.net.httpserver.HttpExchange;
  * the winner chose. A losing path does nothing.
  *
  * <p>"Selected" ({@link #hasResponded}) and "delivered" ({@link #isResponseDelivered}) are kept apart: a
- * selected response may still be in flight, or its write may fail.
+ * selected response may still be in flight, or its write may fail. Each of the two moments has its own
+ * hook. What the call was published to while it could still be ended - the interrupt target, a queue, a
+ * timer - is taken back {@link #whenSelected at selection}, by whichever path wins and on its thread; what
+ * must outlast the write - its registration, its delivery lease - is given back
+ * {@link #whenDelivered after delivery}. No path that ends a call retires anything by hand.
  */
 public class ActiveToolCall
 {
@@ -83,8 +91,56 @@ public class ActiveToolCall
     private final AtomicBoolean delivering = new AtomicBoolean();
     /** Set once a response was actually written to the transport; read without any lock. */
     private volatile boolean delivered;
-    /** Runs once, after delivery: the transport's cleanup (registration, deadline, delivery lease). */
-    private volatile Runnable onFinished;
+    /** What the call is taken out of as soon as its outcome is selected. */
+    private final Moment atSelection = new Moment();
+    /** What is given back once the outcome was delivered, or turned out to be undeliverable. */
+    private final Moment atDelivery = new Moment();
+    /** How many still run for this call: its worker, and each job that worker scheduled and that has not ended. */
+    private final AtomicInteger running = new AtomicInteger();
+    /** Runs when {@link #running} returns to zero; set before the worker starts. */
+    private volatile Runnable executionEnded;
+
+    /**
+     * Actions that wait for a moment in the call's life and run once it has come - or at once, when it already
+     * has. Whoever publishes the call somewhere registers how to take it out again right after publishing it,
+     * and need not ask whether the call ended in between: the action runs either way, exactly once.
+     */
+    private static final class Moment
+    {
+        private final ConcurrentLinkedDeque<Runnable> actions = new ConcurrentLinkedDeque<>();
+        private volatile boolean reached;
+
+        void then(Runnable action)
+        {
+            actions.addFirst(action);
+            if (reached)
+            {
+                run();
+            }
+        }
+
+        void reach()
+        {
+            reached = true;
+            run();
+        }
+
+        /** Latest first, like an unwinding: what was published last is taken back first. */
+        private void run()
+        {
+            for (Runnable action = actions.pollFirst(); action != null; action = actions.pollFirst())
+            {
+                try
+                {
+                    action.run();
+                }
+                catch (RuntimeException | Error e) // NOSONAR the remaining actions must still run
+                {
+                    logQuietly("A tool call's cleanup step failed", e); //$NON-NLS-1$
+                }
+            }
+        }
+    }
 
     /** Queues a signal only for this invocation. */
     public void setUserSignal(UserSignal signal) { userSignal.set(signal); }
@@ -117,19 +173,86 @@ public class ActiveToolCall
     }
 
     /**
-     * Sets the transport cleanup that {@link #deliver} runs once, after the winning outcome was
-     * delivered (or the delivery failed). Set before the call is published to any other thread.
+     * Registers what takes the call out of something it was published to - the interrupt target, a queue, a
+     * timer - as soon as an outcome is selected. Runs on the thread whose selection wins, inside
+     * {@link #select}; at once, on the calling thread, when an outcome is already selected. It must not block
+     * or do I/O: a selection happens on dispatch threads, on the UI thread and under the server's lock.
      *
-     * @param cleanup the cleanup, or {@code null} for none
+     * @param retire the action; runs exactly once
      */
-    public void onFinished(Runnable cleanup)
+    public void whenSelected(Runnable retire)
     {
-        this.onFinished = cleanup;
+        atSelection.then(retire);
     }
 
     /**
-     * Selects how this call ends, if nothing was selected yet, and records the call's one history row.
-     * Performs no I/O: the caller that wins delivers with {@link #deliver}.
+     * Registers what is given back once the selected outcome was delivered, or could not be: the call's
+     * registration, its place at the transport endpoint, its delivery lease. Runs on the delivering thread;
+     * at once, on the calling thread, when the delivery is already over. It must not block.
+     *
+     * @param cleanup the action; runs exactly once
+     */
+    public void whenDelivered(Runnable cleanup)
+    {
+        atDelivery.then(cleanup);
+    }
+
+    /**
+     * Marks the start of the call's execution, which its worker holds open until it has returned and written
+     * its result.
+     *
+     * @param ended runs once, when the worker and every job retained through {@link #retainExecution} have
+     *            finished: what gives the execution permit and the execution lease back. It must not block
+     * @return ends the worker's own hold; idempotent
+     */
+    public Runnable beginExecution(Runnable ended)
+    {
+        executionEnded = ended;
+        running.set(1);
+        return releaseOnce();
+    }
+
+    /**
+     * Keeps the call's execution open for work that may outlive its worker: a job the operation scheduled and
+     * may stop waiting for. The operation counts as running - its permit and its execution lease stay taken -
+     * until that work has ended as well.
+     *
+     * @return ends the hold; idempotent. A no-op when the call is not executing: there is nothing to keep
+     */
+    public Runnable retainExecution()
+    {
+        int holds;
+        do
+        {
+            holds = running.get();
+            if (holds == 0)
+            {
+                return () -> { };
+            }
+        }
+        while (!running.compareAndSet(holds, holds + 1));
+        return releaseOnce();
+    }
+
+    private Runnable releaseOnce()
+    {
+        AtomicBoolean released = new AtomicBoolean();
+        return () -> {
+            if (released.compareAndSet(false, true) && running.decrementAndGet() == 0)
+            {
+                Runnable ended = executionEnded;
+                if (ended != null)
+                {
+                    ended.run();
+                }
+            }
+        };
+    }
+
+    /**
+     * Selects how this call ends, if nothing was selected yet, records the call's one history row and runs
+     * what was registered with {@link #whenSelected}. Performs no I/O: the caller that wins delivers with
+     * {@link #deliver}.
      *
      * @param selected the outcome
      * @param response what the outcome sends, or {@code null} to send nothing
@@ -141,7 +264,14 @@ public class ActiveToolCall
         {
             return false;
         }
-        recordResponse(response, selected.isInterrupted());
+        try
+        {
+            recordResponse(response, selected.isInterrupted());
+        }
+        finally
+        {
+            atSelection.reach();
+        }
         return true;
     }
 
@@ -175,7 +305,9 @@ public class ActiveToolCall
     }
 
     /**
-     * Writes the selected outcome to the transport and runs the cleanup - once, whoever calls it. A
+     * Writes the selected outcome to the transport and runs what was registered with {@link #whenDelivered} -
+     * once, whoever calls it. It may block on a slow client, so it runs on the call's worker or on a delivery
+     * thread, never on a thread that only selected the outcome. A
      * response is written only for an outcome that carries one; {@link Outcome#RESULT} without a response
      * (a request with no id) is acknowledged; the others close the transport without a response. A failed
      * write is not retried: after the headers went out there is no second response to give.
@@ -236,29 +368,60 @@ public class ActiveToolCall
             }
             finally
             {
-                Runnable cleanup = onFinished;
-                if (cleanup != null)
-                {
-                    cleanup.run();
-                }
+                atDelivery.reach();
             }
         }
     }
 
     /**
-     * Selects the signal and delivers it on the calling thread.
+     * Ends the call without writing its selected outcome, for when no thread can deliver it. Never blocks and
+     * never writes: the transport is closed on {@code closer} - or, when that refuses too, left to the
+     * transport's own response timeout - and what was registered with {@link #whenDelivered} runs here. Once,
+     * like {@link #deliver}, and only one of the two takes effect.
      *
-     * @param signal the user signal
-     * @return true if the signal won and was written successfully
+     * @param closer closes the transport off the calling thread
      */
-    public boolean sendSignalResponse(UserSignal signal)
+    public void abandonDelivery(Executor closer)
     {
-        if (!selectSignal(signal))
+        Selection chosen = selection.get();
+        if (chosen == null || !delivering.compareAndSet(false, true))
         {
-            return false;
+            return;
         }
-        deliver();
-        return delivered;
+        try
+        {
+            closer.execute(responder::close);
+        }
+        catch (RejectedExecutionException | OutOfMemoryError e)
+        {
+            // Nothing may close it here either: a close can block as a write can.
+        }
+        finally
+        {
+            logQuietly("No thread could deliver the " + chosen.outcome() + " outcome of tool " + toolName //$NON-NLS-1$ //$NON-NLS-2$
+                + "; its exchange is closed without a response", null); //$NON-NLS-1$
+            atDelivery.reach();
+        }
+    }
+
+    /** Logs without ever throwing: the caller is in the middle of ending a call. */
+    private static void logQuietly(String message, Throwable failure)
+    {
+        try
+        {
+            if (failure == null)
+            {
+                Activator.logInfo(message);
+            }
+            else
+            {
+                Activator.logError(message, failure);
+            }
+        }
+        catch (Throwable ignored) // NOSONAR the log line is best effort; the call must still end
+        {
+            // nothing more to do
+        }
     }
 
     private void recordResponse(String response, boolean interrupted)

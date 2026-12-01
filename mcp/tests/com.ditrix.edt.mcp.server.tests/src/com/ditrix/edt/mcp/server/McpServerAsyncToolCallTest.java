@@ -107,6 +107,7 @@ public class McpServerAsyncToolCallTest
             for (Thread worker : p.workers)
             {
                 worker.join(5000);
+                assertFalse("worker " + worker.getName() + " did not end", worker.isAlive());
             }
         }
         if (swap != null)
@@ -338,6 +339,140 @@ public class McpServerAsyncToolCallTest
         probe.release.release(200);
         waitUntil("permits recover", () -> racing.getToolPermits().availablePermits() == McpServer.TOOL_EXECUTION_PERMITS);
         assertFalse(probe.order.contains("f-9"));
+    }
+
+    @Test
+    public void aCallLaunchedWhileItsWaitTimerIsInstalledLeavesNoTimer() throws Exception
+    {
+        // A permit frees - and the waiting call is launched - while its 30 s wait timer is being installed: the
+        // launch finds no timer to cancel yet. The timer must not survive, holding the call and its request body.
+        McpServer racing = new McpServer() {
+            @Override public ScheduledFuture<?> scheduleDeadline(Runnable task, long delayMillis)
+            {
+                ScheduledFuture<?> timer = super.scheduleDeadline(task, delayMillis);
+                if (delayMillis == getToolQueueWaitMs())
+                {
+                    probe.gate("h-1").release(1);
+                    awaitQuietly(() -> probe.entered.get() == 9);
+                }
+                return timer;
+            }
+        };
+        start(racing, probe);
+        String racingSession = initialize(racing);
+        probe.gate("h-1");
+        List<CompletableFuture<HttpResponse<String>>> held = new ArrayList<>();
+        for (int i = 1; i <= 8; i++)
+        {
+            held.add(post(racing, toolCall("h-" + i), racingSession, false));
+        }
+        waitUntil("all 8 operations started", () -> probe.entered.get() == 8);
+        int timers = racing.scheduledTimers(); // the 570 s deadlines of the 8 running calls
+
+        CompletableFuture<HttpResponse<String>> ninth = post(racing, toolCall("h-9"), racingSession, false);
+        waitUntil("the 9th call was launched", () -> probe.entered.get() == 9);
+        assertResult(held.get(0).get(5, TimeUnit.SECONDS), "h-1", false);
+        // One deadline went with the first call and one came with the 9th; its wait timer must be gone.
+        waitUntil("no timer is left for the launched call", () -> racing.scheduledTimers() == timers);
+
+        probe.release.release(200);
+        assertResult(ninth.get(5, TimeUnit.SECONDS), "h-9", false);
+    }
+
+    @Test
+    public void aQueuedCallWhoseWaitTimerCannotBeInstalledIsAnsweredNotStartedAtOnce() throws Exception
+    {
+        McpServer noWaitTimer = new McpServer() {
+            @Override public ScheduledFuture<?> scheduleDeadline(Runnable task, long delayMillis)
+            {
+                if (delayMillis == getToolQueueWaitMs())
+                {
+                    throw new java.util.concurrent.RejectedExecutionException("no timer for the test");
+                }
+                return super.scheduleDeadline(task, delayMillis);
+            }
+        };
+        start(noWaitTimer, probe);
+        String noTimerSession = initialize(noWaitTimer);
+        for (int i = 1; i <= 8; i++)
+        {
+            post(noWaitTimer, toolCall("j-" + i), noTimerSession, false);
+        }
+        waitUntil("all 8 operations started", () -> probe.entered.get() == 8);
+        int timers = noWaitTimer.scheduledTimers();
+
+        // Without its timer the call could wait for good: it is given up at once instead, not left in the queue.
+        assertNotStarted(post(noWaitTimer, toolCall("j-9"), noTimerSession, false).get(5, TimeUnit.SECONDS), "j-9",
+            "it waited");
+        assertEquals(0, noWaitTimer.getToolPermits().queued());
+        waitUntil("its deadline went with its outcome", () -> noWaitTimer.scheduledTimers() == timers);
+        assertEquals(8, probe.entered.get());
+    }
+
+    @Test
+    public void theResponseDeadlineRetiresTheUiInterruptTargetAtOnce() throws Exception
+    {
+        CountDownLatch deliver = new CountDownLatch(1);
+        McpServer quick = new McpServer() {
+            @Override public void deliverLater(ActiveToolCall call)
+            {
+                new Thread(() -> { await(deliver); super.deliverLater(call); }).start();
+            }
+        };
+        quick.deferredResponseDeadlineMs = 300;
+        start(quick, probe);
+        String quickSession = initialize(quick);
+        CompletableFuture<HttpResponse<String>> call = post(quick, toolCall("t-1"), quickSession, false);
+        waitUntil("started", () -> probe.entered.get() == 1);
+        ActiveToolCall active = quick.getActiveToolCall();
+        assertNotNull("a running call is the interrupt target", active);
+
+        waitUntil("the deadline chose the outcome", () -> active.getOutcome() == ActiveToolCall.Outcome.TIMED_OUT);
+        assertNull("the target goes with the outcome, not with its delivery: the client is no longer waiting",
+            quick.getActiveToolCall());
+        assertFalse("the answer is still on its way", call.isDone());
+
+        deliver.countDown();
+        assertEquals(200, call.get(5, TimeUnit.SECONDS).statusCode());
+    }
+
+    @Test
+    public void aPostThatPassedTheSessionLookupBeforeDeleteDoesNotWaitInTheQueueAfterIt() throws Exception
+    {
+        CountDownLatch atRegistration = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        McpServer held = start(new McpServer() {
+            @Override public boolean registerToolCall(Object owner, ActiveToolCall call)
+            {
+                if ("k-9".equals(String.valueOf(call.getRequestId())))
+                {
+                    atRegistration.countDown();
+                    await(proceed);
+                }
+                return super.registerToolCall(owner, call);
+            }
+        }, probe);
+        String heldSession = initialize(held);
+        probe.gate("k-1");
+        for (int i = 1; i <= 8; i++)
+        {
+            post(held, toolCall("k-" + i), heldSession, false);
+        }
+        waitUntil("all 8 operations started", () -> probe.entered.get() == 8);
+
+        // The 9th passed its session lookup; the session is closed before the call reaches the queue.
+        CompletableFuture<HttpResponse<String>> ninth = post(held, toolCall("k-9"), heldSession, false);
+        await(atRegistration);
+        assertEquals(200, send(held, "DELETE", null, heldSession).get(5, TimeUnit.SECONDS).statusCode());
+        proceed.countDown();
+        waitUntil("the 9th call got past its registration",
+            () -> ninth.isDone() || held.getToolPermits().queued() == 1);
+
+        probe.gate("k-1").release(1);
+        waitUntil("a permit freed", () -> probe.entered.get() == 9 || held.getToolPermits().availablePermits() == 1);
+        assertEquals("a call of a closed session that only waits must never start", 8, probe.entered.get());
+        assertEmpty202(ninth.get(5, TimeUnit.SECONDS));
+        assertEquals(0, held.getToolPermits().queued());
     }
 
     @Test
@@ -1358,6 +1493,20 @@ public class McpServerAsyncToolCallTest
                 fail("timed out waiting: " + what);
             }
             Thread.sleep(10);
+        }
+    }
+
+    /** {@link #waitUntil} for a hook that cannot throw a checked exception. */
+    private static void awaitQuietly(BooleanSupplier condition)
+    {
+        try
+        {
+            waitUntil("a hook's condition", condition);
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
         }
     }
 

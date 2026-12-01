@@ -129,6 +129,41 @@ public class JsonRpcDtoTest
     }
 
     @Test
+    public void theReaderFillsEveryFieldARequestHas() throws Exception
+    {
+        // The reader names the members of a request itself; a field added to the class must be added there too.
+        for (java.lang.reflect.Field field : JsonRpcRequest.class.getDeclaredFields())
+        {
+            if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || field.isSynthetic())
+            {
+                continue;
+            }
+            String value;
+            if (field.getType() == String.class)
+            {
+                value = "\"text\"";
+            }
+            else if (field.getType() == Object.class)
+            {
+                value = "7";
+            }
+            else if (Map.class.isAssignableFrom(field.getType()))
+            {
+                value = "{\"k\":1}";
+            }
+            else
+            {
+                fail("give this test a sample value for the new field " + field.getName() + " of type "
+                    + field.getType().getName());
+                return;
+            }
+            JsonRpcRequest request = JsonRpcRequest.fromJson("{\"" + field.getName() + "\":" + value + "}");
+            field.setAccessible(true);
+            assertNotNull("JsonRpcRequestAdapter does not read the member '" + field.getName() + "'", field.get(request));
+        }
+    }
+
+    @Test
     public void testGetStringParam()
     {
         JsonRpcRequest request = new JsonRpcRequest();

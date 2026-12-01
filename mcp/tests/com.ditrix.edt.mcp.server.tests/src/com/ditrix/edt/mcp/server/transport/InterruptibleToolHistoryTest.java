@@ -169,7 +169,7 @@ public class InterruptibleToolHistoryTest
             ActiveToolCall active = call.server.getActiveToolCall();
             call.finishWork();
             call.awaitRequest();
-            assertFalse(active.sendSignalResponse(new UserSignal(SignalType.CANCEL, "Too late")));
+            assertFalse(active.selectSignal(new UserSignal(SignalType.CANCEL, "Too late")));
             assertEquals(1, history.size());
             McpCallRecord row = history.snapshot().get(0);
             assertFalse(row.isInterrupted());

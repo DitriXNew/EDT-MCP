@@ -39,6 +39,19 @@ public final class TrackedCalls
     }
 
     /**
+     * Decides whether a call of this endpoint may begin its operation. The decision and {@link #close} are
+     * taken under one lock: a call that asks after the close must not start - not even when it gets its
+     * execution permit only then - while one that asked before it started first, and the close merely ends
+     * its exchange, as for any running call.
+     *
+     * @return false once the endpoint was closed
+     */
+    public synchronized boolean mayStart()
+    {
+        return !closed;
+    }
+
+    /**
      * Removes a call that has ended.
      *
      * @param call the call
@@ -65,13 +78,13 @@ public final class TrackedCalls
         return closed;
     }
 
-    /** @return whether no call is in flight */
     /** @return how many calls are tracked */
     public synchronized int size()
     {
         return calls.size();
     }
 
+    /** @return whether no call is in flight */
     public synchronized boolean isEmpty()
     {
         return calls.isEmpty();

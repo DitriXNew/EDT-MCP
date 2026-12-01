@@ -75,7 +75,7 @@ public class IpcInterruptTest extends StdioTestSupport
             stage.release.countDown(); assertNormal(p.await(73), stage);
             assertFalse(f.signal(UserSignal.SignalType.CANCEL));
             assertNotNull("The shared executor must register normal calls too", active);
-            assertFalse(active.sendSignalResponse(new UserSignal(UserSignal.SignalType.CANCEL, "Late signal")));
+            assertFalse(active.selectSignal(new UserSignal(UserSignal.SignalType.CANCEL, "Late signal")));
             f.awaitWaiter(active); p.barrier(); p.assertIds(73, "barrier");
         }
     }

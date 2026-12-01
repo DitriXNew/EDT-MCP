@@ -21,7 +21,8 @@ import com.ditrix.edt.mcp.server.ActiveToolCall;
  * to a newcomer.
  *
  * <p>A waiting call is an ordinary published call: a cancellation, its session closing or the server stopping
- * ends it through its {@link ActiveToolCall} like any other, and its cleanup {@link #remove removes} it here.
+ * ends it through its {@link ActiveToolCall} like any other, and it {@link #remove leaves} this queue with its
+ * outcome.
  * One that has ended while it waited still gets the permit when its turn comes: its launch sees the outcome,
  * does not start the operation and gives the permit on.
  */

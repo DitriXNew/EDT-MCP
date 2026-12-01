@@ -14,6 +14,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -106,12 +107,32 @@ public class McpServer
     LongSupplier clock = System::currentTimeMillis;
 
     /**
-     * Delivers outcomes selected on threads that must not do socket I/O: the HTTP dispatch pool
-     * (cancellation), the UI thread (signal), the deadline timer. Each call delivers once, so the
-     * number of threads is bounded by the calls in flight.
+     * How many HTTP tool calls may own an exchange at once: the 8 running and the 42 waiting ones, and room for
+     * calls whose answer - "not started", a cancellation's empty 202 - is on its way. A call past it is
+     * answered by the thread of its own request and takes nothing on, so the exchanges and the request bodies
+     * kept until a delivery are bounded.
      */
-    private final ExecutorService deliveries = new ThreadPoolExecutor(0, Integer.MAX_VALUE, 30L, TimeUnit.SECONDS,
+    public static final int DEFERRED_EXCHANGE_LIMIT = TOOL_EXECUTION_PERMITS + TOOL_QUEUE_LIMIT + 14;
+
+    /** The places of {@link #DEFERRED_EXCHANGE_LIMIT}: taken before a call takes its exchange on, free again once it is delivered. */
+    private final Semaphore deferredExchanges = new Semaphore(DEFERRED_EXCHANGE_LIMIT);
+
+    /**
+     * Delivers outcomes selected on threads that must not do socket I/O: the HTTP dispatch pool
+     * (cancellation), the UI thread (signal), the deadline timer. A thread per exchange that can be
+     * outstanding and no queue behind them: a client that does not read holds up nobody else's answer, and
+     * an outcome no thread can take is refused at once rather than kept. Package-visible so a test can make
+     * it refuse.
+     */
+    ExecutorService deliveries = new ThreadPoolExecutor(0, DEFERRED_EXCHANGE_LIMIT, 30L, TimeUnit.SECONDS,
         new SynchronousQueue<>(), daemon("MCP-Tool-Delivery")); //$NON-NLS-1$
+
+    /**
+     * Closes, without writing, the exchange of an outcome {@link #deliveries} refused. One thread: a close
+     * that hangs holds up other closes only, and what waits for it is bounded like the exchanges themselves.
+     * Package-visible so a test can make it refuse.
+     */
+    ExecutorService deliveryCloser = singleCloser();
 
     /** Deadlines of deferred HTTP exchanges. */
     private final ScheduledThreadPoolExecutor deadlines = newDeadlineTimer();
@@ -732,11 +753,47 @@ public class McpServer
         {
             return false;
         }
-        // A call still waiting for a permit gives its place in the queue up now, not after its delivery.
-        toolPermits.remove(call);
-        clearActiveToolCall(call);
         deliverLater(call);
         return true;
+    }
+
+    /**
+     * Ends the tool calls of a session that still wait for an execution permit: none of them starts. They
+     * leave the queue in one step, under its lock, so a permit freeing meanwhile cannot start one of them.
+     *
+     * @param session the HTTP session that was closed
+     */
+    public void endQueuedCallsOf(Object session)
+    {
+        for (ActiveToolCall waiting : toolPermits.removeQueuedOf(session))
+        {
+            if (waiting.select(ActiveToolCall.Outcome.CANCELLED, null))
+            {
+                deliverLater(waiting);
+            }
+        }
+    }
+
+    /**
+     * Takes one of the {@link #DEFERRED_EXCHANGE_LIMIT} places for a call that is about to own its exchange.
+     *
+     * @return false when none is free: the call must be answered without taking its exchange on
+     */
+    public boolean reserveDeferredExchange()
+    {
+        return deferredExchanges.tryAcquire();
+    }
+
+    /** Gives back the place taken by {@link #reserveDeferredExchange}, once its call was delivered. */
+    public void releaseDeferredExchange()
+    {
+        deferredExchanges.release();
+    }
+
+    /** @return how many places for deferred exchanges are free; package-visible for tests */
+    int freeDeferredExchanges()
+    {
+        return deferredExchanges.availablePermits();
     }
 
     /**
@@ -786,7 +843,8 @@ public class McpServer
     }
 
     /**
-     * Delivers a selected outcome off the calling thread.
+     * Delivers a selected outcome off the calling thread. Never blocks and never writes on the calling
+     * thread, whatever happens.
      *
      * @param call the call whose selection won
      */
@@ -798,9 +856,10 @@ public class McpServer
         }
         catch (RejectedExecutionException | OutOfMemoryError e)
         {
-            // No delivery thread could be created: delivering inline is then the only way the selected
-            // outcome still reaches the transport and its cleanup still runs.
-            call.deliver();
+            // Every delivery thread is held by a client that does not read, or none can be created. The caller
+            // is a dispatch thread, the UI thread or a timer and must not write to a socket, so the call ends
+            // unanswered: its cleanup runs here, and its exchange is closed elsewhere without a write.
+            call.abandonDelivery(deliveryCloser);
         }
     }
 
@@ -818,13 +877,13 @@ public class McpServer
 
     private void abortDeferredHttpCalls()
     {
-        // Closing the set and taking its calls is one step: a handoff still on its way is refused and its
-        // call never starts. Delivery runs off this thread, which holds the server's monitor.
+        // Closing the set and taking its calls is one step: a handoff still on its way is refused, and so is
+        // a call of this listener that gets its permit only now - neither starts. Delivery runs off this
+        // thread, which holds the server's monitor.
         for (ActiveToolCall call : httpCalls.close())
         {
             if (call.select(ActiveToolCall.Outcome.ABORTED, null))
             {
-                clearActiveToolCall(call);
                 deliverLater(call);
             }
         }
@@ -838,6 +897,14 @@ public class McpServer
             t.setDaemon(true);
             return t;
         };
+    }
+
+    private static ExecutorService singleCloser()
+    {
+        ThreadPoolExecutor closer = new ThreadPoolExecutor(1, 1, 30L, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(DEFERRED_EXCHANGE_LIMIT), daemon("MCP-Tool-Delivery-Close")); //$NON-NLS-1$
+        closer.allowCoreThreadTimeOut(true);
+        return closer;
     }
 
     private static ScheduledThreadPoolExecutor newDeadlineTimer()
@@ -862,7 +929,6 @@ public class McpServer
         {
             return false;
         }
-        clearActiveToolCall(call);
         deliverLater(call);
         return true;
     }

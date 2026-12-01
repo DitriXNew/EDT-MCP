@@ -294,7 +294,8 @@ public final class StdioBootstrap implements AutoCloseable
         if (pending.values().stream().anyMatch(call -> WireIds.key(call.id()).equals(WireIds.key(id))))
         { send(error(id, -32600, "Duplicate outstanding request id")); return; }
         if (pending.size() >= 128) { send(error(id, -32000, "Too many outstanding EDT requests")); return; }
-        // IPC-owned string ids preserve external numeric ids beyond the dispatcher's Double precision.
+        // EDT is given an id of the bridge's own: the answer comes back under it and is matched to the client's
+        // id here, whatever that id is and whichever of the bridge's connections asked.
         String key = "request-" + UUID.randomUUID();
         pending.put(key, new Pending(id.deepCopy(), "tools/call".equals(request.get("method").getAsString()), current));
         if (connection.get() != current) { disconnected(current); return; }

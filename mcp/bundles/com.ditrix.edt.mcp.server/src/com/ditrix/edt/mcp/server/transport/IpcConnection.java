@@ -248,7 +248,8 @@ public final class IpcConnection implements AutoCloseable
         List<ActiveToolCall> open = calls.close();
         for (ActiveToolCall call : open)
         {
-            if (call.select(ActiveToolCall.Outcome.ABORTED, null)) { server.clearActiveToolCall(call); call.deliver(); }
+            // Nothing is written for an aborted call on this transport, so it is delivered here.
+            if (call.select(ActiveToolCall.Outcome.ABORTED, null)) { call.deliver(); }
         }
         // No frame of this connection can arrive any more, so its cancellation marks can name nothing.
         server.forgetCancellations(this);

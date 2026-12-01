@@ -48,7 +48,7 @@ public class ActiveToolCallOutcomeTest
                 Recorder transport = new Recorder();
                 AtomicInteger cleanups = new AtomicInteger();
                 ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null);
-                call.onFinished(cleanups::incrementAndGet);
+                call.whenDelivered(cleanups::incrementAndGet);
                 assertTrue(call.select(first, first == Outcome.CANCELLED || first == Outcome.ABORTED ? null : "{}"));
                 assertFalse(first + " then " + second, call.select(second, "{}"));
                 assertEquals(first, call.getOutcome());
@@ -120,6 +120,107 @@ public class ActiveToolCallOutcomeTest
     }
 
     @Test
+    public void selectingAnOutcomeTouchesTheTransportOnlyAtDelivery()
+    {
+        for (Outcome outcome : Outcome.values())
+        {
+            Recorder transport = new Recorder();
+            ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null);
+            assertTrue(call.select(outcome, outcome == Outcome.CANCELLED || outcome == Outcome.ABORTED ? null : "{}"));
+            assertTrue(outcome + ": selected", call.hasResponded());
+            assertEquals(outcome + ": a selection writes nothing and closes nothing", List.of(), transport.actions);
+            assertFalse(call.isResponseDelivered());
+            call.deliver();
+            assertEquals(outcome + ": one write, then the close", 2, transport.actions.size());
+            assertEquals("close", transport.actions.get(1));
+        }
+    }
+
+    @Test
+    public void whatIsRegisteredForAMomentRunsOnceAtThatMomentOrAtOnceAfterIt()
+    {
+        ActiveToolCall call = new ActiveToolCall(new Recorder(), "tool", 1, null);
+        List<String> ran = new ArrayList<>();
+        call.whenSelected(() -> ran.add("selected: first registered"));
+        call.whenSelected(() -> ran.add("selected: last registered"));
+        call.whenDelivered(() -> ran.add("delivered"));
+        assertEquals("nothing runs before its moment", List.of(), ran);
+
+        assertTrue(call.select(Outcome.CANCELLED, null));
+        assertEquals("at selection, on the selecting thread, the last published is taken back first",
+            List.of("selected: last registered", "selected: first registered"), ran);
+        assertFalse(call.select(Outcome.RESULT, "{}"));
+        assertEquals("a losing selection runs nothing", 2, ran.size());
+        call.whenSelected(() -> ran.add("selected: registered late"));
+        assertEquals("what is published after the outcome is taken back at once", 3, ran.size());
+
+        call.deliver();
+        call.deliver();
+        assertEquals(List.of("selected: last registered", "selected: first registered", "selected: registered late",
+            "delivered"), ran);
+        call.whenDelivered(() -> ran.add("delivered: registered late"));
+        assertEquals("delivered: registered late", ran.get(4));
+        assertEquals(5, ran.size());
+    }
+
+    @Test
+    public void aFailingCleanupStepDoesNotKeepTheOthersFromRunning()
+    {
+        ActiveToolCall call = new ActiveToolCall(new Recorder(), "tool", 1, null);
+        AtomicInteger ran = new AtomicInteger();
+        call.whenSelected(ran::incrementAndGet);
+        call.whenSelected(() -> { throw new IllegalStateException("a step that fails"); });
+        call.whenDelivered(ran::incrementAndGet);
+        call.whenDelivered(() -> { throw new IllegalStateException("a step that fails"); });
+        assertTrue("the selection still wins", call.select(Outcome.CANCELLED, null));
+        call.deliver();
+        assertEquals(2, ran.get());
+    }
+
+    @Test
+    public void anAbandonedDeliveryWritesNothingAndIsTheOnlyDelivery()
+    {
+        Recorder transport = new Recorder();
+        ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null);
+        AtomicInteger cleanups = new AtomicInteger();
+        call.whenDelivered(cleanups::incrementAndGet);
+        call.abandonDelivery(Runnable::run);
+        assertEquals("nothing to abandon before an outcome is selected", 0, cleanups.get());
+
+        assertTrue(call.selectTimeout(570));
+        call.abandonDelivery(Runnable::run);
+        call.abandonDelivery(Runnable::run);
+        call.deliver();
+        assertEquals("closed without a write, once", List.of("close"), transport.actions);
+        assertEquals(1, cleanups.get());
+        assertFalse(call.isResponseDelivered());
+    }
+
+    @Test
+    public void theExecutionEndsOnceWhenTheWorkerAndEveryRetainedJobHaveFinished()
+    {
+        ActiveToolCall call = new ActiveToolCall(new Recorder(), "tool", 1, null);
+        AtomicInteger ended = new AtomicInteger();
+        call.retainExecution().run();
+        assertEquals("nothing to retain before the execution begins", 0, ended.get());
+
+        Runnable worker = call.beginExecution(ended::incrementAndGet);
+        Runnable firstJob = call.retainExecution();
+        Runnable secondJob = call.retainExecution();
+        firstJob.run();
+        firstJob.run();
+        assertEquals("the worker and a job still run", 0, ended.get());
+        worker.run();
+        worker.run();
+        assertEquals("a job still runs", 0, ended.get());
+        secondJob.run();
+        assertEquals(1, ended.get());
+        secondJob.run();
+        call.retainExecution().run();
+        assertEquals("an ended execution is not reopened", 1, ended.get());
+    }
+
+    @Test
     public void readingTheCallStateDoesNotWaitForTheSignalWrite() throws Exception
     {
         CountDownLatch writing = new CountDownLatch(1);
@@ -131,7 +232,10 @@ public class ActiveToolCallOutcomeTest
                 try { release.await(10, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             }
         }, "probe", 1, null);
-        Thread writer = new Thread(() -> call.sendSignalResponse(new UserSignal(UserSignal.SignalType.CANCEL, "x")));
+        Thread writer = new Thread(() -> {
+            call.selectSignal(new UserSignal(UserSignal.SignalType.CANCEL, "x"));
+            call.deliver();
+        });
         writer.start();
         try
         {
@@ -160,7 +264,7 @@ public class ActiveToolCallOutcomeTest
                 throw new IOException("Broken pipe");
             }
         }, "tool", 1, null);
-        call.onFinished(cleanups::incrementAndGet);
+        call.whenDelivered(cleanups::incrementAndGet);
         call.select(Outcome.RESULT, "{}");
         call.deliver();
         call.deliver();

@@ -38,7 +38,9 @@ public final class McpJobs
     }
 
     /**
-     * Schedules a job whose failure must not raise a modal dialog in the user's workbench.
+     * Schedules a job whose failure must not raise a modal dialog in the user's workbench. A job scheduled
+     * from a tool call's own thread is that call's work: the headless host stays up for it, and the call
+     * keeps its execution permit, until the job has ended - whether or not the tool waits that long.
      *
      * @param job the job to schedule (never {@code null})
      */
@@ -48,19 +50,28 @@ public final class McpJobs
         { markNoErrorDialog(job); }
         var activator = Activator.getDefault();
         var lifetime = activator == null ? null : activator.getHeadlessLifetime();
-        if (lifetime == null) { job.schedule(); return; }
         // This is the follow-up of a tool call that is already running, not a new request: it must
         // be admitted even after the drain begins, or the operation fails halfway through.
-        var lease = lifetime.nestedTool();
-        if (lease == null) { throw new IllegalStateException("Headless EDT is shutting down"); }
+        var lease = lifetime == null ? null : lifetime.nestedTool();
+        if (lifetime != null && lease == null) { throw new IllegalStateException("Headless EDT is shutting down"); }
+        // The job is work of the tool call that schedules it. That call's operation counts as running - its
+        // execution permit stays taken - until the job has ended, also when the tool stops waiting for it.
+        var server = activator == null ? null : activator.getMcpServer();
+        var call = server == null ? null : server.getExecutingToolCall();
+        Runnable endOfWork = call == null ? null : call.retainExecution();
+        if (lease == null && endOfWork == null) { job.schedule(); return; }
+        Runnable finished = () -> {
+            if (lease != null) { lease.close(); }
+            if (endOfWork != null) { endOfWork.run(); }
+        };
         var listener = new JobChangeAdapter() {
             @Override public void done(IJobChangeEvent event) {
-                lease.close(); job.removeJobChangeListener(this);
+                finished.run(); job.removeJobChangeListener(this);
             }
         };
         job.addJobChangeListener(listener);
         try { job.schedule(); }
-        catch (RuntimeException | Error e) { job.removeJobChangeListener(listener); lease.close(); throw e; }
+        catch (RuntimeException | Error e) { job.removeJobChangeListener(listener); finished.run(); throw e; }
     }
 
     /**
