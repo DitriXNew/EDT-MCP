@@ -129,7 +129,7 @@ public class CommandInterfaceOwnershipTest
     @Test
     public void testOwnCommandInsideAnAdoptedObjectIsOwn()
     {
-        com._1c.g5.v8.dt.metadata.mdclass.Command command = MdClassFactory.eINSTANCE.createCommand();
+        com._1c.g5.v8.dt.metadata.mdclass.CatalogCommand command = MdClassFactory.eINSTANCE.createCatalogCommand();
         command.setObjectBelonging(ObjectBelonging.NATIVE);
         Catalog adoptedCatalog = MdClassFactory.eINSTANCE.createCatalog();
         adoptedCatalog.setObjectBelonging(ObjectBelonging.ADOPTED);
