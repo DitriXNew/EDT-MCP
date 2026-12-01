@@ -252,8 +252,8 @@ public class InterruptibleToolExecutor
             case FULL:
             default:
                 if (call.selectNotStarted(notStartedText(toolName, String.format(
-                    "all %d execution slots are taken and %d more calls are already waiting", //$NON-NLS-1$
-                    admission.permits(), admission.queueLimit()), admission)))
+                    "all %d %s are taken and %d more calls are already waiting", //$NON-NLS-1$
+                    admission.permits(), admission.slots(), admission.queueLimit()), admission)))
                 {
                     server.deliverLater(call);
                 }
@@ -364,8 +364,8 @@ public class InterruptibleToolExecutor
         Runnable giveUp = () -> {
             // Only a call still in the queue: one taken out of it has been launched or has ended otherwise.
             if (admission.remove(call) && call.selectNotStarted(notStartedText(toolName, String.format(
-                "it waited %d s and none of the %d execution slots became free", //$NON-NLS-1$
-                waitMillis / 1000, admission.permits()), admission)))
+                "it waited %d s and none of the %d %s became free", //$NON-NLS-1$
+                waitMillis / 1000, admission.permits(), admission.slots()), admission)))
             {
                 server.deliverLater(call);
             }

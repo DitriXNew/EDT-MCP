@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledFuture;
@@ -31,6 +32,7 @@ import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.WireIds;
 import com.ditrix.edt.mcp.server.tools.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
+import com.ditrix.edt.mcp.server.tools.impl.ListProjectsTool;
 import com.ditrix.edt.mcp.server.transport.CancellationSlots;
 import com.ditrix.edt.mcp.server.transport.HealthHandler;
 import com.ditrix.edt.mcp.server.transport.HttpTransport;
@@ -84,6 +86,23 @@ public class McpServer
     /** How long an HTTP tool call waits for a permit before it is answered "not started", in ms. */
     public static final long TOOL_QUEUE_WAIT_MS = 30_000L;
 
+    /**
+     * How many {@code list_projects} calls the HTTP transport runs at once, on slots of their own. The call
+     * only reads the workspace's project list, and the Multi-EDT proxy needs its answer from an EDT whose
+     * execution slots are all taken - to see that EDT's projects, and to check the workspace before it
+     * forwards a call there. In the common queue it would wait behind the very operations the proxy is
+     * routing around, and time out.
+     */
+    public static final int LIST_PROJECTS_PERMITS = 2;
+
+    /**
+     * How many {@code list_projects} calls may wait for one of those slots. Sized for the burst of one proxy,
+     * which checks the workspace before every call it forwards and waits on at most 28 backend requests at
+     * once (its {@code MAX_BACKEND_REQUESTS}; this plugin does not compile against it): 2 running and 30
+     * waiting cover that.
+     */
+    public static final int LIST_PROJECTS_QUEUE_LIMIT = 30;
+
     /** {@link #TOOL_QUEUE_WAIT_MS}; package-visible so a test can shorten it. */
     long toolQueueWaitMs = TOOL_QUEUE_WAIT_MS;
 
@@ -96,6 +115,10 @@ public class McpServer
      */
     private final ToolAdmission toolPermits = new ToolAdmission(TOOL_EXECUTION_PERMITS, TOOL_QUEUE_LIMIT);
 
+    /** The slots of {@code list_projects} and their queue; see {@link #LIST_PROJECTS_PERMITS}. */
+    private final ToolAdmission listProjectsPermits = new ToolAdmission(LIST_PROJECTS_PERMITS,
+        LIST_PROJECTS_QUEUE_LIMIT, "slots for " + ListProjectsTool.NAME); //$NON-NLS-1$
+
     /**
      * The HTTP tool calls of the live listener whose exchange is still owned by the call. One per listener:
      * stopping it closes the set, which ends the calls in it and refuses any handoff still on its way.
@@ -106,12 +129,14 @@ public class McpServer
     LongSupplier clock = System::currentTimeMillis;
 
     /**
-     * How many HTTP tool calls may own an exchange at once: the 8 running and the 42 waiting ones, and room for
+     * How many HTTP tool calls may own an exchange at once: the running and the waiting ones of both
+     * admissions - the 8 + 42 of the execution slots, the 2 + 30 of {@code list_projects} - and room for 14
      * calls whose answer - "not started", a cancellation's empty 202 - is on its way. A call past it is
      * answered by the thread of its own request and takes nothing on, so the exchanges and the request bodies
      * kept until a delivery are bounded.
      */
-    public static final int DEFERRED_EXCHANGE_LIMIT = TOOL_EXECUTION_PERMITS + TOOL_QUEUE_LIMIT + 14;
+    public static final int DEFERRED_EXCHANGE_LIMIT = TOOL_EXECUTION_PERMITS + TOOL_QUEUE_LIMIT
+        + LIST_PROJECTS_PERMITS + LIST_PROJECTS_QUEUE_LIMIT + 14;
 
     /** The places of {@link #DEFERRED_EXCHANGE_LIMIT}: taken before a call takes its exchange on, free again once it is delivered. */
     private final Semaphore deferredExchanges = new Semaphore(DEFERRED_EXCHANGE_LIMIT);
@@ -759,15 +784,18 @@ public class McpServer
 
     /**
      * Ends the tool calls of a session that still wait for an execution permit: none of them starts. They
-     * leave the queue in one step, under its lock, so a permit freeing meanwhile cannot start one of them.
+     * leave their queue in one step, under its lock, so a permit freeing meanwhile cannot start one of them.
      *
      * @param session the HTTP session that was closed
      */
     public void endQueuedCallsOf(Object session)
     {
-        for (ActiveToolCall waiting : toolPermits.removeQueuedOf(session))
+        for (ToolAdmission admission : List.of(toolPermits, listProjectsPermits))
         {
-            endToolCall(waiting, ActiveToolCall.Outcome.CANCELLED);
+            for (ActiveToolCall waiting : admission.removeQueuedOf(session))
+            {
+                endToolCall(waiting, ActiveToolCall.Outcome.CANCELLED);
+            }
         }
     }
 
@@ -819,6 +847,17 @@ public class McpServer
     int registeredCallCount()
     {
         return callSlots.registeredCount();
+    }
+
+    /**
+     * The permits an HTTP tool call must take, and their queue: the one place that decides it.
+     *
+     * @param toolName the tool the call names
+     * @return the slots of {@code list_projects} for that tool, the execution slots for any other
+     */
+    public ToolAdmission admissionFor(String toolName)
+    {
+        return ListProjectsTool.NAME.equals(toolName) ? listProjectsPermits : toolPermits;
     }
 
     /** @return the HTTP tool-execution permits and their wait queue (see {@link #TOOL_EXECUTION_PERMITS}) */

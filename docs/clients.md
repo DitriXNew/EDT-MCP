@@ -133,7 +133,10 @@ writes - and lists what EDT is busy with. A call keeps its slot until its EDT op
 result is written - a cancelled one too, until the operation returns. A background job the operation
 started keeps the slot as well, until the job ends: a tool that stopped waiting for its job and reported a
 timeout (`clean_project`, for one) still occupies one of the 8 while that job runs.
-At most 64 tool calls have an answer outstanding at once - the running, the waiting, and those whose
+`list_projects` has 2 slots of its own, with 30 more calls waiting for them: it only reads the project
+list, and it is how the Multi-EDT proxy sees the projects of an EDT whose 8 slots are all busy and routes
+a call to it.
+At most 96 tool calls have an answer outstanding at once - the running, the waiting, and those whose
 "not started" or empty `202` is on its way; one past that is answered "not started" directly. If EDT
 cannot deliver an answer at all (every delivery thread held by clients that do not read), it closes that
 connection without a response instead of writing it from a thread that serves other requests.

@@ -24,6 +24,7 @@ which the shared client hides, and the cancellation must come from sessions this
 session is minted here and closed here; the harness's own session is never touched.
 """
 
+import contextlib
 import threading
 import time
 import uuid
@@ -166,12 +167,11 @@ QUEUE_WAIT_SECONDS = 30
 HOLD_SECONDS = 6
 
 
-@e2e_test(tool="_transport_cancellation", kind="read")
-def test_a_call_beyond_the_eight_slots_waits_and_then_runs():
-    """With all EXECUTION_SLOTS busy, one more tools/call is neither refused nor answered "not started": it
-    waits for a slot (no 503) and runs once one frees. The slots are held by read-only wait_for_break calls
-    of HOLD_SECONDS on made-up application ids. While they run every tool call queues - get_server_status too -
-    so the wait is measured by time, not by asking the server."""
+@contextlib.contextmanager
+def _every_slot_held():
+    """Holds all EXECUTION_SLOTS with read-only wait_for_break calls of HOLD_SECONDS on made-up application
+    ids, and yields (session, finish): finish() waits for the holders and checks that each ended with its
+    own result. While they run every ordinary tool call queues - get_server_status too."""
     sessions = []
     holders = []
     held = {}
@@ -182,6 +182,13 @@ def test_a_call_beyond_the_eight_slots_waits_and_then_runs():
             {"applicationId": "e2e-hold-" + uuid.uuid4().hex, "timeout": HOLD_SECONDS},
             session=session, timeout=HOLD_SECONDS + 60)
 
+    def finish():
+        for thread in holders:
+            thread.join(HOLD_SECONDS + 60)
+        for index, kept in held.items():
+            if kept.status != 200 or '"result"' not in kept.text:
+                _fail("holder %d must end with its own result: %s %r" % (index, kept.status, kept.text))
+
     try:
         session = open_raw_session(CLIENT_NAME, opened=sessions)
         for i in range(EXECUTION_SLOTS):
@@ -189,7 +196,20 @@ def test_a_call_beyond_the_eight_slots_waits_and_then_runs():
             thread.start()
             holders.append(thread)
         time.sleep(1.5)  # every holder is running by now: nothing else holds a slot in a serial e2e run
+        yield session, finish
+    finally:
+        for thread in holders:
+            _quietly(lambda thread=thread: thread.join(HOLD_SECONDS + 60))
+        for session in sessions:
+            _quietly(lambda session=session: close_raw_session(session))
 
+
+@e2e_test(tool="_transport_cancellation", kind="read")
+def test_a_call_beyond_the_eight_slots_waits_and_then_runs():
+    """With all EXECUTION_SLOTS busy, one more tools/call is neither refused nor answered "not started": it
+    waits for a slot (no 503) and runs once one frees. The wait is measured by time, not by asking the
+    server: every ordinary tool call queues behind the holders."""
+    with _every_slot_held() as (session, finish):
         started = time.monotonic()
         answer = raw_tool_call(
             "e2e-beyond-" + uuid.uuid4().hex, SLOW_TOOL,
@@ -208,14 +228,28 @@ def test_a_call_beyond_the_eight_slots_waits_and_then_runs():
         if waited < HOLD_SECONDS - 2.5:
             _fail("the call beyond the slots ran after %.1fs: it did not wait for a slot of the %ss holders"
                   % (waited, HOLD_SECONDS))
-        for thread in holders:
-            thread.join(HOLD_SECONDS + 60)
-        for index, kept in held.items():
-            if kept.status != 200 or '"result"' not in kept.text:
-                _fail("holder %d must end with its own result: %s %r" % (index, kept.status, kept.text))
-    finally:
-        for thread in holders:
-            _quietly(lambda thread=thread: thread.join(HOLD_SECONDS + 60))
-        for session in sessions:
-            _quietly(lambda session=session: close_raw_session(session))
+        finish()
     assert_no_diff("waiting reads must not change the project")
+
+
+@e2e_test(tool="_transport_cancellation", kind="read")
+def test_list_projects_answers_while_every_slot_is_busy():
+    """list_projects has slots of its own (McpServer.LIST_PROJECTS_PERMITS): with all EXECUTION_SLOTS busy it
+    is answered at once, not after a holder ends. That is what lets the Multi-EDT proxy see the projects of
+    a busy EDT and route a call to it."""
+    with _every_slot_held() as (session, finish):
+        started = time.monotonic()
+        answer = raw_tool_call("e2e-projects-" + uuid.uuid4().hex, "list_projects", {},
+                               session=session, timeout=HOLD_SECONDS + 60)
+        waited = time.monotonic() - started
+
+        if answer.status != 200 or '"result"' not in answer.text:
+            _fail("list_projects must be answered while the %d slots are busy: %s %r"
+                  % (EXECUTION_SLOTS, answer.status, answer.text))
+        if "did not start" in answer.text:
+            _fail("list_projects must run on its own slots, not be answered 'not started': %r" % answer.text)
+        if waited > HOLD_SECONDS - 2.5:
+            _fail("list_projects was answered after %.1fs: it waited for a slot of the %ss holders"
+                  % (waited, HOLD_SECONDS))
+        finish()
+    assert_no_diff("listing the projects must not change the project")

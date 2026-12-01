@@ -546,7 +546,8 @@ public class McpHttpHandler implements HttpHandler
                 new ToolCallResponder.Http(exchange, acceptsSse, eventIdCounter), requestBody, request, startNanos,
                 sessionCapabilities, sessionId, admission != null ? admission.execution() : null,
                 admission != null ? admission.delivery() : null, null, toolCalls,
-                failure -> internalError(failure, requestId), deferredResponseDeadlineMs, server.getToolPermits(),
+                failure -> internalError(failure, requestId), deferredResponseDeadlineMs,
+                server.admissionFor(request.getToolName()),
                 server.getToolQueueWaitMs()));
         }
         catch (RuntimeException | Error e)

@@ -52,6 +52,7 @@ public final class ToolAdmission
 
     private final int permits;
     private final int queueLimit;
+    private final String slots;
     private int free;
     private final Deque<Waiting> queue = new ArrayDeque<>();
 
@@ -61,8 +62,19 @@ public final class ToolAdmission
      */
     public ToolAdmission(int permits, int queueLimit)
     {
+        this(permits, queueLimit, "execution slots"); //$NON-NLS-1$
+    }
+
+    /**
+     * @param permits how many operations run at once
+     * @param queueLimit how many calls may wait for a permit
+     * @param slots what the permits are called in the answer to a call that did not get one
+     */
+    public ToolAdmission(int permits, int queueLimit, String slots)
+    {
         this.permits = permits;
         this.queueLimit = queueLimit;
+        this.slots = slots;
         this.free = permits;
     }
 
@@ -151,6 +163,12 @@ public final class ToolAdmission
     public int permits()
     {
         return permits;
+    }
+
+    /** @return what the permits are called in the answer to a call that did not get one */
+    public String slots()
+    {
+        return slots;
     }
 
     /** @return how many calls may wait */

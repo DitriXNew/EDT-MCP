@@ -290,6 +290,32 @@ public class McpServerCallLifecycleTest
             refused.lastResponse.contains("1 earlier operation"));
     }
 
+    @Test
+    public void aJobThatIsNeverScheduledDoesNotKeepThePermit() throws Exception
+    {
+        // The job manager asks the job first, and this one declines: no event of it will ever come.
+        org.eclipse.core.runtime.jobs.Job declined = new org.eclipse.core.runtime.jobs.Job("declines to be scheduled") {
+            @Override public boolean shouldSchedule()
+            {
+                return false;
+            }
+
+            @Override protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor)
+            {
+                return org.eclipse.core.runtime.Status.OK_STATUS;
+            }
+        };
+        dispatcher.operations.put("a", () -> com.ditrix.edt.mcp.server.utils.McpJobs.schedule(declined));
+        Recorder responder = new Recorder();
+        dispatcher.release.release(1);
+        start("a", responder, null);
+        waitUntil("the tool returned and its result was written", () -> responder.closes.get() == 1);
+        awaitWorkers();
+        assertTrue("a job that was never scheduled holds nothing: the permit is back",
+            Poller.sees(() -> responder.permitReleased.get() == 1, 2000));
+        assertEquals(1, responder.executionClosed.get());
+    }
+
     // ---------------------------------------------------------------- an outcome nobody can deliver
 
     @Test

@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import com.ditrix.edt.mcp.server.ActiveToolCall;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.HostKind;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
@@ -60,11 +61,13 @@ public final class McpJobs
         var call = server == null ? null : server.getExecutingToolCall();
         Runnable endOfWork = call == null ? null : call.retainExecution();
         if (lease == null && endOfWork == null) { job.schedule(); return; }
-        Runnable finished = () -> {
+        Runnable finished = ActiveToolCall.once(() -> {
             if (lease != null) { lease.close(); }
             if (endOfWork != null) { endOfWork.run(); }
-        };
+        });
+        var taken = new java.util.concurrent.atomic.AtomicBoolean();
         var listener = new JobChangeAdapter() {
+            @Override public void scheduled(IJobChangeEvent event) { taken.set(true); }
             @Override public void done(IJobChangeEvent event) {
                 finished.run(); job.removeJobChangeListener(this);
             }
@@ -72,6 +75,10 @@ public final class McpJobs
         job.addJobChangeListener(listener);
         try { job.schedule(); }
         catch (RuntimeException | Error e) { job.removeJobChangeListener(listener); finished.run(); throw e; }
+        // The job manager tells the listeners that it took a job before schedule() returns. Without that the
+        // job declined to be scheduled, or the manager refused it: no event of it will ever come, so nothing
+        // may be kept for one. (Its state says nothing here: a job that ran already is idle again.)
+        if (!taken.get()) { job.removeJobChangeListener(listener); finished.run(); }
     }
 
     /**

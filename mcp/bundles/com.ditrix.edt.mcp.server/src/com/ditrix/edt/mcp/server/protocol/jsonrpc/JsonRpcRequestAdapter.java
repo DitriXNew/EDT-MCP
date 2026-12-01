@@ -84,7 +84,9 @@ final class JsonRpcRequestAdapter extends TypeAdapter<JsonRpcRequest>
                     }
                     else
                     {
+                        // Also over an earlier string: the last member decides, as in any JSON object.
                         in.skipValue();
+                        request.setJsonrpc(null);
                     }
                     break;
                 case "id": //$NON-NLS-1$

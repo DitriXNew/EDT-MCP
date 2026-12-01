@@ -125,6 +125,8 @@ public class JsonRpcDtoTest
         assertNull(JsonRpcRequest.fromJson(""));
         JsonRpcRequest sparse = JsonRpcRequest.fromJson("{\"jsonrpc\":2.0,\"unknown\":{\"x\":[1]},\"params\":null}");
         assertNull("the version is the string \"2.0\": a number that prints the same is not it", sparse.getJsonrpc());
+        assertNull("the last member decides, as in any JSON object: a later one that is not a string unsets it",
+            JsonRpcRequest.fromJson("{\"jsonrpc\":\"2.0\",\"jsonrpc\":2,\"method\":\"m\"}").getJsonrpc());
         assertNull(sparse.getParams());
     }
 

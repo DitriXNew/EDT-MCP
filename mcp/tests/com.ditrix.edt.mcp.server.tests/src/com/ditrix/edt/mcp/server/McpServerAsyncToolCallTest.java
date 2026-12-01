@@ -571,6 +571,118 @@ public class McpServerAsyncToolCallTest
         assertResult(ninth.get(5, TimeUnit.SECONDS), "q-9", false);
     }
 
+    // ---------------------------------------------------------------- list_projects has slots of its own
+
+    @Test
+    public void listProjectsIsAnsweredWhileEveryExecutionSlotIsTaken() throws Exception
+    {
+        for (int i = 1; i <= PERMITS; i++)
+        {
+            post(server, toolCall("n-" + i), session, false);
+        }
+        waitUntil("all operations started", () -> probe.entered.get() == PERMITS);
+        CompletableFuture<HttpResponse<String>> ordinary = post(server, toolCall("n-9"), session, false);
+        waitUntil("an ordinary call waits for a slot", () -> server.getToolPermits().queued() == 1);
+
+        // The Multi-EDT proxy asks a busy EDT for its projects to route to it at all: that must not wait in
+        // the queue of the operations it is busy with.
+        probe.gate("lp-").release(1);
+        CompletableFuture<HttpResponse<String>> listing = post(server, listProjects("lp-1"), session, false);
+        assertTrue("list_projects must be answered while the 8 operations still run",
+            Poller.sees(listing::isDone, 3000));
+        assertResult(listing.get(), "lp-1", false);
+        assertFalse("the ordinary call still waits", ordinary.isDone());
+        assertEquals(1, server.getToolPermits().queued());
+        assertEquals("it took none of the execution slots", PERMITS + 1, probe.entered.get());
+    }
+
+    @Test
+    public void listProjectsCallsBeyondTheirSlotsWaitInOrderAndOnePastTheirQueueIsNotStarted() throws Exception
+    {
+        var lane = server.admissionFor(com.ditrix.edt.mcp.server.tools.impl.ListProjectsTool.NAME);
+        Semaphore gate = probe.gate("lp-");
+        List<CompletableFuture<HttpResponse<String>>> listings = new ArrayList<>();
+        for (int i = 1; i <= McpServer.LIST_PROJECTS_PERMITS; i++)
+        {
+            listings.add(post(server, listProjects("lp-run-" + i), session, false));
+        }
+        waitUntil("the lane's slots are taken", () -> probe.entered.get() == McpServer.LIST_PROJECTS_PERMITS);
+        List<String> expected = new ArrayList<>();
+        for (int i = 1; i <= McpServer.LIST_PROJECTS_QUEUE_LIMIT; i++)
+        {
+            int waiting = i;
+            expected.add("lp-wait-" + i);
+            listings.add(post(server, listProjects("lp-wait-" + i), session, false));
+            waitUntil("the call waits in the lane", () -> lane.queued() == waiting);
+        }
+        assertNotStarted(post(server, listProjects("lp-past"), session, false).get(5, TimeUnit.SECONDS), "lp-past",
+            "slots for list_projects are taken");
+        assertEquals("the lane's queue never touched the execution slots", PERMITS,
+            server.getToolPermits().availablePermits());
+
+        // An ordinary call is not held up by a full lane.
+        probe.gate("o-").release(1);
+        assertResult(post(server, toolCall("o-1"), session, false).get(5, TimeUnit.SECONDS), "o-1", false);
+
+        // One at a time, so that the order in which the waiting calls start is theirs alone.
+        int done = probe.finished.get();
+        int started = probe.entered.get();
+        for (int i = 1; i <= listings.size(); i++)
+        {
+            int finished = done + i;
+            int entered = started + Math.min(i, McpServer.LIST_PROJECTS_QUEUE_LIMIT);
+            gate.release(1);
+            waitUntil("one listing finished and the next one in the queue started",
+                () -> probe.finished.get() == finished && probe.entered.get() == entered);
+        }
+        for (CompletableFuture<HttpResponse<String>> listing : listings)
+        {
+            assertEquals(200, listing.get(5, TimeUnit.SECONDS).statusCode());
+        }
+        assertEquals("the waiting calls started in the order they arrived", expected,
+            probe.order.stream().filter(id -> id.startsWith("lp-wait-")).toList());
+        assertFalse(probe.order.contains("lp-past"));
+        waitUntil("the lane's permits are back", () -> lane.availablePermits() == McpServer.LIST_PROJECTS_PERMITS);
+        assertEquals(0, lane.queued());
+    }
+
+    @Test
+    public void aWaitingListProjectsCallIsEndedByCancellationDeleteAndStopAndNeverStarts() throws Exception
+    {
+        var lane = server.admissionFor(com.ditrix.edt.mcp.server.tools.impl.ListProjectsTool.NAME);
+        probe.gate("lp-");
+        for (int i = 1; i <= McpServer.LIST_PROJECTS_PERMITS; i++)
+        {
+            post(server, listProjects("lp-run-" + i), session, false);
+        }
+        waitUntil("the lane's slots are taken", () -> probe.entered.get() == McpServer.LIST_PROJECTS_PERMITS);
+
+        CompletableFuture<HttpResponse<String>> cancelled = post(server, listProjects("lp-cancelled"), session, false);
+        waitUntil("it waits in the lane", () -> lane.queued() == 1);
+        assertEmpty202(post(server, cancellation("lp-cancelled"), session, false).get(2, TimeUnit.SECONDS));
+        assertEmpty202(cancelled.get(5, TimeUnit.SECONDS));
+        assertEquals("its place in the lane's queue went with its outcome", 0, lane.queued());
+
+        CompletableFuture<HttpResponse<String>> deleted = post(server, listProjects("lp-deleted"), session, false);
+        waitUntil("it waits in the lane", () -> lane.queued() == 1);
+        assertEquals(200, send(server, "DELETE", null, session).get(5, TimeUnit.SECONDS).statusCode());
+        assertEmpty202(deleted.get(5, TimeUnit.SECONDS));
+        assertEquals(0, lane.queued());
+
+        String second = initialize(server);
+        CompletableFuture<HttpResponse<String>> stopped = post(server, listProjects("lp-stopped"), second, false);
+        waitUntil("it waits in the lane", () -> lane.queued() == 1);
+        server.stop();
+        assertEndedWithoutResultOrDropped(stopped);
+        assertEquals(0, lane.queued());
+
+        assertEquals("none of the waiting calls started", McpServer.LIST_PROJECTS_PERMITS, probe.entered.get());
+        probe.gate("lp-").release(10);
+        waitUntil("the lane's permits are back", () -> lane.availablePermits() == McpServer.LIST_PROJECTS_PERMITS);
+        assertEquals(PERMITS, server.getToolPermits().availablePermits());
+        assertEquals(McpServer.LIST_PROJECTS_PERMITS, probe.entered.get());
+    }
+
     @Test
     public void theResponseDeadlineRetiresTheUiInterruptTargetAtOnce() throws Exception
     {
@@ -1617,6 +1729,12 @@ public class McpServerAsyncToolCallTest
     {
         return "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":" + idLiteral
             + ",\"reason\":\"test\"}}";
+    }
+
+    private static String listProjects(String id)
+    {
+        return request("tools/call", id, "{\"name\":\"" + com.ditrix.edt.mcp.server.tools.impl.ListProjectsTool.NAME
+            + "\",\"arguments\":{}}");
     }
 
     private static String cancellation(String id)
