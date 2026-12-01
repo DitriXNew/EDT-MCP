@@ -35,7 +35,8 @@ import org.eclipse.swt.widgets.Display;
  * the resource API right after the write, #1067), then proves that the file exists, is in sync and still holds the
  * written text - the identity of "what the write left" is the text hash, not the modification stamp; any
  * difference refuses it. It then writes without {@code FORCE} (the platform itself refuses an out-of-sync file)
- * and with {@code KEEP_HISTORY} (the rejected text stays in the local history), and reads the file back. A new file is deleted the same way ({@link EmptyModuleRemoval#remove}: no {@code FORCE},
+ * and with {@code KEEP_HISTORY} (the rejected text stays in the local history), and reads the file back. A new
+ * file is deleted the same way ({@link EmptyModuleRemoval#remove}: no {@code FORCE},
  * {@code KEEP_HISTORY}), then the folders this call created, bottom up, only when empty.
  * <p>
  * Whatever goes wrong with the attribution of markers can therefore cost at most the write's own text - never text
