@@ -2658,6 +2658,19 @@ public class WriteModuleSourceTool implements IMcpTool
             output = contentBytes;
         }
 
+        writeBytes(file, output, fileExists);
+        // The written bytes decoded the way read_module_source decodes the file (a leading EF BB BF is a BOM even
+        // when the text itself began with U+FEFF; without a BOM the file's declared charset applies), so the token
+        // is the one a read reports, whatever the charset - and still not taken from a second read of the file.
+        return ContentHash.of(BslModuleUtils.decodeWrittenText(file, output));
+    }
+
+    /**
+     * The one place the module's bytes reach the workspace: {@code setContents} (FORCE, KEEP_HISTORY) for an
+     * existing module, or the creation of the file with its missing parent folders.
+     */
+    private void writeBytes(IFile file, byte[] output, boolean fileExists) throws Exception
+    {
         InputStream stream = new ByteArrayInputStream(output);
 
         if (fileExists)
@@ -2670,10 +2683,6 @@ public class WriteModuleSourceTool implements IMcpTool
             createParentFolders(file);
             file.create(stream, true, null);
         }
-        // The written bytes decoded the way read_module_source decodes the file (a leading EF BB BF is a BOM even
-        // when the text itself began with U+FEFF; without a BOM the file's declared charset applies), so the token
-        // is the one a read reports, whatever the charset - and still not taken from a second read of the file.
-        return ContentHash.of(BslModuleUtils.decodeWrittenText(file, output));
     }
 
     /**
