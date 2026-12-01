@@ -9,7 +9,7 @@ Changes which configuration project an existing EXTENSION is based on, the way t
 ## Parameter details
 
 - **projectName** (required): the extension project.
-- **baseProjectName** (required): an open, loaded configuration project that becomes the base.
+- **baseProjectName** (required): an open, loaded configuration project that becomes the base. An unknown name is refused with "Base project 'X' not found"; take names from `list_projects`.
 - **confirm**: `true` applies; default `false` previews and changes nothing.
 
 ## Example
@@ -34,15 +34,18 @@ Nothing is adopted, removed or re-linked, by the preview or by the change. After
 
 - `missing`: delete the adopted object with `delete_metadata`, or add the same-named object to the new base.
 - `uuidDiffers` while `keepMappingByIds` is true: the platform refuses to apply the extension. `modify_metadata` with `name: "extendedConfigurationObject"` and `state: "Checked"` re-links the object to the new base object, `state: "None"` turns the link off; or set `keepMappingToExtendedConfigurationObjectsByIDs=false` on the configuration root.
+- After a re-link through `modify_metadata`, run `clean_project` on the extension (about 5 seconds) and only then read `get_project_errors` or preview again. The `markers` in the `modify_metadata` answer and `get_project_errors` right after the edit are stale; a `state: "None"` object still shows as `uuidDiffers` in a preview until the extension restarts.
 - Then compare the properties of the paired objects with `get_metadata_details` and `controlledMismatches=true`.
+- `adopted` counts the top-level objects and the languages only. EDT also reports errors for nested adopted objects (for example a form of an adopted catalog), and an error for an adopted language has Location `Configuration`; read them all with `get_project_errors`.
 
 ## The change
 
-`action: "changed"`, `restart: "completed"` once the extension has restarted and EDT has re-read the manifest. `manifestBase` is the `Base-Project` read back from the manifest. The same call with the old base undoes it.
+`action: "changed"`, `restart: "completed"` once the extension has restarted and EDT has re-read the manifest (usually 3 to 7 seconds). `manifestBase` is the `Base-Project` read back from the manifest. The same call with the old base undoes it.
 
 - `restart: "pending"`: the base is changed but the restart did not finish in 180 seconds. Do not call again; poll `list_projects` until the extension is ready.
-- `action: "unchanged"`: EDT and the manifest already name that base; nothing was done.
-- The manifest file changes on disk: commit or revert it together with the extension.
+- `action: "unchanged"`: EDT and the manifest already name that base; nothing was done. The answer still carries `adopted` and `applications` (`before` equals `after`).
+- The manifest file changes on disk: commit or revert it together with the extension. The warning appears only when the file content really differs from before the call (going back to the original base leaves it as it was).
+- While an adopted module has no counterpart in the new base, EDT may log a platform NullPointerException from `BslJavaValidator.checkModuleExtension`; it is harmless and not caused by this tool.
 - Applications and infobases: the tool does not rebind anything. If the extension has no applications of its own, `update_database` now uses those of the new base; check `get_applications` and the preview's warnings before updating a database. An update started from EDT's own UI is not visible to this tool.
 
 ## Refusals (nothing is changed)

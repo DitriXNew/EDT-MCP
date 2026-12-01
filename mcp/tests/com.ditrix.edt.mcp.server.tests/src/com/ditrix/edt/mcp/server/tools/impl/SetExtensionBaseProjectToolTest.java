@@ -55,6 +55,8 @@ public class SetExtensionBaseProjectToolTest
         boolean restartFailed;
         boolean started = true;
         boolean closed;
+        byte[] manifestBefore = "Base-Project: OldBase".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] manifestAfter = "Base-Project: NewBase".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         Collection<String> jobProjects;
         AppsView before = new AppsView(OLD, List.of("app1"), null);
         AppsView after = new AppsView(NEW, List.of("app2"), null);
@@ -64,6 +66,10 @@ public class SetExtensionBaseProjectToolTest
         public String baseRefusal(String b) { return NEW.equals(b) ? baseRefusal : OLD.equals(b) ? oldBaseRefusal : null; }
         public String runtimeBase(String e) { return runtime; }
         public String declaredBase(String e) { return declared; }
+        public byte[] manifestBytes(String e)
+        {
+            return log.contains("setParent") ? manifestAfter : manifestBefore;
+        }
         public String notReadyRefusal(String e, String b) { return notReady; }
         public String runningUpdateJob(Collection<String> p) { jobProjects = p; return runningJob; }
         public String unsavedRefusal(String e) { return unsaved; }
@@ -171,6 +177,71 @@ public class SetExtensionBaseProjectToolTest
         {
             assertTrue(key, out.has(key));
         }
+    }
+
+    private static boolean warnsAboutManifest(JsonObject o)
+    {
+        for (com.google.gson.JsonElement w : o.getAsJsonArray("warnings"))
+        {
+            if (w.getAsString().contains("PROJECT.PMF") && w.getAsString().contains("changed on disk"))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Test
+    public void manifestWarningOnlyWhenTheFileContentChanged()
+    {
+        Fake f = new Fake();
+        assertTrue(warnsAboutManifest(json(call(f, true))));
+
+        // moving back to the original base leaves the file byte for byte as it was
+        f = new Fake();
+        f.manifestAfter = f.manifestBefore.clone();
+        JsonObject o = json(call(f, true));
+        assertTrue(o.get("success").getAsBoolean());
+        assertEquals("changed", o.get("action").getAsString());
+        assertFalse(o.toString(), warnsAboutManifest(o));
+
+        // a file that cannot be read cannot be proven unchanged
+        f = new Fake();
+        f.manifestAfter = null;
+        assertTrue(warnsAboutManifest(json(call(f, true))));
+    }
+
+    @Test
+    public void unchangedAnswerReportsApplicationsBeforeAndAfter()
+    {
+        Fake f = new Fake();
+        f.runtime = NEW;
+        f.declared = NEW;
+        JsonObject applications = json(call(f, true)).getAsJsonObject("applications");
+        assertTrue(applications.has("before"));
+        assertTrue(applications.has("after"));
+        assertEquals(applications.get("before"), applications.get("after"));
+    }
+
+    @Test
+    public void missingBaseProjectNameHintsAtListProjects()
+    {
+        java.util.Map<String, String> params = new java.util.HashMap<>();
+        params.put("projectName", EXT);
+        String result = new SetExtensionBaseProjectTool().execute(params);
+        assertFalse(json(result).get("success").getAsBoolean());
+        assertTrue(result, result.contains("baseProjectName is required"));
+        assertTrue(result, result.contains("list_projects"));
+    }
+
+    @Test
+    public void unknownBaseIsNamedAsABase()
+    {
+        String message = SetExtensionBaseProjectTool.baseNotFoundMessage("NoSuchBase");
+        assertTrue(message, message.startsWith("Base project 'NoSuchBase' not found"));
+        assertTrue(message, message.contains("list_projects"));
+        String refusal = new SetExtensionBaseProjectTool.EdtPlatform().baseRefusal("NoSuchBase1062Absent");
+        assertEquals(SetExtensionBaseProjectTool.baseNotFoundMessage("NoSuchBase1062Absent"), refusal);
     }
 
     @Test

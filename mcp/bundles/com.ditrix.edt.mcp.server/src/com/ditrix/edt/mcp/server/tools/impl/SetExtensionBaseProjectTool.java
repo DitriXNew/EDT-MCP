@@ -2,7 +2,10 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -13,7 +16,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.Path;
 
 import com._1c.g5.v8.dt.core.platform.IConfigurationProject;
 import com._1c.g5.v8.dt.core.platform.IExtensionProject;
@@ -40,6 +45,7 @@ import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
 import com.ditrix.edt.mcp.server.utils.UnsavedModelContexts;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.e1c.g5.dt.applications.IApplication;
 
 /**
@@ -68,6 +74,10 @@ public class SetExtensionBaseProjectTool implements IMcpTool
     /** Deadline of one application listing. */
     static final long APPLICATIONS_TIMEOUT_MS = 10_000L;
 
+    /** Discovery suffix of a missing or unknown base project name. */
+    static final String BASE_DISCOVERY_HINT = ". Use list_projects to see the available configuration projects."; //$NON-NLS-1$
+
+    private static final Path MANIFEST_PATH = new Path("DT-INF/PROJECT.PMF"); //$NON-NLS-1$
     private static final String PENDING = "pending"; //$NON-NLS-1$
     private static final String NOTHING_CHANGED = " Nothing was changed."; //$NON-NLS-1$
 
@@ -132,7 +142,11 @@ public class SetExtensionBaseProjectTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String missing = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, KEY_BASE_PROJECT_NAME);
+        String missing = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
+        if (missing == null)
+        {
+            missing = JsonUtils.requireArgument(params, KEY_BASE_PROJECT_NAME, BASE_DISCOVERY_HINT);
+        }
         if (missing != null)
         {
             return missing;
@@ -202,6 +216,12 @@ public class SetExtensionBaseProjectTool implements IMcpTool
 
         /** The Base-Project declared in DT-INF/PROJECT.PMF, or null. */
         String declaredBase(String extension);
+
+        /**
+         * The bytes of DT-INF/PROJECT.PMF as they are on disk now, or null when the file cannot be read (the
+         * manifest is then reported as possibly changed).
+         */
+        byte[] manifestBytes(String extension);
 
         /** Refusal when the extension or the new base is not ready, else null. */
         String notReadyRefusal(String extension, String base);
@@ -297,6 +317,12 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         }
     }
 
+    /** The refusal for a base project that does not exist (the generic "Project not found" does not say which). */
+    static String baseNotFoundMessage(String base)
+    {
+        return "Base project '" + base + "' not found" + BASE_DISCOVERY_HINT; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     private static String refuse(String message)
     {
         return ToolResult.error(message.endsWith(NOTHING_CHANGED.trim()) ? message : message + NOTHING_CHANGED)
@@ -379,7 +405,10 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         AdoptedView adopted = readAdopted(request, platform);
         putAdopted(result, adopted);
         AppsView apps = platform.applications(request.projectName(), true);
-        result.put("applications", Map.of("after", appsJson(apps))); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, Object> applications = new LinkedHashMap<>();
+        applications.put("before", appsJson(apps)); //$NON-NLS-1$
+        applications.put("after", appsJson(apps)); //$NON-NLS-1$
+        result.put("applications", applications); //$NON-NLS-1$
         List<String> warnings = adoptedWarnings(adopted, request, true);
         result.put("warnings", warnings); //$NON-NLS-1$
         result.put("next", nextSteps(request, adopted)); //$NON-NLS-1$
@@ -588,13 +617,14 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             {
                 return refuse("EDT project services are unavailable; retry once EDT has started."); //$NON-NLS-1$
             }
+            byte[] manifestBefore = platform.manifestBytes(extension);
             JobOutcome job = platform.setParent(extension, base, SET_PARENT_TIMEOUT_MS);
             String notApplied = interpretSetParent(job, extension, base, state, platform);
             if (notApplied != null)
             {
                 return notApplied;
             }
-            return afterChange(request, state, before, previous, restart, deadline, platform);
+            return afterChange(request, state, before, previous, restart, deadline, platform, manifestBefore);
         }
         catch (RuntimeException e)
         {
@@ -672,7 +702,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
     }
 
     private static String afterChange(Request request, State state, AppsView before, String previous,
-        Restart restart, long deadline, Platform platform)
+        Restart restart, long deadline, Platform platform, byte[] manifestBefore)
     {
         String extension = request.projectName();
         String base = request.baseProjectName();
@@ -729,8 +759,13 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                 + "' but EDT is still restarting it: do not call again; wait until list_projects shows '" //$NON-NLS-1$
                 + extension + "' ready."); //$NON-NLS-1$
         }
-        warnings.add("DT-INF/PROJECT.PMF of '" + extension + "' changed on disk; commit or revert it with the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + "extension."); //$NON-NLS-1$
+        byte[] manifestAfter = platform.manifestBytes(extension);
+        // Only a real difference is worth a warning: moving back to the original base leaves the file as it was.
+        if (manifestBefore == null || manifestAfter == null || !Arrays.equals(manifestBefore, manifestAfter))
+        {
+            warnings.add("DT-INF/PROJECT.PMF of '" + extension + "' changed on disk; commit or revert it with the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "extension."); //$NON-NLS-1$
+        }
         result.put("warnings", warnings); //$NON-NLS-1$
         return result.toJson();
     }
@@ -800,6 +835,10 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         @Override
         public String baseRefusal(String base)
         {
+            if (WorkspacePaths.projectNameProblem(base) != null || !ProjectContext.of(base).exists())
+            {
+                return baseNotFoundMessage(base);
+            }
             java.util.concurrent.atomic.AtomicReference<IProject> resolved =
                 new java.util.concurrent.atomic.AtomicReference<>();
             String refusal = ProjectImportValidation.validateConfigurationBase(base, "extension", resolved); //$NON-NLS-1$
@@ -825,6 +864,21 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         public String declaredBase(String extension)
         {
             return ExtensionOriginUtils.declaredBaseProjectName(ProjectContext.of(extension).project());
+        }
+
+        @Override
+        public byte[] manifestBytes(String extension)
+        {
+            try
+            {
+                IFile file = ProjectContext.of(extension).project().getFile(MANIFEST_PATH);
+                java.nio.file.Path location = file.getLocation() == null ? null : file.getLocation().toFile().toPath();
+                return location == null || !Files.isRegularFile(location) ? null : Files.readAllBytes(location);
+            }
+            catch (IOException | RuntimeException e)
+            {
+                return null;
+            }
         }
 
         @Override
