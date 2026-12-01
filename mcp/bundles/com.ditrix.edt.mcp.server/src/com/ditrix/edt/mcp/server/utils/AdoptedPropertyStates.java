@@ -77,7 +77,13 @@ public final class AdoptedPropertyStates
     /** A property value as read: what it is (attributes only) and how it is shown. */
     record Snap(Object value, String text, boolean comparable) { }
 
-    /** One planned change of one property. */
+    /**
+     * One requested property, as decided by {@link #step}: the state it had ({@code from}), the state asked
+     * for ({@code to}), what the base held for a Checked request ({@code baseValue}, {@code baseText}) and
+     * what follows from them - whether it changes, whether the base value is copied, and the note of the
+     * answer. A step is a function of what the object and the base held when it was decided, so
+     * {@link #confirm} decides it again in the write transaction and takes only an equal record.
+     */
     public record Step(String property, MdPropertyState from, MdPropertyState to, boolean copyValue,
         Object baseValue, String note, boolean changed, String baseText)
     {
@@ -94,11 +100,13 @@ public final class AdoptedPropertyStates
     {
         private final List<Step> steps;
         private final String error;
+        private final String fqn;
 
-        private Plan(List<Step> steps, String error)
+        private Plan(List<Step> steps, String error, String fqn)
         {
             this.steps = steps;
             this.error = error;
+            this.fqn = fqn;
         }
 
         /** @return why the call is refused, or {@code null} */
@@ -349,15 +357,10 @@ public final class AdoptedPropertyStates
     static Plan plan(IProject project, MdObject target, String fqn, Version version, List<Request> requests, // NOSONAR the call's context
         AdoptedPropertyRouter.Environment env, BaseReader reader)
     {
-        if (target.getObjectBelonging() != ObjectBelonging.ADOPTED)
+        String stateless = stateless(target);
+        if (stateless != null)
         {
-            return refused(fqn, "the object is not adopted from a base configuration, and only an adopted " //$NON-NLS-1$
-                + "object's properties have a control state. Nothing was changed."); //$NON-NLS-1$
-        }
-        if (target.getExtension() == null)
-        {
-            return refused(fqn, "the object has no extension block in its .mdo, so there is no state to set. " //$NON-NLS-1$
-                + "Nothing was changed."); //$NON-NLS-1$
+            return refused(fqn, stateless + ". Nothing was changed."); //$NON-NLS-1$
         }
         Map<String, EAttribute> states = stateFeatures(target);
         List<Prepared> prepared = new ArrayList<>();
@@ -366,42 +369,63 @@ public final class AdoptedPropertyStates
             Prepared one = prepare(target, fqn, version, request, states, env);
             if (one.error != null)
             {
-                return new Plan(List.of(), one.error);
+                return new Plan(List.of(), one.error, fqn);
             }
             prepared.add(one);
         }
-        List<EStructuralFeature> toRead = prepared.stream()
-            .filter(one -> one.request.state() == MdPropertyState.CHECKED)
-            .map(one -> one.feature).toList();
-        Map<String, Snap> base = Map.of();
-        if (!toRead.isEmpty())
+        BaseValue<Map<String, Snap>> base = baseOfChecked(project, target, prepared, reader);
+        if (base.status() != BaseRead.Status.FOUND)
         {
-            BaseValue<Map<String, Snap>> read = reader.read(project, target, toRead);
-            if (read.status() != BaseRead.Status.FOUND)
-            {
-                return refused(fqn, "Checked copies the base configuration's value, and it cannot be read: " //$NON-NLS-1$
-                    + read.statusText() + ". Nothing was changed."); //$NON-NLS-1$
-            }
-            base = read.value();
+            return refused(fqn, "Checked copies the base configuration's value, and it cannot be read: " //$NON-NLS-1$
+                + base.statusText() + ". Nothing was changed."); //$NON-NLS-1$
         }
         List<Step> steps = new ArrayList<>();
         for (Prepared one : prepared)
         {
-            Step step = step(target, fqn, one, base);
+            Step step = step(target, fqn, one, base.value());
             if (step.note().startsWith(REFUSED))
             {
-                return new Plan(List.of(), step.note().substring(REFUSED.length()));
+                return new Plan(List.of(), step.note().substring(REFUSED.length()), fqn);
             }
             steps.add(step);
         }
-        return new Plan(steps, null);
+        return new Plan(steps, null, fqn);
+    }
+
+    /** Why an object has no property states to set, or {@code null}: it is adopted and has an extension block. */
+    private static String stateless(MdObject target)
+    {
+        if (target.getObjectBelonging() != ObjectBelonging.ADOPTED)
+        {
+            return "the object is not adopted from a base configuration, and only an adopted object's " //$NON-NLS-1$
+                + "properties have a control state"; //$NON-NLS-1$
+        }
+        if (target.getExtension() == null)
+        {
+            return "the object has no extension block in its .mdo, so there is no state to set"; //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /**
+     * The base values of the properties requested as Checked - the one state that is decided against the
+     * base. Nothing is read, and the answer is an empty FOUND, when no request is Checked.
+     */
+    private static BaseValue<Map<String, Snap>> baseOfChecked(IProject project, MdObject target,
+        List<Prepared> prepared, BaseReader reader)
+    {
+        List<EStructuralFeature> toRead = prepared.stream()
+            .filter(one -> one.request.state() == MdPropertyState.CHECKED)
+            .map(one -> one.feature).toList();
+        return toRead.isEmpty() ? new BaseValue<>(BaseRead.Status.FOUND, null, Map.of())
+            : reader.read(project, target, toRead);
     }
 
     private static final String REFUSED = "\u0000refused:"; //$NON-NLS-1$
 
     private static Plan refused(String fqn, String why)
     {
-        return new Plan(List.of(), "The properties' states of " + fqn + " were not changed: " + why); //$NON-NLS-1$ //$NON-NLS-2$
+        return new Plan(List.of(), "The properties' states of " + fqn + " were not changed: " + why, fqn); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private record Prepared(Request request, EStructuralFeature feature, EAttribute stateFeature,
@@ -472,6 +496,10 @@ public final class AdoptedPropertyStates
         return new Prepared(request, null, null, null, "Property states were not changed: " + why); //$NON-NLS-1$
     }
 
+    /**
+     * Decides one request from what the object and the base hold right now. It is the only place a step is
+     * decided: by {@link #plan} in the read preparation and again by {@link #confirm} in the write transaction.
+     */
     private static Step step(MdObject target, String fqn, Prepared one, Map<String, Snap> base)
     {
         String name = one.feature.getName();
@@ -501,9 +529,10 @@ public final class AdoptedPropertyStates
                 return refusedStep(one, name, "its value cannot be compared with the base configuration's. " //$NON-NLS-1$
                     + "Nothing was changed."); //$NON-NLS-1$
             }
+            boolean same = sameAsBase(one.feature, own, baseSnap);
             if (one.feature instanceof EReference)
             {
-                if (!Objects.equals(own.text(), baseSnap.text()))
+                if (!same)
                 {
                     return refusedStep(one, name, "it refers to " + own.text() + ", the base configuration's " //$NON-NLS-1$ //$NON-NLS-2$
                         + "refers to " + baseSnap.text() + ", and a reference of another project's model " //$NON-NLS-1$ //$NON-NLS-2$
@@ -519,7 +548,6 @@ public final class AdoptedPropertyStates
                 return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " is now Checked; its " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + "value (" + own.text() + ") already is the base configuration's.", true, baseSnap.text()); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            boolean same = Objects.equals(own.value(), baseSnap.value());
             if (to == from)
             {
                 // already Checked: only a value that drifted from the base is repaired, by copying the base's
@@ -581,19 +609,9 @@ public final class AdoptedPropertyStates
     // ================================ applying ================================
 
     /**
-     * Applies a plan to the object inside the write transaction: for Checked the base value is copied in
-     * first and then the state is set; every other state is only set.
-     *
-     * @param applyTo the object, re-fetched in the write transaction
-     * @param plan the plan
-     * @param access EDT's adopted-property access
+     * The plan cannot be confirmed in the write transaction: the object or the base changed since it was
+     * planned, or the base can no longer be read. Nothing was written.
      */
-    public static void apply(EObject applyTo, Plan plan, IMdAdoptedPropertyAccess access)
-    {
-        apply(null, applyTo, plan, access, null);
-    }
-
-    /** The plan no longer matches the object in the write transaction: something changed it since. */
     public static final class ConcurrentChangeException extends IllegalStateException
     {
         private static final long serialVersionUID = 1L;
@@ -605,37 +623,29 @@ public final class AdoptedPropertyStates
     }
 
     /**
-     * {@link #apply(EObject, Plan, IMdAdoptedPropertyAccess)} that first re-checks, inside the write
-     * transaction and before anything is touched, that every changing step still starts from the state the
-     * plan saw and - for every step to Checked, copying or not - that the base value is still the one the plan
-     * saw.
+     * Applies a plan to the object inside the write transaction: for Checked the base value is copied in
+     * first and then the state is set; every other state is only set. Nothing is touched before the whole
+     * plan is {@linkplain #confirm confirmed} on the object of the transaction.
      *
      * @param project the extension project, for re-reading the base
      * @param applyTo the object, re-fetched in the write transaction
      * @param plan the plan
      * @param access EDT's adopted-property access
-     * @param reader re-reads the base values; {@code null} skips the base check
-     * @throws ConcurrentChangeException when the object or the base changed since the plan
+     * @param reader re-reads the base values of the Checked steps
+     * @throws ConcurrentChangeException when a requested step is no longer what the plan holds
      */
     public static void apply(IProject project, EObject applyTo, Plan plan, IMdAdoptedPropertyAccess access, // NOSONAR the call's context
         BaseReader reader)
     {
-        if (!(applyTo instanceof MdObject) || ((MdObject)applyTo).getExtension() == null)
+        List<Prepared> bound = confirm(project, applyTo, plan, reader);
+        for (int i = 0; i < bound.size(); i++)
         {
-            throw new IllegalStateException("The object has no extension block in the write transaction"); //$NON-NLS-1$
-        }
-        verifyUnchanged(project, (MdObject)applyTo, plan, reader);
-        for (Step step : plan.steps())
-        {
+            Step step = plan.steps().get(i);
             if (!step.changed())
             {
                 continue;
             }
-            EStructuralFeature feature = findFeature((MdObject)applyTo, step.property());
-            if (feature == null)
-            {
-                throw new IllegalStateException("Property not found in the write transaction: " + step.property()); //$NON-NLS-1$
-            }
+            EStructuralFeature feature = bound.get(i).feature;
             if (step.copyValue())
             {
                 if (step.baseValue() == null)
@@ -659,66 +669,88 @@ public final class AdoptedPropertyStates
         }
     }
 
-    /** Production re-check for {@link #apply(IProject, EObject, Plan, IMdAdoptedPropertyAccess, BaseReader)}. */
+    /** {@link #apply(IProject, EObject, Plan, IMdAdoptedPropertyAccess, BaseReader)} with the production reader. */
     public static void apply(IProject project, EObject applyTo, Plan plan, IMdAdoptedPropertyAccess access)
     {
         apply(project, applyTo, plan, access, PLATFORM_READER);
     }
 
-    private static void verifyUnchanged(IProject project, MdObject owner, Plan plan, BaseReader reader)
+    /**
+     * The one re-check of the write transaction. Every requested step - one that changes the object and one
+     * that leaves it as it is alike - is decided again by the same {@link #step} that planned it, from the
+     * object of the transaction and, for Checked, from the base read again, and has to come out as the same
+     * record. A step is a function of the property's state, of the extension's own value and, for Checked, of
+     * the base's value, so an equal step means that what the answer says about the property ("already has
+     * the state", "is now", "was copied") holds for the object that is written. Any difference refuses the
+     * whole call before anything is touched.
+     *
+     * <p>The states EDT offers ({@link #prepare}) are not asked again: in EDT 2026.2 (md.extension 4.2.2) they
+     * are a table per runtime version keyed by the feature, which the provider's delegates answer without
+     * reading the object, so nothing the object holds can change them.</p>
+     *
+     * <p>What this cannot close is the gap between the base read here and the commit of the extension's
+     * transaction. The base is another BM model: keeping its read transaction open across this commit would
+     * nest the transactions of two models in a lock order nothing else in the plug-in takes. A base edit
+     * that lands in that gap is what EDT's validator and the state rows report afterwards (MISMATCH).</p>
+     *
+     * @return each step's property bound to the object of the transaction, in the order of the steps
+     */
+    private static List<Prepared> confirm(IProject project, EObject applyTo, Plan plan, BaseReader reader)
     {
+        if (!(applyTo instanceof MdObject) || stateless((MdObject)applyTo) != null)
+        {
+            throw new ConcurrentChangeException("the object is no longer an adopted object with an extension " //$NON-NLS-1$
+                + "block, nothing changed"); //$NON-NLS-1$
+        }
+        MdObject owner = (MdObject)applyTo;
         Map<String, EAttribute> states = stateFeatures(owner);
-        List<EStructuralFeature> toRead = new ArrayList<>();
-        boolean writes = plan.steps().stream().anyMatch(Step::changed);
+        List<Prepared> bound = new ArrayList<>();
         for (Step step : plan.steps())
         {
-            // an unchanged Checked step is rechecked too when the batch writes: it was asked for, and the batch
-            // must not commit while it no longer holds
-            if (!step.changed() && !(writes && step.to() == MdPropertyState.CHECKED && step.baseText() != null))
-            {
-                continue;
-            }
             EStructuralFeature feature = findFeature(owner, step.property());
             EAttribute stateFeature = feature == null ? null : states.get(feature.getName());
-            if (stateFeature == null || currentState(owner, stateFeature) != step.from())
+            if (stateFeature == null)
             {
-                throw new ConcurrentChangeException("'" + step.property() + "' changed concurrently, nothing changed"); //$NON-NLS-1$ //$NON-NLS-2$
+                throw new ConcurrentChangeException("'" + step.property() + "' no longer has a control state, " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "nothing changed"); //$NON-NLS-1$
             }
-            if (step.copyValue() || step.to() == MdPropertyState.CHECKED)
-            {
-                // every Checked step, copying or not: its value was planned against a base that may change
-                toRead.add(feature);
-            }
+            bound.add(new Prepared(new Request(step.property(), step.to()), feature, stateFeature,
+                currentState(owner, stateFeature), null));
         }
-        if (toRead.isEmpty() || reader == null)
+        BaseValue<Map<String, Snap>> base = baseOfChecked(project, owner, bound, reader);
+        if (base.status() != BaseRead.Status.FOUND)
         {
-            return;
+            // a failed read is not a changed value: say what failed
+            throw new ConcurrentChangeException("the base configuration's value cannot be read again (" //$NON-NLS-1$
+                + base.statusText() + "), nothing changed"); //$NON-NLS-1$
         }
-        BaseValue<Map<String, Snap>> read = reader.read(project, owner, toRead);
-        for (EStructuralFeature feature : toRead)
+        for (int i = 0; i < bound.size(); i++)
         {
-            Step step = plan.steps().stream().filter(one -> one.property().equals(feature.getName())).findFirst()
-                .orElseThrow();
-            Snap base = read.status() == BaseRead.Status.FOUND ? read.value().get(feature.getName()) : null;
-            if (base == null || step.copyValue() && !Objects.equals(base.value(), step.baseValue())
-                || step.baseText() != null && !Objects.equals(base.text(), step.baseText()))
+            Step planned = plan.steps().get(i);
+            Step now = step(owner, plan.fqn, bound.get(i), base.value());
+            if (!now.equals(planned))
             {
-                throw new ConcurrentChangeException("the base value of '" + step.property() //$NON-NLS-1$
-                    + "' changed concurrently, nothing changed"); //$NON-NLS-1$
-            }
-            if (!step.copyValue())
-            {
-                // no copy: the control holds only while the extension's own value equals the reread base's
-                Snap own = snapshot(owner, feature);
-                boolean equal = own.comparable() && (feature instanceof EReference
-                    ? Objects.equals(own.text(), base.text()) : Objects.equals(own.value(), base.value()));
-                if (!equal)
-                {
-                    throw new ConcurrentChangeException("the value of '" + step.property() //$NON-NLS-1$
-                        + "' changed concurrently, nothing changed"); //$NON-NLS-1$
-                }
+                throw new ConcurrentChangeException(drift(planned, now, base.value().get(planned.property()))
+                    + " changed concurrently, nothing changed"); //$NON-NLS-1$
             }
         }
+        return bound;
+    }
+
+    /** What of a step is no longer as planned: its state, the base's value, or a value its note reports. */
+    private static String drift(Step planned, Step now, Snap base)
+    {
+        if (now.from() != planned.from())
+        {
+            return "the state of '" + planned.property() + "' (" + planned.from().getName() + " when the call " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "was planned, " + now.from().getName() + " now)"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (planned.to() == MdPropertyState.CHECKED
+            && (base == null || !Objects.equals(base.text(), planned.baseText())))
+        {
+            return "the base value of '" + planned.property() + "'"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return "a value reported for '" + planned.property() + "'"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ================================ reading ================================
@@ -775,8 +807,7 @@ public final class AdoptedPropertyStates
             if (state == MdPropertyState.CHECKED)
             {
                 status = baseSnap == null || !baseSnap.comparable() || !own.comparable() ? Status.UNAVAILABLE
-                    : Objects.equals(own.value() != null ? own.value() : own.text(),
-                        baseSnap.value() != null ? baseSnap.value() : baseSnap.text()) ? Status.MATCH : Status.MISMATCH;
+                    : sameAsBase(feature, own, baseSnap) ? Status.MATCH : Status.MISMATCH;
             }
             rows.add(new Row(name, controlled, baseText, status, false));
         }
@@ -809,6 +840,17 @@ public final class AdoptedPropertyStates
             return new Snap(null, name == null ? "-" : name, name != null); //$NON-NLS-1$
         }
         return new Snap(null, "(unresolved)", false); //$NON-NLS-1$
+    }
+
+    /**
+     * Whether the extension's value is the base's - the one comparison behind a Checked step and a Checked
+     * row: a reference by the name(s) it shows (the two sides are objects of different models), anything
+     * else by value.
+     */
+    private static boolean sameAsBase(EStructuralFeature feature, Snap own, Snap base)
+    {
+        return feature instanceof EReference ? Objects.equals(own.text(), base.text())
+            : Objects.equals(own.value(), base.value());
     }
 
     /** A many-valued property: attributes compare as lists, references as lists of names; shown joined. */

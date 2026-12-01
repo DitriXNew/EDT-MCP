@@ -134,15 +134,16 @@ public class AdoptedPropertyStatesTest
     public void testNoneNeedsNoBaseAndKeepsTheValue()
     {
         Configuration root = root(MdPropertyState.CHECKED);
-        AdoptedPropertyStates.Plan plan = plan(root, platform(), (p, a, f) ->
+        AdoptedPropertyStates.BaseReader noBase = (p, a, f) ->
         {
             throw new AssertionError("None reads no base value"); //$NON-NLS-1$
-        }, "compatibilityMode", "None"); //$NON-NLS-1$ //$NON-NLS-2$
+        };
+        AdoptedPropertyStates.Plan plan = plan(root, platform(), noBase, "compatibilityMode", "None"); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull(plan.error(), plan.error());
         assertTrue(plan.changes());
         assertEquals(List.of("compatibilityMode"), plan.changedNames()); //$NON-NLS-1$
         FakeAccess access = new FakeAccess();
-        AdoptedPropertyStates.apply(root, plan, access);
+        AdoptedPropertyStates.apply(null, root, plan, access, noBase);
         assertEquals(List.of("setPropertyState compatibilityMode NONE"), access.calls); //$NON-NLS-1$
         assertEquals(MdPropertyState.NONE, AdoptedPropertyRouter.stateOf(root, COMPAT));
         assertEquals(literal(COMPAT, 1), root.eGet(COMPAT));
@@ -157,7 +158,7 @@ public class AdoptedPropertyStatesTest
         assertNull(plan.error(), plan.error());
         assertTrue(plan.notes().get(0), plan.notes().get(0).contains("was copied into the extension"));
         FakeAccess access = new FakeAccess();
-        AdoptedPropertyStates.apply(root, plan, access);
+        AdoptedPropertyStates.apply(null, root, plan, access, baseHolding(literal(COMPAT, 0)));
         assertEquals(literal(COMPAT, 0), root.eGet(COMPAT));
         assertEquals(MdPropertyState.CHECKED, AdoptedPropertyRouter.stateOf(root, COMPAT));
         assertEquals(List.of("setPropertyState compatibilityMode CHECKED"), access.calls); //$NON-NLS-1$
@@ -353,7 +354,7 @@ public class AdoptedPropertyStatesTest
         assertNull(plan.error(), plan.error());
         assertTrue(plan.steps().get(0).copyValue());
         assertEquals(baseId, plan.steps().get(0).baseValue());
-        AdoptedPropertyStates.apply(root, plan, new FakeAccess());
+        AdoptedPropertyStates.apply(null, root, plan, new FakeAccess(), readingFrom(base));
         assertEquals("the by-ID link is restored, not unset", baseId, root.getExtendedConfigurationObject()); //$NON-NLS-1$
 
         List<Row> rows = AdoptedPropertyStates.stateRows(null, root, readingFrom(base)).stream()
@@ -416,7 +417,7 @@ public class AdoptedPropertyStatesTest
         FakeAccess access = new FakeAccess();
         try
         {
-            AdoptedPropertyStates.apply(null, root, plan, access, null);
+            AdoptedPropertyStates.apply(null, root, plan, access, baseHolding(null));
             org.junit.Assert.fail("a state that changed since the plan must be refused"); //$NON-NLS-1$
         }
         catch (AdoptedPropertyStates.ConcurrentChangeException e)
@@ -466,7 +467,7 @@ public class AdoptedPropertyStatesTest
         assertNull(plan.error(), plan.error());
         assertTrue(plan.steps().get(0).copyValue());
         FakeAccess access = new FakeAccess();
-        AdoptedPropertyStates.apply(root, plan, access);
+        AdoptedPropertyStates.apply(null, root, plan, access, readingFrom(base));
         assertEquals(base.getUsePurposes(), root.getUsePurposes());
         assertEquals(List.of("setPropertyState usePurposes CHECKED"), access.calls); //$NON-NLS-1$
 
@@ -579,5 +580,175 @@ public class AdoptedPropertyStatesTest
         assertTrue(access.calls.isEmpty());
         AdoptedPropertyStates.apply(null, root, plan, access, baseHolding(literal(COMPAT, 1)));
         assertFalse(access.calls.isEmpty());
+    }
+
+    // ==================== #1063 review: the write confirms every requested step ====================
+
+    private static AdoptedPropertyStates.Plan planBatch(Configuration root, FakePlatform platform,
+        AdoptedPropertyStates.BaseReader reader, String... entries)
+    {
+        AdoptedPropertyStates.Parsed parsed = AdoptedPropertyStates.parse(props(entries));
+        assertNull(parsed.error(), parsed.error());
+        AdoptedPropertyStates.Plan plan = AdoptedPropertyStates.plan(null, root, "Configuration", //$NON-NLS-1$
+            Version.V8_3_24, parsed.requests(), platform, reader);
+        assertNull(plan.error(), plan.error());
+        return plan;
+    }
+
+    /** Applies a plan that no longer holds: the refusal's message, after checking that nothing was set. */
+    private static String refusedApply(Configuration root, AdoptedPropertyStates.Plan plan,
+        AdoptedPropertyStates.BaseReader reader)
+    {
+        FakeAccess access = new FakeAccess();
+        try
+        {
+            AdoptedPropertyStates.apply(null, root, plan, access, reader);
+        }
+        catch (AdoptedPropertyStates.ConcurrentChangeException e)
+        {
+            assertTrue(access.calls.toString(), access.calls.isEmpty());
+            return e.getMessage();
+        }
+        throw new AssertionError("the plan no longer holds, so the whole call must be refused"); //$NON-NLS-1$
+    }
+
+    /** An adopted root that controls its compatibility mode and holds {@code held} for the interface one. */
+    private static Configuration rootHolding(MdPropertyState held)
+    {
+        Configuration root = root(MdPropertyState.CHECKED);
+        ((ConfigurationExtension)root.getExtension()).setInterfaceCompatibilityMode(held);
+        return root;
+    }
+
+    @Test
+    public void testApplyRechecksTheStateOfEveryUnchangedStepWhenTheBatchWrites()
+    {
+        FakePlatform platform = platform().propertyTypes(INTERFACE, MdPropertyType.CHECKABLE_OR_EXTENSIBLE,
+            MdPropertyType.CHECKABLE_OR_NOTIFY);
+        for (MdPropertyState held : List.of(MdPropertyState.NONE, MdPropertyState.EXTENDED, MdPropertyState.NOTIFY))
+        {
+            // the changing step comes first: nothing of it may be written before the whole plan is confirmed
+            String[] batch = { "{name:'compatibilityMode', state:'None'}", //$NON-NLS-1$
+                "{name:'interfaceCompatibilityMode', state:'" + held.getName() + "'}" }; //$NON-NLS-1$ //$NON-NLS-2$
+
+            Configuration steady = rootHolding(held);
+            AdoptedPropertyStates.Plan steadyPlan = planBatch(steady, platform, baseHolding(null), batch);
+            assertTrue(steadyPlan.steps().get(0).changed());
+            assertFalse(held.getName(), steadyPlan.steps().get(1).changed());
+            assertTrue(steadyPlan.notes().get(1),
+                steadyPlan.notes().get(1).contains("already has the state " + held.getName())); //$NON-NLS-1$
+            FakeAccess access = new FakeAccess();
+            AdoptedPropertyStates.apply(null, steady, steadyPlan, access, baseHolding(null));
+            assertEquals(held.getName(), List.of("setPropertyState compatibilityMode NONE"), access.calls); //$NON-NLS-1$
+
+            // the state the answer would call "already ..." changes between the plan and the write
+            Configuration drifted = rootHolding(held);
+            AdoptedPropertyStates.Plan plan = planBatch(drifted, platform, baseHolding(null), batch);
+            ((ConfigurationExtension)drifted.getExtension()).setInterfaceCompatibilityMode(MdPropertyState.CHECKED);
+            String refusal = refusedApply(drifted, plan, baseHolding(null));
+            assertTrue(refusal, refusal.contains("the state of 'interfaceCompatibilityMode'") //$NON-NLS-1$
+                && refusal.contains(held.getName() + " when the call was planned, Checked now") //$NON-NLS-1$
+                && refusal.contains("changed concurrently, nothing changed")); //$NON-NLS-1$
+            assertEquals(held.getName(), MdPropertyState.CHECKED, AdoptedPropertyRouter.stateOf(drifted, COMPAT));
+        }
+    }
+
+    @Test
+    public void testApplyRefusesAStateOnlyStepWhoseReportedValueChanged()
+    {
+        Configuration root = root(MdPropertyState.CHECKED);
+        AdoptedPropertyStates.Plan plan = planBatch(root, platform(), baseHolding(null),
+            "{name:'compatibilityMode', state:'None'}"); //$NON-NLS-1$
+        assertTrue(plan.notes().get(0), plan.notes().get(0).contains("drops the stored value")); //$NON-NLS-1$
+        // the value the note names is replaced after planning; the state stays as planned
+        root.eSet(COMPAT, literal(COMPAT, 2));
+        String refusal = refusedApply(root, plan, baseHolding(null));
+        assertTrue(refusal, refusal.contains("a value reported for 'compatibilityMode'") //$NON-NLS-1$
+            && refusal.contains("changed concurrently, nothing changed")); //$NON-NLS-1$
+        assertEquals(MdPropertyState.CHECKED, AdoptedPropertyRouter.stateOf(root, COMPAT));
+    }
+
+    @Test
+    public void testApplyRefusesACopyingCheckedStepWhoseOwnValueChanged()
+    {
+        Configuration root = root(MdPropertyState.NONE);
+        AdoptedPropertyStates.Plan plan = planBatch(root, platform(), baseHolding(literal(COMPAT, 0)),
+            "{name:'compatibilityMode', state:'Checked'}"); //$NON-NLS-1$
+        assertTrue(plan.steps().get(0).copyValue());
+        // the value the copy would overwrite, and the note calls "it held", is replaced after planning
+        root.eSet(COMPAT, literal(COMPAT, 2));
+        String refusal = refusedApply(root, plan, baseHolding(literal(COMPAT, 0)));
+        assertTrue(refusal, refusal.contains("a value reported for 'compatibilityMode'") //$NON-NLS-1$
+            && refusal.contains("changed concurrently, nothing changed")); //$NON-NLS-1$
+        assertEquals("the concurrent value is not overwritten", literal(COMPAT, 2), root.eGet(COMPAT)); //$NON-NLS-1$
+        assertEquals(MdPropertyState.NONE, AdoptedPropertyRouter.stateOf(root, COMPAT));
+    }
+
+    @Test
+    public void testApplyRefusesAnUnchangedCheckedStepWhoseOwnValueChanged()
+    {
+        Configuration root = root(MdPropertyState.CHECKED);
+        AdoptedPropertyStates.Plan plan = planBatch(root, platform(), baseHolding(literal(COMPAT, 1)),
+            "{name:'compatibilityMode', state:'Checked'}", //$NON-NLS-1$
+            "{name:'interfaceCompatibilityMode', state:'Notify'}"); //$NON-NLS-1$
+        assertFalse(plan.steps().get(0).changed());
+        assertTrue(plan.steps().get(1).changed());
+        root.eSet(COMPAT, literal(COMPAT, 2));
+        String refusal = refusedApply(root, plan, baseHolding(literal(COMPAT, 1)));
+        assertTrue(refusal, refusal.contains("'compatibilityMode'") //$NON-NLS-1$
+            && refusal.contains("changed concurrently, nothing changed")); //$NON-NLS-1$
+        assertEquals(literal(COMPAT, 2), root.eGet(COMPAT));
+    }
+
+    @Test
+    public void testApplySaysTheBaseCannotBeReadAgainInsteadOfChanged()
+    {
+        Configuration root = root(MdPropertyState.NONE);
+        AdoptedPropertyStates.Plan plan = planBatch(root, platform(), baseHolding(literal(COMPAT, 1)),
+            "{name:'compatibilityMode', state:'Checked'}"); //$NON-NLS-1$
+        String notReady = refusedApply(root, plan,
+            (p, a, f) -> new BaseValue<>(BaseRead.Status.BASE_NOT_READY, null, null));
+        assertTrue(notReady, notReady.contains("cannot be read again") && notReady.contains("base project")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("a failed read is not a changed value: " + notReady, notReady.contains("changed concurrently")); //$NON-NLS-1$ //$NON-NLS-2$
+        String failed = refusedApply(root, plan,
+            (p, a, f) -> new BaseValue<>(BaseRead.Status.UNAVAILABLE, "the read broke", null)); //$NON-NLS-1$
+        assertTrue(failed, failed.contains("cannot be read again") && failed.contains("the read broke")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(failed, failed.contains("changed concurrently")); //$NON-NLS-1$
+        assertEquals(MdPropertyState.NONE, AdoptedPropertyRouter.stateOf(root, COMPAT));
+    }
+
+    @Test
+    public void testApplyRefusesAnObjectThatIsNoLongerAdoptedOrLostItsBlock()
+    {
+        Configuration notAdopted = root(MdPropertyState.CHECKED);
+        AdoptedPropertyStates.Plan plan = planBatch(notAdopted, platform(), baseHolding(null),
+            "{name:'compatibilityMode', state:'None'}"); //$NON-NLS-1$
+        notAdopted.setObjectBelonging(ObjectBelonging.NATIVE);
+        String refusal = refusedApply(notAdopted, plan, baseHolding(null));
+        assertTrue(refusal, refusal.contains("no longer an adopted object")); //$NON-NLS-1$
+        assertEquals(MdPropertyState.CHECKED, AdoptedPropertyRouter.stateOf(notAdopted, COMPAT));
+
+        Configuration noBlock = root(MdPropertyState.CHECKED);
+        AdoptedPropertyStates.Plan second = planBatch(noBlock, platform(), baseHolding(null),
+            "{name:'compatibilityMode', state:'None'}"); //$NON-NLS-1$
+        noBlock.setExtension(null);
+        String lost = refusedApply(noBlock, second, baseHolding(null));
+        assertTrue(lost, lost.contains("no longer an adopted object")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testACheckedReferenceRowIsComparedByNameLikeThePlan()
+    {
+        Configuration root = root(MdPropertyState.NONE);
+        ((ConfigurationExtension)root.getExtension()).setDefaultLanguage(MdPropertyState.CHECKED);
+        com._1c.g5.v8.dt.metadata.mdclass.Language english = MdClassFactory.eINSTANCE.createLanguage();
+        english.setName("English"); //$NON-NLS-1$
+        root.setDefaultLanguage(english);
+        AdoptedPropertyStates.BaseReader sameName = (p, a, f) -> new BaseValue<>(BaseRead.Status.FOUND, null,
+            Map.of("defaultLanguage", new AdoptedPropertyStates.Snap(null, "English", true))); //$NON-NLS-1$ //$NON-NLS-2$
+        AdoptedPropertyStates.BaseReader otherName = (p, a, f) -> new BaseValue<>(BaseRead.Status.FOUND, null,
+            Map.of("defaultLanguage", new AdoptedPropertyStates.Snap(null, "Russian", true))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(Status.MATCH, AdoptedPropertyStates.stateRows(null, root, sameName).get(0).status());
+        assertEquals(Status.MISMATCH, AdoptedPropertyStates.stateRows(null, root, otherName).get(0).status());
     }
 }

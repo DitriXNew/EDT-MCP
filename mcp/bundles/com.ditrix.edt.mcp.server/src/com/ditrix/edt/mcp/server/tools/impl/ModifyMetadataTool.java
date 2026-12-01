@@ -1407,7 +1407,9 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
      * extension or on any adopted object (issues #1063 / #1062). It is a write of its own, not a value write:
      * it decides everything in the read preparation ({@link AdoptedPropertyStates#plan}), then sets the
      * states in ONE BM write transaction through EDT's {@code IMdAdoptedPropertyAccess} - Checked after the
-     * base value was copied in - and exports the object's top object.
+     * base value was copied in - and exports the object's top object. The write transaction first decides
+     * every requested step again and refuses the whole call when one differs from the plan, so the answer is
+     * true of each of them; a call that changes nothing answers from the read preparation and writes nothing.
      */
     private String modifyPropertyStates(ProjectContext ctx, ModifyArgs args, String normFqn)
     {
@@ -1506,6 +1508,10 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                     {
                         EObject applyTo = resolveApplyTarget(tx, topBmId, memberFeature, memberName, parts);
                         fileOwnerFqn[0] = ReferencedTopObjects.fileOwnerFqn(applyTo);
+                        // Every requested step is confirmed on this transaction's object, and on the base read
+                        // again, before anything is written. The base is another BM model: its read cannot be
+                        // held across this commit without a cross-model lock order, so a base edit that lands
+                        // after that read is left to EDT's validator (AdoptedPropertyStates#confirm).
                         AdoptedPropertyStates.apply(project, applyTo, plan, access);
                         return null;
                     });
