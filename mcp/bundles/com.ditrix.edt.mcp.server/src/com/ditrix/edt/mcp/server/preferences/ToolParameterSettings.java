@@ -16,6 +16,7 @@ import java.util.Map;
 import org.eclipse.jface.preference.IPreferenceStore;
 
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.utils.RejectLevel;
 
 /**
  * Manages per-tool configurable parameter defaults.
@@ -45,6 +46,8 @@ public final class ToolParameterSettings // NOSONAR intentional singleton (Eclip
         private final int defaultValue;
         private final int minValue;
         private final int maxValue;
+        /** The wire values of a choice parameter, in the order of the stored index; empty for a number. */
+        private final List<String> choices;
 
         ParameterDef(String name, String displayName, String description,
                      int defaultValue, int minValue, int maxValue)
@@ -55,6 +58,33 @@ public final class ToolParameterSettings // NOSONAR intentional singleton (Eclip
             this.defaultValue = defaultValue;
             this.minValue = minValue;
             this.maxValue = maxValue;
+            this.choices = Collections.emptyList();
+        }
+
+        /**
+         * A choice parameter: stored as the index into {@code choices} (default {@code defaultIndex}).
+         */
+        ParameterDef(String name, String displayName, String description, List<String> choices, int defaultIndex)
+        {
+            this.name = name;
+            this.displayName = displayName;
+            this.description = description;
+            this.defaultValue = defaultIndex;
+            this.minValue = 0;
+            this.maxValue = choices.size() - 1;
+            this.choices = Collections.unmodifiableList(new ArrayList<>(choices));
+        }
+
+        /** @return whether the parameter is a choice among {@link #getChoices()} rather than a number */
+        public boolean isChoice()
+        {
+            return !choices.isEmpty();
+        }
+
+        /** @return the wire values of a choice parameter, in index order; empty for a number */
+        public List<String> getChoices()
+        {
+            return choices;
         }
 
         public String getName()
@@ -152,6 +182,12 @@ public final class ToolParameterSettings // NOSONAR intentional singleton (Eclip
                     + "while EDT still applies it", //$NON-NLS-1$
                 420, 60, 3600)));
 
+        map.put("write_module_source", Collections.singletonList( //$NON-NLS-1$
+            new ParameterDef("rejectOnNewMarkers", "Reject on new markers", //$NON-NLS-1$ //$NON-NLS-2$
+                "Default for rejectOnNewMarkers: undo a module write that adds EDT markers of this severity " //$NON-NLS-1$
+                    + "or higher (errors, major, all). none keeps every write. A call's own parameter overrides it", //$NON-NLS-1$
+                RejectLevel.wires(), RejectLevel.NONE.preferenceIndex())));
+
         TOOL_PARAMETERS = Collections.unmodifiableMap(map);
     }
 
@@ -236,6 +272,37 @@ public final class ToolParameterSettings // NOSONAR intentional singleton (Eclip
         }
         int value = store.getInt(key);
         return Math.max(def.getMinValue(), Math.min(def.getMaxValue(), value));
+    }
+
+    /**
+     * The current value of a choice parameter: its wire string.
+     *
+     * @param toolName  the tool name
+     * @param paramName the parameter name
+     * @return the chosen wire value; the default choice when nothing is stored or the parameter is not a choice
+     *         ({@code null} when the tool has no such parameter at all)
+     */
+    public String getChoiceValue(String toolName, String paramName)
+    {
+        for (ParameterDef def : getParametersForTool(toolName))
+        {
+            if (def.getName().equals(paramName) && def.isChoice())
+            {
+                return choiceAt(def, getParameterValue(toolName, paramName, def.getDefaultValue()));
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @param def a choice parameter
+     * @param index a stored index; out of range is clamped
+     * @return the wire value at the index
+     */
+    static String choiceAt(ParameterDef def, int index)
+    {
+        List<String> choices = def.getChoices();
+        return choices.get(Math.max(0, Math.min(choices.size() - 1, index)));
     }
 
     /**

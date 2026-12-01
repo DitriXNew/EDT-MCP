@@ -9,7 +9,6 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Set;
 
 import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
 
@@ -28,8 +27,6 @@ public enum RejectLevel
     MAJOR("major"), //$NON-NLS-1$
     /** Undo on any new marker, whatever its severity (including none). */
     ALL("all"); //$NON-NLS-1$
-
-    private static final Set<MarkerSeverity> ERROR_CLASS = WrittenObjectMarkers.ERROR_CLASS;
 
     private final String wire;
 
@@ -62,9 +59,9 @@ public enum RejectLevel
         case ALL:
             return true;
         case MAJOR:
-            return severity != null && (ERROR_CLASS.contains(severity) || severity == MarkerSeverity.MAJOR);
+            return severity != null && (WrittenObjectMarkers.ERROR_CLASS.contains(severity) || severity == MarkerSeverity.MAJOR);
         case ERRORS:
-            return severity != null && ERROR_CLASS.contains(severity);
+            return severity != null && WrittenObjectMarkers.ERROR_CLASS.contains(severity);
         case NONE:
         default:
             return false;

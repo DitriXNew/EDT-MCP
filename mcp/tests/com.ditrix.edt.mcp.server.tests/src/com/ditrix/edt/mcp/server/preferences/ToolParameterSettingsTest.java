@@ -136,6 +136,64 @@ public class ToolParameterSettingsTest
         }
     }
 
+    // === Choice parameter (rejectOnNewMarkers, issue #1067) ===
+
+    private ParameterDef rejectOnNewMarkers()
+    {
+        List<ParameterDef> params = settings.getParametersForTool("write_module_source");
+        assertEquals(1, params.size());
+        return params.get(0);
+    }
+
+    @Test
+    public void testWriteModuleSourceHasTheRejectChoice()
+    {
+        ParameterDef def = rejectOnNewMarkers();
+        assertEquals("rejectOnNewMarkers", def.getName());
+        assertTrue(def.isChoice());
+        assertEquals(java.util.Arrays.asList("none", "errors", "major", "all"), def.getChoices());
+        assertEquals(0, def.getDefaultValue());
+        assertEquals(0, def.getMinValue());
+        assertEquals(3, def.getMaxValue());
+    }
+
+    @Test
+    public void testChoiceIndexIsClampedAndMapsToTheWireValue()
+    {
+        ParameterDef def = rejectOnNewMarkers();
+        assertEquals("none", ToolParameterSettings.choiceAt(def, -3));
+        assertEquals("none", ToolParameterSettings.choiceAt(def, 0));
+        assertEquals("errors", ToolParameterSettings.choiceAt(def, 1));
+        assertEquals("major", ToolParameterSettings.choiceAt(def, 2));
+        assertEquals("all", ToolParameterSettings.choiceAt(def, 3));
+        assertEquals("all", ToolParameterSettings.choiceAt(def, 99));
+    }
+
+    @Test
+    public void testChoiceValueWithoutAStoreIsTheDefaultChoice()
+    {
+        assertEquals("none", settings.getChoiceValue("write_module_source", "rejectOnNewMarkers"));
+        assertNull(settings.getChoiceValue("write_module_source", "nope"));
+        assertNull(settings.getChoiceValue("get_project_errors", "limit"));
+    }
+
+    @Test
+    public void testNumberParametersAreNotChoices()
+    {
+        for (Map.Entry<String, List<ParameterDef>> entry : settings.getAllParameters().entrySet())
+        {
+            for (ParameterDef param : entry.getValue())
+            {
+                if (!"write_module_source".equals(entry.getKey()))
+                {
+                    assertFalse(entry.getKey() + "." + param.getName(), param.isChoice());
+                }
+            }
+        }
+        assertEquals(100, settings.getParametersForTool("get_project_errors").get(0).getDefaultValue());
+        assertEquals(1000, settings.getParametersForTool("get_project_errors").get(0).getMaxValue());
+    }
+
     // === Key building ===
 
     @Test

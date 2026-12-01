@@ -87,8 +87,8 @@ public class ToolsTab
     private final ToolParameterSettings paramSettings = ToolParameterSettings.getInstance();
     /** Pending values: tool.param -> value */
     private final Map<String, Integer> pendingValues = new LinkedHashMap<>();
-    /** Currently displayed spinners for the selected tool */
-    private final List<Spinner> currentSpinners = new ArrayList<>();
+    /** Currently displayed parameter controls (a Spinner, or a Combo for a choice) for the selected tool */
+    private final List<Control> currentSpinners = new ArrayList<>();
     private String selectedTool;
 
     /**
@@ -528,19 +528,32 @@ public class ToolsTab
             paramLabel.setText(param.getDisplayName() + ":"); //$NON-NLS-1$
             paramLabel.setToolTipText(param.getDescription());
 
-            Spinner spinner = new Spinner(settingsGroup, SWT.BORDER);
-            spinner.setMinimum(param.getMinValue());
-            spinner.setMaximum(param.getMaxValue());
-
             String key = ToolParameterSettings.buildKey(toolName, param.getName());
             Integer pending = pendingValues.get(key);
-            spinner.setSelection(pending != null ? pending
-                : paramSettings.getParameterValue(toolName, param.getName(), param.getDefaultValue()));
-            spinner.setToolTipText(NLS.bind(Messages.ToolsTab_ParamTooltip, new Object[]{
-                param.getDescription(), param.getDefaultValue(), param.getMinValue(), param.getMaxValue()}));
-            spinner.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, false, false));
-            spinner.setData("key", key); //$NON-NLS-1$
-            currentSpinners.add(spinner);
+            int shown = pending != null ? pending
+                : paramSettings.getParameterValue(toolName, param.getName(), param.getDefaultValue());
+            Control control;
+            if (param.isChoice())
+            {
+                Combo combo = new Combo(settingsGroup, SWT.READ_ONLY | SWT.BORDER);
+                combo.setItems(param.getChoices().toArray(new String[0]));
+                combo.select(Math.max(0, Math.min(param.getMaxValue(), shown)));
+                combo.setToolTipText(param.getDescription());
+                control = combo;
+            }
+            else
+            {
+                Spinner spinner = new Spinner(settingsGroup, SWT.BORDER);
+                spinner.setMinimum(param.getMinValue());
+                spinner.setMaximum(param.getMaxValue());
+                spinner.setSelection(shown);
+                spinner.setToolTipText(NLS.bind(Messages.ToolsTab_ParamTooltip, new Object[]{
+                    param.getDescription(), param.getDefaultValue(), param.getMinValue(), param.getMaxValue()}));
+                control = spinner;
+            }
+            control.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, false, false));
+            control.setData("key", key); //$NON-NLS-1$
+            currentSpinners.add(control);
         }
 
         Button restoreButton = new Button(settingsGroup, SWT.PUSH);
@@ -697,16 +710,33 @@ public class ToolsTab
 
     private void savePendingSpinnerValues()
     {
-        for (Spinner spinner : currentSpinners)
+        for (Control control : currentSpinners)
         {
-            if (!spinner.isDisposed())
+            if (!control.isDisposed())
             {
-                String key = (String) spinner.getData("key"); //$NON-NLS-1$
+                String key = (String) control.getData("key"); //$NON-NLS-1$
                 if (key != null)
                 {
-                    pendingValues.put(key, spinner.getSelection());
+                    pendingValues.put(key, controlValue(control));
                 }
             }
+        }
+    }
+
+    private static int controlValue(Control control)
+    {
+        return control instanceof Combo ? ((Combo) control).getSelectionIndex() : ((Spinner) control).getSelection();
+    }
+
+    private static void setControlValue(Control control, int value)
+    {
+        if (control instanceof Combo)
+        {
+            ((Combo) control).select(value);
+        }
+        else
+        {
+            ((Spinner) control).setSelection(value);
         }
     }
 
@@ -733,7 +763,7 @@ public class ToolsTab
             pendingValues.put(key, param.getDefaultValue());
             if (spinnerIdx < currentSpinners.size())
             {
-                currentSpinners.get(spinnerIdx).setSelection(param.getDefaultValue());
+                setControlValue(currentSpinners.get(spinnerIdx), param.getDefaultValue());
             }
             spinnerIdx++;
         }
