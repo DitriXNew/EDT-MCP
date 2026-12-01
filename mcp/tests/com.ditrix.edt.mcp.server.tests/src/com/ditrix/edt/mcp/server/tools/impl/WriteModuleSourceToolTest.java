@@ -1210,9 +1210,11 @@ public class WriteModuleSourceToolTest
                         original.replace("\n", moduleDelimiter)); //$NON-NLS-1$
                     IFile file = Mockito.mock(IFile.class);
                     java.lang.reflect.Method writer = WriteModuleSourceTool.class.getDeclaredMethod(
-                        "writeFile", IFile.class, List.class, boolean.class, boolean.class, String.class); //$NON-NLS-1$
+                        "writeFile", IFile.class, List.class, boolean.class, boolean.class, String.class, //$NON-NLS-1$
+                        boolean.class, List.class);
                     writer.setAccessible(true);
-                    writer.invoke(new WriteModuleSourceTool(), file, result, false, true, detected);
+                    writer.invoke(new WriteModuleSourceTool(), file, result, false, true, detected, false,
+                        new ArrayList<>());
                     ArgumentCaptor<InputStream> written = ArgumentCaptor.forClass(InputStream.class);
                     Mockito.verify(file).setContents(written.capture(),
                         Mockito.eq(IResource.FORCE | IResource.KEEP_HISTORY), Mockito.isNull());
