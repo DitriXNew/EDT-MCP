@@ -71,6 +71,7 @@ public final class FakeBackend
     private volatile Runnable afterNextListProjects;
     private volatile boolean brokenListProjects;
     private volatile boolean failingListProjects;
+    private volatile int answerPaddingBytes;
     private volatile int listProjectsRefusalStatus;
     private volatile CountDownLatch deleteGate;
     private volatile long listProjectsDelayMillis;
@@ -194,6 +195,21 @@ public final class FakeBackend
     }
 
     /**
+     * A started backend that, like the plugin, issues every {@code initialize} a session of its own.
+     *
+     * @param port the port to bind, or {@code 0} for an OS-chosen free port
+     * @param projects the project names {@code list_projects} reports
+     * @return the backend, listening
+     */
+    static FakeBackend startedWithOwnSessions(int port, String... projects) throws IOException
+    {
+        FakeBackend backend = new FakeBackend(port, projects);
+        backend.setDistinctSessions(true);
+        backend.start();
+        return backend;
+    }
+
+    /**
      * Starts the HTTP server.
      *
      * @throws IOException when the port cannot be bound
@@ -273,6 +289,17 @@ public final class FakeBackend
     void setFailingListProjects(boolean failing)
     {
         this.failingListProjects = failing;
+    }
+
+    /**
+     * Pads the {@code /health} and {@code initialize} answers with that many bytes of otherwise valid JSON: a
+     * responder whose small control answers are not small.
+     *
+     * @param bytes the size of the padding, {@code 0} for none
+     */
+    void setAnswerPadding(int bytes)
+    {
+        this.answerPaddingBytes = bytes;
     }
 
     /**
@@ -418,7 +445,8 @@ public final class FakeBackend
 
     private void handleHealth(HttpExchange exchange) throws IOException
     {
-        sendPlain(exchange, 200, "application/json", "{\"status\":\"ok\",\"edt_version\":\"fake\"}");
+        sendPlain(exchange, 200, "application/json",
+            "{\"status\":\"ok\",\"edt_version\":\"fake\",\"padding\":\"" + "x".repeat(answerPaddingBytes) + "\"}");
     }
 
     private void handleMcp(HttpExchange exchange) throws IOException
@@ -439,18 +467,7 @@ public final class FakeBackend
             if ("DELETE".equals(exchange.getRequestMethod()))
             {
                 String closing = exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID);
-                CountDownLatch held = deleteGate;
-                if (held != null)
-                {
-                    try
-                    {
-                        held.await(30, TimeUnit.SECONDS);
-                    }
-                    catch (InterruptedException e)
-                    {
-                        Thread.currentThread().interrupt();
-                    }
-                }
+                awaitRelease(deleteGate);
                 if (closing != null)
                 {
                     liveSessions.remove(closing);
@@ -490,7 +507,7 @@ public final class FakeBackend
                         acceptsSse);
                     return;
                 }
-                sendFramed(exchange, jsonRpcResponse(id, initializeResult()), acceptsSse);
+                sendFramed(exchange, jsonRpcResponse(id, paddedInitializeResult()), acceptsSse);
                 return;
             }
 
@@ -517,19 +534,11 @@ public final class FakeBackend
             {
                 if ("notifications/cancelled".equals(method))
                 {
-                    CountDownLatch hold = cancellationGate;
-                    if (hold != null)
+                    if (cancellationGate != null)
                     {
                         heldCancellations.incrementAndGet();
-                        try
-                        {
-                            hold.await(10, TimeUnit.SECONDS);
-                        }
-                        catch (InterruptedException e)
-                        {
-                            Thread.currentThread().interrupt();
-                        }
                     }
+                    awaitRelease(cancellationGate);
                     JsonObject params = request.get("params") != null && request.get("params").isJsonObject()
                         ? request.getAsJsonObject("params") : new JsonObject();
                     synchronized (cancellations)
@@ -558,6 +567,26 @@ public final class FakeBackend
         finally
         {
             exchange.close();
+        }
+    }
+
+    /**
+     * Holds a notification until the test counts {@code gate} down - for longer than any wait a test makes on what
+     * the hold delays; a {@code null} gate holds nothing.
+     */
+    private static void awaitRelease(CountDownLatch gate)
+    {
+        if (gate == null)
+        {
+            return;
+        }
+        try
+        {
+            gate.await(30, TimeUnit.SECONDS);
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -811,6 +840,13 @@ public final class FakeBackend
         result.addProperty("protocolVersion", "2025-11-25");
         result.add("capabilities", capabilities);
         result.add("serverInfo", serverInfo);
+        return result;
+    }
+
+    private JsonObject paddedInitializeResult()
+    {
+        JsonObject result = initializeResult();
+        result.addProperty("padding", "x".repeat(answerPaddingBytes));
         return result;
     }
 

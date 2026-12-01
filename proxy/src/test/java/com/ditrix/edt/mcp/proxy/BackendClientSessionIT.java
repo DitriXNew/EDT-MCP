@@ -35,9 +35,7 @@ public class BackendClientSessionIT
     @Before
     public void setUp() throws Exception
     {
-        fake = new FakeBackend(0, List.of("P"));
-        fake.setDistinctSessions(true);
-        fake.start();
+        fake = FakeBackend.startedWithOwnSessions(0, "P");
         backend = new Backend(fake.getPort(), HttpClient.newHttpClient(), 30);
     }
 

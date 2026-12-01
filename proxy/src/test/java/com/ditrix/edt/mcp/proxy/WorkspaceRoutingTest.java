@@ -22,7 +22,7 @@ public class WorkspaceRoutingTest
         payload.addProperty("workspacePath", path);
         JsonObject result = new JsonObject();
         result.add("content", FanOut.textContent(payload.toString()));
-        assertEquals(path, WorkspaceRouting.workspacePath(BackendRegistry.machinePayload(result)));
+        assertEquals(path, WorkspaceRouting.workspacePath(ProjectListing.ofResult(result).payload()));
         JsonObject envelope = new JsonObject();
         envelope.add("result", result);
         JsonObject merged = Json.parseObject(FanOut.mergeListProjects(List.of(envelope.toString()), 1, true));

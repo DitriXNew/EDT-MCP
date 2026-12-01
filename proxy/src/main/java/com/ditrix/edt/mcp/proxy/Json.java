@@ -112,7 +112,7 @@ public final class Json
     public static boolean isJsonRpcError(String body)
     {
         JsonObject parsed = parseObject(body);
-        return parsed != null && parsed.has("error"); //$NON-NLS-1$
+        return parsed != null && parsed.has(McpWire.KEY_ERROR);
     }
 
     /**
@@ -124,7 +124,7 @@ public final class Json
      */
     public static String jsonRpcErrorMessage(String body)
     {
-        String message = str(obj(parseObject(body), "error"), "message"); //$NON-NLS-1$ //$NON-NLS-2$
+        String message = str(obj(parseObject(body), McpWire.KEY_ERROR), "message"); //$NON-NLS-1$
         return message == null || message.isBlank() ? "no message given" : message; //$NON-NLS-1$
     }
 }

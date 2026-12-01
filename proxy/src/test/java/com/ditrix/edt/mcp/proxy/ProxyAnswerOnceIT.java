@@ -7,6 +7,8 @@ package com.ditrix.edt.mcp.proxy;
 
 import static com.ditrix.edt.mcp.proxy.McpTestClient.cancellationRequest;
 import static com.ditrix.edt.mcp.proxy.McpTestClient.toolCallRequest;
+import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.PROJECT_A;
+import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.PROJECT_B;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.reserveFreePorts;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.stopQuietly;
 import static org.junit.Assert.assertEquals;
@@ -32,8 +34,6 @@ import org.junit.rules.Timeout;
  */
 public class ProxyAnswerOnceIT
 {
-    private static final String PROJECT_A = "ProjectA"; //$NON-NLS-1$
-    private static final String PROJECT_B = "ProjectB"; //$NON-NLS-1$
     private static final String ECHO = FakeBackend.TOOL_ECHO_PORT;
     private static final String TOOLS_LIST = McpTestClient.requestMessage("33", "tools/list", null); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -75,12 +75,8 @@ public class ProxyAnswerOnceIT
     public void setUp() throws Exception
     {
         int[] ports = reserveFreePorts(2);
-        backendA = new FakeBackend(ports[0], List.of(PROJECT_A));
-        backendB = new FakeBackend(ports[1], List.of(PROJECT_B));
-        backendA.setDistinctSessions(true);
-        backendB.setDistinctSessions(true);
-        backendA.start();
-        backendB.start();
+        backendA = FakeBackend.startedWithOwnSessions(ports[0], PROJECT_A);
+        backendB = FakeBackend.startedWithOwnSessions(ports[1], PROJECT_B);
         proxy = new ProxyRoutingIT.ProxyFixture(ports[0], ports[1]);
         proxy.start();
         handler = proxy.handler();
@@ -184,6 +180,8 @@ public class ProxyAnswerOnceIT
 
         assertEquals(List.of(500), call.headerWrites());
         assertTrue(call.body(), call.body().contains("Interrupted while forwarding")); //$NON-NLS-1$
+        assertTrue("a tool call's failure is a tool result, here as for every other failure: " + call.body(), //$NON-NLS-1$
+            call.body().contains("\"isError\":true")); //$NON-NLS-1$
         assertTrue("the call never reached the backend", backendA.toolCallSessions(ECHO).isEmpty()); //$NON-NLS-1$
     }
 

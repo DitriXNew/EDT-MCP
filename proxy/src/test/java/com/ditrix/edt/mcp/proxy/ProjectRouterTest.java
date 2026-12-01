@@ -202,15 +202,23 @@ public class ProjectRouterTest
 
     // ---- one known owner, and a live backend whose projects are unknown ----
 
+    /**
+     * A router over two live backends: {@code owner} (port 8765, workspace {@code /work/a}) holds project
+     * "Alpha", and the project listing of the one on port 8766 went unanswered.
+     */
+    private static ProjectRouter routerWithASilentBackendNextTo(Backend owner)
+    {
+        BackendRegistry registry = newRegistry(8765, 8766);
+        registry.installStateForTest(List.of(owner, backend(8766)), Map.of("Alpha", List.of(owner)), List.of(8766), //$NON-NLS-1$
+            Map.of(8765, "/work/a")); //$NON-NLS-1$
+        return new ProjectRouter(registry);
+    }
+
     @Test
     public void testProjectOnlyCallIsRefusedWhileALiveBackendDidNotAnswerTheProjectListing()
     {
-        BackendRegistry registry = newRegistry(8765, 8766);
         Backend owner = backend(8765);
-        Backend silent = backend(8766);
-        registry.installStateForTest(List.of(owner, silent), Map.of("Alpha", List.of(owner)), List.of(8766), //$NON-NLS-1$
-            Map.of(8765, "/work/a")); //$NON-NLS-1$
-        ProjectRouter router = new ProjectRouter(registry);
+        ProjectRouter router = routerWithASilentBackendNextTo(owner);
 
         ProjectRouter.RouteResult result =
             router.route(METHOD_TOOLS_CALL, toolCallRequest("some_tool", projectArgs("projectName", "Alpha"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -265,12 +273,8 @@ public class ProjectRouterTest
     @Test
     public void testExplicitWorkspaceRoutesWhileALiveBackendDidNotAnswerTheProjectListing()
     {
-        BackendRegistry registry = newRegistry(8765, 8766);
         Backend owner = backend(8765);
-        Backend silent = backend(8766);
-        registry.installStateForTest(List.of(owner, silent), Map.of("Alpha", List.of(owner)), List.of(8766), //$NON-NLS-1$
-            Map.of(8765, "/work/a")); //$NON-NLS-1$
-        ProjectRouter router = new ProjectRouter(registry);
+        ProjectRouter router = routerWithASilentBackendNextTo(owner);
         JsonObject arguments = projectArgs("projectName", "Alpha"); //$NON-NLS-1$ //$NON-NLS-2$
         arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, "/work/a"); //$NON-NLS-1$
 

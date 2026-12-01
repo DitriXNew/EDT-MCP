@@ -1,0 +1,72 @@
+/**
+ * MCP Server for EDT - Multi-EDT proxy
+ * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+package com.ditrix.edt.mcp.proxy;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import java.io.IOException;
+import java.net.http.HttpClient;
+import java.util.List;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.Timeout;
+
+/**
+ * Every answer a {@link Backend} buffers is read under the proxy's body cap - the two small control answers,
+ * {@code /health} and {@code initialize}, included: whatever answers on a scanned port decides how big they are.
+ */
+public class BackendBodyCapIT
+{
+    @Rule
+    public final Timeout globalTimeout = Timeout.seconds(60);
+
+    private FakeBackend fake;
+    private Backend backend;
+
+    @Before
+    public void setUp() throws Exception
+    {
+        fake = new FakeBackend(0, List.of("P")); //$NON-NLS-1$
+        fake.start();
+        backend = new Backend(fake.getPort(), HttpClient.newHttpClient(), 30);
+    }
+
+    @After
+    public void tearDown()
+    {
+        ProxyRoutingIT.stopQuietly(fake);
+    }
+
+    @Test
+    public void aHealthAnswerOverTheCapIsNotALiveBackend()
+    {
+        assertTrue("an ordinary answer", backend.probeHealth()); //$NON-NLS-1$
+
+        fake.setAnswerPadding(McpProxyHandler.MAX_BODY_BYTES);
+
+        assertFalse("not buffered past the cap, so not read as healthy", backend.probeHealth()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anInitializeAnswerOverTheCapFailsTheHandshake() throws Exception
+    {
+        fake.setAnswerPadding(McpProxyHandler.MAX_BODY_BYTES);
+        try
+        {
+            backend.ensureSession();
+            fail("an answer the proxy will not buffer is no handshake"); //$NON-NLS-1$
+        }
+        catch (IOException expected)
+        {
+            assertTrue(expected.getMessage(), expected.getMessage().contains(String.valueOf(McpProxyHandler.MAX_BODY_BYTES)));
+        }
+    }
+}

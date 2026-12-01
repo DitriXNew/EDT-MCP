@@ -22,7 +22,7 @@ final class WorkspaceRouting
 
     static JsonObject arguments(JsonObject request)
     {
-        return Json.obj(Json.obj(request, "params"), "arguments"); //$NON-NLS-1$ //$NON-NLS-2$
+        return Json.obj(Json.obj(request, McpWire.KEY_PARAMS), McpWire.KEY_ARGUMENTS);
     }
 
     static String argumentError(JsonObject request)
@@ -60,7 +60,7 @@ final class WorkspaceRouting
             schema.add("properties", properties); //$NON-NLS-1$
         }
         JsonObject selector = new JsonObject();
-        selector.addProperty("type", "string"); //$NON-NLS-1$ //$NON-NLS-2$
+        selector.addProperty(McpWire.KEY_TYPE, "string"); //$NON-NLS-1$
         selector.addProperty("description", //$NON-NLS-1$
             "Copy exactly from list_projects or router_status. Required to select a workspace when project names repeat."); //$NON-NLS-1$
         properties.add(WORKSPACE_PATH, selector);

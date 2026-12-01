@@ -25,9 +25,6 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 
 /**
  * Discovery registry of running EDT-MCP instances.
@@ -79,12 +76,6 @@ public final class BackendRegistry
      * starved by this debounce.
      */
     private static final long DEBOUNCE_MILLIS = 1000;
-
-    /** {@code list_projects} argument selecting the machine payload. */
-    private static final String ARG_FORMAT = "format"; //$NON-NLS-1$
-
-    /** {@link #ARG_FORMAT} value asking for the machine-readable project list. */
-    private static final String FORMAT_JSON = "json"; //$NON-NLS-1$
 
     private final ProxyConfig cfg;
     private final HttpClient client;
@@ -286,17 +277,22 @@ public final class BackendRegistry
     /** One immutable view keeps workspace identity and projects on the same discovery snapshot. */
     List<BackendView> backendViews()
     {
-        Snapshot current = snapshot;
+        List<BackendView> views = views(snapshot);
+        Runnable afterRead = afterViewsReadForTest;
+        if (afterRead != null)
+        {
+            afterRead.run();
+        }
+        return views;
+    }
+
+    private static List<BackendView> views(Snapshot current)
+    {
         List<BackendView> views = new ArrayList<>();
         for (Backend backend : current.live)
         {
             views.add(new BackendView(backend, current.workspaces.get(backend.getPort()),
                 current.projectsByPort.get(backend.getPort()), !current.unanswered.contains(backend.getPort())));
-        }
-        Runnable afterRead = afterViewsReadForTest;
-        if (afterRead != null)
-        {
-            afterRead.run();
         }
         return List.copyOf(views);
     }
@@ -306,6 +302,66 @@ public final class BackendRegistry
      * one at exactly that point - what a refresh does to a caller that reads the registry twice.
      */
     volatile Runnable afterViewsReadForTest;
+
+    /**
+     * The ports, among the backends one snapshot saw, whose project listing got no answer (see
+     * {@link BackendView#projectsKnown()}).
+     *
+     * @param views the views of one {@link #backendViews()} read
+     * @return the ports, ascending; possibly empty
+     */
+    static List<Integer> unanswered(List<BackendView> views)
+    {
+        return portsOf(views.stream().filter(view -> !view.projectsKnown()).toList());
+    }
+
+    /**
+     * The backends, among those one snapshot saw, that a selector names: who holds a project, who runs in a
+     * workspace, or both. The one answer to "who serves this" - routing asks it for a call, and the duplicate
+     * report asks it for every project; more than one backend in it is an ambiguity.
+     *
+     * @param views the views of one {@link #backendViews()} read
+     * @param project the project name, or {@code null} for any
+     * @param workspace the workspace path, or {@code null} for any
+     * @return the matching views, by ascending port; possibly empty
+     */
+    static List<BackendView> holding(List<BackendView> views, String project, String workspace)
+    {
+        return views.stream()
+            .filter(view -> project == null || view.projects().contains(project))
+            .filter(view -> workspace == null || workspace.equals(view.workspacePath()))
+            .toList();
+    }
+
+    /**
+     * The projects more than one of the backends of a snapshot holds.
+     *
+     * @param views the views of one {@link #backendViews()} read
+     * @return an unmodifiable map of project name to the ascending ports holding it, by name; only entries with
+     *         two or more ports are present
+     */
+    static Map<String, List<Integer>> duplicateProjects(List<BackendView> views)
+    {
+        Map<String, List<Integer>> duplicates = new TreeMap<>();
+        for (BackendView view : views)
+        {
+            for (String project : view.projects())
+            {
+                List<BackendView> holders = holding(views, project, null);
+                if (holders.size() > 1)
+                {
+                    duplicates.putIfAbsent(project, portsOf(holders));
+                }
+            }
+        }
+        return Collections.unmodifiableMap(duplicates);
+    }
+
+    /** The ports of some views, in their order. */
+    static List<Integer> portsOf(List<BackendView> views)
+    {
+        return ports(views.stream().map(BackendView::backend).toList());
+    }
 
     /**
      * One live backend as one snapshot saw it.
@@ -335,7 +391,12 @@ public final class BackendRegistry
      */
     public Backend byProject(String projectName)
     {
-        return projectName == null ? null : snapshot.owners.get(projectName);
+        if (projectName == null)
+        {
+            return null;
+        }
+        List<BackendView> holders = holding(views(snapshot), projectName, null);
+        return holders.isEmpty() ? null : holders.get(0).backend();
     }
 
     /**
@@ -346,7 +407,7 @@ public final class BackendRegistry
      */
     public Map<String, List<Integer>> duplicateProjects()
     {
-        return snapshot.duplicates;
+        return duplicateProjects(views(snapshot));
     }
 
     /**
@@ -590,23 +651,19 @@ public final class BackendRegistry
     {
         try
         {
-            // Ask for the MACHINE format: a plugin that supports it answers with
-            // structuredContent.projects. One that ignores the parameter (an older MCP version)
-            // answers with the human Markdown only - which this proxy deliberately does NOT parse;
-            // such a backend is reported as an unsupported plugin version instead.
-            JsonObject arguments = new JsonObject();
-            arguments.addProperty(ARG_FORMAT, FORMAT_JSON);
-            Backend.ToolResponse response = backend.callTool("list_projects", arguments, timeoutSeconds, null); //$NON-NLS-1$
-            String raw = response.body();
-            if (response.status() / 100 != 2 || Json.isJsonRpcError(raw))
+            // The MACHINE format: a plugin that supports it answers with a machine project list. One that ignores
+            // the parameter (an older MCP version) answers with the human Markdown only - which this proxy
+            // deliberately does NOT parse; such a backend is reported as an unsupported plugin version instead.
+            ProjectListing listing = backend.listProjects(timeoutSeconds, null);
+            if (listing.refused())
             {
                 // The request itself was refused - an HTTP failure, a JSON-RPC error. That says nothing about the
                 // plugin's version and nothing about the workspace: the listing went unanswered.
                 LOGGER.log(Level.FINE, "list_projects(format=json) was refused on backend :" + backend.getPort() //$NON-NLS-1$
-                    + " (HTTP " + response.status() + ") - its projects are unknown"); //$NON-NLS-1$ //$NON-NLS-2$
+                    + " (HTTP " + listing.status() + ") - its projects are unknown"); //$NON-NLS-1$ //$NON-NLS-2$
                 return ProjectsProbe.unanswered();
             }
-            if (isToolError(raw))
+            if (listing.toolError())
             {
                 // A CURRENT plugin can fail this call transiently (its own ToolResult.error - "EDT is busy"
                 // above all). That is not evidence of an unsupported version, and not an empty workspace
@@ -616,10 +673,9 @@ public final class BackendRegistry
                     + backend.getPort() + " - its projects are unknown"); //$NON-NLS-1$
                 return ProjectsProbe.unanswered();
             }
-            if (!hasStructuredProjects(raw))
+            if (listing.payload() == null)
             {
-                JsonObject result = Json.obj(Json.parseObject(Backend.stripSseFraming(raw)), "result"); //$NON-NLS-1$
-                if (hasTruncatedMachineProjects(result))
+                if (listing.truncated())
                 {
                     // A CURRENT plugin whose payload the output cap cut in half. Telling the operator
                     // to upgrade would send them after the wrong problem.
@@ -634,9 +690,7 @@ public final class BackendRegistry
                     + " - unsupported EDT-MCP plugin version; its projects are not routable."); //$NON-NLS-1$
                 return ProjectsProbe.unsupported();
             }
-            JsonObject result = Json.obj(Json.parseObject(Backend.stripSseFraming(raw)), "result"); //$NON-NLS-1$
-            return new ProjectsProbe(parseProjectNames(raw), true, false,
-                WorkspaceRouting.workspacePath(machinePayload(result)));
+            return new ProjectsProbe(listing.names(), true, false, listing.workspacePath());
         }
         catch (InterruptedException e)
         {
@@ -657,169 +711,6 @@ public final class BackendRegistry
                 "list_projects failed on backend :" + backend.getPort() + " - its projects are unknown", e); //$NON-NLS-1$ //$NON-NLS-2$
             return ProjectsProbe.unanswered();
         }
-    }
-
-    /**
-     * Whether a raw {@code list_projects} response carries the machine contract
-     * {@code result.structuredContent.projects} (a JSON array). Its ABSENCE means the backend's
-     * plugin predates the {@code format=json} parameter - an unsupported MCP version for routing.
-     *
-     * @param rawResponse the raw JSON-RPC response string; may be anything
-     * @return {@code true} when the structured projects array is present
-     */
-    static boolean hasStructuredProjects(String rawResponse)
-    {
-        return machineProjects(rawResponse) != null;
-    }
-
-    /**
-     * The machine project list of a {@code list_projects(format=json)} response, or {@code null} when
-     * the backend did not produce one (its plugin predates {@code format=json}).
-     * <p>
-     * Read from {@code result.structuredContent.projects} normally, and - when the backend runs in
-     * PLAIN-TEXT mode (the Cursor-compatibility preference, which delivers a JSON tool result as
-     * text instead of structuredContent) - from the JSON carried in {@code result.content[*].text}.
-     * That is the SAME machine contract in the other transport channel, not a Markdown fallback: a
-     * current plugin with plain-text mode enabled must not be misreported as an unsupported version.
-     *
-     * @param rawResponse the raw JSON-RPC response string; may be anything
-     * @return the projects array, or {@code null} when the machine contract is absent
-     */
-    private static JsonArray machineProjects(String rawResponse)
-    {
-        JsonObject response = Json.parseObject(rawResponse);
-        return response == null ? null : machineProjects(Json.obj(response, "result")); //$NON-NLS-1$
-    }
-
-    /**
-     * The result-object form of {@link #machineProjects(String)}, shared with the fan-out merge so
-     * both paths accept the machine list from {@code structuredContent} AND from plain-text mode.
-     *
-     * @param result the JSON-RPC {@code result} object (may be {@code null})
-     * @return the projects array, or {@code null} when the machine contract is absent
-     */
-    static JsonArray machineProjects(JsonObject result)
-    {
-        return projectsArray(machinePayload(result));
-    }
-
-    /** The complete machine payload, from structured or plain-text transport. */
-    static JsonObject machinePayload(JsonObject result)
-    {
-        if (result == null)
-        {
-            return null;
-        }
-        JsonObject structured = Json.obj(result, "structuredContent"); //$NON-NLS-1$
-        if (projectsArray(structured) != null)
-        {
-            return structured;
-        }
-        // Plain-text mode: the same JSON payload arrives as content text.
-        JsonElement content = result.get("content"); //$NON-NLS-1$
-        if (content == null || !content.isJsonArray())
-        {
-            return null;
-        }
-        for (JsonElement item : content.getAsJsonArray())
-        {
-            if (!item.isJsonObject())
-            {
-                continue;
-            }
-            JsonObject text = Json.parseObject(Json.str(item.getAsJsonObject(), "text")); //$NON-NLS-1$
-            if (projectsArray(text) != null)
-            {
-                return text;
-            }
-        }
-        return null;
-    }
-
-    /** The notice the plugin appends when its output size guard cuts a result. */
-    private static final String TRUNCATION_MARKER = "[OUTPUT TRUNCATED]"; //$NON-NLS-1$
-
-    /**
-     * Whether a result carries a machine payload that was CUT by the output cap: the content text
-     * begins like the {@code {"success":...,"projects":[...]}} envelope but no longer parses.
-     * <p>
-     * Only a plain-text-mode backend can hit this - there the payload travels as content text and is
-     * capped like any other text. Such a backend is NOT an old plugin without the machine list, and
-     * saying so would send the operator after the wrong problem.
-     *
-     * @param result the {@code result} object of a {@code list_projects} response
-     * @return {@code true} when a machine payload is present but unparseable
-     */
-    static boolean hasTruncatedMachineProjects(JsonObject result)
-    {
-        if (result == null || machineProjects(result) != null)
-        {
-            return false;
-        }
-        JsonElement content = result.get("content"); //$NON-NLS-1$
-        if (content == null || !content.isJsonArray())
-        {
-            return false;
-        }
-        for (JsonElement item : content.getAsJsonArray())
-        {
-            if (!item.isJsonObject())
-            {
-                continue;
-            }
-            String text = Json.str(item.getAsJsonObject(), "text"); //$NON-NLS-1$
-            if (text == null)
-            {
-                continue;
-            }
-            // Both halves are required: the machine envelope's opening AND the plugin's own
-            // truncation marker. Text that merely fails to parse is not evidence of a size cut.
-            String head = text.stripLeading();
-            if (head.startsWith("{") && head.contains("\"projects\"") //$NON-NLS-1$ //$NON-NLS-2$
-                && text.contains(TRUNCATION_MARKER))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** The {@code projects} array of a payload object, or {@code null} when absent/not an array. */
-    private static JsonArray projectsArray(JsonObject payload)
-    {
-        if (payload == null)
-        {
-            return null;
-        }
-        // A payload that declares FAILURE is not a project list, even if it happens to carry a
-        // 'projects' array - accepting it would register phantom projects for routing.
-        JsonElement success = payload.get("success"); //$NON-NLS-1$
-        if (success != null && success.isJsonPrimitive() && success.getAsJsonPrimitive().isBoolean()
-            && !success.getAsBoolean())
-        {
-            return null;
-        }
-        JsonElement projects = payload.get("projects"); //$NON-NLS-1$
-        return projects != null && projects.isJsonArray() ? projects.getAsJsonArray() : null;
-    }
-
-    /**
-     * Whether a raw response is a TOOL-LEVEL error ({@code result.isError == true}) - a transient
-     * execution failure of a CURRENT plugin, not evidence that the plugin lacks {@code format=json}.
-     *
-     * @param rawResponse the raw JSON-RPC response string
-     * @return {@code true} when the tool reported an error
-     */
-    static boolean isToolError(String rawResponse)
-    {
-        JsonObject result = Json.obj(Json.parseObject(rawResponse), "result"); //$NON-NLS-1$
-        if (result == null)
-        {
-            return false;
-        }
-        JsonElement isError = result.get("isError"); //$NON-NLS-1$
-        return isError != null && isError.isJsonPrimitive() && isError.getAsJsonPrimitive().isBoolean()
-            && isError.getAsBoolean();
     }
 
     /**
@@ -875,38 +766,6 @@ public final class BackendRegistry
         }
     }
 
-    /**
-     * Parses the project names out of a raw {@code list_projects} JSON-RPC response:
-     * {@code result.structuredContent.projects[*].name}. Any missing level or unexpected
-     * shape yields the names collected so far (usually an empty list) — never an exception.
-     * Package-private for direct unit testing.
-     *
-     * @param rawResponse the raw JSON-RPC response string; may be anything
-     * @return the project names; never {@code null}
-     */
-    static List<String> parseProjectNames(String rawResponse)
-    {
-        List<String> names = new ArrayList<>();
-        JsonArray projects = machineProjects(rawResponse);
-        if (projects == null)
-        {
-            return names;
-        }
-        for (JsonElement element : projects)
-        {
-            if (!element.isJsonObject())
-            {
-                continue;
-            }
-            String name = Json.str(element.getAsJsonObject(), "name"); //$NON-NLS-1$
-            if (name != null && !name.isBlank())
-            {
-                names.add(name);
-            }
-        }
-        return names;
-    }
-
     private static void logChange(Snapshot previous, Snapshot current)
     {
         List<Integer> before = ports(previous.live);
@@ -924,12 +783,7 @@ public final class BackendRegistry
 
     private static List<Integer> ports(List<Backend> backends)
     {
-        List<Integer> ports = new ArrayList<>(backends.size());
-        for (Backend backend : backends)
-        {
-            ports.add(backend.getPort());
-        }
-        return ports;
+        return backends.stream().map(Backend::getPort).toList();
     }
 
     /**
@@ -941,8 +795,6 @@ public final class BackendRegistry
         static final Snapshot EMPTY = build(List.of(), Map.of(), List.of());
 
         final List<Backend> live;
-        final Map<String, Backend> owners;
-        final Map<String, List<Integer>> duplicates;
         final List<String> knownProjects;
         final Map<Integer, List<String>> projectsByPort;
         final Map<Integer, String> workspaces;
@@ -955,16 +807,14 @@ public final class BackendRegistry
         /** Ports of live backends whose project listing got no answer: their projects are unknown. */
         final List<Integer> unanswered;
 
-        private Snapshot(List<Backend> live, Map<String, Backend> owners, Map<String, List<Integer>> duplicates,
-            List<String> knownProjects, Map<Integer, List<String>> projectsByPort, List<Integer> unsupported,
-            List<Integer> truncated, List<Integer> unanswered, Map<Integer, String> workspaces)
+        private Snapshot(List<Backend> live, List<String> knownProjects,
+            Map<Integer, List<String>> projectsByPort, List<Integer> unsupported, List<Integer> truncated,
+            List<Integer> unanswered, Map<Integer, String> workspaces)
         {
             this.unsupported = unsupported;
             this.truncated = truncated;
             this.unanswered = unanswered;
             this.live = live;
-            this.owners = owners;
-            this.duplicates = duplicates;
             this.knownProjects = knownProjects;
             this.projectsByPort = projectsByPort;
             this.workspaces = workspaces;
@@ -989,8 +839,6 @@ public final class BackendRegistry
             List<Backend> live = new ArrayList<>(liveIn);
             live.sort(Comparator.comparingInt(Backend::getPort));
 
-            Map<String, Backend> owners = new LinkedHashMap<>();
-            Map<String, List<Integer>> duplicates = new LinkedHashMap<>();
             Map<Integer, List<String>> byPort = new TreeMap<>();
             for (Backend backend : live)
             {
@@ -1001,23 +849,7 @@ public final class BackendRegistry
             Collections.sort(projectNames);
             for (String project : projectNames)
             {
-                List<Backend> holding = new ArrayList<>(holders.get(project));
-                holding.sort(Comparator.comparingInt(Backend::getPort));
-                if (holding.isEmpty())
-                {
-                    continue;
-                }
-                owners.put(project, holding.get(0));
-                if (holding.size() > 1)
-                {
-                    List<Integer> dupPorts = new ArrayList<>(holding.size());
-                    for (Backend backend : holding)
-                    {
-                        dupPorts.add(backend.getPort());
-                    }
-                    duplicates.put(project, Collections.unmodifiableList(dupPorts));
-                }
-                for (Backend backend : holding)
+                for (Backend backend : holders.get(project))
                 {
                     // a holder outside the live list (test-injected) still gets an entry
                     byPort.computeIfAbsent(backend.getPort(), p -> new ArrayList<>()).add(project);
@@ -1033,8 +865,6 @@ public final class BackendRegistry
 
             return new Snapshot(
                 Collections.unmodifiableList(live),
-                Collections.unmodifiableMap(owners),
-                Collections.unmodifiableMap(duplicates),
                 Collections.unmodifiableList(projectNames),
                 Collections.unmodifiableMap(frozenByPort),
                 Collections.unmodifiableList(new ArrayList<>(unsupportedIn)),

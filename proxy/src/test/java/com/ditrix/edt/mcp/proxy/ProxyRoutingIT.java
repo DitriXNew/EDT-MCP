@@ -56,7 +56,7 @@ public class ProxyRoutingIT
     static final String PROJECT_B = "ProjectB"; //$NON-NLS-1$
 
     /** The fake's routing-proof tool: its result contains the owning backend's port. */
-    static final String TOOL_ECHO_PORT = "echo_port"; //$NON-NLS-1$
+    static final String TOOL_ECHO_PORT = FakeBackend.TOOL_ECHO_PORT;
     /** The fanned-out tool: merged across every live backend. */
     static final String TOOL_LIST_PROJECTS = "list_projects"; //$NON-NLS-1$
     /** Proxy-self tool: registry snapshot. */

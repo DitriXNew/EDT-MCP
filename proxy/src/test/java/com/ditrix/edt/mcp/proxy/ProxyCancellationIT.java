@@ -5,6 +5,8 @@
  */
 package com.ditrix.edt.mcp.proxy;
 
+import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.PROJECT_A;
+import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.PROJECT_B;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.projectArgs;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.reserveFreePorts;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.stopQuietly;
@@ -37,8 +39,6 @@ import com.google.gson.JsonObject;
  */
 public class ProxyCancellationIT
 {
-    private static final String PROJECT_A = "ProjectA"; //$NON-NLS-1$
-    private static final String PROJECT_B = "ProjectB"; //$NON-NLS-1$
     private static final String ECHO = FakeBackend.TOOL_ECHO_PORT;
     private static final String PING = McpTestClient.requestMessage("\"p\"", "ping", new JsonObject()); //$NON-NLS-1$ //$NON-NLS-2$
     private static final String TOOLS_LIST = McpTestClient.requestMessage("\"l\"", "tools/list", null); //$NON-NLS-1$ //$NON-NLS-2$
@@ -54,12 +54,8 @@ public class ProxyCancellationIT
     public void setUp() throws Exception
     {
         int[] ports = reserveFreePorts(2);
-        backendA = new FakeBackend(ports[0], List.of(PROJECT_A));
-        backendB = new FakeBackend(ports[1], List.of(PROJECT_B));
-        backendA.setDistinctSessions(true);
-        backendB.setDistinctSessions(true);
-        backendA.start();
-        backendB.start();
+        backendA = FakeBackend.startedWithOwnSessions(ports[0], PROJECT_A);
+        backendB = FakeBackend.startedWithOwnSessions(ports[1], PROJECT_B);
         proxy = new ProxyRoutingIT.ProxyFixture(ports[0], ports[1]);
         proxy.start();
     }

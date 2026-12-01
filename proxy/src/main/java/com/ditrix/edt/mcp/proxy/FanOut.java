@@ -40,25 +40,13 @@ public final class FanOut
      */
     static final int MAX_CONTENT_CHARS = 100_000;
 
-    private static final String KEY_JSONRPC = "jsonrpc"; //$NON-NLS-1$
-    private static final String KEY_ID = "id"; //$NON-NLS-1$
-    private static final String KEY_ERROR = "error"; //$NON-NLS-1$
-    private static final String KEY_RESULT = "result"; //$NON-NLS-1$
-    private static final String KEY_IS_ERROR = "isError"; //$NON-NLS-1$
-    private static final String KEY_STRUCTURED_CONTENT = "structuredContent"; //$NON-NLS-1$
-    private static final String KEY_PROJECTS = "projects"; //$NON-NLS-1$
     private static final String KEY_WARNINGS = "warnings"; //$NON-NLS-1$
-    private static final String KEY_SUCCESS = "success"; //$NON-NLS-1$
-    private static final String KEY_CONTENT = "content"; //$NON-NLS-1$
     private static final String KEY_RESOURCE = "resource"; //$NON-NLS-1$
-    private static final String KEY_TEXT = "text"; //$NON-NLS-1$
     private static final String KEY_BLOB = "blob"; //$NON-NLS-1$
-    private static final String KEY_TYPE = "type"; //$NON-NLS-1$
     /** The {@code type} value of a plain text content item (Cursor plain-text mode). */
     private static final String TYPE_TEXT = "text"; //$NON-NLS-1$
     private static final String KEY_URI = "uri"; //$NON-NLS-1$
     private static final String KEY_MIME_TYPE = "mimeType"; //$NON-NLS-1$
-    private static final String KEY_NAME = "name"; //$NON-NLS-1$
     private static final String KEY_STATE = "state"; //$NON-NLS-1$
     private static final String KEY_PATH = "path"; //$NON-NLS-1$
     private static final String KEY_OPEN = "open"; //$NON-NLS-1$
@@ -66,7 +54,6 @@ public final class FanOut
     private static final String KEY_NATURES = "natures"; //$NON-NLS-1$
     private static final String KEY_CODE = "code"; //$NON-NLS-1$
     private static final String KEY_MESSAGE = "message"; //$NON-NLS-1$
-    private static final String JSONRPC_VERSION = "2.0"; //$NON-NLS-1$
 
     private FanOut()
     {
@@ -137,40 +124,55 @@ public final class FanOut
     static String mergeListProjects(List<String> backendResponses, Object requestId,
         boolean jsonFormat, boolean allowStructuredContent, List<String> warnings)
     {
+        List<ProjectListing> listings = new java.util.ArrayList<>();
+        if (backendResponses != null)
+        {
+            for (String raw : backendResponses)
+            {
+                listings.add(ProjectListing.decode(raw));
+            }
+        }
+        return mergeListings(listings, requestId, jsonFormat, allowStructuredContent, warnings);
+    }
+
+    /**
+     * As {@link #mergeListProjects(List, Object, boolean, boolean, List)}, for answers already decoded.
+     *
+     * @param listings the backends' answers, one per backend
+     */
+    static String mergeListings(List<ProjectListing> listings, Object requestId,
+        boolean jsonFormat, boolean allowStructuredContent, List<String> warnings)
+    {
         JsonArray mergedProjects = new JsonArray();
         JsonObject firstEnvelope = null;
         int supportedBackends = 0;
         int answeringBackends = 0;
         int truncatedBackends = 0;
 
-        if (backendResponses != null)
+        for (ProjectListing listing : listings)
         {
-            for (String raw : backendResponses)
+            JsonObject envelope = listing.envelope();
+            if (!isUsable(listing))
             {
-                JsonObject envelope = Json.parseObject(raw);
-                if (!isUsable(envelope))
-                {
-                    continue;
-                }
-                answeringBackends++;
-                if (firstEnvelope == null)
-                {
-                    firstEnvelope = envelope;
-                }
-                // Only the MACHINE contract is merged: the fan-out asks every backend for
-                // format=json, so a response without structuredContent.projects comes from a plugin
-                // too old to support it. Such a backend contributes nothing here and is reported as
-                // an unsupported version by the registry - the proxy deliberately does NOT scrape the
-                // human Markdown as a fallback.
-                JsonObject envelopeResult = Json.obj(envelope, KEY_RESULT);
-                if (appendStructuredProjects(envelopeResult, mergedProjects))
-                {
-                    supportedBackends++;
-                }
-                else if (BackendRegistry.hasTruncatedMachineProjects(envelopeResult))
-                {
-                    truncatedBackends++;
-                }
+                continue;
+            }
+            answeringBackends++;
+            if (firstEnvelope == null)
+            {
+                firstEnvelope = envelope;
+            }
+            // Only the MACHINE contract is merged: the fan-out asks every backend for
+            // format=json, so a response without structuredContent.projects comes from a plugin
+            // too old to support it. Such a backend contributes nothing here and is reported as
+            // an unsupported version by the registry - the proxy deliberately does NOT scrape the
+            // human Markdown as a fallback.
+            if (appendStructuredProjects(listing, mergedProjects))
+            {
+                supportedBackends++;
+            }
+            else if (listing.truncated())
+            {
+                truncatedBackends++;
             }
         }
 
@@ -201,7 +203,7 @@ public final class FanOut
                 + (warnings.isEmpty() ? "" : " " + String.join(" ", warnings)), requestId);
         }
 
-        JsonObject result = Json.obj(firstEnvelope, KEY_RESULT);
+        JsonObject result = Json.obj(firstEnvelope, McpWire.KEY_RESULT);
         // The merged human table, rebuilt from the COMPLETE merged projects (the uncapped structured
         // source, so a large table is not truncated mid-row like a transport-capped content markdown
         // would be) and capped, so a client reading `content` sees ALL backends - not just the first
@@ -229,34 +231,34 @@ public final class FanOut
             // Opted out: the machine payload as text - the table would be rendered only to be thrown
             // away, and its "read the full list from structuredContent" hint would name a field this
             // response deliberately omits.
-            result.add(KEY_CONTENT, freshTextContent(capText(machinePayload(mergedProjects, warnings))));
+            result.add(McpWire.KEY_CONTENT, freshTextContent(capText(machinePayload(mergedProjects, warnings))));
         }
         else
         {
             String markdown = capMarkdown(warningText + renderProjectsTable(mergedProjects), false);
-            result.add(KEY_CONTENT, plainText ? freshTextContent(markdown) : freshResourceContent(markdown));
+            result.add(McpWire.KEY_CONTENT, plainText ? freshTextContent(markdown) : freshResourceContent(markdown));
         }
         if (structuredJson)
         {
             // format=json: the caller wants the machine payload, exactly like a direct call.
-            JsonObject structured = Json.obj(result, KEY_STRUCTURED_CONTENT);
+            JsonObject structured = Json.obj(result, McpWire.KEY_STRUCTURED_CONTENT);
             if (structured == null)
             {
                 structured = new JsonObject();
-                result.add(KEY_STRUCTURED_CONTENT, structured);
+                result.add(McpWire.KEY_STRUCTURED_CONTENT, structured);
             }
             // Keep the success flag a direct format=json call carries, even when the donating
             // envelope came from a backend that answered without structuredContent.
-            structured.addProperty(KEY_SUCCESS, true);
+            structured.addProperty(McpWire.KEY_SUCCESS, true);
             addWarnings(structured, warnings);
             structured.remove(WorkspaceRouting.WORKSPACE_PATH);
-            structured.add(KEY_PROJECTS, mergedProjects);
+            structured.add(McpWire.KEY_PROJECTS, mergedProjects);
         }
         else
         {
             // format=md (the default), or a client that opted out: no structuredContent at all -
             // a direct markdown call carries none, and an opted-out client must not be sent one.
-            result.remove(KEY_STRUCTURED_CONTENT);
+            result.remove(McpWire.KEY_STRUCTURED_CONTENT);
         }
         writeId(firstEnvelope, requestId);
         return Json.compact(firstEnvelope);
@@ -274,10 +276,10 @@ public final class FanOut
     private static String machinePayload(JsonArray mergedProjects, List<String> warnings)
     {
         JsonObject payload = new JsonObject();
-        payload.addProperty(KEY_SUCCESS, true);
+        payload.addProperty(McpWire.KEY_SUCCESS, true);
         // Put warnings before the potentially huge project list so a capped text payload keeps them.
         addWarnings(payload, warnings);
-        payload.add(KEY_PROJECTS, mergedProjects);
+        payload.add(McpWire.KEY_PROJECTS, mergedProjects);
         return Json.compact(payload);
     }
 
@@ -348,24 +350,24 @@ public final class FanOut
         if (item != null)
         {
             JsonObject resource = Json.obj(item, KEY_RESOURCE);
-            if (resource != null && resource.has(KEY_TEXT) && !resource.has(KEY_BLOB))
+            if (resource != null && resource.has(McpWire.KEY_TEXT) && !resource.has(KEY_BLOB))
             {
-                resource.addProperty(KEY_TEXT, markdown); // a TEXT embedded resource
+                resource.addProperty(McpWire.KEY_TEXT, markdown); // a TEXT embedded resource
                 return;
             }
-            if (resource == null && TYPE_TEXT.equals(Json.str(item, KEY_TYPE)))
+            if (resource == null && TYPE_TEXT.equals(Json.str(item, McpWire.KEY_TYPE)))
             {
-                item.addProperty(KEY_TEXT, markdown); // a plain text block (Cursor plain-text mode)
+                item.addProperty(McpWire.KEY_TEXT, markdown); // a plain text block (Cursor plain-text mode)
                 return;
             }
         }
-        result.add(KEY_CONTENT, freshResourceContent(markdown));
+        result.add(McpWire.KEY_CONTENT, freshResourceContent(markdown));
     }
 
     /** The first {@code result.content} item when it is a JSON object, else {@code null}. */
     private static JsonObject firstContentItem(JsonObject result)
     {
-        JsonElement content = result.get(KEY_CONTENT);
+        JsonElement content = result.get(McpWire.KEY_CONTENT);
         if (content != null && content.isJsonArray() && content.getAsJsonArray().size() > 0
             && content.getAsJsonArray().get(0).isJsonObject())
         {
@@ -402,7 +404,7 @@ public final class FanOut
                 continue;
             }
             JsonObject p = element.getAsJsonObject();
-            md.append("| ").append(cell(Json.str(p, KEY_NAME))) //$NON-NLS-1$
+            md.append("| ").append(cell(Json.str(p, McpWire.KEY_NAME))) //$NON-NLS-1$
                 .append(" | ").append(cell(Json.str(p, KEY_STATE))) //$NON-NLS-1$
                 .append(" | ").append(cell(Json.str(p, KEY_PATH))) //$NON-NLS-1$
                 .append(" | ").append(boolCell(p, KEY_OPEN)) //$NON-NLS-1$
@@ -451,8 +453,8 @@ public final class FanOut
      */
     private static boolean isPlainTextEnvelope(JsonObject result)
     {
-        return Json.obj(result, KEY_STRUCTURED_CONTENT) == null
-            && BackendRegistry.machineProjects(result) != null;
+        return Json.obj(result, McpWire.KEY_STRUCTURED_CONTENT) == null
+            && ProjectListing.ofResult(result).projects() != null;
     }
 
     /** A one-item {@code content} array carrying {@code markdown} as a plain {@code text} block. */
@@ -464,8 +466,8 @@ public final class FanOut
     private static JsonArray freshTextContent(String markdown)
     {
         JsonObject item = new JsonObject();
-        item.addProperty(KEY_TYPE, TYPE_TEXT);
-        item.addProperty(KEY_TEXT, markdown);
+        item.addProperty(McpWire.KEY_TYPE, TYPE_TEXT);
+        item.addProperty(McpWire.KEY_TEXT, markdown);
         JsonArray content = new JsonArray();
         content.add(item);
         return content;
@@ -477,9 +479,9 @@ public final class FanOut
         JsonObject resource = new JsonObject();
         resource.addProperty(KEY_URI, "embedded://list-projects.md"); //$NON-NLS-1$
         resource.addProperty(KEY_MIME_TYPE, "text/markdown"); //$NON-NLS-1$
-        resource.addProperty(KEY_TEXT, markdown);
+        resource.addProperty(McpWire.KEY_TEXT, markdown);
         JsonObject item = new JsonObject();
-        item.addProperty(KEY_TYPE, KEY_RESOURCE);
+        item.addProperty(McpWire.KEY_TYPE, KEY_RESOURCE);
         item.add(KEY_RESOURCE, resource);
         JsonArray content = new JsonArray();
         content.add(item);
@@ -491,20 +493,11 @@ public final class FanOut
      * carries a {@code result} object, and that result is not a tool-level error
      * ({@code isError == true}).
      */
-    private static boolean isUsable(JsonObject envelope)
+    private static boolean isUsable(ProjectListing listing)
     {
-        if (envelope == null || envelope.has(KEY_ERROR))
-        {
-            return false;
-        }
-        JsonObject result = Json.obj(envelope, KEY_RESULT);
-        if (result == null)
-        {
-            return false;
-        }
-        JsonElement isError = result.get(KEY_IS_ERROR);
-        return isError == null || !isError.isJsonPrimitive() || !isError.getAsJsonPrimitive().isBoolean()
-            || !isError.getAsBoolean();
+        // Whatever HTTP status it came under: only what the answer says counts here.
+        return listing.envelope() != null && !listing.envelope().has(McpWire.KEY_ERROR) && listing.result() != null
+            && !listing.toolError();
     }
 
     /**
@@ -515,22 +508,21 @@ public final class FanOut
      * {@code format=json} (the registry reports it as an unsupported version) and contributes
      * nothing - the proxy never scrapes the human Markdown as a fallback.
      *
-     * @param result the usable backend response's {@code result} object
+     * @param listing the usable backend answer
      * @param mergedProjects the accumulator to append to
      */
-    private static boolean appendStructuredProjects(JsonObject result, JsonArray mergedProjects)
+    private static boolean appendStructuredProjects(ProjectListing listing, JsonArray mergedProjects)
     {
-        // Shared extractor: accepts the machine list from structuredContent AND from a plain-text-mode
+        // The decoded listing accepts the machine list from structuredContent AND from a plain-text-mode
         // backend (the same JSON payload delivered as content text), but never scrapes the Markdown.
-        JsonObject payload = BackendRegistry.machinePayload(result);
-        JsonArray projects = payload == null ? null : payload.getAsJsonArray(KEY_PROJECTS);
+        JsonArray projects = listing.projects();
         if (projects == null)
         {
             // No machine payload at all - a backend too old for it, NOT a backend with zero projects
             // (that one answers with an empty array, which is authoritative).
             return false;
         }
-        String workspace = WorkspaceRouting.workspacePath(payload);
+        String workspace = listing.workspacePath();
         for (JsonElement project : projects)
         {
             JsonElement copy = project.deepCopy();
@@ -561,15 +553,15 @@ public final class FanOut
     {
         if (requestId == null)
         {
-            envelope.add(KEY_ID, JsonNull.INSTANCE);
+            envelope.add(McpWire.KEY_ID, JsonNull.INSTANCE);
         }
         else if (requestId instanceof Number)
         {
-            envelope.addProperty(KEY_ID, (Number)requestId);
+            envelope.addProperty(McpWire.KEY_ID, (Number)requestId);
         }
         else
         {
-            envelope.addProperty(KEY_ID, String.valueOf(requestId));
+            envelope.addProperty(McpWire.KEY_ID, String.valueOf(requestId));
         }
     }
 
@@ -586,11 +578,11 @@ public final class FanOut
     static String jsonRpcError(int code, String message, Object requestId)
     {
         JsonObject envelope = new JsonObject();
-        envelope.addProperty(KEY_JSONRPC, JSONRPC_VERSION);
+        envelope.addProperty(McpWire.KEY_JSONRPC, McpWire.JSONRPC_VERSION);
         JsonObject error = new JsonObject();
         error.addProperty(KEY_CODE, code);
         error.addProperty(KEY_MESSAGE, message != null ? message : "Unknown error"); //$NON-NLS-1$
-        envelope.add(KEY_ERROR, error);
+        envelope.add(McpWire.KEY_ERROR, error);
         writeId(envelope, requestId);
         return Json.compact(envelope);
     }

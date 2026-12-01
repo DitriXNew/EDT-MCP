@@ -28,7 +28,7 @@ import org.junit.rules.Timeout;
  */
 public class ProxyOutcomeUnknownIT
 {
-    private static final String PROJECT = "ProjectA"; //$NON-NLS-1$
+    private static final String PROJECT = ProxyRoutingIT.PROJECT_A;
     private static final String ECHO = FakeBackend.TOOL_ECHO_PORT;
 
     @Rule
@@ -42,9 +42,7 @@ public class ProxyOutcomeUnknownIT
     public void setUp() throws Exception
     {
         int port = reserveFreePorts(1)[0];
-        backend = new FakeBackend(port, List.of(PROJECT));
-        backend.setDistinctSessions(true);
-        backend.start();
+        backend = FakeBackend.startedWithOwnSessions(port, PROJECT);
         proxy = new ProxyRoutingIT.ProxyFixture(ProxyConfig.parse(new String[] {
             "--port", "0", "--scan", port + "-" + port, "--refresh", "3600", "--timeout", "1" }, Map.of())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
         proxy.start();
@@ -162,6 +160,21 @@ public class ProxyOutcomeUnknownIT
         assertTrue("never connected, so never sent: " + answer, //$NON-NLS-1$
             answer.contains("was not sent") && answer.contains("nothing ran")); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(answer, answer.contains("outcome is unknown")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aMethodThatIsNoToolCallFailsWithAJsonRpcErrorNotAToolResult()
+    {
+        String session = RecordingExchange.openSession(handler);
+        backend.setRefusesInitialize(true);
+        RecordingExchange request = RecordingExchange
+            .post(session, McpTestClient.requestMessage("58", "resources/list", null)).handledBy(handler); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String answer = request.body();
+        assertEquals(List.of(200), request.headerWrites());
+        assertTrue("a JSON-RPC error: " + answer, answer.contains("\"error\"") && answer.contains("-32000")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertFalse("not a tool result: " + answer, answer.contains("isError")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(answer, answer.contains("was not sent")); //$NON-NLS-1$
     }
 
     @Test

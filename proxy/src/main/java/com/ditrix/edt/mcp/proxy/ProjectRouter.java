@@ -33,8 +33,6 @@ public final class ProjectRouter
     /** The one fanned-out tool: every backend's projects merged into a single response. */
     public static final String TOOL_LIST_PROJECTS = "list_projects"; //$NON-NLS-1$
 
-    private static final String METHOD_TOOLS_CALL = "tools/call"; //$NON-NLS-1$
-
     private final BackendRegistry registry;
 
     /**
@@ -57,16 +55,7 @@ public final class ProjectRouter
      */
     public static String extractProjectArg(JsonObject requestJson)
     {
-        if (requestJson == null)
-        {
-            return null;
-        }
-        JsonObject params = Json.obj(requestJson, "params"); //$NON-NLS-1$
-        if (params == null)
-        {
-            return null;
-        }
-        JsonObject arguments = Json.obj(params, "arguments"); //$NON-NLS-1$
+        JsonObject arguments = WorkspaceRouting.arguments(requestJson);
         if (arguments == null)
         {
             return null;
@@ -77,6 +66,17 @@ public final class ProjectRouter
             name = Json.str(arguments, "project"); //$NON-NLS-1$
         }
         return name == null || name.isBlank() ? null : name;
+    }
+
+    /**
+     * The tool a {@code tools/call} names: {@code params.name}.
+     *
+     * @param requestJson the parsed JSON-RPC request; may be {@code null}
+     * @return the tool name, or {@code null} when there is none
+     */
+    static String toolName(JsonObject requestJson)
+    {
+        return Json.str(Json.obj(requestJson, McpWire.KEY_PARAMS), McpWire.KEY_NAME);
     }
 
     /**
@@ -101,7 +101,7 @@ public final class ProjectRouter
      */
     public RouteResult route(String method, JsonObject requestJson)
     {
-        if (METHOD_TOOLS_CALL.equals(method))
+        if (McpWire.METHOD_TOOLS_CALL.equals(method))
         {
             String selectorError = WorkspaceRouting.argumentError(requestJson);
             if (selectorError != null)
@@ -109,8 +109,7 @@ public final class ProjectRouter
                 return RouteResult.error(selectorError);
             }
             String workspace = WorkspaceRouting.workspacePath(WorkspaceRouting.arguments(requestJson));
-            JsonObject params = requestJson == null ? null : Json.obj(requestJson, "params"); //$NON-NLS-1$
-            String toolName = params == null ? null : Json.str(params, "name"); //$NON-NLS-1$
+            String toolName = toolName(requestJson);
             if (TOOL_ROUTER_STATUS.equals(toolName) || TOOL_ROUTER_REFRESH.equals(toolName))
             {
                 return RouteResult.self();
@@ -197,12 +196,6 @@ public final class ProjectRouter
         return note.toString();
     }
 
-    /** The ports, of the backends one snapshot saw, whose project listing got no answer. */
-    private static List<Integer> unansweredPorts(List<BackendRegistry.BackendView> views)
-    {
-        return views.stream().filter(view -> !view.projectsKnown()).map(view -> view.backend().getPort()).toList();
-    }
-
     /**
      * A clause naming the live backends whose project listing got no answer, or {@code ""} when every one
      * answered: "projects: none" would be wrong for them.
@@ -211,9 +204,16 @@ public final class ProjectRouter
      */
     private static String describeUnansweredBackends(List<BackendRegistry.BackendView> views)
     {
-        List<Integer> unanswered = unansweredPorts(views);
-        return unanswered.isEmpty() ? "" : ". NOTE: the EDT instance(s) on port(s) " + joinPorts(unanswered) //$NON-NLS-1$ //$NON-NLS-2$
-            + " did not answer the project listing (busy, or still starting), so their projects are unknown"; //$NON-NLS-1$
+        List<Integer> unanswered = BackendRegistry.unanswered(views);
+        return unanswered.isEmpty() ? "" //$NON-NLS-1$
+            : ". NOTE: " + didNotAnswer(unanswered) + ", so their projects are unknown"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** "The EDT instance(s) on port(s) ... did not answer the project listing": said the same way wherever it is said. */
+    private static String didNotAnswer(List<Integer> unanswered)
+    {
+        return "the EDT instance(s) on port(s) " + joinPorts(unanswered) //$NON-NLS-1$
+            + " did not answer the project listing (busy, or still starting)"; //$NON-NLS-1$
     }
 
     private String describeAuthenticationFailures()
@@ -241,15 +241,12 @@ public final class ProjectRouter
         // One read of the registry: who holds the project and whose answer is missing must come from the same
         // snapshot, or a refresh in between could route a call that neither snapshot permits.
         List<BackendRegistry.BackendView> views = registry.backendViews();
-        List<BackendRegistry.BackendView> candidates = views.stream()
-            .filter(view -> project == null || view.projects().contains(project))
-            .filter(view -> workspace == null || workspace.equals(view.workspacePath()))
-            .toList();
+        List<BackendRegistry.BackendView> candidates = BackendRegistry.holding(views, project, workspace);
         if (candidates.size() > 1)
         {
             return RouteResult.error("Project/workspace '" + (project == null ? workspace : project) //$NON-NLS-1$
                 + "' is served by more than one EDT instance (ports " //$NON-NLS-1$
-                + joinPorts(candidates.stream().map(view -> view.backend().getPort()).toList())
+                + joinPorts(BackendRegistry.portsOf(candidates))
                 + "). Routing is ambiguous. Set workspacePath using list_projects or router_status: " //$NON-NLS-1$
                 + candidates.stream().map(view -> ":" + view.backend().getPort() + " workspacePath=" //$NON-NLS-1$ //$NON-NLS-2$
                     + (view.workspacePath() == null ? "<unavailable; update this EDT-MCP plugin>" //$NON-NLS-1$
@@ -260,15 +257,14 @@ public final class ProjectRouter
         {
             return null;
         }
-        List<Integer> unanswered = unansweredPorts(views);
+        List<Integer> unanswered = BackendRegistry.unanswered(views);
         if (workspace == null && !unanswered.isEmpty())
         {
             // One EDT is known to hold the project, and another did not say what it holds. Routing on what is
             // known would send a write to the wrong workspace whenever the silent one holds that project too.
             int known = candidates.get(0).backend().getPort();
             return RouteResult.error("Project '" + project + "' is served by the EDT instance on port " + known //$NON-NLS-1$ //$NON-NLS-2$
-                + ", but the EDT instance(s) on port(s) " + joinPorts(unanswered) //$NON-NLS-1$
-                + " did not answer the project listing (busy, or still starting), so the proxy cannot tell" //$NON-NLS-1$
+                + ", but " + didNotAnswer(unanswered) + ", so the proxy cannot tell" //$NON-NLS-1$ //$NON-NLS-2$
                 + " whether they hold a project of that name too. The call was not sent. Name the workspace" //$NON-NLS-1$
                 + " with workspacePath (from list_projects or router_status) to select the EDT yourself, or" //$NON-NLS-1$
                 + " repeat the call in a few seconds - router_refresh asks the EDT instances again."); //$NON-NLS-1$

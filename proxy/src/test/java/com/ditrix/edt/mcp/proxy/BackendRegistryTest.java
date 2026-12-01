@@ -6,14 +6,14 @@
 
 package com.ditrix.edt.mcp.proxy;
 
+import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.reserveFreePorts;
+import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.stopQuietly;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
-import java.net.ServerSocket;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -157,7 +157,7 @@ public class BackendRegistryTest
         registry.refresh();
 
         assertEquals("both are live", 2, registry.live().size()); //$NON-NLS-1$
-        assertEquals("the silent one's projects are unknown", List.of(ports[1]), unansweredPorts(registry)); //$NON-NLS-1$
+        assertEquals("the silent one's projects are unknown", List.of(ports[1]), BackendRegistry.unanswered(registry.backendViews())); //$NON-NLS-1$
         ProjectRouter.RouteResult refused = new ProjectRouter(registry).route("tools/call", request); //$NON-NLS-1$
         assertEquals("not routed to the one backend known to hold the project", //$NON-NLS-1$
             ProjectRouter.RouteResult.Kind.ERROR, refused.kind);
@@ -168,7 +168,7 @@ public class BackendRegistryTest
         backendTwo.setProjects("Other"); //$NON-NLS-1$
         registry.refresh();
 
-        assertTrue("an answered listing makes it known again", unansweredPorts(registry).isEmpty()); //$NON-NLS-1$
+        assertTrue("an answered listing makes it known again", BackendRegistry.unanswered(registry.backendViews()).isEmpty()); //$NON-NLS-1$
         ProjectRouter.RouteResult routed = new ProjectRouter(registry).route("tools/call", request); //$NON-NLS-1$
         assertEquals(ProjectRouter.RouteResult.Kind.BACKEND, routed.kind);
         assertEquals(ports[0], routed.backend.getPort());
@@ -250,23 +250,23 @@ public class BackendRegistryTest
         String raw = "{\"result\":{\"structuredContent\":{\"projects\":" //$NON-NLS-1$
             + "[{\"name\":\"A\"},{\"name\":\"B\"}]}}}"; //$NON-NLS-1$
 
-        assertEquals(List.of("A", "B"), BackendRegistry.parseProjectNames(raw)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(List.of("A", "B"), names(raw)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testParseProjectNamesNullOrMalformedYieldsEmpty()
     {
-        assertTrue(BackendRegistry.parseProjectNames(null).isEmpty());
-        assertTrue(BackendRegistry.parseProjectNames("not json at all {").isEmpty()); //$NON-NLS-1$
+        assertTrue(names(null).isEmpty());
+        assertTrue(names("not json at all {").isEmpty()); //$NON-NLS-1$
     }
 
     @Test
     public void testParseProjectNamesMissingLevelsYieldsEmpty()
     {
-        assertTrue(BackendRegistry.parseProjectNames("{}").isEmpty()); //$NON-NLS-1$
-        assertTrue(BackendRegistry.parseProjectNames("{\"result\":{}}").isEmpty()); //$NON-NLS-1$
-        assertTrue(BackendRegistry.parseProjectNames("{\"result\":{\"structuredContent\":{}}}").isEmpty()); //$NON-NLS-1$
-        assertTrue(BackendRegistry.parseProjectNames(
+        assertTrue(names("{}").isEmpty()); //$NON-NLS-1$
+        assertTrue(names("{\"result\":{}}").isEmpty()); //$NON-NLS-1$
+        assertTrue(names("{\"result\":{\"structuredContent\":{}}}").isEmpty()); //$NON-NLS-1$
+        assertTrue(names(
             "{\"result\":{\"structuredContent\":{\"projects\":\"not-an-array\"}}}").isEmpty()); //$NON-NLS-1$
     }
 
@@ -276,7 +276,7 @@ public class BackendRegistryTest
         String raw = "{\"result\":{\"structuredContent\":{\"projects\":" //$NON-NLS-1$
             + "[{\"name\":\"A\"},{\"name\":\"  \"},\"oops\",{}]}}}"; //$NON-NLS-1$
 
-        assertEquals(List.of("A"), BackendRegistry.parseProjectNames(raw)); //$NON-NLS-1$
+        assertEquals(List.of("A"), names(raw)); //$NON-NLS-1$
     }
 
     @Test
@@ -286,8 +286,8 @@ public class BackendRegistryTest
         // accepting it would register phantom projects for routing.
         String raw = "{\"result\":{\"structuredContent\":{\"success\":false," //$NON-NLS-1$
             + "\"projects\":[{\"name\":\"Phantom\"}]}}}"; //$NON-NLS-1$
-        assertTrue(BackendRegistry.parseProjectNames(raw).isEmpty());
-        assertFalse(BackendRegistry.hasStructuredProjects(raw));
+        assertTrue(names(raw).isEmpty());
+        assertFalse(hasMachineList(raw));
     }
 
     @Test
@@ -298,8 +298,8 @@ public class BackendRegistryTest
         // backend must be supported and routable, not reported as an unsupported plugin version.
         String payload = "{\"success\":true,\"projects\":[{\"name\":\"Trade\"}]}"; //$NON-NLS-1$
         String raw = textResult(payload);
-        assertTrue(BackendRegistry.hasStructuredProjects(raw));
-        assertEquals(List.of("Trade"), BackendRegistry.parseProjectNames(raw)); //$NON-NLS-1$
+        assertTrue(hasMachineList(raw));
+        assertEquals(List.of("Trade"), names(raw)); //$NON-NLS-1$
     }
 
     @Test
@@ -308,8 +308,8 @@ public class BackendRegistryTest
         // A genuinely old plugin answers with the human table only - no Markdown scraping, so it
         // yields nothing and is classified as unsupported by the caller.
         String md = "| Name | State |\n|---|---|\n| Trade | ready |\n"; //$NON-NLS-1$
-        assertFalse(BackendRegistry.hasStructuredProjects(textResult(md)));
-        assertTrue(BackendRegistry.parseProjectNames(textResult(md)).isEmpty());
+        assertFalse(hasMachineList(textResult(md)));
+        assertTrue(names(textResult(md)).isEmpty());
     }
 
     @Test
@@ -322,9 +322,9 @@ public class BackendRegistryTest
         // The response DOES carry a machine list, so only the isError-FIRST ordering keeps those
         // names out of the routing table (the probe returns no projects for a tool error).
         assertTrue("the response must be recognised as a tool error", //$NON-NLS-1$
-            BackendRegistry.isToolError(raw));
+            ProjectListing.decode(raw).toolError());
         assertTrue("...even though it also carries a projects array", //$NON-NLS-1$
-            BackendRegistry.hasStructuredProjects(raw));
+            hasMachineList(raw));
     }
 
     // ---- helpers ----
@@ -344,11 +344,16 @@ public class BackendRegistryTest
         return response.toString();
     }
 
-    /** The ports of the live backends whose project listing got no answer. */
-    private static List<Integer> unansweredPorts(BackendRegistry registry)
+    /** The project names a raw {@code list_projects} answer lists. */
+    private static List<String> names(String raw)
     {
-        return registry.backendViews().stream().filter(view -> !view.projectsKnown())
-            .map(view -> view.backend().getPort()).toList();
+        return ProjectListing.decode(raw).names();
+    }
+
+    /** Whether a raw {@code list_projects} answer carries the machine project list. */
+    private static boolean hasMachineList(String raw)
+    {
+        return ProjectListing.decode(raw).projects() != null;
     }
 
     private static ProxyConfig scanningConfig(int from, int to)
@@ -374,54 +379,6 @@ public class BackendRegistryTest
     }
 
     /**
-     * Reserves {@code count} currently-free TCP ports by binding port-0 sockets and closing
-     * them right away (the same approach the integration tests use); the small race between
-     * releasing the port and the {@link FakeBackend} re-binding it is accepted.
-     */
-    private static int[] reserveFreePorts(int count) throws IOException
-    {
-        ServerSocket[] sockets = new ServerSocket[count];
-        int[] ports = new int[count];
-        try
-        {
-            for (int i = 0; i < count; i++)
-            {
-                sockets[i] = new ServerSocket(0);
-                sockets[i].setReuseAddress(true);
-                ports[i] = sockets[i].getLocalPort();
-            }
-        }
-        finally
-        {
-            for (ServerSocket socket : sockets)
-            {
-                if (socket != null)
-                {
-                    socket.close();
-                }
-            }
-        }
-        Arrays.sort(ports);
-        return ports;
-    }
-
-    private static void stopQuietly(FakeBackend backend)
-    {
-        if (backend == null)
-        {
-            return;
-        }
-        try
-        {
-            backend.stop();
-        }
-        catch (RuntimeException e)
-        {
-            // already stopped - nothing to clean up
-        }
-    }
-
-    /**
      * A backend whose machine list the output cap CUT is a size problem, not an old plugin: telling
      * the operator to upgrade would send them after the wrong thing. Discovery must classify it the
      * way the fan-out already does.
@@ -434,12 +391,12 @@ public class BackendRegistryTest
             + "[OUTPUT TRUNCATED] cut here\"}]}"); //$NON-NLS-1$
 
         assertTrue("a cut machine payload must be recognised", //$NON-NLS-1$
-            BackendRegistry.hasTruncatedMachineProjects(result));
+            ProjectListing.ofResult(result).truncated());
 
         JsonObject legacy = Json.parseObject("{\"content\":[{\"type\":\"text\",\"text\":" //$NON-NLS-1$
             + "\"| Project |\\n|---|\\n| Legacy |\"}]}"); //$NON-NLS-1$
         assertFalse("an old plugin's markdown table is NOT a truncation", //$NON-NLS-1$
-            BackendRegistry.hasTruncatedMachineProjects(legacy));
+            ProjectListing.ofResult(legacy).truncated());
     }
 
     /**

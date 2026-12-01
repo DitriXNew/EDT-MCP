@@ -27,24 +27,6 @@ import com.google.gson.JsonObject;
  */
 public final class RouterTools
 {
-    /** Name of the proxy status tool. */
-    static final String TOOL_ROUTER_STATUS = "router_status"; //$NON-NLS-1$
-
-    /** Name of the proxy rescan tool. */
-    static final String TOOL_ROUTER_REFRESH = "router_refresh"; //$NON-NLS-1$
-
-    private static final String KEY_JSONRPC = "jsonrpc"; //$NON-NLS-1$
-    private static final String KEY_RESULT = "result"; //$NON-NLS-1$
-    private static final String KEY_TOOLS = "tools"; //$NON-NLS-1$
-    private static final String KEY_NAME = "name"; //$NON-NLS-1$
-    private static final String KEY_TYPE = "type"; //$NON-NLS-1$
-    private static final String KEY_TEXT = "text"; //$NON-NLS-1$
-    private static final String KEY_CONTENT = "content"; //$NON-NLS-1$
-    private static final String KEY_STRUCTURED_CONTENT = "structuredContent"; //$NON-NLS-1$
-    private static final String KEY_IS_ERROR = "isError"; //$NON-NLS-1$
-    private static final String KEY_SUCCESS = "success"; //$NON-NLS-1$
-    private static final String KEY_ERROR = "error"; //$NON-NLS-1$
-    private static final String JSONRPC_VERSION = "2.0"; //$NON-NLS-1$
 
     /**
      * The proxy configuration used for the {@code proxyPort} / {@code scanRange} status
@@ -99,13 +81,13 @@ public final class RouterTools
         {
             return backendToolsListResponse;
         }
-        JsonObject result = Json.obj(envelope, KEY_RESULT);
+        JsonObject result = Json.obj(envelope, McpWire.KEY_RESULT);
         if (result == null)
         {
             return backendToolsListResponse;
         }
 
-        JsonElement toolsElement = result.get(KEY_TOOLS);
+        JsonElement toolsElement = result.get(McpWire.KEY_TOOLS);
         JsonArray tools;
         if (toolsElement != null && toolsElement.isJsonArray())
         {
@@ -114,7 +96,7 @@ public final class RouterTools
         else
         {
             tools = new JsonArray();
-            result.add(KEY_TOOLS, tools);
+            result.add(McpWire.KEY_TOOLS, tools);
         }
 
         for (JsonElement item : tools)
@@ -122,14 +104,14 @@ public final class RouterTools
             if (item.isJsonObject())
             {
                 JsonObject tool = item.getAsJsonObject();
-                String name = Json.str(tool, KEY_NAME);
-                if (!TOOL_ROUTER_STATUS.equals(name) && !TOOL_ROUTER_REFRESH.equals(name))
+                String name = Json.str(tool, McpWire.KEY_NAME);
+                if (!ProjectRouter.TOOL_ROUTER_STATUS.equals(name) && !ProjectRouter.TOOL_ROUTER_REFRESH.equals(name))
                 {
                     WorkspaceRouting.decorateTool(tool);
                 }
             }
         }
-        if (containsTool(tools, TOOL_ROUTER_STATUS))
+        if (containsTool(tools, ProjectRouter.TOOL_ROUTER_STATUS))
         {
             // Already injected (e.g. a double-inject on a cached response) - keep it as is.
             return Json.compact(envelope);
@@ -169,15 +151,18 @@ public final class RouterTools
     public static String routerStatus(BackendRegistry registry, Object requestId,
         boolean allowStructuredContent)
     {
-        Map<String, List<Integer>> duplicates = registry.duplicateProjects();
         JsonArray backends = new JsonArray();
+        // One read of the registry: the backends, the duplicates among them and the unanswered ones describe
+        // the same snapshot.
+        List<BackendRegistry.BackendView> views = registry.backendViews();
+        Map<String, List<Integer>> duplicates = BackendRegistry.duplicateProjects(views);
         JsonArray unansweredJson = new JsonArray();
-        for (BackendRegistry.BackendView view : registry.backendViews())
+        for (Integer port : BackendRegistry.unanswered(views))
         {
-            if (!view.projectsKnown())
-            {
-                unansweredJson.add(view.backend().getPort());
-            }
+            unansweredJson.add(port);
+        }
+        for (BackendRegistry.BackendView view : views)
+        {
             JsonObject backend = new JsonObject();
             backend.addProperty("port", view.backend().getPort()); //$NON-NLS-1$
             String authenticationError = view.backend().authenticationError();
@@ -194,7 +179,7 @@ public final class RouterTools
             {
                 projects.add(project);
             }
-            backend.add("projects", projects); //$NON-NLS-1$
+            backend.add(McpWire.KEY_PROJECTS, projects);
             backends.add(backend);
         }
 
@@ -211,7 +196,7 @@ public final class RouterTools
 
         ProxyConfig cfg = config;
         JsonObject structured = new JsonObject();
-        structured.addProperty(KEY_SUCCESS, true);
+        structured.addProperty(McpWire.KEY_SUCCESS, true);
         structured.addProperty("proxyPort", cfg != null ? cfg.port : 0); //$NON-NLS-1$
         structured.add("backends", backends); //$NON-NLS-1$
         // Live backends whose plugin does not support list_projects(format=json): their projects are
@@ -301,12 +286,12 @@ public final class RouterTools
     {
         String text = message != null ? message : "Unknown error"; //$NON-NLS-1$
         JsonObject structured = new JsonObject();
-        structured.addProperty(KEY_SUCCESS, false);
-        structured.addProperty(KEY_ERROR, text);
+        structured.addProperty(McpWire.KEY_SUCCESS, false);
+        structured.addProperty(McpWire.KEY_ERROR, text);
 
         JsonObject result = allowStructuredContent ? buildToolCallResult(structured, text)
             : buildErrorResultWithoutStructuredContent(text);
-        result.addProperty(KEY_IS_ERROR, true);
+        result.addProperty(McpWire.KEY_IS_ERROR, true);
         return wrapEnvelope(result, requestId);
     }
 
@@ -319,10 +304,10 @@ public final class RouterTools
     static JsonArray descriptorsArray()
     {
         JsonArray tools = new JsonArray();
-        tools.add(descriptor(TOOL_ROUTER_STATUS,
+        tools.add(descriptor(ProjectRouter.TOOL_ROUTER_STATUS,
             "Shows the proxy router status: live EDT-MCP backends, the projects each serves, " //$NON-NLS-1$
                 + "duplicate projects, the last refresh time, and the scanned port range.")); //$NON-NLS-1$
-        tools.add(descriptor(TOOL_ROUTER_REFRESH,
+        tools.add(descriptor(ProjectRouter.TOOL_ROUTER_REFRESH,
             "Rescans the configured port range for running EDT-MCP backends, rebuilds the " //$NON-NLS-1$
                 + "project routing table, and returns the router status.")); //$NON-NLS-1$
         return tools;
@@ -331,10 +316,10 @@ public final class RouterTools
     private static JsonObject descriptor(String name, String description)
     {
         JsonObject tool = new JsonObject();
-        tool.addProperty(KEY_NAME, name);
+        tool.addProperty(McpWire.KEY_NAME, name);
         tool.addProperty("description", description); //$NON-NLS-1$
         JsonObject schema = new JsonObject();
-        schema.addProperty(KEY_TYPE, "object"); //$NON-NLS-1$
+        schema.addProperty(McpWire.KEY_TYPE, "object"); //$NON-NLS-1$
         schema.add("properties", new JsonObject()); //$NON-NLS-1$
         tool.add("inputSchema", schema); //$NON-NLS-1$
         return tool;
@@ -344,7 +329,7 @@ public final class RouterTools
     {
         for (JsonElement tool : tools)
         {
-            if (tool.isJsonObject() && name.equals(Json.str(tool.getAsJsonObject(), KEY_NAME)))
+            if (tool.isJsonObject() && name.equals(Json.str(tool.getAsJsonObject(), McpWire.KEY_NAME)))
             {
                 return true;
             }
@@ -372,46 +357,36 @@ public final class RouterTools
      */
     private static JsonObject buildErrorResultWithoutStructuredContent(String text)
     {
-        JsonObject textItem = new JsonObject();
-        textItem.addProperty(KEY_TYPE, KEY_TEXT);
-        textItem.addProperty(KEY_TEXT, text);
-        JsonArray content = new JsonArray();
-        content.add(textItem);
         JsonObject result = new JsonObject();
-        result.add(KEY_CONTENT, content);
+        result.add(McpWire.KEY_CONTENT, FanOut.textContent(text));
         return result;
     }
 
     private static JsonObject buildToolCallResult(JsonObject structuredContent, String text,
         boolean allowStructuredContent)
     {
-        JsonObject textItem = new JsonObject();
-        textItem.addProperty(KEY_TYPE, KEY_TEXT);
+        JsonObject result = new JsonObject();
         // A client that opted out still needs the DATA: it goes into the text channel, which is what
         // a backend gives such a client, instead of the one-line digest.
         // Capped like every other text channel: the direct backend path and the fan-out both bound
         // what they put in content, so the proxy's own tools must not return an unbounded payload
         // to an opted-out client just because the registry grew.
-        textItem.addProperty(KEY_TEXT,
-            allowStructuredContent ? text : FanOut.capText(Json.compact(structuredContent)));
-        JsonArray content = new JsonArray();
-        content.add(textItem);
-
-        JsonObject result = new JsonObject();
-        result.add(KEY_CONTENT, content);
+        result.add(McpWire.KEY_CONTENT,
+            FanOut.textContent(allowStructuredContent ? text : FanOut.capText(Json.compact(structuredContent))));
         if (allowStructuredContent)
         {
-            result.add(KEY_STRUCTURED_CONTENT, structuredContent);
+            result.add(McpWire.KEY_STRUCTURED_CONTENT, structuredContent);
         }
         return result;
     }
 
-    private static String wrapEnvelope(JsonObject result, Object requestId)
+    /** Wraps a {@code result} payload into a full JSON-RPC success envelope. */
+    static String wrapEnvelope(JsonObject result, Object requestId)
     {
         JsonObject envelope = new JsonObject();
-        envelope.addProperty(KEY_JSONRPC, JSONRPC_VERSION);
+        envelope.addProperty(McpWire.KEY_JSONRPC, McpWire.JSONRPC_VERSION);
         FanOut.writeId(envelope, requestId);
-        envelope.add(KEY_RESULT, result);
+        envelope.add(McpWire.KEY_RESULT, result);
         return Json.compact(envelope);
     }
 }

@@ -234,7 +234,9 @@ Two further limits guard against resource exhaustion regardless of the bind addr
   buffered, so an oversized or unbounded request cannot exhaust heap. The rest of such a body is
   read off and dropped first - up to 16 MiB, for at most 5 s - so the client finishes its upload,
   receives the `413` and keeps its connection; a longer or slower body is answered with
-  `Connection: close`.
+  `Connection: close`. What the proxy has to hold of a backend's answer is read under the same
+  4 MiB cap - `/health` and `initialize` included, so a port that answers them with more is not
+  taken for a live EDT.
 - **Session cap** - the proxy tracks at most 10,000 concurrently open client sessions;
   `initialize` past that cap is refused with a JSON-RPC error asking idle sessions to be closed
   (`DELETE /mcp`) first.

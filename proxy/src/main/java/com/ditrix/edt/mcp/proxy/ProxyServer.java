@@ -47,9 +47,6 @@ public final class ProxyServer
 {
     private static final Logger LOG = Logger.getLogger(ProxyServer.class.getName());
 
-    private static final String CONTENT_TYPE = "Content-Type"; //$NON-NLS-1$
-    private static final String APPLICATION_JSON = "application/json"; //$NON-NLS-1$
-    private static final String HTTP_METHOD_POST = "POST"; //$NON-NLS-1$
     private static final String CONTEXT_ADMIN_SHUTDOWN = "/admin/shutdown"; //$NON-NLS-1$
 
     /**
@@ -267,7 +264,7 @@ public final class ProxyServer
             {
                 return;
             }
-            if (!HTTP_METHOD_POST.equals(exchange.getRequestMethod()))
+            if (!McpWire.HTTP_METHOD_POST.equals(exchange.getRequestMethod()))
             {
                 sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}"); //$NON-NLS-1$
                 return;
@@ -336,7 +333,7 @@ public final class ProxyServer
     private static void sendJson(HttpExchange exchange, int status, String body) throws IOException
     {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().add(CONTENT_TYPE, APPLICATION_JSON);
+        exchange.getResponseHeaders().add(McpWire.HEADER_CONTENT_TYPE, McpWire.APPLICATION_JSON);
         exchange.sendResponseHeaders(status, bytes.length);
         try (OutputStream os = exchange.getResponseBody())
         {

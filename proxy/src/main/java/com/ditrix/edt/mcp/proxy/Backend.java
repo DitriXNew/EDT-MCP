@@ -14,8 +14,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -49,9 +47,7 @@ public final class Backend
     /** MCP protocol version this proxy speaks to its backends. */
     static final String PROTOCOL_VERSION = "2025-11-25"; //$NON-NLS-1$
 
-    private static final String HEADER_SESSION_ID = "Mcp-Session-Id"; //$NON-NLS-1$
     private static final String HEADER_PROTOCOL_VERSION = "MCP-Protocol-Version"; //$NON-NLS-1$
-    private static final String CONTENT_TYPE_JSON = "application/json; charset=utf-8"; //$NON-NLS-1$
     private static final String ACCEPT_JSON_AND_SSE = "application/json, text/event-stream"; //$NON-NLS-1$
 
     /** Health probes must stay cheap: a hung port must not stall a whole registry scan. */
@@ -268,6 +264,9 @@ public final class Backend
 
     private static final Logger LOG = Logger.getLogger(Backend.class.getName());
 
+    /** Who the proxy says it is when it opens a session with an EDT. */
+    private static final String CLIENT_NAME = "edt-mcp-proxy"; //$NON-NLS-1$
+
     private static final int NOTIFIER_THREADS = 4;
     private static final int NOTIFIER_QUEUE = 256;
 
@@ -363,12 +362,15 @@ public final class Backend
             .build();
         try
         {
-            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200)
+            HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            String text;
+            try (InputStream in = response.body())
             {
-                return false;
+                // Whatever answers on a scanned port decides how big this is: read under the cap like every
+                // other body the proxy holds.
+                text = response.statusCode() == 200 ? McpProxyHandler.readBounded(in) : null;
             }
-            JsonObject body = Json.parseObject(response.body());
+            JsonObject body = Json.parseObject(text);
             return body != null && "ok".equals(Json.str(body, "status")) //$NON-NLS-1$ //$NON-NLS-2$
                 && !"proxy".equals(Json.str(body, "role")); //$NON-NLS-1$ //$NON-NLS-2$
         }
@@ -548,7 +550,7 @@ public final class Backend
         HttpRequest.Builder delete = HttpRequest.newBuilder(mcpUri)
             .timeout(Duration.ofSeconds(HANDSHAKE_TIMEOUT_SECONDS))
             .header(HEADER_PROTOCOL_VERSION, PROTOCOL_VERSION)
-            .header(HEADER_SESSION_ID, id)
+            .header(McpWire.HEADER_SESSION_ID, id)
             .DELETE();
         try
         {
@@ -567,23 +569,17 @@ public final class Backend
     /** The two-request MCP handshake; returns the issued session id, or {@code null} for a session-less backend. */
     private String handshake() throws IOException, InterruptedException
     {
-        JsonObject clientInfo = new JsonObject();
-        clientInfo.addProperty("name", "edt-mcp-proxy"); //$NON-NLS-1$ //$NON-NLS-2$
-        clientInfo.addProperty("version", "1"); //$NON-NLS-1$ //$NON-NLS-2$
-        JsonObject params = new JsonObject();
-        params.addProperty("protocolVersion", PROTOCOL_VERSION); //$NON-NLS-1$
-        params.add("capabilities", new JsonObject()); //$NON-NLS-1$
-        params.add("clientInfo", clientInfo); //$NON-NLS-1$
-
-        HttpRequest initialize =
-            newPostRequest(buildJsonRpcRequest("initialize", params), null, HANDSHAKE_TIMEOUT_SECONDS); //$NON-NLS-1$
-        HttpResponse<String> response = sendMcpRequest(initialize, HttpResponse.BodyHandlers.ofString());
+        HttpRequest initialize = newPostRequest(
+            buildJsonRpcRequest(McpWire.METHOD_INITIALIZE, McpRequests.initializeParams(CLIENT_NAME)), null,
+            HANDSHAKE_TIMEOUT_SECONDS);
+        HttpResponse<InputStream> response = sendMcpRequest(initialize, HttpResponse.BodyHandlers.ofInputStream());
         if (response.statusCode() != 200)
         {
+            closeQuietly(response.body());
             throw new IOException("initialize against backend :" + port + " failed with HTTP " //$NON-NLS-1$ //$NON-NLS-2$
                 + response.statusCode());
         }
-        String issued = response.headers().firstValue(HEADER_SESSION_ID).orElse(null);
+        String issued = response.headers().firstValue(McpWire.HEADER_SESSION_ID).orElse(null);
         // A REFUSED handshake also arrives as 200: JSON-RPC puts its errors in the body, and the
         // plugin answers its session-cap that way - 200, a JSON-RPC error, no session header.
         // Caching that as "a backend that issues no sessions" would be wrong twice over: the
@@ -595,20 +591,20 @@ public final class Backend
         // mint a session and still report the handshake as failed, and "it gave me an id" is no
         // evidence that it agreed to talk - accepting that would send notifications/initialized
         // and forward calls into an initialization that never completed.
-        // Through stripSseFraming, because this handshake asks for SSE like every other request
+        // With its SSE framing stripped, because this handshake asks for SSE like every other request
         // and the payload therefore arrives inside a data: frame - reading the raw body would
         // simply never parse, and the check would pass everything.
         boolean completed = false;
         try
         {
-            String handshakeBody = stripSseFraming(response.body());
+            String handshakeBody = readResponse(response, McpWire.METHOD_INITIALIZE);
             if (Json.isJsonRpcError(handshakeBody))
             {
                 throw new IOException("initialize against backend :" + port + " was refused: " //$NON-NLS-1$ //$NON-NLS-2$
                     + Json.jsonRpcErrorMessage(handshakeBody));
             }
 
-            String initialized = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":{}}"; //$NON-NLS-1$
+            String initialized = Json.compact(McpRequests.initializedNotification());
             sendMcpRequest(newPostRequest(initialized, issued, HANDSHAKE_TIMEOUT_SECONDS),
                 HttpResponse.BodyHandlers.discarding());
             completed = true;
@@ -905,23 +901,20 @@ public final class Backend
             throw new WorkspaceMismatchException("Cannot verify workspacePath '" + expected //$NON-NLS-1$
                 + "' on session-less backend :" + port + "; update its EDT-MCP plugin and call router_refresh."); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        JsonObject arguments = new JsonObject();
-        arguments.addProperty("format", "json"); //$NON-NLS-1$ //$NON-NLS-2$
-        JsonObject params = new JsonObject();
-        params.addProperty("name", "list_projects"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.add("arguments", arguments); //$NON-NLS-1$
+        // Sent here, not through listProjects: it must go out under exactly this session, inside the attempt that
+        // is about to use it.
         HttpResponse<InputStream> response = sendMcpRequest(newPostRequest(
-            buildJsonRpcRequest("tools/call", params), session, HANDSHAKE_TIMEOUT_SECONDS), //$NON-NLS-1$
-            HttpResponse.BodyHandlers.ofInputStream());
+            toolCallRequest(ProjectRouter.TOOL_LIST_PROJECTS, ProjectListing.arguments()), session,
+            HANDSHAKE_TIMEOUT_SECONDS), HttpResponse.BodyHandlers.ofInputStream());
         if (isStaleSession(response, session))
         {
             closeQuietly(response.body());
             return false;
         }
-        String raw = readToolResponse(response, "list_projects"); //$NON-NLS-1$
-        JsonObject result = Json.obj(Json.parseObject(raw), "result"); //$NON-NLS-1$
-        String actual = WorkspaceRouting.workspacePath(BackendRegistry.machinePayload(result));
-        if (response.statusCode() != 200 || BackendRegistry.isToolError(raw) || !expected.equals(actual))
+        ProjectListing listing = ProjectListing.decode(response.statusCode(),
+            readResponse(response, ProjectRouter.TOOL_LIST_PROJECTS));
+        String actual = listing.workspacePath();
+        if (listing.status() != 200 || listing.toolError() || !expected.equals(actual))
         {
             throw new WorkspaceMismatchException("Backend :" + port + " no longer confirms workspacePath '" //$NON-NLS-1$ //$NON-NLS-2$
                 + expected + "' (reported: " + actual + "). Call router_refresh and select the workspace again."); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1064,35 +1057,54 @@ public final class Backend
     ToolResponse callTool(String toolName, JsonObject arguments, int timeoutSecondsOverride, String workspacePath)
         throws IOException, InterruptedException
     {
-        JsonObject params = new JsonObject();
-        params.addProperty("name", toolName); //$NON-NLS-1$
-        params.add("arguments", arguments == null ? new JsonObject() : arguments); //$NON-NLS-1$
-
         int effectiveTimeoutSeconds = timeoutSecondsOverride > 0 ? timeoutSecondsOverride : timeoutSeconds;
-        HttpResponse<InputStream> response =
-            sendWithStaleSessionRetry(buildJsonRpcRequest("tools/call", params), null, effectiveTimeoutSeconds, //$NON-NLS-1$
-                workspacePath, null, null);
-        return new ToolResponse(response.statusCode(), readToolResponse(response, toolName));
+        HttpResponse<InputStream> response = sendWithStaleSessionRetry(toolCallRequest(toolName, arguments), null,
+            effectiveTimeoutSeconds, workspacePath, null, null);
+        return new ToolResponse(response.statusCode(), readResponse(response, toolName));
     }
 
-    private String readToolResponse(HttpResponse<InputStream> response, String toolName) throws IOException
+    /**
+     * Asks the backend for its machine project listing ({@link ProjectListing}).
+     *
+     * @param timeoutSecondsOverride the per-call timeout in seconds; {@code <= 0} for this backend's own
+     * @param workspacePath the workspace the backend must confirm first, or {@code null}
+     * @return the decoded answer
+     */
+    ProjectListing listProjects(int timeoutSecondsOverride, String workspacePath)
+        throws IOException, InterruptedException
+    {
+        ToolResponse response =
+            callTool(ProjectRouter.TOOL_LIST_PROJECTS, ProjectListing.arguments(), timeoutSecondsOverride, workspacePath);
+        return ProjectListing.decode(response.status(), response.body());
+    }
+
+    /** The {@code tools/call} request for one tool, with an id of the proxy's own. */
+    private String toolCallRequest(String toolName, JsonObject arguments)
+    {
+        return buildJsonRpcRequest(McpWire.METHOD_TOOLS_CALL, McpRequests.toolCallParams(toolName, arguments));
+    }
+
+    /**
+     * Reads a response the proxy decodes itself: the whole body, held under the cap, with its SSE framing
+     * stripped.
+     *
+     * @param what what the response answers, for the failure message
+     */
+    private String readResponse(HttpResponse<InputStream> response, String what) throws IOException
     {
         String body;
         try (InputStream in = response.body())
         {
-            // Bounded by the same cap the proxy applies everywhere else it buffers a body
-            // (McpProxyHandler.MAX_BODY_BYTES): this response is held whole in memory to strip
-            // its SSE framing, and it arrives on a discovery/fan-out worker where an
-            // unterminated or huge body would grow unopposed.
-            byte[] bytes = in.readNBytes(McpProxyHandler.MAX_BODY_BYTES + 1);
-            if (bytes.length > McpProxyHandler.MAX_BODY_BYTES)
-            {
-                throw new IOException("Response to '" + toolName + "' from backend port " + port //$NON-NLS-1$ //$NON-NLS-2$
-                    + " exceeds the " + McpProxyHandler.MAX_BODY_BYTES //$NON-NLS-1$
-                    + "-byte limit the proxy can buffer; call that backend directly for a result " //$NON-NLS-1$
-                    + "this large."); //$NON-NLS-1$
-            }
-            body = new String(bytes, StandardCharsets.UTF_8);
+            body = McpProxyHandler.readBounded(in);
+        }
+        if (body == null)
+        {
+            // It arrives on a discovery, fan-out or request worker, where an unterminated or huge body would
+            // grow unopposed.
+            throw new IOException("Response to '" + what + "' from backend port " + port //$NON-NLS-1$ //$NON-NLS-2$
+                + " exceeds the " + McpProxyHandler.MAX_BODY_BYTES //$NON-NLS-1$
+                + "-byte limit the proxy can buffer; call that backend directly for a result " //$NON-NLS-1$
+                + "this large."); //$NON-NLS-1$
         }
         return stripSseFraming(body);
     }
@@ -1113,47 +1125,18 @@ public final class Backend
         {
             return trimmed;
         }
-        List<String> events = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
-        for (String line : trimmed.split("\r?\n", -1)) //$NON-NLS-1$
-        {
-            if (line.startsWith("data:")) //$NON-NLS-1$
-            {
-                if (current.length() > 0)
-                {
-                    current.append('\n');
-                }
-                current.append(line.substring(5).stripLeading());
-            }
-            else if (line.isBlank() && current.length() > 0)
-            {
-                events.add(current.toString());
-                current.setLength(0);
-            }
-        }
-        if (current.length() > 0)
-        {
-            events.add(current.toString());
-        }
-        if (events.isEmpty())
-        {
-            return trimmed;
-        }
-        return events.get(events.size() - 1);
+        String last = SseBody.lastPayload(trimmed);
+        return last == null ? trimmed : last;
     }
 
     /** Package-visible so a test can pin the id shape of the proxy's own requests. */
     String buildJsonRpcRequest(String method, JsonObject params)
     {
-        JsonObject request = new JsonObject();
-        request.addProperty("jsonrpc", "2.0"); //$NON-NLS-1$ //$NON-NLS-2$
         // A string id of the proxy's own: a request such as the workspace check goes out under a client's backend
         // session, next to that client's calls, and a numeric id could equal one of theirs - the backend would then
         // register the two under one key, and a cancellation could reach the wrong one.
-        request.addProperty("id", INTERNAL_ID_PREFIX + requestId.incrementAndGet()); //$NON-NLS-1$
-        request.addProperty("method", method); //$NON-NLS-1$
-        request.add("params", params); //$NON-NLS-1$
-        return Json.compact(request);
+        return Json.compact(
+            McpRequests.request(INTERNAL_ID_PREFIX + requestId.incrementAndGet(), method, params));
     }
 
     /** Builds a POST request with the default {@code Accept} header (the session handshake). */
@@ -1167,13 +1150,13 @@ public final class Backend
     {
         HttpRequest.Builder builder = HttpRequest.newBuilder(mcpUri)
             .timeout(Duration.ofSeconds(requestTimeoutSeconds))
-            .header("Content-Type", CONTENT_TYPE_JSON) //$NON-NLS-1$
-            .header("Accept", acceptHeader) //$NON-NLS-1$
+            .header(McpWire.HEADER_CONTENT_TYPE, McpWire.APPLICATION_JSON_UTF8)
+            .header(McpWire.HEADER_ACCEPT, acceptHeader)
             .header(HEADER_PROTOCOL_VERSION, PROTOCOL_VERSION)
             .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
         if (session != null)
         {
-            builder.header(HEADER_SESSION_ID, session);
+            builder.header(McpWire.HEADER_SESSION_ID, session);
         }
         return BearerAuthentication.addHeader(builder, authToken).build();
     }

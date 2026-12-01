@@ -56,7 +56,7 @@ final class BearerAuthentication
             + "\"message\":\"Unauthorized\"}}").getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer realm=\"edt-mcp-proxy\"");
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
-        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        exchange.getResponseHeaders().set(McpWire.HEADER_CONTENT_TYPE, McpWire.APPLICATION_JSON_UTF8);
         exchange.sendResponseHeaders(401, body.length);
         exchange.getResponseBody().write(body);
         return false;
