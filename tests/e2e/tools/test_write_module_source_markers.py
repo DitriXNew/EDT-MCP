@@ -5,7 +5,8 @@ After a successful write the call waits for EDT to validate the written module a
 `markerCount` (every marker of the module after the write), `newMarkerCount` (the ones the write added, matched
 by checkId + message against the module's markers read just before the write - never by line) and
 `markersIncomplete` (+ `markersIncompleteReason`) when the validation was not confirmed finished; the body has
-the `New markers` and `Markers` tables. The write is never blocked or rolled back by markers.
+the `New markers` and `Markers` tables. The write is not blocked or rolled back by markers unless
+`rejectOnNewMarkers` asks for it (#1067, part B; the tests at the end of this file).
 
 Anti-cheat: every claim is cross-checked against a SEPARATE tool, get_project_errors modulePaths on the same
 module - the tool's own report cannot vouch for itself, and a stub that always answered "no markers" or
@@ -16,10 +17,13 @@ at module level is a hard syntax error, so the marker is deterministic on every 
 resets the fixture before every write test.
 """
 
+import json
 import re
+import time
 
 from harness import (
-    call, assert_ok, assert_contains, e2e_test, E2EAssertion, E2ESkip, PROJECT, split_markdown_row,
+    call, assert_ok, assert_contains, assert_error, e2e_test, E2EAssertion, E2ESkip, PROJECT, split_markdown_row,
+    poll_disk_path_gone,
 )
 
 MODULE = "CommonModules/\u0412\u044b\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0435/Module.bsl"
@@ -202,3 +206,169 @@ def test_await_markers_false_returns_without_reading_markers():
     for key in ("markerCount", "newMarkerCount", "markersIncomplete"):
         if _field(r.text, key) is not None:
             raise E2EAssertion("%s must be absent when awaitMarkers=false:\n%s" % (key, r.text[:800]))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# rejectOnNewMarkers (#1067, part B): the write is undone when it adds markers at the chosen level or higher.
+# Every claim is checked by another tool: read_module_source (the hash and the text), get_project_errors (the
+# markers) and the disk (a removed new module and its folder).
+# ---------------------------------------------------------------------------------------------------------------
+
+_ERROR_CLASS = ("ERRORS", "BLOCKER", "CRITICAL")
+_HASH = r'contentHash:\s*"?([0-9a-f]{16})"?'
+
+
+def _read(module=MODULE):
+    r = call("read_module_source", {"projectName": PROJECT, "modulePath": module})
+    assert_ok(r, "read_module_source")
+    m = re.search(_HASH, r.text or "")
+    if not m:
+        raise E2EAssertion("read_module_source carries no contentHash:\n%s" % (r.text or "")[:600])
+    return m.group(1), r.text
+
+
+def _reject(mode, level, module=MODULE, **args):
+    """A write with rejectOnNewMarkers=level. A kept write whose check could not decide because the validation was
+    still pending SKIPS the test (the contract allows it on a busy stand); anything else is returned."""
+    r = call("write_module_source", dict({"projectName": PROJECT, "modulePath": module, "mode": mode,
+                                          "rejectOnNewMarkers": level}, **args))
+    if not r.is_error and _field(r.text, "newMarkerCheck") == "undecided":
+        reason = _field(r.text, "newMarkerCheckReason")
+        incomplete = _field(r.text, "markersIncompleteReason")
+        if reason == "markersIncomplete" and incomplete == "validationPending":
+            raise E2ESkip("EDT did not finish validating the module within the budget; the check could not decide")
+        raise E2EAssertion("the check did not decide (%s / %s) on a plain write:\n%s" % (reason, incomplete, r.text[:800]))
+    return r
+
+
+def _error_json(r):
+    """The JSON error payload of a refused call."""
+    assert_error(r, "the write was expected to be refused")
+    if isinstance(r.structured, dict) and "error" in r.structured:
+        return r.structured
+    try:
+        return json.loads(r.text)
+    except ValueError:
+        raise E2EAssertion("the refusal is not a JSON payload:\n%s" % (r.text or "")[:600])
+
+
+def _checks(module=MODULE):
+    return sorted(check for check, _ in _module_errors(module))
+
+
+def _wait_checks(expected, module=MODULE, timeout=30):
+    """EDT re-validates the restored text in the background: poll until the module's checks equal `expected`."""
+    deadline = time.time() + timeout
+    got = _checks(module)
+    while got != expected and time.time() < deadline:
+        time.sleep(1.0)
+        got = _checks(module)
+    if got != expected:
+        raise E2EAssertion("the module's markers did not return to %s within %ds (now %s)" % (expected, timeout, got))
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_reject_on_errors_undoes_a_write_that_adds_a_syntax_error():
+    """Scenarios B and F: a rejected write leaves the module byte for byte as it was."""
+    before_hash, _ = _read()
+    before_checks = _checks()
+    r = _reject("append", "errors", source=BAD)
+    data = _error_json(r)
+    if data.get("status") != "rejected" or data.get("rollback") != "done":
+        raise E2EAssertion("expected a rejected write with a done rollback:\n%s" % json.dumps(data)[:800])
+    if "mutationCommitted" in data:
+        raise E2EAssertion("a proven rollback must not claim mutationCommitted:\n%s" % json.dumps(data)[:800])
+    if data.get("contentHash") != before_hash:
+        raise E2EAssertion("the answer's contentHash %s is not the module's hash before the call %s"
+                           % (data.get("contentHash"), before_hash))
+    rows = data.get("newMarkers") or []
+    if not rows or data.get("rejectingMarkerCount", 0) < 1 or any(row.get("severity") not in _ERROR_CLASS for row in rows[:1]):
+        raise E2EAssertion("the rejection names no marker of the error class:\n%s" % json.dumps(data)[:800])
+    after_hash, text = _read()
+    if after_hash != before_hash:
+        raise E2EAssertion("the module's hash is not back to %s (%s)" % (before_hash, after_hash))
+    if "E2eMarkersProbeXyz" in text:
+        raise E2EAssertion("the rejected text is still in the module")
+    _wait_checks(before_checks)
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_reject_on_all_catches_a_marker_below_the_error_class_and_errors_keeps_it():
+    """Scenario: a validation CHECK (not the parser). At `all` the second Add is rejected; the severity the
+    stand reports for it decides the second half: below the error class `errors` keeps the same write."""
+    before_hash, _ = _read(CALC)
+    r = _reject("append", "all", module=CALC, skipSyntaxCheck=True, source=SECOND_ADD)
+    data = _error_json(r)
+    if data.get("status") != "rejected":
+        raise E2EAssertion("rejectOnNewMarkers=all kept a write that adds a marker:\n%s" % json.dumps(data)[:800])
+    rows = [row for row in data.get("newMarkers") or [] if row.get("checkId") == "bsl-legacy-check-method-names-are-unique"]
+    if not rows:
+        raise E2EAssertion("the rejection does not name method-names-are-unique:\n%s" % json.dumps(data)[:800])
+    if _read(CALC)[0] != before_hash:
+        raise E2EAssertion("the module is not back to its text before the rejected write")
+    if rows[0].get("severity") in _ERROR_CLASS:
+        return  # the stand rates the check as an error: `errors` would reject it too, nothing more to prove
+    kept = _reject("append", "errors", module=CALC, skipSyntaxCheck=True, source=SECOND_ADD)
+    assert_ok(kept, "the same write at errors, below its severity")
+    assert_contains(kept.text, "newMarkerCheck: passed", "the check passed")
+    if _read(CALC)[0] == before_hash:
+        raise E2EAssertion("a write that passed the check is not in the module")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_reject_on_all_keeps_a_harmless_write():
+    """Scenario C: no new marker, so nothing is undone."""
+    r = _reject("append", "all", source="\n// harmless comment\n")
+    assert_ok(r, "a harmless write at all")
+    assert_contains(r.text, "newMarkerCheck: passed", "the check passed")
+    assert_contains(r.text, "rejectOnNewMarkers: all", "the level is echoed")
+    assert_contains(r.text, "rejectOnNewMarkersSource: parameter", "the source is echoed")
+    _, text = _read()
+    assert_contains(text, "harmless comment", "the write is in the module")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_reject_removes_a_new_module_and_the_folder_it_created():
+    module = "CommonModules/E2E1067New/Module.bsl"
+    r = _reject("replace", "errors", module=module, source="E2eMarkersProbeXyz\n")
+    data = _error_json(r)
+    if data.get("status") != "rejected" or data.get("rollback") != "done" or data.get("newFile") is not True:
+        raise E2EAssertion("expected a rejected new module:\n%s" % json.dumps(data)[:800])
+    if "contentHash" in data:
+        raise E2EAssertion("a removed new module has no contentHash:\n%s" % json.dumps(data)[:800])
+    poll_disk_path_gone("src/" + module, ctx="the rejected new module")
+    poll_disk_path_gone("src/CommonModules/E2E1067New", ctx="the folder the rejected write created")
+    read = call("read_module_source", {"projectName": PROJECT, "modulePath": module})
+    if not read.is_error:
+        raise E2EAssertion("the rejected new module can still be read:\n%s" % (read.text or "")[:400])
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_reject_works_for_a_method_targeted_mode_too():
+    """Every mode takes the same locked write: a replaceAll that adds a marker is undone like an append."""
+    seeded = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "append",
+                                          "source": "\n// e2e-seed-1067\n", "awaitMarkers": False})
+    assert_ok(seeded, "seed a comment")
+    before_hash, _ = _read()
+    r = _reject("searchReplace", "errors", oldSource="// e2e-seed-1067", source="E2eMarkersProbeXyz")
+    data = _error_json(r)
+    if data.get("status") != "rejected" or data.get("rollback") != "done":
+        raise E2EAssertion("expected a rejected searchReplace:\n%s" % json.dumps(data)[:800])
+    after_hash, text = _read()
+    if after_hash != before_hash or "e2e-seed-1067" not in text or "E2eMarkersProbeXyz" in text:
+        raise E2EAssertion("the module is not back to its text before the rejected searchReplace")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_reject_arguments_are_refused_before_anything_is_written():
+    before_hash, _ = _read()
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "append", "source": BAD,
+                                     "rejectOnNewMarkers": "errors", "awaitMarkers": False})
+    err = assert_error(r, "an explicit level without awaitMarkers")
+    assert_contains(err, "awaitMarkers=true", "the error names the needed setting")
+    bogus = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "append",
+                                         "source": BAD, "rejectOnNewMarkers": "bogus"})
+    err = assert_error(bogus, "an unknown level")
+    assert_contains(err, "none, errors, major, all", "the error lists the values")
+    if _read()[0] != before_hash:
+        raise E2EAssertion("a refused call changed the module")
