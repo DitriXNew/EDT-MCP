@@ -13,6 +13,9 @@ import static org.junit.Assert.fail;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.core.resources.IProject;
@@ -212,6 +215,114 @@ public class StandaloneServerUpdateAttemptGuardTest
             assertEquals("refused", e.getMessage()); //$NON-NLS-1$
         }
         // No server state read, stop, restart or update for a refused target.
+        assertTrue(mockingDetails(manager).getInvocations().isEmpty());
+    }
+
+    /** A guard that records the order of its calls. */
+    private static final class OrderedGuard implements StandaloneServerStateRecovery.AttemptGuard
+    {
+        final List<String> events;
+        final String preflightAnswer;
+
+        OrderedGuard(List<String> events, String preflightAnswer)
+        {
+            this.events = events;
+            this.preflightAnswer = preflightAnswer;
+        }
+
+        @Override
+        public String preflightRefusalOrNull()
+        {
+            events.add("preflight-check"); //$NON-NLS-1$
+            return preflightAnswer;
+        }
+
+        @Override
+        public String refusalOrNull()
+        {
+            events.add("check"); //$NON-NLS-1$
+            return null;
+        }
+
+        @Override
+        public void updateEntered()
+        {
+            events.add("entered"); //$NON-NLS-1$
+        }
+
+        @Override
+        public void attemptFinished()
+        {
+            events.add("finished"); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * #1074: what a guard holds for an attempt is given back when THAT attempt ends - before the recovery
+     * stop and the retry check, which wait without being an attempt.
+     */
+    @Test
+    public void testEveryAttemptIsFinishedBeforeTheRecoveryStopAndTheRetryCheck()
+    {
+        List<String> events = new ArrayList<>();
+        AtomicInteger updates = new AtomicInteger();
+
+        ApplicationUpdateState state = StandaloneServerStateRecovery.attemptUpdates(() -> {
+            events.add("update"); //$NON-NLS-1$
+            if (updates.incrementAndGet() == 1)
+            {
+                throw new IllegalStateException(STALE);
+            }
+            return ApplicationUpdateState.UPDATED;
+        }, new OrderedGuard(events, null), refusal -> {
+            events.add("recovery"); //$NON-NLS-1$
+            return Recovery.stopped();
+        }, "app"); //$NON-NLS-1$
+
+        assertSame(ApplicationUpdateState.UPDATED, state);
+        assertEquals(Arrays.asList("check", "entered", "update", "finished", "recovery", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "check", "entered", "update", "finished"), events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    /** #1074: an attempt that fails for good is finished too, before its failure reaches the caller. */
+    @Test
+    public void testAnAttemptThatFailsForGoodIsFinished()
+    {
+        List<String> events = new ArrayList<>();
+        try
+        {
+            StandaloneServerStateRecovery.attemptUpdates(() -> {
+                events.add("update"); //$NON-NLS-1$
+                throw new IllegalStateException("no licence"); //$NON-NLS-1$
+            }, new OrderedGuard(events, null), refusal -> Recovery.stopped(), "app"); //$NON-NLS-1$
+            fail("the failure must propagate"); //$NON-NLS-1$
+        }
+        catch (IllegalStateException expected)
+        {
+            assertEquals("no licence", expected.getMessage()); //$NON-NLS-1$
+        }
+        assertEquals(Arrays.asList("check", "entered", "update", "finished"), events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    /** #1074: the pre-flight has a check of its own, so a guard can hold something for attempts only. */
+    @Test
+    public void testThePreflightRunsItsOwnCheckNotTheAttemptCheck()
+    {
+        List<String> events = new ArrayList<>();
+        IApplicationManager manager = mock(IApplicationManager.class);
+        try
+        {
+            StandaloneServerStateRecovery.updateWithRecovery(manager, mock(IProject.class),
+                mock(IApplication.class), "ServerApplication.S", null, null, null, //$NON-NLS-1$
+                new OrderedGuard(events, "refused before the pre-flight")); //$NON-NLS-1$
+            fail("a pre-flight refusal must throw"); //$NON-NLS-1$
+        }
+        catch (AttemptRefusedException e)
+        {
+            assertEquals("refused before the pre-flight", e.getMessage()); //$NON-NLS-1$
+        }
+        assertEquals("the attempt check is not what runs before the pre-flight", //$NON-NLS-1$
+            Arrays.asList("preflight-check"), events); //$NON-NLS-1$
         assertTrue(mockingDetails(manager).getInvocations().isEmpty());
     }
 }

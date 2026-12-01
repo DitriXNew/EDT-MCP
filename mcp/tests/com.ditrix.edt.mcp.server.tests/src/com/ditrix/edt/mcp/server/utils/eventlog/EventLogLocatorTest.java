@@ -486,4 +486,117 @@ public class EventLogLocatorTest
         assertContains(res, "read from 'Other'"); //$NON-NLS-1$
         assertContains(res, "No event log was read"); //$NON-NLS-1$
     }
+
+    /**
+     * Codex on #1074 (4748349957): a project with an application of its own is listed behind a bounded wait
+     * too, so the pin taken before the listing is confirmed for it as well - here the project closes meanwhile.
+     */
+    @Test
+    public void testAProjectClosedDuringItsOwnListingIsRefused() throws IOException
+    {
+        Path infobaseDir = Files.createTempDirectory("evlog-closed-own"); //$NON-NLS-1$
+        Files.createDirectories(infobaseDir.resolve(EventLogLocator.LOG_DIR_NAME));
+        IApplicationManager manager = mock(IApplicationManager.class);
+        java.util.concurrent.atomic.AtomicBoolean open = new java.util.concurrent.atomic.AtomicBoolean(true);
+        IProject trade = mock(IProject.class);
+        when(trade.getName()).thenReturn("Trade"); //$NON-NLS-1$
+        when(trade.exists()).thenReturn(true);
+        when(trade.isOpen()).thenAnswer(invocation -> open.get());
+        IInfobaseApplication infobase = infobaseApp("ib-1"); //$NON-NLS-1$
+        InfobaseReference infobaseRef = fileRef(infobaseDir.toString());
+        when(infobase.getInfobase()).thenReturn(infobaseRef);
+        List<IInfobaseApplication> ownApplications = List.of(infobase);
+        when(manager.getApplications(trade)).thenAnswer(invocation -> {
+            open.set(false); // the project is closed while its applications are listed
+            return ownApplications;
+        });
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, trade, "Trade", null, 60_000L, //$NON-NLS-1$
+            new FakeDependentProjects());
+
+        assertError(res);
+        assertContains(res, "Project 'Trade' is no longer open"); //$NON-NLS-1$
+        assertContains(res, "No event log was read"); //$NON-NLS-1$
+    }
+
+    /** Codex on #1074 (4748349957): an extension that keeps its own application, relinked during its listing. */
+    @Test
+    public void testAnExtensionWithItsOwnInfobaseRelinkedDuringTheListingIsRefused() throws IOException
+    {
+        Path infobaseDir = Files.createTempDirectory("evlog-own-relink"); //$NON-NLS-1$
+        Files.createDirectories(infobaseDir.resolve(EventLogLocator.LOG_DIR_NAME));
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject other = namedProject("Other"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IInfobaseApplication infobase = infobaseApp("ib-own"); //$NON-NLS-1$
+        InfobaseReference infobaseRef = fileRef(infobaseDir.toString());
+        when(infobase.getInfobase()).thenReturn(infobaseRef);
+        List<IInfobaseApplication> ownApplications = List.of(infobase);
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        when(manager.getApplications(extension)).thenAnswer(invocation -> {
+            dependents.dependent(extension, other); // EDT relinks the extension during its own listing
+            return ownApplications;
+        });
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, extension, "Trade.Helper", null, //$NON-NLS-1$
+            60_000L, dependents);
+
+        assertError(res);
+        assertContains(res, "changed from 'Trade' to 'Other'"); //$NON-NLS-1$
+        assertContains(res, "No event log was read"); //$NON-NLS-1$
+        assertFalse("the application is the extension's own: nothing was inherited", //$NON-NLS-1$
+            res.getError().contains("inheritedFromProject")); //$NON-NLS-1$
+    }
+
+    /** Codex on #1074 (4748349957): an extension with its own application that changes kind during its listing. */
+    @Test
+    public void testAnExtensionWithItsOwnInfobaseThatChangesKindDuringTheListingIsRefused() throws IOException
+    {
+        Path infobaseDir = Files.createTempDirectory("evlog-own-kind"); //$NON-NLS-1$
+        Files.createDirectories(infobaseDir.resolve(EventLogLocator.LOG_DIR_NAME));
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IInfobaseApplication infobase = infobaseApp("ib-own"); //$NON-NLS-1$
+        InfobaseReference infobaseRef = fileRef(infobaseDir.toString());
+        when(infobase.getInfobase()).thenReturn(infobaseRef);
+        List<IInfobaseApplication> ownApplications = List.of(infobase);
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        when(manager.getApplications(extension)).thenAnswer(invocation -> {
+            dependents.notDependent(extension); // the extension nature goes away during the listing
+            return ownApplications;
+        });
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, extension, "Trade.Helper", null, //$NON-NLS-1$
+            60_000L, dependents);
+
+        assertError(res);
+        assertContains(res, "The kind of project 'Trade.Helper'"); //$NON-NLS-1$
+        assertContains(res, "No event log was read"); //$NON-NLS-1$
+    }
+
+    /** The unchanged case: an extension with its own application still reads its own log, nothing inherited. */
+    @Test
+    public void testAnExtensionWithItsOwnInfobaseReadsItsOwnLog() throws IOException
+    {
+        Path infobaseDir = Files.createTempDirectory("evlog-own-ext"); //$NON-NLS-1$
+        Path logDir = infobaseDir.resolve(EventLogLocator.LOG_DIR_NAME);
+        Files.createDirectories(logDir);
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IInfobaseApplication infobase = infobaseApp("ib-own"); //$NON-NLS-1$
+        InfobaseReference infobaseRef = fileRef(infobaseDir.toString());
+        when(infobase.getInfobase()).thenReturn(infobaseRef);
+        List<IInfobaseApplication> ownApplications = List.of(infobase);
+        when(manager.getApplications(extension)).thenAnswer(invocation -> ownApplications);
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, extension, "Trade.Helper", null, //$NON-NLS-1$
+            60_000L, new FakeDependentProjects().dependent(extension, trade));
+
+        assertNull(res.getError());
+        assertEquals(logDir.toAbsolutePath(), res.getLogDir().toAbsolutePath());
+        assertNull(res.getInheritedFromProject());
+    }
 }

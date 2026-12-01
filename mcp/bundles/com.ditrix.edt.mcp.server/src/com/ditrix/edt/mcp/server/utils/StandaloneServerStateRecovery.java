@@ -516,9 +516,12 @@ public final class StandaloneServerStateRecovery
 
     /**
      * {@link #updateWithRecovery(IApplicationManager, IProject, IApplication, String,
-     * ApplicationUpdateType, ExecutionContext, IProgressMonitor)} with a guard consulted immediately
-     * before EVERY update attempt, the recovery retry included. A guard refusal is thrown as
-     * {@link AttemptRefusedException} and is never retried.
+     * ApplicationUpdateType, ExecutionContext, IProgressMonitor)} with a guard consulted before the
+     * server pre-flight ({@link AttemptGuard#preflightRefusalOrNull()}) and immediately before EVERY
+     * update attempt, the recovery retry included ({@link AttemptGuard#refusalOrNull()}). A guard
+     * refusal is thrown as {@link AttemptRefusedException} and is never retried. Every attempt the
+     * guard let through ends with {@link AttemptGuard#attemptFinished()} - before the recovery stop,
+     * the retry check and the restoration of a stopped server, none of which is that attempt.
      *
      * @param guard the pre-attempt check, or {@code null} for none
      * @return the update state EDT reported
@@ -532,7 +535,8 @@ public final class StandaloneServerStateRecovery
         try
         {
             // Before the pre-flight: a refused target must not have its server stopped or restarted.
-            checkGuard(guard);
+            // The pre-flight's own check: no attempt follows it, the pre-flight can wait for the server.
+            checkGuard(guard, true);
             ensureStartable(project, application, applicationId, manager);
             return attemptUpdates(() -> com.ditrix.edt.mcp.server.HostKind.current()
                 == com.ditrix.edt.mcp.server.HostKind.HEADLESS
@@ -598,10 +602,22 @@ public final class StandaloneServerStateRecovery
 
     private static void checkGuard(AttemptGuard guard)
     {
+        checkGuard(guard, false);
+    }
+
+    private static void checkGuard(AttemptGuard guard, boolean preflight)
+    {
         String refusal;
         try
         {
-            refusal = guard == null ? null : guard.refusalOrNull();
+            if (guard == null)
+            {
+                refusal = null;
+            }
+            else
+            {
+                refusal = preflight ? guard.preflightRefusalOrNull() : guard.refusalOrNull();
+            }
         }
         catch (RuntimeException e)
         {
@@ -617,14 +633,33 @@ public final class StandaloneServerStateRecovery
 
     private static ApplicationUpdateState enter(Supplier<ApplicationUpdateState> update, AttemptGuard guard)
     {
-        if (guard != null)
+        if (guard == null)
+        {
+            return update.get();
+        }
+        try
         {
             guard.updateEntered();
+            return update.get();
         }
-        return update.get();
+        finally
+        {
+            // The attempt is over however it ended. What the check holds for it is given back here,
+            // not by the caller: a recovery stop, the retry check or a restoration may follow, and
+            // each of them waits without being an attempt.
+            guard.attemptFinished();
+        }
     }
 
-    /** A check run immediately before each update attempt; a non-null answer refuses the attempt. */
+    /**
+     * A check run immediately before each update attempt; a non-null answer refuses the attempt.
+     *
+     * <p>The calls come in this order: {@link #preflightRefusalOrNull()} once, then for every attempt
+     * {@link #refusalOrNull()} and - only when it returned {@code null} - {@link #updateEntered()},
+     * the platform update, {@link #attemptFinished()}. An implementation that holds something for
+     * the attempt (an armed dialog answerer) takes it in a passing {@link #refusalOrNull()} and gives
+     * it back in {@link #attemptFinished()}; a refusing or throwing check must leave nothing held.
+     */
     @FunctionalInterface
     public interface AttemptGuard
     {
@@ -633,8 +668,27 @@ public final class StandaloneServerStateRecovery
          */
         String refusalOrNull();
 
+        /**
+         * The check before the server pre-flight. No update attempt follows it directly - the
+         * pre-flight can wait for a server for tens of seconds - so it must hold nothing for one.
+         *
+         * @return the refusal text, or {@code null} when the pre-flight may run
+         */
+        default String preflightRefusalOrNull()
+        {
+            return refusalOrNull();
+        }
+
         /** Called immediately before the platform update is entered (after a passing check). */
         default void updateEntered()
+        {
+        }
+
+        /**
+         * Called when an attempt that {@link #refusalOrNull()} let through is over: the platform
+         * update returned or threw. Runs in a {@code finally}, so it must not throw.
+         */
+        default void attemptFinished()
         {
         }
     }

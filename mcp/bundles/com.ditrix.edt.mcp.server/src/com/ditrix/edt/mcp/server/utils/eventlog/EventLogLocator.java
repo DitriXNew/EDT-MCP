@@ -114,14 +114,16 @@ public final class EventLogLocator
     }
 
     /**
-     * The shared {@link ApplicationSupport.PinnedTarget#recheck} of an inherited resolution, with the
-     * listing just read standing for the owner (no second read): the requested project must still be an
-     * open dependent project of the same kind whose runtime base is the project the applications came from.
+     * The shared {@link ApplicationSupport.PinnedTarget#recheck} of a resolution, with the listing just
+     * read standing for the owner (no second read). It runs for EVERY resolution, not only an inherited
+     * one: a project that keeps applications of its own was listed behind a bounded wait too. The requested
+     * project must still be open and of the kind pinned before the listing; a dependent project must still
+     * have the base pinned then, and inherited applications must come from exactly that base.
      *
      * @param target the target pinned BEFORE the listings were read, so a change during them is seen
      * @return the refusal sentence, or {@code null} when the resolution still holds
      */
-    static String inheritedTargetChanged(ApplicationSupport.PinnedTarget target,
+    static String targetChanged(ApplicationSupport.PinnedTarget target,
         ApplicationSupport.InheritedApplications found, String applicationId)
     {
         ApplicationSupport.ApplicationOwner listed = new ApplicationSupport.ApplicationOwner(
@@ -187,16 +189,15 @@ public final class EventLogLocator
             return Resolution.failed(ApplicationSupport.markInherited(sel.errorJson, projectName,
                 inheritedFrom, null));
         }
-        if (inheritedFrom != null)
+        // Every listing above is a bounded wait - the project's own as much as its base's: the shared
+        // re-check confirms, right before a log is read, that the request still resolves the way it did when
+        // it was pinned (project open, same kind, same base). A project with applications of its own is
+        // checked too; only the base-specific parts of the check do not apply to it.
+        String stale = targetChanged(target, found, sel.app.getId());
+        if (stale != null)
         {
-            // The base listing is a bounded wait: the shared re-check confirms, right before the log of
-            // another project's infobase is read, that the request still resolves to that base.
-            String stale = inheritedTargetChanged(target, found, sel.app.getId());
-            if (stale != null)
-            {
-                return Resolution.failed(ApplicationSupport.markInherited(ToolResult.error(stale
-                    + " No event log was read.").toJson(), projectName, inheritedFrom, null)); //$NON-NLS-1$
-            }
+            return Resolution.failed(ApplicationSupport.markInherited(ToolResult.error(stale
+                + " No event log was read.").toJson(), projectName, inheritedFrom, null)); //$NON-NLS-1$
         }
         return fromInfobaseReference(sel.app.getInfobase()).withInheritedFrom(projectName, inheritedFrom);
     }

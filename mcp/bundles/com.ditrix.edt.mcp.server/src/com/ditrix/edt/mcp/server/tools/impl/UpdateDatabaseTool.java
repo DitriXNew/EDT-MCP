@@ -352,11 +352,24 @@ public class UpdateDatabaseTool implements IMcpTool
      * a wait (the client termination, the session read, the server-name lookup, the pre-flight, a recovery
      * stop). It confirms the routed target with its owner READ AGAIN, then the branch binding.
      *
-     * <p>The owner is never read while the update dialog auto-confirmer is armed: the read is a bounded wait
-     * that has nothing to do with the update, and the armed matchers would answer dialogs raised meanwhile. So
-     * this check owns the arming: the confirmer is suspended for the read and armed again behind it. Arming
-     * hands off to the UI thread and the binding may probe a directory - both bounded waits - so everything
-     * that needs no read is confirmed once more behind them, immediately before the attempt.
+     * <h2>The update dialog auto-confirmer: armed for the platform update only</h2>
+     * The armed matchers answer dialogs by what they look like - the restructure matcher by the title alone -
+     * so while they are armed they also answer a dialog that some other operation raised. This check therefore
+     * owns the arming, and the confirmer is armed exactly from the end of a PASSING attempt check to the end
+     * of that attempt:
+     * <ul>
+     *   <li>{@link #preflightRefusalOrNull()} arms nothing: the pre-flight that follows waits for a server and
+     *       can raise none of this update's dialogs.</li>
+     *   <li>{@link #refusalOrNull()} arms last, behind the owner read and the branch binding (bounded waits
+     *       that are not the update), and confirms what needs no read once more behind the arming (a UI-thread
+     *       hand-off). When that last confirmation refuses or throws, it disarms before it returns.</li>
+     *   <li>{@link #attemptFinished()} disarms as soon as the platform update returned or threw - before a
+     *       recovery stop, the retry check, a restoration of the stopped server and the caller's handling.</li>
+     * </ul>
+     * Balance: {@code arm} either returns {@code true} (one disarm is owed, and {@link #suspend()} pays it
+     * exactly once), returns {@code false} (nothing was armed) or throws with nothing armed (it is atomic, see
+     * {@code LaunchUpdateDialogAutoConfirmer.armCounted}). The caller's {@code finally} calls
+     * {@link #suspend()} once more as a backstop; it is a no-op on every path above.
      */
     static final class AttemptCheck implements StandaloneServerStateRecovery.AttemptGuard
     {
@@ -373,8 +386,9 @@ public class UpdateDatabaseTool implements IMcpTool
          *     or {@code null} when the target holds
          * @param branchBinding returns the branch binding refusal, or {@code null} when bound or not checked
          * @param readFreeRecheck the re-check of the target without its reads; returns the refusal or {@code null}
-         * @param arm arms the dialog auto-confirmer; {@code true} when a matching disarm is owed
-         * @param disarm the matching disarm
+         * @param arm arms the dialog auto-confirmer; {@code true} when a matching disarm is owed, {@code false}
+         *     or an exception when nothing was armed
+         * @param disarm the matching disarm; must not throw
          */
         AttemptCheck(Supplier<String> targetRecheck, Supplier<String> branchBinding,
             Supplier<String> readFreeRecheck, BooleanSupplier arm, Runnable disarm)
@@ -387,22 +401,49 @@ public class UpdateDatabaseTool implements IMcpTool
         }
 
         @Override
+        public String preflightRefusalOrNull()
+        {
+            suspend();
+            return confirmedByReading();
+        }
+
+        @Override
         public String refusalOrNull()
         {
             suspend();
+            String refused = confirmedByReading();
+            if (refused != null)
+            {
+                return refused;
+            }
+            boolean passed = false;
+            // An arm that throws armed nothing (it is atomic), so nothing is owed for it.
+            armed = arm.getAsBoolean();
+            try
+            {
+                String moved = readFreeRecheck.get();
+                passed = moved == null;
+                return passed ? null : moved + NOT_UPDATED_NOTE;
+            }
+            finally
+            {
+                if (!passed)
+                {
+                    // No attempt follows a refusal or a failed check: nothing may stay armed behind it.
+                    suspend();
+                }
+            }
+        }
+
+        /** The confirmations that wait - the owner read, then the branch binding - with nothing armed. */
+        private String confirmedByReading()
+        {
             String changed = targetRecheck.get();
             if (changed != null)
             {
                 return changed + NOT_UPDATED_NOTE;
             }
-            String unbound = branchBinding.get();
-            if (unbound != null)
-            {
-                return unbound;
-            }
-            armed = arm.getAsBoolean();
-            String moved = readFreeRecheck.get();
-            return moved == null ? null : moved + NOT_UPDATED_NOTE;
+            return branchBinding.get();
         }
 
         @Override
@@ -411,13 +452,22 @@ public class UpdateDatabaseTool implements IMcpTool
             entered = true;
         }
 
+        @Override
+        public void attemptFinished()
+        {
+            suspend();
+        }
+
         /** @return whether the platform update was entered at least once */
         boolean entered()
         {
             return entered;
         }
 
-        /** Disarms the auto-confirmer when this check left it armed; called before every read and at the end. */
+        /**
+         * Disarms the auto-confirmer when this check holds an arm. Idempotent: the arm is given up before the
+         * disarm runs, so it is never paid twice.
+         */
         void suspend()
         {
             if (armed)
@@ -1489,8 +1539,9 @@ public class UpdateDatabaseTool implements IMcpTool
                             ? portPolicy : null;
                     // The client termination, the session read, the server-name lookup, the pre-flight and a
                     // recovery stop all wait: the target (owner included) and the branch binding are confirmed
-                    // before the pre-flight and before EVERY update attempt. The check arms the dialog
-                    // auto-confirmer itself, because the owner must not be read while it is armed.
+                    // before the pre-flight and before EVERY update attempt. The check owns the dialog
+                    // auto-confirmer: armed behind its own reads, for the platform update only, and disarmed
+                    // when that attempt is over - never across the pre-flight or a recovery stop.
                     AttemptCheck attemptCheck = new AttemptCheck(() -> redirect.recheck(readiness),
                         () -> ignoreBranchBinding ? null
                             : BranchInfobaseBinding.refusalOrNull(project, application, applicationId),
@@ -1547,6 +1598,7 @@ public class UpdateDatabaseTool implements IMcpTool
                         // rewritten, and a RuntimeException on the way out must not swallow that.
                         portsReassigned = watch.portsReassigned();
                         updateApiEntered = attemptCheck.entered();
+                        // A backstop: every attempt already disarmed when it ended (attemptFinished).
                         attemptCheck.suspend();
                     }
                     // Same reasoning as the catch above, for the path where the cancelled server

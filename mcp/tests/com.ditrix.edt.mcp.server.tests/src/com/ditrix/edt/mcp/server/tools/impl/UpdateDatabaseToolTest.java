@@ -11,6 +11,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -3266,14 +3267,20 @@ public class UpdateDatabaseToolTest
             armed[0] = false;
         });
 
-        assertNull("before the pre-flight", check.refusalOrNull()); //$NON-NLS-1$
+        assertNull("before the pre-flight", check.preflightRefusalOrNull()); //$NON-NLS-1$
+        assertFalse("nothing is armed across the pre-flight", armed[0]); //$NON-NLS-1$
         assertNull("before the attempt, behind the pre-flight", check.refusalOrNull()); //$NON-NLS-1$
         check.updateEntered();
-        check.suspend();
+        check.attemptFinished();
+        assertFalse("nothing is armed across a recovery stop", armed[0]); //$NON-NLS-1$
+        assertNull("before the retry, behind a recovery stop", check.refusalOrNull()); //$NON-NLS-1$
+        check.updateEntered();
+        check.attemptFinished();
         check.suspend();
 
-        assertEquals(Arrays.asList("read", "binding", "arm", "read-free", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "disarm", "read", "binding", "arm", "read-free", "disarm"), events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertEquals(Arrays.asList("read", "binding", //$NON-NLS-1$ //$NON-NLS-2$
+            "read", "binding", "arm", "read-free", "disarm", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "read", "binding", "arm", "read-free", "disarm"), events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         assertTrue(check.entered());
         assertFalse(armed[0]);
     }
@@ -3299,7 +3306,7 @@ public class UpdateDatabaseToolTest
                 arms[0]++;
                 return true;
             }, () -> disarms[0]++);
-        assertNull("before the pre-flight nothing changed", check.refusalOrNull()); //$NON-NLS-1$
+        assertNull("before the pre-flight nothing changed", check.preflightRefusalOrNull()); //$NON-NLS-1$
 
         // While the pre-flight (or a recovery stop) waits, the extension gets an application of its own.
         List<IApplication> ownApplications = List.of(mock(IApplication.class));
@@ -3309,10 +3316,9 @@ public class UpdateDatabaseToolTest
         assertNotNull("the owner read behind the last full re-check no longer stands for it", refusal); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("application owner") && refusal.contains("changed")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(refusal, refusal.endsWith("The infobase was not updated.")); //$NON-NLS-1$
-        assertEquals("armed once, for the pre-flight", 1, arms[0]); //$NON-NLS-1$
-        assertEquals("suspended for the read and left disarmed by the refusal", 1, disarms[0]); //$NON-NLS-1$
+        assertEquals("neither the pre-flight check nor a check refused by its read arms anything", 0, arms[0]); //$NON-NLS-1$
         check.suspend();
-        assertEquals(1, disarms[0]);
+        assertEquals("so there is nothing to disarm", 0, disarms[0]); //$NON-NLS-1$
         assertFalse(check.entered());
     }
 
@@ -3338,12 +3344,14 @@ public class UpdateDatabaseToolTest
         String refusal = moved.refusalOrNull();
         assertTrue(refusal, refusal.endsWith("cannot be confirmed. The infobase was not updated.")); //$NON-NLS-1$
         assertEquals(1, arms[0]);
+        assertEquals("a refusal behind the arming disarms before it returns: no attempt follows it", 1, disarms[0]); //$NON-NLS-1$
         moved.suspend();
-        assertEquals("the end of the update disarms what the check armed", 1, disarms[0]); //$NON-NLS-1$
+        assertEquals("and the end of the update has nothing left to release", 1, disarms[0]); //$NON-NLS-1$
 
         UpdateDatabaseTool.AttemptCheck headless = new UpdateDatabaseTool.AttemptCheck(() -> null, () -> null,
             () -> null, () -> false, () -> disarms[0]++);
         assertNull(headless.refusalOrNull());
+        headless.attemptFinished();
         headless.suspend();
         assertEquals("an arm that installed nothing owes no disarm", 1, disarms[0]); //$NON-NLS-1$
     }
@@ -3384,5 +3392,143 @@ public class UpdateDatabaseToolTest
         assertNotNull(refusal);
         assertTrue(refusal, refusal.contains("was 'Infobase.Trade'")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("now gives no application")); //$NON-NLS-1$
+    }
+
+    /** An attempt check that records what it does and whether the confirmer is armed while it does it. */
+    private static UpdateDatabaseTool.AttemptCheck recordingCheck(List<String> events, boolean[] armed)
+    {
+        return new UpdateDatabaseTool.AttemptCheck(() -> {
+            events.add("read" + (armed[0] ? "!armed" : "")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return null;
+        }, () -> {
+            events.add("binding" + (armed[0] ? "!armed" : "")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return null;
+        }, () -> {
+            events.add("read-free"); //$NON-NLS-1$
+            return null;
+        }, () -> {
+            events.add("arm"); //$NON-NLS-1$
+            armed[0] = true;
+            return true;
+        }, () -> {
+            events.add("disarm"); //$NON-NLS-1$
+            armed[0] = false;
+        });
+    }
+
+    /**
+     * Codex on #1074 (4748349936): the confirmer is armed for the platform update only. The check before the
+     * server pre-flight arms nothing - the pre-flight can wait for a server for tens of seconds, and a dialog
+     * raised meanwhile is not this update's - and the update's end disarms before control returns.
+     */
+    @Test
+    public void testTheConfirmerIsArmedOnlyAroundThePlatformUpdate() throws Exception
+    {
+        List<String> events = new ArrayList<>();
+        boolean[] armed = {false};
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IApplication application = mock(IApplication.class);
+        when(manager.update(application, null, null, null)).thenAnswer(invocation -> {
+            events.add(armed[0] ? "update" : "update!disarmed"); //$NON-NLS-1$ //$NON-NLS-2$
+            return ApplicationUpdateState.UPDATED;
+        });
+
+        ApplicationUpdateState state = com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery
+            .updateWithRecovery(manager, mock(IProject.class), application, "Infobase.Trade", null, null, null, //$NON-NLS-1$
+                recordingCheck(events, armed));
+
+        assertEquals(ApplicationUpdateState.UPDATED, state);
+        assertEquals(Arrays.asList("read", "binding", // the pre-flight check: nothing armed behind it //$NON-NLS-1$ //$NON-NLS-2$
+            "read", "binding", "arm", "read-free", "update", "disarm"), events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertFalse("nothing is armed once the update returned, before the caller's own cleanup", armed[0]); //$NON-NLS-1$
+    }
+
+    /** Codex on #1074 (4748349936): an update that throws leaves nothing armed for what follows it. */
+    @Test
+    public void testAPlatformUpdateThatThrowsLeavesNothingArmed() throws Exception
+    {
+        List<String> events = new ArrayList<>();
+        boolean[] armed = {false};
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IApplication application = mock(IApplication.class);
+        when(manager.update(application, null, null, null)).thenAnswer(invocation -> {
+            events.add("update"); //$NON-NLS-1$
+            throw new IllegalStateException("the platform failed"); //$NON-NLS-1$
+        });
+
+        try
+        {
+            com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery.updateWithRecovery(manager,
+                mock(IProject.class), application, "Infobase.Trade", null, null, null, //$NON-NLS-1$
+                recordingCheck(events, armed));
+            fail("the failure of the update must reach the caller"); //$NON-NLS-1$
+        }
+        catch (IllegalStateException expected)
+        {
+            assertEquals("the platform failed", expected.getMessage()); //$NON-NLS-1$
+        }
+        assertEquals("disarm", events.get(events.size() - 1)); //$NON-NLS-1$
+        assertEquals("update", events.get(events.size() - 2)); //$NON-NLS-1$
+        assertFalse("the failed attempt disarmed before the failure left it", armed[0]); //$NON-NLS-1$
+    }
+
+    /** Codex on #1074 (4748349946): a confirmation that throws behind the arming disarms before it propagates. */
+    @Test
+    public void testACheckThatThrowsBehindTheArmingDisarmsBeforeItPropagates()
+    {
+        int[] arms = {0};
+        int[] disarms = {0};
+        UpdateDatabaseTool.AttemptCheck check = new UpdateDatabaseTool.AttemptCheck(() -> null, () -> null, () -> {
+            throw new IllegalStateException("the workspace is closing"); //$NON-NLS-1$
+        }, () -> {
+            arms[0]++;
+            return true;
+        }, () -> disarms[0]++);
+
+        try
+        {
+            check.refusalOrNull();
+            fail("the failure must propagate: the recovery turns it into a refusal"); //$NON-NLS-1$
+        }
+        catch (IllegalStateException expected)
+        {
+            assertEquals("the workspace is closing", expected.getMessage()); //$NON-NLS-1$
+        }
+        assertEquals(1, arms[0]);
+        assertEquals("disarmed at once, not at the end of the update", 1, disarms[0]); //$NON-NLS-1$
+        check.suspend();
+        assertEquals("and never a second time", 1, disarms[0]); //$NON-NLS-1$
+    }
+
+    /**
+     * Codex on #1074 (4748349946): an arm that throws is atomic - it released what it had counted
+     * ({@code LaunchUpdateDialogAutoConfirmerTest}) - so the check owes no disarm for it. A disarm here would
+     * take the arm of a concurrent caller.
+     */
+    @Test
+    public void testAnArmThatThrowsOwesNoDisarm()
+    {
+        int[] disarms = {0};
+        boolean[] readFree = {false};
+        UpdateDatabaseTool.AttemptCheck check = new UpdateDatabaseTool.AttemptCheck(() -> null, () -> null, () -> {
+            readFree[0] = true;
+            return null;
+        }, () -> {
+            throw new IllegalStateException("the UI thread refused the runnable"); //$NON-NLS-1$
+        }, () -> disarms[0]++);
+
+        try
+        {
+            check.refusalOrNull();
+            fail("a failed arm must not let the attempt through"); //$NON-NLS-1$
+        }
+        catch (IllegalStateException expected)
+        {
+            assertEquals("the UI thread refused the runnable", expected.getMessage()); //$NON-NLS-1$
+        }
+        check.attemptFinished();
+        check.suspend();
+        assertEquals(0, disarms[0]);
+        assertFalse("nothing is confirmed behind an arm that failed", readFree[0]); //$NON-NLS-1$
     }
 }
