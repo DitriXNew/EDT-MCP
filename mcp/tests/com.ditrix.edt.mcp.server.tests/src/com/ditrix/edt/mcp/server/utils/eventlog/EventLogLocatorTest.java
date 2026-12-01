@@ -13,6 +13,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -21,6 +23,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
 import org.junit.Test;
@@ -503,6 +506,125 @@ public class EventLogLocatorTest
 
         assertNotNull(res.errorJson);
         assertTrue(res.errorJson.contains("not found")); //$NON-NLS-1$
+    }
+
+    // ==================== wst-server through the shared resolution path (#1052 + #1056) ====================
+
+    @Test
+    public void testAProjectWithItsOwnServerApplicationReadsItsLog() throws IOException
+    {
+        Path dbDir = Files.createTempDirectory("evlog-wst-own"); //$NON-NLS-1$
+        Path logDir = dbDir.resolve(EventLogLocator.LOG_DIR_NAME);
+        Files.createDirectories(logDir);
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IApplication server = serverApp("ServerApplication.Dev", dbDir.toString()); //$NON-NLS-1$
+        when(manager.getApplications(trade)).thenReturn(List.of(server));
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, trade, "Trade", null, 60_000L, //$NON-NLS-1$
+            new FakeDependentProjects());
+
+        assertNull(res.getError());
+        assertEquals(logDir.toAbsolutePath(), res.getLogDir().toAbsolutePath());
+        assertEquals(EventLogLocator.TYPE_STANDALONE_SERVER, res.getInfobaseType());
+        assertNull(res.getInheritedFromProject());
+    }
+
+    @Test
+    public void testAnExtensionReadsTheLogOfItsBaseProjectServerApplication() throws IOException
+    {
+        Path dbDir = Files.createTempDirectory("evlog-wst-ext"); //$NON-NLS-1$
+        Path logDir = dbDir.resolve(EventLogLocator.LOG_DIR_NAME);
+        Files.createDirectories(logDir);
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication server = serverApp("ServerApplication.Dev", dbDir.toString()); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+        when(manager.getApplications(trade)).thenReturn(List.of(server));
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, extension, "Trade.Helper", //$NON-NLS-1$
+            "ServerApplication.Dev", 60_000L, new FakeDependentProjects().dependent(extension, trade)); //$NON-NLS-1$
+
+        assertNull("the base project's server must be read through the extension name", res.getError()); //$NON-NLS-1$
+        assertEquals(logDir.toAbsolutePath(), res.getLogDir().toAbsolutePath());
+        assertEquals(EventLogLocator.TYPE_STANDALONE_SERVER, res.getInfobaseType());
+        assertEquals("Trade", res.getInheritedFromProject()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnInheritedRdbmsServerFailureNamesTheBaseProject()
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication server = serverApp("ServerApplication.Dev", null); //$NON-NLS-1$
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+        when(manager.getApplications(trade)).thenReturn(List.of(server));
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, extension, "Trade.Helper", null, //$NON-NLS-1$
+            60_000L, new FakeDependentProjects().dependent(extension, trade));
+
+        assertError(res);
+        assertContains(res, "not file-based"); //$NON-NLS-1$
+        assertContains(res, "\"inheritedFromProject\":\"Trade\""); //$NON-NLS-1$
+    }
+
+    /** The pinned target is re-checked for a server application too: no directory of the old base is read. */
+    @Test
+    public void testAnExtensionRelinkedDuringTheBaseServerListingIsRefusedWithoutReadingTheServer()
+        throws IOException
+    {
+        Path dbDir = Files.createTempDirectory("evlog-wst-relink"); //$NON-NLS-1$
+        Files.createDirectories(dbDir.resolve(EventLogLocator.LOG_DIR_NAME));
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject other = namedProject("Other"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IWstApplication server = (IWstApplication)serverApp("ServerApplication.Dev", dbDir.toString()); //$NON-NLS-1$
+        List<IApplication> baseApplications = List.of(server);
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        when(manager.getApplications(extension)).thenReturn(Collections.emptyList());
+        when(manager.getApplications(trade)).thenAnswer(invocation -> {
+            dependents.dependent(extension, other); // EDT relinks the extension during the listing
+            return baseApplications;
+        });
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, extension, "Trade.Helper", null, //$NON-NLS-1$
+            60_000L, dependents);
+
+        assertError(res);
+        assertContains(res, "changed from 'Trade' to 'Other'"); //$NON-NLS-1$
+        assertContains(res, "No event log was read"); //$NON-NLS-1$
+        verify(server, never()).getModule();
+    }
+
+    /** A configuration project with its own server application closed during the listing is refused. */
+    @Test
+    public void testAProjectClosedDuringItsOwnServerListingIsRefused() throws IOException
+    {
+        Path dbDir = Files.createTempDirectory("evlog-wst-closed"); //$NON-NLS-1$
+        Files.createDirectories(dbDir.resolve(EventLogLocator.LOG_DIR_NAME));
+        IApplicationManager manager = mock(IApplicationManager.class);
+        AtomicBoolean open = new AtomicBoolean(true);
+        IProject trade = mock(IProject.class);
+        when(trade.getName()).thenReturn("Trade"); //$NON-NLS-1$
+        when(trade.exists()).thenReturn(true);
+        when(trade.isOpen()).thenAnswer(invocation -> open.get());
+        IWstApplication server = (IWstApplication)serverApp("ServerApplication.Dev", dbDir.toString()); //$NON-NLS-1$
+        List<IApplication> ownApplications = List.of(server);
+        when(manager.getApplications(trade)).thenAnswer(invocation -> {
+            open.set(false); // the project is closed while its applications are listed
+            return ownApplications;
+        });
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, trade, "Trade", null, 60_000L, //$NON-NLS-1$
+            new FakeDependentProjects());
+
+        assertError(res);
+        assertContains(res, "Project 'Trade' is no longer open"); //$NON-NLS-1$
+        assertContains(res, "No event log was read"); //$NON-NLS-1$
+        verify(server, never()).getModule();
     }
 
     // ==================== helpers ====================
