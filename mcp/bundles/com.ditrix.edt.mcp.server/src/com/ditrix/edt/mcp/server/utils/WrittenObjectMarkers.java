@@ -102,7 +102,7 @@ public final class WrittenObjectMarkers
         + "checkId, message, location, hasQuickFix}"; //$NON-NLS-1$
 
     /** Severities that must be fixed before a write is reported as done. */
-    private static final Set<MarkerSeverity> ERROR_CLASS =
+    static final Set<MarkerSeverity> ERROR_CLASS =
         Collections.unmodifiableSet(new LinkedHashSet<>(List.of(MarkerSeverity.ERRORS, MarkerSeverity.BLOCKER,
             MarkerSeverity.CRITICAL)));
 
