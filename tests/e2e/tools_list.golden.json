@@ -5079,6 +5079,9 @@
           },
           "type": "array"
         },
+        "extensionState": {
+          "type": "string"
+        },
         "fqn": {
           "type": "string"
         },
@@ -5138,6 +5141,9 @@
           "type": "array"
         },
         "persisted": {
+          "type": "boolean"
+        },
+        "stateSwitched": {
           "type": "boolean"
         },
         "stored": {
@@ -6123,6 +6129,89 @@
         },
         "workspaceWide": {
           "type": "boolean"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Change the base configuration project of an existing extension project, as EDT's project editor does: EDT rewrites DT-INF/PROJECT.PMF and restarts the extension. Call once WITHOUT confirm to preview (adopted objects with no counterpart in the new base, which applications update_database would then target), then again with confirm=true to apply. Nothing is adopted, removed or re-linked. Full parameters and examples: call get_tool_guide('set_extension_base_project').",
+    "inputSchema": {
+      "properties": {
+        "baseProjectName": {
+          "type": "string"
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "projectName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectName",
+        "baseProjectName"
+      ],
+      "type": "object"
+    },
+    "name": "set_extension_base_project",
+    "outputSchema": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "adopted": {
+          "type": "object"
+        },
+        "applications": {
+          "type": "object"
+        },
+        "baseProject": {
+          "type": "string"
+        },
+        "confirmationRequired": {
+          "type": "boolean"
+        },
+        "keepMappingByIds": {
+          "type": "boolean"
+        },
+        "manifestBase": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "previousBase": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "restart": {
+          "type": "string"
+        },
+        "success": {
+          "type": "boolean"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
