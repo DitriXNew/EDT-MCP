@@ -7,7 +7,9 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -45,6 +47,8 @@ import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
 import com._1c.g5.v8.dt.core.platform.IDerivedDataManagerProvider;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
+import com._1c.g5.v8.dt.md.extension.IMdAdoptedPropertyAccess;
+import com._1c.g5.v8.dt.md.extension.IMdPropertyTypeProvider;
 import com._1c.g5.v8.dt.mcore.Command;
 import com._1c.g5.v8.dt.mcore.CommandGroup;
 import com._1c.g5.v8.dt.mcore.StandardCommandGroup;
@@ -56,12 +60,16 @@ import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
 import com._1c.g5.v8.dt.metadata.mdclass.StandardCommand;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyType;
+import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Group;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Item;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Panel;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Plan;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.PlanResult;
+import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Policy;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Visibility;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -104,11 +112,22 @@ public final class CommandInterfaceSupport
         public final CommandInterfaceSection section;
         /** The actionable error, or {@code null}. */
         public final String error;
+        /** Who owns the section, or {@code null} on error. */
+        public final SectionOwnership ownership;
+        /** For an adopted section: the state of its owner's command interface ({@code Extended}, {@code None}, ...), or {@code null}. */
+        public final String extensionState;
 
         Snapshot(CommandInterfaceSection section, String error)
         {
+            this(section, error, null, null);
+        }
+
+        Snapshot(CommandInterfaceSection section, String error, SectionOwnership ownership, String extensionState)
+        {
             this.section = section;
             this.error = error;
+            this.ownership = ownership;
+            this.extensionState = extensionState;
         }
     }
 
@@ -123,6 +142,133 @@ public final class CommandInterfaceSupport
         public String writtenFqn;
         /** Read back after the write: every command an entry named, and the ordered groups. */
         public JsonObject stored;
+        /** The top-object FQN of the owner whose command-interface state this write switched, or {@code null}. */
+        public String ownerFqn;
+        /**
+         * {@code "Extended"} for an adopted section of an extension on every path that is not a refusal - the
+         * write switched its owner's state, the write found it Extended, or there was nothing to write at all;
+         * {@code null} for a section of the project's own. Set by {@link #record} or {@link #recordUnchanged},
+         * one of which every such path goes through.
+         */
+        public String extensionState;
+        /** Whether this call changed the owner's state to Extended; {@code false} when it already was. */
+        public boolean stateSwitched;
+        /**
+         * Every top object the committed write changed - the section's command interface, the owner whose state
+         * it switched - in the order its export was submitted, with whether EDT accepted the export.
+         */
+        public final Map<String, Boolean> exports = new LinkedHashMap<>();
+        /** Whether the write changed something and EDT accepted the export of every top object it changed. */
+        public boolean persisted;
+        /**
+         * Why the section could not be read back after the write committed, or {@code null}. The change stands
+         * and its exports were submitted before the read was tried; {@link #stored} is {@code null}.
+         */
+        public String readBackError;
+
+        /** Takes over what the write's transaction changed. */
+        void record(Applied applied)
+        {
+            writtenFqn = applied.writtenFqn;
+            if (applied.state != null)
+            {
+                extensionState = MdPropertyState.EXTENDED.getName();
+                stateSwitched = applied.state.switched;
+                ownerFqn = applied.state.switched ? applied.state.ownerTopFqn : null;
+            }
+        }
+
+        /**
+         * Takes over what a plan that needs no write says about the owner's state. Nothing is applied for
+         * such a plan, so there is no {@link Applied} to take it from: a plan of an adopted section needs no
+         * write only when its owner's command interface is Extended already
+         * ({@link PlanResult#forAdoptedSection}), and this call did not switch it.
+         *
+         * @param planned the plan that needs no write
+         */
+        void recordUnchanged(PlanResult planned)
+        {
+            if (planned.adopted)
+            {
+                extensionState = MdPropertyState.EXTENDED.getName();
+                stateSwitched = false;
+                ownerFqn = null;
+            }
+        }
+    }
+
+    /**
+     * Queues the export of one top object to disk once the write has committed; outside tests
+     * {@code BmTransactions.forceExportToDisk}.
+     */
+    @FunctionalInterface
+    public interface Exporter
+    {
+        /**
+         * @param topObjectFqn the top object whose file to export
+         * @return {@code true} when EDT accepted the export
+         */
+        boolean submit(String topObjectFqn);
+    }
+
+    /** Who owns a section, which decides what a batch may change in it. */
+    public enum SectionOwnership
+    {
+        /** The project's own section: a configuration's, or an extension's own subsystem (also under an adopted parent). */
+        OWN,
+        /** A section adopted from the base configuration: stored as the extension's changes. */
+        ADOPTED
+    }
+
+    /** What a write into an adopted section needs from EDT: the project's version and two services. */
+    public static final class ExtensionWrite
+    {
+        final Version version;
+        final IMdAdoptedPropertyAccess access;
+        final IMdPropertyTypeProvider types;
+
+        /**
+         * @param version the extension's platform version
+         * @param access EDT's adopted-property service, may be {@code null}
+         * @param types EDT's property-type service, may be {@code null}
+         */
+        public ExtensionWrite(Version version, IMdAdoptedPropertyAccess access, IMdPropertyTypeProvider types)
+        {
+            this.version = version;
+            this.access = access;
+            this.types = types;
+        }
+    }
+
+    /** What the state step did, for the response and the second export. */
+    static final class StateStep
+    {
+        final boolean switched;
+        final String ownerTopFqn;
+
+        StateStep(boolean switched, String ownerTopFqn)
+        {
+            this.switched = switched;
+            this.ownerTopFqn = ownerTopFqn;
+        }
+    }
+
+    /**
+     * What one write transaction changed, returned from the transaction itself, so a transaction the engine
+     * runs again reports only its own, committed, attempt.
+     */
+    static final class Applied
+    {
+        /** The FQN of the section's command interface, or {@code null} when the section's own file was not touched. */
+        final String writtenFqn;
+        /** The state step of an adopted section, or {@code null} for a section of the project's own. */
+        final StateStep state;
+
+        Applied(String writtenFqn, StateStep state)
+        {
+            this.writtenFqn = writtenFqn;
+            this.state = state;
+        }
     }
 
     // ===== read =====================================================================================
@@ -208,6 +354,25 @@ public final class CommandInterfaceSupport
             + "change yet - read it again in a few seconds."; //$NON-NLS-1$
     }
 
+    /**
+     * @param state the state of the owner's command interface ({@code Extended}, {@code None}, ...), or {@code null}
+     * @return the note a read of an adopted section of an extension carries
+     */
+    public static String adoptedSectionNote(String state)
+    {
+        String note = "Adopted section of a configuration extension: only commands of objects in the " //$NON-NLS-1$
+            + "extension are listed (the base configuration's own commands are not part of this project). " //$NON-NLS-1$
+            + "What is shown is the extension's change set applied over the base section; its " //$NON-NLS-1$
+            + "command-interface state is " + (state == null ? "unknown" : state) + ". Commands marked " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "'base' are read-only for modify_metadata here."; //$NON-NLS-1$
+        if ("None".equals(state)) //$NON-NLS-1$
+        {
+            note += " The platform ignores these settings until the state is Extended; a modify_metadata " //$NON-NLS-1$
+                + "'commands' write sets it."; //$NON-NLS-1$
+        }
+        return note;
+    }
+
     /** @return the refusal for {@code Configuration.CommandInterface}, which holds sections, not commands */
     public static String sectionsPanelRefusal()
     {
@@ -218,41 +383,42 @@ public final class CommandInterfaceSupport
     }
 
     /**
-     * The refusal for a section that a configuration extension ADOPTED from its base configuration: its
-     * command interface is stored as extension changes, which this tool does not write yet. A section the
-     * extension owns (objectBelonging Native) is stored like a configuration's own and is not refused.
+     * Who owns the section. A section adopted from the base configuration is {@code ADOPTED}; everything
+     * else - a configuration's, an extension's own subsystem, also one under an adopted parent - is
+     * {@code OWN}: it is stored like a configuration's own.
      *
      * @param address the parsed address
-     * @param config the project's root, an adopted one in an extension
+     * @param config the project's root
      * @param subsystem the resolved subsystem for a {@link CommandInterfaceAddress.Kind#SUBSYSTEM} address
-     * @return the reason, or {@code null} when the section is the project's own
+     * @return the ownership
      */
-    static String adoptedRefusal(CommandInterfaceAddress address, Configuration config, Subsystem subsystem)
+    static SectionOwnership classify(CommandInterfaceAddress address, Configuration config, Subsystem subsystem)
     {
-        String suffix = "; editing an adopted section's command interface (stored as extension " //$NON-NLS-1$
-            + "changes) is not supported yet"; //$NON-NLS-1$
-        if (address.kind() == CommandInterfaceAddress.Kind.MAIN_SECTION)
+        EObject owner = address.kind() == CommandInterfaceAddress.Kind.MAIN_SECTION ? config : subsystem;
+        return owner instanceof MdObject && ((MdObject)owner).getObjectBelonging() == ObjectBelonging.ADOPTED
+            ? SectionOwnership.ADOPTED : SectionOwnership.OWN;
+    }
+
+    /**
+     * Whether the extension owns the command: a command of its own object, or one it added to an
+     * adopted object. A command of an adopted object, and a stored command that no longer resolves, are
+     * the base's.
+     *
+     * @param command the command, may be {@code null}
+     * @return {@code true} for the extension's own command
+     */
+    static boolean ownedByExtension(Command command)
+    {
+        if (command == null || command instanceof UnresolvedCommand)
         {
-            return config != null && config.getObjectBelonging() == ObjectBelonging.ADOPTED
-                ? address.canonicalFqn() + " is adopted from the base configuration" + suffix //$NON-NLS-1$
-                : null;
+            return false;
         }
-        String[] chain = address.subsystemChain();
-        int depth = chain == null ? 0 : chain.length;
-        int level = depth;
-        for (Subsystem s = subsystem; s != null && level > 0; s = s.getParentSubsystem(), level--)
+        if (command instanceof StandardCommand)
         {
-            if (s.getObjectBelonging() != ObjectBelonging.ADOPTED)
-            {
-                continue;
-            }
-            String adopted = SubsystemUtils.chainFqn(chain, level);
-            return level == depth
-                ? adopted + " is adopted from the base configuration" + suffix //$NON-NLS-1$
-                : address.ownerFqn() + " is nested under " + adopted + ", which is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "configuration" + suffix; //$NON-NLS-1$
+            EObject owner = command.eContainer();
+            return owner instanceof MdObject && ((MdObject)owner).getObjectBelonging() == ObjectBelonging.NATIVE;
         }
-        return null;
+        return command instanceof MdObject && ((MdObject)command).getObjectBelonging() == ObjectBelonging.NATIVE;
     }
 
     static Snapshot snapshotInTx(IBmTransaction tx, CommandInterfaceAddress address)
@@ -269,21 +435,17 @@ public final class CommandInterfaceSupport
         }
         IBmObject root = tx.getTopObjectByFqn(ROOT_FQN);
         CommandContainer container;
+        Subsystem subsystem = null;
         if (address.kind() == CommandInterfaceAddress.Kind.SUBSYSTEM)
         {
             String[] chain = Objects.requireNonNull(address.subsystemChain());
-            Subsystem subsystem = SubsystemUtils.resolveByPath(config, chain, chain.length);
+            subsystem = SubsystemUtils.resolveByPath(config, chain, chain.length);
             if (subsystem == null)
             {
                 return new Snapshot(null, "Subsystem not found: " + address.ownerFqn() + ". Address a " //$NON-NLS-1$ //$NON-NLS-2$
                     + "section as 'Subsystem.<Name>.CommandInterface' or " //$NON-NLS-1$
                     + "'Subsystem.<Parent>.Subsystem.<Child>.CommandInterface' by programmatic Names; " //$NON-NLS-1$
                     + "list_subsystems lists them."); //$NON-NLS-1$
-            }
-            String adoptedRefusal = adoptedRefusal(address, config, subsystem);
-            if (adoptedRefusal != null)
-            {
-                return new Snapshot(null, adoptedRefusal);
             }
             if (!isIncludedInCommandInterface(subsystem))
             {
@@ -297,11 +459,6 @@ public final class CommandInterfaceSupport
         }
         else
         {
-            String adoptedRefusal = adoptedRefusal(address, config, null);
-            if (adoptedRefusal != null)
-            {
-                return new Snapshot(null, adoptedRefusal);
-            }
             container = root instanceof CommandInterfaceRoot
                 ? ((CommandInterfaceRoot)root).getMainSectionCommandInterface() : null;
         }
@@ -311,7 +468,32 @@ public final class CommandInterfaceSupport
                 + address.ownerFqn() + " yet (it is part of the project's derived data). Retry in a " //$NON-NLS-1$
                 + "few seconds, once list_projects reports the project ready."); //$NON-NLS-1$
         }
-        return new Snapshot(buildSection(container, address), null);
+        SectionOwnership ownership = classify(address, config, subsystem);
+        return new Snapshot(buildSection(container, address), null, ownership,
+            ownership == SectionOwnership.ADOPTED ? stateName(ownerOf(config, subsystem, address), address) : null);
+    }
+
+    private static EObject ownerOf(Configuration config, Subsystem subsystem, CommandInterfaceAddress address)
+    {
+        return address.kind() == CommandInterfaceAddress.Kind.SUBSYSTEM ? subsystem : config;
+    }
+
+    /** The state of the owner's command interface for a read note: {@code Extended}, {@code None}, ... or {@code null}. */
+    private static String stateName(EObject owner, CommandInterfaceAddress address)
+    {
+        AdoptedModuleState.Verdict verdict = AdoptedModuleState.decide(owner, featureOf(address),
+            ExtensionServices.adoptedPropertyAccess());
+        switch (verdict.kind)
+        {
+        case SWITCH:
+            return "None"; //$NON-NLS-1$
+        case ALREADY_EXTENDED:
+            return "Extended"; //$NON-NLS-1$
+        case OTHER_STATE:
+            return verdict.detail;
+        default:
+            return null; // NOSONAR null: the state is unknown
+        }
     }
 
     private static boolean isIncludedInCommandInterface(Subsystem subsystem)
@@ -412,7 +594,7 @@ public final class CommandInterfaceSupport
                 UnresolvedCommand unresolved = (UnresolvedCommand)command;
                 Item item = new Item(String.valueOf(unresolved.getProxyName()), null,
                     unresolved.getProxyCommand(), visibility, commandItem.isVisibilityCustomized(),
-                    commandItem.isGroupCustomized(), false);
+                    commandItem.isGroupCustomized(), false, false);
                 item.derived = commandItem;
                 group.items.add(item);
                 continue;
@@ -421,7 +603,8 @@ public final class CommandInterfaceSupport
             if (names != null)
             {
                 Item item = new Item(names[0], names[1], command, visibility,
-                    commandItem.isVisibilityCustomized(), commandItem.isGroupCustomized(), true);
+                    commandItem.isVisibilityCustomized(), commandItem.isGroupCustomized(), true,
+                    ownedByExtension(command));
                 item.derived = commandItem;
                 group.items.add(item);
             }
@@ -495,29 +678,48 @@ public final class CommandInterfaceSupport
     // ===== edit =====================================================================================
 
     /**
-     * Validates a {@code commands} payload against the section and, when it changes anything,
-     * re-plans and applies it in ONE BM write transaction through the platform's customization
-     * tasks, then reads back what the command interface stores. The caller force-exports
-     * {@link EditResult#writtenFqn}.
+     * Validates a {@code commands} payload against the section and, when it changes anything (or an adopted
+     * owner still needs its state switched), re-plans and applies it in ONE BM write transaction through the
+     * platform's customization tasks: in an extension project an adopted section is changed only through the
+     * extension's own commands, and its owner's command-interface state is set to Extended in the same
+     * transaction, so the platform takes the settings.
+     * <p>
+     * <b>After the commit the exports come first.</b> The write changes at most two top objects - the section's
+     * command interface ({@link EditResult#writtenFqn}) and the owner whose state it switched
+     * ({@link EditResult#ownerFqn}) - and the export of each is submitted through {@code exporter} as the first
+     * thing after the transaction returns, each on its own, before the section is read back. Nothing that runs
+     * later can keep a committed change from being submitted: a read-back that fails is reported in
+     * {@link EditResult#readBackError}, never thrown, and a submission that throws counts as refused. The
+     * transaction itself refuses a change whose top object it cannot name ({@link #exportFqn}), so there is
+     * no committed change without an FQN to submit.
+     * <p>
+     * What this cannot close, by the platform's design:
+     * <ul>
+     * <li>A failure thrown out of {@code IBmModel.execute} is taken for a rollback, as everywhere in this
+     * plugin ({@link BmTransactions#write} records a commit only once {@code execute} has returned). EDT rolls
+     * back a task that throws and rethrows its failure; a failure of EDT's own commit step, which follows the
+     * task, does not say whether the commit took place, so nothing is exported after it.</li>
+     * <li>An accepted export is queued, not written ({@link BmTransactions#forceExportToDisk(IProject, String)}),
+     * and the two files are separate save tasks with no order between them: the base tool waits for the queue
+     * to drain, it cannot make the two land together.</li>
+     * <li>A refused export is reported ({@link EditResult#persisted} is {@code false}), not retried; a later
+     * call that finds the owner already Extended does not export it again.</li>
+     * </ul>
      *
      * @param model the project's BM model
      * @param address the parsed address
      * @param entries the payload entries
+     * @param ext the services an adopted section needs, or {@code null} outside an extension
+     * @param exporter queues the export of one changed top object; never {@code null}
      * @return the outcome
      */
-    public static EditResult edit(IBmModel model, CommandInterfaceAddress address, List<JsonObject> entries)
+    public static EditResult edit(IBmModel model, CommandInterfaceAddress address, List<JsonObject> entries,
+        ExtensionWrite ext, Exporter exporter)
     {
-        EditResult result = edit(model, entries, (tx, e) -> planInTx(tx, address, e),
+        return edit(model, entries, (tx, e) -> planInTx(tx, address, e, ext),
             (tx, plan) -> staleReason(storedInTx(tx, address), plan),
-            (tx, pm, plan) -> applyInTx(tx, pm, address, plan), address.ownerFqn());
-        if (result.writtenFqn != null)
-        {
-            String writtenFqn = result.writtenFqn;
-            Plan plan = result.plan;
-            result.stored = BmTransactions.read(model, "Read back command interface", //$NON-NLS-1$
-                (tx, pm) -> storedState(tx, writtenFqn, plan));
-        }
-        return result;
+            (tx, pm, plan) -> applyInTx(tx, pm, address, plan, ext), CommandInterfaceSupport::storedState, exporter,
+            address.ownerFqn());
     }
 
     /** Validates and plans a batch against the section as one transaction sees it. */
@@ -534,20 +736,36 @@ public final class CommandInterfaceSupport
         String staleReason(IBmTransaction tx, Plan plan);
     }
 
-    /** Applies a plan inside a write transaction and returns the written command interface's FQN. */
+    /** Applies a plan inside a write transaction and returns what it changed. */
     @FunctionalInterface
     interface Applier
     {
-        String apply(IBmTransaction tx, IProgressMonitor pm, Plan plan);
+        Applied apply(IBmTransaction tx, IProgressMonitor pm, Plan plan);
+    }
+
+    /** Reads what a written command interface stores, in a read transaction after the write. */
+    @FunctionalInterface
+    interface ReadBack
+    {
+        JsonObject read(IBmTransaction tx, String writtenFqn, Plan plan);
     }
 
     /**
-     * The edit without the read-back. A refused batch never opens a write; an accepted one is planned
-     * again inside the write, verified against the stored section, and that plan is the one applied.
+     * The edit over its seams. A refused batch never opens a write; an accepted one is planned again inside
+     * the write, verified against the stored section, and that plan is the one applied. Once the write has
+     * committed, the exports are submitted ({@link #submitExports}) and only then is the section read back;
+     * neither step throws.
+     * <p>
+     * Every outcome that is not a refusal says what it knows about an adopted owner's state: a plan that is
+     * applied through what the transaction did ({@link EditResult#record}), a plan that needs no write - found
+     * so in the read, which then opens none, or by the write's own planning - through the plan itself
+     * ({@link EditResult#recordUnchanged}).
      */
-    static EditResult edit(IBmModel model, List<JsonObject> entries, Planner planner, Verifier verifier,
-        Applier applier, String ownerFqn)
+    static EditResult edit(IBmModel model, List<JsonObject> entries, Planner planner, Verifier verifier, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
+        Applier applier, ReadBack readBack, Exporter exporter, String ownerFqn)
     {
+        // Asked before anything is written: a write that could not submit its exports must not start.
+        Objects.requireNonNull(exporter, "exporter"); //$NON-NLS-1$
         EditResult result = new EditResult();
         String[] staleNoOp = new String[1];
         PlanResult planned = BmTransactions.read(model, "Plan command interface edit", (tx, pm) -> { //$NON-NLS-1$
@@ -570,14 +788,17 @@ public final class CommandInterfaceSupport
             return result;
         }
         result.plan = planned.plan;
-        if (planned.plan.isEmpty())
+        if (!planned.needsWrite())
         {
+            // No write is opened, so what the answer says about an adopted owner's state comes from the plan.
+            result.recordUnchanged(planned);
             return result;
         }
+        EditResult written;
         try
         {
             // The earlier read may be stale by now, and a deadlock retry re-runs this body afresh.
-            return BmTransactions.write(model, "Edit command interface", (tx, pm) -> { //$NON-NLS-1$
+            written = BmTransactions.write(model, "Edit command interface", (tx, pm) -> { //$NON-NLS-1$
                 PlanResult fresh = planner.plan(tx, entries);
                 if (fresh.error != null)
                 {
@@ -590,7 +811,16 @@ public final class CommandInterfaceSupport
                 }
                 EditResult applied = new EditResult();
                 applied.plan = fresh.plan;
-                applied.writtenFqn = fresh.plan.isEmpty() ? null : applier.apply(tx, pm, fresh.plan);
+                if (fresh.needsWrite())
+                {
+                    applied.record(applier.apply(tx, pm, fresh.plan));
+                }
+                else
+                {
+                    // Everything the batch asks for, the owner's state too, was done since the read: nothing
+                    // is applied, and the answer is the one of the no-op that never opens the write.
+                    applied.recordUnchanged(fresh);
+                }
                 return applied;
             });
         }
@@ -599,6 +829,71 @@ public final class CommandInterfaceSupport
             result.plan = null;
             result.error = sectionChangedError(ownerFqn, e.getMessage());
             return result;
+        }
+        // The write committed. Its exports go first: nothing below may run ahead of them or skip them.
+        submitExports(written, exporter);
+        readBack(model, written, readBack);
+        return written;
+    }
+
+    /**
+     * Submits the export of every top object a committed write changed: the section's own file and the owner
+     * whose state the write switched. Each is attempted on its own - a refused export of the section, or one
+     * that throws, must not leave a switched owner's {@code .mdo} unqueued. A write that only switched the
+     * owner's state has no section file to export; one that changed nothing submits nothing. Never throws.
+     * Package-visible for tests.
+     *
+     * @param written the committed write; gets {@link EditResult#exports} and {@link EditResult#persisted}
+     * @param exporter queues one top object's export
+     */
+    static void submitExports(EditResult written, Exporter exporter)
+    {
+        for (String fqn : new String[] { written.writtenFqn, written.ownerFqn })
+        {
+            if (fqn != null && !written.exports.containsKey(fqn))
+            {
+                written.exports.put(fqn, Boolean.valueOf(submitted(exporter, fqn)));
+            }
+        }
+        written.persisted = !written.exports.isEmpty() && !written.exports.containsValue(Boolean.FALSE);
+    }
+
+    private static boolean submitted(Exporter exporter, String fqn)
+    {
+        try
+        {
+            return exporter.submit(fqn);
+        }
+        catch (RuntimeException e) // NOSONAR one export that fails must not skip the next one, nor the answer
+        {
+            Activator.logError("Cannot submit the export of " + fqn + " after its write committed", e); //$NON-NLS-1$ //$NON-NLS-2$
+            return false;
+        }
+    }
+
+    /**
+     * Reads back what the written section stores, after its exports were submitted. A write that left the
+     * section's own file alone has nothing to read back. Never throws: the write is committed, so a read that
+     * fails is recorded in {@link EditResult#readBackError} for the answer to say so.
+     */
+    private static void readBack(IBmModel model, EditResult written, ReadBack readBack)
+    {
+        String writtenFqn = written.writtenFqn;
+        if (writtenFqn == null)
+        {
+            return;
+        }
+        Plan plan = written.plan;
+        try
+        {
+            written.stored = BmTransactions.read(model, "Read back command interface", //$NON-NLS-1$
+                (tx, pm) -> readBack.read(tx, writtenFqn, plan));
+        }
+        catch (RuntimeException e) // NOSONAR the change is committed and exported: reported, never thrown
+        {
+            Activator.logError("Cannot read back " + writtenFqn + " after its write committed", e); //$NON-NLS-1$ //$NON-NLS-2$
+            written.readBackError = e.getMessage() != null && !e.getMessage().isEmpty() ? e.getMessage()
+                : e.getClass().getSimpleName();
         }
     }
 
@@ -622,7 +917,8 @@ public final class CommandInterfaceSupport
         }
     }
 
-    private static PlanResult planInTx(IBmTransaction tx, CommandInterfaceAddress address, List<JsonObject> entries)
+    private static PlanResult planInTx(IBmTransaction tx, CommandInterfaceAddress address, List<JsonObject> entries,
+        ExtensionWrite ext)
     {
         Snapshot snapshot = snapshotInTx(tx, address);
         if (snapshot.error != null)
@@ -630,7 +926,182 @@ public final class CommandInterfaceSupport
             return CommandInterfaceSection.failed(snapshot.error);
         }
         Configuration config = (Configuration)tx.getTopObjectByFqn(CONFIGURATION_FQN);
-        return snapshot.section.plan(entries, ref -> canonicalRole(config, ref));
+        if (snapshot.ownership != SectionOwnership.ADOPTED)
+        {
+            return snapshot.section.plan(entries, ref -> canonicalRole(config, ref));
+        }
+        PlanResult planned = snapshot.section.plan(entries, ref -> canonicalRole(config, ref),
+            adoptedPolicy(address));
+        if (planned.error != null)
+        {
+            return planned;
+        }
+        return adoptedPlanResult(planned, ownerInTx(config, address), featureOf(address), ext,
+            address.canonicalFqn());
+    }
+
+    /**
+     * Checks a plan for an adopted section against its owner's state. Every plan, a no-op too, is refused
+     * for a state or a mode the write cannot work in; a no-op whose owner is not yet Extended is flagged
+     * as still needing the write, because the settings the section stores are invisible to the platform
+     * until the owner is marked Extended. A plan that passes carries the state it was checked against
+     * ({@link PlanResult#adopted}), so the answer reports it also when nothing is written.
+     *
+     * @param planned the plan without an error
+     * @param owner the section's owner
+     * @param feature the owner's command-interface feature
+     * @param ext the services, may be {@code null}
+     * @param sectionFqn the section, named in a refusal
+     * @return the plan as an adopted section's, flagged when it needs only the state write, or a failure
+     */
+    static PlanResult adoptedPlanResult(PlanResult planned, EObject owner, EReference feature, ExtensionWrite ext,
+        String sectionFqn)
+    {
+        String refusal = extensionStateRefusal(owner, feature, ext, sectionFqn);
+        if (refusal != null)
+        {
+            return CommandInterfaceSection.failed(refusal);
+        }
+        // Not refused, so the owner's command interface is None, which the write switches, or Extended.
+        AdoptedModuleState.Verdict.Kind state = AdoptedModuleState.decide(owner, feature, ext.access).kind;
+        if (state == AdoptedModuleState.Verdict.Kind.SWITCH)
+        {
+            return planned.forAdoptedSection(false);
+        }
+        if (state == AdoptedModuleState.Verdict.Kind.ALREADY_EXTENDED)
+        {
+            return planned.forAdoptedSection(true);
+        }
+        return planned; // not an adopted owner: it has no state to switch or to report
+    }
+
+    /** What a batch may change in an adopted section, with the hint for a command the section does not show. */
+    static Policy adoptedPolicy(CommandInterfaceAddress address)
+    {
+        String hint = address.kind() == CommandInterfaceAddress.Kind.MAIN_SECTION
+            ? "In an extension, the main section lists the commands of all the extension's objects only while " //$NON-NLS-1$
+                + "the extension has no subsystem included in the command interface; with one, it lists only " //$NON-NLS-1$
+                + "commands added to it explicitly, and adding a command to the main section is not supported." //$NON-NLS-1$
+            : "In an extension a section lists only the extension's objects: add the object to the section's " //$NON-NLS-1$
+                + "content in this project first (modify_metadata content)."; //$NON-NLS-1$
+        return Policy.extensionChanges(address.canonicalFqn(), hint);
+    }
+
+    /**
+     * Why an adopted section cannot be written, or {@code null} when its owner's command interface is, or
+     * can be put into, the state Extended. Read-only.
+     *
+     * @param owner the section's owner: the adopted subsystem or the extension's root
+     * @param feature the owner's command-interface feature
+     * @param ext the services, may be {@code null}
+     * @param sectionFqn the section, named in the refusal
+     * @return the refusal, or {@code null}
+     */
+    static String extensionStateRefusal(EObject owner, EReference feature, ExtensionWrite ext, String sectionFqn)
+    {
+        if (ext == null || ext.access == null)
+        {
+            return sectionFqn + ": EDT's adopted-property service is not available (the md.extension bundle " //$NON-NLS-1$
+                + "may not be active)."; //$NON-NLS-1$
+        }
+        if (ext.types == null || ext.version == null)
+        {
+            return sectionFqn + ": EDT's property-type service or the extension's compatibility mode is not " //$NON-NLS-1$
+                + "available, so it cannot be told whether the extension may change this command interface."; //$NON-NLS-1$
+        }
+        Collection<MdPropertyType> types;
+        try
+        {
+            types = ext.types.getPropertyTypes(owner, feature, ext.version);
+        }
+        catch (RuntimeException e) // NOSONAR an unanswered question is refused, never guessed
+        {
+            Activator.logError("Error reading the extension property types of " + feature.getName(), e); //$NON-NLS-1$
+            types = null;
+        }
+        if (types == null || !types.contains(MdPropertyType.EXTENSIBLE))
+        {
+            return sectionFqn + ": the extension's compatibility mode " + ext.version //$NON-NLS-1$
+                + " does not let an extension change this command interface."; //$NON-NLS-1$
+        }
+        AdoptedModuleState.Verdict verdict = AdoptedModuleState.decide(owner, feature, ext.access);
+        return verdictRefusal(verdict, owner, sectionFqn);
+    }
+
+    /** The refusal a state verdict calls for, or {@code null} for one that allows the write. */
+    private static String verdictRefusal(AdoptedModuleState.Verdict verdict, EObject owner, String sectionFqn)
+    {
+        switch (verdict.kind)
+        {
+        case NO_EXTENSION_BLOCK:
+            return sectionFqn + ": the adopted owner has no extension block in its .mdo, so the state of its " //$NON-NLS-1$
+                + "command interface cannot be recorded. " //$NON-NLS-1$
+                + (owner instanceof Configuration
+                    ? "Recreate the extension with create_project (an extension root made by an earlier version " //$NON-NLS-1$
+                        + "has no block) and add its objects again." //$NON-NLS-1$
+                    : "EDT writes that block whenever it adopts an object, so the .mdo was changed outside " //$NON-NLS-1$
+                        + "EDT: restore the block, for example from version control, and retry."); //$NON-NLS-1$
+        case OTHER_STATE:
+            return sectionFqn + ": the command interface of its owner is marked " + verdict.detail //$NON-NLS-1$
+                + " in the extension, not Extended; change it to Extended in EDT (the section's properties in " //$NON-NLS-1$
+                + "the extension) and retry."; //$NON-NLS-1$
+        case FAILED:
+            return sectionFqn + ": the state of its owner's command interface cannot be read: " //$NON-NLS-1$
+                + (verdict.failure != null ? verdict.failure.getMessage() : verdict.detail) + "."; //$NON-NLS-1$
+        default:
+            return null;
+        }
+    }
+
+    /**
+     * Puts the owner's command interface into the state Extended inside the write, the way EDT's editor
+     * does before its customization tasks: decided again here, because the state may have changed since
+     * the plan was made. Nothing is written for a state that is already Extended.
+     *
+     * @param tx the write transaction
+     * @param owner the section's owner
+     * @param feature the owner's command-interface feature
+     * @param ext the services, may be {@code null}
+     * @param sectionFqn the section, named in a refusal
+     * @return what was done
+     * @throws SectionChangedException when the state no longer allows the write: the transaction rolls back
+     */
+    static StateStep ensureExtendedInTx(IBmTransaction tx, EObject owner, EReference feature, ExtensionWrite ext,
+        String sectionFqn)
+    {
+        if (ext == null || ext.access == null)
+        {
+            throw new SectionChangedException(extensionStateRefusal(owner, feature, ext, sectionFqn));
+        }
+        EObject txOwner = tx.toTransactionObject(owner);
+        if (txOwner == null)
+        {
+            throw new SectionChangedException(sectionFqn + ": its owner disappeared."); //$NON-NLS-1$
+        }
+        AdoptedModuleState.Verdict verdict = AdoptedModuleState.decide(txOwner, feature, ext.access);
+        String refusal = verdictRefusal(verdict, txOwner, sectionFqn);
+        if (refusal != null)
+        {
+            throw new SectionChangedException(refusal);
+        }
+        boolean switched = verdict.kind == AdoptedModuleState.Verdict.Kind.SWITCH;
+        if (switched)
+        {
+            ext.access.setPropertyState(txOwner, feature, MdPropertyState.EXTENDED);
+        }
+        return new StateStep(switched, topFqnOf(txOwner));
+    }
+
+    /** The FQN of the top object an owner lives in ({@code Configuration} for the root), or {@code null}. */
+    static String topFqnOf(EObject owner)
+    {
+        // A transient (detached) object has no top object, and BM asserts on asking it for one.
+        if (owner instanceof IBmObject && !((IBmObject)owner).bmIsTransient())
+        {
+            IBmObject top = ((IBmObject)owner).bmGetTopObject();
+            return top == null ? null : top.bmGetFqn();
+        }
+        return null;
     }
 
     /** Maps a requested role FQN to {@code Role.<Name>}, or {@code null} when the configuration has none. */
@@ -640,11 +1111,27 @@ public final class CommandInterfaceSupport
         return role == null ? null : ROLE_PREFIX + role.getName();
     }
 
-    private static String applyInTx(IBmTransaction tx, IProgressMonitor pm, CommandInterfaceAddress address,
-        Plan plan)
+    private static Applied applyInTx(IBmTransaction tx, IProgressMonitor pm, CommandInterfaceAddress address,
+        Plan plan, ExtensionWrite ext)
     {
         Configuration config = (Configuration)tx.getTopObjectByFqn(CONFIGURATION_FQN);
+        EObject owner = ownerInTx(config, address);
+        StateStep step = null;
+        if (owner instanceof MdObject && ((MdObject)owner).getObjectBelonging() == ObjectBelonging.ADOPTED)
+        {
+            // The editor's own order: the state first, then the customization tasks.
+            step = ensureExtendedInTx(tx, owner, featureOf(address), ext, address.canonicalFqn());
+            if (step.switched)
+            {
+                exportFqn(step.ownerTopFqn, "its owner", address.canonicalFqn()); //$NON-NLS-1$
+            }
+        }
+        if (plan.isEmpty())
+        {
+            return new Applied(null, step); // only the state was switched: the section's own file is not touched
+        }
         Target target = commandInterfaceInTx(tx, config, address);
+        String writtenFqn = exportFqn(target.fqn, "its command interface", address.canonicalFqn()); //$NON-NLS-1$
         CommandInterface commandInterface = target.commandInterface;
         for (Map.Entry<Item, Visibility> e : plan.visibility().entrySet())
         {
@@ -667,7 +1154,28 @@ public final class CommandInterfaceSupport
             SetCommandOrderTask.create(commandInterface, (CommandGroup)e.getKey().handle(), commands)
                 .execute(tx, pm);
         }
-        return target.fqn;
+        return new Applied(writtenFqn, step);
+    }
+
+    /**
+     * The FQN a top object changed by the write is exported under. A change whose top object cannot be named
+     * could be committed but never submitted for export, so it is refused here, inside the write, which rolls
+     * the whole transaction back. Package-visible for tests.
+     *
+     * @param fqn the top object's FQN as the transaction reports it, may be {@code null}
+     * @param what the object, for the refusal: {@code "its owner"}, {@code "its command interface"}
+     * @param sectionFqn the section, named in the refusal
+     * @return {@code fqn}
+     * @throws IllegalStateException when there is no FQN: the transaction rolls back
+     */
+    static String exportFqn(String fqn, String what, String sectionFqn)
+    {
+        if (fqn == null || fqn.isEmpty())
+        {
+            throw new IllegalStateException(sectionFqn + ": " + what + " has no top-object FQN in the model, so " //$NON-NLS-1$ //$NON-NLS-2$
+                + "the change could not be exported to disk. Nothing was changed."); //$NON-NLS-1$
+        }
+        return fqn;
     }
 
     /** The section's command interface in a write transaction and the FQN it is registered under. */

@@ -120,6 +120,8 @@ public final class CommandInterfaceSection
         final boolean visibilityCustomized;
         final boolean groupCustomized;
         final boolean resolved;
+        /** Whether the project owning the section owns the command (always {@code true} in a configuration). */
+        final boolean own;
         /** EDT's computed command item this was read from, or {@code null}. */
         Object derived;
 
@@ -135,6 +137,23 @@ public final class CommandInterfaceSection
         public Item(String fqn, String russianFqn, Object handle, Visibility visibility, // NOSONAR value holder
             boolean visibilityCustomized, boolean groupCustomized, boolean resolved)
         {
+            this(fqn, russianFqn, handle, visibility, visibilityCustomized, groupCustomized, resolved, true);
+        }
+
+        /**
+         * @param fqn canonical English FQN
+         * @param russianFqn the same address with the standard command's Russian name, or {@code null}
+         * @param handle the model command handed to the platform tasks
+         * @param visibility the effective visibility
+         * @param visibilityCustomized whether the section stores a visibility for it
+         * @param groupCustomized whether the section stores a placement for it
+         * @param resolved {@code false} for a stored command that no longer resolves
+         * @param own whether the project that owns the section also owns the command
+         */
+        public Item(String fqn, String russianFqn, Object handle, Visibility visibility, // NOSONAR value holder
+            boolean visibilityCustomized, boolean groupCustomized, boolean resolved, boolean own)
+        {
+            this.own = own;
             this.fqn = fqn;
             this.russianFqn = russianFqn;
             this.handle = handle;
@@ -154,6 +173,41 @@ public final class CommandInterfaceSection
         public Object handle()
         {
             return handle;
+        }
+    }
+
+    /**
+     * What a batch may change in a section. A configuration's section is unrestricted; an adopted section
+     * of a configuration extension holds only the extension's own changes, so the extension changes only
+     * its own commands there, and never an order that the platform merges with the base's.
+     */
+    public static final class Policy
+    {
+        /** Everything the {@code commands} payload offers: the configuration's own sections. */
+        public static final Policy UNRESTRICTED = new Policy(true, true, null, null);
+
+        final boolean orderAllowed;
+        final boolean foreignCommandsAllowed;
+        final String sectionFqn;
+        final String unknownCommandHint;
+
+        private Policy(boolean orderAllowed, boolean foreignCommandsAllowed, String sectionFqn,
+            String unknownCommandHint)
+        {
+            this.orderAllowed = orderAllowed;
+            this.foreignCommandsAllowed = foreignCommandsAllowed;
+            this.sectionFqn = sectionFqn;
+            this.unknownCommandHint = unknownCommandHint;
+        }
+
+        /**
+         * @param sectionFqn the adopted section's FQN, named in the refusals
+         * @param unknownCommandHint what to add to the "not in the section" error, or {@code null}
+         * @return the policy of an adopted section of a configuration extension
+         */
+        public static Policy extensionChanges(String sectionFqn, String unknownCommandHint)
+        {
+            return new Policy(false, false, sectionFqn, unknownCommandHint);
         }
     }
 
@@ -262,11 +316,49 @@ public final class CommandInterfaceSection
         public final Plan plan;
         /** The actionable error, or {@code null} on success. */
         public final String error;
+        /**
+         * Whether the section is an adopted one of a configuration extension whose owner's command interface
+         * is Extended already, or is switched to it by the write. The answer to such a plan reports that
+         * state whatever the plan changes, also when it changes nothing; {@code false} for a section of the
+         * project's own.
+         */
+        public final boolean adopted;
+        /**
+         * Whether the write is still needed with an empty plan: the adopted owner's command interface is
+         * not yet Extended, so the platform ignores what the section stores until the write marks it.
+         */
+        public final boolean stateWrite;
 
         private PlanResult(Plan plan, String error)
         {
+            this(plan, error, false, false);
+        }
+
+        private PlanResult(Plan plan, String error, boolean adopted, boolean stateWrite)
+        {
             this.plan = plan;
             this.error = error;
+            this.adopted = adopted;
+            this.stateWrite = stateWrite;
+        }
+
+        /**
+         * @param ownerExtended whether the owner's command interface is Extended already; when it is not, a
+         *     plan that changes nothing in the section is flagged as still needing the state write
+         * @return this plan as the plan of an adopted section
+         */
+        PlanResult forAdoptedSection(boolean ownerExtended)
+        {
+            return new PlanResult(plan, error, true, !ownerExtended && plan != null && plan.isEmpty());
+        }
+
+        /**
+         * @return whether the write has something to do: the plan changes the section, or the owner's state
+         *     still has to be switched. Without an error only.
+         */
+        boolean needsWrite()
+        {
+            return !plan.isEmpty() || stateWrite;
         }
     }
 
@@ -442,6 +534,20 @@ public final class CommandInterfaceSection
      */
     public PlanResult plan(List<JsonObject> entries, UnaryOperator<String> roleResolver)
     {
+        return plan(entries, roleResolver, Policy.UNRESTRICTED);
+    }
+
+    /**
+     * {@link #plan(List, UnaryOperator)} under a {@link Policy}: a batch the policy refuses is refused
+     * whole, before any change is simulated further.
+     *
+     * @param entries the payload entries
+     * @param roleResolver maps a requested role FQN to its canonical {@code Role.<Name>}, or {@code null}
+     * @param policy what the batch may change
+     * @return the plan, or an actionable error naming the entry and the bad value
+     */
+    public PlanResult plan(List<JsonObject> entries, UnaryOperator<String> roleResolver, Policy policy)
+    {
         if (entries == null || entries.isEmpty())
         {
             return error("'commands' is empty: pass at least one {command, visible?, roles?, group?, " //$NON-NLS-1$
@@ -466,7 +572,7 @@ public final class CommandInterfaceSection
 
         for (int i = 0; i < entries.size(); i++)
         {
-            String err = applyEntry(i, entries.get(i), roleResolver, groupOf, orderOf, visibilityOf, ordered,
+            String err = applyEntry(i, entries.get(i), roleResolver, policy, groupOf, orderOf, visibilityOf, ordered,
                 touched, visibilityAsked, layoutAsked);
             if (err != null)
             {
@@ -502,6 +608,11 @@ public final class CommandInterfaceSection
                 plan.order.put(group, new ArrayList<>(finalOrder));
             }
         }
+        if (!policy.orderAllowed)
+        {
+            // The order of such a section is not written: a moved command only changes its group.
+            plan.order.clear();
+        }
         plan.visibilityAsked.addAll(visibilityAsked);
         for (Item item : layoutAsked)
         {
@@ -526,7 +637,7 @@ public final class CommandInterfaceSection
     }
 
     private String applyEntry(int index, JsonObject entry, UnaryOperator<String> roleResolver, // NOSONAR one simulation step
-        Map<Item, Group> groupOf, Map<Group, List<Item>> orderOf, Map<Item, Visibility> visibilityOf,
+        Policy policy, Map<Item, Group> groupOf, Map<Group, List<Item>> orderOf, Map<Item, Visibility> visibilityOf,
         Set<Group> ordered, Set<Item> touched, Set<Item> visibilityAsked, Set<Item> layoutAsked)
     {
         String at = "commands[" + index + "]"; //$NON-NLS-1$ //$NON-NLS-2$
@@ -551,7 +662,11 @@ public final class CommandInterfaceSection
         Item item = findItem(commandRef);
         if (item == null)
         {
-            return unknownCommandError(at + ".command", commandRef); //$NON-NLS-1$
+            return unknownCommandError(at + ".command", commandRef, policy); //$NON-NLS-1$
+        }
+        if (!policy.foreignCommandsAllowed && !item.own)
+        {
+            return foreignCommandError(at, item, policy);
         }
         for (String key : new String[] { KEY_GROUP, KEY_AFTER, KEY_BEFORE })
         {
@@ -573,6 +688,12 @@ public final class CommandInterfaceSection
         {
             return at + " ('" + commandRef + "') changes nothing: set 'visible', 'roles', 'group', " //$NON-NLS-1$ //$NON-NLS-2$
                 + "'after' or 'before'."; //$NON-NLS-1$
+        }
+        if (!policy.orderAllowed && (after != null || before != null))
+        {
+            return at + " sets '" + (after != null ? KEY_AFTER : KEY_BEFORE) + "': the order of an adopted " //$NON-NLS-1$ //$NON-NLS-2$
+                + "section (" + policy.sectionFqn + ") is merged with the base configuration's order by the " //$NON-NLS-1$ //$NON-NLS-2$
+                + "platform, which this tool does not write. Use 'visible', 'roles' or 'group' only."; //$NON-NLS-1$
         }
         if (after != null && before != null)
         {
@@ -618,7 +739,7 @@ public final class CommandInterfaceSection
             Item anchor = findItem(anchorRef);
             if (anchor == null)
             {
-                return unknownCommandError(at + "." + key, anchorRef); //$NON-NLS-1$
+                return unknownCommandError(at + "." + key, anchorRef, policy); //$NON-NLS-1$
             }
             if (anchor == item)
             {
@@ -712,7 +833,40 @@ public final class CommandInterfaceSection
         return null;
     }
 
-    private String unknownCommandError(String at, String commandRef)
+    private String foreignCommandError(String at, Item item, Policy policy)
+    {
+        List<String> own = new ArrayList<>();
+        for (Group group : groups)
+        {
+            for (Item candidate : group.items)
+            {
+                if (candidate.resolved && candidate.own)
+                {
+                    own.add(candidate.fqn);
+                }
+            }
+        }
+        return at + ".command '" + item.fqn + "' belongs to " + commandOwnerFqn(item.fqn) //$NON-NLS-1$ //$NON-NLS-2$
+            + ", an object adopted from the base configuration: in an adopted section (" //$NON-NLS-1$
+            + policy.sectionFqn + ") an extension changes only its own commands here. Its own commands in " //$NON-NLS-1$
+            + "this section: " + (own.isEmpty() ? "none" : String.join(", ", own)) + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+    }
+
+    /** The object a command FQN belongs to: {@code Catalog.X.StandardCommand.Y} gives {@code Catalog.X}. */
+    private static String commandOwnerFqn(String commandFqn)
+    {
+        for (String infix : new String[] { ".StandardCommand.", ".Command." }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            int at = commandFqn.indexOf(infix);
+            if (at > 0)
+            {
+                return commandFqn.substring(0, at);
+            }
+        }
+        return commandFqn;
+    }
+
+    private String unknownCommandError(String at, String commandRef, Policy policy)
     {
         List<String> listed = new ArrayList<>();
         int total = 0;
@@ -752,6 +906,10 @@ public final class CommandInterfaceSection
                     .append(" more; get_metadata_details on '").append(addressFqn).append("' lists all)"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             sb.append('.');
+        }
+        if (policy.unknownCommandHint != null)
+        {
+            sb.append(' ').append(policy.unknownCommandHint);
         }
         return sb.toString();
     }
@@ -813,6 +971,18 @@ public final class CommandInterfaceSection
      */
     public String render(String note)
     {
+        return render(note, false);
+    }
+
+    /**
+     * Renders the section as Markdown; in a configuration extension each command also shows who owns it.
+     *
+     * @param note an optional line rendered under the heading, may be {@code null}
+     * @param extensionView whether to add the {@code Origin} column ({@code extension} or {@code base})
+     * @return the Markdown block
+     */
+    public String render(String note, boolean extensionView)
+    {
         StringBuilder sb = new StringBuilder();
         sb.append("## Command interface: ").append(ownerFqn).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append("Commands by panel group in display order. 'Visible' is the common visibility; role " //$NON-NLS-1$
@@ -848,12 +1018,18 @@ public final class CommandInterfaceSection
                 sb.append("_(empty)_\n\n"); //$NON-NLS-1$
                 continue;
             }
-            sb.append(MarkdownUtils.tableHeader("#", "Command", "Visible", "Role overrides", "Customized")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            sb.append(extensionView
+                ? MarkdownUtils.tableHeader("#", "Command", "Origin", "Visible", "Role overrides", "Customized") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+                : MarkdownUtils.tableHeader("#", "Command", "Visible", "Role overrides", "Customized")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
             int n = 1;
             for (Item item : resolvedItems)
             {
-                sb.append(MarkdownUtils.tableRow(String.valueOf(n++), item.fqn,
-                    item.visibility.common ? "yes" : "no", roleCell(item.visibility), customizedCell(item))); //$NON-NLS-1$ //$NON-NLS-2$
+                String visible = item.visibility.common ? "yes" : "no"; //$NON-NLS-1$ //$NON-NLS-2$
+                sb.append(extensionView
+                    ? MarkdownUtils.tableRow(String.valueOf(n++), item.fqn, item.own ? "extension" : "base", //$NON-NLS-1$ //$NON-NLS-2$
+                        visible, roleCell(item.visibility), customizedCell(item))
+                    : MarkdownUtils.tableRow(String.valueOf(n++), item.fqn, visible, roleCell(item.visibility),
+                        customizedCell(item)));
             }
             sb.append('\n');
         }

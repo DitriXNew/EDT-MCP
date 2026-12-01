@@ -73,6 +73,8 @@ public class CommandInterfaceSupportEditTest
     private final IBmTransaction writeTx = mock(IBmTransaction.class);
     private final IBmModel model = mock(IBmModel.class);
     private final List<Plan> applied = new ArrayList<>();
+    /** Every top object whose export the edit submitted, in order. */
+    private final List<String> exported = new ArrayList<>();
     /** What the write's staleness check reports; {@code null} means the computed view agrees. */
     private String stale;
 
@@ -99,6 +101,7 @@ public class CommandInterfaceSupportEditTest
         assertTrue(result[0].error, result[0].error.contains("'CommonCommand.Print' is not in the command interface")); //$NON-NLS-1$
         verify(model, never()).execute(any());
         assertTrue(applied.isEmpty());
+        assertTrue("a refusal exports nothing", exported.isEmpty()); //$NON-NLS-1$
         assertFalse("a refusal must not be reported as a committed write", scope.hasRecordedWrite()); //$NON-NLS-1$
     }
 
@@ -120,6 +123,8 @@ public class CommandInterfaceSupportEditTest
         assertNull(result[0].writtenFqn);
         verify(model, times(1)).execute(any());
         assertTrue("nothing may be applied from the stale read", applied.isEmpty()); //$NON-NLS-1$
+        assertTrue("a rolled-back write exports nothing", exported.isEmpty()); //$NON-NLS-1$
+        assertFalse(result[0].persisted);
         assertFalse("the write threw, so it did not commit", scope.hasRecordedWrite()); //$NON-NLS-1$
     }
 
@@ -148,6 +153,10 @@ public class CommandInterfaceSupportEditTest
         // The read's order would have dropped Archive, which joined the group in between.
         assertEquals(Arrays.asList(EXPORT, PRINT, ARCHIVE), order);
         assertEquals(SECTION_FQN, result.writtenFqn);
+        assertEquals("the section's own file is exported, and nothing else", //$NON-NLS-1$
+            Collections.singletonList(SECTION_FQN), exported);
+        assertTrue(result.persisted);
+        assertNull(result.readBackError);
     }
 
     @Test
@@ -208,6 +217,134 @@ public class CommandInterfaceSupportEditTest
         assertNull(result.writtenFqn);
         assertTrue(result.plan.isEmpty());
         assertEquals(Collections.singletonList(PRINT), result.plan.unchanged());
+        assertTrue("a write that changed nothing exports nothing", exported.isEmpty()); //$NON-NLS-1$
+        assertFalse(result.persisted);
+        assertNull("a section of the project's own has no state to report", result.extensionState); //$NON-NLS-1$
+        assertFalse(result.stateSwitched);
+    }
+
+    @Test
+    public void testAStateOnlyNoOpOpensTheWriteAndAppliesThroughIt()
+    {
+        CommandInterfaceSupport.EditResult result = editStateOnly(section(PRINT, EXPORT), section(PRINT, EXPORT),
+            "[{command:'CommonCommand.Print', visible:true}]"); //$NON-NLS-1$
+
+        assertNull(result.error, result.error);
+        assertTrue(result.plan.isEmpty());
+        verify(model, times(1)).execute(any());
+        assertEquals("the applier ran once, for the state step", 1, applied.size()); //$NON-NLS-1$
+        assertNull("no section file was written", result.writtenFqn); //$NON-NLS-1$
+        assertTrue(result.stateSwitched);
+        assertEquals("Extended", result.extensionState); //$NON-NLS-1$
+        assertEquals("a state-only write exports the owner alone", Collections.singletonList(OWNER), exported); //$NON-NLS-1$
+        assertTrue(result.persisted);
+        assertNull("nothing of the section was written, so nothing is read back", result.stored); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAStateOnlyNoOpThatTheWriteNoLongerNeedsAppliesNothing()
+    {
+        // The read said "state write needed"; by the write the owner is Extended, so the planner says no-op.
+        CommandInterfaceSupport.EditResult result = editAdopted(section(PRINT, EXPORT), section(PRINT, EXPORT),
+            "[{command:'CommonCommand.Print', visible:true}]", false, true); //$NON-NLS-1$
+
+        assertNull(result.error, result.error);
+        verify(model, times(1)).execute(any());
+        assertTrue(applied.isEmpty());
+        assertTrue(result.plan.isEmpty());
+        assertEquals("the write's own plan saw the owner Extended, and the answer says so", //$NON-NLS-1$
+            "Extended", result.extensionState); //$NON-NLS-1$
+        assertFalse("somebody else switched it, not this call", result.stateSwitched); //$NON-NLS-1$
+        assertNull(result.ownerFqn);
+        assertNull(result.writtenFqn);
+        assertTrue("a write that changed nothing exports nothing", exported.isEmpty()); //$NON-NLS-1$
+        assertFalse(result.persisted);
+        assertNull(result.stored);
+    }
+
+    @Test
+    public void testANoOpOfAnAdoptedSectionReportsItsStateWithoutOpeningAWrite()
+    {
+        // PR #1087: the owner is Extended already and every entry asks for what the section has.
+        CommandInterfaceSupport.EditResult result = editAdopted(section(PRINT, EXPORT), section(EXPORT),
+            "[{command:'CommonCommand.Print', visible:true}]", true, true); //$NON-NLS-1$
+
+        assertNull(result.error, result.error);
+        assertTrue(result.plan.isEmpty());
+        assertEquals(Collections.singletonList(PRINT), result.plan.unchanged());
+        verify(model, never()).execute(any());
+        assertTrue(applied.isEmpty());
+        assertEquals("the plan saw the owner Extended, and the answer says so", //$NON-NLS-1$
+            "Extended", result.extensionState); //$NON-NLS-1$
+        assertFalse("nothing was switched", result.stateSwitched); //$NON-NLS-1$
+        assertNull(result.ownerFqn);
+        assertNull(result.writtenFqn);
+        assertTrue(exported.isEmpty());
+        assertFalse(result.persisted);
+        assertNull(result.stored);
+    }
+
+    @Test
+    public void testAnAdoptedWriteThatFindsTheChangeAlreadyMadeStillReportsTheState()
+    {
+        // The read planned a change; by the write the section has it, and the owner is Extended.
+        CommandInterfaceSupport.EditResult result = editAdopted(section(PRINT, EXPORT),
+            sectionHiding(PRINT, PRINT, EXPORT), "[{command:'CommonCommand.Print', visible:false}]", true, true); //$NON-NLS-1$
+
+        assertNull(result.error, result.error);
+        verify(model, times(1)).execute(any());
+        assertTrue(applied.isEmpty());
+        assertTrue(result.plan.isEmpty());
+        assertEquals(Collections.singletonList(PRINT), result.plan.unchanged());
+        assertEquals("Extended", result.extensionState); //$NON-NLS-1$
+        assertFalse(result.stateSwitched);
+        assertNull(result.ownerFqn);
+        assertTrue(exported.isEmpty());
+        assertFalse(result.persisted);
+    }
+
+    @Test
+    public void testAnAdoptedWriteIntoAnOwnerAlreadyExtendedReportsTheStateUnswitched()
+    {
+        CommandInterfaceSupport.EditResult result = editAdopted(section(PRINT, EXPORT), section(PRINT, EXPORT),
+            "[{command:'CommonCommand.Print', visible:false}]", true, true); //$NON-NLS-1$
+
+        assertNull(result.error, result.error);
+        assertEquals(1, applied.size());
+        assertEquals("Extended", result.extensionState); //$NON-NLS-1$
+        assertFalse(result.stateSwitched);
+        assertNull("an owner that was not switched is not exported", result.ownerFqn); //$NON-NLS-1$
+        assertEquals(Collections.singletonList(SECTION_FQN), exported);
+        assertTrue(result.persisted);
+    }
+
+    @Test
+    public void testAnAdoptedWriteIntoAnOwnerStillInNoneSwitchesItAndExportsBoth()
+    {
+        CommandInterfaceSupport.EditResult result = editAdopted(section(PRINT, EXPORT), section(PRINT, EXPORT),
+            "[{command:'CommonCommand.Print', visible:false}]", false, false); //$NON-NLS-1$
+
+        assertNull(result.error, result.error);
+        assertEquals(1, applied.size());
+        assertEquals("Extended", result.extensionState); //$NON-NLS-1$
+        assertTrue(result.stateSwitched);
+        assertEquals(OWNER, result.ownerFqn);
+        assertEquals(Arrays.asList(SECTION_FQN, OWNER), exported);
+        assertTrue(result.persisted);
+    }
+
+    @Test
+    public void testARefusedAdoptedBatchReportsNoState()
+    {
+        // Print is not in the section: refused in the read, whatever the owner's state.
+        CommandInterfaceSupport.EditResult result = editAdopted(section(EXPORT), section(EXPORT),
+            "[{command:'CommonCommand.Print', visible:false}]", true, true); //$NON-NLS-1$
+
+        assertTrue(result.error, result.error.contains("'CommonCommand.Print' is not in the command interface")); //$NON-NLS-1$
+        verify(model, never()).execute(any());
+        assertNull(result.extensionState);
+        assertFalse(result.stateSwitched);
+        assertNull(result.plan);
     }
 
     @Test
@@ -219,6 +356,10 @@ public class CommandInterfaceSupportEditTest
         assertNull(result.error, result.error);
         assertTrue(result.plan.isEmpty());
         verify(model, never()).execute(any());
+        assertTrue(exported.isEmpty());
+        assertFalse(result.persisted);
+        assertNull("a section of the project's own has no state to report", result.extensionState); //$NON-NLS-1$
+        assertFalse(result.stateSwitched);
     }
 
     @Test
@@ -381,9 +522,54 @@ public class CommandInterfaceSupportEditTest
         CommandInterfaceSupport.Applier applier = (tx, pm, plan) -> {
             assertSame("applied inside the write transaction", writeTx, tx); //$NON-NLS-1$
             applied.add(plan);
-            return SECTION_FQN;
+            return new CommandInterfaceSupport.Applied(SECTION_FQN, null);
         };
-        return CommandInterfaceSupport.edit(model, entries, planner, verifier, applier, OWNER);
+        return CommandInterfaceSupport.edit(model, entries, planner, verifier, applier,
+            (tx, fqn, plan) -> new JsonObject(), exported::add, OWNER);
+    }
+
+    /** The read's plan is flagged as needing the state write; the write's own planning is not. */
+    private CommandInterfaceSupport.EditResult editStateOnly(CommandInterfaceSection read,
+        CommandInterfaceSection written, String json)
+    {
+        List<JsonObject> entries = entries(json);
+        CommandInterfaceSupport.Planner planner =
+            (tx, e) -> (tx == readTx ? read : written).plan(e, ref -> null).forAdoptedSection(false);
+        CommandInterfaceSupport.Verifier verifier = (tx, plan) -> null;
+        CommandInterfaceSupport.Applier applier = (tx, pm, plan) -> {
+            assertSame("applied inside the write transaction", writeTx, tx); //$NON-NLS-1$
+            applied.add(plan);
+            return new CommandInterfaceSupport.Applied(null, new CommandInterfaceSupport.StateStep(true, OWNER));
+        };
+        return CommandInterfaceSupport.edit(model, entries, planner, verifier, applier, (tx, fqn, plan) -> {
+            fail("a write that left the section's own file alone has nothing to read back"); //$NON-NLS-1$
+            return null;
+        }, exported::add, OWNER);
+    }
+
+    /**
+     * An edit of an adopted section whose owner's command interface is Extended, or still None, when the read
+     * plans the batch and when the write plans it again. A write that applies switches a None state.
+     */
+    private CommandInterfaceSupport.EditResult editAdopted(CommandInterfaceSection read,
+        CommandInterfaceSection written, String json, boolean extendedAtRead, boolean extendedAtWrite)
+    {
+        List<JsonObject> entries = entries(json);
+        CommandInterfaceSupport.Planner planner = (tx, e) -> {
+            CommandInterfaceSection.PlanResult planned = (tx == readTx ? read : written).plan(e, ref -> null);
+            // A refusal stays one: the owner's state is checked only for a batch that validates.
+            return planned.error != null ? planned
+                : planned.forAdoptedSection(tx == readTx ? extendedAtRead : extendedAtWrite);
+        };
+        CommandInterfaceSupport.Verifier verifier = (tx, plan) -> null;
+        CommandInterfaceSupport.Applier applier = (tx, pm, plan) -> {
+            assertSame("applied inside the write transaction", writeTx, tx); //$NON-NLS-1$
+            applied.add(plan);
+            return new CommandInterfaceSupport.Applied(plan.isEmpty() ? null : SECTION_FQN,
+                new CommandInterfaceSupport.StateStep(!extendedAtWrite, OWNER));
+        };
+        return CommandInterfaceSupport.edit(model, entries, planner, verifier, applier,
+            (tx, fqn, plan) -> new JsonObject(), exported::add, OWNER);
     }
 
     private static List<JsonObject> entries(String json)

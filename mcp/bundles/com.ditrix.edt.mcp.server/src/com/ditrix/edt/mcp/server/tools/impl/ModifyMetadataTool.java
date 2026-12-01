@@ -333,6 +333,10 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     /** Output key: what a command interface stores after a {@link #KEY_COMMANDS} change. */
     private static final String KEY_STORED = "stored"; //$NON-NLS-1$
 
+    private static final String KEY_EXTENSION_STATE = "extensionState"; //$NON-NLS-1$
+
+    private static final String KEY_STATE_SWITCHED = "stateSwitched"; //$NON-NLS-1$
+
     /** Output key: the commands of {@link #KEY_COMMANDS} entries that changed nothing. */
     private static final String KEY_UNCHANGED = "unchanged"; //$NON-NLS-1$
 
@@ -447,7 +451,8 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         return WrittenObjectMarkers.declareOutput(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the properties were set", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.ACTION, "'modified' on success; 'unchanged' when a 'commands' change " //$NON-NLS-1$
-                + "requested only what the section already had") //$NON-NLS-1$
+                + "requested only what the section already had and nothing was written (an adopted section " //$NON-NLS-1$
+                + "whose owner's command interface still had to be marked Extended answers 'modified')") //$NON-NLS-1$
             .stringProperty("fqn", "Normalized FQN of the modified node") //$NON-NLS-1$ //$NON-NLS-2$
             .property(KEY_APPLIED, "Names of the properties that were set (for a Role " //$NON-NLS-1$
                 + "rights change this is instead an object {rights, templates, roleProperties} with " //$NON-NLS-1$
@@ -491,10 +496,18 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                 + "reference list, no per-entry flag) reports {added, removed}") //$NON-NLS-1$
             .objectProperty(KEY_COMMANDS, "For a command-interface change: how many commands changed " //$NON-NLS-1$
                 + "visibility / group, and how many groups got an explicit order {visibility, placement, " //$NON-NLS-1$
-                + "order}") //$NON-NLS-1$
+                + "order}; all zero for 'unchanged', and also given by the error of a committed write whose " //$NON-NLS-1$
+                + "read-back failed (mutationCommitted)") //$NON-NLS-1$
             .objectProperty(KEY_STORED, "For a command-interface change: what the section now stores - " //$NON-NLS-1$
                 + "{commands: {<command>: {visible: 'default' | {common, roles}, group: 'default' | " //$NON-NLS-1$
                 + "<group>}}, order: {<group>: [commands]}}; 'default' means the platform's own value") //$NON-NLS-1$
+            .stringProperty(KEY_EXTENSION_STATE, "Only for an adopted section of a configuration extension, in " //$NON-NLS-1$
+                + "every answer that is not a refusal ('unchanged' and a committed write whose read-back " //$NON-NLS-1$
+                + "failed included): the state of its owner's command interface once the call is done " //$NON-NLS-1$
+                + "('Extended')") //$NON-NLS-1$
+            .booleanProperty(KEY_STATE_SWITCHED, "Only for an adopted section of a configuration extension, " //$NON-NLS-1$
+                + "together with extensionState: whether this call changed that state to Extended (false: " //$NON-NLS-1$
+                + "it already was)") //$NON-NLS-1$
             .stringArrayProperty(KEY_UNCHANGED, "For a command-interface change: the commands whose " //$NON-NLS-1$
                 + "entries requested what the section already had") //$NON-NLS-1$
             .booleanProperty(KEY_PERSISTED, //$NON-NLS-1$
@@ -1887,8 +1900,11 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     }
 
     /**
-     * Validates the whole 'commands' batch against the section, applies it in one BM write through
-     * EDT's own command interface tasks and exports the command interface's own file.
+     * Validates the whole 'commands' batch against the section and applies it in one BM write through
+     * EDT's own command interface tasks. The edit itself submits the export of every top object it changed -
+     * the command interface's own file, the owner whose state it switched - as the first thing after the
+     * commit ({@link CommandInterfaceSupport#edit}), so nothing this method does afterwards can leave a
+     * committed change unsubmitted; a read-back that fails after that is answered as a committed write.
      */
     private String modifyCommandInterface(ProjectContext ctx, CommandInterfaceAddress address,
         List<JsonObject> entries)
@@ -1903,45 +1919,130 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         {
             return ToolResult.error(ERR_NO_BM_MODEL + ctx.project.getName()).toJson();
         }
-        CommandInterfaceSupport.EditResult edit = CommandInterfaceSupport.edit(bmModel, address, entries);
-        if (edit.error != null)
-        {
-            return ToolResult.error(edit.error).toJson();
-        }
-        boolean persisted = edit.writtenFqn != null
-            && BmTransactions.forceExportToDisk(ctx.project, edit.writtenFqn);
-        return buildCommandInterfaceResult(address.canonicalFqn(), edit, persisted);
+        CommandInterfaceSupport.ExtensionWrite ext = ExtensionOriginUtils.isExtensionProject(ctx.project)
+            ? new CommandInterfaceSupport.ExtensionWrite(resolvePlatformVersion(ctx),
+                ExtensionServices.adoptedPropertyAccess(), ExtensionServices.propertyTypeProvider())
+            : null;
+        CommandInterfaceSupport.EditResult edit = CommandInterfaceSupport.edit(bmModel, address, entries, ext,
+            fqn -> BmTransactions.forceExportToDisk(ctx.project, fqn));
+        return commandInterfaceAnswer(address.canonicalFqn(), edit);
     }
 
-    /** The success JSON of a 'commands' change. Package-visible for tests. */
-    static String buildCommandInterfaceResult(String fqn, CommandInterfaceSupport.EditResult edit,
-        boolean persisted)
+    /**
+     * The answer to a 'commands' edit, for every path the edit can take. A refusal - made before the write, or
+     * inside it, which rolls it back - is a plain error: nothing was changed. Every other answer carries the
+     * same members ({@link #putCommandInterfaceFacts}), whether a write changed the section, only switched an
+     * adopted owner's state, found nothing left to do, was never opened because there was nothing to write, or
+     * committed and then could not be read back. Package-visible for tests.
+     */
+    static String commandInterfaceAnswer(String fqn, CommandInterfaceSupport.EditResult edit)
+    {
+        if (edit.error != null)
+        {
+            // Set only by a refusal made before the write, or inside it: the transaction rolled back.
+            return ToolResult.error(edit.error).toJson();
+        }
+        if (edit.readBackError != null)
+        {
+            return buildCommandInterfaceReadBackFailure(fqn, edit);
+        }
+        return buildCommandInterfaceResult(fqn, edit, edit.persisted);
+    }
+
+    /**
+     * Puts the members every answer about a 'commands' edit has in common, apart from a refusal: the FQN, the
+     * counts of what the plan changes, {@code persisted}, the commands whose entries asked for what the section
+     * already had and, for an adopted section of an extension, the state of its owner's command interface with
+     * whether this call switched it. One place for all of them, so that no path of the edit - nothing to write
+     * included - can leave one out.
+     */
+    private static ToolResult putCommandInterfaceFacts(ToolResult result, String canonicalFqn,
+        CommandInterfaceSupport.EditResult edit, boolean persisted)
     {
         CommandInterfaceSection.Plan plan = edit.plan;
         JsonObject counts = new JsonObject();
         counts.addProperty("visibility", plan.visibility().size()); //$NON-NLS-1$
         counts.addProperty("placement", plan.placement().size()); //$NON-NLS-1$
         counts.addProperty("order", plan.order().size()); //$NON-NLS-1$
-        ToolResult result = ToolResult.success()
-            .put(McpKeys.ACTION, plan.isEmpty() ? "unchanged" : VAL_MODIFIED) //$NON-NLS-1$
-            .put("fqn", MetadataTypeUtils.toCanonicalEnglishFqn(fqn)) //$NON-NLS-1$
+        result.put("fqn", canonicalFqn) //$NON-NLS-1$
             .put(KEY_COMMANDS, counts)
             .put(KEY_PERSISTED, persisted);
-        if (edit.stored != null)
-        {
-            result.put(KEY_STORED, edit.stored);
-        }
         if (!plan.unchanged().isEmpty())
         {
             JsonArray unchanged = new JsonArray();
             plan.unchanged().forEach(unchanged::add);
             result.put(KEY_UNCHANGED, unchanged);
         }
-        String message = plan.isEmpty()
+        if (edit.extensionState != null)
+        {
+            result.put(KEY_EXTENSION_STATE, edit.extensionState);
+            result.put(KEY_STATE_SWITCHED, edit.stateSwitched);
+        }
+        return result;
+    }
+
+    /**
+     * The answer to a 'commands' write that committed and submitted its exports, but whose section could not
+     * be read back afterwards. It is an error, because the proof of what the section now stores is missing,
+     * but one that carries {@code mutationCommitted} and says what was committed and which exports EDT took:
+     * the change stands and must not be repeated blindly. Package-visible for tests.
+     */
+    static String buildCommandInterfaceReadBackFailure(String fqn, CommandInterfaceSupport.EditResult edit)
+    {
+        String canonical = MetadataTypeUtils.toCanonicalEnglishFqn(fqn);
+        List<String> accepted = new ArrayList<>();
+        List<String> refused = new ArrayList<>();
+        edit.exports.forEach((top, taken) -> (Boolean.TRUE.equals(taken) ? accepted : refused).add(top));
+        StringBuilder message = new StringBuilder("The change to ").append(canonical) //$NON-NLS-1$
+            .append(" was committed"); //$NON-NLS-1$
+        if (edit.stateSwitched)
+        {
+            message.append(", and the section's command interface was marked Extended in ").append(edit.ownerFqn); //$NON-NLS-1$
+        }
+        message.append(". "); //$NON-NLS-1$
+        if (!accepted.isEmpty())
+        {
+            message.append("Its export to disk was submitted for ").append(String.join(", ", accepted)) //$NON-NLS-1$ //$NON-NLS-2$
+                .append(". "); //$NON-NLS-1$
+        }
+        if (!refused.isEmpty())
+        {
+            message.append("EDT did not accept the export of ").append(String.join(", ", refused)) //$NON-NLS-1$ //$NON-NLS-2$
+                .append(": write it out with resync_to_disk. "); //$NON-NLS-1$
+        }
+        message.append("Only the read-back of what the section now stores failed: ").append(edit.readBackError) //$NON-NLS-1$
+            .append(". Nothing was rolled back, so do not repeat the call as if it had failed: read the section ") //$NON-NLS-1$
+            .append("with get_metadata_details first."); //$NON-NLS-1$
+        return putCommandInterfaceFacts(ToolResult.errorAfterMutation(message.toString()), canonical, edit,
+            edit.persisted).toJson();
+    }
+
+    /**
+     * The success JSON of a 'commands' edit: a write, or nothing to write ({@code action: 'unchanged'}).
+     * Package-visible for tests.
+     */
+    static String buildCommandInterfaceResult(String fqn, CommandInterfaceSupport.EditResult edit,
+        boolean persisted)
+    {
+        CommandInterfaceSection.Plan plan = edit.plan;
+        boolean nothingChanged = plan.isEmpty() && !edit.stateSwitched;
+        ToolResult result = putCommandInterfaceFacts(
+            ToolResult.success().put(McpKeys.ACTION, nothingChanged ? "unchanged" : VAL_MODIFIED), //$NON-NLS-1$
+            MetadataTypeUtils.toCanonicalEnglishFqn(fqn), edit, persisted);
+        if (edit.stored != null)
+        {
+            result.put(KEY_STORED, edit.stored);
+        }
+        String message = plan.isEmpty() && edit.stateSwitched
+            ? "Marked the command interface of " + edit.ownerFqn + " Extended: every entry requested what " //$NON-NLS-1$ //$NON-NLS-2$
+                + MetadataTypeUtils.toCanonicalEnglishFqn(fqn) + " already has, but the platform ignores its " //$NON-NLS-1$
+                + "settings until then" //$NON-NLS-1$
+            : nothingChanged
             ? "Nothing to change in " + MetadataTypeUtils.toCanonicalEnglishFqn(fqn)
                 + ": every entry requested what the section already has" //$NON-NLS-1$ //$NON-NLS-2$
             : MSG_MODIFIED_PREFIX + MetadataTypeUtils.toCanonicalEnglishFqn(fqn) + " (visibility: " + plan.visibility().size() + ", placement: " //$NON-NLS-1$ //$NON-NLS-2$
-                + plan.placement().size() + ", order: " + plan.order().size() + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+                + plan.placement().size() + ", order: " + plan.order().size() + ")" //$NON-NLS-1$ //$NON-NLS-2$
+                + (edit.stateSwitched ? "; marked the section's command interface Extended in " + edit.ownerFqn : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         return result.put(McpKeys.MESSAGE, message).toJson();
     }
 
