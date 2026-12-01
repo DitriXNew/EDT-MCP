@@ -134,6 +134,77 @@ public class StdioRelayTest extends StdioTestSupport
     private static void send(OutputStream client, String frame) throws IOException
     { JsonFrames.write(client, frame); client.flush(); }
 
+    @Test public void aCancellationThatCarriesAnIdIsAnsweredAndItsSlotGivenBack() throws Exception
+    {
+        var tools = McpToolRegistry.getInstance(); var saved = tools.getAllTools();
+        IMcpTool tool = new IMcpTool() {
+            public String getName() { return "read"; }
+            public String getDescription() { return "Test read"; }
+            public String getInputSchema() { return "{\"type\":\"object\",\"properties\":{}}"; }
+            public String execute(Map<String, String> arguments) { return "done"; }
+        };
+        var registry = registry(); var output = new ByteArrayOutputStream();
+        try
+        {
+            tools.replaceAll(List.of(tool));
+            try (var listener = new IpcListener(registry, "test");
+                 var bootstrap = new StdioBootstrap(() -> registry,
+                     () -> { fail("A warm host must not start EDT"); return null; }, output, catalog()))
+            {
+                bootstrap.accept(init(1, false)); bootstrap.accept(initialized());
+                bootstrap.accept(call(2, "read"));
+                awaitOutput(output, "\"id\":2,");
+                // Not a notification: EDT must answer it, or the bridge keeps waiting for that answer for good.
+                bootstrap.accept("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":5}}");
+                awaitOutput(output, "\"id\":9,");
+                assertTrue(output.toString(StandardCharsets.UTF_8), output.toString(StandardCharsets.UTF_8).contains("\"error\""));
+            }
+        }
+        finally { tools.replaceAll(saved); }
+    }
+
+    @Test public void closingTheBridgeDropsACallStillWaitingForEdt() throws Exception
+    {
+        var tools = McpToolRegistry.getInstance(); var saved = tools.getAllTools();
+        List<String> executed = new CopyOnWriteArrayList<>();
+        IMcpTool tool = new IMcpTool() {
+            public String getName() { return "test_write"; }
+            public String getDescription() { return "Test write"; }
+            public String getInputSchema() { return "{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"string\"}}}"; }
+            public String execute(Map<String,String> arguments) { executed.add(String.valueOf(arguments.get("n"))); return "committed"; }
+        };
+        var registry = registry();
+        var output = new ByteArrayOutputStream(); JsonObject catalog = catalog();
+        catalog.getAsJsonObject("tools").getAsJsonArray("tools").get(0).getAsJsonObject().addProperty("name", "test_write");
+        CountDownLatch attaching = new CountDownLatch(1), attach = new CountDownLatch(1);
+        try
+        {
+            tools.replaceAll(List.of(tool));
+            try (var listener = new IpcListener(registry, "test"))
+            {
+                var bootstrap = new StdioBootstrap(() -> {
+                    attaching.countDown();
+                    // The attach goes on after the close, which interrupts its thread: wait regardless.
+                    for (boolean released = false; !released;)
+                    {
+                        try { released = attach.await(10, TimeUnit.SECONDS) || true; }
+                        catch (InterruptedException e) { /* keep waiting for the test */ }
+                    }
+                    return registry;
+                }, () -> { fail("A warm host must not start EDT"); return null; }, output, catalog);
+                bootstrap.accept(init(1, false)); bootstrap.accept(initialized());
+                bootstrap.accept(write(2));
+                assertTrue("the call must begin the attach", attaching.await(5, TimeUnit.SECONDS));
+                bootstrap.close();
+                int written = output.size();
+                attach.countDown();
+                assertFalse("nothing is sent or answered for a call the bridge was closed over",
+                    com.ditrix.edt.mcp.server.Poller.sees(() -> output.size() != written || !executed.isEmpty(), 1500));
+            }
+        }
+        finally { tools.replaceAll(saved); }
+    }
+
     @Test public void bootstrapRelaysAndNeverReplaysADroppedWrite() throws Exception
     {
         var tools = McpToolRegistry.getInstance(); var saved = tools.getAllTools();

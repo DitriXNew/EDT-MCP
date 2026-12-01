@@ -66,7 +66,14 @@ public class McpServerCallLifecycleTest
     private final List<Thread> workers = new CopyOnWriteArrayList<>();
     /** Runs on a worker thread before the worker begins; lets a test end the call in that window. */
     private volatile Runnable beforeWorker = () -> { };
+    /** Thrown by the worker thread factory instead of a thread, while set. */
+    private volatile RuntimeException workerFailure;
     private final InterruptibleToolExecutor executor = new InterruptibleToolExecutor(server, dispatcher, body -> {
+        RuntimeException failure = workerFailure;
+        if (failure != null)
+        {
+            throw failure;
+        }
         Thread worker = new Thread(() -> {
             beforeWorker.run();
             body.run();
@@ -295,9 +302,9 @@ public class McpServerCallLifecycleTest
 
         // The UI thread: it must never write to a client's socket.
         assertTrue(server.interruptToolCall(call, new UserSignal(SignalType.CANCEL, "Stop")));
-        assertEquals("the delivery lease is back before the caller returns", 1, responder.deliveryClosed.get());
-        assertEquals(0, server.registeredCallCount());
         waitUntil("the exchange was closed", () -> responder.closes.get() == 1);
+        waitUntil("and then the call cleaned up", () -> responder.deliveryClosed.get() == 1);
+        assertEquals(0, server.registeredCallCount());
         assertEquals("no response is written when nothing can deliver it", List.of(), responder.writes);
         assertFalse("and the closing is not done by the selecting thread either",
             responder.threads.contains(Thread.currentThread()));
@@ -321,10 +328,117 @@ public class McpServerCallLifecycleTest
         assertTrue(call.selectTimeout(570));
 
         server.deliverLater(call);
-        assertEquals("the cleanup ran before the caller returned", 1, cleanups.get());
         waitUntil("the exchange was closed", () -> responder.closes.get() == 1);
+        waitUntil("and then the call cleaned up", () -> cleanups.get() == 1);
         assertEquals(List.of(), responder.writes);
         assertFalse(responder.threads.contains(Thread.currentThread()));
+    }
+
+    @Test
+    public void anOutcomeIsAbandonedNotLostWhenTheDeliveryPoolFailsInAnyWay() throws Exception
+    {
+        ThreadPoolExecutor broken = new ThreadPoolExecutor(0, 4, 1L, TimeUnit.SECONDS, new SynchronousQueue<>(),
+            task -> {
+                throw new IllegalStateException("no thread for the test");
+            });
+        pools.add(broken);
+        server.deliveries = broken;
+        Recorder responder = new Recorder();
+        ActiveToolCall call = new ActiveToolCall(responder, "tool", 1, null);
+        AtomicInteger cleanups = new AtomicInteger();
+        call.whenDelivered(cleanups::incrementAndGet);
+        assertTrue(call.selectTimeout(570));
+        try
+        {
+            server.deliverLater(call);
+        }
+        catch (RuntimeException e)
+        {
+            throw new AssertionError("a selected outcome was left with nobody to deliver it", e);
+        }
+        waitUntil("the exchange was closed", () -> responder.closes.get() == 1);
+        waitUntil("and the call cleaned up", () -> cleanups.get() == 1);
+        assertEquals(List.of(), responder.writes);
+    }
+
+    @Test
+    public void anExchangeThatIsNotClosedYetStillHoldsItsPlace() throws Exception
+    {
+        server.deliveries = refusing();
+        CountDownLatch unstick = new CountDownLatch(1);
+        CountDownLatch stuck = new CountDownLatch(1);
+        Recorder hanging = new Recorder() {
+            @Override public void close()
+            {
+                stuck.countDown();
+                try
+                {
+                    unstick.await(30, TimeUnit.SECONDS);
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+                super.close();
+            }
+        };
+        AtomicInteger cleanups = new AtomicInteger();
+        abandonPlaced(hanging, cleanups);
+        assertTrue("the closer took the hanging close", stuck.await(5, TimeUnit.SECONDS));
+        List<Recorder> behind = new ArrayList<>();
+        for (int i = 0; i < 5; i++)
+        {
+            Recorder responder = new Recorder();
+            behind.add(responder);
+            abandonPlaced(responder, cleanups);
+        }
+        // The bound is on exchanges that exist: one waiting to be closed has not gone yet.
+        assertEquals("an exchange that is not closed yet still holds its place", McpServer.DEFERRED_EXCHANGE_LIMIT - 6,
+            server.freeDeferredExchanges());
+        assertEquals(0, cleanups.get());
+
+        unstick.countDown();
+        for (Recorder responder : behind)
+        {
+            waitUntil("a waiting close ran", () -> responder.closes.get() == 1);
+        }
+        waitUntil("every place came back with its close",
+            () -> server.freeDeferredExchanges() == McpServer.DEFERRED_EXCHANGE_LIMIT);
+        assertEquals(6, cleanups.get());
+    }
+
+    /** Selects an outcome nobody can deliver for a call that holds one of the exchange places. */
+    private void abandonPlaced(Recorder responder, AtomicInteger cleanups)
+    {
+        assertTrue(server.reserveDeferredExchange());
+        ActiveToolCall call = new ActiveToolCall(responder, "tool", 1, null);
+        call.whenDelivered(server::releaseDeferredExchange);
+        call.whenDelivered(cleanups::incrementAndGet);
+        assertTrue(call.select(Outcome.ABORTED, null));
+        server.deliverLater(call);
+    }
+
+    @Test
+    public void aWorkerThatCannotBeCreatedGivesThePermitAndTheLeaseBackExactlyOnce() throws Exception
+    {
+        Recorder failed = new Recorder();
+        workerFailure = new IllegalStateException("no worker for the test");
+        ActiveToolCall call = start("a", failed, admission);
+        workerFailure = null;
+        waitUntil("the call was answered", () -> failed.closes.get() == 1);
+        assertEquals(List.of("sendImmediate"), failed.writes);
+        assertEquals("the operation never began", 0, dispatcher.entered.get());
+        assertEquals(1, failed.executionClosed.get());
+        assertEquals("the permit is back", 1, admission.availablePermits());
+        // Nothing is left open that a late release could give back a second time.
+        call.retainExecution().run();
+        assertEquals(1, failed.executionClosed.get());
+
+        start("b", new Recorder(), admission);
+        waitUntil("the next call got the permit", () -> dispatcher.entered.get() == 1);
+        start("c", new Recorder(), admission);
+        assertEquals("and only one call: the permit came back once, not twice", 1, admission.queued());
+        assertEquals(1, dispatcher.entered.get());
     }
 
     @Test
@@ -381,8 +495,7 @@ public class McpServerCallLifecycleTest
         }
         Recorder beyond = new Recorder();
         abandon(beyond, cleanups);
-        assertEquals("every call was cleaned up by its caller, whatever became of its close",
-            McpServer.DEFERRED_EXCHANGE_LIMIT + 2, cleanups.get());
+        assertEquals("only the call the closer could not take was cleaned up by its caller", 1, cleanups.get());
         assertEquals("what waits for the closer is bounded", McpServer.DEFERRED_EXCHANGE_LIMIT,
             ((ThreadPoolExecutor)server.deliveryCloser).getQueue().size());
 
@@ -391,6 +504,8 @@ public class McpServerCallLifecycleTest
         {
             waitUntil("a waiting close ran", () -> responder.closes.get() == 1);
         }
+        waitUntil("every call whose close ran was cleaned up with it",
+            () -> cleanups.get() == McpServer.DEFERRED_EXCHANGE_LIMIT + 2);
         assertEquals("the one past the bound was never queued", 0, beyond.closes.get());
         assertEquals(List.of(), beyond.writes);
     }

@@ -442,6 +442,136 @@ public class McpServerAsyncToolCallTest
     }
 
     @Test
+    public void aFailureAfterTheOperationBeganNeverClaimsItDidNotRun() throws Exception
+    {
+        // The operation did its work and then failed without a message of its own.
+        probe.failWith.set(new AssertionError());
+        probe.release.release(1);
+        HttpResponse<String> answer = post(server, toolCall("w-1"), session, false).get(5, TimeUnit.SECONDS);
+        assertEquals(1, probe.entered.get());
+        assertFalse("a failure after the dispatch must not invite repeating a write: " + answer.body(),
+            answer.body().contains("did not run"));
+        assertTrue(answer.body(), answer.body().contains("outcome may be unknown"));
+        assertTrue(answer.body(), answer.body().contains("Inspect EDT before retrying"));
+    }
+
+    @Test
+    public void onlyAJsonRpc2NotificationCancels() throws Exception
+    {
+        CompletableFuture<HttpResponse<String>> call = post(server, toolCall("y-1"), session, false);
+        waitUntil("started", () -> probe.entered.get() == 1);
+        // The version as a number, not the string "2.0".
+        HttpResponse<String> numeric = post(server, "{\"jsonrpc\":2.0,\"method\":\"notifications/cancelled\","
+            + "\"params\":{\"requestId\":\"y-1\"}}", session, false).get(5, TimeUnit.SECONDS);
+        // A request, not a notification: it carries an id.
+        HttpResponse<String> request = post(server, "{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"notifications/cancelled\","
+            + "\"params\":{\"requestId\":\"y-1\"}}", session, false).get(5, TimeUnit.SECONDS);
+        Thread.sleep(300);
+        assertFalse("neither message is a JSON-RPC 2.0 notification: nothing is cancelled", call.isDone());
+        assertEquals("and no cancellation is remembered", 0, server.cancellationMarkCount());
+        assertTrue("answered as an invalid request: " + numeric.body(), numeric.body().contains("-32600"));
+        assertTrue("answered under its id, as the unknown method it is: " + request.body(),
+            request.body().contains("\"id\":77") && request.body().contains("\"error\""));
+        probe.release.release(1);
+        assertResult(call.get(5, TimeUnit.SECONDS), "y-1", false);
+    }
+
+    @Test
+    public void aToolCallThatIsNotJsonRpc2IsRefusedByTheDispatcherAndTakesNoSlot() throws Exception
+    {
+        AtomicInteger handedOver = new AtomicInteger();
+        McpServer counting = start(new McpServer() {
+            @Override public boolean registerToolCall(Object owner, ActiveToolCall call)
+            {
+                handedOver.incrementAndGet();
+                return super.registerToolCall(owner, call);
+            }
+        }, probe);
+        String countingSession = initialize(counting);
+        probe.release.release(1);
+        HttpResponse<String> answer = post(counting, "{\"jsonrpc\":\"1.0\",\"id\":\"z-1\",\"method\":\"tools/call\","
+            + "\"params\":{\"name\":\"probe\",\"arguments\":{}}}", countingSession, false).get(5, TimeUnit.SECONDS);
+        assertEquals("it is not handed over as a tool call: no slot, no queue, no deferred exchange", 0, handedOver.get());
+        assertTrue("refused as the invalid request it is: " + answer.body(), answer.body().contains("-32600"));
+        assertEquals("the tool never ran", 0, probe.entered.get());
+        assertEquals(PERMITS, counting.getToolPermits().availablePermits());
+    }
+
+    @Test
+    public void deleteOnOneEndpointDoesNotEndTheWaitingCallsOfAnotherEndpointsSession() throws Exception
+    {
+        List<CompletableFuture<HttpResponse<String>>> held = new ArrayList<>();
+        for (int i = 1; i <= PERMITS; i++)
+        {
+            held.add(post(server, toolCall("m-" + i), session, false));
+        }
+        waitUntil("all operations started", () -> probe.entered.get() == PERMITS);
+        CompletableFuture<HttpResponse<String>> waiting = post(server, toolCall("m-9"), session, false);
+        waitUntil("the next call waits", () -> server.getToolPermits().queued() == 1);
+
+        // The plain-text endpoint keeps its own sessions: this id is not one of them, so it closes nothing.
+        HttpRequest foreign = HttpRequest.newBuilder(
+            URI.create("http://127.0.0.1:" + server.boundPort() + "/mcp/plaintext"))
+            .header("Mcp-Session-Id", session).DELETE().build();
+        assertEquals(200, client.send(foreign, HttpResponse.BodyHandlers.ofString()).statusCode());
+        Thread.sleep(300);
+        assertEquals("a DELETE that closed no session ends no call", 1, server.getToolPermits().queued());
+        assertFalse(waiting.isDone());
+
+        assertEquals(200, send(server, "DELETE", null, session).get(5, TimeUnit.SECONDS).statusCode());
+        assertEmpty202(waiting.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void aFailureAfterTheHandoffIsNotAnsweredOnTheExchangeTheCallOwns() throws Exception
+    {
+        CountDownLatch atRegistration = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean sweepFails = new java.util.concurrent.atomic.AtomicBoolean();
+        McpServer failing = start(new McpServer() {
+            @Override public boolean registerToolCall(Object owner, ActiveToolCall call)
+            {
+                if ("q-9".equals(String.valueOf(call.getRequestId())))
+                {
+                    atRegistration.countDown();
+                    await(proceed);
+                }
+                return super.registerToolCall(owner, call);
+            }
+
+            @Override public void endQueuedCallsOf(Object closed)
+            {
+                if (sweepFails.get())
+                {
+                    throw new IllegalStateException("the sweep fails for the test");
+                }
+                super.endQueuedCallsOf(closed);
+            }
+        }, probe);
+        String failingSession = initialize(failing);
+        probe.gate("q-1");
+        for (int i = 1; i <= PERMITS; i++)
+        {
+            post(failing, toolCall("q-" + i), failingSession, false);
+        }
+        waitUntil("all operations started", () -> probe.entered.get() == PERMITS);
+        CompletableFuture<HttpResponse<String>> ninth = post(failing, toolCall("q-9"), failingSession, false);
+        await(atRegistration);
+        assertEquals(200, send(failing, "DELETE", null, failingSession).get(5, TimeUnit.SECONDS).statusCode());
+        sweepFails.set(true);
+        proceed.countDown();
+        waitUntil("the call was handed over", () -> ninth.isDone() || failing.getToolPermits().queued() == 1);
+
+        // The call owns its exchange now: what fails on the handler's thread afterwards is not answered on it.
+        assertFalse("the handler wrote on an exchange it had handed over",
+            Poller.sees(ninth::isDone, 500));
+        probe.gate("q-1").release(1);
+        // The other running calls share this gate with the 9th: let them all through.
+        probe.release.release(PERMITS);
+        assertResult(ninth.get(5, TimeUnit.SECONDS), "q-9", false);
+    }
+
+    @Test
     public void theResponseDeadlineRetiresTheUiInterruptTargetAtOnce() throws Exception
     {
         CountDownLatch deliver = new CountDownLatch(1);
@@ -1311,7 +1441,9 @@ public class McpServerAsyncToolCallTest
         public String processRequest(String requestBody, JsonRpcRequest request, long startNanos,
             ClientCapabilities sessionCapabilities, Consumer<String> completion, HeadlessLifetime.Lease execution)
         {
-            if (request == null || !"tools/call".equals(request.getMethod()))
+            // Only what the real dispatcher would run as a tool is the probe's; the rest - another method, a
+            // message that is not JSON-RPC 2.0 - is answered by the real one.
+            if (request == null || !"tools/call".equals(request.getMethod()) || !"2.0".equals(request.getJsonrpc()))
             {
                 return super.processRequest(requestBody, request, startNanos, sessionCapabilities, completion, execution);
             }

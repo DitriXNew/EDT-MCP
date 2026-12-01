@@ -127,7 +127,8 @@ public final class IpcConnection implements AutoCloseable
             }
             return;
         }
-        if (McpConstants.METHOD_CANCELLED.equals(request.getMethod()))
+        // Only a notification cancels: with an id it is a request, cancels nothing and is answered below.
+        if (McpConstants.METHOD_CANCELLED.equals(request.getMethod()) && id.isJsonNull())
         {
             // This connection is the session: only its own calls can be cancelled.
             server.cancelToolCall(this, request.getCancelledRequestId());
@@ -166,8 +167,7 @@ public final class IpcConnection implements AutoCloseable
             executor.start(new InterruptibleToolExecutor.Start(responder, frame, request, start, capabilities,
                 this, execution, delivery, null, calls, e -> {
                     Activator.logError("IPC tool execution failed", e);
-                    return StdioBootstrap.error(id, -32603,
-                        "EDT tool execution failed; its outcome may be unknown. Inspect EDT before retrying.");
+                    return StdioBootstrap.error(id, -32603, e.getMessage());
                 }, 0, null, 0));
         }
         catch (RuntimeException | Error e)
@@ -181,7 +181,7 @@ public final class IpcConnection implements AutoCloseable
             }
             if (!id.isJsonNull())
             {
-                send(StdioBootstrap.error(id, -32603, "EDT could not start the tool call; nothing was run. Retry it."));
+                send(StdioBootstrap.error(id, -32603, InterruptibleToolExecutor.NOT_RUN));
             }
             if (e instanceof VirtualMachineError fatal)
             {

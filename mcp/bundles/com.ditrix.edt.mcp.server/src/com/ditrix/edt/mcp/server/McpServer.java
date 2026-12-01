@@ -11,7 +11,6 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
@@ -129,7 +128,8 @@ public class McpServer
 
     /**
      * Closes, without writing, the exchange of an outcome {@link #deliveries} refused. One thread: a close
-     * that hangs holds up other closes only, and what waits for it is bounded like the exchanges themselves.
+     * that hangs holds up other closes only. An exchange keeps its place until its close has run, so what
+     * waits here is bounded by the places and fits the queue.
      * Package-visible so a test can make it refuse.
      */
     ExecutorService deliveryCloser = singleCloser();
@@ -870,7 +870,7 @@ public class McpServer
         {
             deliveries.execute(call::deliver);
         }
-        catch (RejectedExecutionException | OutOfMemoryError e)
+        catch (RuntimeException | OutOfMemoryError e)
         {
             // Every delivery thread is held by a client that does not read, or none can be created. The caller
             // is a dispatch thread, the UI thread or a timer and must not write to a socket, so the call ends

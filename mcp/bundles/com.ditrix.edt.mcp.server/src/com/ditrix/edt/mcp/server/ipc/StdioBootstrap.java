@@ -291,9 +291,11 @@ public final class StdioBootstrap implements AutoCloseable
      */
     private void awaitAttach(JsonObject request, JsonElement id) throws IOException
     {
+        if (closed) { return; }
         CompletableFuture<String> prepared = prepareConnection();
         synchronized (waiting)
         {
+            if (closed) { return; }
             JsonFrames.Socket current = connection.get();
             if (current != null) { forwardInOrder(request, id, current); return; }
             if (refusedOutstanding(id)) { return; }
@@ -479,8 +481,13 @@ public final class StdioBootstrap implements AutoCloseable
                 if (!response.has("result")) { throw new IOException("EDT rejected initialize"); }
                 socket.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
                 ready.set(true);
-                if (closed) { socket.close(); return; }
-                connection.set(socket);
+                // Publishing the socket and closing the bridge are decided under one monitor: a bridge that was
+                // closed never gets a connection, and one that gets it is closed with it.
+                synchronized (waiting)
+                {
+                    if (closed) { socket.close(); return; }
+                    connection.set(socket);
+                }
                 launchFailure = null;
                 Thread receiver = new Thread(() -> receive(socket), "edt-mcp-replies");
                 receiver.setDaemon(true); receiver.start();
@@ -573,10 +580,18 @@ public final class StdioBootstrap implements AutoCloseable
     }
     @Override public void close()
     {
-        closed = true;
+        JsonFrames.Socket current;
+        // Under the monitor that decides where a request goes: from here nothing parked is sent or answered -
+        // the client is gone - and a socket the attach brings later is closed, not used.
+        synchronized (waiting)
+        {
+            closed = true;
+            for (Waiting call : waiting) { if (call.timeout != null) { call.timeout.cancel(false); } }
+            waiting.clear();
+            current = connection.get();
+        }
         worker.shutdownNow();
         attachTimeouts.shutdownNow();
-        JsonFrames.Socket current = connection.get();
         if (current != null) { disconnected(current); }
     }
 }

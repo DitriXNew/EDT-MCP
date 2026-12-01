@@ -166,6 +166,34 @@ public class IpcConnectionTest extends StdioTestSupport
         }
     }
 
+    @Test public void onlyAJsonRpc2NotificationCancelsOverIpc() throws Exception
+    {
+        try (var fixture = new DrainFixture())
+        {
+            fixture.startCall();
+            fixture.dispatch.countDown();
+            assertTrue("the tool must start", fixture.executed.await(5, TimeUnit.SECONDS));
+            // A request, not a notification: it carries an id, cancels nothing and is answered.
+            fixture.connection.accept(
+                "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}");
+            String answer = fixture.frames.poll(5, TimeUnit.SECONDS);
+            assertNotNull("an id-bearing message is a request and must be answered", answer);
+            var refused = JsonParser.parseString(answer).getAsJsonObject();
+            assertEquals(9, refused.get("id").getAsInt());
+            assertTrue(answer, refused.has("error"));
+            // The version as a number, not the string "2.0".
+            fixture.connection.accept("{\"jsonrpc\":2.0,\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}");
+            String invalid = fixture.frames.poll(5, TimeUnit.SECONDS);
+            assertNotNull("a message that is not JSON-RPC 2.0 is answered as invalid", invalid);
+            assertTrue(invalid, invalid.contains("-32600"));
+            assertNull("neither message cancelled the call", fixture.active.get().getOutcome());
+            fixture.finishTool.countDown();
+            String result = fixture.frames.poll(5, TimeUnit.SECONDS);
+            assertNotNull("the call answers", result);
+            assertEquals(2, JsonParser.parseString(result).getAsJsonObject().get("id").getAsInt());
+        }
+    }
+
     @Test public void aNewRequestOnAnOpenPeerDoesNotExtendTheDrain() throws Exception
     {
         var frames = new CopyOnWriteArrayList<String>();

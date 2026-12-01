@@ -53,6 +53,16 @@ public class InterruptibleToolExecutor
         return thread;
     };
 
+    /**
+     * What a client is told when its operation failed after it began: it may have changed something, so the
+     * answer must not invite a blind retry. The one text for this on every transport.
+     */
+    public static final String OUTCOME_UNKNOWN =
+        "EDT tool execution failed; its outcome may be unknown. Inspect EDT before retrying."; //$NON-NLS-1$
+
+    /** What a client is told when its operation could not begin: nothing ran, so a retry is safe. */
+    public static final String NOT_RUN = "EDT could not start the tool call; it did not run. Retry it."; //$NON-NLS-1$
+
     private final McpServer server;
     private final McpProtocolHandler protocolHandler;
     private final ThreadFactory workerThreads;
@@ -87,8 +97,10 @@ public class InterruptibleToolExecutor
      *            {@code execution}, or when the operation never starts
      * @param tracked the calls of the transport endpoint, which ends them when it goes away; a call it
      *            refuses (the endpoint is closing) never starts
-     * @param errorResponse maps a failure of the dispatch - or of the handoff - to the response the client
-     *            gets
+     * @param errorResponse wraps a failure into the response the client gets, under the request's id. The
+     *            failure it is handed carries the text to send as its message - {@link #OUTCOME_UNKNOWN} for a
+     *            failure of the dispatch, {@link #NOT_RUN} for one of the handoff - and the original as its
+     *            cause
      * @param deadlineMillis after how long a deadline response ends the wait; {@code 0} for none
      * @param admission the permits the call must take before its operation starts, waiting for one in their
      *            queue; {@code null} when the transport admitted the call itself and {@code releasePermit} gives
@@ -138,7 +150,7 @@ public class InterruptibleToolExecutor
                 }
             }
         };
-        Runnable closeExecution = once(() -> close(start.execution()));
+        Runnable closeExecution = ActiveToolCall.once(() -> close(start.execution()));
         AtomicBoolean launched = new AtomicBoolean();
         AtomicReference<ScheduledFuture<?>> deadline = new AtomicReference<>();
         AtomicReference<ScheduledFuture<?>> queueWait = new AtomicReference<>();
@@ -295,13 +307,23 @@ public class InterruptibleToolExecutor
                 closeExecution.run();
                 releasePermit.run();
             });
-            Thread worker = workerThreads.newThread(
-                () -> runOperation(start, call, requestId, capture, workerDone));
-            if (worker == null)
+            try
             {
-                throw new IllegalStateException("The tool worker thread factory returned no thread"); //$NON-NLS-1$
+                Thread worker = workerThreads.newThread(
+                    () -> runOperation(start, call, requestId, capture, workerDone));
+                if (worker == null)
+                {
+                    throw new IllegalStateException("The tool worker thread factory returned no thread"); //$NON-NLS-1$
+                }
+                worker.start();
             }
-            worker.start();
+            catch (RuntimeException | Error e)
+            {
+                // No worker will end this execution: end it here, the way the worker would have, so that
+                // nothing stays open on the call.
+                workerDone.run();
+                throw e;
+            }
         }
         catch (RuntimeException | Error e)
         {
@@ -318,7 +340,7 @@ public class InterruptibleToolExecutor
         releasePermit.run();
         closeExecution.run();
         if (call.select(Outcome.FAILED_HANDOFF, errorResponse(start, requestId,
-            new IllegalStateException("Cannot start the tool worker", e)))) //$NON-NLS-1$
+            new IllegalStateException(NOT_RUN, e))))
         {
             server.deliverLater(call);
         }
@@ -499,7 +521,7 @@ public class InterruptibleToolExecutor
             catch (Throwable e) // NOSONAR an Error must still end the call, or its client waits and its lease leaks
             {
                 failure = e;
-                response = errorResponse(start, requestId, e);
+                response = errorResponse(start, requestId, new IllegalStateException(afterDispatch(e), e));
             }
             finally
             {
@@ -522,6 +544,21 @@ public class InterruptibleToolExecutor
         }
     }
 
+    /** {@link #OUTCOME_UNKNOWN}, with the failure's own message when it has one that can be read. */
+    private static String afterDispatch(Throwable failure)
+    {
+        String cause;
+        try
+        {
+            cause = failure.getMessage();
+        }
+        catch (RuntimeException e)
+        {
+            cause = null;
+        }
+        return cause == null || cause.isBlank() ? OUTCOME_UNKNOWN : OUTCOME_UNKNOWN + " Cause: " + cause; //$NON-NLS-1$
+    }
+
     /** The transport's error response, or a fixed one when building it fails too. */
     private static String errorResponse(Start start, Object requestId, Throwable failure)
     {
@@ -531,9 +568,8 @@ public class InterruptibleToolExecutor
         }
         catch (Throwable e) // NOSONAR the call must still be answered and cleaned up, whatever the mapper threw
         {
-            // The failure is not inspected again here: it may be what broke the mapper.
-            return JsonUtils.buildJsonRpcError(McpConstants.ERROR_INTERNAL,
-                "EDT tool execution failed; its outcome may be unknown. Inspect EDT before retrying.", requestId); //$NON-NLS-1$
+            // Its cause is not inspected again here: it may be what broke the mapper.
+            return JsonUtils.buildJsonRpcError(McpConstants.ERROR_INTERNAL, failure.getMessage(), requestId);
         }
     }
 
@@ -543,20 +579,5 @@ public class InterruptibleToolExecutor
         {
             lease.close();
         }
-    }
-
-    private static Runnable once(Runnable action)
-    {
-        if (action == null)
-        {
-            return () -> { };
-        }
-        AtomicBoolean done = new AtomicBoolean();
-        return () -> {
-            if (done.compareAndSet(false, true))
-            {
-                action.run();
-            }
-        };
     }
 }

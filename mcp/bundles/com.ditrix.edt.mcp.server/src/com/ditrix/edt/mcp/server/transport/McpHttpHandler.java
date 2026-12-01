@@ -235,8 +235,9 @@ public class McpHttpHandler implements HttpHandler
                 // Its cancellation marks are kept until they expire: a POST that passed the session
                 // lookup before this DELETE still registers, and must still find its cancellation.
                 String closing = exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID);
-                sessions.close(closing);
-                if (closing != null)
+                // Only for a session this endpoint closed: the other endpoint keeps its own sessions, and a
+                // DELETE that names one of those here closes nothing and ends nothing.
+                if (sessions.close(closing))
                 {
                     server.endQueuedCallsOf(closing);
                 }
@@ -406,7 +407,8 @@ public class McpHttpHandler implements HttpHandler
 
         String response;
         boolean isInitialize = route == Route.INITIALIZE;
-        boolean isToolCall = route == Route.TOOL_CALL;
+        // Only a JSON-RPC 2.0 message takes the tool path; any other is refused by the dispatch below.
+        boolean isToolCall = route == Route.TOOL_CALL && McpConstants.JSONRPC_VERSION.equals(request.getJsonrpc());
 
         // Session admission. initialize needs no session - it is what mints one; a body that did
         // not parse never had a method to attach to a session and is answered as the invalid
@@ -429,10 +431,11 @@ public class McpHttpHandler implements HttpHandler
             sessionCapabilities = sessionCapabilities.withPlainTextMode(plainTextMode);
         }
 
-        // A message that is not JSON-RPC 2.0 cancels nothing, here as on IPC and stdio: it falls through to the
-        // dispatch below, which answers it as the invalid request it is.
+        // Only a JSON-RPC 2.0 notification cancels, here as on IPC and stdio. A message of another version, or
+        // one that carries an id and so is a request, falls through to the dispatch below, which answers it as
+        // what it is.
         if (request != null && McpConstants.METHOD_CANCELLED.equals(request.getMethod())
-            && McpConstants.JSONRPC_VERSION.equals(request.getJsonrpc()))
+            && McpConstants.JSONRPC_VERSION.equals(request.getJsonrpc()) && request.getId() == null)
         {
             // Only a call of the presenting session can be cancelled: its request ids are its own.
             server.cancelToolCall(presentedSessionId, request.getCancelledRequestId());
@@ -545,12 +548,6 @@ public class McpHttpHandler implements HttpHandler
                 admission != null ? admission.delivery() : null, null, toolCalls,
                 failure -> internalError(failure, requestId), deferredResponseDeadlineMs, server.getToolPermits(),
                 server.getToolQueueWaitMs()));
-            if (!sessions.isValid(sessionId))
-            {
-                // A DELETE closed the session after this request's lookup, and swept the queue before the call
-                // was in it. The session is closed before the sweep, so one of the two sweeps finds the call.
-                server.endQueuedCallsOf(sessionId);
-            }
         }
         catch (RuntimeException | Error e)
         {
@@ -568,25 +565,47 @@ public class McpHttpHandler implements HttpHandler
             }
             return false;
         }
+        // The call owns the exchange from here on: nothing on this thread may write to it or close it, and
+        // nothing below may throw, or the caller would do both.
+        try
+        {
+            if (!sessions.isValid(sessionId))
+            {
+                // A DELETE closed the session after this request's lookup, and swept the queue before the call
+                // was in it. The session is closed before the sweep, so one of the two sweeps finds the call.
+                server.endQueuedCallsOf(sessionId);
+            }
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logError("Cannot end the waiting calls of a closed session", e); //$NON-NLS-1$
+        }
         return true;
     }
 
     /** The response to a failure of a tool call's dispatch or handoff, answering its request id. */
     private static String internalError(Throwable failure, Object requestId)
     {
-        String message;
+        String message = null;
         try
         {
-            Activator.logError("MCP request processing error", failure); //$NON-NLS-1$
             message = failure.getMessage();
         }
         catch (RuntimeException e)
         {
             // The failure cannot even be read: the request must still be answered under its id.
-            message = null;
         }
+        try
+        {
+            Activator.logError("MCP request processing error", failure); //$NON-NLS-1$
+        }
+        catch (RuntimeException e)
+        {
+            // The answer does not depend on the log line.
+        }
+        // Without a message this is a failure of the handoff itself, before anything was started.
         return JsonUtils.buildJsonRpcError(McpConstants.ERROR_INTERNAL,
-            message != null ? message : "EDT could not start the tool call; it did not run. Retry it.", requestId); //$NON-NLS-1$
+            message != null ? message : InterruptibleToolExecutor.NOT_RUN, requestId);
     }
 
     private static HeadlessLifetime currentLifetime()

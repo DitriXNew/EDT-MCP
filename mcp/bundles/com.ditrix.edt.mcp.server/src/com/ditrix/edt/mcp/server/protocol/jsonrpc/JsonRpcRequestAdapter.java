@@ -77,7 +77,15 @@ final class JsonRpcRequestAdapter extends TypeAdapter<JsonRpcRequest>
             switch (in.nextName())
             {
                 case "jsonrpc": //$NON-NLS-1$
-                    request.setJsonrpc(TEXT.read(in));
+                    // The version is the JSON string "2.0"; a number that prints the same is not it.
+                    if (in.peek() == JsonToken.STRING)
+                    {
+                        request.setJsonrpc(in.nextString());
+                    }
+                    else
+                    {
+                        in.skipValue();
+                    }
                     break;
                 case "id": //$NON-NLS-1$
                     request.setId(id(in));

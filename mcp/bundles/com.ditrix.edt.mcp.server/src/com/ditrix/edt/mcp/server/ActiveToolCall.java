@@ -9,7 +9,6 @@ package com.ditrix.edt.mcp.server;
 import java.io.IOException;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.Executor;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -239,15 +238,32 @@ public class ActiveToolCall
 
     private Runnable releaseOnce()
     {
-        AtomicBoolean released = new AtomicBoolean();
-        return () -> {
-            if (released.compareAndSet(false, true) && running.decrementAndGet() == 0)
+        return once(() -> {
+            if (running.decrementAndGet() == 0)
             {
                 Runnable ended = executionEnded;
                 if (ended != null)
                 {
                     ended.run();
                 }
+            }
+        });
+    }
+
+    /**
+     * Makes an action run at most once, whoever calls it and however often: what gives something back - a
+     * lease, a hold - is reached from more than one path.
+     *
+     * @param action the action
+     * @return the same action, guarded
+     */
+    public static Runnable once(Runnable action)
+    {
+        AtomicBoolean done = new AtomicBoolean();
+        return () -> {
+            if (done.compareAndSet(false, true))
+            {
+                action.run();
             }
         };
     }
@@ -270,6 +286,10 @@ public class ActiveToolCall
         try
         {
             recordResponse(response, selected.isInterrupted());
+        }
+        catch (RuntimeException | Error e) // NOSONAR the selection has won: its caller must still learn it and deliver
+        {
+            logQuietly("Cannot record the outcome of tool " + toolName + " in the call history", e); //$NON-NLS-1$ //$NON-NLS-2$
         }
         finally
         {
@@ -378,9 +398,10 @@ public class ActiveToolCall
 
     /**
      * Ends the call without writing its selected outcome, for when no thread can deliver it. Never blocks and
-     * never writes: the transport is closed on {@code closer} - or, when that refuses too, left to the
-     * transport's own response timeout - and what was registered with {@link #whenDelivered} runs here. Once,
-     * like {@link #deliver}, and only one of the two takes effect.
+     * never writes: the transport is closed on {@code closer}, and what was registered with
+     * {@link #whenDelivered} runs there, after the close. Only when {@code closer} cannot take the close at
+     * all does the cleanup run here, with the transport left to its own response timeout. Once, like
+     * {@link #deliver}, and only one of the two takes effect.
      *
      * @param closer closes the transport off the calling thread
      */
@@ -391,18 +412,27 @@ public class ActiveToolCall
         {
             return;
         }
+        logQuietly("No thread could deliver the " + chosen.outcome() + " outcome of tool " + toolName //$NON-NLS-1$ //$NON-NLS-2$
+            + "; its exchange is closed without a response", null); //$NON-NLS-1$
         try
         {
-            closer.execute(responder::close);
+            // The close is the end of the delivery: what the call holds - its place among the exchanges above
+            // all - comes back only once the exchange is really gone.
+            closer.execute(() -> {
+                try
+                {
+                    responder.close();
+                }
+                finally
+                {
+                    atDelivery.reach();
+                }
+            });
         }
-        catch (RejectedExecutionException | OutOfMemoryError e)
+        catch (RuntimeException | OutOfMemoryError e)
         {
-            // Nothing may close it here either: a close can block as a write can.
-        }
-        finally
-        {
-            logQuietly("No thread could deliver the " + chosen.outcome() + " outcome of tool " + toolName //$NON-NLS-1$ //$NON-NLS-2$
-                + "; its exchange is closed without a response", null); //$NON-NLS-1$
+            // Not even the closer can take it. A close can block as a write can, so it is not done here either:
+            // the exchange is left to the transport's own timeout, and the call is cleaned up as the last resort.
             atDelivery.reach();
         }
     }
@@ -427,7 +457,8 @@ public class ActiveToolCall
         }
     }
 
-    private void recordResponse(String response, boolean interrupted)
+    /** Writes the call's history row; package-visible so a test can make it fail. */
+    void recordResponse(String response, boolean interrupted)
     {
         if (historyCapture != null)
         {

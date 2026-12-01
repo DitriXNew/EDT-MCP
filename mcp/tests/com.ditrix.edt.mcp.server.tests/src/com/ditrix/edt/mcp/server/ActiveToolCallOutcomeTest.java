@@ -138,6 +138,33 @@ public class ActiveToolCallOutcomeTest
     }
 
     @Test
+    public void aSelectionThatWonSaysSoEvenWhenItsHistoryRowCannotBeWritten()
+    {
+        Recorder transport = new Recorder();
+        AtomicInteger retired = new AtomicInteger();
+        ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null) {
+            @Override void recordResponse(String response, boolean interrupted)
+            {
+                throw new IllegalStateException("history is broken");
+            }
+        };
+        call.whenSelected(retired::incrementAndGet);
+        boolean won;
+        try
+        {
+            won = call.select(Outcome.RESULT, "{}");
+        }
+        catch (RuntimeException e)
+        {
+            throw new AssertionError("the selection won, and nobody was told to deliver it", e);
+        }
+        assertTrue(won);
+        assertEquals("what the outcome retires was retired", 1, retired.get());
+        call.deliver();
+        assertEquals(List.of("send", "close"), transport.actions);
+    }
+
+    @Test
     public void selectingAnOutcomeTouchesTheTransportOnlyAtDelivery()
     {
         for (Outcome outcome : Outcome.values())
