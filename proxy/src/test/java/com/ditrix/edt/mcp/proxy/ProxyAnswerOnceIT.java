@@ -5,8 +5,8 @@
  */
 package com.ditrix.edt.mcp.proxy;
 
-import static com.ditrix.edt.mcp.proxy.ProxyCancellationIT.cancellation;
-import static com.ditrix.edt.mcp.proxy.ProxyCancellationIT.toolCall;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.cancellationRequest;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.toolCallRequest;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.reserveFreePorts;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.stopQuietly;
 import static org.junit.Assert.assertEquals;
@@ -34,7 +34,8 @@ public class ProxyAnswerOnceIT
 {
     private static final String PROJECT_A = "ProjectA"; //$NON-NLS-1$
     private static final String PROJECT_B = "ProjectB"; //$NON-NLS-1$
-    private static final String ECHO = "echo_port"; //$NON-NLS-1$
+    private static final String ECHO = FakeBackend.TOOL_ECHO_PORT;
+    private static final String TOOLS_LIST = McpTestClient.requestMessage("33", "tools/list", null); //$NON-NLS-1$ //$NON-NLS-2$
 
     @Rule
     public final Timeout globalTimeout = Timeout.seconds(60);
@@ -105,8 +106,8 @@ public class ProxyAnswerOnceIT
         // The client's first call opens its backend session, and the backend refuses that handshake: the call
         // fails before it is sent, while a cancellation would still end it locally.
         backendA.setRefusesInitialize(true);
-        RecordingExchange call = RecordingExchange.post(session, toolCall(31, ECHO, PROJECT_A));
-        call.whenAnswerBegins(() -> handle(RecordingExchange.post(session, cancellation(31))));
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(31, ECHO, PROJECT_A));
+        call.whenAnswerBegins(() -> handle(RecordingExchange.post(session, cancellationRequest(31))));
 
         handle(call);
 
@@ -121,7 +122,7 @@ public class ProxyAnswerOnceIT
     {
         String session = openSession();
         int scans = backendA.listProjectsCount();
-        RecordingExchange call = RecordingExchange.post(session, toolCall(32, ECHO, PROJECT_A)).clientGoneAtBody();
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(32, ECHO, PROJECT_A)).clientGoneAtBody();
 
         handle(call);
 
@@ -136,7 +137,7 @@ public class ProxyAnswerOnceIT
     {
         String session = openSession();
         int scans = backendA.listProjectsCount();
-        RecordingExchange call = RecordingExchange.post(session, toolCall(35, FakeBackend.TOOL_CUT_RESPONSE, PROJECT_A));
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(35, FakeBackend.TOOL_CUT_RESPONSE, PROJECT_A));
 
         handle(call);
 
@@ -149,13 +150,79 @@ public class ProxyAnswerOnceIT
     }
 
     @Test
+    public void anUnexpectedFailureWhileRoutingIsAnsweredOnceAndLoggedAsAnError()
+    {
+        String session = openSession();
+        // The project is unknown, so its route lookup rescans - and that scan fails in a way nothing foresees.
+        proxy.registry().setRefreshForTest(() -> {
+            throw new IllegalStateException("scan failed"); //$NON-NLS-1$
+        });
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(37, ECHO, "ProjectNobodyHas")); //$NON-NLS-1$
+
+        handle(call);
+
+        assertEquals("one internal-error answer", List.of(500), call.headerWrites()); //$NON-NLS-1$
+        assertTrue(call.body(), call.body().contains("scan failed")); //$NON-NLS-1$
+        assertTrue("an error of the proxy's own is logged as one", //$NON-NLS-1$
+            problems.stream().anyMatch(record -> record.getLevel() == Level.SEVERE));
+    }
+
+    @Test
+    public void aCallWhoseWorkerIsInterruptedWhileItForwardsIsAnsweredOnce()
+    {
+        String session = openSession();
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(38, ECHO, PROJECT_A));
+        Thread.currentThread().interrupt();
+        try
+        {
+            handle(call);
+        }
+        finally
+        {
+            assertTrue("the interrupt is kept for the worker's owner", Thread.interrupted()); //$NON-NLS-1$
+        }
+
+        assertEquals(List.of(500), call.headerWrites());
+        assertTrue(call.body(), call.body().contains("Interrupted while forwarding")); //$NON-NLS-1$
+        assertTrue("the call never reached the backend", backendA.toolCallSessions(ECHO).isEmpty()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theProxysOwnAnswerEchoesTheIdAsTheClientWroteIt()
+    {
+        String session = openSession();
+        // 2^53 + 1: a double would answer with another id.
+        RecordingExchange status = RecordingExchange
+            .post(session, toolCallRequest("9007199254740993", "router_status", null)); //$NON-NLS-1$ //$NON-NLS-2$
+
+        handle(status);
+
+        assertTrue(status.body(), status.body().contains("\"id\":9007199254740993")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void closingASessionDropsTheCancellationsThatWaitedForItsCalls()
+    {
+        String closing = openSession();
+        String other = openSession();
+        handle(RecordingExchange.post(closing, cancellationRequest(36)));
+        handle(RecordingExchange.post(other, cancellationRequest(36)));
+        assertEquals("each cancellation waits for its call", 2, handler.cancellationMarkCount()); //$NON-NLS-1$
+
+        handle(RecordingExchange.delete(closing));
+
+        assertEquals("the closed session's ids can no longer arrive; the other session's mark stays", //$NON-NLS-1$
+            1, handler.cancellationMarkCount());
+    }
+
+    @Test
     public void toolsListIsNotFetchedFromAnotherBackendAfterTheClientLeft()
     {
         String session = openSession();
         int fetched = backendA.toolsListCount() + backendB.toolsListCount();
         int scans = backendA.listProjectsCount();
         RecordingExchange list = RecordingExchange
-            .post(session, "{\"jsonrpc\":\"2.0\",\"id\":33,\"method\":\"tools/list\"}").clientGoneAtBody(); //$NON-NLS-1$
+            .post(session, TOOLS_LIST).clientGoneAtBody();
 
         handle(list);
 
@@ -169,7 +236,7 @@ public class ProxyAnswerOnceIT
     public void aClientThatLeavesBeforeItsCancellationIsAcknowledgedIsNotAnError()
     {
         String session = openSession();
-        RecordingExchange acknowledgement = RecordingExchange.post(session, cancellation(34)).clientGoneAtHeaders();
+        RecordingExchange acknowledgement = RecordingExchange.post(session, cancellationRequest(34)).clientGoneAtHeaders();
 
         handle(acknowledgement);
 

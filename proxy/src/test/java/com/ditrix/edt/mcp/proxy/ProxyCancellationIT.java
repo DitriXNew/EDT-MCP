@@ -14,16 +14,11 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
 
 import org.junit.After;
 import org.junit.Before;
@@ -32,6 +27,7 @@ import org.junit.Test;
 import org.junit.rules.Timeout;
 
 import com.google.gson.JsonObject;
+
 
 /**
  * {@code notifications/cancelled} through the Multi-EDT proxy: it reaches the backend that holds the call,
@@ -43,12 +39,13 @@ public class ProxyCancellationIT
 {
     private static final String PROJECT_A = "ProjectA"; //$NON-NLS-1$
     private static final String PROJECT_B = "ProjectB"; //$NON-NLS-1$
+    private static final String ECHO = FakeBackend.TOOL_ECHO_PORT;
+    private static final String PING = McpTestClient.requestMessage("\"p\"", "ping", new JsonObject()); //$NON-NLS-1$ //$NON-NLS-2$
+    private static final String TOOLS_LIST = McpTestClient.requestMessage("\"l\"", "tools/list", null); //$NON-NLS-1$ //$NON-NLS-2$
 
     @Rule
     public final Timeout globalTimeout = Timeout.seconds(60);
 
-    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
-        .connectTimeout(Duration.ofSeconds(5)).build();
     private FakeBackend backendA;
     private FakeBackend backendB;
     private ProxyRoutingIT.ProxyFixture proxy;
@@ -81,38 +78,67 @@ public class ProxyCancellationIT
     @Test
     public void aCancellationReachesTheOwningBackendUnderTheClientsSessionWithTheOriginalId() throws Exception
     {
-        String session = handshake();
-        CompletableFuture<HttpResponse<String>> call = post(session, waitingCall(7, PROJECT_B));
-        waitUntil("backend B runs the call", () -> backendB.waitingCalls() == 1);
+        McpTestClient session = connect();
+        CompletableFuture<HttpResponse<String>> call = session.sendAsync(waitingCall(7, PROJECT_B));
+        Await.until("backend B runs the call", () -> backendB.waitingCalls() == 1);
 
-        assertEmpty202(post(session, cancellation(7)).get(5, TimeUnit.SECONDS));
+        assertEmpty202(session.sendAsync(cancellation(7)).get(5, TimeUnit.SECONDS));
 
-        waitUntil("backend B got the cancellation", () -> !backendB.cancellations().isEmpty());
+        Await.until("backend B got the cancellation", () -> !backendB.cancellations().isEmpty());
         FakeBackend.Cancellation received = backendB.cancellations().get(0);
         assertEquals("the session the call went out on", waitSessions(backendB).get(0), received.session());
         assertEquals("the client's original request id", "7", received.requestId());
         assertTrue("the other backend hears nothing", backendA.cancellations().isEmpty());
         assertEmpty202(call.get(5, TimeUnit.SECONDS));
+        assertEquals("the call that ended is the one the cancellation named", List.of("7"), backendB.cancelledCallIds());
+    }
+
+    @Test
+    public void aCancellationNamesItsCallByTheIdRuleNotByItsSpelling() throws Exception
+    {
+        McpTestClient client = connect();
+        // 100 and 1e2 are one id; 2^53 and 2^53 + 1 are two, though one double.
+        CompletableFuture<HttpResponse<String>> hundred =
+            client.sendAsync(McpTestClient.toolCallRequest("100", FakeBackend.TOOL_WAIT_FOR_CANCEL, projectArgs(PROJECT_A)));
+        CompletableFuture<HttpResponse<String>> big = client.sendAsync(
+            McpTestClient.toolCallRequest("9007199254740992", FakeBackend.TOOL_WAIT_FOR_CANCEL, projectArgs(PROJECT_A)));
+        Await.until("both calls run", () -> backendA.waitingCalls() == 2);
+
+        assertEmpty202(client.send(McpTestClient.cancellationRequest("1e2")));
+        assertEmpty202(hundred.get(5, TimeUnit.SECONDS));
+        assertEquals("the id reaches the backend as the client wrote it", "1e2", backendA.cancellations().get(0).requestId());
+        assertEquals("and ends the call it names", List.of("100"), backendA.cancelledCallIds());
+
+        assertEmpty202(client.send(McpTestClient.cancellationRequest("9007199254740993")));
+        Thread.sleep(300);
+        assertEquals("another id: nothing is forwarded", 1, backendA.cancellations().size());
+        assertFalse("and the call goes on", big.isDone());
+
+        assertEmpty202(client.send(McpTestClient.cancellationRequest("9007199254740992")));
+        assertEmpty202(big.get(5, TimeUnit.SECONDS));
+        assertEquals("9007199254740992", backendA.cancellations().get(1).requestId());
+        assertEquals(List.of("100", "9007199254740992"), backendA.cancelledCallIds());
     }
 
     @Test
     public void twoClientsWithTheSameIdCannotCancelEachOther() throws Exception
     {
-        String first = handshake();
-        String second = handshake();
-        CompletableFuture<HttpResponse<String>> a = post(first, waitingCall(10, PROJECT_B));
-        CompletableFuture<HttpResponse<String>> b = post(second, waitingCall(10, PROJECT_B));
-        waitUntil("both calls run", () -> backendB.waitingCalls() == 2);
+        McpTestClient first = connect();
+        McpTestClient second = connect();
+        CompletableFuture<HttpResponse<String>> a = first.sendAsync(waitingCall(10, PROJECT_B));
+        CompletableFuture<HttpResponse<String>> b = second.sendAsync(waitingCall(10, PROJECT_B));
+        Await.until("both calls run", () -> backendB.waitingCalls() == 2);
         List<String> sessions = waitSessions(backendB);
         assertEquals(2, sessions.size());
         assertNotEquals("each client has its own backend session", sessions.get(0), sessions.get(1));
 
-        assertEmpty202(post(first, cancellation(10)).get(5, TimeUnit.SECONDS));
+        assertEmpty202(first.sendAsync(cancellation(10)).get(5, TimeUnit.SECONDS));
         assertEmpty202(a.get(5, TimeUnit.SECONDS));
         Thread.sleep(300);
         assertFalse("the second client's call with the same id keeps running", b.isDone());
+        assertEquals("exactly one of the two calls ended", 1, backendB.cancelledCallIds().size());
 
-        assertEmpty202(post(second, cancellation(10)).get(5, TimeUnit.SECONDS));
+        assertEmpty202(second.sendAsync(cancellation(10)).get(5, TimeUnit.SECONDS));
         assertEmpty202(b.get(5, TimeUnit.SECONDS));
         assertEquals(2, backendB.cancellations().size());
         assertNotEquals(backendB.cancellations().get(0).session(), backendB.cancellations().get(1).session());
@@ -121,26 +147,26 @@ public class ProxyCancellationIT
     @Test
     public void aCancellationFromAnotherProxySessionIsNotForwarded() throws Exception
     {
-        String owner = handshake();
-        String stranger = handshake();
-        CompletableFuture<HttpResponse<String>> call = post(owner, waitingCall(8, PROJECT_A));
-        waitUntil("the backend runs the call", () -> backendA.waitingCalls() == 1);
+        McpTestClient owner = connect();
+        McpTestClient stranger = connect();
+        CompletableFuture<HttpResponse<String>> call = owner.sendAsync(waitingCall(8, PROJECT_A));
+        Await.until("the backend runs the call", () -> backendA.waitingCalls() == 1);
 
-        assertEmpty202(post(stranger, cancellation(8)).get(5, TimeUnit.SECONDS));
+        assertEmpty202(stranger.sendAsync(cancellation(8)).get(5, TimeUnit.SECONDS));
         Thread.sleep(300);
         assertTrue("a foreign session must not cancel the call", backendA.cancellations().isEmpty());
         assertFalse(call.isDone());
 
-        assertEmpty202(post(owner, cancellation(8)).get(5, TimeUnit.SECONDS));
+        assertEmpty202(owner.sendAsync(cancellation(8)).get(5, TimeUnit.SECONDS));
         assertEmpty202(call.get(5, TimeUnit.SECONDS));
     }
 
     @Test
     public void aCallCancelledBeforeItReachesTheProxyIsNeverSent() throws Exception
     {
-        String session = handshake();
-        assertEmpty202(post(session, cancellation(9)).get(5, TimeUnit.SECONDS));
-        assertEmpty202(post(session, waitingCall(9, PROJECT_A)).get(5, TimeUnit.SECONDS));
+        McpTestClient session = connect();
+        assertEmpty202(session.sendAsync(cancellation(9)).get(5, TimeUnit.SECONDS));
+        assertEmpty202(session.sendAsync(waitingCall(9, PROJECT_A)).get(5, TimeUnit.SECONDS));
         assertEquals("the backend must never run it", 0, backendA.waitingCalls());
         assertTrue("nor hear of it", backendA.cancellations().isEmpty() && backendB.cancellations().isEmpty());
     }
@@ -148,10 +174,10 @@ public class ProxyCancellationIT
     @Test
     public void aFanOutCallCancelledBeforeItReachesTheProxyIsNeverRun() throws Exception
     {
-        String session = handshake();
-        assertEmpty202(post(session, cancellation(16)).get(5, TimeUnit.SECONDS));
-        assertEmpty202(post(session, listProjects(16)).get(5, TimeUnit.SECONDS));
-        HttpResponse<String> next = post(session, listProjects(16)).get(5, TimeUnit.SECONDS);
+        McpTestClient session = connect();
+        assertEmpty202(session.sendAsync(cancellation(16)).get(5, TimeUnit.SECONDS));
+        assertEmpty202(session.sendAsync(listProjects(16)).get(5, TimeUnit.SECONDS));
+        HttpResponse<String> next = session.sendAsync(listProjects(16)).get(5, TimeUnit.SECONDS);
         assertEquals("the mark was used up by the call it named", 200, next.statusCode());
         assertTrue(next.body(), next.body().contains(PROJECT_A) && next.body().contains(PROJECT_B));
     }
@@ -159,14 +185,14 @@ public class ProxyCancellationIT
     @Test
     public void aCallCancelledWhileItsRouteIsBeingResolvedEndsAtOnceAndIsNeverSent() throws Exception
     {
-        String session = handshake();
+        McpTestClient session = connect();
         // A project no cache knows: routing rescans the backends first. Hold that scan at backend A.
         FakeBackend.RequestGate gate = backendA.pauseNextRequest();
-        CompletableFuture<HttpResponse<String>> call = post(session, waitingCall(21, "ProjectNotYetKnown"));
+        CompletableFuture<HttpResponse<String>> call = session.sendAsync(waitingCall(21, "ProjectNotYetKnown"));
         try
         {
             assertTrue("the route lookup rescans", gate.entered.await(5, TimeUnit.SECONDS));
-            assertEmpty202(post(session, cancellation(21)).get(5, TimeUnit.SECONDS));
+            assertEmpty202(session.sendAsync(cancellation(21)).get(5, TimeUnit.SECONDS));
             assertEmpty202(call.get(5, TimeUnit.SECONDS));
         }
         finally
@@ -180,13 +206,13 @@ public class ProxyCancellationIT
     @Test
     public void aFanOutCallCancelledWhileItRunsEndsWithoutItsResult() throws Exception
     {
-        String session = handshake();
+        McpTestClient session = connect();
         FakeBackend.RequestGate gate = backendA.pauseNextRequest();
-        CompletableFuture<HttpResponse<String>> call = post(session, listProjects(19));
+        CompletableFuture<HttpResponse<String>> call = session.sendAsync(listProjects(19));
         try
         {
             assertTrue("the fan-out reached a backend", gate.entered.await(5, TimeUnit.SECONDS));
-            assertEmpty202(post(session, cancellation(19)).get(5, TimeUnit.SECONDS));
+            assertEmpty202(session.sendAsync(cancellation(19)).get(5, TimeUnit.SECONDS));
             // Ended at once, while the fan-out is still held at the backend.
             assertEmpty202(call.get(5, TimeUnit.SECONDS));
         }
@@ -194,22 +220,22 @@ public class ProxyCancellationIT
         {
             gate.close();
         }
-        HttpResponse<String> next = post(session, listProjects(20)).get(10, TimeUnit.SECONDS);
+        HttpResponse<String> next = session.sendAsync(listProjects(20)).get(10, TimeUnit.SECONDS);
         assertEquals("no mark was left behind for a later call", 200, next.statusCode());
     }
 
     @Test
     public void aCallCancelledWhileItsBackendSessionIsBeingOpenedIsNeverSent() throws Exception
     {
-        String session = handshake();
+        McpTestClient session = connect();
         // The client's first call opens its backend session: hold that handshake at the backend.
         FakeBackend.RequestGate gate = backendA.pauseNextRequest();
-        CompletableFuture<HttpResponse<String>> call = post(session, waitingCall(11, PROJECT_A));
+        CompletableFuture<HttpResponse<String>> call = session.sendAsync(waitingCall(11, PROJECT_A));
         assertTrue(gate.entered.await(5, TimeUnit.SECONDS));
 
         try
         {
-            assertEmpty202(post(session, cancellation(11)).get(5, TimeUnit.SECONDS));
+            assertEmpty202(session.sendAsync(cancellation(11)).get(5, TimeUnit.SECONDS));
             // Ended at once, while the backend's handshake is still held - not when it is released.
             assertEmpty202(call.get(5, TimeUnit.SECONDS));
         }
@@ -224,19 +250,19 @@ public class ProxyCancellationIT
     @Test
     public void aCancellationAfterAStaleSessionWasReopenedUsesTheNewSession() throws Exception
     {
-        String session = handshake();
-        HttpResponse<String> warm = post(session, echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS);
+        McpTestClient session = connect();
+        HttpResponse<String> warm = session.sendAsync(echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS);
         assertEquals(warm.body(), 200, warm.statusCode());
-        String first = backendA.toolCallSessions("echo_port").get(0);
+        String first = backendA.toolCallSessions(ECHO).get(0);
         backendA.invalidateSessions();
 
-        CompletableFuture<HttpResponse<String>> call = post(session, waitingCall(12, PROJECT_A));
-        waitUntil("the call runs on a reopened session", () -> backendA.waitingCalls() == 1);
+        CompletableFuture<HttpResponse<String>> call = session.sendAsync(waitingCall(12, PROJECT_A));
+        Await.until("the call runs on a reopened session", () -> backendA.waitingCalls() == 1);
         String reopened = waitSessions(backendA).get(0);
         assertNotEquals("the stale session was replaced", first, reopened);
-        assertEmpty202(post(session, cancellation(12)).get(5, TimeUnit.SECONDS));
+        assertEmpty202(session.sendAsync(cancellation(12)).get(5, TimeUnit.SECONDS));
 
-        waitUntil("the backend got the cancellation", () -> !backendA.cancellations().isEmpty());
+        Await.until("the backend got the cancellation", () -> !backendA.cancellations().isEmpty());
         assertEquals("the cancellation follows the reopened session", reopened, backendA.cancellations().get(0).session());
         assertEmpty202(call.get(5, TimeUnit.SECONDS));
     }
@@ -245,97 +271,98 @@ public class ProxyCancellationIT
     public void aBackendThatDropsTheCancelledCallEndsTheWaitWithoutAnError() throws Exception
     {
         backendA.setDropConnectionOnCancel(true);
-        String session = handshake();
-        CompletableFuture<HttpResponse<String>> call = post(session, waitingCall(13, PROJECT_A));
-        waitUntil("the backend runs the call", () -> backendA.waitingCalls() == 1);
+        McpTestClient session = connect();
+        CompletableFuture<HttpResponse<String>> call = session.sendAsync(waitingCall(13, PROJECT_A));
+        Await.until("the backend runs the call", () -> backendA.waitingCalls() == 1);
         int scansBefore = backendA.listProjectsCount();
-        assertEmpty202(post(session, cancellation(13)).get(5, TimeUnit.SECONDS));
+        assertEmpty202(session.sendAsync(cancellation(13)).get(5, TimeUnit.SECONDS));
         assertEmpty202(call.get(5, TimeUnit.SECONDS));
         // A dropped connection is still checked: the registry rescans, in case the backend really died.
-        waitUntil("the registry rescanned", () -> backendA.listProjectsCount() > scansBefore);
+        Await.until("the registry rescanned", () -> backendA.listProjectsCount() > scansBefore);
     }
 
     @Test
     public void closingTheProxySessionClosesItsBackendSessions() throws Exception
     {
-        String session = handshake();
-        String other = handshake();
-        assertEquals(200, post(session, echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
-        assertEquals(200, post(session, echoCall(2, PROJECT_B)).get(5, TimeUnit.SECONDS).statusCode());
-        assertEquals(200, post(other, echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
-        String clientOnA = backendA.toolCallSessions("echo_port").get(0);
-        String clientOnB = backendB.toolCallSessions("echo_port").get(0);
-        String otherOnA = backendA.toolCallSessions("echo_port").get(1);
+        McpTestClient session = connect();
+        McpTestClient other = connect();
+        assertEquals(200, session.sendAsync(echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
+        assertEquals(200, session.sendAsync(echoCall(2, PROJECT_B)).get(5, TimeUnit.SECONDS).statusCode());
+        assertEquals(200, other.sendAsync(echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
+        String clientOnA = backendA.toolCallSessions(ECHO).get(0);
+        String clientOnB = backendB.toolCallSessions(ECHO).get(0);
+        String otherOnA = backendA.toolCallSessions(ECHO).get(1);
 
-        assertEquals(200, send("DELETE", session, null).get(5, TimeUnit.SECONDS).statusCode());
+        assertEquals(200, session.delete().statusCode());
 
-        waitUntil("both backend sessions of the client closed",
+        Await.until("both backend sessions of the client closed",
             () -> backendA.deletedSessions().equals(List.of(clientOnA)) && backendB.deletedSessions().equals(List.of(clientOnB)));
         // The other client keeps its own session, without a new handshake.
         int handshakes = backendA.getInitializeCount();
-        assertEquals(200, post(other, echoCall(2, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
-        assertEquals(otherOnA, backendA.toolCallSessions("echo_port").get(2));
+        assertEquals(200, other.sendAsync(echoCall(2, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
+        assertEquals(otherOnA, backendA.toolCallSessions(ECHO).get(2));
         assertEquals(handshakes, backendA.getInitializeCount());
     }
 
     @Test
     public void cancellationsAndPingAreServedWhileTheProxyWaitsOnItsFullBudgetOfBackendRequests() throws Exception
     {
-        String session = handshake();
+        McpTestClient session = connect();
         List<CompletableFuture<HttpResponse<String>>> held = new java.util.ArrayList<>();
         for (int i = 0; i < McpProxyHandler.MAX_BACKEND_REQUESTS; i++)
         {
-            held.add(post(session, waitingCall(100 + i, i % 2 == 0 ? PROJECT_A : PROJECT_B)));
+            held.add(session.sendAsync(waitingCall(100 + i, i % 2 == 0 ? PROJECT_A : PROJECT_B)));
         }
-        waitUntil("all held at the backends",
+        Await.until("all held at the backends",
             () -> backendA.waitingCalls() + backendB.waitingCalls() == McpProxyHandler.MAX_BACKEND_REQUESTS);
 
         // A tool call past the budget is refused in a tool result, which the agent reads; an HTTP 503 would reach
         // it as an opaque transport error.
-        HttpResponse<String> refused = post(session, echoCall(999, PROJECT_A)).get(5, TimeUnit.SECONDS);
+        HttpResponse<String> refused = session.sendAsync(echoCall(999, PROJECT_A)).get(5, TimeUnit.SECONDS);
         assertEquals(refused.body(), 200, refused.statusCode());
         assertTrue(refused.body(), refused.body().contains("\"isError\":true")); //$NON-NLS-1$
         assertTrue("it says nothing ran and a retry is safe: " + refused.body(), //$NON-NLS-1$
             refused.body().contains("did not forward") && refused.body().contains("safe")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the refused call reached no backend", //$NON-NLS-1$
-            backendA.toolCallSessions("echo_port").isEmpty() && backendB.toolCallSessions("echo_port").isEmpty()); //$NON-NLS-1$ //$NON-NLS-2$
-        HttpResponse<String> listRefused = post(session, "{\"jsonrpc\":\"2.0\",\"id\":\"l\",\"method\":\"tools/list\"}") //$NON-NLS-1$
+            backendA.toolCallSessions(ECHO).isEmpty() && backendB.toolCallSessions(ECHO).isEmpty()); //$NON-NLS-1$ //$NON-NLS-2$
+        HttpResponse<String> listRefused = session.sendAsync(TOOLS_LIST)
             .get(5, TimeUnit.SECONDS);
         assertEquals("tools/list waits on backends too: it takes from the same budget, and keeps the transport refusal",
             503, listRefused.statusCode());
-        assertEquals("2", listRefused.headers().firstValue("Retry-After").orElse(null));
+        assertEquals(Integer.toString(McpProxyHandler.RETRY_AFTER_SECONDS),
+            listRefused.headers().firstValue("Retry-After").orElse(null));
 
         long started = System.nanoTime();
-        HttpResponse<String> ping = post(session, "{\"jsonrpc\":\"2.0\",\"id\":\"p\",\"method\":\"ping\",\"params\":{}}") //$NON-NLS-1$
+        HttpResponse<String> ping = session.sendAsync(PING)
             .get(5, TimeUnit.SECONDS);
         assertEquals(200, ping.statusCode());
-        assertEmpty202(post(session, cancellation(100)).get(5, TimeUnit.SECONDS));
+        assertEmpty202(session.sendAsync(cancellation(100)).get(5, TimeUnit.SECONDS));
         assertEmpty202(held.get(0).get(5, TimeUnit.SECONDS));
         assertTrue("served without waiting for the held calls",
             Duration.ofNanos(System.nanoTime() - started).toMillis() < 3000);
 
         for (int i = 1; i < held.size(); i++)
         {
-            post(session, cancellation(100 + i)).get(5, TimeUnit.SECONDS);
+            session.sendAsync(cancellation(100 + i)).get(5, TimeUnit.SECONDS);
         }
         for (int i = 1; i < held.size(); i++)
         {
             assertEmpty202(held.get(i).get(10, TimeUnit.SECONDS));
         }
-        assertEquals("the budget is back", 200, post(session, echoCall(1000, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
+        assertEquals("the budget is back", 200, session.sendAsync(echoCall(1000, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
 
         // The whole budget, not just one slot: all of it can be taken again.
         int before = backendA.waitingCalls() + backendB.waitingCalls();
         List<CompletableFuture<HttpResponse<String>>> refill = new java.util.ArrayList<>();
         for (int i = 0; i < McpProxyHandler.MAX_BACKEND_REQUESTS; i++)
         {
-            refill.add(post(session, waitingCall(200 + i, i % 2 == 0 ? PROJECT_A : PROJECT_B)));
+            refill.add(session.sendAsync(waitingCall(200 + i, i % 2 == 0 ? PROJECT_A : PROJECT_B)));
         }
-        waitUntil("the full budget is held again",
+        Await.until("the full budget is held again",
             () -> backendA.waitingCalls() + backendB.waitingCalls() == before + McpProxyHandler.MAX_BACKEND_REQUESTS);
         for (int i = 0; i < refill.size(); i++)
         {
-            post(session, cancellation(200 + i)).get(5, TimeUnit.SECONDS);
+            session.sendAsync(cancellation(200 + i)).get(5, TimeUnit.SECONDS);
         }
         for (CompletableFuture<HttpResponse<String>> call : refill)
         {
@@ -346,23 +373,23 @@ public class ProxyCancellationIT
     @Test
     public void slowCancellationForwardsDoNotTakeTheThreadsLeftForControlMessages() throws Exception
     {
-        String session = handshake();
+        McpTestClient session = connect();
         List<CompletableFuture<HttpResponse<String>>> held = new java.util.ArrayList<>();
         for (int i = 0; i < McpProxyHandler.MAX_BACKEND_REQUESTS; i++)
         {
-            held.add(post(session, waitingCall(300 + i, PROJECT_A)));
+            held.add(session.sendAsync(waitingCall(300 + i, PROJECT_A)));
         }
-        waitUntil("the full budget is held", () -> backendA.waitingCalls() == McpProxyHandler.MAX_BACKEND_REQUESTS);
+        Await.until("the full budget is held", () -> backendA.waitingCalls() == McpProxyHandler.MAX_BACKEND_REQUESTS);
         java.util.concurrent.CountDownLatch gate = backendA.holdCancellations();
         try
         {
             // More cancellations than the four threads the budget leaves free, each held at the backend.
             for (int i = 0; i < 6; i++)
             {
-                assertEmpty202(post(session, cancellation(300 + i)).get(3, TimeUnit.SECONDS));
+                assertEmpty202(session.sendAsync(cancellation(300 + i)).get(3, TimeUnit.SECONDS));
             }
-            waitUntil("the forwards are held at the backend", () -> backendA.heldCancellations() >= 4);
-            HttpResponse<String> ping = post(session, "{\"jsonrpc\":\"2.0\",\"id\":\"p\",\"method\":\"ping\",\"params\":{}}") //$NON-NLS-1$
+            Await.until("the forwards are held at the backend", () -> backendA.heldCancellations() >= 4);
+            HttpResponse<String> ping = session.sendAsync(PING)
                 .get(3, TimeUnit.SECONDS);
             assertEquals("ping is answered while the forwards hang", 200, ping.statusCode());
             assertFalse("the held calls still run", held.get(0).isDone());
@@ -373,7 +400,7 @@ public class ProxyCancellationIT
         }
         for (int i = 6; i < held.size(); i++)
         {
-            post(session, cancellation(300 + i)).get(5, TimeUnit.SECONDS);
+            session.sendAsync(cancellation(300 + i)).get(5, TimeUnit.SECONDS);
         }
         for (CompletableFuture<HttpResponse<String>> call : held)
         {
@@ -384,6 +411,7 @@ public class ProxyCancellationIT
     @Test
     public void theBudgetLeavesFourOfThePoolsThreadsForControlMessages()
     {
+        // proxy/README.md promises this number.
         assertEquals(28, McpProxyHandler.MAX_BACKEND_REQUESTS);
         assertEquals(ProxyServer.WORKER_THREADS - 4, McpProxyHandler.MAX_BACKEND_REQUESTS);
     }
@@ -394,11 +422,11 @@ public class ProxyCancellationIT
         // Such a backend cannot tell its clients apart: a forwarded cancellation could end another
         // client's call that uses the same id.
         backendA.setIssuesSessions(false);
-        String session = handshake();
-        CompletableFuture<HttpResponse<String>> call = post(session, waitingCall(14, PROJECT_A));
-        waitUntil("the backend runs the call", () -> backendA.waitingCalls() == 1);
+        McpTestClient session = connect();
+        CompletableFuture<HttpResponse<String>> call = session.sendAsync(waitingCall(14, PROJECT_A));
+        Await.until("the backend runs the call", () -> backendA.waitingCalls() == 1);
 
-        assertEmpty202(post(session, cancellation(14)).get(5, TimeUnit.SECONDS));
+        assertEmpty202(session.sendAsync(cancellation(14)).get(5, TimeUnit.SECONDS));
         Thread.sleep(300);
         assertTrue("nothing is forwarded", backendA.cancellations().isEmpty());
         HttpResponse<String> answered = call.get(15, TimeUnit.SECONDS);
@@ -409,16 +437,16 @@ public class ProxyCancellationIT
     @Test
     public void aCallCancelledWhileTheProxyRetriesAStaleSessionIsNotSentAgain() throws Exception
     {
-        String session = handshake();
-        assertEquals(200, post(session, echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
+        McpTestClient session = connect();
+        assertEquals(200, session.sendAsync(echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
         backendA.invalidateSessions();
         int handshakes = backendA.getInitializeCount();
 
         // The first attempt goes out on the stale session; hold it at the backend, cancel, then let it get its 404.
         FakeBackend.RequestGate gate = backendA.pauseNextRequest();
-        CompletableFuture<HttpResponse<String>> call = post(session, waitingCall(15, PROJECT_A));
+        CompletableFuture<HttpResponse<String>> call = session.sendAsync(waitingCall(15, PROJECT_A));
         assertTrue(gate.entered.await(5, TimeUnit.SECONDS));
-        assertEmpty202(post(session, cancellation(15)).get(5, TimeUnit.SECONDS));
+        assertEmpty202(session.sendAsync(cancellation(15)).get(5, TimeUnit.SECONDS));
         gate.close();
 
         assertEmpty202(call.get(5, TimeUnit.SECONDS));
@@ -429,17 +457,17 @@ public class ProxyCancellationIT
     @Test
     public void aCallCancelledWhileItsStaleSessionIsBeingReopenedEndsAtOnceAndIsNotSentAgain() throws Exception
     {
-        String session = handshake();
-        assertEquals(200, post(session, echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
+        McpTestClient session = connect();
+        assertEquals(200, session.sendAsync(echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
         backendA.invalidateSessions();
 
         // The first attempt meets the stale session; the retry opens a new one - hold that handshake at the backend.
         FakeBackend.RequestGate gate = backendA.pauseNextInitialize();
-        CompletableFuture<HttpResponse<String>> call = post(session, waitingCall(17, PROJECT_A));
+        CompletableFuture<HttpResponse<String>> call = session.sendAsync(waitingCall(17, PROJECT_A));
         try
         {
             assertTrue("the retry reopens the session", gate.entered.await(5, TimeUnit.SECONDS));
-            assertEmpty202(post(session, cancellation(17)).get(5, TimeUnit.SECONDS));
+            assertEmpty202(session.sendAsync(cancellation(17)).get(5, TimeUnit.SECONDS));
             try
             {
                 // Ended at once, while the retry's handshake is still held - not when it is released.
@@ -462,23 +490,23 @@ public class ProxyCancellationIT
     @Test
     public void aSessionClosedWhileItsCallWaitsAtTheBackendIsDeletedThereAtOnce() throws Exception
     {
-        String session = handshake();
-        String other = handshake();
-        assertEquals(200, post(session, echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
-        assertEquals(200, post(other, echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
-        String clientOnA = backendA.toolCallSessions("echo_port").get(0);
+        McpTestClient session = connect();
+        McpTestClient other = connect();
+        assertEquals(200, session.sendAsync(echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
+        assertEquals(200, other.sendAsync(echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
+        String clientOnA = backendA.toolCallSessions(ECHO).get(0);
         int handshakes = backendA.getInitializeCount();
 
-        CompletableFuture<HttpResponse<String>> waiting = post(session, waitingCall(2, PROJECT_A));
-        waitUntil("the call waits at the backend", () -> backendA.waitingCalls() == 1);
-        assertEquals(200, send("DELETE", session, null).get(5, TimeUnit.SECONDS).statusCode());
+        CompletableFuture<HttpResponse<String>> waiting = session.sendAsync(waitingCall(2, PROJECT_A));
+        Await.until("the call waits at the backend", () -> backendA.waitingCalls() == 1);
+        assertEquals(200, session.delete().statusCode());
 
         // EDT's own DELETE is what takes a call out of its wait queue, so it must not wait for that call.
-        waitUntil("the backend hears of the closed session while the call still waits there",
+        Await.until("the backend hears of the closed session while the call still waits there",
             () -> backendA.deletedSessions().equals(List.of(clientOnA)));
         assertFalse("the call is the backend's to end", waiting.isDone());
         assertEquals("the other client's session stays", 200,
-            post(other, echoCall(2, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
+            other.sendAsync(echoCall(2, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
         assertEquals("deleted exactly once", List.of(clientOnA), backendA.deletedSessions());
         assertEquals("and nothing was reopened", handshakes, backendA.getInitializeCount());
     }
@@ -486,17 +514,17 @@ public class ProxyCancellationIT
     @Test
     public void aCallWhoseSessionIsClosedBeforeItGetsABackendSessionIsNeverSent() throws Exception
     {
-        String session = handshake();
+        McpTestClient session = connect();
         // The project appears only now, so the call's route lookup rescans the backends: hold that scan, and the
         // call with it, before the client's backend session exists.
         backendA.setProjects(PROJECT_A, "ProjectHotPlugged"); //$NON-NLS-1$
         int handshakes = backendA.getInitializeCount();
         FakeBackend.RequestGate gate = backendA.pauseNextRequest();
-        CompletableFuture<HttpResponse<String>> call = post(session, echoCall(41, "ProjectHotPlugged")); //$NON-NLS-1$
+        CompletableFuture<HttpResponse<String>> call = session.sendAsync(echoCall(41, "ProjectHotPlugged")); //$NON-NLS-1$
         try
         {
             assertTrue("the route lookup rescans", gate.entered.await(5, TimeUnit.SECONDS));
-            assertEquals(200, send("DELETE", session, null).get(5, TimeUnit.SECONDS).statusCode());
+            assertEquals(200, session.delete().statusCode());
         }
         finally
         {
@@ -506,7 +534,7 @@ public class ProxyCancellationIT
         HttpResponse<String> answer = call.get(5, TimeUnit.SECONDS);
         assertEquals("its session is gone: " + answer.body(), 404, answer.statusCode());
         assertEquals("no backend session is opened for a closed client", handshakes, backendA.getInitializeCount());
-        assertTrue("the call never reached the backend", backendA.toolCallSessions("echo_port").isEmpty());
+        assertTrue("the call never reached the backend", backendA.toolCallSessions(ECHO).isEmpty());
         Thread.sleep(300);
         assertTrue("and there is nothing to delete", backendA.deletedSessions().isEmpty());
     }
@@ -514,15 +542,15 @@ public class ProxyCancellationIT
     @Test
     public void aSessionClosedWhileItsBackendSessionIsBeingOpenedNeverUsesTheIdThatHandshakeObtains() throws Exception
     {
-        String session = handshake();
+        McpTestClient session = connect();
         int handshakes = backendA.getInitializeCount();
         FakeBackend.RequestGate gate = backendA.pauseNextInitialize();
-        CompletableFuture<HttpResponse<String>> call = post(session, echoCall(42, PROJECT_A));
+        CompletableFuture<HttpResponse<String>> call = session.sendAsync(echoCall(42, PROJECT_A));
         try
         {
             assertTrue(gate.entered.await(5, TimeUnit.SECONDS));
             assertEquals("DELETE does not wait for the backend's handshake", 200,
-                send("DELETE", session, null).get(5, TimeUnit.SECONDS).statusCode());
+                session.delete().statusCode());
         }
         finally
         {
@@ -531,8 +559,8 @@ public class ProxyCancellationIT
 
         HttpResponse<String> answer = call.get(5, TimeUnit.SECONDS);
         assertEquals("its session is gone: " + answer.body(), 404, answer.statusCode());
-        assertTrue("the call never reached the backend", backendA.toolCallSessions("echo_port").isEmpty());
-        waitUntil("the id that handshake obtained is deleted", () -> backendA.deletedSessions().size() == 1);
+        assertTrue("the call never reached the backend", backendA.toolCallSessions(ECHO).isEmpty());
+        Await.until("the id that handshake obtained is deleted", () -> backendA.deletedSessions().size() == 1);
         Thread.sleep(300);
         assertEquals("exactly once", 1, backendA.deletedSessions().size());
         assertEquals("the one handshake that was under way", handshakes + 1, backendA.getInitializeCount());
@@ -541,19 +569,19 @@ public class ProxyCancellationIT
     @Test
     public void aSessionClosedBetweenAStaleBackendSessionAndItsRetryIsNotReopened() throws Exception
     {
-        String session = handshake();
-        assertEquals(200, post(session, echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
-        String stale = backendA.toolCallSessions("echo_port").get(0);
+        McpTestClient session = connect();
+        assertEquals(200, session.sendAsync(echoCall(1, PROJECT_A)).get(5, TimeUnit.SECONDS).statusCode());
+        String stale = backendA.toolCallSessions(ECHO).get(0);
         backendA.invalidateSessions();
         int handshakes = backendA.getInitializeCount();
 
         // The attempt on the stale session, held at the backend before it is refused with 404.
         FakeBackend.RequestGate gate = backendA.pauseNextRequest();
-        CompletableFuture<HttpResponse<String>> call = post(session, echoCall(43, PROJECT_A));
+        CompletableFuture<HttpResponse<String>> call = session.sendAsync(echoCall(43, PROJECT_A));
         try
         {
             assertTrue(gate.entered.await(5, TimeUnit.SECONDS));
-            assertEquals(200, send("DELETE", session, null).get(5, TimeUnit.SECONDS).statusCode());
+            assertEquals(200, session.delete().statusCode());
         }
         finally
         {
@@ -563,8 +591,8 @@ public class ProxyCancellationIT
         HttpResponse<String> answer = call.get(5, TimeUnit.SECONDS);
         assertEquals("its session is gone: " + answer.body(), 404, answer.statusCode());
         assertEquals("no backend session is reopened for a closed client", handshakes, backendA.getInitializeCount());
-        assertEquals("only the warm-up call ever ran", 1, backendA.toolCallSessions("echo_port").size());
-        waitUntil("the session it held is deleted", () -> backendA.deletedSessions().equals(List.of(stale)));
+        assertEquals("only the warm-up call ever ran", 1, backendA.toolCallSessions(ECHO).size());
+        Await.until("the session it held is deleted", () -> backendA.deletedSessions().equals(List.of(stale)));
         Thread.sleep(300);
         assertEquals("exactly once", List.of(stale), backendA.deletedSessions());
     }
@@ -583,79 +611,32 @@ public class ProxyCancellationIT
         assertTrue("no JSON-RPC message: " + response.body(), response.body().isEmpty()); //$NON-NLS-1$
     }
 
-    private String handshake() throws Exception
+    /** A client that has completed the MCP handshake with the proxy. */
+    private McpTestClient connect() throws Exception
     {
-        HttpResponse<String> response = post(null, "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":" //$NON-NLS-1$
-            + "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"it\",\"version\":\"1\"}}}") //$NON-NLS-1$
-            .get(5, TimeUnit.SECONDS);
-        assertEquals(200, response.statusCode());
-        String session = response.headers().firstValue("Mcp-Session-Id").orElseThrow(); //$NON-NLS-1$
-        assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}") //$NON-NLS-1$
-            .get(5, TimeUnit.SECONDS).statusCode());
-        return session;
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        return client;
     }
 
     private static String waitingCall(int id, String project)
     {
-        return toolCall(id, FakeBackend.TOOL_WAIT_FOR_CANCEL, project);
+        return McpTestClient.toolCallRequest(id, FakeBackend.TOOL_WAIT_FOR_CANCEL, project);
     }
 
     private static String echoCall(int id, String project)
     {
-        return toolCall(id, "echo_port", project); //$NON-NLS-1$
-    }
-
-    static String toolCall(int id, String tool, String project)
-    {
-        JsonObject params = new JsonObject();
-        params.addProperty("name", tool); //$NON-NLS-1$
-        params.add("arguments", projectArgs(project)); //$NON-NLS-1$
-        return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"tools/call\",\"params\":" + params + "}"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return McpTestClient.toolCallRequest(id, ECHO, project);
     }
 
     /** The {@code list_projects} call the proxy answers itself, merged across the backends. */
     private static String listProjects(int id)
     {
-        return "{\"jsonrpc\":\"2.0\",\"id\":" + id //$NON-NLS-1$
-            + ",\"method\":\"tools/call\",\"params\":{\"name\":\"list_projects\",\"arguments\":{}}}"; //$NON-NLS-1$
+        return McpTestClient.toolCallRequest(Integer.toString(id), "list_projects", null); //$NON-NLS-1$
     }
 
-    static String cancellation(int id)
+    private static String cancellation(int id)
     {
-        return "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":" + id //$NON-NLS-1$
-            + ",\"reason\":\"test\"}}"; //$NON-NLS-1$
-    }
-
-    private CompletableFuture<HttpResponse<String>> post(String session, String body)
-    {
-        return send("POST", session, body); //$NON-NLS-1$
-    }
-
-    private CompletableFuture<HttpResponse<String>> send(String method, String session, String body)
-    {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + proxy.port() + "/mcp")) //$NON-NLS-1$ //$NON-NLS-2$
-            .timeout(Duration.ofSeconds(30))
-            .header("Content-Type", "application/json") //$NON-NLS-1$ //$NON-NLS-2$
-            .header("Accept", "application/json, text/event-stream") //$NON-NLS-1$ //$NON-NLS-2$
-            .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
-                : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
-        if (session != null)
-        {
-            builder.header("Mcp-Session-Id", session); //$NON-NLS-1$
-        }
-        return http.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-    }
-
-    private static void waitUntil(String what, BooleanSupplier condition) throws InterruptedException
-    {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (!condition.getAsBoolean())
-        {
-            if (System.nanoTime() > deadline)
-            {
-                fail("timed out waiting: " + what); //$NON-NLS-1$
-            }
-            Thread.sleep(10);
-        }
+        return McpTestClient.cancellationRequest(id);
     }
 }

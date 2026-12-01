@@ -5,42 +5,25 @@
  */
 package com.ditrix.edt.mcp.proxy;
 
-import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
-
 import com.google.gson.JsonElement;
-import com.google.gson.JsonPrimitive;
 
 /**
  * The {@code tools/call} requests this proxy has forwarded and not finished, so that a
  * {@code notifications/cancelled} can follow its call to the backend that runs it - under the backend
  * session the call went out on, with the client's original request id.
  *
- * <p>One cell per (proxy session, request id): the call in flight, or the mark of a cancellation that
- * arrived before its call - concurrent POSTs reach the proxy in any order. Both sides go through
- * {@link ConcurrentHashMap#compute}, so neither can slip between the other's lookup and its write.
+ * <p>Which call a cancellation names, and what becomes of one that arrives before its call - concurrent POSTs
+ * reach the proxy in any order - is decided by {@link CancellationSlots}, keyed by {@link WireIds}: the same two
+ * classes the EDT plugin decides it with. This class adds only what a forwarded call is.
  *
- * <p>Each client's calls go out under that client's own backend session ({@link Backend#forward(String, String,
- * String, Backend.Dispatch, String)}), so the original request id is unique on the backend and a forwarded
- * cancellation can only reach a call of the client that sent it.
+ * <p>Each client's calls go out under that client's own backend session ({@link Backend.Client}), so the original
+ * request id is unique on the backend and a forwarded cancellation can only reach a call of the client that sent
+ * it.
  */
 final class ForwardedCalls
 {
-    static final long MARK_TTL_MS = 10_000L;
-
-    static final int MARK_LIMIT = 256;
-
-    /** The longest id key a mark keeps (see {@code McpServer.EARLY_CANCELLATION_MAX_ID_CHARS}). */
-    static final int MARK_MAX_ID_CHARS = 1024;
-
-    private sealed interface Slot permits Call, Mark { }
-
-    /** A cancellation that arrived before its call, with its arrival time in ms. */
-    private record Mark(long at) implements Slot { }
-
     /** A forwarded call; also the {@link Backend.Dispatch} that learns its backend session. */
-    static final class Call implements Slot, Backend.Dispatch
+    static final class Call implements Backend.Dispatch
     {
         private Backend backend;
         private boolean cancelled;
@@ -177,12 +160,8 @@ final class ForwardedCalls
         }
     }
 
-    private final ConcurrentHashMap<List<Object>, Slot> slots = new ConcurrentHashMap<>();
-    private final AtomicInteger marks = new AtomicInteger();
-
-    /** The clock of the marks; package-visible so a test can move it past their lifetime. */
-    java.util.function.LongSupplier clock = System::currentTimeMillis;
-    private final java.util.concurrent.atomic.AtomicLong lastPrune = new java.util.concurrent.atomic.AtomicLong();
+    private final CancellationSlots<Call> slots =
+        new CancellationSlots<>(WireIds.MAX_MARK_KEY_CHARS, System::currentTimeMillis);
 
     /**
      * Opens a forwarded call.
@@ -194,28 +173,8 @@ final class ForwardedCalls
      */
     Call open(String proxySession, JsonElement id, Backend backend)
     {
-        String idKey = idKey(id);
         Call call = new Call(backend);
-        List<Object> key = key(proxySession, idKey);
-        if (key == null)
-        {
-            return call;
-        }
-        long now = clock.getAsLong();
-        boolean[] cancelled = new boolean[1];
-        slots.compute(key, (k, slot) -> {
-            if (slot instanceof Mark mark)
-            {
-                marks.decrementAndGet();
-                if (now - mark.at() <= MARK_TTL_MS)
-                {
-                    cancelled[0] = true;
-                    return null;
-                }
-            }
-            return call;
-        });
-        return cancelled[0] ? null : call;
+        return slots.register(proxySession, WireIds.key(id), call) ? call : null;
     }
 
     /**
@@ -230,11 +189,7 @@ final class ForwardedCalls
         if (call != null)
         {
             call.closed = true;
-        }
-        List<Object> key = key(proxySession, idKey(id));
-        if (key != null && call != null)
-        {
-            slots.remove(key, call);
+            slots.unregister(proxySession, WireIds.key(id), call);
         }
     }
 
@@ -248,43 +203,7 @@ final class ForwardedCalls
      */
     Target cancel(String proxySession, JsonElement requestId)
     {
-        String idKey = idKey(requestId);
-        List<Object> key = key(proxySession, idKey);
-        if (key == null)
-        {
-            return null;
-        }
-        long now = clock.getAsLong();
-        long last = lastPrune.get();
-        if ((marks.get() >= MARK_LIMIT || now - last > MARK_TTL_MS) && lastPrune.compareAndSet(last, now))
-        {
-            pruneMarks(now);
-        }
-        Call[] found = new Call[1];
-        slots.compute(key, (k, slot) -> {
-            if (slot instanceof Call call)
-            {
-                found[0] = call;
-                return slot;
-            }
-            if (slot instanceof Mark)
-            {
-                return new Mark(now);
-            }
-            // The id itself, without the two-character type prefix of its key.
-            if (idKey.length() - 2 > MARK_MAX_ID_CHARS)
-            {
-                return null;
-            }
-            // Reserve before inserting, so concurrent cancellations of different ids cannot overshoot the bound.
-            if (marks.incrementAndGet() > MARK_LIMIT)
-            {
-                marks.decrementAndGet();
-                return null;
-            }
-            return new Mark(now);
-        });
-        Call target = found[0];
+        Call target = slots.cancel(proxySession, WireIds.key(requestId));
         if (target == null)
         {
             return null;
@@ -318,71 +237,19 @@ final class ForwardedCalls
         return sent && session != null ? new Target(backendOfTarget, session, target) : null;
     }
 
-    private void pruneMarks(long now)
-    {
-        slots.forEach((key, slot) -> {
-            if (slot instanceof Mark mark && now - mark.at() > MARK_TTL_MS && slots.remove(key, slot))
-            {
-                marks.decrementAndGet();
-            }
-        });
-    }
-
-    private static List<Object> key(String proxySession, String idKey)
-    {
-        return proxySession != null && idKey != null ? List.of(proxySession, idKey) : null;
-    }
-
-    /** The canonical key of a JSON-RPC id, or {@code null} when it is not a string or a number. */
-    static String idKey(JsonElement id)
-    {
-        if (id == null || !id.isJsonPrimitive())
-        {
-            return null;
-        }
-        JsonPrimitive primitive = id.getAsJsonPrimitive();
-        if (primitive.isNumber())
-        {
-            return numberKey(primitive);
-        }
-        return primitive.isString() ? "s:" + primitive.getAsString() : null; //$NON-NLS-1$
-    }
-
     /**
-     * The key of a JSON number. An integral value that fits in a {@code long} is keyed by that {@code long}, so
-     * {@code 100}, {@code 100.0} and {@code 1e2} share a key; every other number is keyed by its raw text. A
-     * client correlates a cancellation by echoing its own request id, so the spelling matches; equal exotic
-     * spellings such as {@code 1e2147483649} and {@code 100e2147483647} deliberately do not. Total: nothing is
-     * expanded and nothing throws.
+     * Drops the cancellations that still wait for a call of a proxy session that was closed.
+     *
+     * @param proxySession the closed session
      */
-    static String numberKey(JsonPrimitive number)
+    void forget(String proxySession)
     {
-        String text = number.getAsString();
-        if (text.length() > MAX_NUMBER_CHARS)
-        {
-            // No long is written this long, and parsing a huge literal costs time quadratic in its digits.
-            return "r:" + text; //$NON-NLS-1$
-        }
-        try
-        {
-            java.math.BigDecimal value = number.getAsBigDecimal();
-            if (value.signum() == 0)
-            {
-                return "n:0"; //$NON-NLS-1$
-            }
-            // At most 19 integer digits: anything longer cannot be a long, and is never expanded to find out.
-            if ((long) value.precision() - value.scale() <= 19)
-            {
-                return "n:" + value.longValueExact(); //$NON-NLS-1$
-            }
-        }
-        catch (ArithmeticException | NumberFormatException e)
-        {
-            // a fraction, or a long overflow: keyed by its text below
-        }
-        return "r:" + text; //$NON-NLS-1$
+        slots.forget(proxySession);
     }
 
-    /** The longest number literal parsed for its value; a long needs 20 characters, spellings like 100.0 a few more. */
-    private static final int MAX_NUMBER_CHARS = 64;
+    /** @return how many cancellations wait for a call that has not arrived */
+    int markCount()
+    {
+        return slots.markCount();
+    }
 }

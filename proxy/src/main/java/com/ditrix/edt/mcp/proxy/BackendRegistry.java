@@ -552,6 +552,21 @@ public final class BackendRegistry
     }
 
     /**
+     * As {@link #installStateForTest(List, Map)}, with the ports whose project listing got no answer and the
+     * workspace each backend reported - so the routing rules that depend on them can be tested without sockets.
+     *
+     * @param liveBackends the backends to expose as live (any order; sorted by port here)
+     * @param projectHolders project name to the backends holding it (any order)
+     * @param unansweredPorts ports whose projects are unknown
+     * @param workspaces port to the workspace path that backend reported
+     */
+    void installStateForTest(List<Backend> liveBackends, Map<String, List<Backend>> projectHolders,
+        List<Integer> unansweredPorts, Map<Integer, String> workspaces)
+    {
+        snapshot = Snapshot.build(liveBackends, projectHolders, List.of(), List.of(), unansweredPorts, workspaces);
+    }
+
+    /**
      * Fetches a backend's project names via {@code list_projects}, defensively: any
      * transport failure or tool error yields {@link ProjectsProbe#unanswered()} and the backend
      * stays live. Bounded by the SHORT discovery timeout rather than the backend's own end-user

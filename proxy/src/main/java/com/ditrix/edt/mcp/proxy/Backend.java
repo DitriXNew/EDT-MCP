@@ -631,25 +631,15 @@ public final class Backend
     HttpResponse<InputStream> forward(String rawBody, String acceptHeader, String workspacePath)
         throws IOException, InterruptedException
     {
-        return forward(rawBody, acceptHeader, workspacePath, null);
+        return forward(rawBody, acceptHeader, workspacePath, null, null);
     }
 
     /**
-     * As {@link #forward(String, String, String)}, telling {@code dispatch} which backend session each
-     * attempt goes out under, right before it is sent - so a cancellation can name that session - and
-     * letting it refuse the send of a call already cancelled.
+     * As {@link #forward(String, String, String)}, under the backend session of one proxy client, and telling
+     * {@code dispatch} which backend session each attempt goes out under, right before it is sent - so a
+     * cancellation can name that session - and letting it refuse the send of a call already cancelled.
      *
      * @param dispatch the observer, or {@code null}
-     */
-    HttpResponse<InputStream> forward(String rawBody, String acceptHeader, String workspacePath, Dispatch dispatch)
-        throws IOException, InterruptedException
-    {
-        return forward(rawBody, acceptHeader, workspacePath, dispatch, null);
-    }
-
-    /**
-     * As {@link #forward(String, String, String, Dispatch)}, under the backend session of one proxy client.
-     *
      * @param client the client, or {@code null} for the shared session
      * @throws ClientSessionClosedException when the client's proxy session is closed: nothing is sent for it,
      *             and no session is opened or reopened
@@ -751,12 +741,6 @@ public final class Backend
         int requestTimeoutSeconds) throws IOException, InterruptedException
     {
         return sendWithStaleSessionRetry(rawBody, acceptHeader, requestTimeoutSeconds, null, null, null);
-    }
-
-    private HttpResponse<InputStream> sendWithStaleSessionRetry(String rawBody, String acceptHeader,
-        int requestTimeoutSeconds, String workspacePath, Dispatch dispatch) throws IOException, InterruptedException
-    {
-        return sendWithStaleSessionRetry(rawBody, acceptHeader, requestTimeoutSeconds, workspacePath, dispatch, null);
     }
 
     private HttpResponse<InputStream> sendWithStaleSessionRetry(String rawBody, String acceptHeader,
@@ -1001,7 +985,7 @@ public final class Backend
         int effectiveTimeoutSeconds = timeoutSecondsOverride > 0 ? timeoutSecondsOverride : timeoutSeconds;
         HttpResponse<InputStream> response =
             sendWithStaleSessionRetry(buildJsonRpcRequest("tools/call", params), null, effectiveTimeoutSeconds, //$NON-NLS-1$
-                workspacePath, null);
+                workspacePath, null, null);
         return readToolResponse(response, toolName);
     }
 

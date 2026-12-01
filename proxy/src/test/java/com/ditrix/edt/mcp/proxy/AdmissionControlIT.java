@@ -48,6 +48,8 @@ public class AdmissionControlIT
     @Rule
     public Timeout timeout = Timeout.seconds(60);
 
+    private static final String RETRY_AFTER = Integer.toString(McpProxyHandler.RETRY_AFTER_SECONDS);
+
     /** Released in tearDown so no blocked worker outlives the test. */
     private final CountDownLatch release = new CountDownLatch(1);
 
@@ -110,7 +112,7 @@ public class AdmissionControlIT
         assertEquals("an overloaded proxy sheds with 503, not by dropping the connection", //$NON-NLS-1$
             503, response.statusCode());
         assertEquals("and tells the caller when to come back", //$NON-NLS-1$
-            "2", response.headers().firstValue("Retry-After").orElse(null)); //$NON-NLS-1$ //$NON-NLS-2$
+            RETRY_AFTER, response.headers().firstValue("Retry-After").orElse(null)); //$NON-NLS-1$
         assertTrue("the body must say why: " + response.body(), //$NON-NLS-1$
             response.body().contains("overloaded")); //$NON-NLS-1$
     }
@@ -120,13 +122,14 @@ public class AdmissionControlIT
     {
         fixture = new ProxyRoutingIT.ProxyFixture(1, 1);
         fixture.start();
-        String session = openSession("{}"); //$NON-NLS-1$
-        String withoutStructuredContent = openSession("{\"experimental\":{\"structuredContent\":false}}"); //$NON-NLS-1$
+        McpTestClient client = new McpTestClient(fixture.port());
+        client.handshake();
+        McpTestClient withoutStructuredContent = new McpTestClient(fixture.port());
+        withoutStructuredContent.handshake(McpTestClient.structuredContentOptOut());
         fixture.handler().setWorkerPool(saturate(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS + 1));
-        String toolCall = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\"," //$NON-NLS-1$
-            + "\"params\":{\"name\":\"echo_port\",\"arguments\":{}}}"; //$NON-NLS-1$
+        String toolCall = McpTestClient.toolCallRequest("7", FakeBackend.TOOL_ECHO_PORT, null); //$NON-NLS-1$
 
-        HttpResponse<String> refused = post(fixture.port(), toolCall, session, "application/json"); //$NON-NLS-1$
+        HttpResponse<String> refused = client.send(toolCall, McpTestClient.ACCEPT_JSON);
         assertEquals("a transport error is opaque to the agent; a tool result is read: " + refused.body(), //$NON-NLS-1$
             200, refused.statusCode());
         JsonObject result = JsonParser.parseString(refused.body()).getAsJsonObject().getAsJsonObject("result"); //$NON-NLS-1$
@@ -137,17 +140,16 @@ public class AdmissionControlIT
         assertFalse(result.getAsJsonObject("structuredContent").get("success").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
 
         // Framed as the client asked, and without the structured payload its session opted out of.
-        HttpResponse<String> streamed = post(fixture.port(), toolCall, withoutStructuredContent,
-            "application/json, text/event-stream"); //$NON-NLS-1$
+        HttpResponse<String> streamed = withoutStructuredContent.send(toolCall);
         assertEquals(200, streamed.statusCode());
         assertTrue(streamed.body(), streamed.body().startsWith("event: message")); //$NON-NLS-1$
         assertTrue(streamed.body(), streamed.body().contains("\"isError\":true")); //$NON-NLS-1$
         assertFalse(streamed.body(), streamed.body().contains("structuredContent")); //$NON-NLS-1$
 
-        HttpResponse<String> other = post(fixture.port(), "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/list\"}", //$NON-NLS-1$
-            session, "application/json"); //$NON-NLS-1$
+        HttpResponse<String> other =
+            client.send(McpTestClient.requestMessage("8", "tools/list", null), McpTestClient.ACCEPT_JSON); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("every other method keeps the transport refusal", 503, other.statusCode()); //$NON-NLS-1$
-        assertEquals("2", other.headers().firstValue("Retry-After").orElse(null)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(RETRY_AFTER, other.headers().firstValue("Retry-After").orElse(null)); //$NON-NLS-1$
     }
 
     @Test
@@ -156,21 +158,11 @@ public class AdmissionControlIT
         McpProxyHandler handler = newHandler();
         handler.setWorkerPool(saturate(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS + 1));
         RecordingExchange shed = RecordingExchange
-            .post(null, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}") //$NON-NLS-1$
-            .clientGoneAtHeaders();
+            .post(null, McpTestClient.initializeRequest(new JsonObject())).clientGoneAtHeaders();
 
         handler.handle(shed);
 
         assertEquals("the shed answer is the only one attempted", java.util.List.of(503), shed.headerWrites()); //$NON-NLS-1$
-    }
-
-    /** Opens a proxy session whose client declared the given {@code capabilities}. */
-    private String openSession(String capabilities) throws Exception
-    {
-        HttpResponse<String> initialized = post(fixture.port(), "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"," //$NON-NLS-1$
-            + "\"params\":{\"capabilities\":" + capabilities + "}}"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(initialized.body(), 200, initialized.statusCode());
-        return initialized.headers().firstValue("Mcp-Session-Id").orElseThrow(); //$NON-NLS-1$
     }
 
     /** A handler with no server behind it - enough for the admission decision. */
@@ -230,24 +222,12 @@ public class AdmissionControlIT
 
     private static HttpResponse<String> post(int port, String body) throws Exception
     {
-        return post(port, body, null, null);
-    }
-
-    private static HttpResponse<String> post(int port, String body, String session, String accept) throws Exception
-    {
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp")) //$NON-NLS-1$ //$NON-NLS-2$
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp")) //$NON-NLS-1$ //$NON-NLS-2$
             .timeout(Duration.ofSeconds(20))
             .header("Content-Type", "application/json") //$NON-NLS-1$ //$NON-NLS-2$
-            .POST(HttpRequest.BodyPublishers.ofString(body));
-        if (session != null)
-        {
-            request.header("Mcp-Session-Id", session); //$NON-NLS-1$
-        }
-        if (accept != null)
-        {
-            request.header("Accept", accept); //$NON-NLS-1$
-        }
-        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            .POST(HttpRequest.BodyPublishers.ofString(body))
+            .build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 }

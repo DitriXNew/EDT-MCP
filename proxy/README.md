@@ -334,9 +334,14 @@ the additional argument.
 - `notifications/*` — accepted with `202`, mirroring the plugin; never shed by the overload check.
   A `notifications/cancelled` is also forwarded to the backend that runs the named `tools/call`, with
   the client's own request id; if the cancellation wins over the result, the backend ends that call and
-  its request ends with an empty `202`, otherwise the result is relayed as usual. A cancellation that
+  its request ends with an empty `202`, otherwise the result is relayed as usual.
+  A cancellation names its call by the request id exactly as the client wrote it, and every answer echoes
+  that id unchanged: an integer that fits in 64 bits is compared by value (`100`, `100.0` and `1e2` are one
+  id; `9007199254740992` and `9007199254740993` are two), any other number by its spelling (`1.25` and
+  `1.250` are two ids), a string as that string. A cancellation that
   arrives before its `tools/call` (concurrent requests can overtake each other) is remembered for 10 s,
-  at most 256 at a time: that call then ends at once with an empty `202` and is never sent to a backend.
+  at most 256 at a time and only for an id of at most 1024 characters: that call then ends at once with an
+  empty `202` and is never sent to a backend. Closing the session drops what it left waiting.
   The same holds for a call cancelled before the proxy has sent it - while its route, its backend session or
   the retry after a stale backend session is being resolved.
   A backend that issues no MCP session (a plugin older than session support) cannot tell the proxy's

@@ -30,7 +30,6 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.junit.rules.Timeout;
 
-import com.ditrix.edt.mcp.proxy.ProxyRoutingIT.McpTestClient;
 import com.ditrix.edt.mcp.proxy.ProxyRoutingIT.ProxyFixture;
 import com.google.gson.JsonObject;
 

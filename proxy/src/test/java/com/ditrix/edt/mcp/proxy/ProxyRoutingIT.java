@@ -17,7 +17,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -43,9 +42,8 @@ import com.google.gson.JsonParser;
  * merges both backends in ascending port order, and that {@code tools/list} exposes the
  * backend tools plus the injected {@code router_*} tools.
  *
- * <p>This class also hosts the shared integration-test support ({@link McpTestClient},
- * {@link ProxyFixture} and the static helpers) reused by {@link HotplugFailoverIT} and
- * {@link ZeroBackendAndDupIT} — the IT slice has no separate util file by design.
+ * <p>This class also hosts shared integration-test support ({@link ProxyFixture} and the static
+ * helpers) reused by the other ITs; the MCP client they share is {@link McpTestClient}.
  * {@link FakeBackend} contract relied on here (per the spec): {@code FakeBackend(int port,
  * List&lt;String&gt; projects)} with {@code start()}, {@code stop()} and {@code getPort()};
  * port {@code 0} means an ephemeral port.
@@ -203,12 +201,8 @@ public class ProxyRoutingIT
     @Test
     public void testStructuredContentOptOutIsHonouredByTheFanOut() throws Exception
     {
-        JsonObject experimental = new JsonObject();
-        experimental.addProperty("structuredContent", false); //$NON-NLS-1$
-        JsonObject capabilities = new JsonObject();
-        capabilities.add("experimental", experimental); //$NON-NLS-1$
         McpTestClient optedOut = new McpTestClient(proxy.port());
-        optedOut.handshake(capabilities);
+        optedOut.handshake(McpTestClient.structuredContentOptOut());
 
         JsonObject jsonArgs = new JsonObject();
         jsonArgs.addProperty("format", "json"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -242,12 +236,8 @@ public class ProxyRoutingIT
     @Test
     public void testStructuredContentOptOutAppliesToBackendRoutedCalls() throws Exception
     {
-        JsonObject experimental = new JsonObject();
-        experimental.addProperty("structuredContent", false); //$NON-NLS-1$
-        JsonObject capabilities = new JsonObject();
-        capabilities.add("experimental", experimental); //$NON-NLS-1$
         McpTestClient optedOut = new McpTestClient(proxy.port());
-        optedOut.handshake(capabilities);
+        optedOut.handshake(McpTestClient.structuredContentOptOut());
 
         JsonObject args = new JsonObject();
         args.addProperty("projectName", PROJECT_A); //$NON-NLS-1$
@@ -416,9 +406,7 @@ public class ProxyRoutingIT
      */
     static JsonObject projectArgs(String projectName)
     {
-        JsonObject arguments = new JsonObject();
-        arguments.addProperty("projectName", projectName); //$NON-NLS-1$
-        return arguments;
+        return McpTestClient.projectArgs(projectName);
     }
 
     static void assertPort(int expected, JsonObject response)
@@ -630,6 +618,16 @@ public class ProxyRoutingIT
         }
 
         /**
+         * The registry behind this fixture.
+         *
+         * @return the registry, so a test can replace its scan
+         */
+        BackendRegistry registry()
+        {
+            return registry;
+        }
+
+        /**
          * The {@code /mcp} handler this fixture serves with.
          *
          * @return the handler, so a test can reach a seam the wire does not expose (e.g. the
@@ -661,195 +659,6 @@ public class ProxyRoutingIT
         int port()
         {
             return server.getPort();
-        }
-    }
-
-    /**
-     * Minimal MCP Streamable-HTTP client, mirroring what the e2e harness does over the wire:
-     * {@code initialize} (capturing the {@code MCP-Session-Id} header) +
-     * {@code notifications/initialized} (expects 202), then JSON-RPC requests whose SSE
-     * responses ({@code data:} frames) are parsed back into JSON objects. The SSE framing
-     * is ASSERTED, not tolerated — the proxy must answer exactly like the plugin.
-     */
-    static final class McpTestClient
-    {
-        /** MCP protocol version this client speaks (echoed back by initialize). */
-        static final String PROTOCOL_VERSION = "2025-11-25"; //$NON-NLS-1$
-
-        private static final String SESSION_HEADER = "MCP-Session-Id"; //$NON-NLS-1$
-        private static final String ACCEPT_BOTH = "application/json, text/event-stream"; //$NON-NLS-1$
-
-        private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-        private final URI mcpUri;
-        private final String authToken;
-        private String sessionId;
-        private int nextRequestId = 1;
-
-        /**
-         * Creates a client for the proxy on the given port.
-         *
-         * @param proxyPort the proxy's bound port
-         */
-        McpTestClient(int proxyPort)
-        {
-            this(proxyPort, null);
-        }
-
-        McpTestClient(int proxyPort, String authToken)
-        {
-            mcpUri = URI.create("http://127.0.0.1:" + proxyPort + "/mcp"); //$NON-NLS-1$ //$NON-NLS-2$
-            this.authToken = authToken;
-        }
-
-        /**
-         * Performs the full MCP handshake: {@code initialize} (must be 200 SSE and issue a
-         * session id) followed by {@code notifications/initialized} (must be 202).
-         *
-         * @return the parsed initialize JSON-RPC response
-         */
-        JsonObject handshake() throws IOException, InterruptedException
-        {
-            return handshake(new JsonObject());
-        }
-
-        /**
-         * As {@link #handshake()}, but declaring the given client capabilities - the block a real
-         * client uses to opt out of {@code structuredContent}.
-         *
-         * @param capabilities the {@code capabilities} object to send
-         * @return the parsed initialize JSON-RPC response
-         */
-        JsonObject handshake(JsonObject capabilities) throws IOException, InterruptedException
-        {
-            JsonObject clientInfo = new JsonObject();
-            clientInfo.addProperty("name", "edt-mcp-proxy-it"); //$NON-NLS-1$ //$NON-NLS-2$
-            clientInfo.addProperty("version", "0.0.1"); //$NON-NLS-1$ //$NON-NLS-2$
-            JsonObject params = new JsonObject();
-            params.addProperty("protocolVersion", PROTOCOL_VERSION); //$NON-NLS-1$
-            params.add("capabilities", capabilities); //$NON-NLS-1$
-            params.add("clientInfo", clientInfo); //$NON-NLS-1$
-            HttpResponse<String> response = post(jsonRpcRequest("initialize", params).toString()); //$NON-NLS-1$
-            assertEquals("initialize must succeed", 200, response.statusCode()); //$NON-NLS-1$
-            sessionId = response.headers().firstValue(SESSION_HEADER).orElse(null);
-            assertNotNull("initialize must issue an " + SESSION_HEADER + " header", sessionId); //$NON-NLS-1$ //$NON-NLS-2$
-            JsonObject initResponse = parseSseData(response);
-
-            JsonObject initialized = new JsonObject();
-            initialized.addProperty("jsonrpc", "2.0"); //$NON-NLS-1$ //$NON-NLS-2$
-            initialized.addProperty("method", "notifications/initialized"); //$NON-NLS-1$ //$NON-NLS-2$
-            HttpResponse<String> ack = post(initialized.toString());
-            assertEquals("notifications/initialized must return 202", 202, ack.statusCode()); //$NON-NLS-1$
-            return initResponse;
-        }
-
-        /**
-         * Sends one JSON-RPC request and returns the inner response parsed from the SSE
-         * {@code data:} frame.
-         *
-         * @param method the JSON-RPC method
-         * @param params the params object, may be {@code null}
-         * @return the parsed JSON-RPC response
-         */
-        JsonObject request(String method, JsonObject params) throws IOException, InterruptedException
-        {
-            HttpResponse<String> response = post(jsonRpcRequest(method, params).toString());
-            assertEquals("HTTP status for " + method, 200, response.statusCode()); //$NON-NLS-1$
-            return parseSseData(response);
-        }
-
-        /**
-         * Calls {@code tools/call} for the given tool.
-         *
-         * @param toolName the tool to call
-         * @param arguments the tool arguments, {@code null} for none
-         * @return the parsed JSON-RPC response
-         */
-        JsonObject callTool(String toolName, JsonObject arguments) throws IOException, InterruptedException
-        {
-            JsonObject params = new JsonObject();
-            params.addProperty("name", toolName); //$NON-NLS-1$
-            params.add("arguments", arguments == null ? new JsonObject() : arguments); //$NON-NLS-1$
-            return request("tools/call", params); //$NON-NLS-1$
-        }
-
-        /**
-         * Calls {@code tools/call} with a CALLER-CHOSEN {@code Accept} header (instead of this
-         * client's default {@link #ACCEPT_BOTH}), returning the raw HTTP response so the
-         * caller can assert on the framing (SSE vs plain JSON) rather than the parsed body.
-         *
-         * @param toolName the tool to call
-         * @param arguments the tool arguments, {@code null} for none
-         * @param acceptHeader the {@code Accept} header value to send
-         * @return the raw HTTP response
-         */
-        HttpResponse<String> callToolRaw(String toolName, JsonObject arguments, String acceptHeader)
-            throws IOException, InterruptedException
-        {
-            JsonObject params = new JsonObject();
-            params.addProperty("name", toolName); //$NON-NLS-1$
-            params.add("arguments", arguments == null ? new JsonObject() : arguments); //$NON-NLS-1$
-            HttpResponse<String> response =
-                post(jsonRpcRequest("tools/call", params).toString(), acceptHeader); //$NON-NLS-1$
-            assertEquals("HTTP status for tools/call", 200, response.statusCode()); //$NON-NLS-1$
-            return response;
-        }
-
-        private JsonObject jsonRpcRequest(String method, JsonObject params)
-        {
-            JsonObject request = new JsonObject();
-            request.addProperty("jsonrpc", "2.0"); //$NON-NLS-1$ //$NON-NLS-2$
-            request.addProperty("id", nextRequestId++); //$NON-NLS-1$
-            request.addProperty("method", method); //$NON-NLS-1$
-            if (params != null)
-            {
-                request.add("params", params); //$NON-NLS-1$
-            }
-            return request;
-        }
-
-        private HttpResponse<String> post(String body) throws IOException, InterruptedException
-        {
-            return post(body, ACCEPT_BOTH);
-        }
-
-        private HttpResponse<String> post(String body, String acceptHeader) throws IOException, InterruptedException
-        {
-            HttpRequest.Builder builder = HttpRequest.newBuilder(mcpUri)
-                .timeout(Duration.ofSeconds(30))
-                .header("Content-Type", "application/json") //$NON-NLS-1$ //$NON-NLS-2$
-                .header("Accept", acceptHeader) //$NON-NLS-1$
-                .header("MCP-Protocol-Version", PROTOCOL_VERSION); //$NON-NLS-1$
-            if (sessionId != null)
-            {
-                builder.header(SESSION_HEADER, sessionId);
-            }
-            if (authToken != null)
-            {
-                builder.header("Authorization", "Bearer " + authToken);
-            }
-            builder.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
-            return http.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        }
-
-        /**
-         * Asserts the SSE framing ({@code Content-Type: text/event-stream}) and parses the
-         * first {@code data:} frame into a JSON object.
-         */
-        private static JsonObject parseSseData(HttpResponse<String> response)
-        {
-            String contentType = response.headers().firstValue("Content-Type").orElse(""); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue("expected an SSE response but Content-Type was '" + contentType + "'", //$NON-NLS-1$ //$NON-NLS-2$
-                contentType.contains("text/event-stream")); //$NON-NLS-1$
-            for (String line : response.body().split("\\r?\\n")) //$NON-NLS-1$
-            {
-                if (line.startsWith("data:")) //$NON-NLS-1$
-                {
-                    JsonElement parsed = JsonParser.parseString(line.substring("data:".length()).trim()); //$NON-NLS-1$
-                    assertTrue("SSE data frame must be a JSON object: " + line, parsed.isJsonObject()); //$NON-NLS-1$
-                    return parsed.getAsJsonObject();
-                }
-            }
-            throw new AssertionError("no 'data:' frame in SSE body: " + response.body()); //$NON-NLS-1$
         }
     }
 }

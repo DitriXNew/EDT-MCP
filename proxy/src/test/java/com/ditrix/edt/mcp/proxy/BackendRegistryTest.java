@@ -112,14 +112,18 @@ public class BackendRegistryTest
         backendOne = new FakeBackend(ports[0], "SlowProject"); //$NON-NLS-1$
         backendOne.setListProjectsDelayMillis(60_000L); // far longer than the discovery timeout
         backendOne.start();
-        BackendRegistry registry = new BackendRegistry(scanningConfig(ports[0], ports[0]));
+        ProxyConfig config = scanningConfig(ports[0], ports[0]);
+        BackendRegistry registry = new BackendRegistry(config);
+        assertTrue("the discovery timeout is its own, far below the end-user budget of a forwarded call", //$NON-NLS-1$
+            registry.discoveryTimeoutSeconds * 10 <= config.backendTimeoutSeconds);
+        registry.discoveryTimeoutSeconds = 1;
 
         long start = System.currentTimeMillis();
         registry.refresh();
         long elapsedMillis = System.currentTimeMillis() - start;
 
         assertTrue("a hung list_projects must not block the scan anywhere near its own 60s delay: " //$NON-NLS-1$
-            + elapsedMillis + "ms", elapsedMillis < 30_000); //$NON-NLS-1$
+            + elapsedMillis + "ms", elapsedMillis < 10_000); //$NON-NLS-1$
         assertEquals("the slow backend must still be reported live - only list_projects hung, not /health", //$NON-NLS-1$
             1, registry.live().size());
         assertTrue("a backend whose list_projects didn't return in time must contribute no projects", //$NON-NLS-1$

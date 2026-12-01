@@ -16,7 +16,6 @@ import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
 
 import org.junit.After;
 import org.junit.Before;
@@ -54,14 +53,14 @@ public class BackendClientSessionIT
         backend.maxClientSessions = 2;
         CompletableFuture<HttpResponse<InputStream>> busy = CompletableFuture.supplyAsync(() -> forward("a",
             call(1, FakeBackend.TOOL_WAIT_FOR_CANCEL)));
-        waitUntil("client a's call runs", () -> fake.waitingCalls() == 1);
+        Await.until("client a's call runs", () -> fake.waitingCalls() == 1);
         String busySession = fake.toolCallSessions(FakeBackend.TOOL_WAIT_FOR_CANCEL).get(0);
 
-        forward("b", call(1, "echo_port")).body().close();
-        String idleSession = fake.toolCallSessions("echo_port").get(0);
-        forward("c", call(1, "echo_port")).body().close();
+        forward("b", call(1, FakeBackend.TOOL_ECHO_PORT)).body().close();
+        String idleSession = fake.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).get(0);
+        forward("c", call(1, FakeBackend.TOOL_ECHO_PORT)).body().close();
 
-        waitUntil("the idle session was closed", () -> fake.deletedSessions().equals(List.of(idleSession)));
+        Await.until("the idle session was closed", () -> fake.deletedSessions().equals(List.of(idleSession)));
         assertFalse("the busy session is kept", fake.deletedSessions().contains(busySession));
 
         backend.sendNotification("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1}}",
@@ -73,17 +72,17 @@ public class BackendClientSessionIT
     public void theEvictedSessionIsTheLeastRecentlyUsedIdleOne() throws Exception
     {
         backend.maxClientSessions = 2;
-        forward("b", call(1, "echo_port")).body().close();
-        forward("c", call(1, "echo_port")).body().close();
-        String bSession = fake.toolCallSessions("echo_port").get(0);
-        String cSession = fake.toolCallSessions("echo_port").get(1);
-        forward("b", call(2, "echo_port")).body().close(); // b used again: c is now the older one
+        forward("b", call(1, FakeBackend.TOOL_ECHO_PORT)).body().close();
+        forward("c", call(1, FakeBackend.TOOL_ECHO_PORT)).body().close();
+        String bSession = fake.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).get(0);
+        String cSession = fake.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).get(1);
+        forward("b", call(2, FakeBackend.TOOL_ECHO_PORT)).body().close(); // b used again: c is now the older one
 
-        forward("d", call(1, "echo_port")).body().close();
+        forward("d", call(1, FakeBackend.TOOL_ECHO_PORT)).body().close();
 
-        waitUntil("the least recently used session was closed", () -> fake.deletedSessions().equals(List.of(cSession)));
-        forward("b", call(3, "echo_port")).body().close();
-        assertEquals("b keeps its session", bSession, fake.toolCallSessions("echo_port").get(4));
+        Await.until("the least recently used session was closed", () -> fake.deletedSessions().equals(List.of(cSession)));
+        forward("b", call(3, FakeBackend.TOOL_ECHO_PORT)).body().close();
+        assertEquals("b keeps its session", bSession, fake.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).get(4));
     }
 
     @Test
@@ -93,14 +92,14 @@ public class BackendClientSessionIT
         fake.setRefusesInitialize(true);
         try
         {
-            backend.forward(call(1, "echo_port"), null, null, null, new Backend.Client("a", () -> true));
+            backend.forward(call(1, FakeBackend.TOOL_ECHO_PORT), null, null, null, new Backend.Client("a", () -> true));
             fail("a refused handshake must fail the request");
         }
         catch (java.io.IOException expected)
         {
             // refused
         }
-        waitUntil("the issued id was closed", () -> fake.deletedSessions().size() == 1);
+        Await.until("the issued id was closed", () -> fake.deletedSessions().size() == 1);
     }
 
     @Test
@@ -108,13 +107,13 @@ public class BackendClientSessionIT
     {
         CompletableFuture<HttpResponse<InputStream>> running = CompletableFuture.supplyAsync(() -> forward("a",
             call(1, FakeBackend.TOOL_WAIT_FOR_CANCEL)));
-        waitUntil("the call runs", () -> fake.waitingCalls() == 1);
+        Await.until("the call runs", () -> fake.waitingCalls() == 1);
         String session = fake.toolCallSessions(FakeBackend.TOOL_WAIT_FOR_CANCEL).get(0);
 
         backend.closeClientSession("a");
 
         // The backend's own DELETE is what ends a call waiting in its queue, so it is not held back for that call.
-        waitUntil("deleted while the request still waits there", () -> fake.deletedSessions().equals(List.of(session)));
+        Await.until("deleted while the request still waits there", () -> fake.deletedSessions().equals(List.of(session)));
         assertFalse("the request itself is the backend's to end", running.isDone());
         backend.closeClientSession("a");
         Thread.sleep(200);
@@ -126,7 +125,7 @@ public class BackendClientSessionIT
     {
         try
         {
-            backend.forward(call(1, "echo_port"), null, null, null, new Backend.Client("a", () -> false));
+            backend.forward(call(1, FakeBackend.TOOL_ECHO_PORT), null, null, null, new Backend.Client("a", () -> false));
             fail("nothing is sent for a closed client");
         }
         catch (Backend.ClientSessionClosedException expected)
@@ -134,7 +133,7 @@ public class BackendClientSessionIT
             // refused before any handshake
         }
         assertEquals("no handshake", 0, fake.getInitializeCount());
-        assertTrue("no call", fake.toolCallSessions("echo_port").isEmpty());
+        assertTrue("no call", fake.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty());
         Thread.sleep(200);
         assertTrue("and nothing to delete", fake.deletedSessions().isEmpty());
     }
@@ -146,7 +145,7 @@ public class BackendClientSessionIT
         CompletableFuture<Throwable> failed = CompletableFuture.supplyAsync(() -> {
             try
             {
-                backend.forward(call(1, "echo_port"), null, null, null, new Backend.Client("a", () -> true));
+                backend.forward(call(1, FakeBackend.TOOL_ECHO_PORT), null, null, null, new Backend.Client("a", () -> true));
                 return null;
             }
             catch (Exception e)
@@ -170,8 +169,8 @@ public class BackendClientSessionIT
         assertTrue("closing waited " + elapsedMillis + " ms for the backend's handshake", elapsedMillis < 2000);
         assertTrue("the request is refused: " + failed.get(5, TimeUnit.SECONDS),
             failed.get(5, TimeUnit.SECONDS) instanceof Backend.ClientSessionClosedException);
-        assertTrue("the call was never sent", fake.toolCallSessions("echo_port").isEmpty());
-        waitUntil("the id the handshake obtained is deleted", () -> fake.deletedSessions().size() == 1);
+        assertTrue("the call was never sent", fake.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty());
+        Await.until("the id the handshake obtained is deleted", () -> fake.deletedSessions().size() == 1);
         Thread.sleep(200);
         assertEquals("exactly once", 1, fake.deletedSessions().size());
         assertEquals(1, fake.getInitializeCount());
@@ -191,20 +190,6 @@ public class BackendClientSessionIT
 
     private static String call(int id, String tool)
     {
-        return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool
-            + "\",\"arguments\":{}}}";
-    }
-
-    private static void waitUntil(String what, BooleanSupplier condition) throws InterruptedException
-    {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (!condition.getAsBoolean())
-        {
-            if (System.nanoTime() > deadline)
-            {
-                fail("timed out waiting: " + what);
-            }
-            Thread.sleep(10);
-        }
+        return McpTestClient.toolCallRequest(Integer.toString(id), tool, null);
     }
 }

@@ -200,6 +200,12 @@ public final class McpProxyHandler implements HttpHandler
         RouterTools.configure(cfg);
     }
 
+    /** @return how many cancellations wait for a call that has not arrived; package-visible for tests */
+    int cancellationMarkCount()
+    {
+        return forwarded.markCount();
+    }
+
     /**
      * Installs the worker pool this handler sheds load against. Called by
      * {@link ProxyServer#start()} once the pool exists; passing {@code null} disables shedding.
@@ -311,6 +317,8 @@ public final class McpProxyHandler implements HttpHandler
         // already gone cannot skip it. Only the bookkeeping runs here; the backends are told off this thread.
         if (sessionId != null)
         {
+            // Cancellations that waited for a call of this session wait for nothing now.
+            forwarded.forget(sessionId);
             // Every backend the registry knows, not only the live ones: a backend a scan missed for a moment
             // keeps its client sessions until it is closed here.
             for (Backend backend : registry.known())
@@ -383,7 +391,7 @@ public final class McpProxyHandler implements HttpHandler
             {
                 relayCancellation(exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID), rawBody, requestJson);
             }
-            exchange.sendResponseHeaders(202, -1);
+            sendEmpty202(exchange);
             return;
         }
         if (METHOD_PING.equals(jsonRpcMethod))
@@ -595,7 +603,7 @@ public final class McpProxyHandler implements HttpHandler
         }
         String body = authenticationFailure != null ? buildJsonRpcError(-32002, authenticationFailure, requestId)
             : unreachablePort != null ? buildJsonRpcError(ERROR_BACKEND_UNREACHABLE,
-                deadBackendMessage(unreachablePort), requestId) : minimalToolsListResponse(requestId);
+                deadBackendMessage(unreachablePort, ""), requestId) : minimalToolsListResponse(requestId); //$NON-NLS-1$
         sendMcpResponse(exchange, 200, body, null);
     }
 
@@ -1012,12 +1020,18 @@ public final class McpProxyHandler implements HttpHandler
     {
         try
         {
-            exchange.sendResponseHeaders(202, -1);
+            sendEmpty202(exchange);
         }
         catch (IOException e)
         {
             // The client is gone or headers already went out; handle() closes the exchange.
         }
+    }
+
+    /** The answer that carries no JSON-RPC message: to a notification, and to a call its client cancelled. */
+    private static void sendEmpty202(HttpExchange exchange) throws IOException
+    {
+        exchange.sendResponseHeaders(202, -1);
     }
 
     /**
@@ -1501,20 +1515,24 @@ public final class McpProxyHandler implements HttpHandler
         return wrapResult(result, requestId);
     }
 
-    /** The actionable message for a backend that cannot serve a request which changes nothing. */
-    private static String deadBackendMessage(int port)
+    /**
+     * The actionable message for a backend that failed before it was handed anything that could change its state:
+     * repeating the request is safe.
+     *
+     * @param what what that means for the request, appended to "stopped responding"; may be empty
+     */
+    private static String deadBackendMessage(int port, String what)
     {
-        return "Backend at :" + port + " stopped responding; refreshed registry; retry."; //$NON-NLS-1$ //$NON-NLS-2$
+        return "Backend at :" + port + " stopped responding" + what + "; refreshed registry; retry."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
-     * The message for a backend that failed BEFORE a call was handed to it - its handshake, the workspace check or
-     * the connection itself: nothing ran, so repeating the call is safe.
+     * {@link #deadBackendMessage} for a call: the backend failed BEFORE the call was handed to it - its handshake,
+     * the workspace check or the connection itself - so nothing ran.
      */
     private static String notSentMessage(int port, IOException cause)
     {
-        return "Backend at :" + port + " stopped responding (" + cause.getMessage() //$NON-NLS-1$ //$NON-NLS-2$
-            + "). The call was not sent, so nothing ran; refreshed registry; retry."; //$NON-NLS-1$
+        return deadBackendMessage(port, " (" + cause.getMessage() + "). The call was not sent, so nothing ran"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

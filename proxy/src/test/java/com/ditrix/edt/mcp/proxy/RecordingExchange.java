@@ -18,6 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import com.google.gson.JsonObject;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpContext;
 import com.sun.net.httpserver.HttpExchange;
@@ -46,7 +47,7 @@ final class RecordingExchange extends HttpExchange
         this.method = method;
         this.requestBody = new ByteArrayInputStream(body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8));
         requestHeaders.add("Content-Type", "application/json"); //$NON-NLS-1$ //$NON-NLS-2$
-        requestHeaders.add("Accept", "application/json"); //$NON-NLS-1$ //$NON-NLS-2$
+        requestHeaders.add("Accept", McpTestClient.ACCEPT_JSON); //$NON-NLS-1$
         if (session != null)
         {
             requestHeaders.add("Mcp-Session-Id", session); //$NON-NLS-1$
@@ -64,14 +65,32 @@ final class RecordingExchange extends HttpExchange
     }
 
     /**
+     * @param session the proxy session to close
+     * @return a {@code DELETE /mcp}
+     */
+    static RecordingExchange delete(String session)
+    {
+        return new RecordingExchange("DELETE", session, null); //$NON-NLS-1$
+    }
+
+    /**
      * Opens a proxy session through the handler.
      *
      * @return the issued {@code Mcp-Session-Id}
      */
     static String openSession(McpProxyHandler handler)
     {
-        RecordingExchange initialize =
-            post(null, "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{}}").handledBy(handler); //$NON-NLS-1$
+        return openSession(handler, new JsonObject());
+    }
+
+    /**
+     * As {@link #openSession(McpProxyHandler)}, for a client that declares the given capabilities.
+     *
+     * @return the issued {@code Mcp-Session-Id}
+     */
+    static String openSession(McpProxyHandler handler, JsonObject capabilities)
+    {
+        RecordingExchange initialize = post(null, McpTestClient.initializeRequest(capabilities)).handledBy(handler);
         String session = initialize.getResponseHeaders().getFirst("Mcp-Session-Id"); //$NON-NLS-1$
         if (session == null || session.isBlank())
         {

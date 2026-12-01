@@ -5,7 +5,7 @@
  */
 package com.ditrix.edt.mcp.proxy;
 
-import static com.ditrix.edt.mcp.proxy.ProxyCancellationIT.toolCall;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.toolCallRequest;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.reserveFreePorts;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.stopQuietly;
 import static org.junit.Assert.assertEquals;
@@ -29,6 +29,7 @@ import org.junit.rules.Timeout;
 public class ProxyOutcomeUnknownIT
 {
     private static final String PROJECT = "ProjectA"; //$NON-NLS-1$
+    private static final String ECHO = FakeBackend.TOOL_ECHO_PORT;
 
     @Rule
     public final Timeout globalTimeout = Timeout.seconds(60);
@@ -67,7 +68,7 @@ public class ProxyOutcomeUnknownIT
         int scans = backend.listProjectsCount();
         // The backend takes the call and stays silent far longer than the proxy waits.
         RecordingExchange call = RecordingExchange
-            .post(session, toolCall(51, FakeBackend.TOOL_WAIT_FOR_CANCEL, PROJECT)).handledBy(handler);
+            .post(session, toolCallRequest(51, FakeBackend.TOOL_WAIT_FOR_CANCEL, PROJECT)).handledBy(handler);
 
         assertEquals(List.of(200), call.headerWrites());
         String answer = call.body();
@@ -87,7 +88,7 @@ public class ProxyOutcomeUnknownIT
         String session = RecordingExchange.openSession(handler);
         int scans = backend.listProjectsCount();
         RecordingExchange call = RecordingExchange
-            .post(session, toolCall(52, FakeBackend.TOOL_DROP_CONNECTION, PROJECT)).handledBy(handler);
+            .post(session, toolCallRequest(52, FakeBackend.TOOL_DROP_CONNECTION, PROJECT)).handledBy(handler);
 
         String answer = call.body();
         assertEquals(List.of(200), call.headerWrites());
@@ -97,13 +98,53 @@ public class ProxyOutcomeUnknownIT
     }
 
     @Test
+    public void aResponseThatBreaksOffWhileItIsRewrittenForAnOptedOutClientIsOutcomeUnknown()
+    {
+        // This client declared it cannot take structuredContent, so the proxy buffers the response to rewrite it -
+        // and the backend's response breaks off inside that buffering, before anything was written.
+        String session = RecordingExchange.openSession(handler, McpTestClient.structuredContentOptOut());
+        int scans = backend.listProjectsCount();
+        RecordingExchange call = RecordingExchange
+            .post(session, toolCallRequest(54, FakeBackend.TOOL_CUT_RESPONSE, PROJECT)).handledBy(handler);
+
+        String answer = call.body();
+        assertEquals("one answer, in place of the one that broke off", List.of(200), call.headerWrites()); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("\"isError\":true")); //$NON-NLS-1$
+        assertTrue("the EDT had taken the call: " + answer, //$NON-NLS-1$
+            answer.contains("outcome is unknown") && answer.contains("its response broke off")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("still without the field this client opted out of: " + answer, //$NON-NLS-1$
+            answer.contains("structuredContent")); //$NON-NLS-1$
+        assertEquals("a response that breaks off may be a dead EDT: rescanned", scans + 1, backend.listProjectsCount()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aCallThatCannotConnectToItsEdtSaysNothingRan()
+    {
+        String session = RecordingExchange.openSession(handler);
+        RecordingExchange warmUp = RecordingExchange.post(session, toolCallRequest(55, ECHO, PROJECT)).handledBy(handler);
+        assertFalse(warmUp.body(), warmUp.body().contains("\"isError\":true")); //$NON-NLS-1$
+        // The EDT is gone, and the proxy has not rescanned yet: the client's backend session is still cached, so
+        // the call fails only when it is handed over - on a connection that cannot be made.
+        stopQuietly(backend);
+
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(56, ECHO, PROJECT)).handledBy(handler);
+
+        String answer = call.body();
+        assertEquals(List.of(200), call.headerWrites());
+        assertTrue(answer, answer.contains("\"isError\":true")); //$NON-NLS-1$
+        assertTrue("never connected, so never sent: " + answer, //$NON-NLS-1$
+            answer.contains("was not sent") && answer.contains("nothing ran")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(answer, answer.contains("outcome is unknown")); //$NON-NLS-1$
+    }
+
+    @Test
     public void aCallThatFailsBeforeItIsSentSaysNothingRan()
     {
         String session = RecordingExchange.openSession(handler);
         // The client's first call opens its backend session, and the backend refuses that handshake.
         backend.setRefusesInitialize(true);
         RecordingExchange call =
-            RecordingExchange.post(session, toolCall(53, "echo_port", PROJECT)).handledBy(handler); //$NON-NLS-1$
+            RecordingExchange.post(session, toolCallRequest(53, ECHO, PROJECT)).handledBy(handler);
 
         String answer = call.body();
         assertEquals(List.of(200), call.headerWrites());
@@ -111,6 +152,6 @@ public class ProxyOutcomeUnknownIT
         assertTrue("it says the call was not sent and nothing ran: " + answer, //$NON-NLS-1$
             answer.contains("was not sent") && answer.contains("nothing ran")); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(answer, answer.contains("outcome is unknown")); //$NON-NLS-1$
-        assertTrue("the call never reached the backend", backend.toolCallSessions("echo_port").isEmpty()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the call never reached the backend", backend.toolCallSessions(ECHO).isEmpty()); //$NON-NLS-1$
     }
 }

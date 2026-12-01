@@ -200,6 +200,63 @@ public class ProjectRouterTest
         assertTrue(result.errorMessage, result.errorMessage.contains("retry in ~30")); //$NON-NLS-1$
     }
 
+    // ---- one known owner, and a live backend whose projects are unknown ----
+
+    @Test
+    public void testProjectOnlyCallIsRefusedWhileALiveBackendDidNotAnswerTheProjectListing()
+    {
+        BackendRegistry registry = newRegistry(8765, 8766);
+        Backend owner = backend(8765);
+        Backend silent = backend(8766);
+        registry.installStateForTest(List.of(owner, silent), Map.of("Alpha", List.of(owner)), List.of(8766), //$NON-NLS-1$
+            Map.of(8765, "/work/a")); //$NON-NLS-1$
+        ProjectRouter router = new ProjectRouter(registry);
+
+        ProjectRouter.RouteResult result =
+            router.route(METHOD_TOOLS_CALL, toolCallRequest("some_tool", projectArgs("projectName", "Alpha"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+        assertEquals("the silent backend may hold a project of that name too", //$NON-NLS-1$
+            ProjectRouter.RouteResult.Kind.ERROR, result.kind);
+        assertTrue(result.errorMessage, result.errorMessage.contains("8766") //$NON-NLS-1$
+            && result.errorMessage.contains("did not answer the project listing") //$NON-NLS-1$
+            && result.errorMessage.contains("workspacePath")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testExplicitWorkspaceRoutesWhileALiveBackendDidNotAnswerTheProjectListing()
+    {
+        BackendRegistry registry = newRegistry(8765, 8766);
+        Backend owner = backend(8765);
+        Backend silent = backend(8766);
+        registry.installStateForTest(List.of(owner, silent), Map.of("Alpha", List.of(owner)), List.of(8766), //$NON-NLS-1$
+            Map.of(8765, "/work/a")); //$NON-NLS-1$
+        ProjectRouter router = new ProjectRouter(registry);
+        JsonObject arguments = projectArgs("projectName", "Alpha"); //$NON-NLS-1$ //$NON-NLS-2$
+        arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, "/work/a"); //$NON-NLS-1$
+
+        ProjectRouter.RouteResult result = router.route(METHOD_TOOLS_CALL, toolCallRequest("some_tool", arguments)); //$NON-NLS-1$
+
+        assertEquals("the caller named the EDT itself", ProjectRouter.RouteResult.Kind.BACKEND, result.kind); //$NON-NLS-1$
+        assertSame(owner, result.backend);
+    }
+
+    @Test
+    public void testProjectOnlyCallRoutesWhenEveryLiveBackendAnsweredTheProjectListing()
+    {
+        BackendRegistry registry = newRegistry(8765, 8766);
+        Backend owner = backend(8765);
+        Backend other = backend(8766);
+        registry.installStateForTest(List.of(owner, other), Map.of("Alpha", List.of(owner)), List.of(), //$NON-NLS-1$
+            Map.of(8765, "/work/a", 8766, "/work/b")); //$NON-NLS-1$ //$NON-NLS-2$
+        ProjectRouter router = new ProjectRouter(registry);
+
+        ProjectRouter.RouteResult result =
+            router.route(METHOD_TOOLS_CALL, toolCallRequest("some_tool", projectArgs("projectName", "Alpha"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+        assertEquals(ProjectRouter.RouteResult.Kind.BACKEND, result.kind);
+        assertSame(owner, result.backend);
+    }
+
     // ---- no project arg -> the first live backend ----
 
     @Test

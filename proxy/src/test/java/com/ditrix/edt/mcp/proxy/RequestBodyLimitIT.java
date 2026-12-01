@@ -223,8 +223,7 @@ public class RequestBodyLimitIT
                 connection.send(postHead(bodyHeader));
                 connection.send(body);
                 refused = connection.read();
-                byte[] initialize = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}" //$NON-NLS-1$
-                    .getBytes(StandardCharsets.UTF_8);
+                byte[] initialize = McpTestClient.initializeRequest(new JsonObject()).getBytes(StandardCharsets.UTF_8);
                 connection.send(postHead("Content-Length: " + initialize.length)); //$NON-NLS-1$
                 connection.send(initialize);
                 next = connection.read();

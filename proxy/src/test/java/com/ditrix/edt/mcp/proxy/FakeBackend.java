@@ -97,11 +97,12 @@ public final class FakeBackend
     private final java.util.Set<String> liveSessions = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final AtomicInteger distinctSessionCounter = new AtomicInteger();
     private final List<String> deletedSessions = new java.util.concurrent.CopyOnWriteArrayList<>();
-    private final List<ToolCallSession> toolCallSessions = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final List<ToolCall> toolCalls = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final List<String> cancelledCallIds = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final AtomicInteger listProjectsCount = new AtomicInteger();
 
     /** A {@code tools/call} this backend received: the tool and the session it came on. */
-    record ToolCallSession(String tool, String session) { }
+    record ToolCall(String tool, String session, String id) { }
 
     int toolsListCount()
     {
@@ -334,7 +335,10 @@ public final class FakeBackend
         distinctSessions = distinct;
     }
 
-    /** Makes a cancelled {@link #TOOL_WAIT_FOR_CANCEL} drop its connection, as a backend before #1069 did. */
+    /**
+     * Makes a cancelled {@link #TOOL_WAIT_FOR_CANCEL} drop its connection, as a plugin does that cannot yet end a
+     * cancelled call with an empty 202.
+     */
     void setDropConnectionOnCancel(boolean drop)
     {
         dropConnectionOnCancel = drop;
@@ -352,7 +356,22 @@ public final class FakeBackend
      */
     List<String> toolCallSessions(String tool)
     {
-        return toolCallSessions.stream().filter(call -> call.tool().equals(tool)).map(ToolCallSession::session).toList();
+        return toolCalls.stream().filter(call -> call.tool().equals(tool)).map(ToolCall::session).toList();
+    }
+
+    /**
+     * @param tool the tool name
+     * @return the request ids the calls of that tool arrived with, each as its client wrote it, in order
+     */
+    List<String> toolCallIds(String tool)
+    {
+        return toolCalls.stream().filter(call -> call.tool().equals(tool)).map(ToolCall::id).toList();
+    }
+
+    /** @return the ids, as their clients wrote them, of the {@link #TOOL_WAIT_FOR_CANCEL} calls a cancellation ended */
+    List<String> cancelledCallIds()
+    {
+        return List.copyOf(cancelledCallIds);
     }
 
     /** @return how many {@code list_projects} calls arrived - each registry scan makes one */
@@ -536,7 +555,7 @@ public final class FakeBackend
         String toolName = params.get("name") != null && params.get("name").isJsonPrimitive()
             ? params.get("name").getAsString() : "";
         // Recorded before anything a test waits on, so a snapshot taken after the wait includes it.
-        toolCallSessions.add(new ToolCallSession(toolName, String.valueOf(presented)));
+        toolCalls.add(new ToolCall(toolName, String.valueOf(presented), String.valueOf(id)));
         if ("list_projects".equals(toolName))
         {
             listProjectsCount.incrementAndGet();
@@ -572,8 +591,9 @@ public final class FakeBackend
             // Mirrors the plugin: the call runs until its own session cancels it, and a cancelled call
             // ends with an empty 202 - no JSON-RPC response.
             waitingCalls.incrementAndGet();
-            if (awaitCancellation(presented, String.valueOf(id)))
+            if (awaitCancellation(presented, WireIds.key(id)))
             {
+                cancelledCallIds.add(String.valueOf(id));
                 if (!dropConnectionOnCancel)
                 {
                     exchange.sendResponseHeaders(202, -1);
@@ -583,7 +603,7 @@ public final class FakeBackend
             sendFramed(exchange, jsonRpcResponse(id, textResult("not cancelled")), acceptsSse);
             return;
         }
-        if ("echo_port".equals(toolName))
+        if (TOOL_ECHO_PORT.equals(toolName))
         {
             sendFramed(exchange, jsonRpcResponse(id, echoPortResult()), acceptsSse);
             return;
@@ -606,8 +626,24 @@ public final class FakeBackend
         sendFramed(exchange, jsonRpcResponse(id, textResult("fake tool '" + toolName + "' executed")), acceptsSse);
     }
 
-    /** A {@code notifications/cancelled} this backend received: the session it came on and its requestId. */
-    record Cancellation(String session, String requestId) { }
+    /**
+     * A {@code notifications/cancelled} this backend received: the session it came on and its requestId, as JSON
+     * text exactly as it arrived.
+     */
+    record Cancellation(String session, String requestId)
+    {
+        /**
+         * Whether it names the request with this id key - by {@link WireIds}, the rule EDT and the proxy name a
+         * request by, so that this fake ends exactly the calls a real backend would.
+         */
+        boolean names(String idKey)
+        {
+            return idKey != null && idKey.equals(WireIds.key(JsonParser.parseString(requestId)));
+        }
+    }
+
+    /** The tool that answers with this backend's port, so a test can tell which backend served a call. */
+    static final String TOOL_ECHO_PORT = "echo_port";
 
     /** The tool whose response breaks off after its headers and the first bytes of its body. */
     static final String TOOL_CUT_RESPONSE = "cut_response";
@@ -655,7 +691,7 @@ public final class FakeBackend
         return waitingCalls.get();
     }
 
-    private boolean awaitCancellation(String session, String requestId)
+    private boolean awaitCancellation(String session, String idKey)
     {
         long deadline = System.currentTimeMillis() + 10_000;
         synchronized (cancellations)
@@ -664,7 +700,7 @@ public final class FakeBackend
             {
                 for (Cancellation cancellation : cancellations)
                 {
-                    if (java.util.Objects.equals(cancellation.session(), session) && cancellation.requestId().equals(requestId))
+                    if (java.util.Objects.equals(cancellation.session(), session) && cancellation.names(idKey))
                     {
                         return true;
                     }
@@ -734,7 +770,7 @@ public final class FakeBackend
     {
         JsonArray tools = new JsonArray();
         tools.add(toolDescriptor("fake_tool_one", "First fake tool"));
-        tools.add(toolDescriptor("echo_port", "Echoes the port of the backend that served the call"));
+        tools.add(toolDescriptor(TOOL_ECHO_PORT, "Echoes the port of the backend that served the call"));
         JsonObject result = new JsonObject();
         result.add("tools", tools);
         return result;

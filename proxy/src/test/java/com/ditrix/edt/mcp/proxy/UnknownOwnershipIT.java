@@ -31,7 +31,7 @@ public class UnknownOwnershipIT
     private static final String SHARED = "SharedProject"; //$NON-NLS-1$
     private static final String WORKSPACE_A = "C:/workspaces/a"; //$NON-NLS-1$
     private static final String WORKSPACE_B = "C:/workspaces/b"; //$NON-NLS-1$
-    private static final String ECHO = "echo_port"; //$NON-NLS-1$
+    private static final String ECHO = FakeBackend.TOOL_ECHO_PORT;
 
     @Rule
     public final Timeout globalTimeout = Timeout.seconds(60);
@@ -137,17 +137,13 @@ public class UnknownOwnershipIT
 
     private static JsonObject project(String name)
     {
-        return ProxyRoutingIT.projectArgs(name);
+        return McpTestClient.projectArgs(name);
     }
 
     /** Calls a tool through the proxy and returns the response body. */
     private String call(String tool, JsonObject arguments)
     {
-        JsonObject params = new JsonObject();
-        params.addProperty("name", tool); //$NON-NLS-1$
-        params.add("arguments", arguments); //$NON-NLS-1$
-        return RecordingExchange
-            .post(session, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":" + params + "}") //$NON-NLS-1$ //$NON-NLS-2$
+        return RecordingExchange.post(session, McpTestClient.toolCallRequest("1", tool, arguments)) //$NON-NLS-1$
             .handledBy(handler).body();
     }
 }
