@@ -166,13 +166,31 @@ public final class AdoptedPropertyRouter
         {
             return false;
         }
-        if (extension instanceof ConfigurationExtension
-            && state == MdClassExtensionPackage.Literals.MD_OBJECT_EXTENSION__SYNONYM)
+        if (!isStateDependent(extension, state))
         {
             return false;
         }
         Object value = extension.eGet(state);
         return value == null || value == MdPropertyState.NONE;
+    }
+
+    /**
+     * Whether a state feature of an extension block decides that the same-named native value is written -
+     * EDT's {@code MdExtXmlFormatter.isStateDependentFeature}, verbatim: every state does, except the synonym
+     * of a {@link ConfigurationExtension}. An extension root's synonym is the extension's own text: the
+     * formatter always writes it, and EDT offers no state for it at any runtime version - below 8.3.22 no
+     * synonym has a state, and from 8.3.22 on the property-type delegate answers an empty list for
+     * Configuration + synonym before it asks its table. It is the one exemption of the formatter; both facts
+     * are read from the bytecode of EDT 2026.2.2 (md.extension 4.2.2 and its delegates v8.3.8 - v8.5.1).
+     *
+     * @param extension the extension block that declares the state
+     * @param state the state feature of the block
+     * @return {@code false} for the one state EDT ignores
+     */
+    public static boolean isStateDependent(ObjectExtension extension, EStructuralFeature state)
+    {
+        return !(extension instanceof ConfigurationExtension
+            && state == MdClassExtensionPackage.Literals.MD_OBJECT_EXTENSION__SYNONYM);
     }
 
     /**

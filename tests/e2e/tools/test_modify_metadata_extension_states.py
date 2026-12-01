@@ -14,6 +14,11 @@ mainSectionCommandInterface / defaultRoles Extended. Before #1063 the read of th
     {state:"Checked"} puts the base's value back with the state;
   - keepMappingToExtendedConfigurationObjectsByIDs (issue #1062 item 2) is an ordinary value of an
     extension's root;
+  - an adopted OWNED form (Catalog.Catalog.Form.ItemForm) is addressed like any adopted object: its state
+    lives in the form's block in the owner's .mdo;
+  - a state that is not the state of a value in the .mdo is refused with its reason: the root's synonym (the
+    extension's own text, always written) and content kept in a file of its own (a form's 'form', the
+    command interfaces, the modules); so is an address that names no metadata object;
   - the refusals come before anything is written.
 
 Every test name contains "extension_states", so `--filter extension_states` selects the set. Each write
@@ -46,6 +51,9 @@ from harness import (
 )
 
 ROOT_MDO = "src/Configuration/Configuration.mdo"
+CATALOG_MDO = "src/Catalogs/Catalog/Catalog.mdo"
+ADOPTED_FORM = "Catalog.Catalog.Form.ItemForm"
+CONTENT = "(content in a file of its own)"
 MATCHING_CHECK = "md-ext-legacy-check-adopted-md-object-properties-matching"
 _BLOCK = re.compile(r'<extension xsi:type="mdclassExtension:ConfigurationExtension">(.*?)</extension>', re.S)
 KEEP = "keepMappingToExtendedConfigurationObjectsByIDs"
@@ -108,8 +116,14 @@ def test_extension_states_root_lists_each_controlled_property():
     if not re.search(r"\| Configuration \| usePurposes \| Checked: PersonalComputer \| PersonalComputer \| MATCH \|",
                      text):
         _fail("usePurposes is Checked and equal to the base's, so its row is a MATCH:\n%s" % text[:1500])
+    # Content the extension keeps in a file of its own is named, never read: its command interface is no
+    # "unresolved" reference and no "-".
+    for prop in ("commandInterface", "mainSectionCommandInterface"):
+        assert_contains(text, "| Configuration | %s | Extended: %s | %s | UNCHECKED |" % (prop, CONTENT, CONTENT),
+                        "%s is content of its own file" % prop)
     # A property without a state is not listed (anti-cheat: the list is not 'every property').
     assert_not_contains(text, "| Configuration | version |", "a property with no state is not a row")
+    assert_not_contains(text, "| Configuration | synonym |", "the root's synonym is the extension's own text")
     assert_no_diff("a read must not change the project")
 
 
@@ -259,6 +273,87 @@ def test_extension_states_extended_configuration_object_of_an_adopted_object():
             fixture_rel=TESTS_PROJECT_REL, ctx="Checked restores the link to the base object's UUID")
 
     _restoring("a mapping state write on an adopted language", body)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_extension_states_adopted_owned_form_is_addressed_like_any_adopted_object():
+    """An owned form's FQN has a form step the generic grammar lacks; a state call has to resolve it the way
+    the value write does (it answered "Node not found" before) and write the form's block in the owner's .mdo."""
+    def body():
+        base_mdo = read_fixture_file(PROJECT_REL, CATALOG_MDO)
+        found = re.search(r'<forms uuid="([0-9a-f-]{36})">\s*<name>ItemForm</name>', base_mdo)
+        if not found:
+            _fail("the base catalog's ItemForm must have a uuid: %r" % base_mdo[:800])
+        base_uuid = found.group(1)
+        mapped = 'extendedConfigurationObject="%s"' % base_uuid
+        before = poll_disk_contains_all(CATALOG_MDO, [mapped, "<form>Extended</form>"],
+                                        fixture_rel=TESTS_PROJECT_REL,
+                                        ctx="the adopted form is mapped to the base's and holds its content")
+        catalog_mapping = re.search(r'<mdclass:Catalog [^>]*extendedConfigurationObject="([0-9a-f-]{36})"', before)
+        if not catalog_mapping:
+            _fail("the adopted catalog itself is mapped to the base's: %r" % before[:600])
+        r = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": ADOPTED_FORM,
+                                     "properties": [{"name": "extendedConfigurationObject", "state": "None"}]})
+        _applied(r, ["extendedConfigurationObject"], "the form's mapping -> None")
+        assert_contains(_message(r), ADOPTED_FORM, "the answer names the form, not its owner")
+        poll_disk_contains_all(
+            CATALOG_MDO, ["<name>ItemForm</name>", "<form>Extended</form>", catalog_mapping.group(1)],
+            fixture_rel=TESTS_PROJECT_REL, ctx="None drops the form's mapping only: not its content state, "
+            "not the catalog's mapping", check=lambda t: base_uuid not in t)
+        back = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": ADOPTED_FORM,
+                                        "properties": [{"name": "extendedConfigurationObject", "state": "Checked"}]})
+        _applied(back, ["extendedConfigurationObject"], "the form's mapping -> Checked")
+        poll_disk_contains_all(CATALOG_MDO, [mapped, "<form>Extended</form>"], fixture_rel=TESTS_PROJECT_REL,
+                               ctx="Checked restores the link to the base form's UUID")
+
+    _restoring("a mapping state write on an adopted owned form", body)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_extension_states_that_are_not_the_state_of_a_value_are_refused():
+    """EDT's writer always keeps an extension root's synonym, and content of its own file was never in the
+    .mdo: an answer "None drops the value" would describe nothing EDT does, so none of the states is set."""
+    root = {"projectName": TESTS_PROJECT, "fqn": "Configuration"}
+    form = {"projectName": TESTS_PROJECT, "fqn": ADOPTED_FORM}
+
+    for state in ("None", "Checked"):
+        err = assert_error(call("modify_metadata", dict(root, properties=[{"name": "synonym", "state": state}])),
+                           "the root's synonym -> %s" % state)
+        assert_error_quality(err, names=["synonym"], suggests=["no control state", "always writes", "value"],
+                             ctx="the root's synonym is the extension's own text")
+        assert_not_contains(err, "drops", "no value is dropped for the root's synonym")
+
+    err = assert_error(call("modify_metadata", dict(root, properties=[{"name": "commandInterface", "state": "None"}])),
+                       "the root's command interface -> None")
+    assert_error_quality(err, names=["commandInterface"], suggests=["file of its own", "Nothing was changed"],
+                         ctx="a command interface is content, not a value")
+
+    err = assert_error(call("modify_metadata", dict(form, properties=[{"name": "form", "state": "None"}])),
+                       "an adopted form's content -> None")
+    assert_error_quality(err, names=["form", ADOPTED_FORM], suggests=["file of its own", "Nothing was changed"],
+                         ctx="a form's content is Form.form, not a value")
+
+    # An address that names no metadata object says so, instead of "Node not found".
+    err = assert_error(call("modify_metadata", {
+        "projectName": TESTS_PROJECT, "fqn": ADOPTED_FORM + ".Attribute.Object",
+        "properties": [{"name": "title", "state": "None"}]}), "a state on a form member")
+    assert_error_quality(err, names=["Attribute.Object"], suggests=["member of a form", "no control state"],
+                         ctx="a form member has no extension block")
+    assert_not_contains(err, "Node not found", "the form member is refused for what it is")
+
+    err = assert_error(call("modify_metadata", {
+        "projectName": TESTS_PROJECT, "fqn": "Catalog.Catalog.Predefined.Main",
+        "properties": [{"name": "description", "state": "None"}]}), "a state on a predefined item")
+    assert_error_quality(err, names=["Predefined.Main"], suggests=["predefined item", "'predefined'"],
+                         ctx="the state of predefined items is the owner's")
+
+    err = assert_error(call("modify_metadata", {
+        "projectName": TESTS_PROJECT, "fqn": "Catalog.Catalog.Form.NoSuchForm",
+        "properties": [{"name": "extendedConfigurationObject", "state": "None"}]}), "a state on a missing form")
+    assert_error_quality(err, names=["NoSuchForm"], suggests=["Catalog"], ctx="the missing form is named with its owner")
+
+    assert_no_diff("every refusal comes before anything is written")
+    assert_no_diff_rel(TESTS_PROJECT_REL, "the refused extension writes changed nothing")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

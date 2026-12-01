@@ -17,13 +17,18 @@ import java.util.List;
 import java.util.Map;
 
 import org.eclipse.emf.ecore.EEnum;
+import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
+import com._1c.g5.v8.dt.metadata.mdclass.CatalogForm;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.BasicFormExtension;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.CatalogExtension;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.ConfigurationExtension;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.MdClassExtensionFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
@@ -44,6 +49,17 @@ public class AdoptedPropertyStatesTest
     private static final EStructuralFeature COMPAT = MdClassPackage.Literals.CONFIGURATION__COMPATIBILITY_MODE;
     private static final EStructuralFeature INTERFACE = MdClassPackage.Literals.CONFIGURATION__INTERFACE_COMPATIBILITY_MODE;
     private static final EStructuralFeature LANGUAGE = MdClassPackage.Literals.CONFIGURATION__DEFAULT_LANGUAGE;
+    private static final EStructuralFeature SYNONYM = MdClassPackage.Literals.MD_OBJECT__SYNONYM;
+    private static final EStructuralFeature SESSION_MODULE = MdClassPackage.Literals.CONFIGURATION__SESSION_MODULE;
+    private static final EStructuralFeature COMMAND_INTERFACE =
+        MdClassPackage.Literals.CONFIGURATION__COMMAND_INTERFACE;
+    private static final EStructuralFeature FORM_CONTENT = MdClassPackage.Literals.BASIC_FORM__FORM;
+
+    /** A base reader for the calls that must not reach the base. */
+    private static final AdoptedPropertyStates.BaseReader NO_BASE = (project, adopted, features) ->
+    {
+        throw new AssertionError("no base value is read"); //$NON-NLS-1$
+    };
 
     private static List<JsonObject> props(String... json)
     {
@@ -750,5 +766,142 @@ public class AdoptedPropertyStatesTest
             Map.of("defaultLanguage", new AdoptedPropertyStates.Snap(null, "Russian", true))); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(Status.MATCH, AdoptedPropertyStates.stateRows(null, root, sameName).get(0).status());
         assertEquals(Status.MISMATCH, AdoptedPropertyStates.stateRows(null, root, otherName).get(0).status());
+    }
+
+    // ==================== states that are not the state of a value in the .mdo ====================
+
+    @Test
+    public void testTheSynonymOfAnExtensionRootHasNoStateToSetListOrRead()
+    {
+        // EDT's formatter always writes it and EDT offers no state for it: a state line that got into the
+        // block must not be answered with "the writer drops the value", whatever a provider would offer.
+        Configuration root = root(MdPropertyState.CHECKED);
+        ConfigurationExtension block = (ConfigurationExtension)root.getExtension();
+        block.setSynonym(MdPropertyState.CHECKED);
+        FakePlatform platform = platform().propertyTypes(SYNONYM, MdPropertyType.EXTENSIBLE,
+            MdPropertyType.CHECKABLE);
+        for (String state : List.of("None", "Checked", "Extended", "Notify")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            String refusal = plan(root, platform, NO_BASE, "synonym", state).error(); //$NON-NLS-1$
+            assertNotNull(state, refusal);
+            assertTrue(refusal, refusal.contains("'synonym' of Configuration has no control state") //$NON-NLS-1$
+                && refusal.contains("always writes its value") //$NON-NLS-1$
+                && refusal.contains("{name: 'synonym', value}") //$NON-NLS-1$
+                && refusal.contains("Nothing was changed")); //$NON-NLS-1$
+            assertFalse(refusal, refusal.contains("drops")); //$NON-NLS-1$
+        }
+        assertEquals(MdPropertyState.CHECKED, block.getSynonym());
+        assertFalse(AdoptedPropertyStates.stateFeatures(root).containsKey("synonym")); //$NON-NLS-1$
+        String listed = plan(root, platform, NO_BASE, "version", "None").error(); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(listed, listed.contains("compatibilityMode") && !listed.contains("synonym")); //$NON-NLS-1$ //$NON-NLS-2$
+        List<Row> rows = AdoptedPropertyStates.stateRows(null, root, baseHolding(literal(COMPAT, 1)));
+        assertEquals(List.of("compatibilityMode"), rows.stream().map(Row::property).toList()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheSynonymOfAnyOtherAdoptedObjectKeepsItsState()
+    {
+        // The exemption is the root's alone: EDT's formatter does drop the synonym of an adopted catalog.
+        Catalog catalog = MdClassFactory.eINSTANCE.createCatalog();
+        catalog.setObjectBelonging(ObjectBelonging.ADOPTED);
+        CatalogExtension block = MdClassExtensionFactory.eINSTANCE.createCatalogExtension();
+        block.setSynonym(MdPropertyState.EXTENDED);
+        catalog.setExtension(block);
+        assertTrue(AdoptedPropertyRouter.isStateDependent(block,
+            block.eClass().getEStructuralFeature("synonym"))); //$NON-NLS-1$
+        Configuration root = root(MdPropertyState.CHECKED);
+        assertFalse(AdoptedPropertyRouter.isStateDependent(root.getExtension(),
+            root.getExtension().eClass().getEStructuralFeature("synonym"))); //$NON-NLS-1$
+        assertTrue(AdoptedPropertyRouter.isStateDependent(root.getExtension(),
+            root.getExtension().eClass().getEStructuralFeature("compatibilityMode"))); //$NON-NLS-1$
+
+        AdoptedPropertyStates.Plan plan = AdoptedPropertyStates.plan(null, catalog, "Catalog.Goods", //$NON-NLS-1$
+            Version.V8_3_24, AdoptedPropertyStates.parse(props("{name:'synonym', state:'None'}")).requests(), //$NON-NLS-1$
+            new FakePlatform(), NO_BASE);
+        assertNull(plan.error(), plan.error());
+        assertTrue(plan.notes().get(0), plan.notes().get(0).contains("is now None") //$NON-NLS-1$
+            && plan.notes().get(0).contains("drops the stored value")); //$NON-NLS-1$
+        AdoptedPropertyStates.apply(null, catalog, plan, new FakeAccess(), NO_BASE);
+        assertEquals(MdPropertyState.NONE, block.getSynonym());
+        assertTrue(AdoptedPropertyRouter.wouldDrop(catalog, SYNONYM));
+    }
+
+    @Test
+    public void testAStateOfContentInAFileOfItsOwnIsNotSet()
+    {
+        // A module or a command interface is never in the .mdo: there is no value for None to drop or for
+        // Extended to keep, and the state has to agree with the files EDT manages.
+        Configuration root = root(MdPropertyState.CHECKED);
+        ConfigurationExtension block = (ConfigurationExtension)root.getExtension();
+        block.setSessionModule(MdPropertyState.EXTENDED);
+        FakePlatform platform = platform().propertyTypes(SESSION_MODULE, MdPropertyType.EXTENSIBLE)
+            .propertyTypes(COMMAND_INTERFACE, MdPropertyType.EXTENSIBLE);
+        String none = plan(root, platform, NO_BASE, "sessionModule", "None").error(); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull(none);
+        assertTrue(none, none.contains("'sessionModule' of Configuration is content the extension keeps in a " //$NON-NLS-1$
+            + "file of its own") && none.contains("Nothing was changed")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(none, none.contains("drops")); //$NON-NLS-1$
+        String extended = plan(root, platform, NO_BASE, "commandInterface", "Extended").error(); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull(extended);
+        assertTrue(extended, extended.contains("'commandInterface' of Configuration is content")); //$NON-NLS-1$
+        assertEquals(MdPropertyState.EXTENDED, block.getSessionModule());
+        assertEquals(MdPropertyState.NONE, block.getCommandInterface());
+        // the list a refusal offers holds the states a call can set, so no content
+        String listed = plan(root, platform, NO_BASE, "version", "None").error(); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(listed, listed.contains("compatibilityMode") && !listed.contains("sessionModule") //$NON-NLS-1$ //$NON-NLS-2$
+            && !listed.contains("commandInterface")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheRowsNameContentAndNeverReadIt()
+    {
+        Configuration root = root(MdPropertyState.NONE);
+        ((ConfigurationExtension)root.getExtension()).setCommandInterface(MdPropertyState.EXTENDED);
+        List<Row> rows = AdoptedPropertyStates.stateRows(null, root, baseHolding(literal(COMPAT, 1)));
+        assertEquals(1, rows.size());
+        assertEquals("commandInterface", rows.get(0).property()); //$NON-NLS-1$
+        assertEquals("Extended: " + AdoptedPropertyStates.CONTENT_TEXT, rows.get(0).controlled()); //$NON-NLS-1$
+        assertEquals(AdoptedPropertyStates.CONTENT_TEXT, rows.get(0).base());
+        assertEquals(Status.UNCHECKED, rows.get(0).status());
+        // reading the feature would load the form, the module, the rights it stands for
+        EObject untouchable = (EObject)java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[] { EObject.class }, (proxy, method, args) ->
+            {
+                throw new AssertionError("content is not read: " + method.getName()); //$NON-NLS-1$
+            });
+        assertEquals(AdoptedPropertyStates.CONTENT_TEXT,
+            AdoptedPropertyStates.snapshot(untouchable, FORM_CONTENT).text());
+        assertFalse(AdoptedPropertyStates.snapshot(untouchable, SESSION_MODULE).comparable());
+    }
+
+    @Test
+    public void testAnAdoptedFormSetsTheStateOfItsMappingAndRefusesTheStateOfItsContent()
+    {
+        CatalogForm form = MdClassFactory.eINSTANCE.createCatalogForm();
+        form.setName("ItemForm"); //$NON-NLS-1$
+        form.setObjectBelonging(ObjectBelonging.ADOPTED);
+        BasicFormExtension block = MdClassExtensionFactory.eINSTANCE.createBasicFormExtension();
+        block.setExtendedConfigurationObject(MdPropertyState.CHECKED);
+        block.setForm(MdPropertyState.EXTENDED);
+        form.setExtension(block);
+        String fqn = "Catalog.Goods.Form.ItemForm"; //$NON-NLS-1$
+        FakePlatform platform = new FakePlatform().propertyTypes(FORM_CONTENT, MdPropertyType.EXTENSIBLE);
+
+        AdoptedPropertyStates.Plan mapping = AdoptedPropertyStates.plan(null, form, fqn, Version.V8_3_24,
+            AdoptedPropertyStates.parse(props("{name:'extendedConfigurationObject', state:'None'}")).requests(), //$NON-NLS-1$
+            platform, NO_BASE);
+        assertNull(mapping.error(), mapping.error());
+        assertEquals(List.of("extendedConfigurationObject"), mapping.changedNames()); //$NON-NLS-1$
+        FakeAccess access = new FakeAccess();
+        AdoptedPropertyStates.apply(null, form, mapping, access, NO_BASE);
+        assertEquals(List.of("setPropertyState extendedConfigurationObject NONE"), access.calls); //$NON-NLS-1$
+        assertEquals(MdPropertyState.NONE, AdoptedPropertyRouter.stateOf(form, MAPPING));
+
+        String content = AdoptedPropertyStates.plan(null, form, fqn, Version.V8_3_24,
+            AdoptedPropertyStates.parse(props("{name:'form', state:'None'}")).requests(), platform, NO_BASE).error(); //$NON-NLS-1$
+        assertNotNull(content);
+        assertTrue(content, content.contains("'form' of " + fqn + " is content the extension keeps in a file of " //$NON-NLS-1$ //$NON-NLS-2$
+            + "its own")); //$NON-NLS-1$
+        assertEquals(MdPropertyState.EXTENDED, block.getForm());
     }
 }

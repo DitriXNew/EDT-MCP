@@ -1438,29 +1438,13 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                 return () -> current.error;
             }
             MetadataScope scope = headless ? current.scope : preparationScope(ctx);
-            MetadataNodeResolver.MetadataNode node;
-            String fqn;
-            ConfigurationRoot.Resolution root = ConfigurationRoot.resolve(scope, args.fqn);
-            if (root != null)
+            ResolvedTarget resolved = resolveStateTarget(scope, args.fqn, normFqn);
+            if (resolved.error != null)
             {
-                if (root.error != null)
-                {
-                    return () -> ToolResult.error(root.error).toJson();
-                }
-                node = root.node;
-                fqn = ConfigurationRoot.FQN;
+                return () -> resolved.error;
             }
-            else
-            {
-                ResolvedTarget resolved = resolveModifyTarget(scope, args.fqn, normFqn);
-                if (resolved.error != null)
-                {
-                    return () -> resolved.error;
-                }
-                node = resolved.node;
-                fqn = resolved.normFqn;
-            }
-            final String targetFqn = fqn;
+            MetadataNodeResolver.MetadataNode node = resolved.node;
+            final String targetFqn = resolved.normFqn;
             MdObject target = node.object;
             String[] parts = targetFqn.split("\\."); //$NON-NLS-1$
             BmFetchPlan fetch = resolveBmFetchPlan(scope, node, target, parts);
@@ -1538,6 +1522,67 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                     TypeChangeDefaults.Reset.NONE, plan.notes());
             };
         });
+    }
+
+    /**
+     * Resolves the object a property-state call addresses (issues #1063 / #1062) through the resolver the
+     * value write of the same kind of address uses, in the order {@link #executeOnUiThread} dispatches them:
+     * the configuration root ({@link ConfigurationRoot#resolve}), an owned form's metadata object
+     * ({@link MetadataNodeResolver#formNode}, as {@link #routeOwnedForm} and {@link #resolveGenericWriteNode}
+     * find it - a state lives in the extension block of that object, never in {@code Form.form}), then
+     * everything {@link #resolveModifyTarget} reaches: a top object, its members at any depth, a common form,
+     * a nested subsystem by its chain. The addresses of the other dispatches name no metadata object - a form
+     * member and an XDTO package member live in content that has no extension block, a predefined item keeps
+     * one state of the whole item ({@code PredefinedItemPropertyState}), not a state per property - and are
+     * refused with that reason, not with the generic "Node not found". Package-visible for tests.
+     *
+     * @param scope the resolution root
+     * @param fqn the address as the caller wrote it
+     * @param normFqn the normalized address
+     * @return the node and the address to go on with, or the refusal
+     */
+    static ResolvedTarget resolveStateTarget(MetadataScope scope, String fqn, String normFqn)
+    {
+        ConfigurationRoot.Resolution root = ConfigurationRoot.resolve(scope, fqn);
+        if (root != null)
+        {
+            return root.error != null ? ResolvedTarget.notFound(ToolResult.error(root.error).toJson())
+                : ResolvedTarget.of(root.node, ConfigurationRoot.FQN);
+        }
+        if (FormElementWriter.parse(normFqn) != null)
+        {
+            return stateAddressRefusal(fqn, "a member of a form (an item, an attribute, a command or a handler)", //$NON-NLS-1$
+                "it lives in the form's content (Form.form), which has no extension block", //$NON-NLS-1$
+                "The adopted form itself has states: address 'Type.Name.Form.FormName'."); //$NON-NLS-1$
+        }
+        String formPath = FormElementWriter.parseFormPath(normFqn);
+        if (shouldDispatchFormRoot(formPath, null, List.of()))
+        {
+            MetadataNodeResolver.MetadataNode form = MetadataNodeResolver.formNode(scope, formPath);
+            return form == null ? ResolvedTarget.notFound(formRootNotFoundError(formPath))
+                : ResolvedTarget.of(form, normFqn);
+        }
+        if (PredefinedWriter.parseRef(normFqn) != null)
+        {
+            return stateAddressRefusal(fqn, "a predefined item", //$NON-NLS-1$
+                "its block keeps one state of the whole item, not a None / Checked / Extended / Notify state " //$NON-NLS-1$
+                    + "per property", //$NON-NLS-1$
+                "The state of the whole list is the owner's: {name: 'predefined', state} on 'Type.Name'."); //$NON-NLS-1$
+        }
+        if (XdtoWriter.parseMemberRef(normFqn) != null)
+        {
+            return stateAddressRefusal(fqn, "a member of an XDTO package (an object type or a property)", //$NON-NLS-1$
+                "it lives in the package's content (Package.xdto), which has no extension block", //$NON-NLS-1$
+                "The adopted package itself has states: address 'XDTOPackage.Name'."); //$NON-NLS-1$
+        }
+        return resolveModifyTarget(scope, fqn, normFqn);
+    }
+
+    /** The refusal of a property-state call on an address that names no metadata object. */
+    private static ResolvedTarget stateAddressRefusal(String fqn, String kind, String why, String instead)
+    {
+        return ResolvedTarget.notFound(ToolResult.error("'" + fqn + "' is " + kind + ": " + why //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + ", so it has no control state to set here. " + instead + NOTHING_CHANGED).toJson()); //$NON-NLS-1$
     }
 
     /**

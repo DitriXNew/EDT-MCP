@@ -65,6 +65,22 @@ import com.google.gson.JsonObject;
  * <li>a Checked value that differs from the base's is a CRITICAL_DATA_INTEGRITY issue of EDT's extension
  * validator, so Checked is only written after the base value was copied in.</li>
  * </ul>
+ *
+ * <p>Two kinds of state in a block are NOT the state of a value in the {@code .mdo}, so what is said above
+ * does not hold for them and a call that names one is refused with the reason ({@link #notAValueState});
+ * both are read from the model and the bytecode of EDT 2026.2.2 (MdClass.xcore, md.extension 4.2.2):</p>
+ * <ul>
+ * <li>the synonym of an extension's ROOT: {@code MdExtXmlFormatter.isStateDependentFeature} exempts it, so its
+ * value is always written, and EDT offers no state for it ({@link AdoptedPropertyRouter#isStateDependent}).
+ * It is no state of the root at all here: not listed, not read, not set;</li>
+ * <li>CONTENT the extension keeps in a file of its own - every native feature the model declares
+ * {@code transient} ({@code @ExternalProperty}): the modules, a form's {@code form}, a template's
+ * {@code template}, a role's {@code rights}, the command interfaces, the home page work area, a flowchart, a
+ * style, an XDTO {@code package}, a common picture's {@code picture}. Nothing of it is in the {@code .mdo},
+ * so the formatter has no value to drop: the state only records that the extension holds that content, and
+ * EDT sets it when the content is adopted or removed. Such a state is listed by the rows (without reading
+ * the content) and is not set here.</li>
+ * </ul>
  */
 public final class AdoptedPropertyStates
 {
@@ -267,6 +283,10 @@ public final class AdoptedPropertyStates
      * The properties of {@code owner} that have a state in its extension block: the state feature (by
      * the property's name) in declaration order.
      *
+     * <p>The name has to match exactly, as EDT's formatter looks it up ({@code toolTip} does not find a
+     * block's {@code tooltip}), and the one state the formatter ignores - the synonym of an extension's root
+     * ({@link AdoptedPropertyRouter#isStateDependent}) - is no state of the object.</p>
+     *
      * @param owner the adopted object
      * @return property name to the state feature; empty without an extension block
      */
@@ -279,13 +299,70 @@ public final class AdoptedPropertyStates
             for (EAttribute attribute : extension.eClass().getEAllAttributes())
             {
                 if (attribute.getEType() == MdClassExtensionTypePackage.Literals.MD_PROPERTY_STATE
-                    && owner.eClass().getEStructuralFeature(attribute.getName()) != null)
+                    && owner.eClass().getEStructuralFeature(attribute.getName()) != null
+                    && AdoptedPropertyRouter.isStateDependent(extension, attribute))
                 {
                     states.put(attribute.getName(), attribute);
                 }
             }
         }
         return states;
+    }
+
+    /**
+     * Whether a native feature is content the extension keeps in a file of its own: the model declares it
+     * {@code transient}, so its value is never part of the {@code .mdo} and reading it would load that file.
+     */
+    static boolean isContent(EStructuralFeature feature)
+    {
+        return feature.isTransient();
+    }
+
+    /** The properties of {@code owner} whose state a call may set: the states of values, in declaration order. */
+    private static String settableNames(MdObject owner, Map<String, EAttribute> states)
+    {
+        List<String> names = new ArrayList<>();
+        for (String name : states.keySet())
+        {
+            if (!isContent(owner.eClass().getEStructuralFeature(name)))
+            {
+                names.add(name);
+            }
+        }
+        return String.join(", ", names); //$NON-NLS-1$
+    }
+
+    /**
+     * Why the state of a property is not the state of a value in the {@code .mdo} - so "None drops the value",
+     * "Checked copies the base's" and "Extended keeps a value of its own" would describe nothing EDT does -
+     * or {@code null} when it is. See the class comment for the two kinds.
+     *
+     * @param target the adopted object
+     * @param fqn its address, for the message
+     * @param feature the native feature the request names
+     * @return the reason, ready to follow "Property states were not changed: ", or {@code null}
+     */
+    static String notAValueState(MdObject target, String fqn, EStructuralFeature feature)
+    {
+        ObjectExtension extension = target.getExtension();
+        EStructuralFeature state = extension == null ? null
+            : extension.eClass().getEStructuralFeature(feature.getName());
+        if (state != null && !AdoptedPropertyRouter.isStateDependent(extension, state))
+        {
+            return "'" + feature.getName() + "' of " + fqn + " has no control state: the synonym of an " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "extension's root is the extension's own text, EDT offers no state for it and always writes " //$NON-NLS-1$
+                + "its value to the .mdo, whatever the block holds. Set the text with {name: '" //$NON-NLS-1$
+                + feature.getName() + "', value}. Nothing was changed."; //$NON-NLS-1$
+        }
+        if (state != null && isContent(feature))
+        {
+            return "'" + feature.getName() + "' of " + fqn + " is content the extension keeps in a file of its " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "own (a module, a form, a template, rights, a command interface, ...), not a value in the " //$NON-NLS-1$
+                + ".mdo. Its state records whether the extension holds that content, and EDT sets it when the " //$NON-NLS-1$
+                + "content is adopted or removed; setting the state alone would leave it disagreeing with the " //$NON-NLS-1$
+                + "files. Nothing was changed."; //$NON-NLS-1$
+        }
+        return null;
     }
 
     private static MdPropertyState currentState(MdObject owner, EAttribute stateFeature)
@@ -439,14 +516,20 @@ public final class AdoptedPropertyStates
         if (feature == null)
         {
             return failed(request, "'" + name + "' is not a property of " + fqn + ". Properties of it that have a " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + "state: " + String.join(", ", states.keySet()) + ". Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "state: " + settableNames(target, states) + ". Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        // Before any state is judged, None included: a state that is not the state of a value in the .mdo.
+        String notAValue = notAValueState(target, fqn, feature);
+        if (notAValue != null)
+        {
+            return failed(request, notAValue);
         }
         EAttribute stateFeature = states.get(feature.getName());
         if (stateFeature == null)
         {
             return failed(request, "'" + feature.getName() + "' of " + fqn + " has no control state in its " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + "extension block, so it cannot be set. Properties of it that have a state: " //$NON-NLS-1$
-                + String.join(", ", states.keySet()) + ". Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$
+                + settableNames(target, states) + ". Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         MdPropertyState current = currentState(target, stateFeature);
         if (request.state() == MdPropertyState.NONE)
@@ -758,7 +841,9 @@ public final class AdoptedPropertyStates
     /**
      * The state rows of an adopted object: one per property whose state is not None - Checked ones compared
      * with the base configuration's value (MATCH / MISMATCH), the others listed with the base value
-     * (UNCHECKED). Run it in the read boundary of the extension's model.
+     * (UNCHECKED). A state of content the extension keeps in a file of its own is listed with
+     * {@link #CONTENT_TEXT} on both sides - the content is not read - and the synonym of an extension's root
+     * is no row ({@link #stateFeatures}). Run it in the read boundary of the extension's model.
      *
      * @param project the extension project
      * @param owner the adopted object
@@ -816,9 +901,20 @@ public final class AdoptedPropertyStates
 
     // ================================ values ================================
 
-    /** One property of an object as {@link Snap}; only a single-valued attribute or reference compares. */
+    /** How the rows show a property that is content of its own file: it is never read. */
+    static final String CONTENT_TEXT = "(content in a file of its own)"; //$NON-NLS-1$
+
+    /**
+     * One property of an object as {@link Snap}; only a single-valued attribute or reference compares.
+     * Content of its own file ({@link #isContent}) is named, not read: {@code eGet} would load the module,
+     * the form or the rights the feature stands for.
+     */
     static Snap snapshot(EObject object, EStructuralFeature feature)
     {
+        if (isContent(feature))
+        {
+            return new Snap(null, CONTENT_TEXT, false);
+        }
         if (feature.isMany())
         {
             return manySnapshot(object, feature);
