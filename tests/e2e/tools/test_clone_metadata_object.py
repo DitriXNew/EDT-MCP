@@ -1239,6 +1239,26 @@ def _ext_details(fqn):
     return result.text
 
 
+def _source_state():
+    """Every file of the source project with its digest, taken after a test's own seeding: assert_no_diff
+    compares with HEAD and would count the seeded objects, and git status folds a new folder inside an
+    untracked one, so a clone written into the source next to the seeded object would not show there."""
+    root = os.path.join(REPO_ROOT, *PROJECT_REL.split("/"))
+    state = {}
+    for folder, _dirs, files in os.walk(root):
+        for name in files:
+            path = os.path.join(folder, name)
+            with open(path, "rb") as stream:
+                state[os.path.relpath(path, root)] = hashlib.sha256(stream.read()).hexdigest()
+    return state
+
+
+def _assert_source_unchanged(before, ctx):
+    after = _source_state()
+    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    assert not changed, "%s: %s" % (ctx, changed[:20])
+
+
 def _adopt(fqn, ctx):
     assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": fqn, "extensionProjectName": TESTS_PROJECT}), ctx)
     wait_for_project_ready()
@@ -1263,6 +1283,7 @@ def test_clone_common_command_into_the_extension_keeps_module_group_and_paramete
         # Catalog.Catalog is adopted in the extension already; the group is adopted here.
         _adopt("CommandGroup.E2ECrossGroupOk", "adopt the command group into the extension")
         settle_or_fail("the cross-project command clone")
+        source_before = _source_state()
         scope = {"fqn": source, "newName": "tests_E2ECrossCmdOk", "targetProjectName": TESTS_PROJECT}
         preview = _settled_cross_preview(PROJECT, **scope)
         assert preview["selectedTransfers"] == [], preview
@@ -1270,7 +1291,7 @@ def test_clone_common_command_into_the_extension_keeps_module_group_and_paramete
         assert "next to the source" not in preview["warning"], "the same-project warning does not apply: %r" % preview
         data = _cross_apply(PROJECT, preview, TESTS_PROJECT, **scope)
         assert data["fqn"] == "CommonCommand.tests_E2ECrossCmdOk", data
-        assert_no_diff("a clone into the extension must not touch the source project")
+        _assert_source_unchanged(source_before, "a clone into the extension must not touch the source project")
         assert _read_bytes("src/" + module) == source_bytes, "the source module is unchanged"
 
         # Disk of the destination first, then an independent reader.
@@ -1304,6 +1325,7 @@ def test_clone_functional_option_into_the_extension_keeps_location_and_content()
         source_bytes = _read_bytes("src/FunctionalOptions/E2EFoOk/E2EFoOk.mdo")
         _adopt("Constant.E2EFoOkFlag", "adopt the storage constant into the extension")
         settle_or_fail("the cross-project option clone")
+        source_before = _source_state()
 
         # The base configuration has SessionParameter.SessionParameter and the extension does not.
         extension_before = _ext_state()
@@ -1319,7 +1341,7 @@ def test_clone_functional_option_into_the_extension_keeps_location_and_content()
         assert "same storage" not in preview["warning"], "the same-project warning does not apply: %r" % preview
         data = _cross_apply(PROJECT, preview, TESTS_PROJECT, **scope)
         assert data["fqn"] == "FunctionalOption.tests_E2EFoOk", data
-        assert_no_diff("a clone into the extension must not touch the source project")
+        _assert_source_unchanged(source_before, "a clone into the extension must not touch the source project")
         assert _read_bytes("src/FunctionalOptions/E2EFoOk/E2EFoOk.mdo") == source_bytes, "the source is unchanged"
 
         root = _ext_xml("src/FunctionalOptions/tests_E2EFoOk/tests_E2EFoOk.mdo")
