@@ -47,9 +47,12 @@ public final class BootstrapBuild
                 { add(jar, classes.relativize(path).toString().replace('\\', '/'), Files.readAllBytes(path)); }
             }
             add(jar, "bootstrap-catalog.json", catalog.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            for (String name : List.of("ToolResult", "GsonProvider", "WireIds"))
+            // The bridge's classes outside ipc/, each with everything it needs: none may reach OSGi or Eclipse.
+            for (String name : List.of("protocol/ToolResult", "protocol/GsonProvider", "protocol/WireIds",
+                "protocol/McpKeys", "protocol/jsonrpc/ToolCallResult", "protocol/jsonrpc/ToolCallResult$ContentItem",
+                "protocol/jsonrpc/ToolCallResult$ResourceInfo", "utils/OutputSizeGuard"))
             {
-                String resource = "com/ditrix/edt/mcp/server/protocol/" + name + ".class";
+                String resource = "com/ditrix/edt/mcp/server/" + name + ".class";
                 add(jar, resource, Files.readAllBytes(classes.resolve(resource)));
             }
             add(jar, "META-INF/LICENSE-gson.txt", Files.readAllBytes(Path.of(args[3], "APACHE-2.0.txt")));

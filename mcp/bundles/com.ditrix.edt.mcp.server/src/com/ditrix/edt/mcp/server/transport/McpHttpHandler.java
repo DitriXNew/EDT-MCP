@@ -429,11 +429,14 @@ public class McpHttpHandler implements HttpHandler
             sessionCapabilities = sessionCapabilities.withPlainTextMode(plainTextMode);
         }
 
-        if (request != null && McpConstants.METHOD_CANCELLED.equals(request.getMethod()))
+        // A message that is not JSON-RPC 2.0 cancels nothing, here as on IPC and stdio: it falls through to the
+        // dispatch below, which answers it as the invalid request it is.
+        if (request != null && McpConstants.METHOD_CANCELLED.equals(request.getMethod())
+            && McpConstants.JSONRPC_VERSION.equals(request.getJsonrpc()))
         {
             // Only a call of the presenting session can be cancelled: its request ids are its own.
             server.cancelToolCall(presentedSessionId, request.getCancelledRequestId());
-            exchange.sendResponseHeaders(202, -1);
+            HttpTransport.sendEmpty202(exchange);
             return false;
         }
 
@@ -456,7 +459,7 @@ public class McpHttpHandler implements HttpHandler
             if (response == null)
             {
                 Activator.logInfo("MCP notification processed, returning 202"); //$NON-NLS-1$
-                exchange.sendResponseHeaders(202, -1);
+                HttpTransport.sendEmpty202(exchange);
                 return false;
             }
 
@@ -530,7 +533,7 @@ public class McpHttpHandler implements HttpHandler
         if (lifetime != null && admission == null)
         {
             new ToolCallResponder.Http(exchange, acceptsSse, eventIdCounter)
-                .send(InterruptibleToolExecutor.shuttingDownResponse(requestId, sessionCapabilities));
+                .send(protocolHandler.shuttingDownResponse(requestId, request.getToolName(), sessionCapabilities));
             return false;
         }
         try

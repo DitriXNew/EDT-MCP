@@ -550,6 +550,32 @@ public class BootstrapPackagingTest extends StdioTestSupport
             Class<?> results = Class.forName("com.ditrix.edt.mcp.server.protocol.ToolResult", true, loader);
             Object refusal = results.getMethod("error", String.class).invoke(null, "refused");
             assertTrue(String.valueOf(results.getMethod("toJson").invoke(refusal)).contains("refused"));
+
+            // The bridge itself, driven the way its reader drives it: the refusal of a tool call goes through
+            // the shared result builder, and a cancellation is recognised by a name that lives in a class the
+            // jar does not carry - it must have been compiled in, not looked up.
+            Class<?> bridge = Class.forName("com.ditrix.edt.mcp.server.ipc.StdioBootstrap", true, loader);
+            Class<?> json = Class.forName("com.google.gson.JsonElement", true, loader);
+            Object noId = Class.forName("com.google.gson.JsonNull", true, loader).getField("INSTANCE").get(null);
+            String refused = (String)bridge.getMethod("toolError", json, String.class).invoke(null, noId, "refused");
+            assertTrue(refused, refused.contains("\"isError\":true") && refused.contains("refused"));
+            Class<?> registries = Class.forName("com.ditrix.edt.mcp.server.ipc.StdioBootstrap$RegistryProvider", true, loader);
+            Class<?> starter = Class.forName("com.ditrix.edt.mcp.server.ipc.StartupCoordinator$Starter", true, loader);
+            java.lang.reflect.InvocationHandler unused = (proxy, method, arguments) -> {
+                throw new IllegalStateException("no EDT in this test");
+            };
+            Object catalog = Class.forName("com.google.gson.JsonParser", true, loader)
+                .getMethod("parseString", String.class).invoke(null, "{}");
+            var written = new ByteArrayOutputStream();
+            Object instance = bridge.getConstructor(registries, starter, OutputStream.class,
+                Class.forName("com.google.gson.JsonObject", true, loader)).newInstance(
+                    java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[] { registries }, unused),
+                    java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[] { starter }, unused), written, catalog);
+            var accept = bridge.getMethod("accept", String.class);
+            accept.invoke(instance, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}");
+            accept.invoke(instance, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"ping\"}");
+            assertTrue(written.toString(StandardCharsets.UTF_8), written.toString(StandardCharsets.UTF_8).contains("\"id\":8"));
+            bridge.getMethod("close").invoke(instance);
         }
     }
 }

@@ -21,12 +21,17 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CompletableFuture;
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.WireIds;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolCallResult;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
@@ -49,8 +54,26 @@ public final class StdioBootstrap implements AutoCloseable
         Thread t = new Thread(r, "edt-mcp-attach"); t.setDaemon(true); return t;
     });
     private final AtomicBoolean attaching = new AtomicBoolean();
+    /** How many requests of this client may be outstanding at once: sent to EDT, or waiting for it to be attached. */
+    private static final int MAX_OUTSTANDING = 128;
     private record Pending(JsonElement id, boolean toolCall, JsonFrames.Socket owner) { }
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
+    /** A tool call that arrived while no EDT was attached; see {@link #awaitAttach}. Its timeout is guarded by {@link #waiting}. */
+    private static final class Waiting
+    {
+        final JsonObject request; final JsonElement id; final String told; final CompletableFuture<String> prepared;
+        ScheduledFuture<?> timeout;
+        Waiting(JsonObject request, JsonElement id, String told, CompletableFuture<String> prepared)
+        { this.request = request; this.id = id; this.told = told; this.prepared = prepared; }
+    }
+    /**
+     * The tool calls waiting for EDT to be attached, in arrival order. Its monitor guards every step that takes
+     * a request to EDT - parking it, dropping it for a cancellation, sending it - so a request is in exactly one
+     * place at a time, and requests reach EDT in the order they arrived.
+     */
+    private final java.util.ArrayDeque<Waiting> waiting = new java.util.ArrayDeque<>();
+    /** Ends the wait of a parked call after {@link #ATTACH_WAIT_MS}; a cancelled timeout is dropped at once. */
+    private final ScheduledThreadPoolExecutor attachTimeouts = attachTimeouts();
     /** The attached EDT connection, or null while none is attached. */
     private final AtomicReference<JsonFrames.Socket> connection = new AtomicReference<>();
     private volatile String status = "EDT is connecting. Retry the same call in about 2 seconds. No tool ran.";
@@ -134,9 +157,7 @@ public final class StdioBootstrap implements AutoCloseable
             try (var bootstrap = new StdioBootstrap(registries, new WindowsEdtStarter(install, workspace, configuration, headlessRequested(args)),
                 System.out, catalog, headlessRequested(args), deliveryMode))
             {
-                var input = new BufferedInputStream(System.in);
-                String frame;
-                try { while ((frame = JsonFrames.read(input)) != null) { bootstrap.accept(frame); } }
+                try { bootstrap.serve(new BufferedInputStream(System.in)); }
                 catch (IOException e)
                 { throw new IOException(withAdvice("MCP stdio transport failed: " + e.getMessage(),
                     "Check the client's stdio connection and newline-delimited UTF-8 JSON-RPC frames."), e); }
@@ -179,6 +200,19 @@ public final class StdioBootstrap implements AutoCloseable
         return null;
     }
 
+    /**
+     * Reads the client's frames until its stream ends. The thread that calls this is the bridge's one reader:
+     * nothing it does may wait for EDT, or the frame behind a call - its cancellation - is not read in time.
+     *
+     * @param input the client's stdin
+     * @throws IOException when the stream breaks or carries a malformed frame
+     */
+    public void serve(java.io.InputStream input) throws IOException
+    {
+        String frame;
+        while ((frame = JsonFrames.read(input)) != null) { accept(frame); }
+    }
+
     public void accept(String frame) throws IOException
     {
         JsonObject request;
@@ -210,16 +244,15 @@ public final class StdioBootstrap implements AutoCloseable
         if (method.equals("notifications/initialized")) { initialized = initialize != null; return; }
         if (id.isJsonNull())
         {
+            if (method.equals(McpConstants.METHOD_CANCELLED)) { relayCancellation(request); return; }
             JsonFrames.Socket current = connection.get();
-            String outgoing = method.equals("notifications/cancelled") ? cancellationFor(request, current) : frame;
-            if (current != null && outgoing != null)
-            { try { current.write(outgoing); } catch (IOException e) { disconnected(current); } }
+            if (current != null) { try { current.write(frame); } catch (IOException e) { disconnected(current); } }
             return;
         }
         if (method.equals("ping")) { send(success(id, new JsonObject())); return; }
         if (!initialized) { send(error(id, -32600, "Initialize this MCP connection first")); return; }
         JsonFrames.Socket current = connection.get();
-        if (current != null) { forward(request, id, current); return; }
+        if (current != null) { forwardInOrder(request, id, current); return; }
         if (method.equals("tools/list"))
         {
             JsonObject result = catalog.getAsJsonObject("tools").deepCopy();
@@ -247,53 +280,130 @@ public final class StdioBootstrap implements AutoCloseable
         for (var tool : catalog.getAsJsonObject("tools").getAsJsonArray("tools"))
         { known |= tool.getAsJsonObject().get("name").getAsString().equals(name); }
         if (!known) { send(error(id, -32601, "Unknown tool; use tools/list")); return; }
-        String refusal = status;
-        try { refusal = prepareConnection().get(ATTACH_WAIT_MS, TimeUnit.MILLISECONDS); }
-        catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e)
-        { /* No invocation is retained by preparation, and preparation sets the actionable refusal. */ }
-        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        current = connection.get();
-        if (current != null) { forward(request, id, current); }
-        else
+        awaitAttach(request, id);
+    }
+
+    /**
+     * Parks a tool call until EDT is attached, and returns: the thread that reads the client's stdin must stay
+     * free for what follows - above all the cancellation of this very call. A parked call ends in exactly one
+     * way, decided under the monitor of {@link #waiting}: cancelled (never sent, never answered), refused (the
+     * attach failed, or took longer than {@link #ATTACH_WAIT_MS}), or sent to EDT under its bridge id.
+     */
+    private void awaitAttach(JsonObject request, JsonElement id) throws IOException
+    {
+        CompletableFuture<String> prepared = prepareConnection();
+        synchronized (waiting)
         {
-            String failure = launchFailure;
-            send(toolError(id, failure != null ? failure : refusal));
+            JsonFrames.Socket current = connection.get();
+            if (current != null) { forwardInOrder(request, id, current); return; }
+            if (refusedOutstanding(id)) { return; }
+            Waiting call = new Waiting(request, id, status, prepared);
+            waiting.addLast(call);
+            try { call.timeout = attachTimeouts.schedule(() -> settle(call), ATTACH_WAIT_MS, TimeUnit.MILLISECONDS); }
+            catch (RuntimeException e) { settle(call); return; }
+        }
+        // The attach may have ended before the call was parked, and then found nothing to settle.
+        if (prepared.isDone()) { settleWaiting(); }
+    }
+
+    /** Sends a request to the attached EDT, behind every call that waited for this connection. */
+    private void forwardInOrder(JsonObject request, JsonElement id, JsonFrames.Socket current) throws IOException
+    {
+        synchronized (waiting) { settleWaiting(); forward(request, id, current); }
+    }
+
+    /** Ends the wait of every parked call, in arrival order. */
+    private void settleWaiting()
+    {
+        synchronized (waiting) { while (!waiting.isEmpty()) { settle(waiting.peekFirst()); } }
+    }
+
+    /** Sends a parked call to the attached EDT, or refuses it when none is attached. */
+    private void settle(Waiting call)
+    {
+        synchronized (waiting)
+        {
+            // Not parked any more: cancelled, or settled by the other of the attach's end and the timeout.
+            if (!waiting.remove(call)) { return; }
+            if (call.timeout != null) { call.timeout.cancel(false); }
+            JsonFrames.Socket current = connection.get();
+            try
+            {
+                if (current != null) { forward(call.request, call.id, current); return; }
+                String failure = launchFailure;
+                // What the attach said when it ended; the status at the call's arrival while it has not.
+                boolean said = call.prepared.isDone() && !call.prepared.isCompletedExceptionally();
+                send(toolError(call.id, failure != null ? failure : said ? call.prepared.join() : call.told));
+            }
+            catch (IOException e) { /* The client channel is gone; no one is left to tell. */ }
         }
     }
 
     /**
-     * {@code notifications/cancelled} names the client's request id, while EDT knows the call under
-     * the {@code request-<UUID>} key {@link #forward} gave it. Rewrites the id to that key and retires
-     * the pending entry: a cancelled request is never answered. {@code null} when no request of this
-     * connection is outstanding under that id - there is nothing to cancel.
+     * {@code notifications/cancelled} names the client's request id. A call still parked for the attach is
+     * dropped: never sent, never answered. One already sent is known to EDT under the {@code request-<UUID>}
+     * key {@link #forward} gave it: the id is rewritten to that key and the pending entry retired, so the
+     * cancelled request is never answered. Anything else names no outstanding request of this client.
      */
-    private String cancellationFor(JsonObject notification, JsonFrames.Socket current)
+    private void relayCancellation(JsonObject notification)
     {
         JsonObject params = notification.has("params") && notification.get("params").isJsonObject()
             ? notification.getAsJsonObject("params") : null;
-        if (current == null || params == null || !params.has("requestId")) { return null; }
+        if (params == null || !params.has("requestId")) { return; }
         // A JSON-RPC id is a string or a number; anything else names no request and is ignored here,
         // before canonicalization, so a malformed notification cannot stop the bridge.
         String clientId = WireIds.key(params.get("requestId"));
-        if (clientId == null) { return null; }
-        for (var entry : pending.entrySet())
+        if (clientId == null) { return; }
+        JsonFrames.Socket owner = null; String outgoing = null;
+        synchronized (waiting)
         {
-            Pending call = entry.getValue();
-            if (call.owner() == current && clientId.equals(WireIds.key(call.id())) && pending.remove(entry.getKey(), call))
+            for (var parked = waiting.iterator(); parked.hasNext();)
             {
-                JsonObject forwarded = notification.deepCopy();
-                forwarded.getAsJsonObject("params").addProperty("requestId", entry.getKey());
-                return forwarded.toString();
+                Waiting call = parked.next();
+                if (clientId.equals(WireIds.key(call.id)))
+                {
+                    parked.remove();
+                    if (call.timeout != null) { call.timeout.cancel(false); }
+                    return;
+                }
+            }
+            // Still under the monitor: a parked call becomes a pending one under it, never in between the two looks.
+            for (var entry : pending.entrySet())
+            {
+                Pending call = entry.getValue();
+                if (clientId.equals(WireIds.key(call.id())) && pending.remove(entry.getKey(), call))
+                {
+                    JsonObject forwarded = notification.deepCopy();
+                    forwarded.getAsJsonObject("params").addProperty("requestId", entry.getKey());
+                    outgoing = forwarded.toString(); owner = call.owner();
+                    break;
+                }
             }
         }
-        return null;
+        if (outgoing != null) { try { owner.write(outgoing); } catch (IOException e) { disconnected(owner); } }
     }
 
+    /**
+     * Answers a request this client may not add to its outstanding ones - sent to EDT, or waiting for it: one
+     * that repeats the id of another, or one too many. The caller holds {@link #waiting}.
+     *
+     * @return true when the request was answered with the refusal
+     */
+    private boolean refusedOutstanding(JsonElement id) throws IOException
+    {
+        String key = WireIds.key(id);
+        if (pending.values().stream().anyMatch(call -> WireIds.key(call.id()).equals(key))
+            || waiting.stream().anyMatch(call -> WireIds.key(call.id).equals(key)))
+        { send(error(id, -32600, "Duplicate outstanding request id")); return true; }
+        if (pending.size() + waiting.size() >= MAX_OUTSTANDING)
+        { send(error(id, -32000, "Too many outstanding EDT requests")); return true; }
+        return false;
+    }
+
+    /** Sends a request to EDT under an id of the bridge's own; the caller holds {@link #waiting}. */
     private void forward(JsonObject request, JsonElement id, JsonFrames.Socket current) throws IOException
     {
-        if (pending.values().stream().anyMatch(call -> WireIds.key(call.id()).equals(WireIds.key(id))))
-        { send(error(id, -32600, "Duplicate outstanding request id")); return; }
-        if (pending.size() >= 128) { send(error(id, -32000, "Too many outstanding EDT requests")); return; }
+        if (refusedOutstanding(id)) { return; }
         // EDT is given an id of the bridge's own: the answer comes back under it and is matched to the client's
         // id here, whatever that id is and whichever of the bridge's connections asked.
         String key = "request-" + UUID.randomUUID();
@@ -310,6 +420,8 @@ public final class StdioBootstrap implements AutoCloseable
         {
             preparation = new CompletableFuture<>();
             CompletableFuture<String> ready = preparation;
+            // Whatever the attach comes to, the calls parked for it are settled then.
+            ready.whenComplete((told, failure) -> settleWaiting());
             worker.execute(() -> attachOrStart(ready));
         }
         return preparation;
@@ -432,6 +544,17 @@ public final class StdioBootstrap implements AutoCloseable
     }
 
     private void send(String json) throws IOException { output.write(json); }
+    private static ScheduledThreadPoolExecutor attachTimeouts()
+    {
+        var timer = new ScheduledThreadPoolExecutor(1, r -> {
+            Thread t = new Thread(r, "edt-mcp-attach-wait"); t.setDaemon(true); return t;
+        });
+        timer.setRemoveOnCancelPolicy(true); timer.setKeepAliveTime(10, TimeUnit.SECONDS); timer.allowCoreThreadTimeOut(true);
+        return timer;
+    }
+    // The JSON-RPC envelope is written here rather than through JsonRpcResponse.success / .error, which it mirrors:
+    // that DTO goes through the null-omitting Gson, which would drop the "id":null an unreadable request must be
+    // answered with, and every null inside a result this bridge relays from its catalog.
     public static String success(JsonElement id, JsonElement result)
     {
         JsonObject response = envelope(id); response.add("result", result); return response.toString();
@@ -445,15 +568,14 @@ public final class StdioBootstrap implements AutoCloseable
     }
     public static String toolError(JsonElement id, String message)
     {
-        JsonObject text = new JsonObject(); text.addProperty("type", "text"); text.addProperty("text", ToolResult.error(message).toJson());
-        JsonArray content = new JsonArray(); content.add(text);
-        JsonObject result = new JsonObject(); result.addProperty("isError", true); result.add("content", content);
-        return success(id, result);
+        // The refusal payload in the text channel, flagged as an error and capped like every tool error text.
+        return success(id, GsonProvider.get().toJsonTree(ToolCallResult.errorText(ToolResult.error(message).toJson())));
     }
     @Override public void close()
     {
         closed = true;
         worker.shutdownNow();
+        attachTimeouts.shutdownNow();
         JsonFrames.Socket current = connection.get();
         if (current != null) { disconnected(current); }
     }

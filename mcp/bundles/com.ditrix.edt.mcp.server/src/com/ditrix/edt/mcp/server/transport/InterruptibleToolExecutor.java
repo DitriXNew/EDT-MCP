@@ -21,16 +21,11 @@ import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.history.McpCallHistory;
 import com.ditrix.edt.mcp.server.history.McpCallHistory.CallCapture;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
-import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.InFlightToolCalls;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
-import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
-import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
-import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolCallResult;
-import com.google.gson.JsonParser;
 
 /**
  * Starts a {@code tools/call} on its own worker thread and returns at once; the call's
@@ -172,7 +167,7 @@ public class InterruptibleToolExecutor
             if (!server.reserveDeferredExchange())
             {
                 if (call.selectNotStarted(
-                    notStartedText(toolName, "EDT is still answering too many earlier tool calls"))) //$NON-NLS-1$
+                    notStartedText(toolName, "EDT is still answering too many earlier tool calls", admission))) //$NON-NLS-1$
                 {
                     call.deliver();
                 }
@@ -246,7 +241,7 @@ public class InterruptibleToolExecutor
             default:
                 if (call.selectNotStarted(notStartedText(toolName, String.format(
                     "all %d execution slots are taken and %d more calls are already waiting", //$NON-NLS-1$
-                    admission.permits(), admission.queueLimit()))))
+                    admission.permits(), admission.queueLimit()), admission)))
                 {
                     server.deliverLater(call);
                 }
@@ -279,10 +274,7 @@ public class InterruptibleToolExecutor
                 // Its endpoint closed first - the listener stopped, the connection went away - and is ending its
                 // calls: this one must not begin its operation after that, in whatever order the close reaches it.
                 // The permit goes on to the next call, which ends the same way if it belongs to that endpoint.
-                if (call.select(Outcome.ABORTED, null))
-                {
-                    server.deliverLater(call);
-                }
+                server.endToolCall(call, Outcome.ABORTED);
                 releasePermit.run();
                 closeExecution.run();
                 return;
@@ -351,7 +343,7 @@ public class InterruptibleToolExecutor
             // Only a call still in the queue: one taken out of it has been launched or has ended otherwise.
             if (admission.remove(call) && call.selectNotStarted(notStartedText(toolName, String.format(
                 "it waited %d s and none of the %d execution slots became free", //$NON-NLS-1$
-                waitMillis / 1000, admission.permits()))))
+                waitMillis / 1000, admission.permits()), admission)))
             {
                 server.deliverLater(call);
             }
@@ -397,8 +389,9 @@ public class InterruptibleToolExecutor
      * @param toolName the tool as the client named it; quoted back shortened, so the answer stays small whatever
      *            the client sent
      * @param why why the call did not start
+     * @param admission the execution slots the call did not get
      */
-    static String notStartedText(String toolName, String why)
+    static String notStartedText(String toolName, String why, ToolAdmission admission)
     {
         StringBuilder busy = new StringBuilder();
         try
@@ -416,6 +409,16 @@ public class InterruptibleToolExecutor
             if (report.untracked() > 0)
             {
                 busy.append("\n- and ").append(report.untracked()).append(" more"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            // A slot is held until the tool has returned, its result is written and every job it scheduled has
+            // ended; an operation past its tool is not in the list above, but it is why a slot is not free.
+            int finishing = admission.permits() - admission.availablePermits() - report.calls().size()
+                - report.untracked();
+            if (finishing > 0)
+            {
+                busy.append(String.format("\n- and %d earlier operation%s whose tool has returned and that %s " //$NON-NLS-1$
+                    + "still finishing: writing the result, or running a background job", //$NON-NLS-1$
+                    finishing, finishing == 1 ? "" : "s", finishing == 1 ? "is" : "are")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             }
         }
         catch (RuntimeException e)
@@ -446,10 +449,7 @@ public class InterruptibleToolExecutor
     {
         releasePermit.run();
         closeExecution.run();
-        if (call.select(outcome, null))
-        {
-            server.deliverLater(call);
-        }
+        server.endToolCall(call, outcome);
         return call;
     }
 
@@ -535,23 +535,6 @@ public class InterruptibleToolExecutor
             return JsonUtils.buildJsonRpcError(McpConstants.ERROR_INTERNAL,
                 "EDT tool execution failed; its outcome may be unknown. Inspect EDT before retrying.", requestId); //$NON-NLS-1$
         }
-    }
-
-    /**
-     * The result a client gets when a headless host is draining and admits no new tool call.
-     *
-     * @param id the request id as the transport read it
-     * @param capabilities the client's capabilities
-     * @return the JSON-RPC response
-     */
-    public static String shuttingDownResponse(Object id, ClientCapabilities capabilities)
-    {
-        var payload = JsonParser.parseString(
-            ToolResult.error("Headless EDT is shutting down; reconnect and retry a read.").toJson()); //$NON-NLS-1$
-        var result = capabilities != null && capabilities.allowsStructuredContent()
-            ? ToolCallResult.textWithStructured(payload, true)
-            : ToolCallResult.errorText(payload);
-        return GsonProvider.toJson(JsonRpcResponse.success(id, result));
     }
 
     private static void close(HeadlessLifetime.Lease lease)

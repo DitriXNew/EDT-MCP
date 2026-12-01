@@ -15,6 +15,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.ditrix.edt.mcp.server.history.McpCallHistory.CallCapture;
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolCallResult;
 import com.ditrix.edt.mcp.server.transport.ToolCallResponder;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -499,8 +502,9 @@ public class ActiveToolCall
     {
         return buildErrorResult(String.format(
             "The EDT operation '%s' did not finish within %d s, so this response ends the wait. Its outcome is " //$NON-NLS-1$
-                + "unknown: it may still be running, and its result will be attached to this call in " //$NON-NLS-1$
-                + "get_mcp_history. Check get_mcp_history before repeating a tool that writes.", //$NON-NLS-1$
+                + "unknown: it may still be running, may have finished or may have failed. Before repeating a " //$NON-NLS-1$
+                + "tool that writes, verify the state of the project it works on. get_mcp_history shows this " //$NON-NLS-1$
+                + "call and how it ended if history recorded it.", //$NON-NLS-1$
             toolName, seconds));
     }
 
@@ -516,38 +520,12 @@ public class ActiveToolCall
         return select(Outcome.NOT_STARTED, buildErrorResult(text));
     }
 
+    /**
+     * A tool error result carrying {@code messageText}: the outcome of a call that is ended without its tool's
+     * result (a signal, a deadline, a refusal to start). {@link ToolCallResult#refusal} says why it is an error.
+     */
     private String buildErrorResult(String messageText)
     {
-        com.google.gson.JsonObject response = new com.google.gson.JsonObject();
-        response.addProperty("jsonrpc", "2.0"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        com.google.gson.JsonObject result = new com.google.gson.JsonObject();
-        com.google.gson.JsonArray content = new com.google.gson.JsonArray();
-        com.google.gson.JsonObject textContent = new com.google.gson.JsonObject();
-        textContent.addProperty("type", "text"); //$NON-NLS-1$ //$NON-NLS-2$
-        textContent.addProperty("text", messageText); //$NON-NLS-1$
-        content.add(textContent);
-        result.add("content", content); //$NON-NLS-1$
-        // isError, for two reasons that point the same way. It is TRUE: the call was interrupted
-        // and never produced the tool's result, so reporting success would tell the agent the
-        // opposite of what happened. And it is what keeps the interrupt working at all - this
-        // response carries no structuredContent, while tools/list may have advertised the tool's
-        // outputSchema, and MCP exempts an error result from that obligation. Without the flag a
-        // client that enforces it (Cursor: -32600) discards the very response whose job is to hand
-        // control back to the agent (#574).
-        result.addProperty("isError", true); //$NON-NLS-1$
-        response.add("result", result); //$NON-NLS-1$
-
-        // Handle request ID (can be string or number)
-        if (requestId instanceof String)
-        {
-            response.addProperty("id", (String) requestId); //$NON-NLS-1$
-        }
-        else if (requestId instanceof Number)
-        {
-            response.addProperty("id", (Number) requestId); //$NON-NLS-1$
-        }
-
-        return new com.google.gson.Gson().toJson(response);
+        return GsonProvider.toJson(JsonRpcResponse.success(requestId, ToolCallResult.refusal(messageText)));
     }
 }

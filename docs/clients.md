@@ -121,7 +121,9 @@ arrive before its call (concurrent requests can overtake each other): the call t
 long as it follows within 10 s, fewer than 256 such cancellations are pending and its id is at most
 1024 characters long; one the proxy stops
 never reaches EDT and has no `get_mcp_history` row. Over stdio the bridge
-forwards a cancellation only for a request it has already sent to EDT. A tool call does not hold an HTTP request thread while it runs,
+forwards a cancellation for a request it has sent to EDT; a call cancelled while EDT is still being
+attached (the first call on a cold connection waits up to 2 s for that) is dropped instead - never sent,
+never answered. A cancellation that is not JSON-RPC 2.0 cancels nothing on any transport. A tool call does not hold an HTTP request thread while it runs,
 so EDT answers a cancellation, `ping` or `tools/list` even when every tool slot is busy. EDT runs at
 most 8 tool calls at once over HTTP - any tool, `get_edt_version` too. Up to 42 more wait for a slot, in
 arrival order, and start as slots free; a cancellation, closing the session or stopping the server ends a
@@ -144,8 +146,9 @@ project state before repeating a write. Closing the proxy session (`DELETE /mcp`
 sessions on every EDT at once, which also ends its calls still waiting there for a slot.
 While an EDT does not answer the proxy's project listing (it is busy or starting), the proxy refuses a call
 that names only a project instead of guessing which EDT holds it: pass `workspacePath`, or retry shortly.
-A call still running after 570 s gets an error result that says its outcome is unknown; its result is
-attached to its `get_mcp_history` row when it finishes.
+A call still running after 570 s gets an error result that says its outcome is unknown: verify the state
+of the project before repeating a tool that writes. `get_mcp_history` shows the call and a summary of how
+it ended only if history recorded it.
 See [destructive-operation consent](security.md#destructive-operation-consent).
 
 ## Multi-EDT Proxy

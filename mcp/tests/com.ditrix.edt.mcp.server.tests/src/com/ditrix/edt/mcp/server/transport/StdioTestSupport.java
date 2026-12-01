@@ -31,14 +31,14 @@ abstract class StdioTestSupport
 
     protected static void awaitOutput(ByteArrayOutputStream output, String text) throws Exception
     {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
-        while (System.nanoTime() < deadline)
-        { if (output.toString(StandardCharsets.UTF_8).contains(text)) { return; } Thread.sleep(10); }
-        fail("Missing output: " + text + " in " + output.toString(StandardCharsets.UTF_8));
+        if (!com.ditrix.edt.mcp.server.Poller.sees(() -> output.toString(StandardCharsets.UTF_8).contains(text), 4000))
+        { fail("Missing output: " + text + " in " + output.toString(StandardCharsets.UTF_8)); }
     }
 
     protected static void assertRefusal(ByteArrayOutputStream output, int id, String text) throws Exception
     {
+        // A call that waits for EDT to be attached is answered when the attach ends, not when it is accepted.
+        com.ditrix.edt.mcp.server.Poller.sees(() -> output.toString(StandardCharsets.UTF_8).contains("\"id\":" + id + ","), 4000);
         var frames = new ByteArrayInputStream(output.toByteArray()); String frame;
         while ((frame = JsonFrames.read(frames)) != null)
         {

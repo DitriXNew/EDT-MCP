@@ -62,6 +62,78 @@ public class StdioRelayTest extends StdioTestSupport
         finally { tools.replaceAll(saved); }
     }
 
+    @Test public void aCallCancelledWhileEdtIsBeingAttachedNeverReachesEdt() throws Exception
+    {
+        var tools = McpToolRegistry.getInstance(); var saved = tools.getAllTools();
+        List<String> executed = new CopyOnWriteArrayList<>();
+        IMcpTool tool = new IMcpTool() {
+            public String getName() { return "test_write"; }
+            public String getDescription() { return "Test write"; }
+            public String getInputSchema() { return "{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"string\"}}}"; }
+            public String execute(Map<String,String> arguments) { executed.add(String.valueOf(arguments.get("n"))); return "committed"; }
+        };
+        var registry = registry();
+        var output = new ByteArrayOutputStream(); JsonObject catalog = catalog();
+        catalog.getAsJsonObject("tools").getAsJsonArray("tools").get(0).getAsJsonObject().addProperty("name", "test_write");
+        CountDownLatch attaching = new CountDownLatch(1), attach = new CountDownLatch(1);
+        var history = com.ditrix.edt.mcp.server.history.McpCallHistory.getInstance();
+        boolean recording = history.isRecordingEnabled();
+        try
+        {
+            // EDT records a row for every call that reaches it, also for one cancelled before its tool ran.
+            history.clear(); history.setRecordingEnabled(true);
+            tools.replaceAll(List.of(tool));
+            try (var listener = new IpcListener(registry, "test");
+                 var bootstrap = new StdioBootstrap(() -> {
+                     attaching.countDown();
+                     try { assertTrue(attach.await(10, TimeUnit.SECONDS)); }
+                     catch (InterruptedException e) { throw new IOException(e); }
+                     return registry;
+                 }, () -> { fail("A warm host must not start EDT"); return null; }, output, catalog);
+                 var client = new PipedOutputStream(); var stdin = new PipedInputStream(client, 1 << 16))
+            {
+                // The one thread that reads the client's stdin, as in the bridge's main loop.
+                Thread reader = new Thread(() -> {
+                    try { bootstrap.serve(stdin); }
+                    catch (IOException e) { /* the pipe closed with the test */ }
+                }, "stdio-test-reader");
+                reader.setDaemon(true); reader.start();
+                send(client, init(1, false)); send(client, initialized());
+                // A write, at once its cancellation, and a ping that only a reader not held by the attach answers.
+                send(client, write(2)); send(client, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}");
+                send(client, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"ping\"}");
+                assertTrue("the first call must begin the attach", attaching.await(5, TimeUnit.SECONDS));
+                boolean readAhead = com.ditrix.edt.mcp.server.Poller.sees(
+                    () -> output.toString(StandardCharsets.UTF_8).contains("\"id\":8"), 1000);
+                attach.countDown();
+                awaitOutput(output, "\"id\":8");
+                send(client, write(3));
+                awaitOutput(output, "\"id\":3");
+                assertEquals("a call cancelled before EDT was attached must never run", List.of("3"), executed);
+                assertTrue("nor reach EDT at all: " + history.snapshot().size(), history.snapshot().stream()
+                    .noneMatch(row -> row.getRequestJson() != null && row.getRequestJson().contains("\"n\":\"2\"")));
+                assertTrue("the reader read the cancellation while the attach was still pending", readAhead);
+                var frames = new ByteArrayInputStream(output.toByteArray()); String frame;
+                while ((frame = JsonFrames.read(frames)) != null)
+                {
+                    var answer = JsonParser.parseString(frame).getAsJsonObject();
+                    assertFalse("a cancelled request is never answered: " + frame,
+                        answer.has("id") && answer.get("id").isJsonPrimitive() && answer.get("id").getAsInt() == 2);
+                }
+            }
+        }
+        finally { tools.replaceAll(saved); history.clear(); history.setRecordingEnabled(recording); }
+    }
+
+    private static String write(int id)
+    {
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"tools/call\",\"params\":{\"name\":\"test_write\","
+            + "\"arguments\":{\"n\":\"" + id + "\"}}}";
+    }
+
+    private static void send(OutputStream client, String frame) throws IOException
+    { JsonFrames.write(client, frame); client.flush(); }
+
     @Test public void bootstrapRelaysAndNeverReplaysADroppedWrite() throws Exception
     {
         var tools = McpToolRegistry.getInstance(); var saved = tools.getAllTools();

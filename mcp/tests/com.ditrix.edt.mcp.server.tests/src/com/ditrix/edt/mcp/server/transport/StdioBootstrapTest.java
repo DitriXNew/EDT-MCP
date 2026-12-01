@@ -144,7 +144,7 @@ public class StdioBootstrapTest extends StdioTestSupport
         try (var bootstrap = new StdioBootstrap(registry, starter, output, catalog()))
         {
             bootstrap.accept(init(1, false)); bootstrap.accept(initialized()); bootstrap.accept(call(2, "read"));
-            assertTrue(output.toString(StandardCharsets.UTF_8).contains("Ask the user to open this workspace in EDT"));
+            awaitOutput(output, "Ask the user to open this workspace in EDT");
             assertFalse(Files.exists(registry.claimPath()));
         }
     }
@@ -160,8 +160,9 @@ public class StdioBootstrapTest extends StdioTestSupport
             server.bind(UnixDomainSocketAddress.of(endpoint.socket())); registry.publish(endpoint);
             bootstrap.accept(init(1, false)); bootstrap.accept(initialized());
             long start = System.nanoTime(); bootstrap.accept(call(2, "read"));
-            assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 3500);
-            assertTrue(output.toString(StandardCharsets.UTF_8).contains("No tool ran"));
+            assertTrue("the reader is not held by the attach", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 1000);
+            awaitOutput(output, "No tool ran");
+            assertTrue("the call was answered within the bound of the attach", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 3500);
             assertFalse(Files.exists(registry.claimPath()));
         }
     }

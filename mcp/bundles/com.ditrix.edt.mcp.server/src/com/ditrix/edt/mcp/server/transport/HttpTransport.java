@@ -44,11 +44,30 @@ public final class HttpTransport
      *
      * @param exchange the HTTP exchange
      * @return the decoded UTF-8 body, or {@code null} when it exceeds {@link #MAX_BODY_BYTES} -
-     *         the caller must answer {@code 413} and MUST NOT read the exchange further
+     *         the caller must answer {@code 413} and MUST NOT read the exchange further; what the client
+     *         was still sending has been read off within bounds, so that the answer reaches it
      * @throws IOException if the client connection is lost while reading
      */
     public static String readBody(HttpExchange exchange) throws IOException
     {
+        return readBody(exchange, DRAIN_MAX_BYTES, DRAIN_MAX_MILLIS);
+    }
+
+    /**
+     * How much of a refused body is read off before the connection is given up instead, and for how long.
+     * A body is refused at {@link #MAX_BODY_BYTES}, but the client goes on sending it: closing the exchange
+     * then resets the connection (the JDK reads off at most 64 KB on close), and the reset can reach the
+     * client before the {@code 413} does. Mirrors {@code McpProxyHandler.DRAIN_MAX_BYTES} /
+     * {@code DRAIN_MAX_MILLIS} of the Multi-EDT proxy, a separate build that cannot share this class.
+     */
+    static final long DRAIN_MAX_BYTES = 4L * MAX_BODY_BYTES;
+
+    static final long DRAIN_MAX_MILLIS = 5_000L;
+
+    /** {@link #readBody(HttpExchange)} with the bounds of the drain given; package-visible for tests. */
+    static String readBody(HttpExchange exchange, long drainMaxBytes, long drainMaxMillis) throws IOException
+    {
+        InputStream in = exchange.getRequestBody();
         String contentLength = exchange.getRequestHeaders().getFirst("Content-Length"); //$NON-NLS-1$
         if (contentLength != null)
         {
@@ -56,6 +75,7 @@ public final class HttpTransport
             {
                 if (Long.parseLong(contentLength.trim()) > MAX_BODY_BYTES)
                 {
+                    discardRefusedBody(exchange, in, drainMaxBytes, drainMaxMillis);
                     return null;
                 }
             }
@@ -64,15 +84,63 @@ public final class HttpTransport
                 // Fall through to the bounded read, which enforces the cap regardless.
             }
         }
-        try (InputStream in = exchange.getRequestBody())
+        byte[] bytes = in.readNBytes(MAX_BODY_BYTES + 1);
+        if (bytes.length > MAX_BODY_BYTES)
         {
-            byte[] bytes = in.readNBytes(MAX_BODY_BYTES + 1);
-            if (bytes.length > MAX_BODY_BYTES)
-            {
-                return null;
-            }
-            return new String(bytes, StandardCharsets.UTF_8);
+            discardRefusedBody(exchange, in, drainMaxBytes, drainMaxMillis);
+            return null;
         }
+        in.close();
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Reads off and drops what is left of a body that is being refused, within the two bounds. When a bound
+     * is passed, or the client's stream breaks, the rest stays unread and the response is marked
+     * {@code Connection: close}: the server closes such a connection, and the client must not send its next
+     * request on it. Mirrors {@code McpProxyHandler.discardRefusedBody} of the Multi-EDT proxy.
+     * <p>
+     * The time bound is checked between reads, so it ends a body that keeps arriving slowly; a sender that
+     * stops altogether holds this thread inside the read, exactly as a stalled body under the cap does.
+     */
+    private static void discardRefusedBody(HttpExchange exchange, InputStream in, long drainMaxBytes,
+        long drainMaxMillis)
+    {
+        long left = drainMaxBytes;
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(drainMaxMillis);
+        byte[] scratch = new byte[64 * 1024];
+        try
+        {
+            while (left > 0 && System.nanoTime() - deadline < 0)
+            {
+                int read = in.read(scratch, 0, (int)Math.min(scratch.length, left));
+                if (read < 0)
+                {
+                    return;
+                }
+                left -= read;
+            }
+        }
+        catch (IOException e)
+        {
+            // The client stopped mid-body: nothing more comes on this connection.
+        }
+        exchange.getResponseHeaders().set("Connection", "close"); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Answers {@code 202 Accepted} with no body: a notification that was taken, or a request whose response
+     * must not be sent. Only the headers go out; the caller closes the exchange. A status line rather than a
+     * bare close, because the JDK's {@code ExchangeImpl.close()} on an exchange that never sent headers drops
+     * the connection without ending the exchange: the server keeps counting it as open, and
+     * {@code HttpServer.stop} waits its whole delay for it (measured on JDK 25: 1 s per stop).
+     *
+     * @param exchange the exchange to answer
+     * @throws IOException if the client is gone
+     */
+    public static void sendEmpty202(HttpExchange exchange) throws IOException
+    {
+        exchange.sendResponseHeaders(202, -1);
     }
 
     /**

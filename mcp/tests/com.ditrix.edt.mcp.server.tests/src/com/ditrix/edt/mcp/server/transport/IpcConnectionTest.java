@@ -148,6 +148,24 @@ public class IpcConnectionTest extends StdioTestSupport
         }
     }
 
+    @Test public void aDrainingHostRefusesAToolCallWithTheSameResultWhicheverLayerRefuses() throws Exception
+    {
+        try (var fixture = new DrainFixture())
+        {
+            fixture.startCall();
+            fixture.lifetime.requestShutdown(fixture.drained::countDown);
+            // The transport refuses at its admission; a direct dispatch is refused by the protocol layer itself.
+            fixture.connection.accept(call(4, DrainFixture.TOOL));
+            String byTransport = fixture.frames.poll(5, TimeUnit.SECONDS);
+            assertNotNull("the transport must answer the refused call", byTransport);
+            String byProtocol = fixture.dispatcher.processRequest(call(4, DrainFixture.TOOL));
+            assertEquals("one refusal, one wire format",
+                JsonParser.parseString(byProtocol).getAsJsonObject().get("result"),
+                JsonParser.parseString(byTransport).getAsJsonObject().get("result"));
+            fixture.finishTool.countDown();
+        }
+    }
+
     @Test public void aNewRequestOnAnOpenPeerDoesNotExtendTheDrain() throws Exception
     {
         var frames = new CopyOnWriteArrayList<String>();
@@ -405,8 +423,7 @@ public class IpcConnectionTest extends StdioTestSupport
 
     private static void awaitFrames(List<String> frames, int expected) throws Exception
     {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (frames.size() < expected && System.nanoTime() < deadline) { Thread.sleep(5); }
+        com.ditrix.edt.mcp.server.Poller.sees(() -> frames.size() >= expected, 5000);
     }
 
     @Test public void hostShutdownNotificationRunsItsChannelOnceAndNeverReplies() throws Exception

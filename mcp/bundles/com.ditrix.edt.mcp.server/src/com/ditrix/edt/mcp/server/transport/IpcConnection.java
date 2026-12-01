@@ -149,7 +149,7 @@ public final class IpcConnection implements AutoCloseable
         var admission = lifetime == null ? null : lifetime.toolRequest();
         if (lifetime != null && admission == null)
         {
-            if (!id.isJsonNull()) { send(InterruptibleToolExecutor.shuttingDownResponse(id, capabilities)); }
+            if (!id.isJsonNull()) { send(dispatcher.shuttingDownResponse(id, request.getToolName(), capabilities)); }
             return;
         }
         var execution = admission == null ? null : admission.execution();

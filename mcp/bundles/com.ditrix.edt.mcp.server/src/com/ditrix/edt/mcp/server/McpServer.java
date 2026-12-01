@@ -138,12 +138,17 @@ public class McpServer
     private final ScheduledThreadPoolExecutor deadlines = newDeadlineTimer();
 
     /**
-     * How long an HTTP tool call may own its exchange before a deadline response ends the wait. Below
-     * the JDK's own {@code sun.net.httpserver.maxRspTime} (600 s, set in {@link #start}), which closes
-     * the socket without running any of the call's cleanup; the margin covers writing the response to
-     * a slow client and the JDK timer's coarse tick.
+     * How long the JDK's listener lets a response take, in s ({@code sun.net.httpserver.maxRspTime}, set in
+     * {@link #start}). Past it the JDK closes the socket without running any of the call's cleanup.
      */
-    public static final long DEFERRED_RESPONSE_DEADLINE_MS = 570_000L;
+    static final long RESPONSE_TIMEOUT_S = 600L;
+
+    /**
+     * How long an HTTP tool call may own its exchange before a deadline response ends the wait: below
+     * {@link #RESPONSE_TIMEOUT_S} by a margin that covers writing the response to a slow client and the JDK
+     * timer's coarse tick.
+     */
+    public static final long DEFERRED_RESPONSE_DEADLINE_MS = (RESPONSE_TIMEOUT_S - 30L) * 1000L;
 
     /** The deadline the next {@link #start} hands its handlers; package-visible so a test can shorten it. */
     long deferredResponseDeadlineMs = DEFERRED_RESPONSE_DEADLINE_MS;
@@ -223,7 +228,7 @@ public class McpServer
         // Increase max request time to allow long-running tool operations (10 minutes)
         System.setProperty("sun.net.httpserver.maxReqTime", "600"); //$NON-NLS-1$ //$NON-NLS-2$
         // Increase max response time to allow large responses (10 minutes)
-        System.setProperty("sun.net.httpserver.maxRspTime", "600"); //$NON-NLS-1$ //$NON-NLS-2$
+        System.setProperty("sun.net.httpserver.maxRspTime", String.valueOf(RESPONSE_TIMEOUT_S)); //$NON-NLS-1$
 
         // Bind to loopback only by default: the tool surface includes arbitrary-BSL
         // (evaluate_expression) and destructive tools, so it must not be reachable
@@ -749,12 +754,7 @@ public class McpServer
     public boolean cancelToolCall(Object session, Object requestId)
     {
         ActiveToolCall call = callSlots.cancel(session, WireIds.key(requestId));
-        if (call == null || !call.select(ActiveToolCall.Outcome.CANCELLED, null))
-        {
-            return false;
-        }
-        deliverLater(call);
-        return true;
+        return call != null && endToolCall(call, ActiveToolCall.Outcome.CANCELLED);
     }
 
     /**
@@ -767,10 +767,7 @@ public class McpServer
     {
         for (ActiveToolCall waiting : toolPermits.removeQueuedOf(session))
         {
-            if (waiting.select(ActiveToolCall.Outcome.CANCELLED, null))
-            {
-                deliverLater(waiting);
-            }
+            endToolCall(waiting, ActiveToolCall.Outcome.CANCELLED);
         }
     }
 
@@ -843,6 +840,25 @@ public class McpServer
     }
 
     /**
+     * Ends a call with an outcome that sends no response - a cancellation, its transport going away - if it has
+     * none yet. The one way such an end is made: the selection retires what the call was published to, and the
+     * delivery runs off the calling thread.
+     *
+     * @param call the call
+     * @param outcome how it ends
+     * @return true if this ended the call; false if it had ended another way
+     */
+    public boolean endToolCall(ActiveToolCall call, ActiveToolCall.Outcome outcome)
+    {
+        if (!call.select(outcome, null))
+        {
+            return false;
+        }
+        deliverLater(call);
+        return true;
+    }
+
+    /**
      * Delivers a selected outcome off the calling thread. Never blocks and never writes on the calling
      * thread, whatever happens.
      *
@@ -882,10 +898,7 @@ public class McpServer
         // thread, which holds the server's monitor.
         for (ActiveToolCall call : httpCalls.close())
         {
-            if (call.select(ActiveToolCall.Outcome.ABORTED, null))
-            {
-                deliverLater(call);
-            }
+            endToolCall(call, ActiveToolCall.Outcome.ABORTED);
         }
     }
 

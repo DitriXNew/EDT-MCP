@@ -120,6 +120,24 @@ public class ActiveToolCallOutcomeTest
     }
 
     @Test
+    public void theTimeoutAnswerSaysTheOutcomeIsUnknownAndPromisesNothing()
+    {
+        String[] sent = new String[1];
+        ActiveToolCall call = new ActiveToolCall(new ToolCallResponder() {
+            @Override public void send(String response) { sent[0] = response; }
+        }, "write_module_source", 1, null);
+        assertTrue(call.selectTimeout(570));
+        call.deliver();
+        String text = sent[0];
+        assertTrue(text, text.contains("did not finish within 570 s"));
+        assertTrue(text, text.contains("outcome is unknown"));
+        assertTrue("the agent is told to check the project before a write is repeated: " + text,
+            text.contains("verify the state of the project"));
+        assertTrue("history is offered only as far as it was recorded: " + text, text.contains("if history recorded"));
+        assertFalse("nothing promises that the result arrives later: " + text, text.contains("will be attached"));
+    }
+
+    @Test
     public void selectingAnOutcomeTouchesTheTransportOnlyAtDelivery()
     {
         for (Outcome outcome : Outcome.values())

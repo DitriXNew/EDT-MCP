@@ -10,6 +10,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static com.ditrix.edt.mcp.server.Poller.waitUntil;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -29,7 +30,6 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import org.junit.After;
@@ -263,6 +263,26 @@ public class McpServerCallLifecycleTest
         }
     }
 
+    @Test
+    public void aNotStartedAnswerCountsTheOperationsThatOnlyFinishBackgroundWork() throws Exception
+    {
+        ToolAdmission oneSlot = new ToolAdmission(1, 0);
+        dispatcher.operations.put("a",
+            () -> BoundedJob.run("lifecycle test job", 50, monitor -> dispatcher.jobGate.await()));
+        Recorder first = new Recorder();
+        dispatcher.release.release(1);
+        start("a", first, oneSlot);
+        waitUntil("the tool returned and its result was written", () -> first.closes.get() == 1);
+        awaitWorkers();
+
+        Recorder refused = new Recorder();
+        start("b", refused, oneSlot);
+        waitUntil("the second call was answered", () -> refused.closes.get() == 1);
+        assertTrue(refused.lastResponse, refused.lastResponse.contains("did not start"));
+        assertTrue("the slot is held by a job whose tool has returned, and the answer says so: " + refused.lastResponse,
+            refused.lastResponse.contains("1 earlier operation"));
+    }
+
     // ---------------------------------------------------------------- an outcome nobody can deliver
 
     @Test
@@ -450,7 +470,7 @@ public class McpServerCallLifecycleTest
         return executor.start(new InterruptibleToolExecutor.Start(responder, body, request, System.nanoTime(), null,
             "s", responder.executionClosed::incrementAndGet, responder.deliveryClosed::incrementAndGet,
             permits == null ? responder.permitReleased::incrementAndGet : null, tracked,
-            failure -> "{\"error\":\"" + failure + "\"}", 0, permits, 30_000L));
+            failure -> "{\"error\":\"" + failure + "\"}", 0, permits, McpServer.TOOL_QUEUE_WAIT_MS));
     }
 
     /** Selects an outcome nobody can deliver for a call that owns {@code responder}. */
@@ -475,19 +495,6 @@ public class McpServerCallLifecycleTest
         {
             worker.join(5000);
             assertFalse("worker " + worker.getName() + " did not end", worker.isAlive());
-        }
-    }
-
-    private static void waitUntil(String what, BooleanSupplier condition) throws InterruptedException
-    {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (!condition.getAsBoolean())
-        {
-            if (System.nanoTime() > deadline)
-            {
-                fail("timed out waiting: " + what);
-            }
-            Thread.sleep(10);
         }
     }
 

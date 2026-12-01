@@ -69,18 +69,13 @@ public interface ToolCallResponder extends AutoCloseable
 
         @Override public void acknowledge() throws IOException
         {
-            exchange.sendResponseHeaders(202, -1);
+            HttpTransport.sendEmpty202(exchange);
         }
 
-        /**
-         * An empty {@code 202}, not a bare close: the JDK's {@code ExchangeImpl.close()} on an exchange
-         * that never sent headers drops the connection without ending the exchange, so the server keeps
-         * counting it as open and {@code HttpServer.stop} waits its whole delay for it (measured on JDK
-         * 25: 1 s per stop). A status line with no body ends it properly and carries no JSON-RPC message.
-         */
+        /** An empty {@code 202}, which carries no JSON-RPC message; see {@link HttpTransport#sendEmpty202}. */
         @Override public void abandon()
         {
-            try { exchange.sendResponseHeaders(202, -1); }
+            try { HttpTransport.sendEmpty202(exchange); }
             catch (IOException e) { /* the client is already gone; close() below drops the connection */ }
         }
 

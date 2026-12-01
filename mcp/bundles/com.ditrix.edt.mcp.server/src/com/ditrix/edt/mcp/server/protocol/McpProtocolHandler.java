@@ -654,7 +654,7 @@ public class McpProtocolHandler
         InFlightToolCalls.Handle inFlight = null;
         try (var lease = lifetime == null ? null : lifetime.tool())
         {
-            if (lifetime != null && lease == null) { return ToolResult.error("Headless EDT is shutting down; reconnect and retry a read.").toJson(); }
+            if (lifetime != null && lease == null) { return ToolResult.error(SHUTTING_DOWN).toJson(); }
             inFlight = InFlightToolCalls.begin(tool.getName(), projectName, call);
             result = tool.execute(params);
             threw = false;
@@ -865,8 +865,17 @@ public class McpProtocolHandler
             // Parse JSON and add userSignal field
             result = addUserSignalToJson(result, signal);
         }
-        // Which channels carry the payload. The only case that drops structuredContent is the
-        // client's own opt-out, which tools/list reads too - see jsonDeliveryFor.
+        return deliverJson(result, tool.getName(), plainTextMode, requestId, capabilities);
+    }
+
+    /**
+     * Puts a JSON payload into the channels this client reads. The only case that drops
+     * structuredContent is the client's own opt-out, which tools/list reads too - see
+     * {@link #jsonDeliveryFor}.
+     */
+    private String deliverJson(String result, String toolName, boolean plainTextMode, Object requestId,
+        ClientCapabilities capabilities)
+    {
         switch (jsonDeliveryFor(plainTextMode, capabilities))
         {
             case TEXT_ONLY:
@@ -875,8 +884,28 @@ public class McpProtocolHandler
                 return buildPlainTextJsonResponse(result, requestId);
             case STRUCTURED:
             default:
-                return buildToolCallJsonResponse(result, requestId, tool.getName());
+                return buildToolCallJsonResponse(result, requestId, toolName);
         }
+    }
+
+    /** What a tool call is told when the headless host is draining and admits no new operation. */
+    private static final String SHUTTING_DOWN = "Headless EDT is shutting down; reconnect and retry a read."; //$NON-NLS-1$
+
+    /**
+     * The answer to a {@code tools/call} a draining headless host does not admit. A transport that refuses the
+     * call at its own admission answers with this; a call refused inside the dispatch gets the same payload
+     * through the same delivery, so the client reads one refusal whichever layer made it.
+     *
+     * @param requestId the request id to echo
+     * @param toolName the tool the call named, or {@code null}
+     * @param capabilities the capabilities of the client, or {@code null} for the server-scoped ones
+     * @return the JSON-RPC response
+     */
+    public String shuttingDownResponse(Object requestId, String toolName, ClientCapabilities capabilities)
+    {
+        ClientCapabilities client = capabilities != null ? capabilities : clientCapabilities.get();
+        return deliverJson(ToolResult.error(SHUTTING_DOWN).toJson(), toolName,
+            client.plainTextModeOr(isPlainTextMode()), requestId, client);
     }
 
     /**
