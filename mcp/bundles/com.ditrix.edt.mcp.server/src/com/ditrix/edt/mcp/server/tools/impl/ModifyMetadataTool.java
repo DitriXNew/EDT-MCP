@@ -1920,8 +1920,9 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         {
             return ToolResult.error(edit.error).toJson();
         }
-        boolean persisted = edit.writtenFqn != null
-            && BmTransactions.forceExportToDisk(ctx.project, edit.writtenFqn)
+        // A write that only switched the owner's state has no section file of its own to export.
+        boolean persisted = (edit.writtenFqn != null || edit.ownerFqn != null)
+            && (edit.writtenFqn == null || BmTransactions.forceExportToDisk(ctx.project, edit.writtenFqn))
             && (edit.ownerFqn == null || BmTransactions.forceExportToDisk(ctx.project, edit.ownerFqn));
         return buildCommandInterfaceResult(address.canonicalFqn(), edit, persisted);
     }
@@ -1935,8 +1936,9 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         counts.addProperty("visibility", plan.visibility().size()); //$NON-NLS-1$
         counts.addProperty("placement", plan.placement().size()); //$NON-NLS-1$
         counts.addProperty("order", plan.order().size()); //$NON-NLS-1$
+        boolean nothingChanged = plan.isEmpty() && !edit.stateSwitched;
         ToolResult result = ToolResult.success()
-            .put(McpKeys.ACTION, plan.isEmpty() ? "unchanged" : VAL_MODIFIED) //$NON-NLS-1$
+            .put(McpKeys.ACTION, nothingChanged ? "unchanged" : VAL_MODIFIED) //$NON-NLS-1$
             .put("fqn", MetadataTypeUtils.toCanonicalEnglishFqn(fqn)) //$NON-NLS-1$
             .put(KEY_COMMANDS, counts)
             .put(KEY_PERSISTED, persisted);
@@ -1955,7 +1957,11 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             result.put(KEY_EXTENSION_STATE, edit.extensionState);
             result.put(KEY_STATE_SWITCHED, edit.stateSwitched);
         }
-        String message = plan.isEmpty()
+        String message = plan.isEmpty() && edit.stateSwitched
+            ? "Marked the command interface of " + edit.ownerFqn + " Extended: every entry requested what " //$NON-NLS-1$ //$NON-NLS-2$
+                + MetadataTypeUtils.toCanonicalEnglishFqn(fqn) + " already has, but the platform ignores its " //$NON-NLS-1$
+                + "settings until then" //$NON-NLS-1$
+            : nothingChanged
             ? "Nothing to change in " + MetadataTypeUtils.toCanonicalEnglishFqn(fqn)
                 + ": every entry requested what the section already has" //$NON-NLS-1$ //$NON-NLS-2$
             : MSG_MODIFIED_PREFIX + MetadataTypeUtils.toCanonicalEnglishFqn(fqn) + " (visibility: " + plan.visibility().size() + ", placement: " //$NON-NLS-1$ //$NON-NLS-2$

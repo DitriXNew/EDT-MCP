@@ -158,6 +158,23 @@ public class ModifyMetadataCommandInterfaceTest
     }
 
     @Test
+    public void testResultOfAStateOnlyWriteIsAChangeOfTheState()
+    {
+        CommandInterfaceSupport.EditResult edit = new CommandInterfaceSupport.EditResult();
+        edit.plan = plan("[{command:'CommonCommand.Print', visible:true}]"); //$NON-NLS-1$
+        edit.extensionState = "Extended"; //$NON-NLS-1$
+        edit.stateSwitched = true;
+        edit.ownerFqn = "Subsystem.Sales"; //$NON-NLS-1$
+        JsonObject result = JsonParser.parseString(
+            ModifyMetadataTool.buildCommandInterfaceResult("Subsystem.Sales.CommandInterface", edit, true)) //$NON-NLS-1$
+            .getAsJsonObject();
+        assertEquals("modified", result.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result.get("stateSwitched").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(result.get("persisted").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(result.get("message").getAsString().contains("Subsystem.Sales Extended")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
     public void testResultOfANoOpSaysUnchanged()
     {
         CommandInterfaceSupport.EditResult edit = new CommandInterfaceSupport.EditResult();

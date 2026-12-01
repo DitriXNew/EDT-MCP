@@ -20,8 +20,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyZeroInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
@@ -40,9 +42,12 @@ import com._1c.g5.v8.dt.metadata.mdclass.extension.MdClassExtensionFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyType;
 import com._1c.g5.v8.dt.platform.version.Version;
+import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.PlanResult;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSupport.ExtensionWrite;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSupport.SectionChangedException;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSupport.StateStep;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /**
  * Tests for the state step of a write into an adopted command interface (issue #1049): the refusals made
@@ -183,5 +188,83 @@ public class CommandInterfaceExtensionStateTest
     public void testTopFqnOfAModelWithoutBmIsNull()
     {
         assertNull(CommandInterfaceSupport.topFqnOf(owner));
+    }
+
+    private static PlanResult planOf(String json)
+    {
+        List<JsonObject> entries = new ArrayList<>();
+        JsonParser.parseString(json).getAsJsonArray().forEach(e -> entries.add(e.getAsJsonObject()));
+        PlanResult result = CommandInterfaceTestSections.salesSection().plan(entries, ref -> null);
+        assertNull(result.error, result.error);
+        return result;
+    }
+
+    private static final String NO_OP = "[{command:'CommonCommand.Print', visible:true}]"; //$NON-NLS-1$
+
+    @Test
+    public void testANoOpPlanIsRefusedForCheckedAndNotify()
+    {
+        for (MdPropertyState other : new MdPropertyState[] { MdPropertyState.CHECKED, MdPropertyState.NOTIFY })
+        {
+            state(other);
+            PlanResult result = CommandInterfaceSupport.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext,
+                SECTION);
+            assertTrue(result.error, result.error.contains("not Extended")); //$NON-NLS-1$
+        }
+        verify(access, never()).setPropertyState(any(), any(), any());
+    }
+
+    @Test
+    public void testANoOpPlanIsRefusedWithoutTheBlockOrInAnIncompatibleMode()
+    {
+        state(MdPropertyState.NONE);
+        owner.setExtension(null);
+        assertTrue(CommandInterfaceSupport.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext, SECTION).error
+            .contains("no extension block")); //$NON-NLS-1$
+        owner.setExtension(MdClassExtensionFactory.eINSTANCE.createSubsystemExtension());
+        IMdPropertyTypeProvider noTypes = mock(IMdPropertyTypeProvider.class);
+        Collection<MdPropertyType> none = Collections.emptyList();
+        when(noTypes.getPropertyTypes(any(EObject.class), any(), any(Version.class))).thenReturn(none);
+        assertTrue(CommandInterfaceSupport.adoptedPlanResult(planOf(NO_OP), owner, FEATURE,
+            new ExtensionWrite(Version.V8_3_24, access, noTypes), SECTION).error
+                .contains("compatibility mode")); //$NON-NLS-1$
+        assertTrue(CommandInterfaceSupport.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, null, SECTION).error
+            .contains("not available")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testANoOpPlanOfAnOwnerInNoneStillNeedsTheStateWrite()
+    {
+        state(MdPropertyState.NONE);
+        PlanResult result = CommandInterfaceSupport.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext, SECTION);
+
+        assertNull(result.error, result.error);
+        assertTrue(result.plan.isEmpty());
+        assertTrue(result.stateWrite);
+        // Read-only: the switch itself happens inside the write.
+        verify(access, never()).setPropertyState(any(), any(), any());
+    }
+
+    @Test
+    public void testANoOpPlanOfAnExtendedOwnerStaysANoOp()
+    {
+        state(MdPropertyState.EXTENDED);
+        PlanResult result = CommandInterfaceSupport.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext, SECTION);
+
+        assertNull(result.error, result.error);
+        assertTrue(result.plan.isEmpty());
+        assertFalse(result.stateWrite);
+    }
+
+    @Test
+    public void testAChangingPlanIsNotFlaggedAsStateOnly()
+    {
+        state(MdPropertyState.NONE);
+        PlanResult result = CommandInterfaceSupport.adoptedPlanResult(
+            planOf("[{command:'CommonCommand.Print', visible:false}]"), owner, FEATURE, ext, SECTION); //$NON-NLS-1$
+
+        assertNull(result.error, result.error);
+        assertFalse(result.plan.isEmpty());
+        assertFalse(result.stateWrite);
     }
 }

@@ -211,6 +211,30 @@ public class CommandInterfaceSupportEditTest
     }
 
     @Test
+    public void testAStateOnlyNoOpOpensTheWriteAndAppliesThroughIt()
+    {
+        CommandInterfaceSupport.EditResult result = editStateOnly(section(PRINT, EXPORT), section(PRINT, EXPORT),
+            "[{command:'CommonCommand.Print', visible:true}]"); //$NON-NLS-1$
+
+        assertNull(result.error, result.error);
+        assertTrue(result.plan.isEmpty());
+        verify(model, times(1)).execute(any());
+        assertEquals("the applier ran once, for the state step", 1, applied.size()); //$NON-NLS-1$
+        assertNull("no section file was written", result.writtenFqn); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAStateOnlyNoOpThatTheWriteNoLongerNeedsAppliesNothing()
+    {
+        // The read said "state write needed"; by the write the owner is Extended, so the planner says no-op.
+        CommandInterfaceSupport.EditResult result = edit(section(PRINT, EXPORT), section(PRINT, EXPORT),
+            "[{command:'CommonCommand.Print', visible:true}]"); //$NON-NLS-1$
+
+        assertNull(result.error, result.error);
+        assertTrue(applied.isEmpty());
+    }
+
+    @Test
     public void testANoOpBatchNeverOpensAWrite()
     {
         CommandInterfaceSupport.EditResult result = edit(section(PRINT, EXPORT), section(EXPORT),
@@ -382,6 +406,22 @@ public class CommandInterfaceSupportEditTest
             assertSame("applied inside the write transaction", writeTx, tx); //$NON-NLS-1$
             applied.add(plan);
             return SECTION_FQN;
+        };
+        return CommandInterfaceSupport.edit(model, entries, planner, verifier, applier, OWNER);
+    }
+
+    /** The read's plan is flagged as needing the state write; the write's own planning is not. */
+    private CommandInterfaceSupport.EditResult editStateOnly(CommandInterfaceSection read,
+        CommandInterfaceSection written, String json)
+    {
+        List<JsonObject> entries = entries(json);
+        CommandInterfaceSupport.Planner planner =
+            (tx, e) -> (tx == readTx ? read : written).plan(e, ref -> null).withStateWrite();
+        CommandInterfaceSupport.Verifier verifier = (tx, plan) -> null;
+        CommandInterfaceSupport.Applier applier = (tx, pm, plan) -> {
+            assertSame("applied inside the write transaction", writeTx, tx); //$NON-NLS-1$
+            applied.add(plan);
+            return null;
         };
         return CommandInterfaceSupport.edit(model, entries, planner, verifier, applier, OWNER);
     }

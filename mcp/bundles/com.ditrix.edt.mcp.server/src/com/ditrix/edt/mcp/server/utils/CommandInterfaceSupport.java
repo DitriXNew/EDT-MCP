@@ -598,7 +598,7 @@ public final class CommandInterfaceSupport
     // ===== edit =====================================================================================
 
     /**
-     * Validates a {@code commands} payload against the section and, when it changes anything,
+     * Validates a {@code commands} payload against the section and, when it changes anything (or an adopted owner still needs its state switched),
      * re-plans and applies it in ONE BM write transaction through the platform's customization
      * tasks, then reads back what the command interface stores. The caller force-exports
      * {@link EditResult#writtenFqn}.
@@ -697,7 +697,7 @@ public final class CommandInterfaceSupport
             return result;
         }
         result.plan = planned.plan;
-        if (planned.plan.isEmpty())
+        if (planned.plan.isEmpty() && !planned.stateWrite)
         {
             return result;
         }
@@ -717,7 +717,7 @@ public final class CommandInterfaceSupport
                 }
                 EditResult applied = new EditResult();
                 applied.plan = fresh.plan;
-                applied.writtenFqn = fresh.plan.isEmpty() ? null : applier.apply(tx, pm, fresh.plan);
+                applied.writtenFqn = fresh.plan.isEmpty() && !fresh.stateWrite ? null : applier.apply(tx, pm, fresh.plan);
                 return applied;
             });
         }
@@ -764,13 +764,41 @@ public final class CommandInterfaceSupport
         }
         PlanResult planned = snapshot.section.plan(entries, ref -> canonicalRole(config, ref),
             adoptedPolicy(address));
-        if (planned.error != null || planned.plan.isEmpty())
+        if (planned.error != null)
         {
-            return planned; // a no-op needs nothing from the extension's state and changes none
+            return planned;
         }
-        String refusal = extensionStateRefusal(ownerInTx(config, address), featureOf(address), ext,
+        return adoptedPlanResult(planned, ownerInTx(config, address), featureOf(address), ext,
             address.canonicalFqn());
-        return refusal == null ? planned : CommandInterfaceSection.failed(refusal);
+    }
+
+    /**
+     * Checks a plan for an adopted section against its owner's state. Every plan, a no-op too, is refused
+     * for a state or a mode the write cannot work in; a no-op whose owner is not yet Extended is flagged
+     * as still needing the write, because the settings the section stores are invisible to the platform
+     * until the owner is marked Extended.
+     *
+     * @param planned the plan without an error
+     * @param owner the section's owner
+     * @param feature the owner's command-interface feature
+     * @param ext the services, may be {@code null}
+     * @param sectionFqn the section, named in a refusal
+     * @return the plan, flagged when it needs only the state write, or a failure
+     */
+    static PlanResult adoptedPlanResult(PlanResult planned, EObject owner, EReference feature, ExtensionWrite ext,
+        String sectionFqn)
+    {
+        String refusal = extensionStateRefusal(owner, feature, ext, sectionFqn);
+        if (refusal != null)
+        {
+            return CommandInterfaceSection.failed(refusal);
+        }
+        if (planned.plan.isEmpty()
+            && AdoptedModuleState.decide(owner, feature, ext.access).kind == AdoptedModuleState.Verdict.Kind.SWITCH)
+        {
+            return planned.withStateWrite();
+        }
+        return planned;
     }
 
     /** What a batch may change in an adopted section, with the hint for a command the section does not show. */
@@ -918,6 +946,10 @@ public final class CommandInterfaceSupport
         {
             // The editor's own order: the state first, then the customization tasks.
             stepOut[0] = ensureExtendedInTx(tx, owner, featureOf(address), ext, address.canonicalFqn());
+        }
+        if (plan.isEmpty())
+        {
+            return null; // only the state was switched: the section's own file is not touched
         }
         Target target = commandInterfaceInTx(tx, config, address);
         CommandInterface commandInterface = target.commandInterface;

@@ -316,11 +316,28 @@ public final class CommandInterfaceSection
         public final Plan plan;
         /** The actionable error, or {@code null} on success. */
         public final String error;
+        /**
+         * Whether the write is still needed with an empty plan: the adopted owner's command interface is
+         * not yet Extended, so the platform ignores what the section stores until the write marks it.
+         */
+        public final boolean stateWrite;
 
         private PlanResult(Plan plan, String error)
         {
+            this(plan, error, false);
+        }
+
+        private PlanResult(Plan plan, String error, boolean stateWrite)
+        {
             this.plan = plan;
             this.error = error;
+            this.stateWrite = stateWrite;
+        }
+
+        /** @return this plan, which changes nothing in the section, flagged as needing the state write */
+        PlanResult withStateWrite()
+        {
+            return new PlanResult(plan, error, true);
         }
     }
 
