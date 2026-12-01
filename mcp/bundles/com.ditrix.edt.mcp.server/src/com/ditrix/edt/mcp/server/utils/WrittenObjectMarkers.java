@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -805,10 +806,21 @@ public final class WrittenObjectMarkers
      * @return the read's result
      * @throws ReadTimedOut when the deadline elapsed or a previous read is still out
      */
-    @SuppressWarnings("unchecked")
     private static <T> T bounded(String projectName, String what, long timeoutMs, Supplier<T> work)
     {
-        AtomicBoolean returned = BuildUtils.beginMarkerRead(projectName, timeoutMs);
+        return bounded(projectName, what, timeoutMs, work, BuildUtils::beginMarkerRead);
+    }
+
+    /**
+     * {@link #bounded(String, String, long, Supplier)} on a slot of the caller's choice.
+     *
+     * @param claim claims the project's slot for a deadline, or answers {@code null} when its last claim holds
+     */
+    @SuppressWarnings("unchecked")
+    static <T> T bounded(String projectName, String what, long timeoutMs, Supplier<T> work,
+        BiFunction<String, Long, AtomicBoolean> claim)
+    {
+        AtomicBoolean returned = claim.apply(projectName, Long.valueOf(timeoutMs));
         if (returned == null)
         {
             throw new ReadTimedOut("a previous marker read for " + projectName + " has not returned yet"); //$NON-NLS-1$ //$NON-NLS-2$

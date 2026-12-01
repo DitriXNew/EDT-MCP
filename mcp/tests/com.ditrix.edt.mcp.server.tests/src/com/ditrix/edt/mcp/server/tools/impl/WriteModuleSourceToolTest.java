@@ -27,6 +27,7 @@ import com.ditrix.edt.mcp.server.utils.AdoptedModuleState;
 import com.ditrix.edt.mcp.server.utils.AdoptedModuleStateTestFixtures;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
+import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -3010,5 +3011,198 @@ public class WriteModuleSourceToolTest
             false, Arrays.asList("#\u041E\u0431\u043B\u0430\u0441\u0442\u044C \u0410", "#\u0415\u0441\u043B\u0438 \u0421\u0435\u0440\u0432\u0435\u0440 \u0422\u043E\u0433\u0434\u0430", "\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430 \u041F1() \u042D\u043A\u0441\u043F\u043E\u0440\u0442", "\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B", "#\u041A\u043E\u043D\u0435\u0446\u041E\u0431\u043B\u0430\u0441\u0442\u0438", "\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430 \u041F2() \u042D\u043A\u0441\u043F\u043E\u0440\u0442", "\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B", "#\u041A\u043E\u043D\u0435\u0446\u0415\u0441\u043B\u0438"), true, 1, null, null, AdoptedModuleState.Result.notApplicable());
         assertTrue(response, response.contains("status: success")); //$NON-NLS-1$
         assertTrue(response, response.contains("warning: ") && response.contains("EDT cannot parse")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** A fixed answer of EDT's validation, for the response shape of #1067; counts what a call asks of it. */
+    private static final class FixedValidation implements ModuleMarkers.Environment
+    {
+        private final boolean validationFinishes;
+        int watchesOpened;
+        int watchesClosed;
+        /** Everything but the watch: probes, waits and reads. */
+        int asked;
+
+        FixedValidation(boolean validationFinishes)
+        {
+            this.validationFinishes = validationFinishes;
+        }
+
+        @Override
+        public boolean autoBuilding()
+        {
+            asked++;
+            return true;
+        }
+
+        @Override
+        public BuildUtils.Validation validation(String projectName)
+        {
+            asked++;
+            return BuildUtils.Validation.VALIDATED;
+        }
+
+        @Override
+        public BuildUtils.BuildWatch watchBuilds()
+        {
+            watchesOpened++;
+            return new BuildUtils.BuildWatch()
+            {
+                @Override
+                public BuildUtils.BuildWatch.Snapshot snapshot()
+                {
+                    return new BuildUtils.BuildWatch.Snapshot(0L, false, false);
+                }
+
+                @Override
+                public void close()
+                {
+                    watchesClosed++;
+                }
+            };
+        }
+
+        @Override
+        public BuildUtils.BuildWait awaitBuild(long timeoutMs)
+        {
+            asked++;
+            return BuildUtils.BuildWait.DRAINED;
+        }
+
+        @Override
+        public BuildUtils.DerivedDataState awaitDerivedData(String projectName, long timeoutMs)
+        {
+            asked++;
+            return validationFinishes ? BuildUtils.DerivedDataState.COMPUTED : BuildUtils.DerivedDataState.PENDING;
+        }
+
+        @Override
+        public List<ModuleMarkers.Entry> read(String projectName, String modulePath, long timeoutMs)
+        {
+            asked++;
+            return Arrays.asList(new ModuleMarkers.Entry(
+                com._1c.g5.v8.dt.validation.marker.MarkerSeverity.MINOR, "doc-comment-type", "msg", 4)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        @Override
+        public boolean checksDisabled()
+        {
+            return false;
+        }
+    }
+
+    private static ModuleMarkers.Report markersReport(boolean validationFinishes)
+    {
+        // A module that did not exist: its baseline is empty, and the one marker read below is the closing one.
+        ModuleMarkers.Observation observation = ModuleMarkers.Observation.open(new FixedValidation(validationFinishes));
+        observation.takeBaseline("P", "CommonModules/OK/Module.bsl", false, () -> 1L); //$NON-NLS-1$ //$NON-NLS-2$
+        return observation.report(10_000L, () -> true);
+    }
+
+    @Test
+    public void testTheBuildWatchIsOpenedBeforeAnyCheckOfTheCallAndClosedWhenItIsRefused()
+    {
+        // Codex 4749840539: the watch used to be opened after the first plan, so a call refused earlier opened
+        // none, and a build that failed while the plan ran was not on record. It is the first thing a call does:
+        // even one refused by the very first argument check has opened it - and closed it again.
+        FixedValidation env = new FixedValidation(true);
+        String refused = new WriteModuleSourceTool(env).execute(Map.of());
+        assertTrue(refused, refused.contains("projectName is required")); //$NON-NLS-1$
+        assertEquals("opened before the arguments were checked", 1, env.watchesOpened); //$NON-NLS-1$
+        assertEquals("closed on the refusal", 1, env.watchesClosed); //$NON-NLS-1$
+        assertEquals("a refused call probes, waits for and reads nothing", 0, env.asked); //$NON-NLS-1$
+        // A call that reports no markers watches nothing: awaitMarkers=false and the SWT thread are known before the
+        // request is parsed and open no watch; deleteModule is known only once it is (Codex 4750744320: the watch
+        // is opened before the parse), so it opens one and closes it at once, waiting for and reading nothing.
+        new WriteModuleSourceTool(env).execute(Map.of("awaitMarkers", "false")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, env.watchesOpened);
+        new WriteModuleSourceTool(env).execute(Map.of("projectName", "Probe", //$NON-NLS-1$ //$NON-NLS-2$
+            "modulePath", "Catalogs/X/ObjectModule.bsl", "mode", "deleteModule")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals(2, env.watchesOpened);
+        assertEquals(2, env.watchesClosed);
+        assertTrue(WriteModuleSourceTool.observesMarkers(true, false, false));
+        assertFalse(WriteModuleSourceTool.observesMarkers(false, false, false));
+        assertFalse(WriteModuleSourceTool.observesMarkers(true, true, false));
+        assertFalse(WriteModuleSourceTool.observesMarkers(true, false, true));
+        // A later refusal - the project does not exist - is the same.
+        String noProject = new WriteModuleSourceTool(env).execute(Map.of("projectName", "NoSuchProject1067", //$NON-NLS-1$ //$NON-NLS-2$
+            "modulePath", "CommonModules/OK/Module.bsl", "mode", "append", "source", "// x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertTrue(noProject, noProject.contains("Project not found")); //$NON-NLS-1$
+        assertEquals(3, env.watchesOpened);
+        assertEquals(3, env.watchesClosed);
+        assertEquals("a refused call probes, waits for and reads nothing", 0, env.asked); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheResponseCarriesTheModuleMarkers()
+    {
+        String response = WriteModuleSourceTool.buildSuccessResponse("P", "CommonModules/OK/Module.bsl", "append", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            false, twoLines(), true, 1, "0123456789abcdef", null, AdoptedModuleState.Result.notApplicable(), null, //$NON-NLS-1$
+            markersReport(true));
+        assertTrue(response, response.contains("\nmarkersIncomplete: false\nmarkerCount: 1\nnewMarkerCount: 1\n---\n")); //$NON-NLS-1$
+        assertTrue(response, response.contains("EDT validation of the written module finished: 1 markers (1 new).")); //$NON-NLS-1$
+        assertTrue(response, response.contains("| MINOR | doc-comment-type | 4 | msg |")); //$NON-NLS-1$
+        assertTrue(response, response.indexOf("**New markers (1)**") < response.indexOf("**Markers (1)**")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testAnUnfinishedValidationIsFlaggedInTheFrontmatter()
+    {
+        String response = WriteModuleSourceTool.buildSuccessResponse("P", "CommonModules/OK/Module.bsl", "append", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            false, twoLines(), true, 1, null, null, AdoptedModuleState.Result.notApplicable(), null, markersReport(false));
+        assertTrue(response, response.contains("markersIncomplete: true\nmarkersIncompleteReason: validationPending\n")); //$NON-NLS-1$
+        assertTrue(response, response.contains("do not treat it as clean")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnAwaitMarkersFalseResponseSaysTheMarkersWereSkipped()
+    {
+        String response = WriteModuleSourceTool.buildSuccessResponse("P", "CommonModules/OK/Module.bsl", "append", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            false, twoLines(), true, 1, null, null, AdoptedModuleState.Result.notApplicable(), null,
+            ModuleMarkers.Report.skipped("CommonModules/OK/Module.bsl")); //$NON-NLS-1$
+        assertTrue(response, response.contains("markersSkipped: true\n")); //$NON-NLS-1$
+        assertFalse(response, response.contains("markerCount")); //$NON-NLS-1$
+        // The body is the one of a write without markers: only the frontmatter flag says it.
+        assertFalse(response, response.contains("awaitMarkers=false")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnSwtThreadCallReadsAndWaitsForNothing()
+    {
+        boolean[] collected = new boolean[1];
+        ModuleMarkers.Report report = WriteModuleSourceTool.markerReport(true, true, "CommonModules/OK/Module.bsl", //$NON-NLS-1$
+            () -> {
+                collected[0] = true;
+                return null;
+            });
+        assertFalse(collected[0]);
+        String response = WriteModuleSourceTool.buildSuccessResponse("P", "CommonModules/OK/Module.bsl", "append", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            false, twoLines(), true, 1, null, null, AdoptedModuleState.Result.notApplicable(), null, report);
+        assertTrue(response, response.contains("markersIncomplete: true\nmarkersIncompleteReason: uiThread\n")); //$NON-NLS-1$
+        assertFalse(response, response.contains("markerCount")); //$NON-NLS-1$
+        assertTrue(response, response.contains("UI thread")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnOffUiThreadCallCollectsAndAnOptOutNeverDoes()
+    {
+        ModuleMarkers.Report collected = markersReport(true);
+        assertSame(collected, WriteModuleSourceTool.markerReport(true, false, "m", () -> collected)); //$NON-NLS-1$
+        assertTrue(WriteModuleSourceTool.markerReport(false, true, "m", () -> collected).isSkipped()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAwaitMarkersIsDeclaredInTheSchemaAsABoolean()
+    {
+        JsonObject property = JsonParser.parseString(new WriteModuleSourceTool().getInputSchema())
+            .getAsJsonObject().getAsJsonObject("properties").getAsJsonObject("awaitMarkers"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("boolean", property.get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testAResponseWithoutMarkersIsUnchanged()
+    {
+        String response = WriteModuleSourceTool.buildSuccessResponse("P", "CommonModules/OK/Module.bsl", "append", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            false, twoLines(), true, 1, null, null, AdoptedModuleState.Result.notApplicable(), null, null);
+        assertFalse(response, response.contains("marker")); //$NON-NLS-1$
     }
 }

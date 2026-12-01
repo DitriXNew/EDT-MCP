@@ -7,9 +7,16 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyZeroInteractions;
+import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -17,16 +24,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
+import org.eclipse.core.runtime.jobs.IJobChangeListener;
 import org.eclipse.core.runtime.jobs.IJobManager;
 import org.eclipse.core.runtime.jobs.Job;
 import org.junit.After;
 import org.junit.Test;
 
+import com._1c.g5.v8.derived.IDerivedDataManager;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.BuildWait;
 
 /**
@@ -99,6 +111,384 @@ public class BuildUtilsWorkspaceBuildTest
     {
         assertEquals(List.of(ResourcesPlugin.FAMILY_AUTO_BUILD, ResourcesPlugin.FAMILY_MANUAL_BUILD),
             BuildUtils.WORKSPACE_BUILD_FAMILIES);
+    }
+
+    @Test
+    public void testASleepingBuildIsPendingAndACanceledOneIsNot()
+    {
+        assertFalse(BuildUtils.hasPendingJobs(Job.getJobManager(), List.of(family)));
+        Job job = familyJob(-1);
+        job.schedule(60_000);
+        assertTrue("a sleeping build is pending", BuildUtils.hasPendingJobs(Job.getJobManager(), List.of(family))); //$NON-NLS-1$
+        job.cancel();
+        assertFalse("a canceled build is not pending", //$NON-NLS-1$
+            BuildUtils.hasPendingJobs(Job.getJobManager(), List.of(family)));
+    }
+
+    @Test
+    public void testAWatchRemembersABuildThatWasScheduledAndHasFinishedSinceItWasOpened() throws Exception
+    {
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(Job.getJobManager(), List.of(family)))
+        {
+            assertEquals(0L, watch.events());
+            Job other = new Job("test #1067 job of another family") //$NON-NLS-1$
+            {
+                @Override
+                protected IStatus run(IProgressMonitor monitor)
+                {
+                    return Status.OK_STATUS;
+                }
+            };
+            other.schedule();
+            other.join();
+            assertEquals("a job of another family is not a build", 0L, watch.events()); //$NON-NLS-1$
+            Job job = familyJob(0);
+            job.schedule();
+            job.join();
+            assertFalse("the finished build has left the queue", //$NON-NLS-1$
+                BuildUtils.hasPendingJobs(Job.getJobManager(), List.of(family)));
+            assertTrue("only the watch still knows a build ran", watch.events() > 0L); //$NON-NLS-1$
+            assertFalse("it ended well", watch.buildFailed()); //$NON-NLS-1$
+            assertFalse("and its end was notified before the join returned", watch.buildUnfinished()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testAWatchKeepsAFailedBuildOnRecordUntilTheSameJobRunsAgainAndEndsWell() throws Exception
+    {
+        AtomicReference<IStatus> outcome = new AtomicReference<>(Status.CANCEL_STATUS);
+        Job job = new Job("test #1067 build that fails once") //$NON-NLS-1$
+        {
+            @Override
+            protected IStatus run(IProgressMonitor monitor)
+            {
+                return outcome.get();
+            }
+
+            @Override
+            public boolean belongsTo(Object candidate)
+            {
+                return candidate == family;
+            }
+        };
+        job.setSystem(true);
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(Job.getJobManager(), List.of(family)))
+        {
+            assertFalse(watch.buildFailed());
+            job.schedule();
+            job.join();
+            awaitWatch("a build that ended canceled is on record", watch, true); //$NON-NLS-1$
+            assertFalse("though it has left the queue", //$NON-NLS-1$
+                BuildUtils.hasPendingJobs(Job.getJobManager(), List.of(family)));
+            long afterFailure = watch.events();
+            outcome.set(Status.OK_STATUS);
+            job.schedule();
+            job.join();
+            awaitWatch("its next run ended well and made up for it", watch, false); //$NON-NLS-1$
+            assertTrue("the count only grows", watch.events() > afterFailure); //$NON-NLS-1$
+        }
+    }
+
+    /** The job manager notifies its listeners after a job has left the queue: wait, bounded, for the notification. */
+    private static void awaitWatch(String message, BuildUtils.BuildWatch watch, boolean failed) throws Exception
+    {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CEILING_MS);
+        while (watch.buildFailed() != failed && System.nanoTime() - deadline < 0)
+        {
+            Thread.sleep(10);
+        }
+        assertEquals(message, Boolean.valueOf(failed), Boolean.valueOf(watch.buildFailed()));
+    }
+
+    /**
+     * A job manager that only keeps the watch's listener and answers {@code find} from a script, so a test delivers
+     * every notification itself, at the moment it chooses.
+     */
+    private static IJobManager queueOf(AtomicReference<IJobChangeListener> listener, Supplier<Job[]> queue)
+    {
+        return (IJobManager)Proxy.newProxyInstance(IJobManager.class.getClassLoader(),
+            new Class<?>[] { IJobManager.class }, (proxy, method, args) -> {
+                switch (method.getName())
+                {
+                case "addJobChangeListener": //$NON-NLS-1$
+                    listener.set((IJobChangeListener)args[0]);
+                    return null;
+                case "removeJobChangeListener": //$NON-NLS-1$
+                    listener.set(null);
+                    return null;
+                case "find": //$NON-NLS-1$
+                    return queue.get();
+                default:
+                    throw new UnsupportedOperationException(method.getName());
+                }
+            });
+    }
+
+    /**
+     * A build job that calls back at the moment the watch files it: the watch keeps its jobs in hash sets, so it
+     * asks for the job's hash code in the middle of applying a notification.
+     */
+    private final class FiledJob extends Job
+    {
+        Runnable whileFiled;
+
+        FiledJob()
+        {
+            super("test #1067 build filed by a watch"); //$NON-NLS-1$
+        }
+
+        @Override
+        protected IStatus run(IProgressMonitor monitor)
+        {
+            return Status.OK_STATUS;
+        }
+
+        @Override
+        public boolean belongsTo(Object candidate)
+        {
+            return candidate == family;
+        }
+
+        @Override
+        public int hashCode()
+        {
+            Runnable callback = whileFiled;
+            if (callback != null)
+            {
+                callback.run();
+            }
+            return super.hashCode();
+        }
+
+        @Override
+        public boolean equals(Object other)
+        {
+            return this == other;
+        }
+    }
+
+    private static void deliver(IJobChangeListener listener, String notification, IJobChangeEvent event)
+    {
+        switch (notification)
+        {
+        case "scheduled": //$NON-NLS-1$
+            listener.scheduled(event);
+            break;
+        case "awake": //$NON-NLS-1$
+            listener.awake(event);
+            break;
+        case "sleeping": //$NON-NLS-1$
+            listener.sleeping(event);
+            break;
+        case "aboutToRun": //$NON-NLS-1$
+            listener.aboutToRun(event);
+            break;
+        case "running": //$NON-NLS-1$
+            listener.running(event);
+            break;
+        default:
+            listener.done(event);
+            break;
+        }
+    }
+
+    @Test
+    public void testANotificationIsNeverSeenHalfAppliedByAReaderOnAnotherThread() throws Exception
+    {
+        // Codex 4749840526 (and 4748943045 before it): the watch wrote its count, its unfinished builds and its
+        // failed builds one after another without a lock, so a reader between two of the writes saw a build that
+        // was unfinished but not counted yet, or counted but with its outcome not on record. Here a reader on
+        // another thread asks exactly while each notification is being applied, and must see all of it.
+        for (String notification : List.of("scheduled", "awake", "sleeping", "aboutToRun", "running", "done")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        {
+            boolean ends = "done".equals(notification); //$NON-NLS-1$
+            AtomicReference<IJobChangeListener> listener = new AtomicReference<>();
+            FiledJob job = new FiledJob();
+            IJobChangeEvent event = mock(IJobChangeEvent.class);
+            when(event.getJob()).thenReturn(job);
+            when(event.getResult()).thenReturn(Status.CANCEL_STATUS);
+            try (BuildUtils.BuildWatch watch =
+                BuildUtils.watchJobFamilies(queueOf(listener, () -> new Job[0]), List.of(family)))
+            {
+                if (ends)
+                {
+                    listener.get().scheduled(event);
+                }
+                long before = watch.events();
+                List<Thread> readers = new ArrayList<>();
+                List<String> seen = java.util.Collections.synchronizedList(new ArrayList<>());
+                job.whileFiled = () -> {
+                    Thread reader = new Thread(() -> seen.add(watch.events() - before + " unfinished=" //$NON-NLS-1$
+                        + watch.buildUnfinished() + " failed=" + watch.buildFailed())); //$NON-NLS-1$
+                    readers.add(reader);
+                    reader.start();
+                    try
+                    {
+                        // A reader that is let through answers within this; one that has to wait for the
+                        // notification answers after it.
+                        reader.join(100);
+                    }
+                    catch (InterruptedException e)
+                    {
+                        Thread.currentThread().interrupt();
+                    }
+                };
+                deliver(listener.get(), notification, event);
+                job.whileFiled = null;
+                for (Thread reader : readers)
+                {
+                    reader.join(CEILING_MS);
+                }
+                assertFalse(notification + ": the watch was asked while it applied the notification", //$NON-NLS-1$
+                    seen.isEmpty());
+                for (String reading : seen)
+                {
+                    assertEquals(notification, "1 unfinished=" + !ends + " failed=" + ends, reading); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testABuildAlreadyInTheQueueWhenTheWatchOpensIsUnfinishedUntilItsEndIsNotified()
+    {
+        // Nothing of this build is ever notified to the watch but its end: it was scheduled before the watch
+        // listened. When it leaves the queue the probe finds the queue empty while its outcome is still on its way.
+        Job sleeping = familyJob(-1);
+        sleeping.schedule(60_000);
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(Job.getJobManager(), List.of(family)))
+        {
+            assertEquals("nothing was notified to this watch", 0L, watch.events()); //$NON-NLS-1$
+            assertTrue("yet the end of the build in the queue is still to come", watch.buildUnfinished()); //$NON-NLS-1$
+            sleeping.cancel();
+            assertFalse(watch.buildUnfinished());
+            assertTrue("and it came with its outcome", watch.buildFailed()); //$NON-NLS-1$
+            assertTrue(watch.events() > 0L);
+        }
+    }
+
+    @Test
+    public void testABuildThatEndsWhileTheWatchIsBeingOpenedIsNotLeftUnfinished()
+    {
+        Job job = familyJob(0);
+        IJobChangeEvent ended = mock(IJobChangeEvent.class);
+        when(ended.getJob()).thenReturn(job);
+        when(ended.getResult()).thenReturn(Status.OK_STATUS);
+        // The build is in the queue when the watch asks for it, and its end is notified before the answer is back:
+        // filing it as unfinished now would leave it so for good, and no check of the call would ever pass.
+        AtomicReference<IJobChangeListener> listener = new AtomicReference<>();
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(queueOf(listener, () -> {
+            listener.get().done(ended);
+            return new Job[] { job };
+        }), List.of(family)))
+        {
+            assertFalse("it has ended: its end is not still to come", watch.buildUnfinished()); //$NON-NLS-1$
+            assertEquals(1L, watch.events());
+            assertFalse(watch.buildFailed());
+        }
+        // Scheduled again before the answer is back, it is unfinished - by that notification.
+        AtomicReference<IJobChangeListener> second = new AtomicReference<>();
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(queueOf(second, () -> {
+            second.get().done(ended);
+            second.get().scheduled(ended);
+            return new Job[] { job };
+        }), List.of(family)))
+        {
+            assertTrue(watch.buildUnfinished());
+            assertEquals(2L, watch.events());
+            second.get().done(ended);
+            assertFalse(watch.buildUnfinished());
+        }
+    }
+
+    @Test
+    public void testADerivedDataWaitKeepsADeadlineApartFromAWaitThatCouldNotBeMade() throws Exception
+    {
+        // Codex 4749840532: the wait answered a boolean, so a manager that is not there and a platform call that
+        // threw read the same as a deadline that passed.
+        IDerivedDataManager derivedData = mock(IDerivedDataManager.class);
+        assertEquals("the deadline passed", BuildUtils.DerivedDataState.PENDING, //$NON-NLS-1$
+            BuildUtils.derivedDataStateOf("P", () -> derivedData, 5L)); //$NON-NLS-1$
+        when(derivedData.waitAllComputations(5L)).thenReturn(true);
+        assertEquals(BuildUtils.DerivedDataState.COMPUTED, BuildUtils.derivedDataStateOf("P", () -> derivedData, 5L)); //$NON-NLS-1$
+        when(derivedData.waitAllComputations(5L)).thenThrow(new IllegalStateException("disposed")); //$NON-NLS-1$
+        assertEquals(BuildUtils.DerivedDataState.UNOBSERVABLE,
+            BuildUtils.derivedDataStateOf("P", () -> derivedData, 5L)); //$NON-NLS-1$
+        assertEquals("a manager that is not there", BuildUtils.DerivedDataState.UNOBSERVABLE, //$NON-NLS-1$
+            BuildUtils.derivedDataStateOf("P", () -> null, 5L)); //$NON-NLS-1$
+        assertEquals(BuildUtils.DerivedDataState.UNOBSERVABLE, BuildUtils.derivedDataStateOf("P", () -> { //$NON-NLS-1$
+            throw new IllegalStateException("no provider"); //$NON-NLS-1$
+        }, 5L));
+        assertEquals("a project that is gone", BuildUtils.DerivedDataState.UNOBSERVABLE, //$NON-NLS-1$
+            BuildUtils.awaitDerivedDataState(null, 5L));
+        assertFalse("the two-valued wait still answers false for all of them", //$NON-NLS-1$
+            BuildUtils.awaitDerivedData(null, 5L));
+        IDerivedDataManager untouched = mock(IDerivedDataManager.class);
+        Thread.currentThread().interrupt();
+        try
+        {
+            assertEquals("an interrupted thread does not wait at all", BuildUtils.DerivedDataState.UNOBSERVABLE, //$NON-NLS-1$
+                BuildUtils.derivedDataStateOf("P", () -> untouched, 5L)); //$NON-NLS-1$
+        }
+        finally
+        {
+            assertTrue("the interrupt is kept", Thread.interrupted()); //$NON-NLS-1$
+        }
+        verifyZeroInteractions(untouched);
+    }
+
+    @Test
+    public void testAValidationProbeThatFailsIsUnknownNotPending()
+    {
+        // Codex 4748076580: a probe that throws used to answer "not validated", which a caller waits on and asks
+        // again. Every failure is UNKNOWN - the build queue, the manager lookup, the manager itself.
+        IDerivedDataManager derivedData = mock(IDerivedDataManager.class);
+        when(derivedData.isIdle()).thenThrow(new IllegalStateException("disposed")); //$NON-NLS-1$
+        assertEquals(BuildUtils.Validation.UNKNOWN, BuildUtils.validationOf(() -> false, () -> derivedData));
+        assertEquals(BuildUtils.Validation.UNKNOWN, BuildUtils.validationOf(() -> {
+            throw new IllegalStateException("no job manager"); //$NON-NLS-1$
+        }, () -> derivedData));
+        assertEquals(BuildUtils.Validation.UNKNOWN, BuildUtils.validationOf(() -> false, () -> {
+            throw new IllegalStateException("no provider"); //$NON-NLS-1$
+        }));
+        assertEquals("a manager that is not there cannot vouch for anything", BuildUtils.Validation.UNKNOWN, //$NON-NLS-1$
+            BuildUtils.validationOf(() -> false, () -> null));
+    }
+
+    @Test
+    public void testAValidationProbeAnswersFromTheBuildQueueFirstAndThenTheDerivedData()
+    {
+        IDerivedDataManager derivedData = mock(IDerivedDataManager.class);
+        assertEquals(BuildUtils.Validation.PENDING, BuildUtils.validationOf(() -> true, () -> derivedData));
+        verifyZeroInteractions(derivedData);
+        assertEquals("the derived data is busy", BuildUtils.Validation.PENDING, //$NON-NLS-1$
+            BuildUtils.validationOf(() -> false, () -> derivedData));
+        when(derivedData.isIdle()).thenReturn(true);
+        assertEquals("idle but not fully computed", BuildUtils.Validation.PENDING, //$NON-NLS-1$
+            BuildUtils.validationOf(() -> false, () -> derivedData));
+        when(derivedData.isAllComputed()).thenReturn(true);
+        assertEquals(BuildUtils.Validation.VALIDATED, BuildUtils.validationOf(() -> false, () -> derivedData));
+    }
+
+    @Test
+    public void testAWatchSeesABuildThatIsOnlyScheduledAndAClosedWatchSeesNothing()
+    {
+        BuildUtils.BuildWatch closed = BuildUtils.watchJobFamilies(Job.getJobManager(), List.of(family));
+        closed.close();
+        closed.close();
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(Job.getJobManager(), List.of(family)))
+        {
+            Job sleeping = familyJob(-1);
+            sleeping.schedule(60_000);
+            assertTrue("a sleeping build was scheduled", watch.events() > 0L); //$NON-NLS-1$
+            assertTrue("and has not ended", watch.buildUnfinished()); //$NON-NLS-1$
+            long scheduled = watch.events();
+            sleeping.cancel();
+            assertFalse("a build canceled in the queue has ended", watch.buildUnfinished()); //$NON-NLS-1$
+            assertTrue("without having validated anything", watch.buildFailed()); //$NON-NLS-1$
+            assertTrue(watch.events() > scheduled);
+        }
+        assertEquals(0L, closed.events());
     }
 
     @Test
@@ -317,4 +707,26 @@ public class BuildUtilsWorkspaceBuildTest
     {
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
     }
+
+    /** Codex 4750744323: a watch whose initial queue tracking fails never reaches the caller - it must not leak. */
+    @Test
+    public void testAWatchWhoseQueueTrackingFailsUnregistersItsListener()
+    {
+        IJobManager manager = mock(IJobManager.class);
+        Object family = new Object();
+        IllegalStateException broken = new IllegalStateException("job manager unavailable"); //$NON-NLS-1$
+        when(manager.find(family)).thenThrow(broken);
+        try
+        {
+            BuildUtils.watchJobFamilies(manager, List.of(family));
+            fail("the tracking failure is expected to reach the caller"); //$NON-NLS-1$
+        }
+        catch (IllegalStateException e)
+        {
+            assertTrue(e == broken);
+        }
+        verify(manager).addJobChangeListener(any(IJobChangeListener.class));
+        verify(manager).removeJobChangeListener(any(IJobChangeListener.class));
+    }
+
 }

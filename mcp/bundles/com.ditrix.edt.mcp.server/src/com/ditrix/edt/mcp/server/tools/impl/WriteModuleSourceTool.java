@@ -31,6 +31,7 @@ import org.eclipse.core.runtime.preferences.IScopeContext;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EReference;
+import org.eclipse.swt.widgets.Display;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -51,10 +52,12 @@ import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.InvalidFileCharacters;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
+import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
 
 /**
  * Tool to write BSL source code to 1C metadata object modules.
@@ -83,6 +86,7 @@ public class WriteModuleSourceTool implements IMcpTool
     /** The module of the same project the methods named in {@code methodNames} are copied from (#978). */
     private static final String FROM_MODULE_PATH = "fromModulePath"; //$NON-NLS-1$
     private static final String METHOD_NAMES = "methodNames"; //$NON-NLS-1$
+    private static final String AWAIT_MARKERS = "awaitMarkers"; //$NON-NLS-1$
     /** The revision token read_module_source reports; a write answers it for the text it wrote (#978). */
     private static final String CONTENT_HASH = "contentHash"; //$NON-NLS-1$
 
@@ -98,6 +102,26 @@ public class WriteModuleSourceTool implements IMcpTool
     /** UTF-8 BOM bytes */
     private static final byte[] UTF8_BOM = { (byte)0xEF, (byte)0xBB, (byte)0xBF };
 
+    /** The platform calls of the marker observation (#1067); only a test replaces them. */
+    private final ModuleMarkers.Environment markerEnvironment;
+
+    /** The tool over the live EDT. */
+    public WriteModuleSourceTool()
+    {
+        this(ModuleMarkers.PLATFORM);
+    }
+
+    /**
+     * The tool over any platform seam of the marker observation; package-visible so a test can see what a call
+     * watches, and when.
+     *
+     * @param markerEnvironment the platform calls of the marker observation
+     */
+    WriteModuleSourceTool(ModuleMarkers.Environment markerEnvironment)
+    {
+        this.markerEnvironment = markerEnvironment;
+    }
+
     @Override
     public String getName()
     {
@@ -107,8 +131,8 @@ public class WriteModuleSourceTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Create or edit BSL source, or remove a blank object/manager module. Parameters and examples: " //$NON-NLS-1$
-            + "get_tool_guide('write_module_source')."; //$NON-NLS-1$
+        return "Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT " //$NON-NLS-1$
+            + "markers and newMarkers. Parameters and examples: get_tool_guide('write_module_source')."; //$NON-NLS-1$
     }
 
     @Override
@@ -166,6 +190,8 @@ public class WriteModuleSourceTool implements IMcpTool
                 "Lost-update guard: the hash from the read that produced your edit. The write is " //$NON-NLS-1$
                 + "rejected if the module changed since; required for every method-targeted mode " //$NON-NLS-1$
                 + "and deleteMethods/deleteModule.") //$NON-NLS-1$
+            .booleanProperty(AWAIT_MARKERS,
+                "Wait for EDT's validation and return the module's markers (default true); false returns at once.") //$NON-NLS-1$
             .build();
     }
 
@@ -190,9 +216,54 @@ public class WriteModuleSourceTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        // 1. Extract and default the request parameters.
-        WriteRequest req = WriteRequest.from(params);
+        // The module's markers (#1067) come from ONE observation of the workspace build, and its build watch is
+        // opened HERE - before the request is even parsed (a large methodNames array takes time), the arguments
+        // checked, the project resolved, the module read or the write planned. A save whose build is scheduled and
+        // ends canceled or failed while those run has left the queue by the time the markers before the write are
+        // read; only a watch that was already listening has it on record. Only the one flag that decides whether
+        // to observe at all is read first. Opening only starts to listen: nothing is waited for or read until the
+        // refusals have passed.
+        boolean observe = observesMarkers(JsonUtils.extractBooleanArgument(params, AWAIT_MARKERS, true), false,
+            onUiThread());
+        ModuleMarkers.Observation markers = observe
+            ? ModuleMarkers.Observation.open(markerEnvironment)
+            : ModuleMarkers.Observation.unobserved();
+        try
+        {
+            // 1. Extract and default the request parameters.
+            WriteRequest req = WriteRequest.from(params);
+            if (req.isDeleteModule())
+            {
+                // deleteModule reports no markers: stop listening at once.
+                markers.close();
+                markers = ModuleMarkers.Observation.unobserved();
+            }
+            return executeObserved(params, req, markers);
+        }
+        finally
+        {
+            // The report closes the observation itself; a refusal at any step, a failed write and a failed
+            // adopted-module step never reach it and end here.
+            markers.close();
+        }
+    }
 
+    /**
+     * Whether a call observes the workspace build for its marker report: not with {@code awaitMarkers=false}, not
+     * for {@code deleteModule} (it reports no markers) and not on the SWT thread (nothing may wait there).
+     */
+    static boolean observesMarkers(boolean awaitMarkers, boolean deleteModule, boolean uiThread)
+    {
+        return awaitMarkers && !deleteModule && !uiThread;
+    }
+
+    /**
+     * {@link #execute} once the marker observation is open: every step from the argument checks to the response.
+     *
+     * @param markers the open marker observation, or the unobserved one; {@link #execute} closes it
+     */
+    private String executeObserved(Map<String, String> params, WriteRequest req, ModuleMarkers.Observation markers)
+    {
         // 2. Validate required parameters
         String argError = validateWriteArguments(params, req);
         if (argError != null)
@@ -279,7 +350,7 @@ public class WriteModuleSourceTool implements IMcpTool
             }
 
             return writeModule(req, file, fileExists, root.scope(), mutationEntered, mutationCommitted,
-                writtenHash);
+                writtenHash, markers);
         }
         catch (Exception e)
         {
@@ -454,6 +525,8 @@ public class WriteModuleSourceTool implements IMcpTool
         final String expectedSource;
         final boolean overwrite;
         final String expectedHash;
+        /** Whether to wait for EDT's validation and report the module's markers (#1067). */
+        final boolean awaitMarkers;
         /** The module the methods are copied from, or {@code null} (#978). */
         final String fromModulePath;
         /** The names sent in {@code methodNames}, trimmed (blank entries kept, to be refused), or {@code null}. */
@@ -488,6 +561,7 @@ public class WriteModuleSourceTool implements IMcpTool
             this.expectedSource = JsonUtils.extractStringArgument(params, "expectedSource"); //$NON-NLS-1$
             this.overwrite = JsonUtils.extractBooleanArgument(params, "overwrite", false); //$NON-NLS-1$
             this.expectedHash = JsonUtils.extractStringArgument(params, "expectedHash"); //$NON-NLS-1$
+            this.awaitMarkers = JsonUtils.extractBooleanArgument(params, AWAIT_MARKERS, true);
         }
 
         static WriteRequest from(Map<String, String> params)
@@ -563,15 +637,16 @@ public class WriteModuleSourceTool implements IMcpTool
      * @param file the resolved module file
      * @param fileExists whether {@code file} already exists on disk
      * @param scope the project's metadata root, for the adopted-module step after the write
+     * @param markers the marker observation, open since the call began, or the unobserved one
      * @return the success response, or a ready {@link ToolResult#error} JSON payload from a
      *         guard (returned verbatim) — the same value in the same case as the inline flow; once
      *         the text is written, a failed adopted-module step answers instead with a
      *         {@link ToolResult#errorAfterMutation} payload ({@code mutationCommitted:true}), see
      *         {@link #finishWrite}
      */
-    private String writeModule(WriteRequest req, IFile file, boolean fileExists, MetadataScope scope,
-        AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash)
-        throws Exception
+    private String writeModule(WriteRequest req, IFile file, boolean fileExists, MetadataScope scope, // NOSONAR the facts of execute, passed on unchanged
+        AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash,
+        ModuleMarkers.Observation markers) throws Exception
     {
         // Normalize source: \r\n -> \n (same point and order as the inline try block,
         // i.e. AFTER validateWriteArguments measured the raw length).
@@ -601,6 +676,32 @@ public class WriteModuleSourceTool implements IMcpTool
             return plan.error;
         }
 
+        // The refusals have passed, so the marker observation - listening since the call began - takes its
+        // baseline now. Everything that can wait is done here, before any rule is taken: a build or validation an
+        // earlier save left behind is waited for (bounded; the build needs the workspace lock) and the markers
+        // before the write, the base of newMarkers, are read (bounded, on a job of its own). Under the modify rule
+        // the baseline is only CONFIRMED, without waiting: when the module or the workspace moved since the read
+        // it is unknown and newMarkers is not offered. On the SWT thread, and with awaitMarkers=false, nothing is
+        // watched, read or waited for at all.
+        markers.takeBaseline(req.projectName, req.modulePath, fileExists, () -> synchronizedStamp(file));
+        return writePlanned(req, file, fileExists, scope, mutationEntered, mutationCommitted, writtenHash, plan,
+            charFix.summary(), markers);
+    }
+
+    /**
+     * The rest of {@link #writeModule} once the first plan has passed and the marker baseline is taken: the
+     * write itself - for an existing module a compare-and-write under the file's modify rule - and the response.
+     *
+     * @param firstPlan the plan computed before any lock was taken
+     * @param normalizedCharacters the summary of the look-alike characters normalized in the incoming source
+     * @param markers the open marker observation with its baseline taken, or the unobserved one
+     * @return what {@link #writeModule} returns
+     */
+    private String writePlanned(WriteRequest req, IFile file, boolean fileExists, MetadataScope scope, // NOSONAR the facts of writeModule, passed on unchanged
+        AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash,
+        WritePlan firstPlan, String normalizedCharacters, ModuleMarkers.Observation markers) throws Exception
+    {
+        WritePlan plan = firstPlan;
         // Method-targeted writes always carry a hash and build a whole replacement module in
         // memory, so a concurrent change must not be overwritten. Re-reading the hash and then
         // writing as two operations leaves a window between them; the two run inside ONE
@@ -641,6 +742,10 @@ public class WriteModuleSourceTool implements IMcpTool
                             + "read_module_source and repeat the call.").toJson()); //$NON-NLS-1$
                         return;
                     }
+                    // After the final plan and right before setContents: the rule excludes other workspace
+                    // writers, so no save can land between this check and the write. Non-blocking probes only -
+                    // no wait, no job and no marker read under the rule.
+                    markers.confirmBaseline();
                     mutationEntered.set(true);
                     writtenHash.set(writeFile(file, current.newLines, current.hasBom, fileExists, current.lineDelimiter));
                     mutationCommitted.set(true);
@@ -691,8 +796,57 @@ public class WriteModuleSourceTool implements IMcpTool
         return finishWrite(contentHash,
             () -> AdoptedModuleState.ensureExtended(file.getProject(), scope, file.getProjectRelativePath().toString()),
             moduleState -> buildSuccessResponse(req.projectName, req.modulePath, req.mode, req.skipSyntaxCheck,
-                newLines, fileExists, totalOriginal, contentHash, charFix.summary(), moduleState,
-                methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll)));
+                newLines, fileExists, totalOriginal, contentHash, normalizedCharacters, moduleState,
+                methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll),
+                // The wait for EDT's validation runs here: after the write and the adopted-module step, outside
+                // the modify rule and every transaction. The observation has been open across that step too, so
+                // a build that failed while an adopted module's .mdo was exported is on its record.
+                markerReport(req.awaitMarkers, onUiThread(), req.modulePath,
+                    () -> markers.report(WrittenObjectMarkers.VALIDATION_BUDGET_MS,
+                        () -> moduleStillHolds(file, contentHash)))));
+    }
+
+    /** Whether the module still holds the revision this call wrote (nobody saved it since). */
+    private static boolean moduleStillHolds(IFile file, String writtenHash)
+    {
+        try
+        {
+            return writtenHash != null && writtenHash.equals(ContentHash.of(BslModuleUtils.readFileText(file)));
+        }
+        catch (Exception e)
+        {
+            return false;
+        }
+    }
+
+    /**
+     * The module file's revision as the workspace knows it, for the marker baseline: its modification stamp, or
+     * {@link IResource#NULL_STAMP} (negative) when the file is out of sync with the disk - EDT then validated a
+     * text other than the one the write starts from. One file stat; never waits.
+     */
+    private static long synchronizedStamp(IFile file)
+    {
+        return file.isSynchronized(IResource.DEPTH_ZERO) ? file.getModificationStamp() : IResource.NULL_STAMP;
+    }
+
+    /** Whether the calling thread is the SWT thread (the in-process bridge runs on its caller's thread). */
+    private static boolean onUiThread()
+    {
+        return Display.getCurrent() != null;
+    }
+
+    /**
+     * The marker report of a write: skipped for {@code awaitMarkers=false}, "not read" on the SWT thread (waiting
+     * there could stall EDT), else the bounded wait and read.
+     */
+    static ModuleMarkers.Report markerReport(boolean awaitMarkers, boolean uiThread, String modulePath,
+        Supplier<ModuleMarkers.Report> collect)
+    {
+        if (!awaitMarkers)
+        {
+            return ModuleMarkers.Report.skipped(modulePath);
+        }
+        return uiThread ? ModuleMarkers.Report.uiThread(modulePath) : collect.get();
     }
 
     private static String deleteModule(WriteRequest req, IFile file, MetadataScope scope,
@@ -1850,6 +2004,22 @@ public class WriteModuleSourceTool implements IMcpTool
         boolean skipSyntaxCheck, List<String> newLines, boolean fileExists, int totalOriginal,
         String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts)
     {
+        return buildSuccessResponse(projectName, modulePath, mode, skipSyntaxCheck, newLines, fileExists,
+            totalOriginal, contentHash, normalizedCharacters, moduleState, facts, null);
+    }
+
+    /**
+     * {@link #buildSuccessResponse(String, String, String, boolean, List, boolean, int, String, String,
+     * AdoptedModuleState.Result, MethodFacts)} plus the EDT markers of the written module (#1067): the
+     * frontmatter counts and the {@code Markers} / {@code New markers} tables. Package-visible for tests.
+     *
+     * @param markers the module's markers after the write, or {@code null} to leave them out
+     */
+    static String buildSuccessResponse(String projectName, String modulePath, String mode, // NOSONAR the response's facts; a parameter object would only rename them
+        boolean skipSyntaxCheck, List<String> newLines, boolean fileExists, int totalOriginal,
+        String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts,
+        ModuleMarkers.Report markers)
+    {
         FrontMatter fm = FrontMatter.create()
             .put("tool", NAME) //$NON-NLS-1$
             .put(PROJECT_NAME, projectName)
@@ -1935,6 +2105,10 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             fm.put(AdoptedModuleState.FRONT_MATTER_KEY, extensionState);
         }
+        if (markers != null)
+        {
+            ModuleMarkers.putFrontMatter(fm, markers);
+        }
         String note = moduleState.bodySentence();
         String body = note == null ? "File written successfully" //$NON-NLS-1$
             : "File written successfully\n\n" + note; //$NON-NLS-1$
@@ -1942,6 +2116,11 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             body += "\n\nTo finish a move, call mode=deleteMethods on fromModulePath with the same methodNames and " //$NON-NLS-1$
                 + "expectedHash=" + facts.fromContentHash + "."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        // awaitMarkers=false keeps the body of a write without markers: the frontmatter flag alone says it.
+        if (markers != null && !markers.isSkipped())
+        {
+            body += "\n\n" + ModuleMarkers.markdown(markers); //$NON-NLS-1$
         }
         return fm.wrapContent(body);
     }
