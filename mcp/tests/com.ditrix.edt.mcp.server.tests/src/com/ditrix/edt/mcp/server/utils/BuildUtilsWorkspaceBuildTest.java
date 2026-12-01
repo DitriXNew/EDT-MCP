@@ -11,7 +11,10 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyZeroInteractions;
 import static org.mockito.Mockito.when;
 
@@ -704,4 +707,26 @@ public class BuildUtilsWorkspaceBuildTest
     {
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
     }
+
+    /** Codex 4750744323: a watch whose initial queue tracking fails never reaches the caller - it must not leak. */
+    @Test
+    public void testAWatchWhoseQueueTrackingFailsUnregistersItsListener()
+    {
+        IJobManager manager = mock(IJobManager.class);
+        Object family = new Object();
+        IllegalStateException broken = new IllegalStateException("job manager unavailable"); //$NON-NLS-1$
+        when(manager.find(family)).thenThrow(broken);
+        try
+        {
+            BuildUtils.watchJobFamilies(manager, List.of(family));
+            fail("the tracking failure is expected to reach the caller"); //$NON-NLS-1$
+        }
+        catch (IllegalStateException e)
+        {
+            assertTrue(e == broken);
+        }
+        verify(manager).addJobChangeListener(any(IJobChangeListener.class));
+        verify(manager).removeJobChangeListener(any(IJobChangeListener.class));
+    }
+
 }

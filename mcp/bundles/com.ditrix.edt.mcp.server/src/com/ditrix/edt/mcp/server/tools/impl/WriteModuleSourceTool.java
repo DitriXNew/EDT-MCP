@@ -216,19 +216,28 @@ public class WriteModuleSourceTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        // 1. Extract and default the request parameters.
-        WriteRequest req = WriteRequest.from(params);
-
         // The module's markers (#1067) come from ONE observation of the workspace build, and its build watch is
-        // opened HERE - before the arguments are checked, the project resolved, the module read or the write
-        // planned. A save whose build is scheduled and ends canceled or failed while those run has left the queue
-        // by the time the markers before the write are read; only a watch that was already listening has it on
-        // record. Opening only starts to listen: nothing is waited for or read until the refusals have passed.
-        ModuleMarkers.Observation markers = observesMarkers(req.awaitMarkers, req.isDeleteModule(), onUiThread())
+        // opened HERE - before the request is even parsed (a large methodNames array takes time), the arguments
+        // checked, the project resolved, the module read or the write planned. A save whose build is scheduled and
+        // ends canceled or failed while those run has left the queue by the time the markers before the write are
+        // read; only a watch that was already listening has it on record. Only the one flag that decides whether
+        // to observe at all is read first. Opening only starts to listen: nothing is waited for or read until the
+        // refusals have passed.
+        boolean observe = observesMarkers(JsonUtils.extractBooleanArgument(params, AWAIT_MARKERS, true), false,
+            onUiThread());
+        ModuleMarkers.Observation markers = observe
             ? ModuleMarkers.Observation.open(markerEnvironment)
             : ModuleMarkers.Observation.unobserved();
         try
         {
+            // 1. Extract and default the request parameters.
+            WriteRequest req = WriteRequest.from(params);
+            if (req.isDeleteModule())
+            {
+                // deleteModule reports no markers: stop listening at once.
+                markers.close();
+                markers = ModuleMarkers.Observation.unobserved();
+            }
             return executeObserved(params, req, markers);
         }
         finally

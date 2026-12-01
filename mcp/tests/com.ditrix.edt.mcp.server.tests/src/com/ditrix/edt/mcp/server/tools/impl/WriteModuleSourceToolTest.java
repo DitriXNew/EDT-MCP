@@ -3110,11 +3110,15 @@ public class WriteModuleSourceToolTest
         assertEquals("opened before the arguments were checked", 1, env.watchesOpened); //$NON-NLS-1$
         assertEquals("closed on the refusal", 1, env.watchesClosed); //$NON-NLS-1$
         assertEquals("a refused call probes, waits for and reads nothing", 0, env.asked); //$NON-NLS-1$
-        // A call that reports no markers watches nothing: awaitMarkers=false, deleteModule, the SWT thread.
+        // A call that reports no markers watches nothing: awaitMarkers=false and the SWT thread are known before the
+        // request is parsed and open no watch; deleteModule is known only once it is (Codex 4750744320: the watch
+        // is opened before the parse), so it opens one and closes it at once, waiting for and reading nothing.
         new WriteModuleSourceTool(env).execute(Map.of("awaitMarkers", "false")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, env.watchesOpened);
         new WriteModuleSourceTool(env).execute(Map.of("projectName", "Probe", //$NON-NLS-1$ //$NON-NLS-2$
             "modulePath", "Catalogs/X/ObjectModule.bsl", "mode", "deleteModule")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertEquals(1, env.watchesOpened);
+        assertEquals(2, env.watchesOpened);
+        assertEquals(2, env.watchesClosed);
         assertTrue(WriteModuleSourceTool.observesMarkers(true, false, false));
         assertFalse(WriteModuleSourceTool.observesMarkers(false, false, false));
         assertFalse(WriteModuleSourceTool.observesMarkers(true, true, false));
@@ -3123,8 +3127,8 @@ public class WriteModuleSourceToolTest
         String noProject = new WriteModuleSourceTool(env).execute(Map.of("projectName", "NoSuchProject1067", //$NON-NLS-1$ //$NON-NLS-2$
             "modulePath", "CommonModules/OK/Module.bsl", "mode", "append", "source", "// x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         assertTrue(noProject, noProject.contains("Project not found")); //$NON-NLS-1$
-        assertEquals(2, env.watchesOpened);
-        assertEquals(2, env.watchesClosed);
+        assertEquals(3, env.watchesOpened);
+        assertEquals(3, env.watchesClosed);
         assertEquals("a refused call probes, waits for and reads nothing", 0, env.asked); //$NON-NLS-1$
     }
 

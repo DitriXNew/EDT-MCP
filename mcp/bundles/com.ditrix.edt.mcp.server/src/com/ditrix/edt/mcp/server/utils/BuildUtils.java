@@ -396,7 +396,16 @@ public final class BuildUtils
         // Listening first, then the builds already in the queue: one that ends in between has its end notified to
         // the listener, which is how trackQueued tells it from one that is still to end.
         manager.addJobChangeListener(watch);
-        watch.trackQueued();
+        try
+        {
+            watch.trackQueued();
+        }
+        catch (RuntimeException | Error e)
+        {
+            // The caller never receives this watch and so cannot close it: unregister the listener here.
+            manager.removeJobChangeListener(watch);
+            throw e;
+        }
         return watch;
     }
 
