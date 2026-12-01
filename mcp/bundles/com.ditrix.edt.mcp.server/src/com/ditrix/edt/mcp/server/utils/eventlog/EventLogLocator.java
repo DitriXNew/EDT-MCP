@@ -126,7 +126,7 @@ public final class EventLogLocator
     {
         ApplicationSupport.ApplicationOwner listed = new ApplicationSupport.ApplicationOwner(
             found.applicationsProject(), found.inheritedFromProject(), null, found.applications());
-        target.owner(found.inheritedFromProject(), () -> listed);
+        target.owner(listed, () -> listed);
         target.application(applicationId);
         return target.recheck(null);
     }

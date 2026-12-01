@@ -279,6 +279,21 @@ public final class ApplicationSupport
         }
     }
 
+    /**
+     * The id of the project's default application as EDT resolves it NOW, for a caller that re-runs the
+     * "default application" selection after a wait ({@link PinnedTarget#application(String, Supplier)}).
+     *
+     * @param manager the application manager (never {@code null})
+     * @param project the project that owns the applications
+     * @param timeoutMs how long the caller waits
+     * @return the id, or {@code null} when there is no default or the read did not conclude or failed
+     */
+    public static String defaultApplicationIdOrNull(IApplicationManager manager, IProject project, long timeoutMs)
+    {
+        BoundedRead<Optional<String>> read = getDefaultApplicationIdBounded(manager, project, timeoutMs);
+        return read.concluded() && read.failure() == null ? read.valueOrRethrow().orElse(null) : null;
+    }
+
     /** Read the stored explicit choice; EDT's effective-default getter can clear it or infer a sole app. */
     public static String getStoredDefaultApplicationId(IProject project)
     {
@@ -1027,26 +1042,44 @@ public final class ApplicationSupport
      * confirmed again after every wait. This is the ONE re-check the application tools
      * ({@code update_database}, {@code infobase_sessions}, {@code get_event_log}) run.
      *
+     * <h2>What is pinned, and when</h2>
+     * <ul>
+     *   <li>BEFORE the first wait - the first bounded listing of the applications included -
+     *       {@link #capture} pins the requested project, its kind (configuration / extension / external
+     *       objects) and its runtime base.</li>
+     *   <li>{@link #owner(ApplicationOwner, Supplier)} adds the owner that first listing resolved ("own
+     *       applications first"). An owner inherited from any project but the base pinned before the listing
+     *       means the link changed while the applications were being listed, and is refused.</li>
+     *   <li>{@link #application(String, Supplier)} adds the application and HOW it was chosen: named by the
+     *       caller, or selected by a rule (the default application, the only application). A rule is run
+     *       again after every wait and must select the same application.</li>
+     * </ul>
+     *
      * <h2>The invariant</h2>
      * A tool calls {@link #recheck(Function)} after its LAST wait - a consent prompt, the update job
-     * queue, a lock, a bounded application read, a session listing - and immediately before its FIRST
-     * side effect, and again before every later effect that a wait separates from the previous check.
-     * Nothing the routing saw is trusted across a wait: the requested project must still be open and of
-     * the same kind (configuration / extension / external objects), its runtime base must still be the
-     * one the request was routed through, the owner of the application must re-resolve to the same
-     * project ("own applications first"), the application must still be among the owner's applications,
-     * and the requested project and the base must be ready. Any change, and any check that cannot run,
-     * is a refusal (fail closed); the caller returns it without acting. {@link #recheckWithoutRead} confirms
-     * everything but the owner for a point that no wait separates from the last {@link #recheck}, or where the
-     * owner must not be read (while the update dialog auto-confirmer is armed).
+     * queue, a lock, a bounded application read, a session listing, a server stop - and immediately before
+     * its FIRST side effect, and again before every later effect that a wait separates from the previous
+     * check. Nothing the routing saw is trusted across a wait: the requested project must still be open and
+     * of the same kind, its runtime base must still be the one pinned before the first listing, the owner of
+     * the application must re-resolve to the same project, the application must still be among the owner's
+     * applications and still be the one the selection rule picks, and the requested project and the base
+     * must be ready. Any change, and any check that cannot run, is a refusal (fail closed); the caller
+     * returns it without acting. {@link #recheckWithoutRead} confirms all of it without reading again: for
+     * the first owner read itself, and for a point that only a wait of the confirmation sequence (below)
+     * separates from the last {@link #recheck}.
      *
      * <h2>What no re-check can close</h2>
-     * EDT has no lock or snapshot over project links, natures or its application registry. The owner
-     * re-read is the only wait inside the check, so it runs first and every non-blocking check follows
-     * it. What remains is (a) the time between the last non-blocking check and the platform call that
-     * acts ({@code IApplicationManager.update}, an {@code ibcmd} process), and (b) inside one owner read,
-     * the time between the listing of the project's own applications and the listing of its base's -
-     * EDT offers no atomic read of both. Neither window contains a wait of the plugin's own.
+     * EDT has no lock or snapshot over project links, natures or its application registry, and the owner
+     * and the selection can only be confirmed by reading (a bounded wait). The reads therefore run first
+     * and every non-blocking check follows them. What remains is (a) the time between the last non-blocking
+     * check and the platform call that acts ({@code IApplicationManager.update}, an {@code ibcmd} process);
+     * (b) inside one owner read, the time between the listing of the project's own applications and the
+     * listing of its base's - EDT offers no atomic read of both; (c) a confirmation that itself blocks -
+     * the owner read, the directory probe of the branch binding, arming the update dialog auto-confirmer on
+     * the UI thread - cannot be the last one twice: the caller runs them in that order and follows them with
+     * {@link #recheckWithoutRead}, so only the application listing is not read a second time behind the
+     * (bounded) probe and arming. None of these windows contains a consent, queue, lock, process or server
+     * wait.
      */
     public static final class PinnedTarget
     {
@@ -1061,6 +1094,8 @@ public final class ApplicationSupport
         private Supplier<ApplicationOwner> ownerReader;
         private ApplicationOwner lastOwner;
         private String applicationId;
+        private Supplier<String> selection;
+        private String lastSelected;
 
         private PinnedTarget(String requestedProject, IProject project, DependentProjects dependents, // NOSONAR the routing facts, captured together
             boolean dependent, boolean externalObjects, String routedBase, boolean requireBase)
@@ -1096,21 +1131,42 @@ public final class ApplicationSupport
         }
 
         /**
-         * Records who owned the application when the request was routed, and how to resolve it again.
+         * Records the owner the first read resolved, and how to resolve it again. That first read is a wait
+         * too: a caller follows it with {@link #recheckWithoutRead}, which confirms it against what
+         * {@link #capture} pinned before it.
          *
-         * @param inheritedFrom the base project the application was inherited from, or {@code null}
-         * @param reader re-resolves the owner of the requested project (the only wait of the re-check)
+         * @param resolved the owner as first resolved; {@code null} when none was read yet (the read-free
+         *     re-check then fails closed)
+         * @param reader re-resolves the owner of the requested project (a wait of the re-check)
          */
-        public void owner(String inheritedFrom, Supplier<ApplicationOwner> reader)
+        public void owner(ApplicationOwner resolved, Supplier<ApplicationOwner> reader)
         {
-            this.inheritedFromProject = inheritedFrom;
+            this.lastOwner = resolved != null && resolved.ok() ? resolved : null;
+            this.inheritedFromProject = lastOwner == null ? null : lastOwner.inheritedFromProject();
             this.ownerReader = reader;
         }
 
-        /** @param id the application the request acts on, once resolved ({@code null} = not checked) */
+        /** @param id the application the caller NAMED, once resolved ({@code null} = not checked) */
         public void application(String id)
         {
+            application(id, null);
+        }
+
+        /**
+         * Records the application the request acts on and the rule that chose it. An application the
+         * caller did not name - the default application, the only application of the project - is whatever
+         * the rule picks at the moment it runs, so the rule runs again in every {@link #recheck} and a
+         * different (or no) pick is a refusal: a fresh call would act on another application.
+         *
+         * @param id the application the request acts on
+         * @param rule runs the selection again and returns the id it picks now, {@code null} for none (a
+         *     wait of the re-check); {@code null} when the caller named the application
+         */
+        public void application(String id, Supplier<String> rule)
+        {
             this.applicationId = id;
+            this.selection = rule;
+            this.lastSelected = id;
         }
 
         /** @return whether the requested project was a dependent (extension / external-objects) project */
@@ -1151,10 +1207,12 @@ public final class ApplicationSupport
         }
 
         /**
-         * The same re-check without the owner re-read: the owner of the LAST {@link #recheck} stands for it.
-         * For a point NO wait separates from that {@link #recheck} (and for a window where the owner must not
-         * be read, such as while the update dialog auto-confirmer is armed): everything else - project open,
-         * kind, base, application id, readiness - is confirmed again. Fails closed when no owner was read.
+         * The same re-check without its reads: the owner and the selection of the LAST read stand for them.
+         * For the first owner read itself (pinned base, kind and readiness against what was just listed), and
+         * for a point that only a bounded wait of the confirmation sequence - the branch binding probe, arming
+         * the update dialog auto-confirmer, during which the owner must not be read - separates from the last
+         * {@link #recheck}: everything else - project open, kind, base, application id, readiness - is
+         * confirmed again. Fails closed when no owner was read.
          *
          * @param state the readiness check of a project name ({@code null} = ready), or {@code null}
          * @return the refusal sentence, or {@code null} when the target is unchanged and ready
@@ -1180,8 +1238,11 @@ public final class ApplicationSupport
 
         private String check(Function<String, String> state, boolean readAgain)
         {
-            // The one wait of the check runs first: everything after it is non-blocking.
-            ApplicationOwner owner = !dependent ? null : readAgain ? readOwner() : lastOwner;
+            // The waits of the check run first: everything after them is non-blocking.
+            if (readAgain)
+            {
+                runReads();
+            }
             if (project == null || !project.exists() || !project.isOpen())
             {
                 return "Project '" + requestedProject + "' is no longer open, so the target cannot be confirmed."; //$NON-NLS-1$ //$NON-NLS-2$
@@ -1201,6 +1262,11 @@ public final class ApplicationSupport
                         + "external objects) was not confirmed when its applications were read from base project '" //$NON-NLS-1$
                         + inheritedFromProject + "'; call again."; //$NON-NLS-1$
                 }
+                String reselected = selectionRefusal();
+                if (reselected != null)
+                {
+                    return reselected;
+                }
                 return state == null ? null : notReadyRefusal(requestedProject, null, state);
             }
             String fresh = runtimeBaseName(project, dependents);
@@ -1210,27 +1276,53 @@ public final class ApplicationSupport
                 return "The base project of '" + requestedProject + "' could not be resolved (EDT may still be " //$NON-NLS-1$ //$NON-NLS-2$
                     + "loading it, or the base project is closed), so the target cannot be confirmed."; //$NON-NLS-1$
             }
-            String expected = inheritedFromProject != null ? inheritedFromProject : routedBase;
-            if (fresh != null && expected != null && !expected.equals(fresh))
+            if (inheritedFromProject != null && !inheritedFromProject.equals(routedBase))
             {
-                return "The base project of '" + requestedProject + "' changed from '" + expected //$NON-NLS-1$ //$NON-NLS-2$
+                // The base pinned BEFORE the first listing decides: applications listed from another project
+                // mean the link changed during that listing, however consistent everything looks since.
+                return "The base project of '" + requestedProject + "' was " //$NON-NLS-1$ //$NON-NLS-2$
+                    + (routedBase == null ? "not resolved" : "'" + routedBase + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + " when the call was routed, but its applications were read from '" + inheritedFromProject //$NON-NLS-1$
+                    + "': the link changed while they were being listed; call again."; //$NON-NLS-1$
+            }
+            if (fresh != null && routedBase != null && !routedBase.equals(fresh))
+            {
+                return "The base project of '" + requestedProject + "' changed from '" + routedBase //$NON-NLS-1$ //$NON-NLS-2$
                     + "' to '" + fresh + "' while the call was waiting; call again."; //$NON-NLS-1$ //$NON-NLS-2$
             }
-            String ownerRefusal = ownerRefusal(owner);
+            String ownerRefusal = ownerRefusal(lastOwner);
             if (ownerRefusal != null)
             {
                 return ownerRefusal;
             }
+            String reselected = selectionRefusal();
+            if (reselected != null)
+            {
+                return reselected;
+            }
             return state == null ? null : notReadyRefusal(requestedProject, baseNeeded ? fresh : null, state);
         }
 
-        /** The owner resolved again; {@code null} when it cannot be (no reader, a refusal, a throw). */
-        private ApplicationOwner readOwner()
+        /** The reads of the re-check: the owner, then - for an owner that still resolves - the selection rule. */
+        private void runReads()
+        {
+            if (dependent)
+            {
+                readOwner();
+            }
+            if (selection != null && (!dependent || lastOwner != null))
+            {
+                readSelection();
+            }
+        }
+
+        /** Resolves the owner again; none is remembered when it cannot be (no reader, a refusal, a throw). */
+        private void readOwner()
         {
             lastOwner = null;
             if (ownerReader == null)
             {
-                return null;
+                return;
             }
             try
             {
@@ -1242,7 +1334,34 @@ public final class ApplicationSupport
                 // A failed read is not "no owner": it proves nothing, so the target is refused.
                 Activator.logError("Error re-resolving the application owner of " + requestedProject, e); //$NON-NLS-1$
             }
-            return lastOwner;
+        }
+
+        /** Runs the selection rule again; no pick is remembered when it fails. */
+        private void readSelection()
+        {
+            lastSelected = null;
+            try
+            {
+                lastSelected = selection.get();
+            }
+            catch (RuntimeException e)
+            {
+                // A rule that could not run selected nothing: the target is refused, never assumed unchanged.
+                Activator.logError("Error re-selecting the application of " + requestedProject, e); //$NON-NLS-1$
+            }
+        }
+
+        private String selectionRefusal()
+        {
+            if (selection == null || Objects.equals(applicationId, lastSelected))
+            {
+                return null;
+            }
+            return "The application this call selected for project '" //$NON-NLS-1$
+                + (inheritedFromProject == null ? requestedProject : inheritedFromProject) + "' was '" //$NON-NLS-1$
+                + applicationId + "', but the same selection now gives " //$NON-NLS-1$
+                + (lastSelected == null ? "no application (or could not run)" : "'" + lastSelected + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "; call again, or pass applicationId to name the application."; //$NON-NLS-1$
         }
 
         private String ownerRefusal(ApplicationOwner owner)

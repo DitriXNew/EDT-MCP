@@ -380,8 +380,19 @@ public class InfobaseSessionsTool implements IMcpTool
             return ResolvedApplication.error(owner.errorJson());
         }
         String inheritedFrom = owner.inheritedFromProject();
-        target.owner(inheritedFrom, () -> ApplicationSupport.resolveApplicationOwner(manager, project, timeoutMs,
+        target.owner(owner, () -> ApplicationSupport.resolveApplicationOwner(manager, project, timeoutMs,
             NOTHING_DONE, dependents));
+        if (target.dependent())
+        {
+            // The owner read is a wait: the base, the kind and the readiness pinned before it are confirmed
+            // against what it listed before the application is resolved through that owner.
+            String moved = target.recheckWithoutRead(state);
+            if (moved != null)
+            {
+                return ResolvedApplication.error(ApplicationSupport.markInherited(ToolResult.error(moved + " " //$NON-NLS-1$
+                    + NOTHING_DONE + ".").toJson(), projectName, inheritedFrom, null)); //$NON-NLS-1$
+            }
+        }
         String ownerName = inheritedFrom == null ? projectName : owner.project().getName();
         ResolvedApplication resolved;
         try
@@ -398,7 +409,12 @@ public class InfobaseSessionsTool implements IMcpTool
             return ResolvedApplication.error(
                 ApplicationSupport.markInherited(resolved.errorJson, projectName, inheritedFrom, null));
         }
-        target.application(resolved.application.getId());
+        // An omitted applicationId selects the owner's default application: that rule is run again after
+        // every wait, so a default that moved to another application meanwhile is refused, not acted on.
+        boolean byDefault = applicationId == null || applicationId.isBlank();
+        IProject ownerProject = owner.project();
+        target.application(resolved.application.getId(), byDefault
+            ? () -> ApplicationSupport.defaultApplicationIdOrNull(manager, ownerProject, timeoutMs) : null);
         return ResolvedApplication.of(resolved.application, ownerName, target);
     }
 

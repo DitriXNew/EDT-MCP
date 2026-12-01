@@ -456,4 +456,34 @@ public class EventLogLocatorTest
         assertTrue("error must mention '" + needle + "': " + res.getError(), //$NON-NLS-1$ //$NON-NLS-2$
             res.getError().contains(needle));
     }
+
+    /** Codex round 8 on #1074 (4747447630): relinked while the extension's OWN applications are listed. */
+    @Test
+    public void testAnExtensionRelinkedDuringItsOwnListingIsRefused() throws IOException
+    {
+        Path infobaseDir = Files.createTempDirectory("evlog-relink-own"); //$NON-NLS-1$
+        Files.createDirectories(infobaseDir.resolve(EventLogLocator.LOG_DIR_NAME));
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject other = namedProject("Other"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IInfobaseApplication infobase = infobaseApp("ib-other"); //$NON-NLS-1$
+        InfobaseReference infobaseRef = fileRef(infobaseDir.toString());
+        when(infobase.getInfobase()).thenReturn(infobaseRef);
+        List<IInfobaseApplication> otherApplications = List.of(infobase);
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        when(manager.getApplications(extension)).thenAnswer(invocation -> {
+            dependents.dependent(extension, other); // EDT relinks the extension during its own listing
+            return Collections.emptyList();
+        });
+        when(manager.getApplications(other)).thenAnswer(invocation -> otherApplications);
+
+        Resolution res = EventLogLocator.resolveFromProject(manager, extension, "Trade.Helper", null, //$NON-NLS-1$
+            60_000L, dependents);
+
+        assertError(res);
+        assertContains(res, "was 'Trade' when the call was routed"); //$NON-NLS-1$
+        assertContains(res, "read from 'Other'"); //$NON-NLS-1$
+        assertContains(res, "No event log was read"); //$NON-NLS-1$
+    }
 }

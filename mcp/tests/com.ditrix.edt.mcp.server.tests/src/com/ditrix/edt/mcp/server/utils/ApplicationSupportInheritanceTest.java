@@ -422,7 +422,7 @@ public class ApplicationSupportInheritanceTest
             extension, dependents, false);
         int[] reads = {0};
         ApplicationOwner owner = new ApplicationOwner(trade, "Trade", null, List.of()); //$NON-NLS-1$
-        target.owner("Trade", () -> { //$NON-NLS-1$
+        target.owner(owner, () -> {
             reads[0]++;
             return owner;
         });
@@ -448,7 +448,7 @@ public class ApplicationSupportInheritanceTest
         IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
         ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade.Helper", //$NON-NLS-1$
             extension, new FakeDependentProjects().dependent(extension, trade), false);
-        target.owner("Trade", () -> new ApplicationOwner(trade, "Trade", null, List.of())); //$NON-NLS-1$ //$NON-NLS-2$
+        target.owner(null, () -> new ApplicationOwner(trade, "Trade", null, List.of())); //$NON-NLS-1$
 
         String refusal = target.recheckWithoutRead(null);
 
@@ -465,7 +465,7 @@ public class ApplicationSupportInheritanceTest
         ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade.Helper", //$NON-NLS-1$
             extension, new FakeDependentProjects().dependent(extension, trade), false);
         boolean[] fail = {false};
-        target.owner("Trade", () -> { //$NON-NLS-1$
+        target.owner(new ApplicationOwner(trade, "Trade", null, List.of()), () -> { //$NON-NLS-1$
             if (fail[0])
             {
                 throw new IllegalStateException("model unavailable"); //$NON-NLS-1$
@@ -491,11 +491,159 @@ public class ApplicationSupportInheritanceTest
         ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade.Helper", //$NON-NLS-1$
             extension, new FakeDependentProjects(), false);
         ApplicationOwner owner = new ApplicationOwner(trade, "Trade", null, List.of()); //$NON-NLS-1$
-        target.owner("Trade", () -> owner); //$NON-NLS-1$
+        target.owner(owner, () -> owner);
 
         String refusal = target.recheck(null);
 
         assertNotNull(refusal);
         assertTrue(refusal, refusal.startsWith("The kind of project 'Trade.Helper'")); //$NON-NLS-1$
+    }
+
+    // ==================== #1056 round 8: what is pinned before the first wait, and how it is confirmed ====================
+
+    /** Codex round 8 on #1074 (4747447630): the base pinned BEFORE the first listing decides, not the listed one. */
+    @Test
+    public void testAnOwnerInheritedFromAnotherBaseThanThePinnedOneIsRefused()
+    {
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject other = project("Other", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade.Helper", //$NON-NLS-1$
+            extension, dependents, false);
+        // Relinked while the extension's own applications were listed: the base listing read 'Other'.
+        dependents.dependent(extension, other);
+        ApplicationOwner listed = new ApplicationOwner(other, "Other", null, List.of()); //$NON-NLS-1$
+        target.owner(listed, () -> listed);
+
+        String afterTheFirstRead = target.recheckWithoutRead(null);
+        String afterAWait = target.recheck(null);
+
+        assertNotNull("everything is consistently 'Other' now, but 'Trade' was pinned", afterTheFirstRead); //$NON-NLS-1$
+        assertTrue(afterTheFirstRead, afterTheFirstRead.contains("was 'Trade' when the call was routed")); //$NON-NLS-1$
+        assertTrue(afterTheFirstRead, afterTheFirstRead.contains("read from 'Other'")); //$NON-NLS-1$
+        assertEquals(afterTheFirstRead, afterAWait);
+    }
+
+    /** Codex round 8 on #1074 (4747447630): a base that resolved only during the first listing was not pinned either. */
+    @Test
+    public void testAnOwnerInheritedFromABaseThatWasNotResolvedWhenPinnedIsRefused()
+    {
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, null);
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade.Helper", //$NON-NLS-1$
+            extension, dependents, false);
+        dependents.dependent(extension, trade);
+        ApplicationOwner listed = new ApplicationOwner(trade, "Trade", null, List.of()); //$NON-NLS-1$
+        target.owner(listed, () -> listed);
+
+        String refusal = target.recheckWithoutRead(null);
+
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("was not resolved when the call was routed")); //$NON-NLS-1$
+    }
+
+    /** The first owner read stands for the read-free re-check that follows it: no second read, no refusal. */
+    @Test
+    public void testTheFirstOwnerReadIsConfirmedWithoutReadingAgain()
+    {
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade.Helper", //$NON-NLS-1$
+            extension, new FakeDependentProjects().dependent(extension, trade), false);
+        ApplicationOwner listed = new ApplicationOwner(trade, "Trade", null, List.of()); //$NON-NLS-1$
+        target.owner(listed, () -> {
+            throw new AssertionError("the read-free re-check reads nothing"); //$NON-NLS-1$
+        });
+
+        assertNull(target.recheckWithoutRead(null));
+        assertEquals("Trade", target.inheritedFromProject()); //$NON-NLS-1$
+    }
+
+    /** Codex round 8 on #1074 (4747447654): an application chosen by a rule is chosen again after every wait. */
+    @Test
+    public void testAnApplicationSelectedByARuleIsSelectedAgainAfterAWait()
+    {
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        IApplication first = mock(IApplication.class);
+        when(first.getId()).thenReturn("Infobase.Trade"); //$NON-NLS-1$
+        IApplication second = mock(IApplication.class);
+        when(second.getId()).thenReturn("Infobase.Trade.Test"); //$NON-NLS-1$
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade.Helper", //$NON-NLS-1$
+            extension, new FakeDependentProjects().dependent(extension, trade), false);
+        ApplicationOwner listed = new ApplicationOwner(trade, "Trade", null, List.of(first, second)); //$NON-NLS-1$
+        target.owner(listed, () -> listed);
+        String[] defaultNow = {"Infobase.Trade"}; //$NON-NLS-1$
+        int[] runs = {0};
+        target.application("Infobase.Trade", () -> { //$NON-NLS-1$
+            runs[0]++;
+            return defaultNow[0];
+        });
+        assertNull("the default is unchanged", target.recheck(null)); //$NON-NLS-1$
+
+        // The default moves to the other application while the call waits; the first one stays registered.
+        defaultNow[0] = "Infobase.Trade.Test"; //$NON-NLS-1$
+        String moved = target.recheck(null);
+        String cached = target.recheckWithoutRead(null);
+        defaultNow[0] = null;
+        String none = target.recheck(null);
+
+        assertNotNull("the selected id is still listed, but a fresh call would act on another one", moved); //$NON-NLS-1$
+        assertTrue(moved, moved.contains("was 'Infobase.Trade'")); //$NON-NLS-1$
+        assertTrue(moved, moved.contains("now gives 'Infobase.Trade.Test'")); //$NON-NLS-1$
+        assertTrue(moved, moved.contains("for project 'Trade'")); //$NON-NLS-1$
+        assertEquals("the read-free re-check keeps the last selection", moved, cached); //$NON-NLS-1$
+        assertTrue(none, none.contains("now gives no application")); //$NON-NLS-1$
+        assertEquals("only recheck() runs the rule", 3, runs[0]); //$NON-NLS-1$
+    }
+
+    /** A selection rule that cannot run selected nothing: refused, also for a configuration project. */
+    @Test
+    public void testASelectionRuleThatFailsIsRefusedForAConfigurationProjectToo()
+    {
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade", trade, //$NON-NLS-1$
+            new FakeDependentProjects(), false);
+        boolean[] fail = {false};
+        target.application("Infobase.Trade", () -> { //$NON-NLS-1$
+            if (fail[0])
+            {
+                throw new IllegalStateException("registry unavailable"); //$NON-NLS-1$
+            }
+            return "Infobase.Trade"; //$NON-NLS-1$
+        });
+        assertNull(target.recheck(null));
+
+        fail[0] = true;
+        String refusal = target.recheck(null);
+
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("now gives no application (or could not run)")); //$NON-NLS-1$
+    }
+
+    /** An application the caller named is not re-selected: only its presence among the owner's is confirmed. */
+    @Test
+    public void testANamedApplicationIsOnlyLookedUpAmongTheOwners()
+    {
+        IProject trade = project("Trade", true); //$NON-NLS-1$
+        IProject extension = project("Trade.Helper", true); //$NON-NLS-1$
+        IApplication named = mock(IApplication.class);
+        when(named.getId()).thenReturn("Infobase.Trade"); //$NON-NLS-1$
+        ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture("Trade.Helper", //$NON-NLS-1$
+            extension, new FakeDependentProjects().dependent(extension, trade), false);
+        ApplicationOwner listed = new ApplicationOwner(trade, "Trade", null, List.of(named)); //$NON-NLS-1$
+        ApplicationOwner emptied = new ApplicationOwner(trade, "Trade", null, List.of()); //$NON-NLS-1$
+        ApplicationOwner[] now = {listed};
+        target.owner(listed, () -> now[0]);
+        target.application("Infobase.Trade"); //$NON-NLS-1$
+        assertNull(target.recheck(null));
+
+        now[0] = emptied;
+        String refusal = target.recheck(null);
+
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("no longer among the applications of project 'Trade'")); //$NON-NLS-1$
     }
 }

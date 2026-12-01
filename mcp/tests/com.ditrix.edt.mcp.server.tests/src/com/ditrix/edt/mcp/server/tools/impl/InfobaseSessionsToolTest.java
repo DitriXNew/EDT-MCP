@@ -1333,4 +1333,81 @@ public class InfobaseSessionsToolTest
         assertNull(InfobaseSessionsTool.recheckJson("Trade", resolved, name -> null)); //$NON-NLS-1$
         verify(manager, never()).getApplications(any(IProject.class));
     }
+
+    // ==================== #1056 round 8: the pre-listing pin and the default selection ====================
+
+    /** Codex round 8 on #1074 (4747447654): the default application moved to another one while the call waited. */
+    @Test
+    public void testADefaultApplicationThatMovedWhileWaitingIsRefused() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication first = mock(IApplication.class);
+        when(first.getId()).thenReturn("Infobase.Trade"); //$NON-NLS-1$
+        IApplication second = mock(IApplication.class);
+        when(second.getId()).thenReturn("Infobase.Trade.Test"); //$NON-NLS-1$
+        List<IApplication> baseApplications = List.of(first, second);
+        Optional<IApplication> firstDefault = Optional.of(first);
+        Optional<IApplication> secondDefault = Optional.of(second);
+        when(manager.getApplications(extension)).thenReturn(List.of());
+        when(manager.getApplications(trade)).thenReturn(baseApplications);
+        when(manager.getDefaultApplication(trade)).thenReturn(firstDefault);
+        ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
+            "Trade.Helper", null, 60_000L, new FakeDependentProjects().dependent(extension, trade), name -> null); //$NON-NLS-1$
+        assertNull(resolved.errorJson);
+        assertEquals(first, resolved.application);
+        assertNull("the default is unchanged", //$NON-NLS-1$
+            InfobaseSessionsTool.recheckJson("Trade.Helper", resolved, name -> null)); //$NON-NLS-1$
+
+        // While the call waits for the lock or the consent the default moves; the first one stays registered.
+        when(manager.getDefaultApplication(trade)).thenReturn(secondDefault);
+        String error = recheckError(resolved, name -> null);
+
+        assertTrue(error, error.contains("was 'Infobase.Trade'")); //$NON-NLS-1$
+        assertTrue(error, error.contains("now gives 'Infobase.Trade.Test'")); //$NON-NLS-1$
+    }
+
+    /** Codex round 8 on #1074 (4747447654): a named application is not concerned by the default - it is not read. */
+    @Test
+    public void testANamedApplicationDoesNotReadTheDefaultAgain() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        ResolvedApplication resolved = routedThroughTheBase(manager, trade, extension,
+            new FakeDependentProjects().dependent(extension, trade));
+
+        assertNull(InfobaseSessionsTool.recheckJson("Trade.Helper", resolved, name -> null)); //$NON-NLS-1$
+
+        verify(manager, never()).getDefaultApplication(any(IProject.class));
+    }
+
+    /** Codex round 8 on #1074 (4747447630): relinked while its own applications are listed - refused at routing. */
+    @Test
+    public void testAnExtensionRelinkedDuringItsOwnListingIsRefusedBeforeTheApplicationIsResolved() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject other = namedProject("Other"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication application = mock(IApplication.class);
+        when(application.getId()).thenReturn("Infobase.Other"); //$NON-NLS-1$
+        List<IApplication> otherApplications = List.of(application);
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        when(manager.getApplications(extension)).thenAnswer(invocation -> {
+            dependents.dependent(extension, other); // EDT relinks the extension during its own listing
+            return List.of();
+        });
+        when(manager.getApplications(other)).thenReturn(otherApplications);
+
+        ResolvedApplication resolved = InfobaseSessionsTool.resolveApplication(manager, extension,
+            "Trade.Helper", null, 60_000L, dependents, name -> null); //$NON-NLS-1$
+
+        String error = errorOf(resolved);
+        assertTrue(error, error.contains("was 'Trade' when the call was routed")); //$NON-NLS-1$
+        assertTrue(error, error.contains("read from 'Other'")); //$NON-NLS-1$
+        assertTrue(error, error.endsWith("No session was listed or terminated.")); //$NON-NLS-1$
+        verify(manager, never()).getDefaultApplication(any(IProject.class));
+    }
 }
