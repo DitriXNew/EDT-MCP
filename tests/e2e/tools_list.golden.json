@@ -5079,6 +5079,9 @@
           },
           "type": "array"
         },
+        "extensionState": {
+          "type": "string"
+        },
         "fqn": {
           "type": "string"
         },
@@ -5138,6 +5141,9 @@
           "type": "array"
         },
         "persisted": {
+          "type": "boolean"
+        },
+        "stateSwitched": {
           "type": "boolean"
         },
         "stored": {
