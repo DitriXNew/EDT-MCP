@@ -217,6 +217,37 @@ public class MetadataCloneDestinationTest
     }
 
     @Test
+    public void aDataCompositionSchemaTemplateIsRefusedForAnotherProjectButOtherTemplatesAreNot()
+    {
+        Configuration target = MdClassFactory.eINSTANCE.createConfiguration();
+        MetadataCloneDestination configuration = destination(target, false, null, uri -> null);
+        MetadataCloneDestination extension = destination(target, true, MdClassFactory.eINSTANCE.createConfiguration(),
+            uri -> null);
+        com._1c.g5.v8.dt.metadata.mdclass.CommonTemplate schema = MdClassFactory.eINSTANCE.createCommonTemplate();
+        schema.setName("Schema");
+        schema.setTemplateType(com._1c.g5.v8.dt.metadata.mdclass.TemplateType.DATA_COMPOSITION_SCHEMA);
+
+        String refused = refusal(() -> configuration.checkName(schema, null));
+        assertTrue(refused, refused.contains("CommonTemplate.Schema is a data composition schema"));
+        assertTrue(refused, refused.contains("not checked yet"));
+        assertTrue(refused, refused.contains("dangling references"));
+        assertTrue(refused, refused.contains("omit targetProjectName"));
+        assertTrue(refused, refused.contains("export_configuration_to_xml"));
+        assertTrue(refusal(() -> extension.checkName(schema, "Copy")).contains("data composition schema"));
+
+        for (com._1c.g5.v8.dt.metadata.mdclass.TemplateType other : new com._1c.g5.v8.dt.metadata.mdclass.TemplateType[] {
+            com._1c.g5.v8.dt.metadata.mdclass.TemplateType.TEXT_DOCUMENT,
+            com._1c.g5.v8.dt.metadata.mdclass.TemplateType.HTML_DOCUMENT })
+        {
+            com._1c.g5.v8.dt.metadata.mdclass.CommonTemplate template = MdClassFactory.eINSTANCE.createCommonTemplate();
+            template.setName("Plain");
+            template.setTemplateType(other);
+            configuration.checkName(template, null);
+            extension.checkName(template, "Copy");
+        }
+    }
+
+    @Test
     public void theMissingRefusalNamesEveryReferenceAndTheWayOut()
     {
         Configuration target = MdClassFactory.eINSTANCE.createConfiguration();

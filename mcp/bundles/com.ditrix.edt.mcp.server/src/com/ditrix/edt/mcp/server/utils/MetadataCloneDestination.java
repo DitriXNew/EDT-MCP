@@ -22,8 +22,12 @@ import org.eclipse.emf.ecore.util.EcoreUtil;
 
 import com._1c.g5.v8.bm.core.BmUriUtil;
 import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
+import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
+import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 
 /**
  * The other project of a cross-project clone (issue #933 PR-3). EDT pastes a top object into another project with the
@@ -141,6 +145,28 @@ public final class MetadataCloneDestination
         {
             throw new MetadataClonePlan.Refusal(clash);
         }
+        String dcs = dataCompositionSchemaRefusal(source);
+        if (dcs != null)
+        {
+            throw new MetadataClonePlan.Refusal(dcs);
+        }
+    }
+
+    /**
+     * The data composition schema of a template is a separate model that {@link #missingReferences} does not walk, so
+     * its type references could dangle in another project. Until it is checked, such a template is not cloned there.
+     */
+    static String dataCompositionSchemaRefusal(MdObject source)
+    {
+        if (!(source instanceof BasicTemplate)
+            || ((BasicTemplate)source).getTemplateType() != TemplateType.DATA_COMPOSITION_SCHEMA)
+        {
+            return null;
+        }
+        return "CommonTemplate." + source.getName() + " is a data composition schema: references inside a data "
+            + "composition schema (field and parameter types) are not checked yet for a clone into another project, "
+            + "so the clone is refused to avoid dangling references. Clone it within the same project (omit "
+            + "targetProjectName), or move it with export_configuration_to_xml and import_configuration_from_xml.";
     }
 
     /** Whether the destination already has the clone's object folder (relative to the destination project). */

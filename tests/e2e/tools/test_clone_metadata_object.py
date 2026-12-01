@@ -1214,4 +1214,20 @@ def test_clone_common_kinds_between_projects():
             assert refused.structured["missingReferences"] == [expected], refused.structured
             assert "resync_to_disk" not in message, message
         assert _ext_state() == extension_before, "refusals write nothing into the extension"
+
+        # A DCS template is refused across projects: its schema is not walked by the missing-reference check.
+        _seed(("create_metadata", {"fqn": "CommonTemplate.E2ECrossDcs",
+                                   "properties": [{"name": "templateType", "value": "DataCompositionSchema"}]},
+               "seed a DCS template"))
+        settle_or_fail("the cross-project DCS refusal")
+        extension_before = _ext_state()
+        refused = _cross(PROJECT, fqn="CommonTemplate.E2ECrossDcs", newName="tests_E2ECrossDcs",
+                         targetProjectName=TESTS_PROJECT)
+        message = assert_error(refused, "a DCS template into another project")
+        assert_error_quality(message, names=["CommonTemplate.E2ECrossDcs", "data composition schema"],
+                             suggests=["targetProjectName", "export_configuration_to_xml"])
+        assert "not checked yet" in message and "dangling references" in message, message
+        assert "resync_to_disk" not in message, message
+        assert _ext_state() == extension_before, "the refused DCS clone writes nothing into the extension"
+        assert not _ext_registered("commonTemplates", "CommonTemplate.tests_E2ECrossDcs"), "nothing registered"
     _restoring_extension("cross-project common kinds", body)
