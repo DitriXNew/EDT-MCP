@@ -465,13 +465,15 @@ public final class McpProxyHandler implements HttpHandler
 
     /**
      * Whether a message is a JSON-RPC 2.0 notification: {@code "jsonrpc"} is the string {@code "2.0"}, and there
-     * is no {@code id} member - not even a {@code null} one.
+     * is no {@code id} - a {@code null} one counts as none.
      */
     private static boolean isNotification(JsonObject message)
     {
         JsonElement version = message.get(KEY_JSONRPC);
         return version != null && version.isJsonPrimitive() && version.getAsJsonPrimitive().isString()
-            && JSONRPC_VERSION.equals(version.getAsString()) && !message.has(KEY_ID);
+            && JSONRPC_VERSION.equals(version.getAsString())
+            // An id that is null names no request, as on the EDT side and in its stdio bridge.
+            && (!message.has(KEY_ID) || message.get(KEY_ID).isJsonNull());
     }
 
     /**

@@ -123,7 +123,7 @@ long as it follows within 10 s, fewer than 256 such cancellations are pending an
 never reaches EDT and has no `get_mcp_history` row. Over stdio the bridge
 forwards a cancellation for a request it has sent to EDT; a call cancelled while EDT is still being
 attached (the first call on a cold connection waits up to 2 s for that) is dropped instead - never sent,
-never answered. A cancellation that is not JSON-RPC 2.0 cancels nothing on any transport. A tool call does not hold an HTTP request thread while it runs,
+never answered. A cancellation takes effect only as a JSON-RPC 2.0 notification (`"jsonrpc":"2.0"`, no `id`) on every transport; anything else cancels nothing and is answered as the invalid request it is. A tool call does not hold an HTTP request thread while it runs,
 so EDT answers a cancellation, `ping` or `tools/list` even when every tool slot is busy. EDT runs at
 most 8 tool calls at once over HTTP - any tool, `get_edt_version` too. Up to 42 more wait for a slot, in
 arrival order, and start as slots free; a cancellation, closing the session or stopping the server ends a

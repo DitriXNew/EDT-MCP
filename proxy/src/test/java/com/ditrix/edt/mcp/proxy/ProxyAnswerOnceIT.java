@@ -210,7 +210,6 @@ public class ProxyAnswerOnceIT
             valid.replace("\"jsonrpc\":\"2.0\",", ""), //$NON-NLS-1$ //$NON-NLS-2$
             valid.replace("\"jsonrpc\":\"2.0\"", "\"jsonrpc\":2.0"), //$NON-NLS-1$ //$NON-NLS-2$
             valid.replace("\"jsonrpc\":\"2.0\"", "\"jsonrpc\":\"2.0\",\"id\":5"), //$NON-NLS-1$ //$NON-NLS-2$
-            valid.replace("\"jsonrpc\":\"2.0\"", "\"jsonrpc\":\"2.0\",\"id\":null"), //$NON-NLS-1$ //$NON-NLS-2$
         };
         for (String message : invalid)
         {
