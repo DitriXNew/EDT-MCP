@@ -25,11 +25,14 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.IResourceRuleFactory;
 import org.eclipse.core.resources.IResourceStatus;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.MultiStatus;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
+import org.eclipse.core.runtime.jobs.MultiRule;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.RejectLevel;
@@ -335,5 +338,22 @@ public class WriteModuleSourceGuardedWriteTest
         Map<String, String> params = new HashMap<>();
         params.put("rejectOnNewMarkers", "errors"); //$NON-NLS-1$ //$NON-NLS-2$
         assertSame("errors", WriteModuleSourceTool.suppliedRejectLevel(params)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAGuardedWriteAlsoHoldsTheRefreshRuleOfTheModule()
+    {
+        IFile file = org.mockito.Mockito.mock(IFile.class);
+        IResourceRuleFactory rules = org.mockito.Mockito.mock(IResourceRuleFactory.class);
+        ISchedulingRule modify = org.mockito.Mockito.mock(ISchedulingRule.class);
+        ISchedulingRule refresh = org.mockito.Mockito.mock(ISchedulingRule.class);
+        org.mockito.Mockito.when(rules.modifyRule(file)).thenReturn(modify);
+        org.mockito.Mockito.when(rules.refreshRule(file)).thenReturn(refresh);
+
+        assertSame("a write without a check keeps the modify rule alone", modify, //$NON-NLS-1$
+            WriteModuleSourceTool.guardedWriteRule(rules, file, false));
+        ISchedulingRule guarded = WriteModuleSourceTool.guardedWriteRule(rules, file, true);
+        assertTrue("a guarded write combines the modify and the refresh rule", guarded instanceof MultiRule); //$NON-NLS-1$
+        assertEquals(Arrays.asList(modify, refresh), Arrays.asList(((MultiRule)guarded).getChildren()));
     }
 }

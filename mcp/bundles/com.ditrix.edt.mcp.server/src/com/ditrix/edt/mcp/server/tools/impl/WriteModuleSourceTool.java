@@ -23,6 +23,7 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.IResourceRuleFactory;
 import org.eclipse.core.resources.IResourceStatus;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.ProjectScope;
@@ -30,6 +31,8 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
+import org.eclipse.core.runtime.jobs.MultiRule;
 import org.eclipse.core.runtime.preferences.IScopeContext;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.emf.ecore.EClass;
@@ -787,6 +790,14 @@ public class WriteModuleSourceTool implements IMcpTool
             ICoreRunnable operation = monitor -> {
                 try
                 {
+                    // A guarded write must not FORCE (#1067), so a module out of sync with the disk would be refused
+                    // on every retry: EDT itself re-saves the module of an adopted object outside the resource API
+                    // after a write. Take the disk state first, under this very rule; the plan below is then built
+                    // from the text the file holds, and only a save landing after this point is refused.
+                    if (guarded && !file.isSynchronized(IResource.DEPTH_ZERO))
+                    {
+                        file.refreshLocal(IResource.DEPTH_ZERO, null);
+                    }
                     WritePlan current = planWrite(req, file, fileExists);
                     locked[0] = current;
                     if (current.error != null)
@@ -841,7 +852,7 @@ public class WriteModuleSourceTool implements IMcpTool
             // The workspace comes from the resource itself - tools/impl must not add another
             // ResourcesPlugin.getWorkspace() copy (rule #4, enforced by ProjectContextAdoptionRatchetTest).
             IWorkspace workspace = file.getWorkspace();
-            workspace.run(operation, workspace.getRuleFactory().modifyRule(file),
+            workspace.run(operation, guardedWriteRule(workspace.getRuleFactory(), file, guarded),
                 IWorkspace.AVOID_UPDATE, null);
             if (failure[0] != null)
             {
@@ -1126,6 +1137,21 @@ public class WriteModuleSourceTool implements IMcpTool
             return responses.rejected(markerReport, decision, rollback.get());
         }
         return finishWrite(contentHash, step, moduleState -> responses.success(moduleState, markerReport, decision));
+    }
+
+    /**
+     * The rule of the write of an existing module: its modify rule, plus its refresh rule for a guarded write, which
+     * refreshes an out-of-sync module before planning (#1067). Package-visible for tests.
+     *
+     * @param rules the workspace rule factory
+     * @param file the module file
+     * @param guarded whether the call asks for a marker check
+     * @return the rule
+     */
+    static ISchedulingRule guardedWriteRule(IResourceRuleFactory rules, IFile file, boolean guarded)
+    {
+        ISchedulingRule modify = rules.modifyRule(file);
+        return guarded ? MultiRule.combine(modify, rules.refreshRule(file)) : modify;
     }
 
     /**
