@@ -103,8 +103,7 @@ public class HostShutdownWireContractTest
             connection.accept("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
             connection.accept("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
             connection.accept("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"notifications/host_shutdown\"}");
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            while (frames.size() < 2 && System.nanoTime() < deadline) { Thread.sleep(5); }
+            com.ditrix.edt.mcp.server.Poller.sees(() -> frames.size() >= 2, 5000);
             assertEquals("An id must be answered, not left waiting", 2, frames.size());
             var reply = com.google.gson.JsonParser.parseString(frames.get(1)).getAsJsonObject();
             assertEquals(7, reply.get("id").getAsInt());

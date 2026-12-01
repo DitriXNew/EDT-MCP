@@ -1,10 +1,8 @@
 package com.ditrix.edt.mcp.server.transport;
 
 import static org.junit.Assert.*;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import java.lang.reflect.Field;
 import java.net.*;
 import java.nio.channels.*;
 import java.nio.file.Files;
@@ -13,13 +11,14 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
-import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.*;
 import com.ditrix.edt.mcp.server.ActiveToolCall;
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.ActivatorSwap;
 import com.ditrix.edt.mcp.server.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.HostKind;
 import com.ditrix.edt.mcp.server.McpServer;
+import com.ditrix.edt.mcp.server.Poller;
+import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.ipc.*;
 import com.ditrix.edt.mcp.server.protocol.*;
 import com.ditrix.edt.mcp.server.tools.*;
@@ -55,8 +54,7 @@ public class IpcConnectionTest extends StdioTestSupport
             fixture.startCall();
             fixture.dispatch.countDown();
             assertTrue("the tool must start", fixture.executed.await(5, TimeUnit.SECONDS));
-            fixture.connection.accept(
-                "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}");
+            fixture.connection.accept(TestFrames.cancellation("2"));
             assertEquals(ActiveToolCall.Outcome.CANCELLED, fixture.active.get().getOutcome());
             fixture.finishTool.countDown();
             DrainFixture.join(fixture.worker.get());
@@ -71,8 +69,7 @@ public class IpcConnectionTest extends StdioTestSupport
             fixture.connection.accept(init(1, false));
             assertNotNull("initialize must answer", fixture.frames.poll(5, TimeUnit.SECONDS));
             fixture.connection.accept(initialized());
-            fixture.connection.accept(
-                "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}");
+            fixture.connection.accept(TestFrames.cancellation("2"));
             fixture.connection.accept(call(2, DrainFixture.TOOL));
             fixture.dispatch.countDown();
             fixture.finishTool.countDown();
@@ -93,10 +90,9 @@ public class IpcConnectionTest extends StdioTestSupport
             fixture.connection.accept(initialized());
             fixture.dispatch.countDown();
             // 2^53 and 2^53 + 1: one and the same double, two different ids. Both are registered when accept returns.
-            fixture.connection.accept(numericCall("9007199254740992"));
-            fixture.connection.accept(numericCall("9007199254740993"));
-            fixture.connection.accept("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
-                + "\"params\":{\"requestId\":9007199254740992}}");
+            fixture.connection.accept(TestFrames.call("9007199254740992", DrainFixture.TOOL));
+            fixture.connection.accept(TestFrames.call("9007199254740993", DrainFixture.TOOL));
+            fixture.connection.accept(TestFrames.cancellation("9007199254740992"));
             fixture.finishTool.countDown();
             String answer = fixture.frames.poll(5, TimeUnit.SECONDS);
             assertNotNull("the call that was not cancelled answers", answer);
@@ -104,12 +100,6 @@ public class IpcConnectionTest extends StdioTestSupport
             assertTrue(answer, JsonParser.parseString(answer).getAsJsonObject().has("result"));
             assertNull("the cancelled call is never answered", fixture.frames.poll(300, TimeUnit.MILLISECONDS));
         }
-    }
-
-    private static String numericCall(String idLiteral)
-    {
-        return "{\"jsonrpc\":\"2.0\",\"id\":" + idLiteral + ",\"method\":\"tools/call\",\"params\":{\"name\":\""
-            + DrainFixture.TOOL + "\",\"arguments\":{}}}";
     }
 
     @Test public void aDetachedWaiterDoesNotReleaseThePendingExecution() throws Exception
@@ -264,18 +254,12 @@ public class IpcConnectionTest extends StdioTestSupport
         boolean previous = preferences.getBoolean(key);
         var entered = new CountDownLatch(2);
         String payload = "{\"value\":\"" + "complete result ".repeat(100) + "\"}";
-        IMcpTool tool = new IMcpTool() {
-            public String getName() { return "test_delivery"; }
-            public String getDescription() { return "Test delivery"; }
-            public String getInputSchema() { return "{\"type\":\"object\",\"properties\":{}}"; }
-            public ResponseType getResponseType() { return ResponseType.JSON; }
-            public String execute(Map<String, String> arguments) {
-                entered.countDown();
-                try { assertTrue(entered.await(3, TimeUnit.SECONDS)); }
-                catch (InterruptedException e) { throw new AssertionError(e); }
-                return payload;
-            }
-        };
+        IMcpTool tool = tool("test_delivery", NO_PROPERTIES, IMcpTool.ResponseType.JSON, arguments -> {
+            entered.countDown();
+            try { assertTrue(entered.await(3, TimeUnit.SECONDS)); }
+            catch (InterruptedException e) { throw new AssertionError(e); }
+            return payload;
+        });
         try
         {
             preferences.setValue(key, true);
@@ -289,10 +273,9 @@ public class IpcConnectionTest extends StdioTestSupport
                 plain.accept(init(1, false)); structured.accept(init(2, false));
                 plain.accept(initialized()); structured.accept(initialized());
                 plain.accept(call(3, tool.getName())); structured.accept(call(4, tool.getName()));
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                while ((a.size() < 2 || b.size() < 2) && System.nanoTime() < deadline) { Thread.sleep(5); }
+                Poller.sees(() -> a.size() >= 2 && b.size() >= 2, 5000);
                 assertEquals(2, a.size()); assertEquals(2, b.size());
-                var text = JsonParser.parseString(a.get(1)).getAsJsonObject().getAsJsonObject("result");
+                var text =JsonParser.parseString(a.get(1)).getAsJsonObject().getAsJsonObject("result");
                 var json = JsonParser.parseString(b.get(1)).getAsJsonObject().getAsJsonObject("result");
                 var expected = JsonParser.parseString(payload);
                 assertEquals(expected, text.get("structuredContent"));
@@ -329,10 +312,9 @@ public class IpcConnectionTest extends StdioTestSupport
                 first.accept(init(10, true)); second.accept(init(20, false));
                 first.accept(initialized()); second.accept(initialized());
                 first.accept(call(11, "test_read")); second.accept(call(21, "test_read"));
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-                while ((a.size() < 2 || b.size() < 2) && System.nanoTime() < deadline) { Thread.sleep(5); }
+                Poller.sees(() -> a.size() >= 2 && b.size() >= 2, 3000);
                 assertEquals(2, a.size()); assertEquals(2, b.size());
-                var ar = JsonParser.parseString(a.get(1)).getAsJsonObject(); var br = JsonParser.parseString(b.get(1)).getAsJsonObject();
+                var ar =JsonParser.parseString(a.get(1)).getAsJsonObject(); var br = JsonParser.parseString(b.get(1)).getAsJsonObject();
                 assertEquals(11, ar.get("id").getAsInt()); assertEquals(21, br.get("id").getAsInt());
                 assertFalse(ar.getAsJsonObject("result").has("structuredContent"));
                 assertTrue(br.getAsJsonObject("result").has("structuredContent"));
@@ -345,23 +327,19 @@ public class IpcConnectionTest extends StdioTestSupport
 
     private static final String SHUTDOWN = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/host_shutdown\"}";
 
-    private static IMcpTool sentinel(String name, String payload)
+    private static final String NO_PROPERTIES = "{\"type\":\"object\",\"properties\":{}}";
+
+    /** A tool that stays callable through a refused shutdown and answers with its payload. */
+    private static IMcpTool sentinel(String payload)
     {
-        return new IMcpTool() {
-            public String getName() { return name; }
-            public String getDescription() { return "Shutdown sentinel"; }
-            public String getInputSchema() { return "{\"type\":\"object\",\"properties\":{}}"; }
-            public ResponseType getResponseType() { return ResponseType.JSON; }
-            public String execute(Map<String, String> arguments) { return payload; }
-        };
+        return tool("test_shutdown", NO_PROPERTIES, IMcpTool.ResponseType.JSON, arguments -> payload);
     }
 
     private static final class DrainFixture implements AutoCloseable
     {
         private static final String TOOL = "get_server_status";
         private final String savedApplication = System.getProperty("eclipse.application");
-        private final Field plugin = Activator.class.getDeclaredField("plugin");
-        private final Object savedPlugin;
+        private ActivatorSwap swap;
         private final McpToolRegistry registry = McpToolRegistry.getInstance();
         private final Collection<IMcpTool> savedTools = registry.getAllTools();
         final HeadlessLifetime lifetime = new HeadlessLifetime(Duration.ZERO, () -> { });
@@ -378,8 +356,6 @@ public class IpcConnectionTest extends StdioTestSupport
 
         DrainFixture() throws Exception
         {
-            plugin.setAccessible(true);
-            savedPlugin = plugin.get(null);
             var server = new McpServer() {
                 @Override public void publishActiveToolCall(ActiveToolCall call) {
                     super.publishActiveToolCall(call);
@@ -393,25 +369,18 @@ public class IpcConnectionTest extends StdioTestSupport
                     catch (InterruptedException e) { throw new AssertionError(e); }
                 }
             };
-            var activator = mock(Activator.class);
-            when(activator.getHeadlessLifetime()).thenReturn(lifetime);
-            when(activator.getPreferenceStore()).thenReturn(new PreferenceStore());
-            when(activator.getMcpServer()).thenReturn(server);
             connection = new IpcConnection(server, dispatcher, frames::add, false, () -> { }, lifetime);
             System.setProperty("eclipse.application", HostKind.APPLICATION_ID);
-            plugin.set(null, activator);
-            registry.replaceAll(List.of(new IMcpTool() {
-                @Override public String getName() { return TOOL; }
-                @Override public String getDescription() { return "Shutdown test probe"; }
-                @Override public String getInputSchema() { return "{\"type\":\"object\"}"; }
-                @Override public ResponseType getResponseType() { return ResponseType.JSON; }
-                @Override public String execute(Map<String, String> arguments) {
-                    executed.countDown();
-                    try { assertTrue("test must release tool", finishTool.await(15, TimeUnit.SECONDS)); }
-                    catch (InterruptedException e) { throw new AssertionError(e); }
-                    return "{\"value\":\"ran\"}";
-                }
-            }));
+            swap = ActivatorSwap.install(activator -> {
+                ActivatorSwap.carries(activator, lifetime);
+                when(activator.getMcpServer()).thenReturn(server);
+            });
+            registry.replaceAll(List.of(tool(TOOL, "{\"type\":\"object\"}", IMcpTool.ResponseType.JSON, arguments -> {
+                executed.countDown();
+                try { assertTrue("test must release tool", finishTool.await(15, TimeUnit.SECONDS)); }
+                catch (InterruptedException e) { throw new AssertionError(e); }
+                return "{\"value\":\"ran\"}";
+            })));
         }
 
         void startCall() throws Exception
@@ -441,7 +410,7 @@ public class IpcConnectionTest extends StdioTestSupport
             finally
             {
                 lifetime.close();
-                plugin.set(null, savedPlugin);
+                swap.close();
                 registry.replaceAll(savedTools);
                 if (savedApplication == null) { System.clearProperty("eclipse.application"); }
                 else { System.setProperty("eclipse.application", savedApplication); }
@@ -451,7 +420,7 @@ public class IpcConnectionTest extends StdioTestSupport
 
     private static void awaitFrames(List<String> frames, int expected) throws Exception
     {
-        com.ditrix.edt.mcp.server.Poller.sees(() -> frames.size() >= expected, 5000);
+        Poller.sees(() -> frames.size() >= expected, 5000);
     }
 
     @Test public void hostShutdownNotificationRunsItsChannelOnceAndNeverReplies() throws Exception
@@ -459,7 +428,7 @@ public class IpcConnectionTest extends StdioTestSupport
         var registry = McpToolRegistry.getInstance(); var saved = registry.getAllTools();
         try
         {
-            registry.replaceAll(List.of(sentinel("test_shutdown", "{\"value\":\"alive\"}")));
+            registry.replaceAll(List.of(sentinel("{\"value\":\"alive\"}")));
             List<String> frames = new CopyOnWriteArrayList<>();
             var server = new com.ditrix.edt.mcp.server.McpServer();
             java.util.concurrent.atomic.AtomicInteger shutdowns = new java.util.concurrent.atomic.AtomicInteger();
@@ -510,7 +479,7 @@ public class IpcConnectionTest extends StdioTestSupport
         var registry = McpToolRegistry.getInstance(); var saved = registry.getAllTools();
         try
         {
-            registry.replaceAll(List.of(sentinel("test_shutdown", "{\"value\":\"alive\"}")));
+            registry.replaceAll(List.of(sentinel("{\"value\":\"alive\"}")));
             var server = new com.ditrix.edt.mcp.server.McpServer();
             var receipt = new java.util.concurrent.atomic.AtomicReference<java.util.function.Consumer<Boolean>>();
             server.setHostShutdown(completion -> receipt.set(completion));
@@ -543,8 +512,7 @@ public class IpcConnectionTest extends StdioTestSupport
                     assertTrue("the receipt must reach the blocked sink", held.await(5, TimeUnit.SECONDS));
                     // The sink stays blocked for the whole wait: the shutdown path must give up
                     // on its own, not because the client was released.
-                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
-                    while (detach.get() == 0 && System.nanoTime() < deadline) { Thread.sleep(10); }
+                    Poller.sees(() -> detach.get() != 0, 15_000);
                     assertEquals("a blocked receipt must detach the peer", 1, detach.get());
                     shutdownThread.join(5000);
                     assertFalse("the shutdown must return while the client is still stuck",
@@ -561,7 +529,7 @@ public class IpcConnectionTest extends StdioTestSupport
         var registry = McpToolRegistry.getInstance(); var saved = registry.getAllTools();
         try
         {
-            registry.replaceAll(List.of(sentinel("test_shutdown", "{\"value\":\"alive\"}")));
+            registry.replaceAll(List.of(sentinel("{\"value\":\"alive\"}")));
             List<String> frames = new CopyOnWriteArrayList<>();
             // The windowed IDE: no channel armed, so the request is refused in the log - and the
             // session is untouched, which is the half that matters to the user.

@@ -13,20 +13,19 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.ActiveToolCall.Outcome;
 import com.ditrix.edt.mcp.server.protocol.WireIds;
-import com.ditrix.edt.mcp.server.transport.ToolCallResponder;
+import com.ditrix.edt.mcp.server.transport.CancellationSlots;
 
 /**
- * How the server joins a call's request id to the cancellation registry. The registry itself - the race between
- * a cancellation and its call, the lifetime and the bounds of the marks - is {@code CancellationSlotsTest}; the
- * id rule is {@code WireIdsTest}.
+ * How the server joins a call's request id to the cancellation registry: the session it passes, the id it takes
+ * from the call, the bound and the clock it gives the registry, and what a cancellation does with the call it finds.
+ * The registry itself - the race between a cancellation and its call, the lifetime and the bounds of the marks - is
+ * {@code CancellationSlotsTest}; the id rule is {@code WireIdsTest}.
  */
 public class McpServerCallRegistryTest
 {
     private static ActiveToolCall call(Object id)
     {
-        return new ActiveToolCall(new ToolCallResponder() {
-            @Override public void send(String response) { /* nothing is delivered in this test */ }
-        }, "tool", id, null);
+        return new ActiveToolCall(new RecordingResponder(), "tool", id, null);
     }
 
     @Test
@@ -62,18 +61,6 @@ public class McpServerCallRegistryTest
     }
 
     @Test
-    public void anIdBuiltInCodeNamesTheCallWhateverItsNumberType()
-    {
-        McpServer server = new McpServer();
-        ActiveToolCall call = call(3L);
-        assertTrue(server.registerToolCall("s", call));
-        assertFalse("the string \"3\" is another id", server.cancelToolCall("s", "3"));
-        assertFalse(call.hasResponded());
-        assertTrue(server.cancelToolCall("s", 3.0));
-        assertEquals(Outcome.CANCELLED, call.getOutcome());
-    }
-
-    @Test
     public void anOversizedIdLeavesNoMarkButStillReachesARegisteredCall()
     {
         McpServer server = new McpServer();
@@ -93,53 +80,16 @@ public class McpServerCallRegistryTest
     }
 
     @Test
-    public void aCompositeIdLeavesNoMark()
-    {
-        // An array or object requestId (a List / Map once parsed) names no call and must not be kept.
-        McpServer server = new McpServer();
-        assertFalse(server.cancelToolCall("s", java.util.List.of("x".repeat(100))));
-        assertFalse(server.cancelToolCall("s", java.util.Map.of("k", "v")));
-        assertFalse(server.cancelToolCall("s", Boolean.TRUE));
-        assertFalse(server.cancelToolCall("s", null));
-        assertEquals(0, server.cancellationMarkCount());
-    }
-
-    @Test
-    public void unregisterLeavesANewerCallWithTheSameKey()
-    {
-        McpServer server = new McpServer();
-        ActiveToolCall older = call(3);
-        ActiveToolCall newer = call(3);
-        server.registerToolCall("s", older);
-        server.registerToolCall("s", newer);
-        server.unregisterToolCall("s", older);
-        assertEquals(1, server.registeredCallCount());
-        assertTrue(server.cancelToolCall("s", 3));
-        assertTrue(newer.hasResponded());
-        assertFalse(older.hasResponded());
-    }
-
-    @Test
-    public void closedSessionForgetsItsMarks()
-    {
-        McpServer server = new McpServer();
-        server.cancelToolCall("s", 4);
-        server.forgetCancellations("s");
-        assertEquals(0, server.cancellationMarkCount());
-        assertTrue(server.registerToolCall("s", call(4)));
-    }
-
-    @Test
     public void theMarksRunOnTheServersClock()
     {
         McpServer server = new McpServer();
         long[] now = { 1_000_000L };
         server.clock = () -> now[0];
         server.cancelToolCall("s", 5);
-        now[0] += 10_001L;
+        now[0] += CancellationSlots.MARK_TTL_MS + 1;
         assertTrue("an expired cancellation must not refuse a later call", server.registerToolCall("s", call(5)));
         server.cancelToolCall("s", 6);
-        now[0] += 9_999L;
+        now[0] += CancellationSlots.MARK_TTL_MS - 1;
         assertFalse("a live one still does", server.registerToolCall("s", call(6)));
     }
 }

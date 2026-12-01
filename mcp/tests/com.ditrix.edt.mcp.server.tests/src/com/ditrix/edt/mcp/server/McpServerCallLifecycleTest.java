@@ -11,26 +11,21 @@ import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static com.ditrix.edt.mcp.server.Poller.waitUntil;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
 
 import org.junit.After;
 import org.junit.Before;
@@ -39,12 +34,9 @@ import org.junit.Test;
 import com.ditrix.edt.mcp.server.ActiveToolCall.Outcome;
 import com.ditrix.edt.mcp.server.UserSignal.SignalType;
 import com.ditrix.edt.mcp.server.history.McpCallHistory;
-import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.transport.InterruptibleToolExecutor;
 import com.ditrix.edt.mcp.server.transport.ToolAdmission;
-import com.ditrix.edt.mcp.server.transport.ToolCallResponder;
 import com.ditrix.edt.mcp.server.transport.TrackedCalls;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 
@@ -56,13 +48,17 @@ public class McpServerCallLifecycleTest
 {
     private static final int RACES = 20_000;
 
+    /** The response deadline of a deferred call, in the seconds a timeout answer names. */
+    private static final long DEADLINE_S = McpServer.DEFERRED_RESPONSE_DEADLINE_MS / 1000;
+
     private final McpCallHistory history = McpCallHistory.getInstance();
     private boolean savedRecording;
-    private Object savedActivator;
-    private Field activatorField;
+    private ActivatorSwap swap;
 
     private final McpServer server = new McpServer();
-    private final Dispatcher dispatcher = new Dispatcher();
+    private final GatedDispatcher dispatcher = new GatedDispatcher();
+    /** Holds the jobs the operations of a test schedule until the test lets them end. */
+    private final CountDownLatch jobGate = new CountDownLatch(1);
     private final List<Thread> workers = new CopyOnWriteArrayList<>();
     /** Runs on a worker thread before the worker begins; lets a test end the call in that window. */
     private volatile Runnable beforeWorker = () -> { };
@@ -92,24 +88,18 @@ public class McpServerCallLifecycleTest
         savedRecording = history.isRecordingEnabled();
         history.setRecordingEnabled(false);
         // A job that a tool schedules finds its call through the plugin's server.
-        activatorField = Activator.class.getDeclaredField("plugin");
-        activatorField.setAccessible(true);
-        savedActivator = activatorField.get(null);
-        Activator activator = mock(Activator.class);
-        when(activator.getMcpServer()).thenReturn(server);
-        activatorField.set(null, activator);
+        swap = ActivatorSwap.install(activator -> when(activator.getMcpServer()).thenReturn(server));
     }
 
     @After
     public void tearDown() throws Exception
     {
-        dispatcher.gates.values().forEach(gate -> gate.release(10_000));
-        dispatcher.release.release(10_000);
-        dispatcher.jobGate.countDown();
+        dispatcher.releaseAll();
+        jobGate.countDown();
         pools.forEach(ExecutorService::shutdownNow);
         awaitWorkers();
         assertEquals("an operation of the test failed", null, dispatcher.operationFailure.get());
-        activatorField.set(null, savedActivator);
+        swap.close();
         history.setRecordingEnabled(savedRecording);
     }
 
@@ -133,15 +123,9 @@ public class McpServerCallLifecycleTest
             () -> dispatcher.entered.get() == 2 || admission.availablePermits() == 1);
         assertEquals("a call whose endpoint closed before its permit came must not start", 1, dispatcher.entered.get());
 
-        for (ActiveToolCall call : open)
-        {
-            if (call.select(Outcome.ABORTED, null))
-            {
-                call.deliver();
-            }
-        }
+        abortAll(open);
         waitUntil("the waiting call was ended", () -> second.closes.get() == 1);
-        assertEquals("nothing is sent for a call that never ran", List.of("abandon"), second.writes);
+        assertEquals("nothing is sent for a call that never ran", List.of(RecordingResponder.ABANDON), second.writes());
         assertEquals("the permit is free again", 1, admission.availablePermits());
         assertEquals(0, admission.queued());
         waitUntil("its execution lease came back", () -> second.executionClosed.get() == 1);
@@ -159,7 +143,7 @@ public class McpServerCallLifecycleTest
         waitUntil("the call was ended and cleaned up", () -> responder.deliveryClosed.get() == 1);
         awaitWorkers();
         assertEquals("the operation must not begin", 0, dispatcher.entered.get());
-        assertEquals(List.of("abandon"), responder.writes);
+        assertEquals(List.of(RecordingResponder.ABANDON), responder.writes());
         assertEquals("the permit came back once", 1, responder.permitReleased.get());
         assertEquals("the execution lease came back once", 1, responder.executionClosed.get());
         assertEquals("the delivery lease came back once", 1, responder.deliveryClosed.get());
@@ -171,19 +155,11 @@ public class McpServerCallLifecycleTest
     public void aWorkerWhoseEndpointClosedBeforeItBeganDoesNotRunTheOperation() throws Exception
     {
         Recorder responder = new Recorder();
-        beforeWorker = () -> {
-            for (ActiveToolCall call : tracked.close())
-            {
-                if (call.select(Outcome.ABORTED, null))
-                {
-                    call.deliver();
-                }
-            }
-        };
+        beforeWorker = () -> abortAll(tracked.close());
         start("a", responder, null);
         awaitWorkers();
         assertEquals("the operation must not begin", 0, dispatcher.entered.get());
-        assertEquals(List.of("abandon"), responder.writes);
+        assertEquals(List.of(RecordingResponder.ABANDON), responder.writes());
         assertEquals(1, responder.permitReleased.get());
         assertEquals(1, responder.executionClosed.get());
         assertEquals(1, responder.deliveryClosed.get());
@@ -195,7 +171,7 @@ public class McpServerCallLifecycleTest
     public void aJobThatOutlivesItsBoundedWaitKeepsThePermitUntilItEnds() throws Exception
     {
         dispatcher.operations.put("a", () -> {
-            BoundedJob.Result result = BoundedJob.run("lifecycle test job", 50, monitor -> dispatcher.jobGate.await());
+            BoundedJob.Result result = BoundedJob.run("lifecycle test job", 50, monitor -> jobGate.await());
             assertEquals(BoundedJob.Outcome.TIMED_OUT, result.getOutcome());
         });
         Recorder first = new Recorder();
@@ -213,7 +189,7 @@ public class McpServerCallLifecycleTest
         assertEquals("so the next call waits", 1, admission.queued());
         assertEquals(1, dispatcher.entered.get());
 
-        dispatcher.jobGate.countDown();
+        jobGate.countDown();
         waitUntil("the permit moves on when the job ends", () -> dispatcher.entered.get() == 2);
         waitUntil("and comes back once", () -> admission.availablePermits() == 1);
         assertEquals(0, admission.queued());
@@ -258,15 +234,14 @@ public class McpServerCallLifecycleTest
             String id = ending.getKey();
             dispatcher.operations.put(id, ending.getValue());
             Recorder responder = new Recorder();
-            dispatcher.gates.put(id, new Semaphore(1));
+            dispatcher.gate(id).release(1);
             start(id, responder, null);
             waitUntil(id + ": the result was written", () -> responder.closes.get() == 1);
             waitUntil(id + ": the permit came back", () -> responder.permitReleased.get() == 1);
             waitUntil(id + ": the execution lease came back", () -> responder.executionClosed.get() == 1);
-            Thread.sleep(300);
-            assertEquals(id + ": once", 1, responder.permitReleased.get());
-            assertEquals(id + ": once", 1, responder.executionClosed.get());
-            assertEquals(id, List.of("send"), responder.writes);
+            assertFalse(id + ": once", Poller.sees(
+                () -> responder.permitReleased.get() != 1 || responder.executionClosed.get() != 1, 300));
+            assertEquals(id, List.of(RecordingResponder.SEND), responder.writes());
         }
     }
 
@@ -275,7 +250,7 @@ public class McpServerCallLifecycleTest
     {
         ToolAdmission oneSlot = new ToolAdmission(1, 0);
         dispatcher.operations.put("a",
-            () -> BoundedJob.run("lifecycle test job", 50, monitor -> dispatcher.jobGate.await()));
+            () -> BoundedJob.run("lifecycle test job", 50, monitor -> jobGate.await()));
         Recorder first = new Recorder();
         dispatcher.release.release(1);
         start("a", first, oneSlot);
@@ -331,7 +306,7 @@ public class McpServerCallLifecycleTest
         waitUntil("the exchange was closed", () -> responder.closes.get() == 1);
         waitUntil("and then the call cleaned up", () -> responder.deliveryClosed.get() == 1);
         assertEquals(0, server.registeredCallCount());
-        assertEquals("no response is written when nothing can deliver it", List.of(), responder.writes);
+        assertEquals("no response is written when nothing can deliver it", List.of(), responder.writes());
         assertFalse("and the closing is not done by the selecting thread either",
             responder.threads.contains(Thread.currentThread()));
         assertFalse(call.isResponseDelivered());
@@ -351,12 +326,12 @@ public class McpServerCallLifecycleTest
         ActiveToolCall call = new ActiveToolCall(responder, "tool", 1, null);
         AtomicInteger cleanups = new AtomicInteger();
         call.whenDelivered(cleanups::incrementAndGet);
-        assertTrue(call.selectTimeout(570));
+        assertTrue(call.selectTimeout(DEADLINE_S));
 
         server.deliverLater(call);
         waitUntil("the exchange was closed", () -> responder.closes.get() == 1);
         waitUntil("and then the call cleaned up", () -> cleanups.get() == 1);
-        assertEquals(List.of(), responder.writes);
+        assertEquals(List.of(), responder.writes());
         assertFalse(responder.threads.contains(Thread.currentThread()));
     }
 
@@ -373,7 +348,7 @@ public class McpServerCallLifecycleTest
         ActiveToolCall call = new ActiveToolCall(responder, "tool", 1, null);
         AtomicInteger cleanups = new AtomicInteger();
         call.whenDelivered(cleanups::incrementAndGet);
-        assertTrue(call.selectTimeout(570));
+        assertTrue(call.selectTimeout(DEADLINE_S));
         try
         {
             server.deliverLater(call);
@@ -384,46 +359,30 @@ public class McpServerCallLifecycleTest
         }
         waitUntil("the exchange was closed", () -> responder.closes.get() == 1);
         waitUntil("and the call cleaned up", () -> cleanups.get() == 1);
-        assertEquals(List.of(), responder.writes);
+        assertEquals(List.of(), responder.writes());
     }
 
     @Test
     public void anExchangeThatIsNotClosedYetStillHoldsItsPlace() throws Exception
     {
         server.deliveries = refusing();
-        CountDownLatch unstick = new CountDownLatch(1);
-        CountDownLatch stuck = new CountDownLatch(1);
-        Recorder hanging = new Recorder() {
-            @Override public void close()
-            {
-                stuck.countDown();
-                try
-                {
-                    unstick.await(30, TimeUnit.SECONDS);
-                }
-                catch (InterruptedException e)
-                {
-                    Thread.currentThread().interrupt();
-                }
-                super.close();
-            }
-        };
+        HangingClose hanging = new HangingClose();
         AtomicInteger cleanups = new AtomicInteger();
-        abandonPlaced(hanging, cleanups);
-        assertTrue("the closer took the hanging close", stuck.await(5, TimeUnit.SECONDS));
+        abandon(hanging, cleanups, true);
+        assertTrue("the closer took the hanging close", hanging.stuck.await(5, TimeUnit.SECONDS));
         List<Recorder> behind = new ArrayList<>();
         for (int i = 0; i < 5; i++)
         {
             Recorder responder = new Recorder();
             behind.add(responder);
-            abandonPlaced(responder, cleanups);
+            abandon(responder, cleanups, true);
         }
         // The bound is on exchanges that exist: one waiting to be closed has not gone yet.
         assertEquals("an exchange that is not closed yet still holds its place", McpServer.DEFERRED_EXCHANGE_LIMIT - 6,
             server.freeDeferredExchanges());
         assertEquals(0, cleanups.get());
 
-        unstick.countDown();
+        hanging.unstick.countDown();
         for (Recorder responder : behind)
         {
             waitUntil("a waiting close ran", () -> responder.closes.get() == 1);
@@ -431,17 +390,6 @@ public class McpServerCallLifecycleTest
         waitUntil("every place came back with its close",
             () -> server.freeDeferredExchanges() == McpServer.DEFERRED_EXCHANGE_LIMIT);
         assertEquals(6, cleanups.get());
-    }
-
-    /** Selects an outcome nobody can deliver for a call that holds one of the exchange places. */
-    private void abandonPlaced(Recorder responder, AtomicInteger cleanups)
-    {
-        assertTrue(server.reserveDeferredExchange());
-        ActiveToolCall call = new ActiveToolCall(responder, "tool", 1, null);
-        call.whenDelivered(server::releaseDeferredExchange);
-        call.whenDelivered(cleanups::incrementAndGet);
-        assertTrue(call.select(Outcome.ABORTED, null));
-        server.deliverLater(call);
     }
 
     @Test
@@ -452,7 +400,7 @@ public class McpServerCallLifecycleTest
         ActiveToolCall call = start("a", failed, admission);
         workerFailure = null;
         waitUntil("the call was answered", () -> failed.closes.get() == 1);
-        assertEquals(List.of("sendImmediate"), failed.writes);
+        assertEquals(List.of(RecordingResponder.SEND_IMMEDIATE), failed.writes());
         assertEquals("the operation never began", 0, dispatcher.entered.get());
         assertEquals(1, failed.executionClosed.get());
         assertEquals("the permit is back", 1, admission.availablePermits());
@@ -482,7 +430,7 @@ public class McpServerCallLifecycleTest
         server.deliverLater(call);
         call.deliver();
         assertEquals("the cleanup ran, once", 1, cleanups.get());
-        assertEquals("nothing is written and nothing is closed on the calling thread", List.of(), responder.writes);
+        assertEquals("nothing is written and nothing is closed on the calling thread", List.of(), responder.writes());
         assertEquals(0, responder.closes.get());
     }
 
@@ -490,26 +438,10 @@ public class McpServerCallLifecycleTest
     public void aCloseThatHangsHoldsUpNeitherItsCallerNorMoreThanABoundedNumberOfCloses() throws Exception
     {
         server.deliveries = refusing();
-        CountDownLatch unstick = new CountDownLatch(1);
-        CountDownLatch stuck = new CountDownLatch(1);
-        Recorder hanging = new Recorder() {
-            @Override public void close()
-            {
-                stuck.countDown();
-                try
-                {
-                    unstick.await(30, TimeUnit.SECONDS);
-                }
-                catch (InterruptedException e)
-                {
-                    Thread.currentThread().interrupt();
-                }
-                super.close();
-            }
-        };
+        HangingClose hanging = new HangingClose();
         AtomicInteger cleanups = new AtomicInteger();
-        abandon(hanging, cleanups);
-        assertTrue("the closer took the hanging close", stuck.await(5, TimeUnit.SECONDS));
+        abandon(hanging, cleanups, false);
+        assertTrue("the closer took the hanging close", hanging.stuck.await(5, TimeUnit.SECONDS));
 
         // Every one of these returns at once: its close waits behind the hanging one.
         List<Recorder> waiting = new ArrayList<>();
@@ -517,15 +449,15 @@ public class McpServerCallLifecycleTest
         {
             Recorder responder = new Recorder();
             waiting.add(responder);
-            abandon(responder, cleanups);
+            abandon(responder, cleanups, false);
         }
         Recorder beyond = new Recorder();
-        abandon(beyond, cleanups);
+        abandon(beyond, cleanups, false);
         assertEquals("only the call the closer could not take was cleaned up by its caller", 1, cleanups.get());
         assertEquals("what waits for the closer is bounded", McpServer.DEFERRED_EXCHANGE_LIMIT,
             ((ThreadPoolExecutor)server.deliveryCloser).getQueue().size());
 
-        unstick.countDown();
+        hanging.unstick.countDown();
         for (Recorder responder : waiting)
         {
             waitUntil("a waiting close ran", () -> responder.closes.get() == 1);
@@ -533,7 +465,7 @@ public class McpServerCallLifecycleTest
         waitUntil("every call whose close ran was cleaned up with it",
             () -> cleanups.get() == McpServer.DEFERRED_EXCHANGE_LIMIT + 2);
         assertEquals("the one past the bound was never queued", 0, beyond.closes.get());
-        assertEquals(List.of(), beyond.writes);
+        assertEquals(List.of(), beyond.writes());
     }
 
     @Test
@@ -547,7 +479,7 @@ public class McpServerCallLifecycleTest
         ActiveToolCall refused = start("x", "t".repeat(5000), responder, admission);
         assertEquals(Outcome.NOT_STARTED, refused.getOutcome());
         assertEquals("answered before start returned", 1, responder.closes.get());
-        assertEquals(List.of("sendImmediate"), responder.writes);
+        assertEquals(List.of(RecordingResponder.SEND_IMMEDIATE), responder.writes());
         assertTrue("the tool name is quoted back shortened: " + responder.lastResponse.length(),
             responder.lastResponse.length() < 2000);
         assertTrue(responder.lastResponse, responder.lastResponse.contains("Nothing ran, so retrying is safe"));
@@ -605,8 +537,7 @@ public class McpServerCallLifecycleTest
 
     private ActiveToolCall start(String id, String tool, Recorder responder, ToolAdmission permits)
     {
-        String body = "{\"jsonrpc\":\"2.0\",\"id\":\"" + id + "\",\"method\":\"tools/call\",\"params\":{\"name\":\""
-            + tool + "\",\"arguments\":{}}}";
+        String body = TestFrames.call(TestFrames.quoted(id), tool);
         JsonRpcRequest request = JsonRpcRequest.fromJson(body);
         return executor.start(new InterruptibleToolExecutor.Start(responder, body, request, System.nanoTime(), null,
             "s", responder.executionClosed::incrementAndGet, responder.deliveryClosed::incrementAndGet,
@@ -614,13 +545,37 @@ public class McpServerCallLifecycleTest
             McpServer.TOOL_QUEUE_WAIT_MS));
     }
 
-    /** Selects an outcome nobody can deliver for a call that owns {@code responder}. */
-    private void abandon(Recorder responder, AtomicInteger cleanups)
+    /**
+     * Selects an outcome nobody can deliver for a call that owns {@code responder}.
+     *
+     * @param holdsAPlace whether the call holds one of the places for deferred exchanges, given back on delivery
+     */
+    private void abandon(Recorder responder, AtomicInteger cleanups, boolean holdsAPlace)
     {
+        if (holdsAPlace)
+        {
+            assertTrue(server.reserveDeferredExchange());
+        }
         ActiveToolCall call = new ActiveToolCall(responder, "tool", 1, null);
+        if (holdsAPlace)
+        {
+            call.whenDelivered(server::releaseDeferredExchange);
+        }
         call.whenDelivered(cleanups::incrementAndGet);
         assertTrue(call.select(Outcome.ABORTED, null));
         server.deliverLater(call);
+    }
+
+    /** Ends the calls the way a closing endpoint does: each one whose outcome is still open is aborted. */
+    private static void abortAll(List<ActiveToolCall> calls)
+    {
+        for (ActiveToolCall call : calls)
+        {
+            if (call.select(Outcome.ABORTED, null))
+            {
+                call.deliver();
+            }
+        }
     }
 
     private ExecutorService refusing()
@@ -630,116 +585,38 @@ public class McpServerCallLifecycleTest
         return refusing;
     }
 
+    /** Waits for every worker thread the executor made, those that never reached the operation included. */
     private void awaitWorkers() throws InterruptedException
     {
-        for (Thread worker : workers)
-        {
-            worker.join(5000);
-            assertFalse("worker " + worker.getName() + " did not end", worker.isAlive());
-        }
+        GatedDispatcher.awaitEnded(workers);
     }
 
-    /** Records what is written to a call's transport and on which threads, and what the call gave back. */
-    private static class Recorder implements ToolCallResponder
+    /** A recording responder that also counts what the call gave back. */
+    private static class Recorder extends RecordingResponder
     {
-        final List<String> writes = new CopyOnWriteArrayList<>();
-        final List<Thread> threads = new CopyOnWriteArrayList<>();
-        final AtomicInteger closes = new AtomicInteger();
         final AtomicInteger permitReleased = new AtomicInteger();
         final AtomicInteger executionClosed = new AtomicInteger();
         final AtomicInteger deliveryClosed = new AtomicInteger();
-        volatile String lastResponse;
+    }
 
-        @Override public void send(String response)
-        {
-            note("send", response);
-        }
-
-        @Override public void sendImmediate(String response)
-        {
-            note("sendImmediate", response);
-        }
-
-        @Override public void acknowledge()
-        {
-            note("acknowledge", null);
-        }
-
-        @Override public void abandon()
-        {
-            note("abandon", null);
-        }
+    /** A responder whose close hangs until {@link #unstick} is released. */
+    private static final class HangingClose extends Recorder
+    {
+        final CountDownLatch stuck = new CountDownLatch(1);
+        final CountDownLatch unstick = new CountDownLatch(1);
 
         @Override public void close()
         {
-            threads.add(Thread.currentThread());
-            closes.incrementAndGet();
-        }
-
-        private void note(String what, String response)
-        {
-            threads.add(Thread.currentThread());
-            lastResponse = response;
-            writes.add(what);
-        }
-    }
-
-    /** A dispatcher whose tool calls wait for the test. */
-    private final class Dispatcher extends McpProtocolHandler
-    {
-        final Semaphore release = new Semaphore(0);
-        final Map<String, Semaphore> gates = new ConcurrentHashMap<>();
-        final Map<String, Runnable> operations = new ConcurrentHashMap<>();
-        final CountDownLatch jobGate = new CountDownLatch(1);
-        final AtomicInteger entered = new AtomicInteger();
-        final java.util.concurrent.atomic.AtomicReference<Throwable> operationFailure =
-            new java.util.concurrent.atomic.AtomicReference<>();
-
-        @Override
-        public String processRequest(String requestBody, JsonRpcRequest request, long startNanos,
-            ClientCapabilities sessionCapabilities, Consumer<String> completion)
-        {
-            String id = String.valueOf(request.getId());
-            entered.incrementAndGet();
+            stuck.countDown();
             try
             {
-                if (!gates.getOrDefault(id, release).tryAcquire(30, TimeUnit.SECONDS))
-                {
-                    throw new AssertionError("the test never released the operation");
-                }
+                unstick.await(30, TimeUnit.SECONDS);
             }
             catch (InterruptedException e)
             {
                 Thread.currentThread().interrupt();
-                throw new AssertionError(e);
             }
-            Runnable operation = operations.get(id);
-            if (operation != null)
-            {
-                try
-                {
-                    operation.run();
-                }
-                catch (RuntimeException | Error e)
-                {
-                    // The transport would turn it into an error response; the test must see it.
-                    operationFailure.compareAndSet(null, e);
-                    throw e;
-                }
-            }
-            String response = "{\"jsonrpc\":\"2.0\",\"id\":\"" + id + "\",\"result\":{}}";
-            if (completion != null)
-            {
-                completion.accept(response);
-            }
-            return response;
-        }
-
-        @Override
-        public String processRequest(String requestBody, JsonRpcRequest request, long startNanos,
-            ClientCapabilities sessionCapabilities, Consumer<String> completion, HeadlessLifetime.Lease execution)
-        {
-            return processRequest(requestBody, request, startNanos, sessionCapabilities, completion);
+            super.close();
         }
     }
 }

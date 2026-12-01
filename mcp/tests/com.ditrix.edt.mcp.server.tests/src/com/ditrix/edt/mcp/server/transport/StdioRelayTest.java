@@ -10,6 +10,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.*;
+import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.ipc.*;
 import com.ditrix.edt.mcp.server.tools.*;
 import com.google.gson.*;
@@ -20,13 +21,7 @@ public class StdioRelayTest extends StdioTestSupport
     {
         var tools = McpToolRegistry.getInstance(); var saved = tools.getAllTools();
         String payload = "{\"value\":\"" + "full result ".repeat(100) + "\"}";
-        IMcpTool tool = new IMcpTool() {
-            public String getName() { return "read"; }
-            public String getDescription() { return "Test read"; }
-            public String getInputSchema() { return "{\"type\":\"object\",\"properties\":{}}"; }
-            public ResponseType getResponseType() { return ResponseType.JSON; }
-            public String execute(Map<String, String> arguments) { return payload; }
-        };
+        IMcpTool tool = tool("read", NO_PROPERTIES, IMcpTool.ResponseType.JSON, arguments -> payload);
         var registry = registry();
         try
         {
@@ -42,13 +37,10 @@ public class StdioRelayTest extends StdioTestSupport
                         bootstrap.accept(init(1, false)); bootstrap.accept(initialized());
                         bootstrap.accept(call(2, "read"));
                         awaitOutput(output, "structuredContent");
-                        var input = new ByteArrayInputStream(output.toByteArray());
-                        JsonObject result = null; String frame;
-                        while ((frame = JsonFrames.read(input)) != null)
+                        JsonObject result = null;
+                        for (String frame : frames(output))
                         {
-                            var response = JsonParser.parseString(frame).getAsJsonObject();
-                            if (response.has("id") && response.get("id").getAsInt() == 2)
-                            { result = response.getAsJsonObject("result"); }
+                            if (answers(frame, 2)) { result = JsonParser.parseString(frame).getAsJsonObject().getAsJsonObject("result"); }
                         }
                         assertNotNull(result);
                         assertEquals(JsonParser.parseString(payload), result.get("structuredContent"));
@@ -66,15 +58,9 @@ public class StdioRelayTest extends StdioTestSupport
     {
         var tools = McpToolRegistry.getInstance(); var saved = tools.getAllTools();
         List<String> executed = new CopyOnWriteArrayList<>();
-        IMcpTool tool = new IMcpTool() {
-            public String getName() { return "test_write"; }
-            public String getDescription() { return "Test write"; }
-            public String getInputSchema() { return "{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"string\"}}}"; }
-            public String execute(Map<String,String> arguments) { executed.add(String.valueOf(arguments.get("n"))); return "committed"; }
-        };
+        IMcpTool tool = recordingWrite(executed);
         var registry = registry();
-        var output = new ByteArrayOutputStream(); JsonObject catalog = catalog();
-        catalog.getAsJsonObject("tools").getAsJsonArray("tools").get(0).getAsJsonObject().addProperty("name", "test_write");
+        var output = new ByteArrayOutputStream(); JsonObject catalog = catalog(WRITE);
         CountDownLatch attaching = new CountDownLatch(1), attach = new CountDownLatch(1);
         var history = com.ditrix.edt.mcp.server.history.McpCallHistory.getInstance();
         boolean recording = history.isRecordingEnabled();
@@ -100,7 +86,7 @@ public class StdioRelayTest extends StdioTestSupport
                 reader.setDaemon(true); reader.start();
                 send(client, init(1, false)); send(client, initialized());
                 // A write, at once its cancellation, and a ping that only a reader not held by the attach answers.
-                send(client, write(2)); send(client, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}");
+                send(client, write(2)); send(client, TestFrames.cancellation("2"));
                 send(client, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"ping\"}");
                 assertTrue("the first call must begin the attach", attaching.await(5, TimeUnit.SECONDS));
                 boolean readAhead = com.ditrix.edt.mcp.server.Poller.sees(
@@ -113,22 +99,41 @@ public class StdioRelayTest extends StdioTestSupport
                 assertTrue("nor reach EDT at all: " + history.snapshot().size(), history.snapshot().stream()
                     .noneMatch(row -> row.getRequestJson() != null && row.getRequestJson().contains("\"n\":\"2\"")));
                 assertTrue("the reader read the cancellation while the attach was still pending", readAhead);
-                var frames = new ByteArrayInputStream(output.toByteArray()); String frame;
-                while ((frame = JsonFrames.read(frames)) != null)
-                {
-                    var answer = JsonParser.parseString(frame).getAsJsonObject();
-                    assertFalse("a cancelled request is never answered: " + frame,
-                        answer.has("id") && answer.get("id").isJsonPrimitive() && answer.get("id").getAsInt() == 2);
-                }
+                for (String frame : frames(output)) { assertFalse("a cancelled request is never answered: " + frame, answers(frame, 2)); }
             }
         }
         finally { tools.replaceAll(saved); history.clear(); history.setRecordingEnabled(recording); }
     }
 
+    private static final String WRITE = "test_write";
+
+    private static final String OBJECT = "{\"type\":\"object\"}";
+
+    private static final String NO_PROPERTIES = "{\"type\":\"object\",\"properties\":{}}";
+
+    /** A call of the write tool whose argument {@code n} is its id. */
     private static String write(int id)
     {
-        return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"tools/call\",\"params\":{\"name\":\"test_write\","
-            + "\"arguments\":{\"n\":\"" + id + "\"}}}";
+        return TestFrames.call(Integer.toString(id), WRITE, "{\"n\":\"" + id + "\"}");
+    }
+
+    /** A write tool that records the argument {@code n} of every call it runs. */
+    private static IMcpTool recordingWrite(List<String> executed)
+    {
+        return tool(WRITE, "{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"string\"}}}",
+            IMcpTool.ResponseType.MARKDOWN, arguments -> { executed.add(String.valueOf(arguments.get("n"))); return "committed"; });
+    }
+
+    /** A read tool whose first call blocks until released; the later ones answer at once. */
+    private static IMcpTool slowFirstRead(CountDownLatch started, CountDownLatch release)
+    {
+        var calls = new AtomicInteger();
+        return tool("read", OBJECT, IMcpTool.ResponseType.JSON, arguments -> {
+            if (calls.getAndIncrement() > 0) { return "{\"text\":\"read-done\"}"; }
+            started.countDown();
+            try { release.await(5, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            return "{\"text\":\"slow-done\"}";
+        });
     }
 
     private static void send(OutputStream client, String frame) throws IOException
@@ -137,12 +142,7 @@ public class StdioRelayTest extends StdioTestSupport
     @Test public void aCancellationThatCarriesAnIdIsAnsweredAndItsSlotGivenBack() throws Exception
     {
         var tools = McpToolRegistry.getInstance(); var saved = tools.getAllTools();
-        IMcpTool tool = new IMcpTool() {
-            public String getName() { return "read"; }
-            public String getDescription() { return "Test read"; }
-            public String getInputSchema() { return "{\"type\":\"object\",\"properties\":{}}"; }
-            public String execute(Map<String, String> arguments) { return "done"; }
-        };
+        IMcpTool tool = tool("read", NO_PROPERTIES, IMcpTool.ResponseType.MARKDOWN, arguments -> "done");
         var registry = registry(); var output = new ByteArrayOutputStream();
         try
         {
@@ -167,15 +167,9 @@ public class StdioRelayTest extends StdioTestSupport
     {
         var tools = McpToolRegistry.getInstance(); var saved = tools.getAllTools();
         List<String> executed = new CopyOnWriteArrayList<>();
-        IMcpTool tool = new IMcpTool() {
-            public String getName() { return "test_write"; }
-            public String getDescription() { return "Test write"; }
-            public String getInputSchema() { return "{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"string\"}}}"; }
-            public String execute(Map<String,String> arguments) { executed.add(String.valueOf(arguments.get("n"))); return "committed"; }
-        };
+        IMcpTool tool = recordingWrite(executed);
         var registry = registry();
-        var output = new ByteArrayOutputStream(); JsonObject catalog = catalog();
-        catalog.getAsJsonObject("tools").getAsJsonArray("tools").get(0).getAsJsonObject().addProperty("name", "test_write");
+        var output = new ByteArrayOutputStream(); JsonObject catalog = catalog(WRITE);
         CountDownLatch attaching = new CountDownLatch(1), attach = new CountDownLatch(1);
         try
         {
@@ -211,20 +205,13 @@ public class StdioRelayTest extends StdioTestSupport
         AtomicInteger writes = new AtomicInteger(), starts = new AtomicInteger();
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
         CountDownLatch reconnect = new CountDownLatch(1); AtomicInteger attempts = new AtomicInteger();
-        IMcpTool tool = new IMcpTool() {
-            public String getName() { return "test_write"; }
-            public String getDescription() { return "Test write"; }
-            public String getInputSchema() { return "{\"type\":\"object\"}"; }
-            public String execute(Map<String,String> arguments)
-            {
-                writes.incrementAndGet(); entered.countDown();
-                try { release.await(5, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-                return "committed";
-            }
-        };
+        IMcpTool tool = tool(WRITE, OBJECT, IMcpTool.ResponseType.MARKDOWN, arguments -> {
+            writes.incrementAndGet(); entered.countDown();
+            try { release.await(5, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            return "committed";
+        });
         var registry = new EndpointRegistry(temporary.getRoot().toPath(), temporary.newFolder().toPath());
-        var output = new ByteArrayOutputStream(); JsonObject catalog = catalog();
-        catalog.getAsJsonObject("tools").getAsJsonArray("tools").get(0).getAsJsonObject().addProperty("name", "test_write");
+        var output = new ByteArrayOutputStream(); JsonObject catalog = catalog(WRITE);
         try
         {
             tools.replaceAll(List.of(tool));
@@ -239,7 +226,7 @@ public class StdioRelayTest extends StdioTestSupport
                  }, () -> { starts.incrementAndGet(); return null; }, output, catalog))
             {
                 bootstrap.accept(init(1, false)); bootstrap.accept(initialized());
-                bootstrap.accept(call(2, "test_write"));
+                bootstrap.accept(call(2, WRITE));
                 awaitOutput(output, "notifications/tools/list_changed");
                 assertTrue("The first warm call must execute without a retry", entered.await(3, TimeUnit.SECONDS));
                 assertFalse(output.toString(StandardCharsets.UTF_8).contains("EDT is connecting"));
@@ -251,9 +238,9 @@ public class StdioRelayTest extends StdioTestSupport
                 try (var channel = FileChannel.open(metadata.resolve(".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                      var lock = channel.lock())
                 {
-                    bootstrap.accept(call(3, "test_write"));
+                    bootstrap.accept(call(3, WRITE));
                     assertRefusal(output, 3, "EDT disconnected. Retry a read to reconnect. This call has not executed.");
-                    reconnect.countDown(); bootstrap.accept(call(4, "test_write"));
+                    reconnect.countDown(); bootstrap.accept(call(4, WRITE));
                     assertRefusal(output, 4, "This workspace is already open, but its EDT MCP IPC listener is unavailable. "
                         + "Ask the user to inspect Window > Preferences > MCP Server. This call has not executed.");
                 }
@@ -272,20 +259,8 @@ public class StdioRelayTest extends StdioTestSupport
         var output = new ByteArrayOutputStream();
         var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);
-        var calls = new AtomicInteger();
-        // The test catalog knows only "read": its first call blocks, the later ones answer at once.
-        IMcpTool read = new IMcpTool() {
-            public String getName() { return "read"; }
-            public String getDescription() { return "Test read"; }
-            public String getInputSchema() { return "{\"type\":\"object\"}"; }
-            public ResponseType getResponseType() { return ResponseType.JSON; }
-            public String execute(Map<String,String> arguments) {
-                if (calls.getAndIncrement() > 0) { return "{\"text\":\"read-done\"}"; }
-                started.countDown();
-                try { release.await(5, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-                return "{\"text\":\"slow-done\"}";
-            }
-        };
+        // The test catalog knows only "read".
+        IMcpTool read = slowFirstRead(started, release);
         try
         {
             tools.replaceAll(List.of(read));
@@ -294,19 +269,12 @@ public class StdioRelayTest extends StdioTestSupport
             {
                 bootstrap.accept(init(1, false)); bootstrap.accept(initialized()); bootstrap.accept(call(2, "read"));
                 assertTrue("the tool must start", started.await(5, TimeUnit.SECONDS));
-                bootstrap.accept("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}");
+                bootstrap.accept(TestFrames.cancellation("2"));
                 release.countDown();
                 bootstrap.accept(call(3, "read"));
                 awaitOutput(output, "read-done");
-                Thread.sleep(300);
-                var frames = new ByteArrayInputStream(output.toByteArray());
-                String frame;
-                while ((frame = JsonFrames.read(frames)) != null)
-                {
-                    var message = JsonParser.parseString(frame).getAsJsonObject();
-                    assertFalse("a cancelled request is never answered: " + frame,
-                        message.has("id") && message.get("id").isJsonPrimitive() && message.get("id").getAsInt() == 2);
-                }
+                assertFalse("a cancelled request is never answered: " + output.toString(StandardCharsets.UTF_8),
+                    com.ditrix.edt.mcp.server.Poller.sees(() -> frames(output).stream().anyMatch(frame -> answers(frame, 2)), 300));
                 assertFalse(output.toString(StandardCharsets.UTF_8).contains("slow-done"));
             }
         }
@@ -320,19 +288,7 @@ public class StdioRelayTest extends StdioTestSupport
         var output = new ByteArrayOutputStream();
         var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);
-        var calls = new AtomicInteger();
-        IMcpTool read = new IMcpTool() {
-            public String getName() { return "read"; }
-            public String getDescription() { return "Test read"; }
-            public String getInputSchema() { return "{\"type\":\"object\"}"; }
-            public ResponseType getResponseType() { return ResponseType.JSON; }
-            public String execute(Map<String,String> arguments) {
-                if (calls.getAndIncrement() > 0) { return "{\"text\":\"read-done\"}"; }
-                started.countDown();
-                try { release.await(5, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-                return "{\"text\":\"slow-done\"}";
-            }
-        };
+        IMcpTool read = slowFirstRead(started, release);
         try
         {
             tools.replaceAll(List.of(read));
@@ -341,14 +297,13 @@ public class StdioRelayTest extends StdioTestSupport
             {
                 bootstrap.accept(init(1, false)); bootstrap.accept(initialized());
                 // The string id "true": a bridge that took the boolean true below for it would cancel this call.
-                bootstrap.accept("{\"jsonrpc\":\"2.0\",\"id\":\"true\",\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{}}}");
+                bootstrap.accept(TestFrames.call(TestFrames.quoted("true"), "read"));
                 assertTrue("the tool must start", started.await(5, TimeUnit.SECONDS));
                 // A JSON-RPC id is a string or a number; none of these names a request.
                 // 100e2147483647 is a valid number whose BigDecimal scale overflows when its zeros are stripped.
                 for (String bad : List.of("null", "[]", "{}", "true", "100e2147483647", "1e2147483649"))
                 {
-                    bootstrap.accept("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":"
-                        + bad + "}}");
+                    bootstrap.accept(TestFrames.cancellation(bad));
                 }
                 release.countDown();
                 awaitOutput(output, "slow-done");
@@ -365,13 +320,7 @@ public class StdioRelayTest extends StdioTestSupport
         var tools = McpToolRegistry.getInstance(); var saved = tools.getAllTools();
         var registry = new EndpointRegistry(temporary.getRoot().toPath(), temporary.newFolder().toPath());
         var output = new ByteArrayOutputStream();
-        IMcpTool tool = new IMcpTool() {
-            public String getName() { return "read"; }
-            public String getDescription() { return "Test read"; }
-            public String getInputSchema() { return "{\"type\":\"object\"}"; }
-            public ResponseType getResponseType() { return ResponseType.JSON; }
-            public String execute(Map<String,String> arguments) { return "{\"text\":\"Справочник.Ёж\"}"; }
-        };
+        IMcpTool tool = tool("read", OBJECT, IMcpTool.ResponseType.JSON, arguments -> "{\"text\":\"Справочник.Ёж\"}");
         try
         {
             tools.replaceAll(List.of(tool));
@@ -381,19 +330,16 @@ public class StdioRelayTest extends StdioTestSupport
                 bootstrap.accept(init(1, false)); bootstrap.accept(initialized()); bootstrap.accept(call(2, "read"));
                 awaitOutput(output, "notifications/tools/list_changed");
                 awaitOutput(output, "Справочник.Ёж");
-                var frames = new ByteArrayInputStream(output.toByteArray());
                 JsonObject first = null;
-                String frame;
-                while ((frame = JsonFrames.read(frames)) != null)
+                for (String frame : frames(output))
                 {
-                    var response = JsonParser.parseString(frame).getAsJsonObject();
-                    if (response.has("id") && response.get("id").getAsInt() == 2) { first = response; }
+                    if (answers(frame, 2)) { first = JsonParser.parseString(frame).getAsJsonObject(); }
                 }
                 assertNotNull("The first warm call must return its real result", first);
                 assertFalse(first.getAsJsonObject("result").has("isError"));
-                bootstrap.accept(call(3, "read").replace("\"id\":3", "\"id\":9007199254740993"));
+                bootstrap.accept(TestFrames.call("9007199254740993", "read"));
                 awaitOutput(output, "9007199254740993");
-                bootstrap.accept(call(4, "read").replace("\"id\":4", "\"id\":\"client-Ё\""));
+                bootstrap.accept(TestFrames.call(TestFrames.quoted("client-Ё"), "read"));
                 awaitOutput(output, "client-Ё");
                 assertTrue(output.toString(StandardCharsets.UTF_8).contains("Справочник.Ёж"));
             }

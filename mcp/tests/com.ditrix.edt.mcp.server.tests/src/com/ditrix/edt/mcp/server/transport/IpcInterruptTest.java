@@ -48,9 +48,8 @@ public class IpcInterruptTest extends StdioTestSupport
             assertFalse(stage.interrupted.get());
             assertEquals(1, f.history.snapshot().stream().filter(r -> TOOL.equals(r.getToolName())).count());
             // The signal ended the delivery long ago; the worker attaches the late outcome when the tool returns.
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-            while (f.history.snapshot().stream().filter(r -> TOOL.equals(r.getToolName())).findFirst().orElseThrow()
-                .getBackgroundOutcome() == null && System.nanoTime() < deadline) { Thread.sleep(10); }
+            Poller.sees(() -> f.history.snapshot().stream().filter(r -> TOOL.equals(r.getToolName())).findFirst()
+                .orElseThrow().getBackgroundOutcome() != null, 3000);
             assertEquals("success", f.history.snapshot().stream().filter(r -> TOOL.equals(r.getToolName()))
                 .findFirst().orElseThrow().getBackgroundOutcome().getStatus());
         }
@@ -279,13 +278,8 @@ public class IpcInterruptTest extends StdioTestSupport
         Fixture() throws Exception
         {
             history.clear(); history.setRecordingEnabled(true);
-            tools.replaceAll(List.of(new IMcpTool() {
-                public String getName() { return TOOL; }
-                public String getDescription() { return "Interrupt test"; }
-                public String getInputSchema() { return "{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}}}"; }
-                public ResponseType getResponseType() { return ResponseType.TEXT; }
-                public String execute(Map<String, String> args) { return stages.get(args.get("key")).execute(); }
-            }));
+            tools.replaceAll(List.of(tool(TOOL, "{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}}}",
+                IMcpTool.ResponseType.TEXT, args -> stages.get(args.get("key")).execute())));
             EndpointRegistry registry = registry(); listener = new IpcListener(registry, "test", null, server); endpoint = registry.read();
         }
         Stage stage(String key) { Stage value = new Stage(key); stages.put(key, value); return value; }
@@ -339,14 +333,14 @@ public class IpcInterruptTest extends StdioTestSupport
         void call(Object id, Stage stage) throws Exception { socket.write(request(id, stage)); }
         JsonObject await(Object id) throws Exception
         {
-            JsonElement value = GsonProvider.get().toJsonTree(id); long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-            while (System.nanoTime() < deadline)
-            {
+            JsonElement value = GsonProvider.get().toJsonTree(id); AtomicReference<JsonObject> found = new AtomicReference<>();
+            Poller.sees(() -> {
                 assertNull("Malformed or broken frame", failure.get());
-                for (JsonObject frame : frames) { if (value.equals(frame.get("id"))) { return frame; } }
-                Thread.sleep(5);
-            }
-            throw new AssertionError("No response for id=" + id + "; received=" + frames);
+                frames.stream().filter(frame -> value.equals(frame.get("id"))).findFirst().ifPresent(found::set);
+                return found.get() != null;
+            }, 3000);
+            if (found.get() == null) { throw new AssertionError("No response for id=" + id + "; received=" + frames); }
+            return found.get();
         }
         void barrier() throws Exception
         { socket.write("{\"jsonrpc\":\"2.0\",\"id\":\"barrier\",\"method\":\"ping\"}"); await("barrier"); }

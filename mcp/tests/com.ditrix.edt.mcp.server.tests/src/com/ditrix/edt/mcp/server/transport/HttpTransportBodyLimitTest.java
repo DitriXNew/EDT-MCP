@@ -37,6 +37,9 @@ import com.sun.net.httpserver.HttpServer;
  */
 public class HttpTransportBodyLimitTest
 {
+    /** A body a megabyte over the cap. */
+    private static final int OVERSIZED = HttpTransport.MAX_BODY_BYTES + 1024 * 1024;
+
     private HttpServer server;
     private ExecutorService pool;
 
@@ -81,7 +84,7 @@ public class HttpTransportBodyLimitTest
     @Test
     public void anOversizedDeclaredBodyIsRefusedReadablyAndTheConnectionStaysUsable() throws Exception
     {
-        byte[] body = new byte[HttpTransport.MAX_BODY_BYTES + 1024 * 1024];
+        byte[] body = new byte[OVERSIZED];
         assertRefusedAndStillUsable("Content-Length: " + body.length + "\r\n", body);
     }
 
@@ -90,7 +93,7 @@ public class HttpTransportBodyLimitTest
     {
         ByteArrayOutputStream chunked = new ByteArrayOutputStream();
         byte[] chunk = new byte[64 * 1024];
-        int chunks = (HttpTransport.MAX_BODY_BYTES + 1024 * 1024) / chunk.length;
+        int chunks = OVERSIZED / chunk.length;
         for (int i = 0; i < chunks; i++)
         {
             chunked.write((Integer.toHexString(chunk.length) + "\r\n").getBytes(StandardCharsets.US_ASCII));
@@ -105,14 +108,12 @@ public class HttpTransportBodyLimitTest
     public void aBodyBeyondTheDrainBoundIsRefusedWithoutBeingReadToItsEnd() throws Exception
     {
         drainMaxBytes = 64 * 1024;
-        try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), server.getAddress().getPort()))
+        try (Socket socket = connect())
         {
-            socket.setSoTimeout(15_000);
             OutputStream out = socket.getOutputStream();
             // Five megabytes are announced, and only as much as the server reads off is ever sent: the answer
             // must not wait for the rest.
-            out.write(("POST / HTTP/1.1\r\nHost: test\r\nContent-Length: "
-                + (HttpTransport.MAX_BODY_BYTES + 1024 * 1024) + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            out.write(oversizedHead());
             out.write(new byte[64 * 1024]);
             out.flush();
             Response refused = Response.read(socket.getInputStream());
@@ -126,12 +127,10 @@ public class HttpTransportBodyLimitTest
     public void aBodyThatKeepsComingPastTheDrainTimeIsRefusedWithoutWaitingForItsEnd() throws Exception
     {
         drainMaxMillis = 300;
-        try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), server.getAddress().getPort()))
+        try (Socket socket = connect())
         {
-            socket.setSoTimeout(15_000);
             OutputStream out = socket.getOutputStream();
-            out.write(("POST / HTTP/1.1\r\nHost: test\r\nContent-Length: "
-                + (HttpTransport.MAX_BODY_BYTES + 1024 * 1024) + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            out.write(oversizedHead());
             out.flush();
             Thread trickle = new Thread(() -> {
                 try
@@ -162,9 +161,8 @@ public class HttpTransportBodyLimitTest
 
     private void assertRefusedAndStillUsable(String bodyHeader, byte[] body) throws Exception
     {
-        try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), server.getAddress().getPort()))
+        try (Socket socket = connect())
         {
-            socket.setSoTimeout(15_000);
             OutputStream out = socket.getOutputStream();
             InputStream in = socket.getInputStream();
             Response refused;
@@ -191,6 +189,21 @@ public class HttpTransportBodyLimitTest
             assertEquals(200, next.status);
             assertEquals("read 2", next.body);
         }
+    }
+
+    /** A raw connection to the listener, whose reads give up after 15 s. */
+    private Socket connect() throws IOException
+    {
+        Socket socket = new Socket(InetAddress.getLoopbackAddress(), server.getAddress().getPort());
+        socket.setSoTimeout(15_000);
+        return socket;
+    }
+
+    /** The head of a request that announces a body of {@link #OVERSIZED} bytes. */
+    private static byte[] oversizedHead()
+    {
+        return ("POST / HTTP/1.1\r\nHost: test\r\nContent-Length: " + OVERSIZED + "\r\n\r\n")
+            .getBytes(StandardCharsets.US_ASCII);
     }
 
     /** One HTTP/1.1 response with a declared length, read off a raw socket. */

@@ -95,9 +95,15 @@ public class StdioBootstrapTest extends StdioTestSupport
         {
             bootstrap.accept(init(1, false)); bootstrap.accept(initialized()); bootstrap.accept(call(2, "read"));
             assertTrue(thrown.await(3, TimeUnit.SECONDS));
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3); int id = 3;
-            while (opens.get() < 2 && System.nanoTime() < deadline) { bootstrap.accept(call(id++, "read")); Thread.yield(); }
+            AtomicInteger next = new AtomicInteger(3);
+            com.ditrix.edt.mcp.server.Poller.sees(() -> {
+                if (opens.get() >= 2) { return true; }
+                try { bootstrap.accept(call(next.getAndIncrement(), "read")); }
+                catch (IOException e) { throw new UncheckedIOException(e); }
+                return false;
+            }, 3000);
             assertTrue("A later attach attempt must finish after the throwing attempt", opens.get() >= 2);
+            int id = next.get();
             String failure = "EDT connection/start failed: Launch provider refused EDT. "
                 + "Ask the user to check the EDT window, then retry the same call. No tool ran.";
             bootstrap.accept(call(id, "read")); assertRefusal(output, id++, failure);
@@ -184,10 +190,10 @@ public class StdioBootstrapTest extends StdioTestSupport
             bootstrap.accept(call(4, "read")); assertEquals(1, starts.get());
             assertRefusal(output, 3, StartupCoordinator.STARTING);
             assertRefusal(output, 4, StartupCoordinator.STARTING);
-            var frames = new ByteArrayInputStream(output.toByteArray());
-            assertNotNull(JsonParser.parseString(JsonFrames.read(frames)).getAsJsonObject().get("result"));
-            assertNotNull(JsonParser.parseString(JsonFrames.read(frames)).getAsJsonObject().get("result"));
-            var result = JsonParser.parseString(JsonFrames.read(frames)).getAsJsonObject();
+            var frames = frames(output);
+            assertNotNull(JsonParser.parseString(frames.get(0)).getAsJsonObject().get("result"));
+            assertNotNull(JsonParser.parseString(frames.get(1)).getAsJsonObject().get("result"));
+            var result = JsonParser.parseString(frames.get(2)).getAsJsonObject();
             assertEquals(3, result.get("id").getAsInt()); assertTrue(result.getAsJsonObject("result").get("isError").getAsBoolean());
             assertTrue(result.toString().contains("EDT is starting. Retry the same call in about 15 seconds. No tool ran."));
         }
@@ -228,8 +234,8 @@ public class StdioBootstrapTest extends StdioTestSupport
         {
             for (String frame : List.of("[1]", "{", "{\"jsonrpc\":null,\"method\":\"ping\"}",
                 "{\"jsonrpc\":\"2.0\",\"method\":{},\"id\":1}")) { bootstrap.accept(frame); }
-            var input = new ByteArrayInputStream(output.toByteArray());
-            for (int i = 0; i < 4; i++) { assertTrue(JsonParser.parseString(JsonFrames.read(input)).getAsJsonObject().has("error")); }
+            var frames = frames(output);
+            for (int i = 0; i < 4; i++) { assertTrue(JsonParser.parseString(frames.get(i)).getAsJsonObject().has("error")); }
             assertEquals(0, starts.get());
         }
     }

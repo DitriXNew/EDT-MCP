@@ -34,12 +34,19 @@ public class BootstrapPackagingTest extends StdioTestSupport
 
     private Execution runBootstrapInput(String input, String... args) throws Exception
     {
-        Path directory = temporary.newFolder().toPath(), runtime = directory.resolve("runtime.jar");
-        try (var resource = StdioBootstrap.class.getResourceAsStream("/bootstrap/edt-mcp-runtime.jar"))
-        { assertNotNull(resource); Files.copy(resource, runtime); }
+        Path directory = temporary.newFolder().toPath(), runtime = runtimeJar(directory);
         var command = new ArrayList<>(List.of(jdkBinary("java").toString(), "-cp", runtime.toString(),
             "com.ditrix.edt.mcp.server.ipc.StdioBootstrap"));
         command.addAll(List.of(args)); return executeInput(directory, input, command.toArray(String[]::new));
+    }
+
+    /** Copies the runtime jar the plugin ships into the directory, as {@code runtime.jar}. */
+    private static Path runtimeJar(Path directory) throws IOException
+    {
+        Path runtime = directory.resolve("runtime.jar");
+        try (var resource = StdioBootstrap.class.getResourceAsStream("/bootstrap/edt-mcp-runtime.jar"))
+        { assertNotNull(resource); Files.copy(resource, runtime); }
+        return runtime;
     }
 
     @Test public void missingInstallNamesTheOptionAndConfigurationFix() throws Exception
@@ -364,10 +371,10 @@ public class BootstrapPackagingTest extends StdioTestSupport
                 .redirectOutput(control.resolve("probe.stdout").toFile()).redirectError(control.resolve("probe.stderr").toFile());
             for (String variable : List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"))
             { builder.environment().remove(variable); }
-            process = builder.start();
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-            while (!Files.exists(control.resolve("paused")) && process.isAlive() && System.nanoTime() < deadline)
-            { Thread.sleep(10); }
+            Process started = builder.start();
+            process = started;
+            Path paused = control.resolve("paused");
+            com.ditrix.edt.mcp.server.Poller.sees(() -> Files.exists(paused) || !started.isAlive(), 20_000);
             if (!Files.exists(control.resolve("paused")))
             {
                 close(); fail("Entry did not pause: " + Files.readString(control.resolve("probe.stderr")));
@@ -536,9 +543,7 @@ public class BootstrapPackagingTest extends StdioTestSupport
 
     @Test public void runtimeJarAloneResolvesTheProtocolClassesTheBridgeUses() throws Exception
     {
-        Path runtime = temporary.newFolder().toPath().resolve("runtime.jar");
-        try (var resource = StdioBootstrap.class.getResourceAsStream("/bootstrap/edt-mcp-runtime.jar"))
-        { assertNotNull(resource); Files.copy(resource, runtime); }
+        Path runtime = runtimeJar(temporary.newFolder().toPath());
         // The bridge runs from this jar with nothing else on its class path: a class it names must be inside,
         // together with everything that class needs.
         try (var loader = new java.net.URLClassLoader(new java.net.URL[] { runtime.toUri().toURL() },
@@ -573,7 +578,7 @@ public class BootstrapPackagingTest extends StdioTestSupport
                     java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[] { registries }, unused),
                     java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[] { starter }, unused), written, catalog);
             var accept = bridge.getMethod("accept", String.class);
-            accept.invoke(instance, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}");
+            accept.invoke(instance, com.ditrix.edt.mcp.server.TestFrames.cancellation("7"));
             accept.invoke(instance, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"ping\"}");
             // The cold tool list asks the client's capabilities, through the class the server itself uses.
             accept.invoke(instance, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}");

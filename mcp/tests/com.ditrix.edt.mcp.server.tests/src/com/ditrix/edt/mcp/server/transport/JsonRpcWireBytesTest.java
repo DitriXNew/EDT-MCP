@@ -9,17 +9,13 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.McpServer;
-import com.ditrix.edt.mcp.server.ipc.JsonFrames;
 import com.ditrix.edt.mcp.server.ipc.StdioBootstrap;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
@@ -126,16 +122,5 @@ public class JsonRpcWireBytesTest extends StdioTestSupport
         }
         assertEquals("Unknown error", JsonParser.parseString(JsonUtils.buildJsonRpcError(-32603, null, "a"))
             .getAsJsonObject().getAsJsonObject("error").get("message").getAsString());
-    }
-
-    private static List<String> frames(ByteArrayOutputStream output) throws IOException
-    {
-        List<String> frames = new ArrayList<>();
-        var input = new ByteArrayInputStream(output.toByteArray());
-        for (String frame = JsonFrames.read(input); frame != null; frame = JsonFrames.read(input))
-        {
-            frames.add(frame);
-        }
-        return frames;
     }
 }

@@ -11,6 +11,7 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -26,17 +27,8 @@ import com.ditrix.edt.mcp.server.transport.ToolCallResponder;
 /** One outcome per call, selected without I/O and delivered once. */
 public class ActiveToolCallOutcomeTest
 {
-    /** Records what the transport was asked to do. */
-    private static final class Recorder implements ToolCallResponder
-    {
-        final List<String> actions = new ArrayList<>();
-
-        @Override public synchronized void send(String response) { actions.add("send"); }
-        @Override public synchronized void sendImmediate(String response) { actions.add("immediate"); }
-        @Override public synchronized void acknowledge() { actions.add("ack"); }
-        @Override public synchronized void abandon() { actions.add("abandon"); }
-        @Override public synchronized void close() { actions.add("close"); }
-    }
+    /** The response deadline of a deferred call, in the seconds a timeout answer names. */
+    private static final long DEADLINE_S = McpServer.DEFERRED_RESPONSE_DEADLINE_MS / 1000;
 
     @Test
     public void onlyTheFirstOutcomeWinsAndItIsDeliveredOnce()
@@ -45,7 +37,7 @@ public class ActiveToolCallOutcomeTest
         {
             for (Outcome second : Outcome.values())
             {
-                Recorder transport = new Recorder();
+                RecordingResponder transport = new RecordingResponder();
                 AtomicInteger cleanups = new AtomicInteger();
                 ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null);
                 call.whenDelivered(cleanups::incrementAndGet);
@@ -56,7 +48,7 @@ public class ActiveToolCallOutcomeTest
                 call.deliver();
                 assertEquals(1, cleanups.get());
                 assertEquals("one transport action, then close", 2, transport.actions.size());
-                assertEquals("close", transport.actions.get(1));
+                assertEquals(RecordingResponder.CLOSE, transport.actions.get(1));
             }
         }
     }
@@ -66,11 +58,11 @@ public class ActiveToolCallOutcomeTest
     {
         for (Outcome outcome : List.of(Outcome.CANCELLED, Outcome.ABORTED))
         {
-            Recorder transport = new Recorder();
+            RecordingResponder transport = new RecordingResponder();
             ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null);
             call.select(outcome, null);
             call.deliver();
-            assertEquals(List.of("abandon", "close"), transport.actions);
+            assertEquals(List.of(RecordingResponder.ABANDON, RecordingResponder.CLOSE), transport.actions);
             assertFalse(call.isResponseDelivered());
         }
     }
@@ -78,24 +70,24 @@ public class ActiveToolCallOutcomeTest
     @Test
     public void theResultUsesTheNormalFramingAndInterruptionsTheImmediateOne()
     {
-        Recorder result = new Recorder();
+        RecordingResponder result = new RecordingResponder();
         ActiveToolCall normal = new ActiveToolCall(result, "tool", 1, null);
         normal.select(Outcome.RESULT, "{}");
         normal.deliver();
-        assertEquals("send", result.actions.get(0));
+        assertEquals(RecordingResponder.SEND, result.actions.get(0));
         assertTrue(normal.isResponseDelivered());
 
-        Recorder signal = new Recorder();
+        RecordingResponder signal = new RecordingResponder();
         ActiveToolCall interrupted = new ActiveToolCall(signal, "tool", 1, null);
         assertTrue(interrupted.selectSignal(new UserSignal(UserSignal.SignalType.CANCEL, "stop")));
         interrupted.deliver();
-        assertEquals("immediate", signal.actions.get(0));
+        assertEquals(RecordingResponder.SEND_IMMEDIATE, signal.actions.get(0));
 
-        Recorder late = new Recorder();
+        RecordingResponder late = new RecordingResponder();
         ActiveToolCall timedOut = new ActiveToolCall(late, "tool", 1, null);
-        assertTrue(timedOut.selectTimeout(570));
+        assertTrue(timedOut.selectTimeout(DEADLINE_S));
         timedOut.deliver();
-        assertEquals("immediate", late.actions.get(0));
+        assertEquals(RecordingResponder.SEND_IMMEDIATE, late.actions.get(0));
     }
 
     @Test
@@ -103,11 +95,8 @@ public class ActiveToolCallOutcomeTest
     {
         for (int round = 0; round < 2000; round++)
         {
-            List<String> written = new ArrayList<>();
-            ActiveToolCall call = new ActiveToolCall(new ToolCallResponder() {
-                @Override public synchronized void send(String response) { written.add(response); }
-                @Override public synchronized void sendImmediate(String response) { written.add(response); }
-            }, "tool", 1, null);
+            RecordingResponder transport = new RecordingResponder();
+            ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null);
             CyclicBarrier go = new CyclicBarrier(2);
             CompletableFuture<Boolean> a = CompletableFuture.supplyAsync(() -> { await(go); return call.select(Outcome.RESULT, "result"); });
             CompletableFuture<Boolean> b = CompletableFuture.supplyAsync(() -> { await(go); return call.select(Outcome.TIMED_OUT, "deadline"); });
@@ -115,21 +104,19 @@ public class ActiveToolCallOutcomeTest
             boolean deadlineWon = b.get(5, TimeUnit.SECONDS);
             assertTrue(resultWon ^ deadlineWon);
             call.deliver();
-            assertEquals(List.of(resultWon ? "result" : "deadline"), written);
+            assertEquals(List.of(resultWon ? "result" : "deadline"), transport.responses);
         }
     }
 
     @Test
     public void theTimeoutAnswerSaysTheOutcomeIsUnknownAndPromisesNothing()
     {
-        String[] sent = new String[1];
-        ActiveToolCall call = new ActiveToolCall(new ToolCallResponder() {
-            @Override public void send(String response) { sent[0] = response; }
-        }, "write_module_source", 1, null);
-        assertTrue(call.selectTimeout(570));
+        RecordingResponder transport = new RecordingResponder();
+        ActiveToolCall call = new ActiveToolCall(transport, "write_module_source", 1, null);
+        assertTrue(call.selectTimeout(DEADLINE_S));
         call.deliver();
-        String text = sent[0];
-        assertTrue(text, text.contains("did not finish within 570 s"));
+        String text = transport.lastResponse;
+        assertTrue(text, text.contains("did not finish within " + DEADLINE_S + " s"));
         assertTrue(text, text.contains("outcome is unknown"));
         assertTrue("the agent is told to check the project before a write is repeated: " + text,
             text.contains("verify the state of the project"));
@@ -140,7 +127,7 @@ public class ActiveToolCallOutcomeTest
     @Test
     public void aSelectionThatWonSaysSoEvenWhenItsHistoryRowCannotBeWritten()
     {
-        Recorder transport = new Recorder();
+        RecordingResponder transport = new RecordingResponder();
         AtomicInteger retired = new AtomicInteger();
         ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null) {
             @Override void recordResponse(String response, boolean interrupted)
@@ -161,7 +148,7 @@ public class ActiveToolCallOutcomeTest
         assertTrue(won);
         assertEquals("what the outcome retires was retired", 1, retired.get());
         call.deliver();
-        assertEquals(List.of("send", "close"), transport.actions);
+        assertEquals(List.of(RecordingResponder.SEND, RecordingResponder.CLOSE), transport.actions);
     }
 
     @Test
@@ -169,7 +156,7 @@ public class ActiveToolCallOutcomeTest
     {
         for (Outcome outcome : Outcome.values())
         {
-            Recorder transport = new Recorder();
+            RecordingResponder transport = new RecordingResponder();
             ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null);
             assertTrue(call.select(outcome, outcome == Outcome.CANCELLED || outcome == Outcome.ABORTED ? null : "{}"));
             assertTrue(outcome + ": selected", call.hasResponded());
@@ -177,14 +164,14 @@ public class ActiveToolCallOutcomeTest
             assertFalse(call.isResponseDelivered());
             call.deliver();
             assertEquals(outcome + ": one write, then the close", 2, transport.actions.size());
-            assertEquals("close", transport.actions.get(1));
+            assertEquals(RecordingResponder.CLOSE, transport.actions.get(1));
         }
     }
 
     @Test
     public void whatIsRegisteredForAMomentRunsOnceAtThatMomentOrAtOnceAfterIt()
     {
-        ActiveToolCall call = new ActiveToolCall(new Recorder(), "tool", 1, null);
+        ActiveToolCall call = new ActiveToolCall(new RecordingResponder(), "tool", 1, null);
         List<String> ran = new ArrayList<>();
         call.whenSelected(() -> ran.add("selected: first registered"));
         call.whenSelected(() -> ran.add("selected: last registered"));
@@ -211,7 +198,7 @@ public class ActiveToolCallOutcomeTest
     @Test
     public void aFailingCleanupStepDoesNotKeepTheOthersFromRunning()
     {
-        ActiveToolCall call = new ActiveToolCall(new Recorder(), "tool", 1, null);
+        ActiveToolCall call = new ActiveToolCall(new RecordingResponder(), "tool", 1, null);
         AtomicInteger ran = new AtomicInteger();
         call.whenSelected(ran::incrementAndGet);
         call.whenSelected(() -> { throw new IllegalStateException("a step that fails"); });
@@ -225,18 +212,18 @@ public class ActiveToolCallOutcomeTest
     @Test
     public void anAbandonedDeliveryWritesNothingAndIsTheOnlyDelivery()
     {
-        Recorder transport = new Recorder();
+        RecordingResponder transport = new RecordingResponder();
         ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null);
         AtomicInteger cleanups = new AtomicInteger();
         call.whenDelivered(cleanups::incrementAndGet);
         call.abandonDelivery(Runnable::run);
         assertEquals("nothing to abandon before an outcome is selected", 0, cleanups.get());
 
-        assertTrue(call.selectTimeout(570));
+        assertTrue(call.selectTimeout(DEADLINE_S));
         call.abandonDelivery(Runnable::run);
         call.abandonDelivery(Runnable::run);
         call.deliver();
-        assertEquals("closed without a write, once", List.of("close"), transport.actions);
+        assertEquals("closed without a write, once", List.of(RecordingResponder.CLOSE), transport.actions);
         assertEquals(1, cleanups.get());
         assertFalse(call.isResponseDelivered());
     }
@@ -244,7 +231,7 @@ public class ActiveToolCallOutcomeTest
     @Test
     public void theExecutionEndsOnceWhenTheWorkerAndEveryRetainedJobHaveFinished()
     {
-        ActiveToolCall call = new ActiveToolCall(new Recorder(), "tool", 1, null);
+        ActiveToolCall call = new ActiveToolCall(new RecordingResponder(), "tool", 1, null);
         AtomicInteger ended = new AtomicInteger();
         call.retainExecution().run();
         assertEquals("nothing to retain before the execution begins", 0, ended.get());
@@ -300,20 +287,20 @@ public class ActiveToolCallOutcomeTest
     @Test
     public void aFailedWriteIsNotRetriedAndStillCleansUp()
     {
-        AtomicInteger attempts = new AtomicInteger();
         AtomicInteger cleanups = new AtomicInteger();
-        ActiveToolCall call = new ActiveToolCall(new ToolCallResponder() {
+        RecordingResponder transport = new RecordingResponder() {
             @Override public void send(String response) throws IOException
             {
-                attempts.incrementAndGet();
+                super.send(response);
                 throw new IOException("Broken pipe");
             }
-        }, "tool", 1, null);
+        };
+        ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null);
         call.whenDelivered(cleanups::incrementAndGet);
         call.select(Outcome.RESULT, "{}");
         call.deliver();
         call.deliver();
-        assertEquals(1, attempts.get());
+        assertEquals(1, Collections.frequency(transport.actions, RecordingResponder.SEND));
         assertEquals(1, cleanups.get());
         assertFalse(call.isResponseDelivered());
     }
