@@ -18,12 +18,13 @@ resets the fixture before every write test.
 """
 
 import json
+import os
 import re
 import time
 
 from harness import (
     call, assert_ok, assert_contains, assert_error, e2e_test, E2EAssertion, E2ESkip, PROJECT, split_markdown_row,
-    poll_disk_path_gone,
+    poll_disk_path_gone, PROJECT_DIR,
 )
 
 MODULE = "CommonModules/\u0412\u044b\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0435/Module.bsl"
@@ -232,6 +233,21 @@ def _read(module=MODULE):
     return m.group(1), r.text
 
 
+def _raw(module=MODULE):
+    """The module file's RAW bytes on disk (BOM, CRLF and every other byte as stored): read_module_source's hash
+    normalizes the text, so only these prove "byte for byte"."""
+    with open(os.path.join(PROJECT_DIR, "src", *module.split("/")), "rb") as f:
+        return f.read()
+
+
+def _assert_raw_unchanged(before, module=MODULE, ctx="the module"):
+    after = _raw(module)
+    if after != before:
+        raise E2EAssertion("%s is not byte for byte as before the rejected write: %d bytes before, %d after, first "
+                           "difference at byte %d" % (ctx, len(before), len(after), next(
+                               (i for i, (a, b) in enumerate(zip(before, after)) if a != b), min(len(before), len(after)))))
+
+
 def _reject(mode, level, module=MODULE, **args):
     """A write with rejectOnNewMarkers=level. A kept write whose check could not decide because the validation was
     still pending SKIPS the test (the contract allows it on a busy stand); anything else is returned."""
@@ -276,6 +292,7 @@ def _wait_checks(expected, module=MODULE, timeout=30):
 def test_reject_on_errors_undoes_a_write_that_adds_a_syntax_error():
     """Scenarios B and F: a rejected write leaves the module byte for byte as it was."""
     before_hash, _ = _read()
+    before_raw = _raw()
     before_checks = _checks()
     r = _reject("append", "errors", skipSyntaxCheck=True, source=PARSE_ERROR)
     data = _error_json(r)
@@ -294,6 +311,7 @@ def test_reject_on_errors_undoes_a_write_that_adds_a_syntax_error():
         raise E2EAssertion("the module's hash is not back to %s (%s)" % (before_hash, after_hash))
     if "E2eMarkersProbeXyz" in text:
         raise E2EAssertion("the rejected text is still in the module")
+    _assert_raw_unchanged(before_raw, ctx="the module after the rejected append")
     _wait_checks(before_checks)
 
 
@@ -302,6 +320,7 @@ def test_reject_on_all_catches_a_marker_below_the_error_class_and_errors_keeps_i
     """Scenario: a validation CHECK (not the parser). At `all` the second Add is rejected; the severity the
     stand reports for it decides the second half: below the error class `errors` keeps the same write."""
     before_hash, _ = _read(CALC)
+    before_raw = _raw(CALC)
     r = _reject("append", "all", module=CALC, skipSyntaxCheck=True, source=SECOND_ADD)
     data = _error_json(r)
     if data.get("status") != "rejected":
@@ -311,6 +330,7 @@ def test_reject_on_all_catches_a_marker_below_the_error_class_and_errors_keeps_i
         raise E2EAssertion("the rejection does not name method-names-are-unique:\n%s" % json.dumps(data)[:800])
     if _read(CALC)[0] != before_hash:
         raise E2EAssertion("the module is not back to its text before the rejected write")
+    _assert_raw_unchanged(before_raw, CALC, "the module after the write rejected at all")
     if rows[0].get("severity") in _ERROR_CLASS:
         return  # the stand rates the check as an error: `errors` would reject it too, nothing more to prove
     kept = _reject("append", "errors", module=CALC, skipSyntaxCheck=True, source=SECOND_ADD)
@@ -355,6 +375,7 @@ def test_reject_works_for_a_method_targeted_mode_too():
                                           "source": "\n// e2e-seed-1067\n", "awaitMarkers": False})
     assert_ok(seeded, "seed a comment")
     before_hash, _ = _read()
+    before_raw = _raw()
     r = _reject("searchReplace", "errors", oldSource="// e2e-seed-1067", skipSyntaxCheck=True,
                 source=PARSE_ERROR.strip("\n"))
     data = _error_json(r)
@@ -363,6 +384,7 @@ def test_reject_works_for_a_method_targeted_mode_too():
     after_hash, text = _read()
     if after_hash != before_hash or "e2e-seed-1067" not in text or "E2eMarkersProbeXyz" in text:
         raise E2EAssertion("the module is not back to its text before the rejected searchReplace")
+    _assert_raw_unchanged(before_raw, ctx="the module after the rejected searchReplace")
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
