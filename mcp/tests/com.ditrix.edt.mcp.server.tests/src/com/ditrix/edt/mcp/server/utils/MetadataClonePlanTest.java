@@ -235,6 +235,43 @@ public class MetadataClonePlanTest
         }
     }
 
+    /** Issue #1057: EDT reports an option named like a session parameter; other kinds may share the name. */
+    @Test
+    public void aFunctionalOptionCannotRepeatASessionParameterName()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.dt.metadata.mdclass.SessionParameter parameter = MdClassFactory.eINSTANCE.createSessionParameter();
+        parameter.setName("Region");
+        config.getSessionParameters().add(parameter);
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        config.getFunctionalOptions().add(option);
+
+        try
+        {
+            MetadataClonePlan.checkName(config, option, "region");
+            fail("An option named like a session parameter is an EDT error");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            String message = expected.getMessage();
+            assertTrue(message, message.contains("FunctionalOption.region"));
+            assertTrue(message, message.contains("SessionParameter.region"));
+            assertTrue(message, message.contains("this project"));
+            assertTrue(message, message.contains("Choose another newName"));
+        }
+        String named = MetadataClonePlan.sessionParameterClash(config, option, "Region", "Main");
+        assertTrue(named, named.contains("project 'Main'"));
+        MetadataClonePlan.checkName(config, option, "Other");
+        MetadataClonePlan.checkName(config, option, null);
+        assertNull(MetadataClonePlan.sessionParameterClash(config, option, null, "Main"));
+
+        com._1c.g5.v8.dt.metadata.mdclass.Constant constant = MdClassFactory.eINSTANCE.createConstant();
+        constant.setName("Premium");
+        config.getConstants().add(constant);
+        MetadataClonePlan.checkName(config, constant, "Region");
+    }
+
     @Test
     public void catalogHasBilingualProgrammaticResolution()
     {

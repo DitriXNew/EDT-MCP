@@ -190,6 +190,33 @@ public class MetadataCloneDestinationTest
     }
 
     @Test
+    public void aFunctionalOptionNameMustNotRepeatASessionParameterOfTheDestination()
+    {
+        Configuration target = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.dt.metadata.mdclass.SessionParameter parameter = MdClassFactory.eINSTANCE.createSessionParameter();
+        parameter.setName("Region");
+        target.getSessionParameters().add(parameter);
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        MetadataCloneDestination extension = destination(target, true, MdClassFactory.eINSTANCE.createConfiguration(),
+            uri -> null);
+        MetadataCloneDestination configuration = destination(target, false, null, uri -> null);
+
+        String clash = refusal(() -> configuration.checkName(option, "REGION"));
+        assertTrue(clash, clash.contains("FunctionalOption.REGION would repeat the name of SessionParameter.REGION"));
+        assertTrue(clash, clash.contains("project 'Dst'"));
+        assertTrue(refusal(() -> extension.checkName(option, "Region")).contains("SessionParameter.Region"));
+        configuration.checkName(option, "Free");
+        // The source name is the clone's name without newName.
+        option.setName("Region");
+        assertTrue(refusal(() -> configuration.checkName(option, null)).contains("SessionParameter.Region"));
+        // Another kind with the same name is fine.
+        Catalog catalog = catalog("Region");
+        configuration.checkName(catalog, null);
+        extension.checkName(catalog, null);
+    }
+
+    @Test
     public void theMissingRefusalNamesEveryReferenceAndTheWayOut()
     {
         Configuration target = MdClassFactory.eINSTANCE.createConfiguration();

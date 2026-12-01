@@ -388,11 +388,42 @@ public final class MetadataClonePlan
 
     public static void checkName(Configuration config, MdObject source, String newName)
     {
+        checkName(config, source, newName, null);
+    }
+
+    /** {@link #checkName(Configuration, MdObject, String)} naming {@code projectName} in a refusal. */
+    static void checkName(Configuration config, MdObject source, String newName, String projectName)
+    {
         if (newName != null && MetadataTypeUtils.findObject(config, source.eClass().getName(), newName) != null)
         {
             throw new IllegalArgumentException("newName '" + newName + "' is already taken in "
                 + source.eClass().getName() + " (case-insensitive). Choose an unused identifier or omit newName.");
         }
+        String clash = sessionParameterClash(config, source, newName, projectName);
+        if (clash != null)
+        {
+            throw new Refusal(clash);
+        }
+    }
+
+    /**
+     * EDT reports a FunctionalOption named like a session parameter of its configuration as an error. The one place
+     * of that rule (stand experiment X2): drop this method and its two callers if EDT turns out not to report it.
+     *
+     * @param name the clone's name, {@code null} when EDT picks it
+     * @param projectName the project of {@code config}, {@code null} when unknown
+     * @return the refusal text, or {@code null} when the name is fine
+     */
+    static String sessionParameterClash(Configuration config, MdObject source, String name, String projectName)
+    {
+        if (!(source instanceof FunctionalOption) || name == null
+            || MetadataTypeUtils.findObject(config, "SessionParameter", name) == null) //$NON-NLS-1$
+        {
+            return null;
+        }
+        return "FunctionalOption." + name + " would repeat the name of SessionParameter." + name + " in "
+            + (projectName == null ? "this project" : "project '" + projectName + "'")
+            + "; EDT reports an option named like a session parameter as an error. Choose another newName.";
     }
 
     /** {@link #capture(IProject, IBmModel, Configuration, MdObject, String, List, IProjectFileSystemSupport,
@@ -438,7 +469,7 @@ public final class MetadataClonePlan
         List<String> missing = List.of();
         if (destination == null)
         {
-            checkName(config, source, newName);
+            checkName(config, source, newName, project.getName());
         }
         else
         {

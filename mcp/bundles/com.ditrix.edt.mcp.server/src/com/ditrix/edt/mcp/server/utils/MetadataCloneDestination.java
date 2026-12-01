@@ -136,6 +136,11 @@ public final class MetadataCloneDestination
                 + "extension must not repeat a base name. " + advice + " To extend that base object instead, adopt it "
                 + "with adopt_metadata_object.");
         }
+        String clash = MetadataClonePlan.sessionParameterClash(configuration, source, name, projectName);
+        if (clash != null)
+        {
+            throw new MetadataClonePlan.Refusal(clash);
+        }
     }
 
     /** Whether the destination already has the clone's object folder (relative to the destination project). */
