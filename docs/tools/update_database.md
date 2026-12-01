@@ -55,11 +55,14 @@ If you pass `launchConfigurationName` **and** an explicit `applicationId`, the c
 
 ## Extension and external-objects projects
 
-An extension project owns no applications; its applications are those of its base configuration project, as `get_applications` shows (`inheritedFromProject`). `update_database` accepts either name: the extension's name resolves to the base project's application and the call acts on the base project. An external-objects project is NOT redirected: it is not deployed to the infobase, so the call is refused and names the base project to update explicitly if that is what you mean. The result's `project` is the name you passed, `inheritedFromProject` names the base project, and the preview/result message says so.
+The project's own applications come first. An extension project normally has none of its own: its applications are then those of its base configuration project, as `get_applications` shows (`inheritedFromProject`), and `update_database` accepts either name - the extension's name resolves to the base project's application and the call acts on the base project. The result's `project` is the name you passed, `inheritedFromProject` names the base project, and the preview/result message says so. An extension that DOES have applications of its own is not redirected: the call stays on the extension project, `applicationId` must be one of ITS applications (an id of the base project is "Application not found"), and no `inheritedFromProject` is returned; its base project must still be open and not building. An external-objects project is never redirected: it is not deployed to the infobase, so the call is refused and names the base project to update explicitly if that is what you mean.
+
+For a call redirected to the base project (`inheritedFromProject` present):
 
 - The target is the application's WHOLE infobase, not only the extension: EDT's `updateInfobase`/`reloadInfobase` run for the base project together with the extension projects that depend on it. A call by the base project's name does exactly the same.
 - The per-infobase lock, the project-state check and the branch-binding check are all keyed by the base project, so a call by the base name and one by the extension name exclude each other.
 - A refusal says which case it is: the extension is not linked to any base project, its base project is closed or not loaded yet, or the base project has no applications (create one with `create_infobase` on the base project).
+- The target is confirmed again after every wait (consent, the job queue, the lock, a server stop). If the extension was relinked, closed, got an application of its own, or its base started building meanwhile, the call is refused with "call again" instead of acting on what it resolved earlier.
 
 ## Parameter details
 
