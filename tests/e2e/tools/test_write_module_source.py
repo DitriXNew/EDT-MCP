@@ -22,6 +22,7 @@ Checked state and a root without its extension block are left as they are, and t
 a success that names them; the extension's own modules and base modules stay untouched.
 """
 
+import json
 import os
 import re
 import shutil
@@ -34,7 +35,7 @@ from harness import (
     assert_diff_contains, assert_diff_paths, assert_no_diff, e2e_test, settle_or_fail,
     calls_aborted, read_disk, PROJECT_DIR, PROJECT_REL,
     poll_disk_contains_all, read_fixture_file, restore_extension_fixture,
-    E2EAssertion, E2ECallTimeout, PROJECT, REPO_ROOT, TESTS_PROJECT, TESTS_PROJECT_REL,
+    E2EAssertion, E2ECallTimeout, E2ESkip, PROJECT, REPO_ROOT, TESTS_PROJECT, TESTS_PROJECT_REL,
 )
 
 MODULE = "CommonModules/OK/Module.bsl"
@@ -1344,6 +1345,123 @@ def test_adopted_module_in_state_checked_is_kept_and_named():
         raise
     else:
         restore_extension_fixture(ctx)
+
+
+def _disk_shape(rel):
+    """What a file of the extension fixture holds on disk right now, for the message of a rollback that was not
+    done: its size, whether it starts with a BOM and its line breaks - enough to see WHO saved it and how."""
+    try:
+        raw = _read_extension_bytes(rel)
+    except OSError as e:
+        return "%s is not readable (%s)" % (rel, e)
+    crlf = raw.count(b"\r\n")
+    return "%s on disk: %d bytes, BOM=%s, CRLF=%d, bare LF=%d" % (
+        rel, len(raw), raw.startswith(b"\xef\xbb\xbf"), crlf, raw.count(b"\n") - crlf)
+
+
+def _reject_payload(r, ctx):
+    """The JSON payload of a write that rejectOnNewMarkers refused."""
+    assert_error(r, ctx)
+    if isinstance(r.structured, dict) and "error" in r.structured:
+        return r.structured
+    try:
+        return json.loads(r.text)
+    except ValueError:
+        raise E2EAssertion("%s: the refusal is not a JSON payload:\n%s" % (ctx, (r.text or "")[:600]))
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_reject_on_new_markers_in_an_adopted_module_leaves_its_state_and_keeps_a_clean_write():
+    """#1067 part B with an adopted module. With a level the order is write, report, decide; the
+    adopted-module step runs only for a kept write. So: a rejected write leaves the adopted .mdo without
+    `<module>Extended</module>` and the module as it was, and a clean interceptor at `all` is kept and
+    switched to Extended - which proves the markers the report reads BEFORE the step carry nothing the
+    step would remove (a marker of a not-yet-Extended module would reject every write at `all`).
+
+    The rollback is checked on the RAW bytes in both shapes: the first rejected write creates the module
+    (the rollback deletes it), the last one edits the existing, Extended module (the rollback restores it).
+    The rollback proves that the file holds exactly the bytes its own write left, so this test is red with
+    `rollbackReason: moduleChanged` if anything rewrites an adopted module after a write, even with the
+    same text."""
+    broken = '&Before("Test")\nProcedure tests_TestBefore()\n\tA = (1 + ;\nEndProcedure\n'
+    try:
+        _adopt("CommonModule.DrySignal", "adopt the base common module DrySignal")
+        adopted = poll_disk_contains_all(_DRY_SIGNAL_MDO, [_ADOPTED],
+                                         ctx="the adopted DrySignal has its own .mdo in the extension",
+                                         fixture_rel=TESTS_PROJECT_REL)
+        module_path = os.path.join(REPO_ROOT, *TESTS_PROJECT_REL.split("/"), "src", *_DRY_SIGNAL_MODULE.split("/"))
+        existed = os.path.exists(module_path)
+        before = _read_extension_bytes("src/" + _DRY_SIGNAL_MODULE) if existed else None
+
+        r = call("write_module_source", {
+            "projectName": TESTS_PROJECT, "modulePath": _DRY_SIGNAL_MODULE, "mode": "replace",
+            "overwrite": True, "skipSyntaxCheck": True, "source": broken, "rejectOnNewMarkers": "errors",
+        })
+        if not r.is_error and "newMarkerCheck: undecided" in (r.text or ""):
+            raise E2ESkip("EDT did not finish validating the adopted module within the budget")
+        data = _reject_payload(r, "a parser error in the adopted module at rejectOnNewMarkers=errors")
+        if data.get("status") != "rejected" or data.get("rollback") != "done":
+            raise E2EAssertion("expected a rejected write with a done rollback (%s):\n%s"
+                               % (_disk_shape("src/" + _DRY_SIGNAL_MODULE), json.dumps(data)[:800]))
+        if _STATE_KEY in data:
+            raise E2EAssertion("a rejected write must not run the adopted-module step:\n%s" % json.dumps(data)[:800])
+        if os.path.exists(module_path) != existed or (existed and _read_extension_bytes(
+                "src/" + _DRY_SIGNAL_MODULE) != before):
+            raise E2EAssertion("the rejected write did not leave the adopted module as it was")
+        mdo = read_fixture_file(TESTS_PROJECT_REL, _DRY_SIGNAL_MDO)
+        if "<module>Extended</module>" in mdo or mdo != adopted:
+            raise E2EAssertion("a rejected write changed the adopted .mdo:\n%s" % mdo[:600])
+
+        kept = call("write_module_source", {
+            "projectName": TESTS_PROJECT, "modulePath": _DRY_SIGNAL_MODULE, "mode": "replace",
+            "overwrite": True, "source": _INTERCEPTOR, "rejectOnNewMarkers": "all",
+        })
+        if not kept.is_error and "newMarkerCheck: undecided" in (kept.text or ""):
+            raise E2ESkip("EDT did not finish validating the adopted module within the budget")
+        assert_ok(kept, "a clean interceptor at rejectOnNewMarkers=all")
+        assert_contains(kept.text, "newMarkerCheck: passed", "no new marker in the adopted module")
+        _assert_module_state_key(kept, "a kept write runs the adopted-module step")
+        poll_disk_contains_all(_DRY_SIGNAL_MDO, [_ADOPTED, "<module>Extended</module>"],
+                               timeout=_STATE_POLL_S, ctx="the kept write switched the module to Extended",
+                               fixture_rel=TESTS_PROJECT_REL)
+
+        # A guarded write does not FORCE: the next one into the same adopted module, right after the write and
+        # the export of its owner's .mdo, must still go through instead of being refused as a stale module.
+        again = call("write_module_source", {
+            "projectName": TESTS_PROJECT, "modulePath": _DRY_SIGNAL_MODULE, "mode": "append",
+            "source": "\n// e2e-1067-second-guarded-write\n", "rejectOnNewMarkers": "all",
+        })
+        if not again.is_error and "newMarkerCheck: undecided" in (again.text or ""):
+            raise E2ESkip("EDT did not finish validating the adopted module within the budget")
+        assert_ok(again, "a second guarded write into the adopted module")
+        assert_contains(read_fixture_file(TESTS_PROJECT_REL, "src/" + _DRY_SIGNAL_MODULE),
+                        "e2e-1067-second-guarded-write", "the second guarded write is on disk")
+
+        # The module exists now and is Extended. A rejected write into it comes back byte for byte.
+        raw = _read_extension_bytes("src/" + _DRY_SIGNAL_MODULE)
+        undone = call("write_module_source", {
+            "projectName": TESTS_PROJECT, "modulePath": _DRY_SIGNAL_MODULE, "mode": "append",
+            "skipSyntaxCheck": True, "source": "\nProcedure tests_Broken1067()\n\tA = (1 + ;\nEndProcedure\n",
+            "rejectOnNewMarkers": "errors",
+        })
+        if not undone.is_error and "newMarkerCheck: undecided" in (undone.text or ""):
+            raise E2ESkip("EDT did not finish validating the adopted module within the budget")
+        data = _reject_payload(undone, "a parser error appended to the existing adopted module")
+        if data.get("status") != "rejected" or data.get("rollback") != "done":
+            raise E2EAssertion("expected a rejected write with a done rollback of the existing adopted "
+                               "module (%d bytes before the call; %s):\n%s"
+                               % (len(raw), _disk_shape("src/" + _DRY_SIGNAL_MODULE), json.dumps(data)[:800]))
+        after = _read_extension_bytes("src/" + _DRY_SIGNAL_MODULE)
+        if after != raw:
+            raise E2EAssertion("the rejected write did not leave the existing adopted module byte for byte: %d "
+                               "bytes before, %d after" % (len(raw), len(after)))
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture("rejectOnNewMarkers in an adopted module")
+        raise
+    else:
+        restore_extension_fixture("rejectOnNewMarkers in an adopted module")
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")

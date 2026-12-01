@@ -10,10 +10,12 @@ import java.util.Locale;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -23,10 +25,16 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.IResourceRuleFactory;
+import org.eclipse.core.resources.IResourceStatus;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.ProjectScope;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.ICoreRunnable;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
+import org.eclipse.core.runtime.jobs.MultiRule;
 import org.eclipse.core.runtime.preferences.IScopeContext;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.emf.ecore.EClass;
@@ -34,6 +42,7 @@ import org.eclipse.emf.ecore.EReference;
 import org.eclipse.swt.widgets.Display;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -53,8 +62,11 @@ import com.ditrix.edt.mcp.server.utils.InvalidFileCharacters;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
+import com.ditrix.edt.mcp.server.utils.ModuleRollback;
+import com.ditrix.edt.mcp.server.utils.NewMarkerGate;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.RejectLevel;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
@@ -87,6 +99,9 @@ public class WriteModuleSourceTool implements IMcpTool
     private static final String FROM_MODULE_PATH = "fromModulePath"; //$NON-NLS-1$
     private static final String METHOD_NAMES = "methodNames"; //$NON-NLS-1$
     private static final String AWAIT_MARKERS = "awaitMarkers"; //$NON-NLS-1$
+    /** Undo the write when it adds markers of this severity or higher (#1067). */
+    private static final String REJECT_ON_NEW_MARKERS = "rejectOnNewMarkers"; //$NON-NLS-1$
+    private static final String REJECT_SOURCE = "rejectOnNewMarkersSource"; //$NON-NLS-1$
     /** The revision token read_module_source reports; a write answers it for the text it wrote (#978). */
     private static final String CONTENT_HASH = "contentHash"; //$NON-NLS-1$
 
@@ -105,6 +120,9 @@ public class WriteModuleSourceTool implements IMcpTool
     /** The platform calls of the marker observation (#1067); only a test replaces them. */
     private final ModuleMarkers.Environment markerEnvironment;
 
+    /** The default of {@code rejectOnNewMarkers} when a call does not pass it (#1067): the Preferences, else none. */
+    private final Supplier<RejectLevel> preferenceLevel;
+
     /** The tool over the live EDT. */
     public WriteModuleSourceTool()
     {
@@ -119,7 +137,27 @@ public class WriteModuleSourceTool implements IMcpTool
      */
     WriteModuleSourceTool(ModuleMarkers.Environment markerEnvironment)
     {
+        this(markerEnvironment, WriteModuleSourceTool::levelFromPreferences);
+    }
+
+    /**
+     * The tool over any platform seam of the marker observation and of the Preferences default of
+     * {@code rejectOnNewMarkers}; package-visible for tests.
+     *
+     * @param markerEnvironment the platform calls of the marker observation
+     * @param preferenceLevel the level the Preferences name; read once per call
+     */
+    WriteModuleSourceTool(ModuleMarkers.Environment markerEnvironment, Supplier<RejectLevel> preferenceLevel)
+    {
         this.markerEnvironment = markerEnvironment;
+        this.preferenceLevel = preferenceLevel;
+    }
+
+    private static RejectLevel levelFromPreferences()
+    {
+        RejectLevel level = RejectLevel.fromWire(
+            ToolParameterSettings.getInstance().getChoiceValue(NAME, REJECT_ON_NEW_MARKERS));
+        return level == null ? RejectLevel.NONE : level;
     }
 
     @Override
@@ -192,6 +230,11 @@ public class WriteModuleSourceTool implements IMcpTool
                 + "and deleteMethods/deleteModule.") //$NON-NLS-1$
             .booleanProperty(AWAIT_MARKERS,
                 "Wait for EDT's validation and return the module's markers (default true); false returns at once.") //$NON-NLS-1$
+            .enumProperty(REJECT_ON_NEW_MARKERS,
+                "Undo the write when it adds EDT markers of this severity or higher to the module: errors " //$NON-NLS-1$
+                    + "(ERRORS/BLOCKER/CRITICAL), major (+MAJOR), all. Default none, or the Preferences " //$NON-NLS-1$
+                    + "setting. Needs awaitMarkers.", //$NON-NLS-1$
+                RejectLevel.wires().toArray(new String[0]))
             .build();
     }
 
@@ -270,6 +313,15 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return argError;
         }
+
+        RejectSetting reject = resolveRejectSetting(req.rejectOnNewMarkers, req.awaitMarkers, req.isDeleteModule(),
+            preferenceLevel);
+        if (reject.error != null)
+        {
+            return reject.error;
+        }
+        req.rejectLevel = reject.level;
+        req.rejectFromPreferences = reject.fromPreferences;
 
         // 3. Resolve the module target.
         ModuleTargetResult target = resolveModuleTarget(req.modulePath, req.objectName,
@@ -527,6 +579,15 @@ public class WriteModuleSourceTool implements IMcpTool
         final String expectedHash;
         /** Whether to wait for EDT's validation and report the module's markers (#1067). */
         final boolean awaitMarkers;
+        /**
+         * The {@code rejectOnNewMarkers} the caller sent, {@code null} only when it sent none (#1067): an empty
+         * value is a supplied one, refused as an unknown level and never replaced by the Preferences.
+         */
+        final String rejectOnNewMarkers;
+        /** The effective level, set by {@link #executeObserved} once the arguments passed. */
+        RejectLevel rejectLevel = RejectLevel.NONE;
+        /** Whether {@link #rejectLevel} comes from the Preferences and not from the call. */
+        boolean rejectFromPreferences;
         /** The module the methods are copied from, or {@code null} (#978). */
         final String fromModulePath;
         /** The names sent in {@code methodNames}, trimmed (blank entries kept, to be refused), or {@code null}. */
@@ -562,6 +623,7 @@ public class WriteModuleSourceTool implements IMcpTool
             this.overwrite = JsonUtils.extractBooleanArgument(params, "overwrite", false); //$NON-NLS-1$
             this.expectedHash = JsonUtils.extractStringArgument(params, "expectedHash"); //$NON-NLS-1$
             this.awaitMarkers = JsonUtils.extractBooleanArgument(params, AWAIT_MARKERS, true);
+            this.rejectOnNewMarkers = suppliedRejectLevel(params);
         }
 
         static WriteRequest from(Map<String, String> params)
@@ -701,90 +763,29 @@ public class WriteModuleSourceTool implements IMcpTool
         AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash,
         WritePlan firstPlan, String normalizedCharacters, ModuleMarkers.Observation markers) throws Exception
     {
-        WritePlan plan = firstPlan;
-        // Method-targeted writes always carry a hash and build a whole replacement module in
-        // memory, so a concurrent change must not be overwritten. Re-reading the hash and then
-        // writing as two operations leaves a window between them; the two run inside ONE
-        // workspace operation holding the file's modify rule, which is what actually excludes
-        // another workspace writer (an editor save, another tool) for the whole compare-and-write.
-        // A process writing the file outside Eclipse is not covered - IFile.setContents(FORCE)
-        // has no compare-and-swap - but it IS seen by the guard's own read.
-        // A deletion (expectedHash required) and a copy into an existing module splice whole methods the same
-        // way, so they take the same compare-and-write (#978). Under the rule the module is READ AGAIN and the
-        // plan recomputed from that text: a copy without expectedHash then splices into what the file holds
-        // now - an edit saved after the first read is kept, and a name that appeared meanwhile refuses the copy -
-        // and for a hashed write it is the same compare the late hash check always made.
-        // The text modes (searchReplace, append, replace) take the same path for an existing module (#987): their
-        // plan - the replaced fragment, the appended text, the repeated-method-name verdict - is judged against the
-        // text the file holds under the rule, so an edit saved after the first read is neither overwritten nor
-        // left out of the duplicate check.
-        if (fileExists)
+        boolean guarded = req.rejectLevel != RejectLevel.NONE;
+        // The folders THIS call makes for a new module, deepest first (collected for a guarded creation only): all
+        // a rollback may remove besides the file.
+        List<IFolder> createdFolders = new ArrayList<>();
+        // An existing module is planned once more and written inside ONE workspace operation; a new one is created
+        // from the plan above. Either way the write is over when this returns.
+        Landed landed = fileExists
+            ? writeExisting(file, guarded, () -> planWrite(req, file, true), markers::confirmBaseline,
+                mutationEntered, mutationCommitted, writtenHash)
+            : writeNew(file, firstPlan, guarded, createdFolders, mutationEntered, mutationCommitted, writtenHash);
+        if (landed.plan.error != null)
         {
-            WritePlan[] locked = new WritePlan[1];
-            Exception[] failure = new Exception[1];
-            ICoreRunnable operation = monitor -> {
-                try
-                {
-                    WritePlan current = planWrite(req, file, fileExists);
-                    locked[0] = current;
-                    if (current.error != null)
-                    {
-                        return;
-                    }
-                    // A replaceAll edits the text its plan read: checked once more right before the write, so a save
-                    // from outside Eclipse (the modify rule does not exclude it) landing after that read is refused,
-                    // not overwritten (local review of #999). The window between this read and the write remains:
-                    // IFile has no compare-and-swap.
-                    if (current.snapshot != null && !current.snapshot.equals(BslModuleUtils.readFileText(file)))
-                    {
-                        locked[0] = WritePlan.refused(ToolResult.error("The module changed while replaceAll was " //$NON-NLS-1$
-                            + "planning its edit (saved from outside EDT). Nothing was written. Read it again with " //$NON-NLS-1$
-                            + "read_module_source and repeat the call.").toJson()); //$NON-NLS-1$
-                        return;
-                    }
-                    // After the final plan and right before setContents: the rule excludes other workspace
-                    // writers, so no save can land between this check and the write. Non-blocking probes only -
-                    // no wait, no job and no marker read under the rule.
-                    markers.confirmBaseline();
-                    mutationEntered.set(true);
-                    writtenHash.set(writeFile(file, current.newLines, current.hasBom, fileExists, current.lineDelimiter));
-                    mutationCommitted.set(true);
-                }
-                catch (Exception e)
-                {
-                    failure[0] = e;
-                }
-            };
-            // The workspace comes from the resource itself - tools/impl must not add another
-            // ResourcesPlugin.getWorkspace() copy (rule #4, enforced by ProjectContextAdoptionRatchetTest).
-            IWorkspace workspace = file.getWorkspace();
-            workspace.run(operation, workspace.getRuleFactory().modifyRule(file),
-                IWorkspace.AVOID_UPDATE, null);
-            if (failure[0] != null)
-            {
-                throw failure[0];
-            }
-            if (locked[0].error != null)
-            {
-                return locked[0].error;
-            }
-            plan = locked[0];
+            return landed.plan.error;
         }
-        else
-        {
-            // Write file (the mutating step — kept inline under the passed guards)
-            mutationEntered.set(true);
-            writtenHash.set(writeFile(file, plan.newLines, plan.hasBom, fileExists, plan.lineDelimiter));
-            // IFile.setContents/create has returned: any later exception is response work after the
-            // workspace mutation, not a refusal that left the module untouched.
-            mutationCommitted.set(true);
-        }
+        // The plan the write ran on - the one computed under the modify rule for an existing module.
+        WritePlan plan = landed.plan;
+        // What a rollback is checked against (#1067); null when none may be offered.
+        ModuleRollback.Snapshot rollback = landed.rollback;
         List<String> newLines = plan.newLines;
         int totalOriginal = plan.totalOriginal;
         List<String> stillCalled = plan.stillCalled;
         List<String> deletedMethods = plan.deletedMethods;
         String duplicateWarning = plan.duplicateWarning;
-        // The facts of the plan the write ran on - the one computed under the modify rule for an existing module.
         BslWholeWordReplace.Result replaceAll = plan.replaceAll;
 
         // The module of an object ADOPTED into an extension gets the state EDT's UI records in the owner's
@@ -793,17 +794,540 @@ public class WriteModuleSourceTool implements IMcpTool
         // answers as before. A dry run (#465) must skip this step - it changes the model and exports the
         // owner's .mdo.
         String contentHash = writtenHash.get();
-        return finishWrite(contentHash,
+        RejectSetting setting = new RejectSetting(req.rejectLevel, req.rejectFromPreferences, null);
+        // The wait for EDT's validation runs in the report: after the write, outside the modify rule and every
+        // transaction. The observation has been open across the adopted-module step too, so a build that failed
+        // while an adopted module's .mdo was exported is on its record.
+        Supplier<ModuleMarkers.Report> report = () -> markerReport(req.awaitMarkers, onUiThread(), req.modulePath,
+            () -> markers.report(WrittenObjectMarkers.VALIDATION_BUDGET_MS,
+                () -> moduleStillHolds(file, contentHash)));
+        return finishGuardedWrite(setting.level, rollback != null, report,
+            () -> ModuleRollback.restore(rollback, ModuleRollback.platform(file, createdFolders)),
             () -> AdoptedModuleState.ensureExtended(file.getProject(), scope, file.getProjectRelativePath().toString()),
-            moduleState -> buildSuccessResponse(req.projectName, req.modulePath, req.mode, req.skipSyntaxCheck,
-                newLines, fileExists, totalOriginal, contentHash, normalizedCharacters, moduleState,
-                methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll),
-                // The wait for EDT's validation runs here: after the write and the adopted-module step, outside
-                // the modify rule and every transaction. The observation has been open across that step too, so
-                // a build that failed while an adopted module's .mdo was exported is on its record.
-                markerReport(req.awaitMarkers, onUiThread(), req.modulePath,
-                    () -> markers.report(WrittenObjectMarkers.VALIDATION_BUDGET_MS,
-                        () -> moduleStillHolds(file, contentHash)))));
+            contentHash, new GuardedResponses()
+            {
+                @Override
+                public String success(AdoptedModuleState.Result moduleState, ModuleMarkers.Report markerReport,
+                    NewMarkerGate.Decision decision)
+                {
+                    return buildSuccessResponse(req.projectName, req.modulePath, req.mode, req.skipSyntaxCheck,
+                        newLines, fileExists, totalOriginal, contentHash, normalizedCharacters, moduleState,
+                        methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll), markerReport,
+                        setting.level == RejectLevel.NONE ? null : new Guard(setting, decision, req.modulePath));
+                }
+
+                @Override
+                public String rejected(ModuleMarkers.Report markerReport, NewMarkerGate.Decision decision,
+                    ModuleRollback.Outcome outcome)
+                {
+                    return rejectedResponse(req.projectName, req.modulePath, req.mode, req.isCopy(), setting,
+                        markerReport, decision, outcome, rollback.beforeHash());
+                }
+            });
+    }
+
+    /**
+     * What a write left: the plan it ran on - or the refusal that stopped it before anything was written - and what
+     * a rollback of it is checked against. Package-visible for tests.
+     */
+    static final class Landed
+    {
+        /** The plan the write ran on; with an {@code error}, the answer of a write that did not happen. */
+        final WritePlan plan;
+        /** What a rollback of this write is checked against (#1067); {@code null} when none may be offered. */
+        final ModuleRollback.Snapshot rollback;
+
+        Landed(WritePlan plan, ModuleRollback.Snapshot rollback)
+        {
+            this.plan = plan;
+            this.rollback = rollback;
+        }
+
+        static Landed refused(String error)
+        {
+            return new Landed(WritePlan.refused(error), null);
+        }
+    }
+
+    /**
+     * The write of an EXISTING module: a compare-and-write inside ONE workspace operation that holds
+     * {@link #guardedWriteRule}. Package-visible for tests.
+     * <p>
+     * Method-targeted writes always carry a hash and build a whole replacement module in memory, so a concurrent
+     * change must not be overwritten. Re-reading the hash and then writing as two operations leaves a window
+     * between them; the two run inside one operation holding the file's modify rule, which is what actually
+     * excludes another workspace writer (an editor save, another tool) for the whole compare-and-write. A process
+     * writing the file outside Eclipse is not covered - {@code IFile.setContents(FORCE)} has no compare-and-swap -
+     * but it IS seen by the guard's own read. A deletion (expectedHash required) and a copy into an existing
+     * module splice whole methods the same way, so they take the same compare-and-write (#978), and so do the text
+     * modes - searchReplace, append, replace (#987). Under the rule the module is READ AGAIN and the plan recomputed
+     * from that text ({@code planner}): an edit saved after the first read is neither overwritten nor left out of
+     * the duplicate check, and a name that appeared meanwhile refuses a copy.
+     * <p>
+     * The steps, in this order:
+     * <ol>
+     * <li>guarded only: a module that is out of sync with the disk is refreshed. A guarded write does not FORCE
+     * (#1067), so without this a module that something saved outside the resource API would be refused on every
+     * retry; after it the plan is built from the text the disk holds, and only a save landing later is refused;</li>
+     * <li>the plan, from the text the module holds now; a refused plan ends the write;</li>
+     * <li>replaceAll only: the text the plan edited is compared with the file once more;</li>
+     * <li>guarded only: the raw bytes the write replaces are read (without force) and kept only when they decode
+     * to the text the plan was built from; otherwise no rollback is offered;</li>
+     * <li>the marker baseline is confirmed - a non-blocking probe: no wait, no job and no marker read under the
+     * rule;</li>
+     * <li>the write - guarded without FORCE, so the platform refuses a module that changed on disk after step 1,
+     * and that is answered as a stale module: nothing was written;</li>
+     * <li>guarded only: the rollback snapshot, holding the digest of the exact bytes written.</li>
+     * </ol>
+     *
+     * @param guarded whether the call asks for a marker check ({@code rejectOnNewMarkers} above {@code none})
+     * @param planner computes the plan from the text the module holds at the moment it is called
+     * @param confirmBaseline confirms the marker baseline right before the write
+     * @return the plan the write ran on with its rollback snapshot, or the refusal of a write that did not happen
+     */
+    static Landed writeExisting(IFile file, boolean guarded, Callable<WritePlan> planner, Runnable confirmBaseline,
+        AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash)
+        throws Exception
+    {
+        Landed[] landed = new Landed[1];
+        Exception[] failure = new Exception[1];
+        ICoreRunnable operation = monitor -> {
+            try
+            {
+                landed[0] = writeUnderRule(file, guarded, planner, confirmBaseline, mutationEntered,
+                    mutationCommitted, writtenHash);
+            }
+            catch (Exception e)
+            {
+                failure[0] = e;
+            }
+        };
+        // The workspace comes from the resource itself - tools/impl must not add another
+        // ResourcesPlugin.getWorkspace() copy (rule #4, enforced by ProjectContextAdoptionRatchetTest).
+        IWorkspace workspace = file.getWorkspace();
+        workspace.run(operation, guardedWriteRule(workspace.getRuleFactory(), file, guarded),
+            IWorkspace.AVOID_UPDATE, null);
+        if (failure[0] != null)
+        {
+            throw failure[0];
+        }
+        if (landed[0] == null)
+        {
+            throw new IllegalStateException("the workspace did not run the write"); //$NON-NLS-1$
+        }
+        return landed[0];
+    }
+
+    /** The body of {@link #writeExisting}: runs inside the workspace operation, under the rule. */
+    private static Landed writeUnderRule(IFile file, boolean guarded, Callable<WritePlan> planner,
+        Runnable confirmBaseline, AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted,
+        AtomicReference<String> writtenHash) throws Exception
+    {
+        // Take the disk state first, under this very rule; the plan below is then built from the text the file
+        // holds, and only a save landing after this point is refused.
+        if (guarded && !file.isSynchronized(IResource.DEPTH_ZERO))
+        {
+            file.refreshLocal(IResource.DEPTH_ZERO, null);
+        }
+        WritePlan current = planner.call();
+        if (current.error != null)
+        {
+            return new Landed(current, null);
+        }
+        // A replaceAll edits the text its plan read: checked once more right before the write, so a save from
+        // outside Eclipse (the modify rule does not exclude it) landing after that read is refused, not overwritten
+        // (local review of #999). The window between this read and the write remains: IFile has no
+        // compare-and-swap.
+        if (current.snapshot != null && !current.snapshot.equals(BslModuleUtils.readFileText(file)))
+        {
+            return Landed.refused(ToolResult.error("The module changed while replaceAll was " //$NON-NLS-1$
+                + "planning its edit (saved from outside EDT). Nothing was written. Read it again with " //$NON-NLS-1$
+                + "read_module_source and repeat the call.").toJson()); //$NON-NLS-1$
+        }
+        // After the final plan and right before setContents: the rule excludes other workspace writers, so no save
+        // can land between this check and the write.
+        byte[] before = guarded ? readBeforeBytes(file, current.readHash) : null;
+        confirmBaseline.run();
+        mutationEntered.set(true);
+        Written written;
+        try
+        {
+            written = writeFile(file, current.newLines, current.hasBom, true, current.lineDelimiter, guarded, null);
+        }
+        catch (Exception e)
+        {
+            if (guarded && isStaleModuleRefusal(e))
+            {
+                return Landed.refused(staleModuleError());
+            }
+            throw e;
+        }
+        // IFile.setContents has returned: any later exception is response work after the workspace mutation, not a
+        // refusal that left the module untouched.
+        writtenHash.set(written.contentHash);
+        mutationCommitted.set(true);
+        return new Landed(current, before == null ? null
+            : ModuleRollback.Snapshot.existing(before, current.readHash, written.bytes));
+    }
+
+    /**
+     * The creation of a NEW module from its plan, with the parent folders it lacks. Package-visible for tests.
+     * <p>
+     * Guarded ({@code rejectOnNewMarkers} above {@code none}), in this order:
+     * <ol>
+     * <li>a file that is already on disk at this path while the workspace does not know it (it was made outside
+     * EDT) is refused before anything is made: creating without force is refused by the platform, on every retry.
+     * The disk state is taken, so the repeated call sees the module and answers by its overwrite guard;</li>
+     * <li>the folders and the file are created without force; only the folders THIS call makes are collected in
+     * {@code createdFolders}, deepest first;</li>
+     * <li>when the file is then not created - a folder or the file itself failed - the folders collected so far
+     * are removed again, only when empty, before the failure is answered: a file that appeared meanwhile as a
+     * stale module (nothing was written), anything else as the failure it is;</li>
+     * <li>the rollback snapshot, holding the digest of the exact bytes written.</li>
+     * </ol>
+     * Unguarded, the file is created with force and nothing is collected or removed, as ever.
+     *
+     * @param plan the plan of the write, computed for a module that does not exist
+     * @param guarded whether the call asks for a marker check
+     * @param createdFolders receives the folders a guarded creation makes, deepest first
+     * @return the plan with its rollback snapshot, or the refusal of a write that did not happen
+     */
+    static Landed writeNew(IFile file, WritePlan plan, boolean guarded, List<IFolder> createdFolders,
+        AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash)
+        throws Exception
+    {
+        if (guarded && !file.isSynchronized(IResource.DEPTH_ZERO))
+        {
+            file.refreshLocal(IResource.DEPTH_ZERO, null);
+            return Landed.refused(staleModuleError());
+        }
+        mutationEntered.set(true);
+        Written written;
+        try
+        {
+            written = writeFile(file, plan.newLines, plan.hasBom, false, plan.lineDelimiter, guarded,
+                guarded ? createdFolders : null);
+        }
+        catch (Exception e)
+        {
+            if (!guarded)
+            {
+                throw e;
+            }
+            // The file was not created: the folders this call made for it must not stay behind.
+            removeEmptyFolders(createdFolders);
+            if (isStaleModuleRefusal(e))
+            {
+                return Landed.refused(staleModuleError());
+            }
+            throw e;
+        }
+        // IFile.create has returned: any later exception is response work after the workspace mutation, not a
+        // refusal that left the module untouched.
+        writtenHash.set(written.contentHash);
+        mutationCommitted.set(true);
+        return new Landed(plan, guarded ? ModuleRollback.Snapshot.created(written.bytes) : null);
+    }
+
+    /** What {@code rejectOnNewMarkers} found for a write it KEPT (#1067). */
+    static final class Guard
+    {
+        private final RejectSetting setting;
+        private final NewMarkerGate.Decision decision;
+        private final String modulePath;
+
+        Guard(RejectSetting setting, NewMarkerGate.Decision decision, String modulePath)
+        {
+            this.setting = setting;
+            this.decision = decision;
+            this.modulePath = modulePath;
+        }
+
+        private String check()
+        {
+            switch (decision.kind())
+            {
+            case PASSED:
+                return "passed"; //$NON-NLS-1$
+            case SKIPPED:
+                return "skipped"; //$NON-NLS-1$
+            default:
+                return "undecided"; //$NON-NLS-1$
+            }
+        }
+
+        void putFrontMatter(FrontMatter fm)
+        {
+            fm.put(REJECT_ON_NEW_MARKERS, setting.level.wire())
+                .put(REJECT_SOURCE, setting.fromPreferences ? "preferences" : "parameter") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("newMarkerCheck", check()); //$NON-NLS-1$
+            if (decision.kind() == NewMarkerGate.Kind.UNDECIDED)
+            {
+                fm.put("newMarkerCheckReason", decision.reason().wire()); //$NON-NLS-1$
+            }
+        }
+
+        /** @return the sentence that says the check did not decide and the write was kept, or {@code null} */
+        String warning()
+        {
+            String level = REJECT_ON_NEW_MARKERS + "=" + setting.level.wire(); //$NON-NLS-1$
+            if (decision.kind() == NewMarkerGate.Kind.SKIPPED)
+            {
+                return "The " + (setting.fromPreferences ? "Preferences default " : "") + level //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + " was not applied: " + AWAIT_MARKERS + "=false. The write was KEPT."; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            if (decision.kind() != NewMarkerGate.Kind.UNDECIDED)
+            {
+                return null;
+            }
+            String why;
+            switch (decision.reason())
+            {
+            case BASELINE_UNKNOWN:
+                why = "the module's markers before the write are not known, so the new ones are not either"; //$NON-NLS-1$
+                break;
+            case ROLLBACK_UNAVAILABLE:
+                why = "the text before the write could not be captured safely, so it cannot be restored"; //$NON-NLS-1$
+                break;
+            case MARKERS_INCOMPLETE:
+            default:
+                why = "EDT's validation of the module was not confirmed finished"; //$NON-NLS-1$
+                break;
+            }
+            return level + " was not applied: " + why + ". The write was KEPT. Check get_project_errors " //$NON-NLS-1$ //$NON-NLS-2$
+                + "modulePaths=[\"" + modulePath + "\"] and fix or revert it yourself."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /**
+     * The answer to a write that {@code rejectOnNewMarkers} undid, or tried to (#1067). A rollback that is DONE
+     * proved the module back to its text before the call (read back under the rule), so it is a plain refusal
+     * ({@code status:"rejected"}); one that was refused or failed leaves the module in a state the caller must read
+     * first, so it carries {@code mutationCommitted:true}.
+     *
+     * @param beforeHash the {@code contentHash} of the text before the write; {@code null} for a new module
+     */
+    static String rejectedResponse(String projectName, String modulePath, String mode, boolean copy, // NOSONAR the response's facts
+        RejectSetting setting, ModuleMarkers.Report report, NewMarkerGate.Decision decision,
+        ModuleRollback.Outcome outcome, String beforeHash)
+    {
+        int rejecting = decision.rejecting().size();
+        String found = rejecting + " new marker(s) at " + REJECT_ON_NEW_MARKERS + "=" + setting.level.wire() //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + " or above (" + NewMarkerGate.describe(decision, 3) + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+        boolean newModule = beforeHash == null;
+        ToolResult result;
+        switch (outcome.kind())
+        {
+        case DONE:
+            result = ToolResult.error("Rejected: the write added " + found + ". " //$NON-NLS-1$ //$NON-NLS-2$
+                + (newModule ? "The new module was removed again" //$NON-NLS-1$
+                    : "The module was restored to the text it had before this call (contentHash " + beforeHash //$NON-NLS-1$
+                        + ")") //$NON-NLS-1$
+                + "; nothing of this write remains. " //$NON-NLS-1$
+                + (copy ? "The methods were not copied; the source module was not touched. " : "") //$NON-NLS-1$ //$NON-NLS-2$
+                + "Lines refer to the rejected text. Fix the code and write again, or pass " //$NON-NLS-1$
+                + REJECT_ON_NEW_MARKERS + "=none to write it anyway. EDT re-validates the restored text in the " //$NON-NLS-1$
+                + "background; its markers were not read after the rollback.") //$NON-NLS-1$
+                .put("status", "rejected") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("rollback", "done"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (newModule)
+            {
+                result.put("newFile", true); //$NON-NLS-1$
+            }
+            else
+            {
+                result.put(CONTENT_HASH, beforeHash);
+            }
+            if (!outcome.leftFolders().isEmpty())
+            {
+                result.put("warning", "The folders this call created could not be removed: " //$NON-NLS-1$ //$NON-NLS-2$
+                    + String.join(", ", outcome.leftFolders()) + "."); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            break;
+        case REFUSED:
+            result = ToolResult.errorAfterMutation("The write added " + found + ", but it was NOT rolled back: " //$NON-NLS-1$ //$NON-NLS-2$
+                + "the module was saved again after it, or is out of sync or gone. The rejected text may still be " //$NON-NLS-1$
+                + "in the module. Read it with read_module_source before the next write.") //$NON-NLS-1$
+                .put("rollback", "refused") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("rollbackReason", outcome.reason().wire()); //$NON-NLS-1$
+            break;
+        case FAILED:
+        default:
+            result = ToolResult.errorAfterMutation("The write added " + found + ", but rolling it back failed: " //$NON-NLS-1$ //$NON-NLS-2$
+                + outcome.detail() + ". The module's content is unknown - read it back with read_module_source " //$NON-NLS-1$
+                + "before any other write. The text before this call is in EDT's local history.") //$NON-NLS-1$
+                .put("rollback", "failed") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("rollbackReason", ModuleRollback.Reason.FAILED.wire()); //$NON-NLS-1$
+            break;
+        }
+        return result.put(PROJECT_NAME, projectName)
+            .put(MODULE_PATH, modulePath)
+            .put("mode", mode) //$NON-NLS-1$
+            .put(REJECT_ON_NEW_MARKERS, setting.level.wire())
+            .put(REJECT_SOURCE, setting.fromPreferences ? "preferences" : "parameter") //$NON-NLS-1$ //$NON-NLS-2$
+            .put("newMarkerCount", report.newMarkerCount()) //$NON-NLS-1$
+            .put("rejectingMarkerCount", rejecting) //$NON-NLS-1$
+            .put("newMarkers", NewMarkerGate.rows(report)) //$NON-NLS-1$
+            .toJson();
+    }
+
+    /** The two answers of a guarded write: the kept one and the one after a rejection. */
+    interface GuardedResponses
+    {
+        /**
+         * @param moduleState the adopted-module step's result
+         * @param report the module's marker report
+         * @param decision what the gate decided (never {@code REJECT}); {@code null} at level {@code none}
+         * @return the success response
+         */
+        String success(AdoptedModuleState.Result moduleState, ModuleMarkers.Report report,
+            NewMarkerGate.Decision decision);
+
+        /**
+         * @param report the module's marker report
+         * @param decision the {@code REJECT} decision
+         * @param outcome how the rollback ended
+         * @return the error response
+         */
+        String rejected(ModuleMarkers.Report report, NewMarkerGate.Decision decision,
+            ModuleRollback.Outcome outcome);
+    }
+
+    /**
+     * The end of a write whose text has landed, with {@code rejectOnNewMarkers} (#1067). With level {@code none}
+     * it is {@link #finishWrite}: the adopted-module step, then the report, the answer byte for byte as before. With
+     * a level the order is write, REPORT, decide, and then either the rollback (the adopted-module step is NOT
+     * run: a rejected write must not export the owner's .mdo) or the step and the success response. The write is
+     * rolled back only on a decided answer; an undecided one keeps it. Package-visible for tests.
+     *
+     * @param level the effective level
+     * @param rollbackAvailable whether the bytes before the write were captured
+     * @param report the marker report; called once, after the write
+     * @param rollback the rollback; called only for a rejection
+     * @param step the adopted-module step; run exactly once, unless the write is rejected
+     * @param contentHash the {@code contentHash} of the written text
+     * @param responses the answers
+     * @return the response
+     */
+    static String finishGuardedWrite(RejectLevel level, boolean rollbackAvailable,
+        Supplier<ModuleMarkers.Report> report, Supplier<ModuleRollback.Outcome> rollback,
+        Supplier<AdoptedModuleState.Result> step, String contentHash, GuardedResponses responses)
+    {
+        if (level == RejectLevel.NONE)
+        {
+            return finishWrite(contentHash, step, moduleState -> responses.success(moduleState, report.get(), null));
+        }
+        ModuleMarkers.Report markerReport = report.get();
+        NewMarkerGate.Decision decision = NewMarkerGate.decide(level, markerReport, rollbackAvailable);
+        if (decision.kind() == NewMarkerGate.Kind.REJECT)
+        {
+            return responses.rejected(markerReport, decision, rollback.get());
+        }
+        return finishWrite(contentHash, step, moduleState -> responses.success(moduleState, markerReport, decision));
+    }
+
+    /**
+     * The rule of the write of an existing module: its modify rule, plus its refresh rule for a guarded write, which
+     * refreshes an out-of-sync module before planning (#1067). Package-visible for tests.
+     *
+     * @param rules the workspace rule factory
+     * @param file the module file
+     * @param guarded whether the call asks for a marker check
+     * @return the rule
+     */
+    static ISchedulingRule guardedWriteRule(IResourceRuleFactory rules, IFile file, boolean guarded)
+    {
+        ISchedulingRule modify = rules.modifyRule(file);
+        return guarded ? MultiRule.combine(modify, rules.refreshRule(file)) : modify;
+    }
+
+    /**
+     * The module's raw bytes right now, for a rollback: read WITHOUT force (an out-of-sync file refuses) and kept
+     * only when they decode to the text the write's plan was built from.
+     *
+     * @return the bytes, or {@code null} when no rollback may be offered
+     */
+    private static byte[] readBeforeBytes(IFile file, String planReadHash)
+    {
+        try (InputStream in = file.getContents(false))
+        {
+            return ModuleRollback.verifiedBefore(in.readAllBytes(), planReadHash,
+                raw -> BslModuleUtils.decodeWrittenText(file, raw));
+        }
+        catch (Exception e)
+        {
+            return null;
+        }
+    }
+
+    /**
+     * The answer to a guarded write the platform refused because the module is no longer what this call read: a
+     * save landed after the call's snapshot (the file is out of sync, or it appeared or vanished). Nothing was
+     * written, so the answer is a plain error, not an error after a mutation.
+     */
+    static String staleModuleError()
+    {
+        return ToolResult.error("The module changed on disk after this call read it (a concurrent save), so the " //$NON-NLS-1$
+            + "guarded write was refused to keep that save. Nothing was written. Read the module again with " //$NON-NLS-1$
+            + "read_module_source and repeat the call.").toJson(); //$NON-NLS-1$
+    }
+
+    /**
+     * Whether a failed write is the platform's refusal of a stale module: out of sync with the disk, already there
+     * on disk or in the workspace for a create, or gone for a set. The platform touched nothing.
+     *
+     * @param failure what {@code setContents} or {@code create} threw
+     * @return whether it is such a refusal
+     */
+    static boolean isStaleModuleRefusal(Exception failure)
+    {
+        return failure instanceof CoreException && staleStatus(((CoreException) failure).getStatus());
+    }
+
+    private static boolean staleStatus(IStatus status)
+    {
+        if (status == null)
+        {
+            return false;
+        }
+        int code = status.getCode();
+        if (code == IResourceStatus.OUT_OF_SYNC_LOCAL || code == IResourceStatus.EXISTS_LOCAL
+            || code == IResourceStatus.RESOURCE_EXISTS || code == IResourceStatus.RESOURCE_NOT_FOUND)
+        {
+            return true;
+        }
+        for (IStatus child : status.getChildren())
+        {
+            if (staleStatus(child))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Removes the folders this call created for a file that was then not created, only those that are empty,
+     * deepest first. Best effort: a folder that cannot be removed stays.
+     *
+     * @param created the folders this call created, deepest first
+     */
+    static void removeEmptyFolders(List<IFolder> created)
+    {
+        for (IFolder folder : created)
+        {
+            try
+            {
+                if (folder.exists() && folder.members().length == 0)
+                {
+                    folder.delete(IResource.KEEP_HISTORY, null);
+                }
+            }
+            catch (CoreException e)
+            {
+                // left behind: it is empty and the call's own
+            }
+        }
     }
 
     /** Whether the module still holds the revision this call wrote (nobody saved it since). */
@@ -889,8 +1413,11 @@ public class WriteModuleSourceTool implements IMcpTool
             .wrapContent("Deleted blank module file. The owning metadata object was not changed."); //$NON-NLS-1$
     }
 
-    /** What {@link #planWrite} found: a ready refusal, or the lines to write and how to write them. */
-    private static final class WritePlan
+    /**
+     * What {@link #planWrite} found: a ready refusal, or the lines to write and how to write them. Package-visible
+     * for the tests of {@link #writeExisting} and {@link #writeNew}.
+     */
+    static final class WritePlan
     {
         final String error;
         final List<String> newLines;
@@ -905,6 +1432,8 @@ public class WriteModuleSourceTool implements IMcpTool
         private BslWholeWordReplace.Result replaceAll;
         /** mode=replaceAll: the exact text this plan read and edited, checked again before the write; else null. */
         private String snapshot;
+        /** The {@code contentHash} of the text this plan was built from (an existing module), else {@code null}. */
+        private String readHash;
 
         WritePlan(String error, List<String> newLines, boolean hasBom, String lineDelimiter, int totalOriginal,
             List<String> stillCalled, List<String> deletedMethods)
@@ -936,6 +1465,13 @@ public class WriteModuleSourceTool implements IMcpTool
         WritePlan withSnapshot(String text)
         {
             this.snapshot = text;
+            return this;
+        }
+
+        /** Attaches the token of the text the plan was built from and returns this plan. */
+        WritePlan withReadHash(String hash)
+        {
+            this.readHash = hash;
             return this;
         }
 
@@ -1022,7 +1558,8 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         return new WritePlan(null, newLines, hasBom, lineDelimiter, totalOriginal, stillCalled, deletedMethods)
             .withDuplicateWarning(duplicates.warning).withReplaceAll(computed.replaceAll)
-            .withSnapshot(computed.replaceAll == null ? null : currentText);
+            .withSnapshot(computed.replaceAll == null ? null : currentText)
+            .withReadHash(currentText == null ? null : ContentHash.of(currentText));
     }
 
     /**
@@ -1253,6 +1790,81 @@ public class WriteModuleSourceTool implements IMcpTool
                 ? (currentText != null ? currentText : BslModuleUtils.readFileText(file)).replace("\r\n", "\n") //$NON-NLS-1$ //$NON-NLS-2$
                 : null;
         return evaluateExpectedHash(currentTextForHash, req.expectedHash, fileExists);
+    }
+
+    /**
+     * @param params the call's arguments
+     * @return the {@code rejectOnNewMarkers} the call sent, exactly as sent ({@code ""} included), or {@code null}
+     *         when it sent none: an empty value is a supplied one and must reach {@link #resolveRejectSetting}
+     */
+    static String suppliedRejectLevel(Map<String, String> params)
+    {
+        return JsonUtils.extractStringArgument(params, REJECT_ON_NEW_MARKERS);
+    }
+
+    /** The effective {@code rejectOnNewMarkers} of a call (#1067), or the refusal that stops it. */
+    static final class RejectSetting
+    {
+        /** The effective level. */
+        final RejectLevel level;
+        /** Whether {@link #level} comes from the Preferences and not from the call. */
+        final boolean fromPreferences;
+        /** The error JSON to return before anything is written, or {@code null}. */
+        final String error;
+
+        RejectSetting(RejectLevel level, boolean fromPreferences, String error)
+        {
+            this.level = level;
+            this.fromPreferences = fromPreferences;
+            this.error = error;
+        }
+
+        static RejectSetting none()
+        {
+            return new RejectSetting(RejectLevel.NONE, false, null);
+        }
+    }
+
+    /**
+     * Resolves the effective {@code rejectOnNewMarkers} (#1067): the call's own value, else the Preferences
+     * default, else none; an explicit value, {@code none} included, overrides the Preferences. {@code deleteModule}
+     * reports no markers and ignores the parameter. An explicit level above {@code none} with
+     * {@code awaitMarkers=false} is refused (the write is judged by the markers); a Preferences level with it is
+     * kept and reported as skipped.
+     *
+     * @param requested the value the call sent, or {@code null}
+     * @param awaitMarkers the call's {@code awaitMarkers}
+     * @param deleteModule whether the call is {@code mode=deleteModule}
+     * @param preferences the Preferences default, read only when the call does not name a level
+     * @return the setting
+     */
+    static RejectSetting resolveRejectSetting(String requested, boolean awaitMarkers, boolean deleteModule,
+        Supplier<RejectLevel> preferences)
+    {
+        if (deleteModule)
+        {
+            return RejectSetting.none();
+        }
+        if (requested != null)
+        {
+            RejectLevel explicit = RejectLevel.fromWire(requested);
+            if (explicit == null)
+            {
+                return new RejectSetting(RejectLevel.NONE, false, ToolResult.error("invalid " + REJECT_ON_NEW_MARKERS //$NON-NLS-1$
+                    + " '" + requested + "'. Allowed: " + String.join(", ", RejectLevel.wires()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + ". Nothing was written.").toJson()); //$NON-NLS-1$
+            }
+            if (explicit != RejectLevel.NONE && !awaitMarkers)
+            {
+                return new RejectSetting(RejectLevel.NONE, false, ToolResult.error(REJECT_ON_NEW_MARKERS + "=" //$NON-NLS-1$
+                    + explicit.wire() + " needs " + AWAIT_MARKERS + "=true: the write is judged by the markers " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "EDT reports for it. Nothing was written.").toJson()); //$NON-NLS-1$
+            }
+            return new RejectSetting(explicit, false, null);
+        }
+        RejectLevel fromPreferences = preferences.get();
+        return fromPreferences == null || fromPreferences == RejectLevel.NONE ? RejectSetting.none()
+            : new RejectSetting(fromPreferences, true, null);
     }
 
     /**
@@ -2020,6 +2632,23 @@ public class WriteModuleSourceTool implements IMcpTool
         String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts,
         ModuleMarkers.Report markers)
     {
+        return buildSuccessResponse(projectName, modulePath, mode, skipSyntaxCheck, newLines, fileExists,
+            totalOriginal, contentHash, normalizedCharacters, moduleState, facts, markers, null);
+    }
+
+    /**
+     * {@link #buildSuccessResponse(String, String, String, boolean, List, boolean, int, String, String,
+     * AdoptedModuleState.Result, MethodFacts, ModuleMarkers.Report)} plus what {@code rejectOnNewMarkers} says about
+     * a write it kept (#1067): the level and its source, {@code newMarkerCheck} and, when the answer was open, why
+     * and what to do. Package-visible for tests.
+     *
+     * @param guard the check's outcome, or {@code null} at level {@code none}: the response is then unchanged
+     */
+    static String buildSuccessResponse(String projectName, String modulePath, String mode, // NOSONAR the response's facts; a parameter object would only rename them
+        boolean skipSyntaxCheck, List<String> newLines, boolean fileExists, int totalOriginal,
+        String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts,
+        ModuleMarkers.Report markers, Guard guard)
+    {
         FrontMatter fm = FrontMatter.create()
             .put("tool", NAME) //$NON-NLS-1$
             .put(PROJECT_NAME, projectName)
@@ -2091,6 +2720,11 @@ public class WriteModuleSourceTool implements IMcpTool
                 + "but EDT cannot parse them: EDT-based tools will not see the methods after this point. " //$NON-NLS-1$
                 + "Nest the blocks inside each other."); //$NON-NLS-1$
         }
+        String guardWarning = guard == null ? null : guard.warning();
+        if (guardWarning != null)
+        {
+            warnings.add(guardWarning);
+        }
         if (!warnings.isEmpty())
         {
             fm.put("warning", String.join(" ", warnings)); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2108,6 +2742,10 @@ public class WriteModuleSourceTool implements IMcpTool
         if (markers != null)
         {
             ModuleMarkers.putFrontMatter(fm, markers);
+        }
+        if (guard != null)
+        {
+            guard.putFrontMatter(fm);
         }
         String note = moduleState.bodySentence();
         String body = note == null ? "File written successfully" //$NON-NLS-1$
@@ -2629,69 +3267,118 @@ public class WriteModuleSourceTool implements IMcpTool
         return offset == text.length() || text.startsWith(lineDelimiter, offset);
     }
 
+    /** What {@link #writeFile} put into the module file. */
+    private static final class Written
+    {
+        /** The {@code contentHash} of the written text, as {@code read_module_source} reports it. */
+        final String contentHash;
+        /** The exact bytes handed to the workspace: what a rollback proves the file still holds (#1067). */
+        final byte[] bytes;
+
+        Written(String contentHash, byte[] bytes)
+        {
+            this.contentHash = contentHash;
+            this.bytes = bytes;
+        }
+    }
+
+    /**
+     * The exact bytes a write of these lines puts into the module file: the BOM when the module has one, then
+     * {@link #fileContent} in UTF-8. Package-visible for tests.
+     */
+    static byte[] moduleBytes(List<String> lines, boolean withBom, String lineDelimiter)
+    {
+        byte[] contentBytes = fileContent(lines, lineDelimiter).getBytes(StandardCharsets.UTF_8);
+        if (!withBom)
+        {
+            return contentBytes;
+        }
+        byte[] output = new byte[UTF8_BOM.length + contentBytes.length];
+        System.arraycopy(UTF8_BOM, 0, output, 0, UTF8_BOM.length);
+        System.arraycopy(contentBytes, 0, output, UTF8_BOM.length, contentBytes.length);
+        return output;
+    }
+
     /**
      * Writes lines to the file, preserving BOM if needed. {@code lineDelimiter} is the module's own
      * separator (see {@link #resolveLineDelimiter}); {@code lines} are LF-normalized (no {@code \r}),
      * so joining with it re-applies the file's convention verbatim.
      *
-     * @return the {@code contentHash} of the text written (#978): {@link ContentHash#of} over the written
-     *     bytes decoded as read_module_source decodes the file ({@link BslModuleUtils#decodeWrittenText}). It
-     *     is computed from the bytes written, not by reading the file again: a re-read could vouch for a later
-     *     write by someone else, which the next guarded edit must refuse.
+     * @param guarded whether the write is a guarded one ({@code rejectOnNewMarkers} above {@code none}): then the
+     *     platform must refuse a module that changed since it was read, so nothing is forced (see
+     *     {@link #writeBytes})
+     * @param createdFolders for a guarded creation: receives the folders this call creates, deepest first; else
+     *     {@code null}
+     * @return the bytes written and the {@code contentHash} of their text (#978): {@link ContentHash#of} over the
+     *     written bytes decoded as read_module_source decodes the file ({@link BslModuleUtils#decodeWrittenText}).
+     *     Both come from the bytes handed to the workspace, not from reading the file again: a re-read could vouch
+     *     for a later write by someone else, which the next guarded edit - and a rollback - must refuse.
      */
-    private String writeFile(IFile file, List<String> lines, boolean withBom,
-        boolean fileExists, String lineDelimiter) throws Exception
+    private static Written writeFile(IFile file, List<String> lines, boolean withBom,
+        boolean fileExists, String lineDelimiter, boolean guarded, List<IFolder> createdFolders) throws Exception
     {
-        String content = fileContent(lines, lineDelimiter);
+        byte[] output = moduleBytes(lines, withBom, lineDelimiter);
+        writeBytes(file, output, fileExists, guarded, createdFolders);
+        // The written bytes decoded the way read_module_source decodes the file (a leading EF BB BF is a BOM even
+        // when the text itself began with U+FEFF; without a BOM the file's declared charset applies), so the token
+        // is the one a read reports, whatever the charset - and still not taken from a second read of the file.
+        return new Written(ContentHash.of(BslModuleUtils.decodeWrittenText(file, output)), output);
+    }
 
-        byte[] contentBytes = content.getBytes("UTF-8"); //$NON-NLS-1$
-
-        byte[] output;
-        if (withBom)
-        {
-            output = new byte[UTF8_BOM.length + contentBytes.length];
-            System.arraycopy(UTF8_BOM, 0, output, 0, UTF8_BOM.length);
-            System.arraycopy(contentBytes, 0, output, UTF8_BOM.length, contentBytes.length);
-        }
-        else
-        {
-            output = contentBytes;
-        }
-
+    /**
+     * The one place the module's bytes reach the workspace: {@code setContents} for an existing module, or the
+     * creation of the file with its missing parent folders. Unguarded, an existing module is written with
+     * {@code FORCE | KEEP_HISTORY} and a new file with {@code force}, as ever. Guarded, nothing is forced: the
+     * platform refuses a module that is out of sync (a save landed after the snapshot the rollback restores), so
+     * that save is neither overwritten nor later rolled back to an older text.
+     *
+     * @param guarded whether the write is guarded
+     * @param createdFolders receives the folders this call creates, deepest first; {@code null} when not collected
+     */
+    static void writeBytes(IFile file, byte[] output, boolean fileExists, boolean guarded,
+        List<IFolder> createdFolders) throws Exception
+    {
         InputStream stream = new ByteArrayInputStream(output);
 
         if (fileExists)
         {
-            file.setContents(stream, IResource.FORCE | IResource.KEEP_HISTORY, null);
+            file.setContents(stream, setContentsFlags(guarded), null);
         }
         else
         {
             // Create parent directories if needed
-            createParentFolders(file);
-            file.create(stream, true, null);
+            createParentFolders(file, createdFolders);
+            file.create(stream, !guarded, null);
         }
-        // The written bytes decoded the way read_module_source decodes the file (a leading EF BB BF is a BOM even
-        // when the text itself began with U+FEFF; without a BOM the file's declared charset applies), so the token
-        // is the one a read reports, whatever the charset - and still not taken from a second read of the file.
-        return ContentHash.of(BslModuleUtils.decodeWrittenText(file, output));
+    }
+
+    /** @return the {@code IFile.setContents} update flags: {@code KEEP_HISTORY}, plus {@code FORCE} unless guarded */
+    static int setContentsFlags(boolean guarded)
+    {
+        return guarded ? IResource.KEEP_HISTORY : IResource.FORCE | IResource.KEEP_HISTORY;
     }
 
     /**
      * Recursively creates parent folders for the given file.
+     *
+     * @param created receives each folder this call creates, deepest first; {@code null} when not collected
      */
-    private void createParentFolders(IFile file) throws Exception
+    private static void createParentFolders(IFile file, List<IFolder> created) throws Exception
     {
         IFolder parent = (IFolder)file.getParent();
         if (parent != null && !parent.exists())
         {
-            createFolder(parent);
+            createFolder(parent, created);
         }
     }
 
     /**
-     * Recursively creates a folder and its parents.
+     * Recursively creates a folder and its parents. With a collector, only a folder this call actually creates is
+     * recorded (a parent is made first, so inserting at the front keeps the list deepest first), and a folder that
+     * somebody else created in the meantime is not recorded and not an error: the rollback may remove only what
+     * this call made.
      */
-    private void createFolder(IFolder folder) throws Exception
+    static void createFolder(IFolder folder, List<IFolder> created) throws CoreException
     {
         if (folder.exists())
         {
@@ -2702,9 +3389,24 @@ public class WriteModuleSourceTool implements IMcpTool
             IFolder parentFolder = (IFolder)folder.getParent();
             if (!parentFolder.exists())
             {
-                createFolder(parentFolder);
+                createFolder(parentFolder, created);
             }
         }
-        folder.create(true, true, null);
+        try
+        {
+            folder.create(true, true, null);
+        }
+        catch (CoreException e)
+        {
+            if (created != null && folder.exists())
+            {
+                return;
+            }
+            throw e;
+        }
+        if (created != null)
+        {
+            created.add(0, folder);
+        }
     }
 }

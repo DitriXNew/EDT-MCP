@@ -7417,6 +7417,15 @@
         "projectName": {
           "type": "string"
         },
+        "rejectOnNewMarkers": {
+          "enum": [
+            "none",
+            "errors",
+            "major",
+            "all"
+          ],
+          "type": "string"
+        },
         "skipSyntaxCheck": {
           "type": "boolean"
         },
