@@ -1035,9 +1035,10 @@ def test_clone_common_template_copies_its_content_byte_for_byte():
     scope = {"fqn": _RU_COMMON_TEMPLATE + ".PrintForm", "newName": "E2ECloneTemplate"}
     preview = _preview(**scope)
     assert preview["sourceFqn"] == "CommonTemplate.PrintForm", preview
-    assert any(row["file"] == "src/CommonTemplates/E2ECloneTemplate/Template.mxlx" for row in preview["resources"]), preview
+    assert any(row["file"] == spreadsheet for row in preview["resources"]), preview
     data = _apply(preview, **scope)
     assert data["fqn"] == "CommonTemplate.E2ECloneTemplate", data
+    assert any(row["file"] == "src/CommonTemplates/E2ECloneTemplate/Template.mxlx" and row["verified"] for row in data["resources"]), data
     clone = "src/CommonTemplates/E2ECloneTemplate/"
     assert _read_bytes(clone + "Template.mxlx") == before[0], "the template content is copied byte for byte"
     assert (_read_bytes(spreadsheet), _read_bytes(source_mdo)) == before, "the source must not change"
