@@ -19,6 +19,8 @@ mainSectionCommandInterface / defaultRoles Extended. Before #1063 the read of th
   - a state that is not the state of a value in the .mdo is refused with its reason: the root's synonym (the
     extension's own text, always written) and content kept in a file of its own (a form's 'form', the
     command interfaces, the modules); so is an address that names no metadata object;
+  - a type EDT controls per type (an adopted attribute's 'type' from platform 8.3.18) takes none of the four
+    states, None included;
   - the refusals come before anything is written.
 
 Every test name contains "extension_states", so `--filter extension_states` selects the set. Each write
@@ -307,6 +309,34 @@ def test_extension_states_adopted_owned_form_is_addressed_like_any_adopted_objec
                                ctx="Checked restores the link to the base form's UUID")
 
     _restoring("a mapping state write on an adopted owned form", body)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_extension_states_of_a_type_controlled_per_type_take_no_state_none_included():
+    """From platform 8.3.18 EDT controls an adopted attribute's type per type: it keeps no state of the whole
+    property, so none of the four states is set on it. None used to be accepted before EDT was asked and wrote
+    that aggregate state, while the three others were refused."""
+    attribute = "Catalog.Catalog.Attribute.Attribute"
+
+    def body():
+        adopted = call("adopt_metadata_object", {"projectName": PROJECT, "fqn": attribute,
+                                                 "extensionProjectName": TESTS_PROJECT})
+        assert_ok(adopted, "adopt the catalog's attribute into the extension")
+        before = poll_disk_contains_all(CATALOG_MDO, ["<name>Attribute</name>", "<name>ItemForm</name>"],
+                                        fixture_rel=TESTS_PROJECT_REL,
+                                        ctx="the adopted attribute is in the extension's catalog")
+        for state in ("None", "Checked", "Extended", "Notify"):
+            err = assert_error(call("modify_metadata", {
+                "projectName": TESTS_PROJECT, "fqn": attribute,
+                "properties": [{"name": "type", "state": state}]}), "the adopted attribute's type -> %s" % state)
+            assert_error_quality(err, names=["type"],
+                                 suggests=["state per type", "None included", "Nothing was changed"],
+                                 ctx="a type controlled per type has no state of its own (%s)" % state)
+        after = read_fixture_file(TESTS_PROJECT_REL, CATALOG_MDO)
+        if after != before:
+            _fail("a refused state call must leave the extension's catalog as the adoption wrote it")
+
+    _restoring("state calls on an adopted attribute", body)
 
 
 @e2e_test(tool="modify_metadata", kind="write-metadata")

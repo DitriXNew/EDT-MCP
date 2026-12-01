@@ -27,6 +27,7 @@ import org.eclipse.emf.ecore.util.EcoreUtil;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.md.extension.IMdAdoptedPropertyAccess;
+import com._1c.g5.v8.dt.md.extension.MdExtensionTypeUtil;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
@@ -60,8 +61,11 @@ import com.google.gson.JsonObject;
  * keeps the value, the file does not, and the object follows the base configuration;</li>
  * <li>the states a property may take are the ones {@code IMdPropertyTypeProvider.getPropertyTypes} offers
  * for it: {@code CHECKABLE} - Checked, {@code EXTENSIBLE} - Extended, {@code CHECKABLE_OR_EXTENSIBLE} - both,
- * {@code CHECKABLE_OR_NOTIFY} - Checked or Notify; None is always allowed. {@code MULTI_STATE} is the
- * per-type state of a type, which this class does not touch;</li>
+ * {@code CHECKABLE_OR_NOTIFY} - Checked or Notify; None is always allowed for a property that has one
+ * state. {@code MULTI_STATE} is the per-type state of a type, which this class does not touch, with None
+ * either: {@code MdAdoptedPropertyAccess.setValue} writes the state of the whole property for every
+ * property type but that one, so EDT keeps none for it and control belongs to the entries of the type
+ * extension;</li>
  * <li>a Checked value that differs from the base's is a CRITICAL_DATA_INTEGRITY issue of EDT's extension
  * validator, so Checked is only written after the base value was copied in.</li>
  * </ul>
@@ -365,6 +369,19 @@ public final class AdoptedPropertyStates
         return null;
     }
 
+    /**
+     * Whether a property is the one EDT may control per type: the object's type description, as EDT's own
+     * {@code MdExtensionTypeUtil.getTypeDescriptionFeature} names it (the {@code type} of an attribute-like
+     * member, a constant, a defined type, ..., and a command's {@code commandParameterType}). Whether it IS
+     * controlled per type depends on the runtime version - {@code MULTI_STATE} from 8.3.18, a command's from
+     * 8.3.25, one state of the whole property below - and only the provider answers that; no other property
+     * is {@code MULTI_STATE} in any delegate of EDT 2026.2.2 (v8.3.8 - v8.5.1).
+     */
+    static boolean mayBePerType(MdObject target, EStructuralFeature feature)
+    {
+        return feature == MdExtensionTypeUtil.getTypeDescriptionFeature(target);
+    }
+
     private static MdPropertyState currentState(MdObject owner, EAttribute stateFeature)
     {
         Object value = owner.getExtension().eGet(stateFeature);
@@ -454,7 +471,7 @@ public final class AdoptedPropertyStates
         if (base.status() != BaseRead.Status.FOUND)
         {
             return refused(fqn, "Checked copies the base configuration's value, and it cannot be read: " //$NON-NLS-1$
-                + base.statusText() + ". Nothing was changed."); //$NON-NLS-1$
+                + base.statusText() + "." + heldBack(prepared) + " Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         List<Step> steps = new ArrayList<>();
         for (Prepared one : prepared)
@@ -498,6 +515,21 @@ public final class AdoptedPropertyStates
             : reader.read(project, target, toRead);
     }
 
+    /**
+     * What a call refused for an unreadable base says of its entries that need no base value. Only Checked is
+     * decided against the base ({@link #baseOfChecked}), so a call without it never reads the base; a call
+     * that mixes the two is still refused as a whole - it is one write, applied wholly or not at all - and the
+     * refusal names the entries that can be sent on their own. Empty when every entry is Checked.
+     */
+    private static String heldBack(List<Prepared> prepared)
+    {
+        List<String> free = prepared.stream().filter(one -> one.request.state() != MdPropertyState.CHECKED)
+            .map(one -> one.feature.getName() + ": " + one.request.state().getName()).toList(); //$NON-NLS-1$
+        return free.isEmpty() ? "" //$NON-NLS-1$
+            : " The call is applied as a whole, so its entries that need no base value (" //$NON-NLS-1$
+                + String.join(", ", free) + ") were not applied either; send them in a call of their own."; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     private static final String REFUSED = "\u0000refused:"; //$NON-NLS-1$
 
     private static Plan refused(String fqn, String why)
@@ -532,27 +564,35 @@ public final class AdoptedPropertyStates
                 + settableNames(target, states) + ". Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         MdPropertyState current = currentState(target, stateFeature);
-        if (request.state() == MdPropertyState.NONE)
+        boolean none = request.state() == MdPropertyState.NONE;
+        // What EDT says of the property at this version; null when it cannot be asked.
+        Collection<MdPropertyType> types = version == null ? null : env.propertyTypes(target, feature, version);
+        // Before any state is judged, None included: control that belongs to the entries of the type extension.
+        if (types != null && types.contains(MdPropertyType.MULTI_STATE))
         {
-            // None is always allowed: it removes control, whatever EDT offers for the property at this version.
-            return new Prepared(request, feature, stateFeature, current, null);
-        }
-        if (version == null)
-        {
-            return failed(request, "the runtime version of the extension is not known yet, so EDT's property " //$NON-NLS-1$
-                + "rules cannot be read for '" + feature.getName() + "'. Check list_projects and retry. " //$NON-NLS-1$ //$NON-NLS-2$
+            return failed(request, "'" + feature.getName() + "' has a state per type, not one state: at the " //$NON-NLS-1$ //$NON-NLS-2$
+                + "runtime version " + version + " EDT controls each type in the property's type extension and " //$NON-NLS-1$ //$NON-NLS-2$
+                + "keeps no state of the property as a whole, so none of the four states - None included - is " //$NON-NLS-1$
+                + "set here; change it with its 'type' value (fromBase refreshes a controlled type) or in EDT. " //$NON-NLS-1$
                 + "Nothing was changed."); //$NON-NLS-1$
         }
-        Collection<MdPropertyType> types = env.propertyTypes(target, feature, version);
-        if (types == null)
+        // The rules cannot be read. None needs them for one kind of property only: the one EDT may control per
+        // type, where they alone tell whether the property has a state of its own at this version.
+        if (types == null && (!none || mayBePerType(target, feature)))
         {
-            return failed(request, "EDT's property rules are not available, so the states of '" //$NON-NLS-1$
-                + feature.getName() + "' cannot be checked. Check list_projects and retry. Nothing was changed."); //$NON-NLS-1$
+            String perType = none ? " Without them it cannot be told whether '" + feature.getName() + "' has one " //$NON-NLS-1$ //$NON-NLS-2$
+                + "state or a state per type, so None is not set either." : ""; //$NON-NLS-1$ //$NON-NLS-2$
+            return failed(request, (version == null
+                ? "the runtime version of the extension is not known yet, so EDT's property rules cannot be read " //$NON-NLS-1$
+                    + "for '" + feature.getName() + "'." //$NON-NLS-1$ //$NON-NLS-2$
+                : "EDT's property rules are not available, so the states of '" + feature.getName() //$NON-NLS-1$
+                    + "' cannot be checked.") //$NON-NLS-1$
+                + perType + " Check list_projects and retry. Nothing was changed."); //$NON-NLS-1$
         }
-        if (types.contains(MdPropertyType.MULTI_STATE))
+        if (none)
         {
-            return failed(request, "'" + feature.getName() + "' has a state per type, not one state; change it " //$NON-NLS-1$ //$NON-NLS-2$
-                + "with its 'type' value (fromBase refreshes a controlled type) or in EDT. Nothing was changed."); //$NON-NLS-1$
+            // None is allowed whatever EDT offers for a property that has one state: it removes control.
+            return new Prepared(request, feature, stateFeature, current, null);
         }
         Set<MdPropertyState> offered = offered(types);
         if (offered.isEmpty())
@@ -843,7 +883,9 @@ public final class AdoptedPropertyStates
      * with the base configuration's value (MATCH / MISMATCH), the others listed with the base value
      * (UNCHECKED). A state of content the extension keeps in a file of its own is listed with
      * {@link #CONTENT_TEXT} on both sides - the content is not read - and the synonym of an extension's root
-     * is no row ({@link #stateFeatures}). Run it in the read boundary of the extension's model.
+     * is no row ({@link #stateFeatures}). When the base cannot be read, the rows that {@linkplain #needsBase
+     * need it} say why (UNAVAILABLE) and the others stay as they are. Run it in the read boundary of the
+     * extension's model.
      *
      * @param project the extension project
      * @param owner the adopted object
@@ -857,36 +899,46 @@ public final class AdoptedPropertyStates
     static List<Row> stateRows(IProject project, MdObject owner, BaseReader reader)
     {
         Map<String, EAttribute> states = stateFeatures(owner);
-        List<EStructuralFeature> features = new ArrayList<>();
-        Map<String, MdPropertyState> held = new LinkedHashMap<>();
+        Map<EStructuralFeature, MdPropertyState> held = new LinkedHashMap<>();
+        List<EStructuralFeature> ofBase = new ArrayList<>();
         states.forEach((name, stateFeature) ->
         {
             MdPropertyState state = currentState(owner, stateFeature);
             if (state != MdPropertyState.NONE)
             {
-                held.put(name, state);
-                features.add(owner.eClass().getEStructuralFeature(name));
+                EStructuralFeature feature = owner.eClass().getEStructuralFeature(name);
+                held.put(feature, state);
+                if (needsBase(feature))
+                {
+                    ofBase.add(feature);
+                }
             }
         });
-        if (features.isEmpty())
-        {
-            return List.of();
-        }
-        BaseValue<Map<String, Snap>> read = reader.read(project, owner, features);
-        boolean found = read.status() == BaseRead.Status.FOUND;
+        // The base is read for the rows that need it and only they depend on the outcome; without such a row
+        // it is not read at all.
+        BaseValue<Map<String, Snap>> read = ofBase.isEmpty() ? null : reader.read(project, owner, ofBase);
         List<Row> rows = new ArrayList<>();
-        for (EStructuralFeature feature : features)
+        held.forEach((feature, state) ->
         {
             String name = feature.getName();
-            MdPropertyState state = held.get(name);
             Snap own = snapshot(owner, feature);
             String controlled = state.getName() + ": " + own.text(); //$NON-NLS-1$
-            if (!found)
+            Snap baseSnap;
+            if (!needsBase(feature))
+            {
+                // content: the same fixed marker on both sides, whatever the base project is doing (it does
+                // not compare, so a Checked one - a state EDT does not offer for content - is UNAVAILABLE)
+                baseSnap = own;
+            }
+            else if (read.status() != BaseRead.Status.FOUND)
             {
                 rows.add(new Row(name, controlled, read.statusText(), Status.UNAVAILABLE, false));
-                continue;
+                return;
             }
-            Snap baseSnap = read.value().get(name);
+            else
+            {
+                baseSnap = read.value().get(name);
+            }
             String baseText = baseSnap == null ? "-" : baseSnap.text(); //$NON-NLS-1$
             Status status = Status.UNCHECKED;
             if (state == MdPropertyState.CHECKED)
@@ -895,8 +947,19 @@ public final class AdoptedPropertyStates
                     : sameAsBase(feature, own, baseSnap) ? Status.MATCH : Status.MISMATCH;
             }
             rows.add(new Row(name, controlled, baseText, status, false));
-        }
+        });
         return rows;
+    }
+
+    /**
+     * Whether the row of a property needs the base configuration: the row of a VALUE shows the base's value
+     * beside the extension's, whatever its state, and compares the two when it is Checked. The row of content
+     * the extension keeps in a file of its own ({@link #isContent}) shows {@link #CONTENT_TEXT} on both sides
+     * and reads neither, so nothing of it comes from the base and a base that cannot be read does not touch it.
+     */
+    static boolean needsBase(EStructuralFeature feature)
+    {
+        return !isContent(feature);
     }
 
     // ================================ values ================================

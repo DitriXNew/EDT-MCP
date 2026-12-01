@@ -22,11 +22,14 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
+import com._1c.g5.v8.dt.metadata.mdclass.CatalogAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogForm;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.BasicFeatureExtension;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.BasicFormExtension;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.CatalogExtension;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.ConfigurationExtension;
@@ -418,10 +421,11 @@ public class AdoptedPropertyStatesTest
         String note = plan.notes().get(0);
         assertTrue(note, note.contains("configurationExtensionCompatibilityMode")
             && !note.contains("follows the base"));
-        // a MULTI_STATE property can be set to None as well
-        AdoptedPropertyStates.Plan multi = plan(root, platform().propertyTypes(COMPAT, MdPropertyType.MULTI_STATE),
-            baseHolding(null), "compatibilityMode", "None"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(multi.error(), multi.error());
+        // a property EDT offers no state for at this version (a plain value) can still be set to None
+        AdoptedPropertyStates.Plan plain = plan(root, platform().propertyTypes(COMPAT, MdPropertyType.NORMAL),
+            NO_BASE, "compatibilityMode", "None"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(plain.error(), plain.error());
+        assertTrue(plain.changes());
     }
 
     @Test
@@ -903,5 +907,250 @@ public class AdoptedPropertyStatesTest
         assertTrue(content, content.contains("'form' of " + fqn + " is content the extension keeps in a file of " //$NON-NLS-1$ //$NON-NLS-2$
             + "its own")); //$NON-NLS-1$
         assertEquals(MdPropertyState.EXTENDED, block.getForm());
+    }
+
+    // ==================== #1063 review: what fits no state is judged before None ====================
+
+    private static final EStructuralFeature ATTRIBUTE_TYPE = MdClassPackage.Literals.BASIC_FEATURE__TYPE;
+
+    private static final String ATTRIBUTE_FQN = "Catalog.Goods.Attribute.Weight"; //$NON-NLS-1$
+
+    /** An adopted catalog attribute whose block holds {@code held} as the state of the whole {@code type}. */
+    private static CatalogAttribute attribute(MdPropertyState held)
+    {
+        CatalogAttribute attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
+        attribute.setName("Weight"); //$NON-NLS-1$
+        attribute.setObjectBelonging(ObjectBelonging.ADOPTED);
+        BasicFeatureExtension block = MdClassExtensionFactory.eINSTANCE.createBasicFeatureExtension();
+        block.eSet(block.eClass().getEStructuralFeature("type"), held); //$NON-NLS-1$
+        attribute.setExtension(block);
+        return attribute;
+    }
+
+    private static AdoptedPropertyStates.Plan planType(CatalogAttribute attribute, Version version,
+        AdoptedPropertyRouter.Environment env, String state)
+    {
+        return AdoptedPropertyStates.plan(null, attribute, ATTRIBUTE_FQN, version,
+            AdoptedPropertyStates.parse(props("{name:'type', state:'" + state + "'}")).requests(), env, NO_BASE); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** A platform no call may reach. */
+    private static AdoptedPropertyRouter.Environment unasked()
+    {
+        return (AdoptedPropertyRouter.Environment)java.lang.reflect.Proxy.newProxyInstance(
+            AdoptedPropertyStatesTest.class.getClassLoader(),
+            new Class<?>[] { AdoptedPropertyRouter.Environment.class }, (proxy, method, args) ->
+            {
+                throw new AssertionError("the platform is not asked: " + method.getName()); //$NON-NLS-1$
+            });
+    }
+
+    @Test
+    public void testAPropertyControlledPerTypeTakesNoStateOfItsOwnNotNoneEither()
+    {
+        // From 8.3.18 EDT answers MULTI_STATE for a type: control belongs to the entries of the type extension
+        // and MdAdoptedPropertyAccess.setValue writes no state of the whole property. A None that returned
+        // before the provider was asked set that aggregate state while the three other states were refused.
+        for (MdPropertyState held : List.of(MdPropertyState.CHECKED, MdPropertyState.NONE))
+        {
+            for (String state : List.of("None", "Checked", "Extended", "Notify")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            {
+                CatalogAttribute attribute = attribute(held);
+                AdoptedPropertyStates.Plan plan = planType(attribute, Version.V8_3_24, new FakePlatform(), state);
+                assertNotNull(state + " over " + held, plan.error()); //$NON-NLS-1$
+                assertTrue(plan.error(), plan.error().contains("'type' has a state per type, not one state") //$NON-NLS-1$
+                    && plan.error().contains("None included") && plan.error().contains("Nothing was changed")); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(plan.steps().isEmpty());
+                assertEquals(held, AdoptedPropertyRouter.stateOf(attribute, ATTRIBUTE_TYPE));
+            }
+        }
+    }
+
+    @Test
+    public void testNoneStaysUnconditionalForATypeThatHasOneStateAtThisVersion()
+    {
+        // Below 8.3.18 the same property has one state of the whole property (EDT answers CHECKABLE), and where
+        // EDT offers nothing for it None still removes a state the block holds.
+        for (FakePlatform platform : List.of(
+            new FakePlatform().propertyTypes(ATTRIBUTE_TYPE, MdPropertyType.CHECKABLE, MdPropertyType.NORMAL),
+            new FakePlatform().propertyTypes(ATTRIBUTE_TYPE)))
+        {
+            CatalogAttribute attribute = attribute(MdPropertyState.CHECKED);
+            AdoptedPropertyStates.Plan plan = planType(attribute, Version.V8_3_17, platform, "None"); //$NON-NLS-1$
+            assertNull(plan.error(), plan.error());
+            FakeAccess access = new FakeAccess();
+            AdoptedPropertyStates.apply(null, attribute, plan, access, NO_BASE);
+            assertEquals(List.of("setPropertyState type NONE"), access.calls); //$NON-NLS-1$
+            assertEquals(MdPropertyState.NONE, AdoptedPropertyRouter.stateOf(attribute, ATTRIBUTE_TYPE));
+        }
+    }
+
+    @Test
+    public void testNoneOnATypeIsNotSetWhileTheRulesThatTellWhetherItIsPerTypeCannotBeRead()
+    {
+        // the property-type service is missing
+        CatalogAttribute attribute = attribute(MdPropertyState.CHECKED);
+        String noService = planType(attribute, Version.V8_3_24, new FakePlatform().withoutPropertyTypes(), "None") //$NON-NLS-1$
+            .error();
+        assertNotNull(noService);
+        assertTrue(noService, noService.contains("EDT's property rules are not available") //$NON-NLS-1$
+            && noService.contains("one state or a state per type, so None is not set either") //$NON-NLS-1$
+            && noService.contains("Nothing was changed")); //$NON-NLS-1$
+        // the runtime version is not known yet: the provider cannot even be asked
+        String noVersion = planType(attribute, null, unasked(), "None").error(); //$NON-NLS-1$
+        assertNotNull(noVersion);
+        assertTrue(noVersion, noVersion.contains("runtime version of the extension is not known yet") //$NON-NLS-1$
+            && noVersion.contains("one state or a state per type, so None is not set either")); //$NON-NLS-1$
+        assertEquals(MdPropertyState.CHECKED, AdoptedPropertyRouter.stateOf(attribute, ATTRIBUTE_TYPE));
+        // a property that is no type has one state at every version, so its None needs no rules at all
+        Configuration root = root(MdPropertyState.CHECKED);
+        AdoptedPropertyStates.Plan plan = AdoptedPropertyStates.plan(null, root, "Configuration", null, //$NON-NLS-1$
+            AdoptedPropertyStates.parse(props("{name:'compatibilityMode', state:'None'}")).requests(), unasked(), //$NON-NLS-1$
+            NO_BASE);
+        assertNull(plan.error(), plan.error());
+        assertTrue(plan.changes());
+        // and any other state of it is still refused without them, with nothing said about types
+        String checked = AdoptedPropertyStates.plan(null, root, "Configuration", null, //$NON-NLS-1$
+            AdoptedPropertyStates.parse(props("{name:'compatibilityMode', state:'Checked'}")).requests(), unasked(), //$NON-NLS-1$
+            NO_BASE).error();
+        assertNotNull(checked);
+        assertTrue(checked, checked.contains("runtime version of the extension is not known yet") //$NON-NLS-1$
+            && !checked.contains("per type")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testEveryPropertyEDTControlsPerTypeIsTheTypeDescriptionOfItsObject()
+    {
+        // The native features the delegates of EDT 2026.2.2 answer MULTI_STATE for (v8.3.18 - v8.5.1; the
+        // command's from v8.3.25). mayBePerType has to know each of them without the provider.
+        List<EStructuralFeature> perType = List.of(MdClassPackage.Literals.BASIC_FEATURE__TYPE,
+            MdClassPackage.Literals.BASIC_COMMAND__COMMAND_PARAMETER_TYPE, MdClassPackage.Literals.CONSTANT__TYPE,
+            MdClassPackage.Literals.DEFINED_TYPE__TYPE, MdClassPackage.Literals.SESSION_PARAMETER__TYPE,
+            MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES__TYPE,
+            MdClassPackage.Literals.SEQUENCE_DIMENSION__TYPE, MdClassPackage.Literals.FILTER_CRITERION__TYPE,
+            MdClassPackage.Literals.FIELD__TYPE, MdClassPackage.Literals.DIMENSION__TYPE,
+            MdClassPackage.Literals.RESOURCE__TYPE, MdClassPackage.Literals.FUNCTION__TYPE);
+        java.util.Set<EStructuralFeature> seen = new java.util.HashSet<>();
+        for (org.eclipse.emf.ecore.EClassifier classifier : MdClassPackage.eINSTANCE.getEClassifiers())
+        {
+            if (!(classifier instanceof org.eclipse.emf.ecore.EClass eClass) || eClass.isAbstract()
+                || eClass.isInterface() || !MdClassPackage.Literals.MD_OBJECT.isSuperTypeOf(eClass))
+            {
+                continue;
+            }
+            MdObject object = (MdObject)org.eclipse.emf.ecore.util.EcoreUtil.create(eClass);
+            for (EStructuralFeature feature : eClass.getEAllStructuralFeatures())
+            {
+                assertEquals(eClass.getName() + "." + feature.getName(), perType.contains(feature), //$NON-NLS-1$
+                    AdoptedPropertyStates.mayBePerType(object, feature));
+                if (perType.contains(feature))
+                {
+                    seen.add(feature);
+                }
+            }
+        }
+        assertEquals(new java.util.HashSet<>(perType), seen);
+    }
+
+    // ==================== #1063 review: only what needs the base depends on it ====================
+
+    private static final BaseValue<Map<String, AdoptedPropertyStates.Snap>> LOADING =
+        new BaseValue<>(BaseRead.Status.BASE_NOT_READY, null, null);
+
+    private static Row row(List<Row> rows, String property)
+    {
+        return rows.stream().filter(r -> r.property().equals(property)).findFirst().orElseThrow();
+    }
+
+    @Test
+    public void testRowsOfContentAreNotReadFromTheBase()
+    {
+        // Only content has a state: the base is not read at all, whatever it is doing.
+        Configuration root = root(MdPropertyState.NONE);
+        ConfigurationExtension block = (ConfigurationExtension)root.getExtension();
+        block.setCommandInterface(MdPropertyState.EXTENDED);
+        block.setSessionModule(MdPropertyState.EXTENDED);
+        List<Row> rows = AdoptedPropertyStates.stateRows(null, root, NO_BASE);
+        assertEquals(rows.toString(), 2, rows.size());
+        for (Row row : rows)
+        {
+            assertEquals("Extended: " + AdoptedPropertyStates.CONTENT_TEXT, row.controlled()); //$NON-NLS-1$
+            assertEquals(AdoptedPropertyStates.CONTENT_TEXT, row.base());
+            assertEquals(Status.UNCHECKED, row.status());
+        }
+    }
+
+    @Test
+    public void testAnUnreadableBaseMakesOnlyTheRowsOfValuesUnavailable()
+    {
+        Configuration root = root(MdPropertyState.CHECKED);
+        ConfigurationExtension block = (ConfigurationExtension)root.getExtension();
+        block.setInterfaceCompatibilityMode(MdPropertyState.EXTENDED);
+        block.setCommandInterface(MdPropertyState.EXTENDED);
+        List<Row> readable = AdoptedPropertyStates.stateRows(null, root, baseHolding(literal(COMPAT, 1)));
+        for (BaseValue<Map<String, AdoptedPropertyStates.Snap>> failure : List.of(LOADING,
+            new BaseValue<Map<String, AdoptedPropertyStates.Snap>>(BaseRead.Status.UNAVAILABLE,
+                "EDT's IModelObjectAdopter service is unavailable", null))) //$NON-NLS-1$
+        {
+            List<String> asked = new java.util.ArrayList<>();
+            List<Row> rows = AdoptedPropertyStates.stateRows(null, root, (p, a, features) ->
+            {
+                features.forEach(feature -> asked.add(feature.getName()));
+                return failure;
+            });
+            assertEquals(rows.toString(), 3, rows.size());
+            // the base is asked for the values alone
+            assertEquals(List.of("compatibilityMode", "interfaceCompatibilityMode"), //$NON-NLS-1$ //$NON-NLS-2$
+                asked.stream().sorted().toList());
+            // the row of content is the row a readable base gives: the marker, not the read error
+            Row content = row(rows, "commandInterface"); //$NON-NLS-1$
+            assertEquals(row(readable, "commandInterface"), content); //$NON-NLS-1$
+            assertEquals(Status.UNCHECKED, content.status());
+            assertEquals(AdoptedPropertyStates.CONTENT_TEXT, content.base());
+            // a row of a value shows the base's value, Checked or not, so it says why it cannot
+            for (String value : List.of("compatibilityMode", "interfaceCompatibilityMode")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                assertEquals(value, Status.UNAVAILABLE, row(rows, value).status());
+                assertEquals(failure.statusText(), row(rows, value).base());
+            }
+            assertTrue(row(rows, "compatibilityMode").controlled().startsWith("Checked: ")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        // the order is the model's, whichever rows needed the base
+        assertEquals(readable.stream().map(Row::property).toList(),
+            AdoptedPropertyStates.stateRows(null, root, (p, a, f) -> LOADING).stream().map(Row::property).toList());
+    }
+
+    @Test
+    public void testOnlyCheckedReadsTheBaseWhenStatesAreSet()
+    {
+        // None and Notify are decided from the extension alone, in the plan and again in the write.
+        Configuration root = root(MdPropertyState.CHECKED);
+        AdoptedPropertyStates.Plan plan = planBatch(root, platform(), NO_BASE,
+            "{name:'compatibilityMode', state:'None'}", "{name:'interfaceCompatibilityMode', state:'Notify'}"); //$NON-NLS-1$ //$NON-NLS-2$
+        FakeAccess access = new FakeAccess();
+        AdoptedPropertyStates.apply(null, root, plan, access, NO_BASE);
+        assertEquals(List.of("setPropertyState compatibilityMode NONE", //$NON-NLS-1$
+            "setPropertyState interfaceCompatibilityMode NOTIFY"), access.calls); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testACallRefusedForAnUnreadableBaseNamesItsEntriesThatNeedNoBase()
+    {
+        // One call is one write: a Checked entry whose base cannot be read refuses the entries beside it too,
+        // and the refusal says which of them can be sent alone.
+        Configuration root = root(MdPropertyState.NONE);
+        ((ConfigurationExtension)root.getExtension()).setInterfaceCompatibilityMode(MdPropertyState.CHECKED);
+        AdoptedPropertyStates.Plan mixed = AdoptedPropertyStates.plan(null, root, "Configuration", //$NON-NLS-1$
+            Version.V8_3_24, AdoptedPropertyStates.parse(props("{name:'compatibilityMode', state:'Checked'}", //$NON-NLS-1$
+                "{name:'interfaceCompatibilityMode', state:'None'}")).requests(), platform(), (p, a, f) -> LOADING); //$NON-NLS-1$
+        assertNotNull(mixed.error());
+        assertTrue(mixed.error(), mixed.error().contains("cannot be read: base project") //$NON-NLS-1$
+            && mixed.error().contains("applied as a whole") //$NON-NLS-1$
+            && mixed.error().contains("(interfaceCompatibilityMode: None)") //$NON-NLS-1$
+            && mixed.error().contains("call of their own") && mixed.error().endsWith("Nothing was changed.")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(mixed.steps().isEmpty());
+        // a call of Checked entries alone has nothing to send separately
+        String alone = plan(root, platform(), (p, a, f) -> LOADING, "compatibilityMode", "Checked").error(); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(alone, alone.contains("cannot be read: base project") && !alone.contains("applied as a whole")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 }
