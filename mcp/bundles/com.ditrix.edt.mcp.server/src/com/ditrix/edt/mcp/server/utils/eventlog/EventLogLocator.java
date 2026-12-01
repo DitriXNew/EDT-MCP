@@ -51,7 +51,7 @@ import com.e1c.g5.dt.applications.infobases.IInfobaseApplication;
  *     application serving a FILE database: {@code <databaseDirectory>/1Cv8Log}, the directory through the
  *     shared {@link StandaloneServerSupport#servedDatabaseDirOrThrow}. A server over an RDBMS has no local
  *     directory and gets a "pass logDir" error. Without {@code applicationId} such applications are
- *     candidates only when the project has no ordinary infobase application.</li>
+ *     candidates beside the ordinary infobases, so a mixed project is ambiguous.</li>
  * <li><b>SERVER</b> &mdash; the log lives inside the 1C cluster data directory ({@code srvinfo}) on the
  *     server host and is NOT derivable from the connection string, so this returns an actionable error
  *     asking the caller to pass {@code logDir} (no default {@code srvinfo} paths are guessed).</li>
@@ -271,9 +271,9 @@ public final class EventLogLocator
      * Selects the single target application from the project's application list. An explicit
      * {@code applicationId} is looked up exactly among the ordinary infobase applications and the
      * standalone-server (wst-server) ones. Without it the choice is made among the ordinary infobases
-     * exactly as before (a lone one is used, more than one is an ambiguity error listing the ids);
-     * standalone-server applications are candidates only when there is no ordinary infobase at all.
-     * With neither, a "no infobase / pass logDir" error.
+     * and the standalone-server ones together (a lone candidate is used, more than one is an ambiguity
+     * error listing every id, so a mixed project never silently picks the ordinary infobase). With none, a
+     * "no infobase / pass logDir" error.
      */
     static SelectResult selectInfobase(List<IApplication> apps, String applicationId, String projectName)
     {
@@ -313,7 +313,8 @@ public final class EventLogLocator
                     + "'. Use get_applications to list available application IDs.").toJson()); //$NON-NLS-1$
         }
 
-        List<IApplication> candidates = infobases.isEmpty() ? servers : infobases;
+        List<IApplication> candidates = new ArrayList<>(infobases);
+        candidates.addAll(servers);
         if (candidates.isEmpty())
         {
             return SelectResult.failed(ToolResult.error(
@@ -326,7 +327,9 @@ public final class EventLogLocator
         {
             return SelectResult.failed(ToolResult.error(
                 "Project '" + projectName + "' has " + candidates.size() //$NON-NLS-1$ //$NON-NLS-2$
-                    + (infobases.isEmpty() ? " standalone server applications" : " infobase applications") //$NON-NLS-1$ //$NON-NLS-2$
+                    + (servers.isEmpty() ? " infobase applications" //$NON-NLS-1$
+                        : infobases.isEmpty() ? " standalone server applications" //$NON-NLS-1$
+                            : " infobase and standalone server applications") //$NON-NLS-1$
                     + "; pass applicationId to select one. Available IDs: " //$NON-NLS-1$
                     + joinIds(candidates) + " (see get_applications).").toJson()); //$NON-NLS-1$
         }

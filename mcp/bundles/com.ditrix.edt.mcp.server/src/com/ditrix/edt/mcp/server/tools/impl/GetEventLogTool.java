@@ -111,7 +111,7 @@ public class GetEventLogTool implements IMcpTool
     /** Output key: the {@code 1Cv8Log} directory that was actually read. */
     private static final String KEY_RESOLVED_LOG_DIR = "resolvedLogDir"; //$NON-NLS-1$
 
-    /** Output key: how the log directory was located ({@code FILE}/{@code SERVER}/{@code OVERRIDE}). */
+    /** Output key: how the log directory was located ({@code FILE}/{@code STANDALONE_SERVER}/{@code SERVER}/{@code OVERRIDE}). */
     private static final String KEY_INFOBASE_TYPE = "infobaseType"; //$NON-NLS-1$
 
     /** Output key: the detected log format (e.g. {@code text-2.0}). */
@@ -196,8 +196,9 @@ public class GetEventLogTool implements IMcpTool
                 + "without applications of its own uses its base project's. Provide this (optionally " //$NON-NLS-1$
                 + "with applicationId) OR logDir.") //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID,
-                "Application id from get_applications, to pick ONE infobase when the project has " //$NON-NLS-1$
-                + "several. Optional; ignored when logDir is given.") //$NON-NLS-1$
+                "Application id from get_applications, to pick ONE infobase or standalone-server " //$NON-NLS-1$
+                + "(wst-server) application when the project has several. Optional; ignored when logDir " //$NON-NLS-1$
+                + "is given.") //$NON-NLS-1$
             .stringProperty(KEY_LOG_DIR,
                 "Absolute path to a 1Cv8Log directory to read directly (an offline copy, or a " //$NON-NLS-1$
                 + "SERVER-mode infobase whose cluster path is not model-derivable). Overrides " //$NON-NLS-1$
@@ -242,7 +243,8 @@ public class GetEventLogTool implements IMcpTool
             .booleanProperty("success", "Whether the read succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(KEY_RESOLVED_LOG_DIR, "The 1Cv8Log directory that was actually read.") //$NON-NLS-1$
             .stringProperty(KEY_INFOBASE_TYPE,
-                "How the log was located: FILE (resolved from the project), SERVER, or OVERRIDE (logDir).") //$NON-NLS-1$
+                "How the log was located: FILE (resolved from the project), STANDALONE_SERVER (a wst-server " //$NON-NLS-1$
+                + "application's database), SERVER, or OVERRIDE (logDir).") //$NON-NLS-1$
             .stringProperty(ApplicationSupport.KEY_INHERITED_FROM_PROJECT,
                 "Base project whose infobase was read; present only when the requested " //$NON-NLS-1$
                 + "extension/external-objects project has no applications of its own.") //$NON-NLS-1$

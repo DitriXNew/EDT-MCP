@@ -441,7 +441,7 @@ public class EventLogLocatorTest
     }
 
     @Test
-    public void testNoApplicationIdKeepsTheLoneOrdinaryInfobaseOverAServer()
+    public void testNoApplicationIdWithAnInfobaseAndAServerIsAmbiguousListingBoth()
     {
         IInfobaseApplication ib = infobaseApp("ib-1"); //$NON-NLS-1$
         IApplication server = serverApp("ServerApplication.Dev", null); //$NON-NLS-1$
@@ -449,7 +449,21 @@ public class EventLogLocatorTest
         SelectResult res = EventLogLocator.selectInfobase(
             Arrays.<IApplication>asList(server, ib), null, "Proj"); //$NON-NLS-1$
 
-        assertNull("the ordinary infobase must still be chosen", res.errorJson); //$NON-NLS-1$
+        assertNotNull("a mixed project must not silently pick the ordinary infobase", res.errorJson); //$NON-NLS-1$
+        assertTrue(res.errorJson.contains("applicationId")); //$NON-NLS-1$
+        assertTrue(res.errorJson.contains("ib-1")); //$NON-NLS-1$
+        assertTrue(res.errorJson.contains("ServerApplication.Dev")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testNoApplicationIdAndALoneInfobaseStillSelectsIt()
+    {
+        IInfobaseApplication ib = infobaseApp("ib-1"); //$NON-NLS-1$
+
+        SelectResult res = EventLogLocator.selectInfobase(Collections.<IApplication>singletonList(ib), null,
+            "Proj"); //$NON-NLS-1$
+
+        assertNull(res.errorJson);
         assertSame(ib, res.app);
     }
 
@@ -480,7 +494,7 @@ public class EventLogLocatorTest
     }
 
     @Test
-    public void testSeveralOrdinaryInfobasesIgnoreServersInTheAmbiguityList()
+    public void testSeveralInfobasesAndAServerAllAppearInTheAmbiguityList()
     {
         List<IApplication> apps = Arrays.<IApplication>asList(infobaseApp("ib-1"), infobaseApp("ib-2"), //$NON-NLS-1$ //$NON-NLS-2$
             serverApp("ServerApplication.Dev", null)); //$NON-NLS-1$
@@ -488,8 +502,45 @@ public class EventLogLocatorTest
         SelectResult res = EventLogLocator.selectInfobase(apps, null, "Proj"); //$NON-NLS-1$
 
         assertNotNull(res.errorJson);
-        assertFalse("the prior ambiguity list must not change", //$NON-NLS-1$
-            res.errorJson.contains("ServerApplication.Dev")); //$NON-NLS-1$
+        assertTrue(res.errorJson.contains("ib-1")); //$NON-NLS-1$
+        assertTrue(res.errorJson.contains("ib-2")); //$NON-NLS-1$
+        assertTrue(res.errorJson.contains("ServerApplication.Dev")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testSeveralOrdinaryInfobasesOnlyKeepTheInfobaseWording()
+    {
+        SelectResult res = EventLogLocator.selectInfobase(
+            Arrays.<IApplication>asList(infobaseApp("ib-1"), infobaseApp("ib-2")), null, "Proj"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertNotNull(res.errorJson);
+        assertTrue(res.errorJson.contains("2 infobase applications")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testServedDatabaseDirIsNotTrimmed() throws Exception
+    {
+        // A trailing blank can be part of a real directory name; every caller (get_event_log, the delete
+        // co-owner check) must see the same raw value, or two servers on "<dir> " stop looking shared.
+        IApplication server = serverApp("ServerApplication.Dev", "/data/ib "); //$NON-NLS-1$ //$NON-NLS-2$
+
+        Path dir = StandaloneServerSupport.servedDatabaseDirOrThrow(server);
+
+        assertNotNull(dir);
+        assertEquals("/data/ib ", dir.toString()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testServerApplicationLogDirKeepsTheTrailingBlankOfTheConfiguredPath() throws IOException
+    {
+        Path base = Files.createTempDirectory("evlog-wst-sp"); //$NON-NLS-1$
+        Path dbDir = base.resolve("ib "); //$NON-NLS-1$
+        Files.createDirectories(dbDir.resolve(EventLogLocator.LOG_DIR_NAME));
+
+        Resolution res = EventLogLocator.fromStandaloneServer(serverApp("ServerApplication.Dev", dbDir.toString())); //$NON-NLS-1$
+
+        assertNull("the log of the directory named with a trailing blank must be found", res.getError()); //$NON-NLS-1$
+        assertEquals(dbDir.resolve(EventLogLocator.LOG_DIR_NAME).toAbsolutePath(), res.getLogDir().toAbsolutePath());
     }
 
     @Test

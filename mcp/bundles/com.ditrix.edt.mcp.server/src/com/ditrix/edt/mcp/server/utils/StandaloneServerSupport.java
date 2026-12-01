@@ -1069,6 +1069,9 @@ public final class StandaloneServerSupport
      * {@code delete_infobase}, the branch-binding check and {@code get_event_log}). The caller has
      * already established that the application is of type {@link #WST_SERVER_APP_TYPE}.
      *
+     * <p>The configured path is NOT trimmed: a trailing blank can be part of a real directory name, and
+     * every caller must compare the very same raw value (a trimmed one would hide a shared directory).
+     *
      * @param app the standalone-server application (never {@code null})
      * @return the served database directory, or {@code null} ONLY for an RDBMS-backed server
      * @throws ReflectiveOperationException when the platform accessors could not be invoked
@@ -1091,7 +1094,7 @@ public final class StandaloneServerSupport
         {
             throw new IllegalStateException("the file-backed server names no directory"); //$NON-NLS-1$
         }
-        return Paths.get(dir.trim());
+        return Paths.get(dir);
     }
 
     /**

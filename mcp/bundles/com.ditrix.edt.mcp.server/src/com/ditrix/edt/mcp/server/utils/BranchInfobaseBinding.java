@@ -309,7 +309,9 @@ public final class BranchInfobaseBinding
     {
         try
         {
-            return StandaloneServerSupport.servedDatabaseDirOrThrow(application);
+            Path dir = StandaloneServerSupport.servedDatabaseDirOrThrow(application);
+            // Trimmed here like the file-infobase directory above: this check always compared trimmed paths.
+            return dir == null ? null : Paths.get(dir.toString().trim());
         }
         catch (Exception e) // NOSONAR an unknown directory proves nothing - the UUID rule alone decides
         {
