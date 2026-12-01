@@ -31,7 +31,6 @@ public class UnknownOwnershipIT
     private static final String SHARED = "SharedProject"; //$NON-NLS-1$
     private static final String WORKSPACE_A = "C:/workspaces/a"; //$NON-NLS-1$
     private static final String WORKSPACE_B = "C:/workspaces/b"; //$NON-NLS-1$
-    private static final String ECHO = FakeBackend.TOOL_ECHO_PORT;
 
     @Rule
     public final Timeout globalTimeout = Timeout.seconds(60);
@@ -73,87 +72,388 @@ public class UnknownOwnershipIT
     public void aProjectOnlyCallIsRefusedWhileAnEdtThatMayHoldTheProjectDoesNotAnswerTheListing()
     {
         // B is too busy to list its projects; its /health still answers.
-        backendB.setFailingListProjects(true);
-        String status = call("router_refresh", new JsonObject()); //$NON-NLS-1$
+        backendB.listProjectsAnswers(FakeBackend.ListProjects.BUSY);
+        String status = call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
         assertTrue("the status names the EDT whose projects are unknown: " + status, //$NON-NLS-1$
             status.contains("\"unansweredBackends\":[" + backendB.getPort() + "]")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String refused = call(ECHO, project(SHARED));
+        String refused = call(FakeBackend.TOOL_ECHO_PORT, project(SHARED));
 
         assertTrue("refused, not routed to the one EDT known to hold it: " + refused, //$NON-NLS-1$
-            refused.contains("\"isError\":true")); //$NON-NLS-1$
-        assertTrue("the call reached no EDT", backendA.toolCallSessions(ECHO).isEmpty()); //$NON-NLS-1$
+            McpTestClient.isToolError(refused)); //$NON-NLS-1$
+        assertTrue("the call reached no EDT", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
         assertTrue("it says which EDT did not answer the project listing: " + refused, //$NON-NLS-1$
             refused.contains(String.valueOf(backendB.getPort())) && refused.contains("did not answer")); //$NON-NLS-1$
-        assertTrue("and what to do: " + refused, refused.contains("workspacePath")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("and what to do: " + refused, refused.contains(WorkspaceRouting.WORKSPACE_PATH)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void aListingRefusedAsARequestLeavesTheEdtsProjectsUnknownNotItsPluginUnsupported()
     {
-        for (int httpStatus : new int[] { 200, 503 })
+        for (FakeBackend.ListProjects refusal : new FakeBackend.ListProjects[] { FakeBackend.ListProjects.REFUSED, FakeBackend.ListProjects.UNAVAILABLE })
         {
             // Not a tool that ran and failed: the request itself is refused - with a JSON-RPC error under HTTP 200,
             // or with an HTTP failure and no JSON-RPC message at all.
-            backendB.setListProjectsRefusal(httpStatus);
-            String status = call("router_refresh", new JsonObject()); //$NON-NLS-1$
-            assertTrue("HTTP " + httpStatus + " - unknown, not an old plugin: " + status, //$NON-NLS-1$ //$NON-NLS-2$
+            backendB.listProjectsAnswers(refusal);
+            String status = call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+            assertTrue(refusal + " - unknown, not an old plugin: " + status, //$NON-NLS-1$
                 status.contains("\"unansweredBackends\":[" + backendB.getPort() + "]") //$NON-NLS-1$ //$NON-NLS-2$
                     && status.contains("\"unsupportedBackends\":[]")); //$NON-NLS-1$
 
-            String refused = call(ECHO, project(SHARED));
+            String refused = call(FakeBackend.TOOL_ECHO_PORT, project(SHARED));
 
-            assertTrue("HTTP " + httpStatus + " - refused, not routed: " + refused, //$NON-NLS-1$ //$NON-NLS-2$
-                refused.contains("\"isError\":true")); //$NON-NLS-1$
-            assertTrue("the call reached no EDT", backendA.toolCallSessions(ECHO).isEmpty()); //$NON-NLS-1$
+            assertTrue(refusal + " - refused, not routed: " + refused, //$NON-NLS-1$
+                McpTestClient.isToolError(refused)); //$NON-NLS-1$
+            assertTrue("the call reached no EDT", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
         }
+    }
+
+    @Test
+    public void aListingTheEdtRefusedIsQuotedAndWaitingIsNotPromised()
+    {
+        backendB.listProjectsAnswers(FakeBackend.ListProjects.BUSY);
+        String status = call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+        assertTrue("the status says why B's projects are unknown: " + status, //$NON-NLS-1$
+            status.contains("Not started: EDT is busy")); //$NON-NLS-1$
+
+        String refused = call(FakeBackend.TOOL_ECHO_PORT, project(SHARED));
+
+        assertTrue(refused, McpTestClient.isToolError(refused));
+        assertTrue("it quotes what B said: " + refused, refused.contains("Not started: EDT is busy")); //$NON-NLS-1$
+        assertFalse("B answered, so waiting is not promised to help: " + refused, //$NON-NLS-1$
+            refused.contains("repeat the call in a few seconds") || refused.contains("still starting")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void aListingThatTimesOutKeepsTheGuessThatWaitingHelps()
+    {
+        proxy.registry().discoveryTimeoutSeconds = 1;
+        backendB.setListProjectsDelayMillis(3_000);
+        call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+
+        String refused = call(FakeBackend.TOOL_ECHO_PORT, project(SHARED));
+
+        assertTrue(refused, McpTestClient.isToolError(refused));
+        assertTrue("B said nothing: " + refused, refused.contains("busy, or still starting") //$NON-NLS-1$ //$NON-NLS-2$
+            && refused.contains("repeat the call in a few seconds")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anEdtWithoutAMachineListBlocksProjectOnlyRoutingAndIsNamedInTheListing()
+    {
+        backendB.listProjectsAnswers(FakeBackend.ListProjects.LEGACY);
+        String status = call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+        assertTrue(status, status.contains("\"unsupportedBackends\":[" + backendB.getPort() + "]")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String refused = call(FakeBackend.TOOL_ECHO_PORT, project(SHARED));
+        JsonObject scoped = project(SHARED);
+        scoped.addProperty(WorkspaceRouting.WORKSPACE_PATH, WORKSPACE_A);
+        String routed = call(FakeBackend.TOOL_ECHO_PORT, scoped);
+        String listing = call(ProjectRouter.TOOL_LIST_PROJECTS, new JsonObject());
+
+        assertTrue("B may hold the project too: " + refused, McpTestClient.isToolError(refused)); //$NON-NLS-1$
+        assertTrue("it says what to do: " + refused, refused.contains("update the plugin") //$NON-NLS-1$ //$NON-NLS-2$
+            && refused.contains(WorkspaceRouting.WORKSPACE_PATH)); //$NON-NLS-1$
+        assertFalse("a named workspace still routes: " + routed, McpTestClient.isToolError(routed)); //$NON-NLS-1$
+        assertEquals(1, backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size());
+        assertTrue("the listing names the EDT whose projects it lacks: " + listing, //$NON-NLS-1$
+            listing.contains("EDT at :" + backendB.getPort() + " runs an EDT-MCP plugin version too old")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void anEdtThatDidNotAnswerItsListingIsAskedLast()
+    {
+        // A, on the lower port, takes longer to list its projects than the scan waits.
+        proxy.registry().discoveryTimeoutSeconds = 1;
+        backendA.setListProjectsDelayMillis(3_000);
+        call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+        int toolsListsOfA = backendA.toolsListCount();
+
+        RecordingExchange.post(session, McpTestClient.toolsListRequest("3")) //$NON-NLS-1$
+            .handledBy(handler);
+        String unscoped = call(FakeBackend.TOOL_ECHO_PORT, new JsonObject());
+        String listing = call(ProjectRouter.TOOL_LIST_PROJECTS, new JsonObject());
+
+        assertEquals("tools/list went to the EDT that answered", toolsListsOfA, backendA.toolsListCount()); //$NON-NLS-1$
+        assertFalse(unscoped, McpTestClient.isToolError(unscoped));
+        assertEquals("a call that names no project went to the EDT that answered", 1, //$NON-NLS-1$
+            backendB.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size());
+        assertTrue("the fan-out asked A with the short discovery timeout, not the call timeout: " + listing, //$NON-NLS-1$
+            listing.contains("EDT at :" + backendA.getPort() + " did not answer the project listing")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void aCallNamingTheWorkspaceOfAnEdtWhoseProjectsAreUnknownGoesToThatEdt()
+    {
+        // B's health probe times out on every scan, so its projects stay unknown; its /mcp still answers, the
+        // workspace check included.
+        FakeBackend.RequestGate release = backendB.holdHealth();
+        String answer;
+        try
+        {
+            call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+            JsonObject arguments = project(SHARED);
+            arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, WORKSPACE_B);
+            answer = call(FakeBackend.TOOL_ECHO_PORT, arguments);
+        }
+        finally
+        {
+            release.close();
+        }
+
+        assertFalse(answer, McpTestClient.isToolError(answer));
+        assertEquals("the named workspace's EDT served it", 1, backendB.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anEdtWhoseListIsCutOrUnsupportedCannotBeSelectedByTheWorkspaceItReportedBefore()
+    {
+        for (FakeBackend.ListProjects incomplete : new FakeBackend.ListProjects[] { FakeBackend.ListProjects.TRUNCATED,
+            FakeBackend.ListProjects.LEGACY })
+        {
+            // B reported its workspace with its first listing; now its listing gives none.
+            backendB.listProjectsAnswers(incomplete);
+            String status = call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+            String kind = incomplete == FakeBackend.ListProjects.TRUNCATED ? "truncatedBackends" : "unsupportedBackends"; //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(incomplete + ": " + status, status.contains("\"" + kind + "\":[" + backendB.getPort() + "]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertFalse(incomplete + " - no workspace the check could confirm is kept: " + status, //$NON-NLS-1$
+                status.contains(WORKSPACE_B));
+
+            JsonObject arguments = project(SHARED);
+            arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, WORKSPACE_B);
+            String refused = call(FakeBackend.TOOL_ECHO_PORT, arguments);
+
+            assertTrue(incomplete + ": " + refused, McpTestClient.isToolError(refused));
+            assertTrue(incomplete + " - not routed there: " + refused, //$NON-NLS-1$
+                refused.contains("No running EDT instance serves project")); //$NON-NLS-1$
+            assertTrue(incomplete + " - and it says why: " + refused, refused.contains("EDT at :" + backendB.getPort())); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue("the call reached no EDT", backendB.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+            backendB.listProjectsAnswers(FakeBackend.ListProjects.LISTS);
+            call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+        }
+    }
+
+    @Test
+    public void aWorkspaceCheckAnsweredWithACutOrUnsupportedListSaysSoAndSendsNothing()
+    {
+        String[][] cases = { { "TRUNCATED", "CUT by the output size cap", "shorten" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            { "LEGACY", "too old to list its projects", "update the plugin" } }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (String[] each : cases)
+        {
+            // The snapshot still holds B's workspace from its last answered listing; the check before the call meets
+            // a listing that gives none.
+            backendB.listProjectsAnswers(FakeBackend.ListProjects.valueOf(each[0]));
+            int scans = proxy.registry().scanCount();
+            JsonObject arguments = project(SHARED);
+            arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, WORKSPACE_B);
+
+            String refused = call(FakeBackend.TOOL_ECHO_PORT, arguments);
+
+            assertTrue(each[0] + ": " + refused, McpTestClient.isToolError(refused));
+            assertTrue(each[0] + ": " + refused, refused.contains("EDT at :" + backendB.getPort() //$NON-NLS-1$
+                + " did not confirm its workspace")); //$NON-NLS-1$
+            McpTestClient.assertNothingRan(refused);
+            assertTrue(each[0] + " - why: " + refused, refused.contains(each[1])); //$NON-NLS-1$
+            assertTrue(each[0] + " - what to do: " + refused, refused.contains(each[2])); //$NON-NLS-1$
+            assertFalse(each[0] + ": " + refused, refused.contains("reported: null")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue("the call was not sent", backendB.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+            assertEquals(each[0] + " - the EDT is there and answering: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void aCallNamingTheWorkspaceAnUnansweredEdtReportedIsNotSentToAnotherEdtNowOnItsPort()
+    {
+        FakeBackend.RequestGate release = backendB.holdHealth();
+        String refused;
+        try
+        {
+            // B's health probe times out: it stays live, its projects unknown, with the workspace it reported.
+            call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+            // Another EDT now answers on B's port, in another workspace.
+            backendB.setWorkspacePath("C:/workspaces/other"); //$NON-NLS-1$
+            backendB.invalidateSessions();
+            int scans = proxy.registry().scanCount();
+            JsonObject arguments = project(SHARED);
+            arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, WORKSPACE_B);
+
+            refused = call(FakeBackend.TOOL_ECHO_PORT, arguments);
+
+            assertEquals("an EDT that names another workspace is rescanned once", scans + 1, //$NON-NLS-1$
+                proxy.registry().scanCount());
+        }
+        finally
+        {
+            release.close();
+        }
+        assertTrue(refused, McpTestClient.isToolError(refused));
+        assertTrue("the mismatch is said: " + refused, refused.contains("no longer confirms workspacePath")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the call was not sent", backendB.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anEdtWhoseHealthAnswerIsLargerThanTheProxyReadsIsDropped()
+    {
+        // Both EDTs hold the project, so a call that names only the project is ambiguous.
+        assertTrue(McpTestClient.isToolError(call(FakeBackend.TOOL_ECHO_PORT, project(SHARED))));
+        backendB.setAnswerPadding(McpProxyHandler.MAX_BODY_BYTES);
+
+        String status = call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+        String answer = call(FakeBackend.TOOL_ECHO_PORT, project(SHARED));
+
+        assertFalse("B is dropped, not kept with its projects unknown: " + status, //$NON-NLS-1$
+            status.contains("\"unansweredBackends\":[" + backendB.getPort() + "]")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("the project is routable by name again: " + answer, McpTestClient.isToolError(answer)); //$NON-NLS-1$
+        assertEquals(1, backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size());
     }
 
     @Test
     public void anExplicitWorkspaceStillRoutesWhileAnotherEdtsProjectsAreUnknown()
     {
-        backendB.setFailingListProjects(true);
-        call("router_refresh", new JsonObject()); //$NON-NLS-1$
+        backendB.listProjectsAnswers(FakeBackend.ListProjects.BUSY);
+        call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
 
         JsonObject arguments = project(SHARED);
         arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, WORKSPACE_A);
-        String answer = call(ECHO, arguments);
+        String answer = call(FakeBackend.TOOL_ECHO_PORT, arguments);
 
-        assertFalse(answer, answer.contains("\"isError\":true")); //$NON-NLS-1$
-        assertEquals("the named workspace's EDT served it", 1, backendA.toolCallSessions(ECHO).size()); //$NON-NLS-1$
+        assertFalse(answer, McpTestClient.isToolError(answer)); //$NON-NLS-1$
+        assertEquals("the named workspace's EDT served it", 1, backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size()); //$NON-NLS-1$
     }
 
     @Test
     public void oneAnsweredListingMakesTheEdtsProjectsKnownAgain()
     {
-        backendB.setFailingListProjects(true);
-        call("router_refresh", new JsonObject()); //$NON-NLS-1$
-        assertTrue(call(ECHO, project(SHARED)).contains("\"isError\":true")); //$NON-NLS-1$
+        backendB.listProjectsAnswers(FakeBackend.ListProjects.BUSY);
+        call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+        assertTrue(McpTestClient.isToolError(call(FakeBackend.TOOL_ECHO_PORT, project(SHARED)))); //$NON-NLS-1$
 
         // B answers again, and it turns out not to hold the project.
         backendB.setProjects("OtherProject"); //$NON-NLS-1$
-        backendB.setFailingListProjects(false);
-        call("router_refresh", new JsonObject()); //$NON-NLS-1$
-        String answer = call(ECHO, project(SHARED));
+        backendB.listProjectsAnswers(FakeBackend.ListProjects.LISTS);
+        call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+        String answer = call(FakeBackend.TOOL_ECHO_PORT, project(SHARED));
 
-        assertFalse(answer, answer.contains("\"isError\":true")); //$NON-NLS-1$
-        assertEquals("routed to the one EDT that holds it", 1, backendA.toolCallSessions(ECHO).size()); //$NON-NLS-1$
+        assertFalse(answer, McpTestClient.isToolError(answer)); //$NON-NLS-1$
+        assertEquals("routed to the one EDT that holds it", 1, backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anEdtWhoseHealthProbeTimesOutOrIsNotOkKeepsItsProjectsUnknown()
+    {
+        // Both EDTs hold the project, so a call that names only the project is ambiguous.
+        assertTrue(McpTestClient.isToolError(call(FakeBackend.TOOL_ECHO_PORT, project(SHARED)))); //$NON-NLS-1$
+        FakeBackend.RequestGate release = backendB.holdHealth();
+        try
+        {
+            // B's port is open, but its /health does not answer in time - a GC pause, a busy EDT.
+            assertStillLiveWithUnknownProjects("a health probe that timed out");
+        }
+        finally
+        {
+            release.close();
+        }
+        backendB.setHealthStatus("starting"); //$NON-NLS-1$
+        assertStillLiveWithUnknownProjects("a health answer that is not ok");
+        assertTrue("the call reached no EDT", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anEdtThatWasNeverLiveIsNotRegisteredWhileItsHealthProbeTimesOutOrIsNotOk()
+    {
+        // A registry that has not seen B yet: only a backend that was live is kept with its projects unknown.
+        int port = backendB.getPort();
+        BackendRegistry fresh = new BackendRegistry(ProxyConfig.parse(new String[] { "--scan", port + "-" + port }, //$NON-NLS-1$ //$NON-NLS-2$
+            java.util.Map.of()));
+        try (FakeBackend.RequestGate held = backendB.holdHealth())
+        {
+            fresh.refresh();
+            assertTrue("a health probe that timed out registers nothing: " + fresh.live(), fresh.live().isEmpty()); //$NON-NLS-1$
+        }
+        backendB.setHealthStatus(Backend.HEALTH_STATUS_STARTING);
+        fresh.refresh();
+        assertTrue("an EDT still starting is not registered: " + fresh.live(), fresh.live().isEmpty()); //$NON-NLS-1$
+
+        backendB.setHealthStatus(Backend.HEALTH_STATUS_OK);
+        fresh.refresh();
+        assertEquals("once it is ok, it is", 1, fresh.live().size()); //$NON-NLS-1$
+    }
+
+    private void assertStillLiveWithUnknownProjects(String cause)
+    {
+        String status = call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+        assertTrue(cause + " leaves B live with its projects unknown: " + status, //$NON-NLS-1$
+            status.contains("\"unansweredBackends\":[" + backendB.getPort() + "]")); //$NON-NLS-1$ //$NON-NLS-2$
+        String refused = call(FakeBackend.TOOL_ECHO_PORT, project(SHARED));
+        assertTrue(cause + " - refused, not routed to the one EDT known to hold it: " + refused, //$NON-NLS-1$
+            McpTestClient.isToolError(refused)); //$NON-NLS-1$
     }
 
     @Test
     public void anEdtThatIsGoneDoesNotKeepTheRouteRefused()
     {
-        backendB.setFailingListProjects(true);
-        call("router_refresh", new JsonObject()); //$NON-NLS-1$
-        assertTrue(call(ECHO, project(SHARED)).contains("\"isError\":true")); //$NON-NLS-1$
+        backendB.listProjectsAnswers(FakeBackend.ListProjects.BUSY);
+        call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+        assertTrue(McpTestClient.isToolError(call(FakeBackend.TOOL_ECHO_PORT, project(SHARED)))); //$NON-NLS-1$
 
         stopQuietly(backendB);
         backendB = null;
-        call("router_refresh", new JsonObject()); //$NON-NLS-1$
-        String answer = call(ECHO, project(SHARED));
+        call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+        String answer = call(FakeBackend.TOOL_ECHO_PORT, project(SHARED));
 
-        assertFalse(answer, answer.contains("\"isError\":true")); //$NON-NLS-1$
-        assertEquals(1, backendA.toolCallSessions(ECHO).size());
+        assertFalse(answer, McpTestClient.isToolError(answer)); //$NON-NLS-1$
+        assertEquals(1, backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size());
+    }
+
+    @Test
+    public void aProjectListingWhileAnEdtOfTheSnapshotIsStoppedListsTheOthersAndNamesIt()
+    {
+        int stopped = backendB.getPort();
+        stopQuietly(backendB);
+        backendB = null;
+        int scans = proxy.registry().scanCount();
+
+        RecordingExchange listing = RecordingExchange.post(session,
+            McpTestClient.toolCallRequest("2", ProjectRouter.TOOL_LIST_PROJECTS, null)).handledBy(handler); //$NON-NLS-1$
+
+        assertEquals("a tool result, not an internal error", List.of(200), listing.headerWrites()); //$NON-NLS-1$
+        String answer = listing.body();
+        assertFalse(answer, McpTestClient.isToolError(answer));
+        assertTrue("the other EDT's projects: " + answer, answer.contains(SHARED)); //$NON-NLS-1$
+        assertTrue("it names the EDT whose projects are missing: " + answer, //$NON-NLS-1$
+            answer.contains("EDT at :" + stopped + " did not answer the project listing")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(answer, answer.contains("null")); //$NON-NLS-1$
+        assertEquals("a refused connection may be a gone EDT: one rescan", scans + 1, proxy.registry().scanCount()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anEdtWhosePortNowAnswersAsAnotherProgramIsDropped()
+    {
+        String[][] others = { { "404", "Not Found" }, { "200", "<html>a web server</html>" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            // A health endpoint of another program, with a status EDT never reports.
+            { "200", "{\"status\":\"UP\"}" }, //$NON-NLS-1$ //$NON-NLS-2$
+            // Another proxy took the port.
+            { "200", "{\"status\":\"ok\",\"role\":\"proxy\"}" } }; //$NON-NLS-1$ //$NON-NLS-2$
+        int routed = 0;
+        for (String[] other : others)
+        {
+            // Both EDTs hold the project, so a call that names only the project is ambiguous.
+            call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+            assertTrue(McpTestClient.isToolError(call(FakeBackend.TOOL_ECHO_PORT, project(SHARED)))); //$NON-NLS-1$
+
+            // EDT B exited and another program took its port.
+            backendB.answerHealthAsAnotherProgram(Integer.parseInt(other[0]), other[1]);
+            String status = call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+            String answer = call(FakeBackend.TOOL_ECHO_PORT, project(SHARED));
+
+            String cause = "HTTP " + other[0] + " " + other[1]; //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(cause + " - B is dropped, not kept with its projects unknown: " + status, //$NON-NLS-1$
+                status.contains("\"unansweredBackends\":[" + backendB.getPort() + "]")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(cause + " - the project is routable by name again: " + answer, //$NON-NLS-1$
+                McpTestClient.isToolError(answer));
+            assertEquals(cause, ++routed, backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size());
+            backendB.answerHealthAsAnotherProgram(0, null);
+        }
     }
 
     private static JsonObject project(String name)

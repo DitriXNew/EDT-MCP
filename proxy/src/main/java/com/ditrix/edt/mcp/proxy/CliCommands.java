@@ -102,11 +102,8 @@ public final class CliCommands
             return;
         }
 
-        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread thread = new Thread(r, "edt-mcp-proxy-refresh"); //$NON-NLS-1$
-            thread.setDaemon(true);
-            return thread;
-        });
+        ScheduledExecutorService scheduler =
+            Executors.newSingleThreadScheduledExecutor(DaemonThreads.named("edt-mcp-proxy-refresh")); //$NON-NLS-1$
         registry.startPeriodicRefresh(scheduler);
 
         Runnable shutdown = () -> {
@@ -174,7 +171,7 @@ public final class CliCommands
         }
         catch (IOException e)
         {
-            err.println("edt-mcp-proxy: could not read router status on :" + port + ": " + e.getMessage());
+            err.println("edt-mcp-proxy: could not read router status on :" + port + ": " + Backend.describe(e));
             return 1;
         }
         catch (InterruptedException e)
@@ -234,7 +231,7 @@ public final class CliCommands
         }
         catch (IOException e)
         {
-            err.println(unreachableMessage(port) + " (" + e.getMessage() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+            err.println(unreachableMessage(port) + " (" + Backend.describe(e) + ")"); //$NON-NLS-1$ //$NON-NLS-2$
             return 1;
         }
         catch (InterruptedException e)
@@ -300,7 +297,7 @@ public final class CliCommands
                 return false;
             }
             JsonObject body = Json.parseObject(response.body());
-            return body != null && "ok".equals(Json.str(body, "status")); //$NON-NLS-1$ //$NON-NLS-2$
+            return body != null && Backend.HEALTH_STATUS_OK.equals(Json.str(body, Backend.HEALTH_KEY_STATUS));
         }
         catch (IOException e)
         {
@@ -327,7 +324,7 @@ public final class CliCommands
         String token = options.token;
 
         HttpResponse<String> initResponse = post(client, mcpUri, null,
-            McpRequests.request(1, McpWire.METHOD_INITIALIZE, McpRequests.initializeParams(CLIENT_NAME)), token);
+            JsonRpc.request(1, McpWire.METHOD_INITIALIZE, McpRequests.initializeParams(CLIENT_NAME)), token);
         if (initResponse.statusCode() != 200)
         {
             return null;
@@ -342,7 +339,7 @@ public final class CliCommands
         {
             post(client, mcpUri, sessionId, McpRequests.initializedNotification(), token);
 
-            HttpResponse<String> statusResponse = post(client, mcpUri, sessionId, McpRequests.request(2,
+            HttpResponse<String> statusResponse = post(client, mcpUri, sessionId, JsonRpc.request(2,
                 McpWire.METHOD_TOOLS_CALL, McpRequests.toolCallParams(ProjectRouter.TOOL_ROUTER_STATUS, null)), token);
             if (statusResponse.statusCode() != 200)
             {

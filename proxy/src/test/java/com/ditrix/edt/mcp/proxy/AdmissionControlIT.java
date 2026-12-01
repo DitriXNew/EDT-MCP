@@ -79,7 +79,7 @@ public class AdmissionControlIT
     }
 
     @Test
-    public void aQuietPoolIsNotOverloadedAndASaturatedOneIs()
+    public void aQuietPoolIsNotOverloadedAndASaturatedOneIs() throws InterruptedException
     {
         McpProxyHandler handler = newHandler();
         handler.setWorkerPool(saturate(0));
@@ -107,7 +107,7 @@ public class AdmissionControlIT
         fixture.handler().setWorkerPool(saturate(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS + 1));
 
         HttpResponse<String> response = post(fixture.port(),
-            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}"); //$NON-NLS-1$
+            McpTestClient.initializeRequest(new JsonObject()));
 
         assertEquals("an overloaded proxy sheds with 503, not by dropping the connection", //$NON-NLS-1$
             503, response.statusCode());
@@ -133,21 +133,21 @@ public class AdmissionControlIT
         assertEquals("a transport error is opaque to the agent; a tool result is read: " + refused.body(), //$NON-NLS-1$
             200, refused.statusCode());
         JsonObject result = JsonParser.parseString(refused.body()).getAsJsonObject().getAsJsonObject("result"); //$NON-NLS-1$
-        assertTrue(refused.body(), result.get("isError").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(refused.body(), McpTestClient.isToolError(refused.body()));
         String text = result.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("it says the call never ran and a retry is safe: " + text, //$NON-NLS-1$
-            text.contains("did not forward") && text.contains("safe")); //$NON-NLS-1$ //$NON-NLS-2$
+            text.contains(McpProxyHandler.CALL_NOT_SENT) && text.contains("safe")); //$NON-NLS-1$
         assertFalse(result.getAsJsonObject("structuredContent").get("success").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
 
         // Framed as the client asked, and without the structured payload its session opted out of.
         HttpResponse<String> streamed = withoutStructuredContent.send(toolCall);
         assertEquals(200, streamed.statusCode());
         assertTrue(streamed.body(), streamed.body().startsWith("event: message")); //$NON-NLS-1$
-        assertTrue(streamed.body(), streamed.body().contains("\"isError\":true")); //$NON-NLS-1$
+        assertTrue(streamed.body(), McpTestClient.isToolError(streamed.body())); //$NON-NLS-1$
         assertFalse(streamed.body(), streamed.body().contains("structuredContent")); //$NON-NLS-1$
 
         HttpResponse<String> other =
-            client.send(McpTestClient.requestMessage("8", "tools/list", null), McpTestClient.ACCEPT_JSON); //$NON-NLS-1$ //$NON-NLS-2$
+            client.send(McpTestClient.toolsListRequest("8"), McpTestClient.ACCEPT_JSON); //$NON-NLS-1$
         assertEquals("every other method keeps the transport refusal", 503, other.statusCode()); //$NON-NLS-1$
         assertEquals(RETRY_AFTER, other.headers().firstValue("Retry-After").orElse(null)); //$NON-NLS-1$
     }
@@ -176,7 +176,7 @@ public class AdmissionControlIT
      * A single-threaded pool carrying exactly {@code depth} blocked/queued tasks, so
      * {@code active + queued} equals {@code depth} until {@link #release} is counted down.
      */
-    private ThreadPoolExecutor saturate(int depth)
+    private ThreadPoolExecutor saturate(int depth) throws InterruptedException
     {
         if (saturated != null)
         {
@@ -185,16 +185,8 @@ public class AdmissionControlIT
         saturated = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>());
         for (int i = 0; i < depth; i++)
         {
-            saturated.execute(() -> {
-                try
-                {
-                    release.await();
-                }
-                catch (InterruptedException e)
-                {
-                    Thread.currentThread().interrupt();
-                }
-            });
+            // Held until tearDown, which comes before the test's own timeout.
+            saturated.execute(() -> Await.quietly(release, 60_000));
         }
         awaitDepth(depth);
         return saturated;
@@ -205,19 +197,10 @@ public class AdmissionControlIT
      * the worker thread has picked its task up, and {@code getActiveCount} would otherwise be
      * read in that gap and make this test flaky in the direction of a false PASS.
      */
-    private void awaitDepth(int depth)
+    private void awaitDepth(int depth) throws InterruptedException
     {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (saturated.getActiveCount() + saturated.getQueue().size() != depth)
-        {
-            if (System.nanoTime() > deadline)
-            {
-                throw new IllegalStateException("pool never reached depth " + depth //$NON-NLS-1$
-                    + " (active=" + saturated.getActiveCount() //$NON-NLS-1$
-                    + ", queued=" + saturated.getQueue().size() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            Thread.onSpinWait();
-        }
+        Await.until("the pool reaches depth " + depth, //$NON-NLS-1$
+            () -> saturated.getActiveCount() + saturated.getQueue().size() == depth);
     }
 
     private static HttpResponse<String> post(int port, String body) throws Exception

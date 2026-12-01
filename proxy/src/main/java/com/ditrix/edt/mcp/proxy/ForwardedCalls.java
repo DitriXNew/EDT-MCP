@@ -30,12 +30,9 @@ final class ForwardedCalls
         /** Set when the proxy stops waiting on the call; read by a cancellation relay waiting in its pool. */
         private volatile boolean closed;
         private boolean sent;
+        /** A cancellation of the sent call is on its way to the backend, or got there. */
+        private boolean relayed;
         private String backendSession;
-
-        Call(Backend backend)
-        {
-            this.backend = backend;
-        }
 
         @Override
         public synchronized void beforeAttempt() throws Backend.CancelledBeforeSendException
@@ -156,7 +153,16 @@ final class ForwardedCalls
         /** @return whether the call is still running: a cancellation for a finished one must not be sent */
         boolean stillOpen()
         {
-            return call == null || !call.closed;
+            return !call.closed;
+        }
+
+        /** The cancellation was not taken for sending: the client may cancel the call again. */
+        void relayRefused()
+        {
+            synchronized (call)
+            {
+                call.relayed = false;
+            }
         }
     }
 
@@ -164,16 +170,15 @@ final class ForwardedCalls
         new CancellationSlots<>(WireIds.MAX_MARK_KEY_CHARS, System::currentTimeMillis);
 
     /**
-     * Opens a forwarded call.
+     * Opens a call before its route is known; {@link Call#handOff} names its backend once it is.
      *
      * @param proxySession the client's proxy session
      * @param id the request id
-     * @param backend the backend it goes to
      * @return the call, or {@code null} when its session already cancelled it: it must not be forwarded
      */
-    Call open(String proxySession, JsonElement id, Backend backend)
+    Call open(String proxySession, JsonElement id)
     {
-        Call call = new Call(backend);
+        Call call = new Call();
         return slots.register(proxySession, WireIds.key(id), call) ? call : null;
     }
 
@@ -212,17 +217,22 @@ final class ForwardedCalls
         String session;
         Runnable end;
         Backend backendOfTarget;
+        boolean relay;
         synchronized (target)
         {
-            if (target.cancelled)
+            sent = target.sent;
+            session = target.backendSession;
+            // A session-less backend cannot tell clients apart: a cancellation sent there could end another
+            // client's call with the same id, so it is not forwarded.
+            relay = sent && session != null;
+            if (relay ? target.relayed : target.cancelled)
             {
-                // Already forwarded once (or refused at send): a repeat adds nothing, and the relay keeps at
-                // most one notification per running call.
+                // Forwarded once already (or ended locally): a repeat adds nothing, and the relay keeps at most one
+                // notification per running call. One the relay could not take is not forwarded: it may be repeated.
                 return null;
             }
             target.cancelled = true;
-            sent = target.sent;
-            session = target.backendSession;
+            target.relayed = relay;
             end = sent ? null : target.onCancel;
             backendOfTarget = target.backend;
         }
@@ -232,9 +242,7 @@ final class ForwardedCalls
             // now, while that work finishes.
             end.run();
         }
-        // A session-less backend cannot tell clients apart: a cancellation sent there could end another
-        // client's call with the same id, so it is not forwarded.
-        return sent && session != null ? new Target(backendOfTarget, session, target) : null;
+        return relay ? new Target(backendOfTarget, session, target) : null;
     }
 
     /**
@@ -251,5 +259,11 @@ final class ForwardedCalls
     int markCount()
     {
         return slots.markCount();
+    }
+
+    /** @return how many calls are open: their handler has not finished with them */
+    int openCount()
+    {
+        return slots.registeredCount();
     }
 }

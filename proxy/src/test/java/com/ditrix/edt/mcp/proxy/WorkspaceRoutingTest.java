@@ -19,17 +19,17 @@ public class WorkspaceRoutingTest
     {
         String path = "C:\\Work\\Workspace | branch";
         JsonObject payload = Json.parseObject("{\"success\":true,\"projects\":[{\"name\":\"ERP\"}]}");
-        payload.addProperty("workspacePath", path);
+        payload.addProperty(WorkspaceRouting.WORKSPACE_PATH, path);
         JsonObject result = new JsonObject();
-        result.add("content", FanOut.textContent(payload.toString()));
-        assertEquals(path, WorkspaceRouting.workspacePath(ProjectListing.ofResult(result).payload()));
+        result.add("content", JsonRpc.textContent(payload.toString()));
+        assertEquals(path, ProjectListing.ofResult(result).workspacePath());
         JsonObject envelope = new JsonObject();
         envelope.add("result", result);
-        JsonObject merged = Json.parseObject(FanOut.mergeListProjects(List.of(envelope.toString()), 1, true));
+        JsonObject merged = Json.parseObject(FanOutTest.merge(List.of(envelope.toString()), 1, true));
         JsonObject textPayload = Json.parseObject(merged.getAsJsonObject("result").getAsJsonArray("content")
             .get(0).getAsJsonObject().get("text").getAsString());
         assertEquals(path, textPayload.getAsJsonArray("projects").get(0).getAsJsonObject()
-            .get("workspacePath").getAsString());
+            .get(WorkspaceRouting.WORKSPACE_PATH).getAsString());
     }
 
     @Test
@@ -39,13 +39,13 @@ public class WorkspaceRoutingTest
             + "\"workspacePath\":\"/first\",\"projects\":[{\"name\":\"ERP\"}]}}}");
         JsonObject legacy = Json.parseObject("{\"result\":{\"structuredContent\":{\"success\":true,"
             + "\"projects\":[{\"name\":\"ERP\",\"workspacePath\":\"/stale\"}]}}}");
-        JsonObject merged = Json.parseObject(FanOut.mergeListProjects(
+        JsonObject merged = Json.parseObject(FanOutTest.merge(
             List.of(modern.toString(), legacy.toString()), 1, true));
         JsonObject payload = merged.getAsJsonObject("result").getAsJsonObject("structuredContent");
-        assertFalse(payload.has("workspacePath"));
+        assertFalse(payload.has(WorkspaceRouting.WORKSPACE_PATH));
         JsonArray projects = payload.getAsJsonArray("projects");
-        assertEquals("/first", projects.get(0).getAsJsonObject().get("workspacePath").getAsString());
-        assertFalse(projects.get(1).getAsJsonObject().has("workspacePath"));
+        assertEquals("/first", projects.get(0).getAsJsonObject().get(WorkspaceRouting.WORKSPACE_PATH).getAsString());
+        assertFalse(projects.get(1).getAsJsonObject().has(WorkspaceRouting.WORKSPACE_PATH));
     }
 
     @Test
@@ -54,10 +54,10 @@ public class WorkspaceRoutingTest
         String raw = " {\"params\":{\"arguments\":{\"projectName\":\"ERP\",\"options\":{\"x\":7}}}} ";
         JsonObject request = Json.parseObject(raw);
         assertSame(raw, WorkspaceRouting.backendRequest(raw, request));
-        WorkspaceRouting.arguments(request).addProperty("workspacePath", "/selected");
+        WorkspaceRouting.arguments(request).addProperty(WorkspaceRouting.WORKSPACE_PATH, "/selected");
         JsonObject stripped = Json.parseObject(WorkspaceRouting.backendRequest(request.toString(), request));
         assertEquals(Json.parseObject(raw), stripped);
-        assertTrue("the caller's request stays intact", WorkspaceRouting.arguments(request).has("workspacePath"));
+        assertTrue("the caller's request stays intact", WorkspaceRouting.arguments(request).has(WorkspaceRouting.WORKSPACE_PATH));
     }
 
     @Test
@@ -67,10 +67,10 @@ public class WorkspaceRoutingTest
         for (var invalid : List.of(new JsonPrimitive(12), new JsonPrimitive(true), new JsonPrimitive(" "),
             new JsonObject()))
         {
-            object.add("workspacePath", invalid);
+            object.add(WorkspaceRouting.WORKSPACE_PATH, invalid);
             assertNull(WorkspaceRouting.workspacePath(object));
         }
-        object.addProperty("workspacePath", " /exact/case ");
+        object.addProperty(WorkspaceRouting.WORKSPACE_PATH, " /exact/case ");
         assertEquals(" /exact/case ", WorkspaceRouting.workspacePath(object));
     }
 

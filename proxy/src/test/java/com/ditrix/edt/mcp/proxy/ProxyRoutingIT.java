@@ -6,9 +6,12 @@
 
 package com.ditrix.edt.mcp.proxy;
 
+import static com.ditrix.edt.mcp.proxy.McpTestClient.isToolError;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.projectArgs;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.structuredContent;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.toolNames;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
@@ -20,7 +23,6 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -58,11 +60,11 @@ public class ProxyRoutingIT
     /** The fake's routing-proof tool: its result contains the owning backend's port. */
     static final String TOOL_ECHO_PORT = FakeBackend.TOOL_ECHO_PORT;
     /** The fanned-out tool: merged across every live backend. */
-    static final String TOOL_LIST_PROJECTS = "list_projects"; //$NON-NLS-1$
+    static final String TOOL_LIST_PROJECTS = ProjectRouter.TOOL_LIST_PROJECTS;
     /** Proxy-self tool: registry snapshot. */
-    static final String TOOL_ROUTER_STATUS = "router_status"; //$NON-NLS-1$
+    static final String TOOL_ROUTER_STATUS = ProjectRouter.TOOL_ROUTER_STATUS;
     /** Proxy-self tool: forced registry rescan. */
-    static final String TOOL_ROUTER_REFRESH = "router_refresh"; //$NON-NLS-1$
+    static final String TOOL_ROUTER_REFRESH = ProjectRouter.TOOL_ROUTER_REFRESH;
 
     /** Hard cap per test so a transport hang fails fast instead of wedging the build. */
     @Rule
@@ -239,9 +241,8 @@ public class ProxyRoutingIT
         McpTestClient optedOut = new McpTestClient(proxy.port());
         optedOut.handshake(McpTestClient.structuredContentOptOut());
 
-        JsonObject args = new JsonObject();
-        args.addProperty("projectName", PROJECT_A); //$NON-NLS-1$
-        JsonObject response = optedOut.callTool("echo_port", args); //$NON-NLS-1$
+        JsonObject args = projectArgs(PROJECT_A);
+        JsonObject response = optedOut.callTool(TOOL_ECHO_PORT, args);
 
         assertFalse("the routed call must still succeed: " + response, isToolError(response)); //$NON-NLS-1$
         JsonObject result = response.getAsJsonObject("result"); //$NON-NLS-1$
@@ -254,7 +255,7 @@ public class ProxyRoutingIT
 
         // No regression for everyone else: a client that did not opt out still gets the field.
         assertTrue("a default client must still receive structuredContent", //$NON-NLS-1$
-            client.callTool("echo_port", args).getAsJsonObject("result").has("structuredContent")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            client.callTool(TOOL_ECHO_PORT, args).getAsJsonObject("result").has("structuredContent")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -348,7 +349,7 @@ public class ProxyRoutingIT
     @Test
     public void testToolsListContainsFakeAndRouterTools() throws Exception
     {
-        JsonObject response = client.request("tools/list", new JsonObject()); //$NON-NLS-1$
+        JsonObject response = client.listTools();
         Set<String> names = toolNames(response);
         assertTrue("tools/list must contain router_status: " + names, names.contains(TOOL_ROUTER_STATUS)); //$NON-NLS-1$
         assertTrue("tools/list must contain router_refresh: " + names, names.contains(TOOL_ROUTER_REFRESH)); //$NON-NLS-1$
@@ -398,112 +399,10 @@ public class ProxyRoutingIT
         return ports;
     }
 
-    /**
-     * Builds a {@code tools/call} arguments object holding only {@code projectName}.
-     *
-     * @param projectName the project to route by
-     * @return the arguments object
-     */
-    static JsonObject projectArgs(String projectName)
-    {
-        return McpTestClient.projectArgs(projectName);
-    }
-
     static void assertPort(int expected, JsonObject response)
     {
         assertFalse(response.toString(), isToolError(response));
         assertEquals(expected, structuredContent(response).get("port").getAsInt());
-    }
-
-    /**
-     * Tells whether the response carries the plugin's ToolResult-error shape
-     * ({@code result.isError == true}).
-     *
-     * @param response the parsed JSON-RPC response
-     * @return {@code true} for a tool-level error response
-     */
-    static boolean isToolError(JsonObject response)
-    {
-        if (!response.has("result") || !response.get("result").isJsonObject()) //$NON-NLS-1$ //$NON-NLS-2$
-        {
-            return false;
-        }
-        JsonObject result = response.getAsJsonObject("result"); //$NON-NLS-1$
-        return result.has("isError") && result.get("isError").getAsBoolean(); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    /**
-     * Collects every human-readable error channel of a JSON-RPC response into one searchable
-     * string: {@code result.content[*].text}, {@code result.structuredContent} and the
-     * top-level {@code error} envelope. Message-content assertions run against this, so a
-     * test stays valid whichever channel the proxy used for the given failure class.
-     *
-     * @param response the parsed JSON-RPC response
-     * @return the concatenated error text (possibly empty, never {@code null})
-     */
-    static String errorText(JsonObject response)
-    {
-        StringBuilder text = new StringBuilder();
-        if (response.has("result") && response.get("result").isJsonObject()) //$NON-NLS-1$ //$NON-NLS-2$
-        {
-            JsonObject result = response.getAsJsonObject("result"); //$NON-NLS-1$
-            if (result.has("content") && result.get("content").isJsonArray()) //$NON-NLS-1$ //$NON-NLS-2$
-            {
-                for (JsonElement item : result.getAsJsonArray("content")) //$NON-NLS-1$
-                {
-                    if (item.isJsonObject() && item.getAsJsonObject().has("text")) //$NON-NLS-1$
-                    {
-                        text.append(item.getAsJsonObject().get("text").getAsString()).append('\n'); //$NON-NLS-1$
-                    }
-                }
-            }
-            if (result.has("structuredContent")) //$NON-NLS-1$
-            {
-                text.append(result.get("structuredContent")).append('\n'); //$NON-NLS-1$
-            }
-        }
-        if (response.has("error")) //$NON-NLS-1$
-        {
-            text.append(response.get("error")).append('\n'); //$NON-NLS-1$
-        }
-        return text.toString();
-    }
-
-    /**
-     * Returns {@code result.structuredContent} of a {@code tools/call} response, failing the
-     * test when it is absent or not an object.
-     *
-     * @param response the parsed JSON-RPC response
-     * @return the structured content object
-     */
-    static JsonObject structuredContent(JsonObject response)
-    {
-        JsonObject result = response.getAsJsonObject("result"); //$NON-NLS-1$
-        assertNotNull("response must carry a result: " + response, result); //$NON-NLS-1$
-        JsonElement structured = result.get("structuredContent"); //$NON-NLS-1$
-        assertNotNull("result must carry structuredContent: " + result, structured); //$NON-NLS-1$
-        assertTrue("structuredContent must be a JSON object: " + structured, structured.isJsonObject()); //$NON-NLS-1$
-        return structured.getAsJsonObject();
-    }
-
-    /**
-     * Extracts the tool names of a {@code tools/list} JSON-RPC response.
-     *
-     * @param toolsListResponse the parsed JSON-RPC response
-     * @return the tool names, in listing order
-     */
-    static Set<String> toolNames(JsonObject toolsListResponse)
-    {
-        JsonObject result = toolsListResponse.getAsJsonObject("result"); //$NON-NLS-1$
-        assertNotNull("tools/list must carry a result: " + toolsListResponse, result); //$NON-NLS-1$
-        assertTrue("tools/list result must carry a tools array: " + result, //$NON-NLS-1$
-            result.has("tools") && result.get("tools").isJsonArray()); //$NON-NLS-1$ //$NON-NLS-2$
-        Set<String> names = new LinkedHashSet<>();
-        for (JsonElement tool : result.getAsJsonArray("tools")) //$NON-NLS-1$
-        {
-            names.add(tool.getAsJsonObject().get("name").getAsString()); //$NON-NLS-1$
-        }
-        return names;
     }
 
     /**
@@ -521,22 +420,24 @@ public class ProxyRoutingIT
     {
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
         URI uri = URI.create("http://127.0.0.1:" + port + "/health"); //$NON-NLS-1$ //$NON-NLS-2$
-        long deadline = System.currentTimeMillis() + timeoutMillis;
-        while (System.currentTimeMillis() < deadline)
-        {
+        Await.until("port :" + port + " stops answering /health", timeoutMillis, () -> { //$NON-NLS-1$ //$NON-NLS-2$
             try
             {
                 client.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(1)).GET().build(),
                     HttpResponse.BodyHandlers.discarding());
-                Thread.sleep(200);
+                return false;
             }
             catch (IOException expected)
             {
-                return;
+                return true;
             }
-        }
-        throw new AssertionError("port :" + port + " kept answering /health past the " + timeoutMillis //$NON-NLS-1$ //$NON-NLS-2$
-            + "ms timeout"); //$NON-NLS-1$
+            catch (InterruptedException e)
+            {
+                // Kept for Await, whose next sleep throws it.
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        });
     }
 
     /**
@@ -558,6 +459,42 @@ public class ProxyRoutingIT
         catch (RuntimeException e)
         {
             // already stopped - nothing to clean up
+        }
+    }
+
+    /**
+     * The fixture of the tests that follow a call from its client to its EDT and back: two EDTs that, like the plugin,
+     * issue every client a session of its own - A on the lower port with {@link #PROJECT_A}, B with
+     * {@link #PROJECT_B} - behind one proxy that scanned them once.
+     */
+    public abstract static class TwoEdts
+    {
+        @Rule
+        public final Timeout globalTimeout = Timeout.seconds(60);
+
+        FakeBackend backendA;
+        FakeBackend backendB;
+        ProxyFixture proxy;
+
+        @Before
+        public void startEdtsAndProxy() throws Exception
+        {
+            int[] ports = reserveFreePorts(2);
+            backendA = FakeBackend.startedWithOwnSessions(ports[0], PROJECT_A);
+            backendB = FakeBackend.startedWithOwnSessions(ports[1], PROJECT_B);
+            proxy = new ProxyFixture(ports[0], ports[1]);
+            proxy.start();
+        }
+
+        @After
+        public void stopProxyAndEdts()
+        {
+            if (proxy != null)
+            {
+                proxy.stop();
+            }
+            stopQuietly(backendA);
+            stopQuietly(backendB);
         }
     }
 

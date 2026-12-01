@@ -54,18 +54,6 @@ public final class RouterTools
     }
 
     /**
-     * The two router tool descriptors as a JSON array fragment, each with a name, a
-     * description, and a no-parameter object {@code inputSchema} — the same descriptor shape
-     * the plugin emits in {@code tools/list}.
-     *
-     * @return the serialized JSON array of the two descriptors
-     */
-    public static String toolsListInjection()
-    {
-        return Json.compact(descriptorsArray());
-    }
-
-    /**
      * Appends the two router tool descriptors to {@code result.tools} of a backend's
      * {@code tools/list} JSON-RPC response. Defensive: an unparseable response, a response
      * without a {@code result} object, or a response that already contains the router tools
@@ -125,23 +113,10 @@ public final class RouterTools
     }
 
     /**
-     * Builds the {@code router_status} tools/call response: the live backends with the
-     * projects each serves, the duplicate projects, the last registry refresh time, the
-     * proxy port, and the scanned port range.
-     *
-     * @param registry the backend registry to report on
-     * @param requestId the JSON-RPC request id to echo
-     * @return the serialized JSON-RPC tools/call response
-     */
-    public static String routerStatus(BackendRegistry registry, Object requestId)
-    {
-        return routerStatus(registry, requestId, true);
-    }
-
-    /**
-     * As {@link #routerStatus(BackendRegistry, Object)}, but able to suppress
-     * {@code structuredContent} for a client that declared it cannot accept it. The payload is then
-     * delivered as TEXT, exactly like a backend answers such a client.
+     * Builds the {@code router_status} tools/call response: the live backends with the projects each serves, the
+     * duplicate projects, why the projects of a backend are unknown, the last registry refresh time, the proxy
+     * port, and the scanned port range. For a client that declared it cannot accept {@code structuredContent} the
+     * payload is delivered as TEXT, exactly like a backend answers such a client.
      *
      * @param registry the backend registry to describe
      * @param requestId the id to write into the envelope
@@ -152,15 +127,10 @@ public final class RouterTools
         boolean allowStructuredContent)
     {
         JsonArray backends = new JsonArray();
-        // One read of the registry: the backends, the duplicates among them and the unanswered ones describe
-        // the same snapshot.
+        // One read of the registry: the backends, the duplicates among them and why a backend cannot be routed
+        // all describe the same snapshot.
         List<BackendRegistry.BackendView> views = registry.backendViews();
         Map<String, List<Integer>> duplicates = BackendRegistry.duplicateProjects(views);
-        JsonArray unansweredJson = new JsonArray();
-        for (Integer port : BackendRegistry.unanswered(views))
-        {
-            unansweredJson.add(port);
-        }
         for (BackendRegistry.BackendView view : views)
         {
             JsonObject backend = new JsonObject();
@@ -201,49 +171,43 @@ public final class RouterTools
         structured.add("backends", backends); //$NON-NLS-1$
         // Live backends whose plugin does not support list_projects(format=json): their projects are
         // not routable, so an operator must see them here and not just in the log.
-        JsonArray unsupportedJson = new JsonArray();
-        BackendRegistry.UnroutableBackends unroutable = registry.unroutableBackends();
-        for (Integer port : unroutable.unsupported())
-        {
-            unsupportedJson.add(port);
-        }
-        structured.add("unsupportedBackends", unsupportedJson); //$NON-NLS-1$
-        JsonArray truncatedJson = new JsonArray();
-        for (Integer port : unroutable.truncated())
-        {
-            truncatedJson.add(port);
-        }
+        structured.add("unsupportedBackends", portsJson(views, BackendRegistry.Listing.UNSUPPORTED)); //$NON-NLS-1$
         // Reported apart from unsupportedBackends: the plugin there is CURRENT, its answer was cut by
         // the output size cap, and the fix is a smaller project list rather than an upgrade.
-        structured.add("truncatedBackends", truncatedJson); //$NON-NLS-1$
+        structured.add("truncatedBackends", portsJson(views, BackendRegistry.Listing.TRUNCATED)); //$NON-NLS-1$
         // A third cause, and a passing one: the EDT did not answer the project listing, so the proxy does not
-        // know its projects and refuses to route a call that names only a project. Read with the backends above.
-        structured.add("unansweredBackends", unansweredJson); //$NON-NLS-1$
+        // know its projects and refuses to route a call that names only a project.
+        structured.add("unansweredBackends", portsJson(views, BackendRegistry.Listing.UNANSWERED)); //$NON-NLS-1$
+        // Why each of them cannot be routed by project, by port: what the EDT said, or that it said nothing.
+        JsonObject reasons = new JsonObject();
+        for (BackendRegistry.BackendView view : views)
+        {
+            if (view.unknown() != null)
+            {
+                reasons.addProperty(Integer.toString(view.backend().getPort()), view.unknown().text());
+            }
+        }
+        structured.add("projectsUnknownReasons", reasons); //$NON-NLS-1$
         structured.add("duplicates", duplicatesJson); //$NON-NLS-1$
         structured.addProperty("lastRefreshMs", registry.lastRefreshMillis()); //$NON-NLS-1$
         structured.addProperty("scanRange", //$NON-NLS-1$
             cfg != null ? cfg.scanFrom + "-" + cfg.scanTo : ""); //$NON-NLS-1$ //$NON-NLS-2$
 
-        return toolCallSuccess(structured, "OK - backends: " + backends.size(), requestId, //$NON-NLS-1$
+        return JsonRpc.toolResult(structured, "OK - backends: " + backends.size(), requestId, //$NON-NLS-1$
             allowStructuredContent);
     }
 
-    /**
-     * Handles {@code router_refresh}: rescans the port range (rebuilding the routing table)
-     * and returns the fresh {@link #routerStatus} payload.
-     *
-     * @param registry the backend registry to refresh and report on
-     * @param requestId the JSON-RPC request id to echo
-     * @return the serialized JSON-RPC tools/call response
-     */
-    public static String routerRefresh(BackendRegistry registry, Object requestId)
+    /** The ports, among the backends of one read, whose project listing ended one way. */
+    private static JsonArray portsJson(List<BackendRegistry.BackendView> views, BackendRegistry.Listing listing)
     {
-        return routerRefresh(registry, requestId, true);
+        JsonArray ports = new JsonArray();
+        BackendRegistry.portsWith(views, listing).forEach(ports::add);
+        return ports;
     }
 
     /**
-     * As {@link #routerRefresh(BackendRegistry, Object)}, but able to suppress
-     * {@code structuredContent} for a client that declared it cannot accept it.
+     * Handles {@code router_refresh}: rescans the port range (rebuilding the routing table) and returns the fresh
+     * {@link #routerStatus} payload.
      *
      * @param registry the backend registry to refresh
      * @param requestId the id to write into the envelope
@@ -255,44 +219,6 @@ public final class RouterTools
     {
         registry.refresh();
         return routerStatus(registry, requestId, allowStructuredContent);
-    }
-
-    /**
-     * Builds a tools/call TOOL-LEVEL error response in the plugin's {@code ToolResult.error}
-     * wire shape: a JSON-RPC success envelope whose {@code result} carries the error text in
-     * {@code content[0].text}, the {@code {"success":false,"error":"..."}} payload in
-     * {@code structuredContent}, and {@code isError:true}.
-     *
-     * @param message the actionable error message ({@code null} becomes {@code "Unknown error"})
-     * @param requestId the JSON-RPC request id to echo
-     * @return the serialized JSON-RPC tools/call error response
-     */
-    static String toolCallError(String message, Object requestId)
-    {
-        return toolCallError(message, requestId, true);
-    }
-
-    /**
-     * As {@link #toolCallError(String, Object)}, but able to suppress {@code structuredContent} for a
-     * client that declared it cannot accept it. The error TEXT is unchanged either way, so such a
-     * client still reads the message in {@code content[0].text}.
-     *
-     * @param message the actionable error message ({@code null} becomes {@code "Unknown error"})
-     * @param requestId the JSON-RPC request id to echo
-     * @param allowStructuredContent whether the calling session accepts {@code structuredContent}
-     * @return the serialized JSON-RPC tools/call error response
-     */
-    static String toolCallError(String message, Object requestId, boolean allowStructuredContent)
-    {
-        String text = message != null ? message : "Unknown error"; //$NON-NLS-1$
-        JsonObject structured = new JsonObject();
-        structured.addProperty(McpWire.KEY_SUCCESS, false);
-        structured.addProperty(McpWire.KEY_ERROR, text);
-
-        JsonObject result = allowStructuredContent ? buildToolCallResult(structured, text)
-            : buildErrorResultWithoutStructuredContent(text);
-        result.addProperty(McpWire.KEY_IS_ERROR, true);
-        return wrapEnvelope(result, requestId);
     }
 
     /**
@@ -335,58 +261,5 @@ public final class RouterTools
             }
         }
         return false;
-    }
-
-    private static String toolCallSuccess(JsonObject structuredContent, String digest, Object requestId,
-        boolean allowStructuredContent)
-    {
-        return wrapEnvelope(buildToolCallResult(structuredContent, digest, allowStructuredContent), requestId);
-    }
-
-    private static JsonObject buildToolCallResult(JsonObject structuredContent, String text)
-    {
-        return buildToolCallResult(structuredContent, text, true);
-    }
-
-    /**
-     * The error result for a client that opted out of {@code structuredContent}: the message stays in
-     * the text channel, which is the only one such a client reads.
-     *
-     * @param text the error message
-     * @return the {@code result} object, without {@code structuredContent}
-     */
-    private static JsonObject buildErrorResultWithoutStructuredContent(String text)
-    {
-        JsonObject result = new JsonObject();
-        result.add(McpWire.KEY_CONTENT, FanOut.textContent(text));
-        return result;
-    }
-
-    private static JsonObject buildToolCallResult(JsonObject structuredContent, String text,
-        boolean allowStructuredContent)
-    {
-        JsonObject result = new JsonObject();
-        // A client that opted out still needs the DATA: it goes into the text channel, which is what
-        // a backend gives such a client, instead of the one-line digest.
-        // Capped like every other text channel: the direct backend path and the fan-out both bound
-        // what they put in content, so the proxy's own tools must not return an unbounded payload
-        // to an opted-out client just because the registry grew.
-        result.add(McpWire.KEY_CONTENT,
-            FanOut.textContent(allowStructuredContent ? text : FanOut.capText(Json.compact(structuredContent))));
-        if (allowStructuredContent)
-        {
-            result.add(McpWire.KEY_STRUCTURED_CONTENT, structuredContent);
-        }
-        return result;
-    }
-
-    /** Wraps a {@code result} payload into a full JSON-RPC success envelope. */
-    static String wrapEnvelope(JsonObject result, Object requestId)
-    {
-        JsonObject envelope = new JsonObject();
-        envelope.addProperty(McpWire.KEY_JSONRPC, McpWire.JSONRPC_VERSION);
-        FanOut.writeId(envelope, requestId);
-        envelope.add(McpWire.KEY_RESULT, result);
-        return Json.compact(envelope);
     }
 }

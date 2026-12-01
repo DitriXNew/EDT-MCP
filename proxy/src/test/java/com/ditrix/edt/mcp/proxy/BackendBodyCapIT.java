@@ -5,7 +5,8 @@
  */
 package com.ditrix.edt.mcp.proxy;
 
-import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -36,7 +37,7 @@ public class BackendBodyCapIT
     {
         fake = new FakeBackend(0, List.of("P")); //$NON-NLS-1$
         fake.start();
-        backend = new Backend(fake.getPort(), HttpClient.newHttpClient(), 30);
+        backend = new Backend(fake.getPort(), HttpClient.newHttpClient(), 30, null);
     }
 
     @After
@@ -48,11 +49,11 @@ public class BackendBodyCapIT
     @Test
     public void aHealthAnswerOverTheCapIsNotALiveBackend()
     {
-        assertTrue("an ordinary answer", backend.probeHealth()); //$NON-NLS-1$
+        assertEquals("an ordinary answer", Backend.Health.OK, backend.probeHealth()); //$NON-NLS-1$
 
         fake.setAnswerPadding(McpProxyHandler.MAX_BODY_BYTES);
 
-        assertFalse("not buffered past the cap, so not read as healthy", backend.probeHealth()); //$NON-NLS-1$
+        assertNotEquals("not buffered past the cap, so not read as healthy", Backend.Health.OK, backend.probeHealth()); //$NON-NLS-1$
     }
 
     @Test
@@ -61,7 +62,7 @@ public class BackendBodyCapIT
         fake.setAnswerPadding(McpProxyHandler.MAX_BODY_BYTES);
         try
         {
-            backend.ensureSession();
+            backend.listProjects(-1, null);
             fail("an answer the proxy will not buffer is no handshake"); //$NON-NLS-1$
         }
         catch (IOException expected)

@@ -31,7 +31,8 @@ import com.sun.net.httpserver.HttpPrincipal;
  */
 final class RecordingExchange extends HttpExchange
 {
-    private final AtomicReference<Runnable> whenSessionIsCheckedAgain = new AtomicReference<>();
+    private final AtomicReference<Runnable> whenSessionIsRead = new AtomicReference<>();
+    private volatile int sessionReadToHook;
     private final AtomicInteger sessionHeaderReads = new AtomicInteger();
     private final List<Long> headerLengths = new CopyOnWriteArrayList<>();
     private final Headers requestHeaders = new Headers()
@@ -39,9 +40,9 @@ final class RecordingExchange extends HttpExchange
         @Override
         public String getFirst(String key)
         {
-            if ("Mcp-Session-Id".equals(key) && sessionHeaderReads.incrementAndGet() == 2) //$NON-NLS-1$
+            if (McpWire.HEADER_SESSION_ID.equals(key) && sessionHeaderReads.incrementAndGet() == sessionReadToHook)
             {
-                Runnable action = whenSessionIsCheckedAgain.getAndSet(null);
+                Runnable action = whenSessionIsRead.getAndSet(null);
                 if (action != null)
                 {
                     action.run();
@@ -68,7 +69,7 @@ final class RecordingExchange extends HttpExchange
         requestHeaders.add("Accept", McpTestClient.ACCEPT_JSON); //$NON-NLS-1$
         if (session != null)
         {
-            requestHeaders.add("Mcp-Session-Id", session); //$NON-NLS-1$
+            requestHeaders.add(McpWire.HEADER_SESSION_ID, session); //$NON-NLS-1$
         }
     }
 
@@ -109,7 +110,7 @@ final class RecordingExchange extends HttpExchange
     static String openSession(McpProxyHandler handler, JsonObject capabilities)
     {
         RecordingExchange initialize = post(null, McpTestClient.initializeRequest(capabilities)).handledBy(handler);
-        String session = initialize.getResponseHeaders().getFirst("Mcp-Session-Id"); //$NON-NLS-1$
+        String session = initialize.getResponseHeaders().getFirst(McpWire.HEADER_SESSION_ID); //$NON-NLS-1$
         if (session == null || session.isBlank())
         {
             throw new AssertionError("no session was issued: " + initialize.body()); //$NON-NLS-1$
@@ -146,8 +147,9 @@ final class RecordingExchange extends HttpExchange
     }
 
     /**
-     * Runs {@code action} once, on the handler's thread, at the moment the handler starts to build its answer -
-     * after it decided to answer and before it writes anything.
+     * Runs {@code action} once, on the thread that answers this exchange, at the moment it starts to build its
+     * answer - after it decided to answer and before it writes anything: when it first touches the response
+     * headers, or writes them for an answer that has none of its own (an empty 202).
      */
     RecordingExchange whenAnswerBegins(Runnable action)
     {
@@ -162,7 +164,18 @@ final class RecordingExchange extends HttpExchange
      */
     RecordingExchange whenSessionIsCheckedAgain(Runnable action)
     {
-        whenSessionIsCheckedAgain.set(action);
+        return whenSessionIsRead(2, action);
+    }
+
+    /**
+     * Runs {@code action} once, on the handler's thread, when the handler reads the session header the
+     * {@code nth} time. A tool call reads it a third time as its route is resolved, and a fourth time once its
+     * backend is chosen, right before it is forwarded.
+     */
+    RecordingExchange whenSessionIsRead(int nth, Runnable action)
+    {
+        sessionReadToHook = nth;
+        whenSessionIsRead.set(action);
         return this;
     }
 
@@ -205,12 +218,17 @@ final class RecordingExchange extends HttpExchange
     @Override
     public Headers getResponseHeaders()
     {
+        answerBegins();
+        return responseHeaders;
+    }
+
+    private void answerBegins()
+    {
         Runnable action = whenAnswerBegins.getAndSet(null);
         if (action != null)
         {
             action.run();
         }
-        return responseHeaders;
     }
 
     @Override
@@ -272,6 +290,7 @@ final class RecordingExchange extends HttpExchange
     @Override
     public void sendResponseHeaders(int code, long responseLength) throws IOException
     {
+        answerBegins();
         headerWrites.add(code);
         headerLengths.add(responseLength);
         if (clientGoneAtHeaders)

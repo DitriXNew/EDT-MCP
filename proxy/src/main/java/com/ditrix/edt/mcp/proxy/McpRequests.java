@@ -5,39 +5,23 @@
  */
 package com.ditrix.edt.mcp.proxy;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 /**
- * The messages the proxy sends as an MCP CLIENT, spelled once: {@link Backend} sends them to an EDT, and the
- * command line ({@link CliCommands}) to a running proxy. What each does with the answer stays with it.
+ * The MCP messages the proxy sends as an MCP CLIENT, spelled once - their JSON-RPC envelopes are {@link JsonRpc}'s:
+ * {@link Backend} sends them to an EDT, and the command line ({@link CliCommands}) to a running proxy. What each
+ * does with the answer stays with it.
  */
 final class McpRequests
 {
-    private static final String METHOD_INITIALIZED = "notifications/initialized"; //$NON-NLS-1$
     private static final String KEY_CLIENT_INFO = "clientInfo"; //$NON-NLS-1$
     private static final String CLIENT_VERSION = "1"; //$NON-NLS-1$
+    private static final String KEY_REASON = "reason"; //$NON-NLS-1$
 
     private McpRequests()
     {
         // Static builders only
-    }
-
-    /**
-     * A JSON-RPC 2.0 request.
-     *
-     * @param id its id (String or Number)
-     * @param method its method
-     * @param params its params
-     * @return the request
-     */
-    static JsonObject request(Object id, String method, JsonObject params)
-    {
-        JsonObject request = new JsonObject();
-        request.addProperty(McpWire.KEY_JSONRPC, McpWire.JSONRPC_VERSION);
-        FanOut.writeId(request, id);
-        request.addProperty(McpWire.KEY_METHOD, method);
-        request.add(McpWire.KEY_PARAMS, params);
-        return request;
     }
 
     /**
@@ -61,11 +45,30 @@ final class McpRequests
     /** @return the {@code notifications/initialized} notification that completes a handshake */
     static JsonObject initializedNotification()
     {
-        JsonObject notification = new JsonObject();
-        notification.addProperty(McpWire.KEY_JSONRPC, McpWire.JSONRPC_VERSION);
-        notification.addProperty(McpWire.KEY_METHOD, METHOD_INITIALIZED);
-        notification.add(McpWire.KEY_PARAMS, new JsonObject());
-        return notification;
+        return JsonRpc.notification(McpWire.METHOD_INITIALIZED, new JsonObject());
+    }
+
+    /** The longest {@code reason} of a client's cancellation that is passed on to the backend. */
+    static final int MAX_RELAYED_REASON_CHARS = 1024;
+
+    /**
+     * The {@code notifications/cancelled} the proxy passes on for a client's: the request it names, and its reason
+     * when that is a short string - nothing else of the client's message, which may be large.
+     *
+     * @param clientParams the {@code params} of the client's cancellation, which names a request
+     * @return the notification, its {@code requestId} exactly as the client wrote it
+     */
+    static JsonObject cancellation(JsonObject clientParams)
+    {
+        JsonObject params = new JsonObject();
+        params.add(McpWire.KEY_REQUEST_ID, clientParams.get(McpWire.KEY_REQUEST_ID));
+        JsonElement reason = clientParams.get(KEY_REASON);
+        if (reason != null && reason.isJsonPrimitive() && reason.getAsJsonPrimitive().isString()
+            && reason.getAsString().length() <= MAX_RELAYED_REASON_CHARS)
+        {
+            params.add(KEY_REASON, reason);
+        }
+        return JsonRpc.notification(McpWire.METHOD_CANCELLED, params);
     }
 
     /**

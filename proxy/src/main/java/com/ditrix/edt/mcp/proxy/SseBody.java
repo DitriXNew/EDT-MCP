@@ -27,6 +27,18 @@ final class SseBody
     }
 
     /**
+     * Whether a response body is one bare JSON-RPC message rather than an SSE stream - the one place that is
+     * decided.
+     *
+     * @param body a response body
+     * @return {@code true} when it starts, after white space, with a JSON object
+     */
+    static boolean isBareJson(String body)
+    {
+        return body.stripLeading().startsWith("{"); //$NON-NLS-1$
+    }
+
+    /**
      * @param body an SSE body
      * @return the payload of its last event that carries one; {@code null} when no event does
      */

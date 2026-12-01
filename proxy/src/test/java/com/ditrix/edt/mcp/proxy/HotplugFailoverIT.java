@@ -6,12 +6,12 @@
 
 package com.ditrix.edt.mcp.proxy;
 
+import static com.ditrix.edt.mcp.proxy.McpTestClient.errorText;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.isToolError;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.projectArgs;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.PROJECT_A;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.PROJECT_B;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.TOOL_ECHO_PORT;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.errorText;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.isToolError;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.projectArgs;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.reserveFreePorts;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.stopQuietly;
 import static org.junit.Assert.assertFalse;

@@ -20,7 +20,6 @@ import java.util.logging.Logger;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonPrimitive;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 
@@ -33,7 +32,7 @@ import com.sun.net.httpserver.HttpHandler;
  * itself (via {@link SessionManager}) and answers {@code initialize} / {@code ping} /
  * {@code router_status} / {@code router_refresh} locally instead of forwarding them.
  * <p>
- * {@code tools/list} is forwarded to the backend {@link BackendRegistry#toolsListDonor()}
+ * {@code tools/list} is forwarded to the backend {@link BackendRegistry#toolsListDonors()}
  * picks (the lowest-port one that supports the machine project list, so a mixed-version fleet
  * does not publish an outdated descriptor set) and has the two
  * {@code router_*} tool descriptors injected before being cached and returned; a
@@ -73,17 +72,7 @@ public final class McpProxyHandler implements HttpHandler
 
     private static final String HTTP_METHOD_DELETE = "DELETE"; //$NON-NLS-1$
 
-    private static final String METHOD_PING = "ping"; //$NON-NLS-1$
-    private static final String METHOD_TOOLS_LIST = "tools/list"; //$NON-NLS-1$
-    private static final String NOTIFICATION_PREFIX = "notifications/"; //$NON-NLS-1$
-    private static final String METHOD_CANCELLED = "notifications/cancelled"; //$NON-NLS-1$
-
     private static final String SERVER_NAME = "edt-mcp-proxy"; //$NON-NLS-1$
-
-    private static final int ERROR_INVALID_REQUEST = -32600;
-    private static final int ERROR_INTERNAL = -32603;
-    private static final int ERROR_BACKEND_UNREACHABLE = -32000;
-    private static final int ERROR_AUTHENTICATION = -32002;
 
     /**
      * Hard cap on a buffered body's size (issue #253 hardening): a body at or under this size is
@@ -142,6 +131,15 @@ public final class McpProxyHandler implements HttpHandler
 
     private static final String KEY_SERVER_INFO = "serverInfo"; //$NON-NLS-1$
 
+    /**
+     * The words that tell an agent its call never left the proxy, so nothing ran and repeating it is safe, also
+     * for a tool that writes. Said only where the call provably was not sent - a refusal for load, an unknown
+     * ownership, an unconfirmed workspace, a failure before the hand-over; other refusals before the send (a
+     * routing error, a workspace mismatch, an authentication refusal) do not say it. A call that was sent gets
+     * {@link #outcomeUnknownMessage} instead, never these words.
+     */
+    static final String CALL_NOT_SENT = "the call was not sent, so nothing ran"; //$NON-NLS-1$
+
     private final BackendRegistry registry;
     private final SessionManager sessions;
     private final ProjectRouter router;
@@ -156,7 +154,7 @@ public final class McpProxyHandler implements HttpHandler
      * stays below the worker pool ({@link ProxyServer#WORKER_THREADS}): the threads it leaves free keep a
      * {@code notifications/cancelled} and a {@code ping} served while calls run.
      */
-    static final int MAX_BACKEND_REQUESTS = ProxyServer.WORKER_THREADS - 4;
+    static final int MAX_BACKEND_REQUESTS = ProxyServer.WORKER_THREADS - ProxyServer.CONTROL_THREADS;
 
     private final java.util.concurrent.Semaphore backendRequests = new java.util.concurrent.Semaphore(MAX_BACKEND_REQUESTS);
 
@@ -191,6 +189,12 @@ public final class McpProxyHandler implements HttpHandler
     int cancellationMarkCount()
     {
         return forwarded.markCount();
+    }
+
+    /** @return how many tool calls a handler still works on; package-visible for tests */
+    int openCallCount()
+    {
+        return forwarded.openCount();
     }
 
     /**
@@ -265,7 +269,7 @@ public final class McpProxyHandler implements HttpHandler
         {
             // What arrives here is the client's side of the exchange: it went away while its request was read or
             // its answer written. A client may do that, and nothing more can be sent to it. No backend failure
-            // can take this path: each call that talks to a backend - Backend.forward and callToolBlocking, and
+            // can take this path: each call that talks to a backend - Backend.forward, send and listProjects, and
             // every read of a backend's response body - sits in a try that answers for it, and the registry and
             // the router declare no IOException at all.
             LOG.info("The client left before its " + exchange.getRequestMethod() + " /mcp was answered: " //$NON-NLS-1$ //$NON-NLS-2$
@@ -322,35 +326,35 @@ public final class McpProxyHandler implements HttpHandler
      * proxy-issued {@code Mcp-Session-Id}. {@code notifications/*} get an empty {@code 202};
      * {@code ping}, {@code tools/list} and {@code tools/call} (plus any other method) are
      * delegated to their dedicated handlers. A body over {@link #MAX_BODY_BYTES} is rejected
-     * with {@code 413} before any further processing (see {@link #readBody}).
+     * with {@code 413} before any further processing (see {@link #readBody}). A message that cannot be
+     * dispatched ({@link JsonRpc#read}) is answered here as the plugin answers it and never forwarded.
      */
     private void handlePost(HttpExchange exchange) throws IOException
     {
         String rawBody = readBody(exchange);
         if (rawBody == null)
         {
-            sendPlain(exchange, 413, buildJsonRpcError(ERROR_INVALID_REQUEST,
+            sendPlain(exchange, 413, JsonRpc.error(McpWire.ERROR_INVALID_REQUEST,
                 "Request body exceeds the " + MAX_BODY_BYTES + "-byte limit", null)); //$NON-NLS-1$ //$NON-NLS-2$
             return;
         }
-        JsonObject requestJson = Json.parseObject(rawBody);
-        Object requestId = extractRequestId(requestJson);
-
-        if (requestJson == null)
+        // Read once: every answer below, and every request forwarded, goes by this reading.
+        JsonRpc.Message message = JsonRpc.read(rawBody);
+        Object requestId = message.id();
+        if (!message.valid())
         {
-            sendMcpResponse(exchange, 200,
-                buildJsonRpcError(ERROR_INVALID_REQUEST, "Malformed or unparseable JSON-RPC request body", //$NON-NLS-1$
-                    requestId),
-                null);
+            // Not a valid message, so no method to attach to a session: answered as the plugin answers it, before
+            // anything else - its session included.
+            sendMcpResponse(exchange, 200, message.refusal(), null);
             return;
         }
-
-        String jsonRpcMethod = Json.str(requestJson, McpWire.KEY_METHOD);
+        JsonObject requestJson = message.json();
+        String jsonRpcMethod = message.method();
+        boolean notification = message.notification();
         // Admission control after classification: a notification - a cancellation above all - and a ping
         // are answered at once and never shed. Everything else is shed rather than let the pool's unbounded
         // queue grow without limit.
-        boolean control = jsonRpcMethod != null
-            && (jsonRpcMethod.startsWith(NOTIFICATION_PREFIX) || METHOD_PING.equals(jsonRpcMethod));
+        boolean control = notification || McpWire.METHOD_PING.equals(jsonRpcMethod);
         boolean isInitialize = McpWire.METHOD_INITIALIZE.equals(jsonRpcMethod);
         // The session first: a closed one must get its 404 - a retry after a 503 could not revive it.
         Boolean sessionCapability = isInitialize ? null
@@ -359,10 +363,17 @@ public final class McpProxyHandler implements HttpHandler
         {
             return;
         }
+        if (message.refusal() != null)
+        {
+            // Not dispatched, and so never forwarded: a cancellation that is no notification cancels nothing, and a
+            // request without an id is served nowhere.
+            sendMcpResponse(exchange, 200, message.refusal(), null);
+            return;
+        }
         boolean allowStructuredContent = !Boolean.FALSE.equals(sessionCapability);
         if (!control && overloaded())
         {
-            refuseForLoad(exchange, jsonRpcMethod, requestId, allowStructuredContent, ERROR_INTERNAL,
+            refuseForLoad(exchange, jsonRpcMethod, requestId, allowStructuredContent, McpWire.ERROR_INTERNAL,
                 "Proxy overloaded, retry later"); //$NON-NLS-1$
             return;
         }
@@ -372,20 +383,12 @@ public final class McpProxyHandler implements HttpHandler
             handleInitialize(exchange, requestJson, requestId);
             return;
         }
-        if (jsonRpcMethod != null && jsonRpcMethod.startsWith(NOTIFICATION_PREFIX))
+        if (notification)
         {
-            if (METHOD_CANCELLED.equals(jsonRpcMethod))
+            if (McpWire.METHOD_CANCELLED.equals(jsonRpcMethod))
             {
-                if (!isNotification(requestJson))
-                {
-                    // It ends a call here, before any backend could refuse it: so it must be what it says it is.
-                    sendMcpResponse(exchange, 200, buildJsonRpcError(ERROR_INVALID_REQUEST,
-                        METHOD_CANCELLED + " must be a JSON-RPC 2.0 notification: \"jsonrpc\":\"2.0\" and no id; " //$NON-NLS-1$
-                            + "nothing was cancelled", requestId), null); //$NON-NLS-1$
-                    return;
-                }
                 String session = sessionId(exchange);
-                relayCancellation(session, rawBody, requestJson);
+                relayCancellation(session, requestJson);
                 if (!sessions.isValid(session))
                 {
                     // The session was closed after this request was let in, and that close dropped the session's
@@ -396,7 +399,7 @@ public final class McpProxyHandler implements HttpHandler
             sendEmpty202(exchange);
             return;
         }
-        if (METHOD_PING.equals(jsonRpcMethod))
+        if (McpWire.METHOD_PING.equals(jsonRpcMethod))
         {
             handlePing(exchange, requestId);
             return;
@@ -405,14 +408,14 @@ public final class McpProxyHandler implements HttpHandler
         // at once, so the rest of the worker pool stays free for notifications and ping.
         if (!backendRequests.tryAcquire())
         {
-            refuseForLoad(exchange, jsonRpcMethod, requestId, allowStructuredContent, ERROR_BACKEND_UNREACHABLE,
+            refuseForLoad(exchange, jsonRpcMethod, requestId, allowStructuredContent, McpWire.ERROR_BACKEND_UNREACHABLE,
                 "The proxy already waits on " + MAX_BACKEND_REQUESTS + " backend requests; retry after " //$NON-NLS-1$ //$NON-NLS-2$
                     + RETRY_AFTER_SECONDS + " s."); //$NON-NLS-1$
             return;
         }
         try
         {
-            if (METHOD_TOOLS_LIST.equals(jsonRpcMethod))
+            if (McpWire.METHOD_TOOLS_LIST.equals(jsonRpcMethod))
             {
                 handleToolsList(exchange, rawBody, requestId);
                 return;
@@ -440,8 +443,8 @@ public final class McpProxyHandler implements HttpHandler
     {
         boolean isToolCall = McpWire.METHOD_TOOLS_CALL.equals(jsonRpcMethod);
         String body = failureBody(isToolCall, errorCode, isToolCall
-            ? "Not started: the proxy did not forward this call to EDT, so nothing ran and repeating it is safe, " //$NON-NLS-1$
-                + "also for a tool that writes. Reason: " + reason //$NON-NLS-1$
+            ? "Not started: " + CALL_NOT_SENT + " and repeating it is safe, also for a tool that writes. Reason: " //$NON-NLS-1$ //$NON-NLS-2$
+                + reason
             : reason, requestId, allowStructuredContent);
         if (isToolCall)
         {
@@ -459,19 +462,6 @@ public final class McpProxyHandler implements HttpHandler
     }
 
     /**
-     * Whether a message is a JSON-RPC 2.0 notification: {@code "jsonrpc"} is the string {@code "2.0"}, and there
-     * is no {@code id} - a {@code null} one counts as none.
-     */
-    private static boolean isNotification(JsonObject message)
-    {
-        JsonElement version = message.get(McpWire.KEY_JSONRPC);
-        return version != null && version.isJsonPrimitive() && version.getAsJsonPrimitive().isString()
-            && McpWire.JSONRPC_VERSION.equals(version.getAsString())
-            // An id that is null names no request, as on the EDT side and in its stdio bridge.
-            && (!message.has(McpWire.KEY_ID) || message.get(McpWire.KEY_ID).isJsonNull());
-    }
-
-    /**
      * Validates the {@code Mcp-Session-Id} of a non-{@code initialize} request: a missing
      * header answers {@code 400}, an unknown/expired session answers {@code 404} — both as a
      * JSON-RPC error body, mirroring the plugin's session-header handling. On failure the
@@ -485,7 +475,7 @@ public final class McpProxyHandler implements HttpHandler
         String sessionId = sessionId(exchange);
         if (sessionId == null || sessionId.isBlank())
         {
-            sendPlain(exchange, 400, buildJsonRpcError(ERROR_INVALID_REQUEST,
+            sendPlain(exchange, 400, JsonRpc.error(McpWire.ERROR_INVALID_REQUEST,
                 "Missing " + McpWire.HEADER_SESSION_ID + " header - call initialize first.", requestId)); //$NON-NLS-1$ //$NON-NLS-2$
             return false;
         }
@@ -529,19 +519,19 @@ public final class McpProxyHandler implements HttpHandler
         String sessionId = sessions.create(readStructuredContentCapability(requestJson));
         if (sessionId == null)
         {
-            sendMcpResponse(exchange, 200, buildJsonRpcError(ERROR_INTERNAL,
+            sendMcpResponse(exchange, 200, JsonRpc.error(McpWire.ERROR_INTERNAL,
                 "Session limit reached (" + SessionManager.MAX_SESSIONS //$NON-NLS-1$
                     + "); close idle sessions and retry.", //$NON-NLS-1$
                 requestId), null);
             return;
         }
-        sendMcpResponse(exchange, 200, RouterTools.wrapEnvelope(result, requestId), sessionId);
+        sendMcpResponse(exchange, 200, JsonRpc.result(result, requestId), sessionId);
     }
 
     /** Answers {@code ping} itself with an empty result object, per the MCP basic utilities. */
     private void handlePing(HttpExchange exchange, Object requestId) throws IOException
     {
-        sendMcpResponse(exchange, 200, RouterTools.wrapEnvelope(new JsonObject(), requestId), null);
+        sendMcpResponse(exchange, 200, JsonRpc.result(new JsonObject(), requestId), null);
     }
 
     /**
@@ -554,6 +544,7 @@ public final class McpProxyHandler implements HttpHandler
     {
         String authenticationFailure = null;
         Integer unreachablePort = null;
+        boolean rescan = false;
         for (Backend backend : registry.toolsListDonors())
         {
             // Only the fetch is tried on the next donor when it fails. The answer is written outside this try: a
@@ -561,14 +552,13 @@ public final class McpProxyHandler implements HttpHandler
             String raw;
             try
             {
-                HttpResponse<InputStream> response = backend.forward(rawBody);
-                try (InputStream in = response.body())
-                {
-                    // Bounded: the descriptor set has to be parsed and rewritten in memory here (the
-                    // router tools are injected into it), so an oversized one would be buffered whole
-                    // on a worker thread.
-                    raw = readBounded(in);
-                }
+                // Read whole and bounded: the router tools are injected into the descriptor set in memory.
+                raw = backend.send(rawBody, McpWire.METHOD_TOOLS_LIST);
+            }
+            catch (Backend.ResponseTooLargeException e)
+            {
+                sendMcpResponse(exchange, 200, JsonRpc.error(McpWire.ERROR_INTERNAL, e.getMessage() + ".", requestId), null); //$NON-NLS-1$
+                return;
             }
             catch (Backend.AuthenticationException e)
             {
@@ -578,31 +568,22 @@ public final class McpProxyHandler implements HttpHandler
             catch (IOException e)
             {
                 unreachablePort = backend.getPort();
+                rescan |= Backend.callsForRescan(e);
                 continue;
             }
             catch (InterruptedException e)
             {
                 Thread.currentThread().interrupt();
                 sendPlain(exchange, 500,
-                    buildJsonRpcError(ERROR_INTERNAL, "Interrupted while forwarding tools/list to a backend", requestId)); //$NON-NLS-1$
+                    JsonRpc.error(McpWire.ERROR_INTERNAL, "Interrupted while forwarding tools/list to a backend", requestId)); //$NON-NLS-1$
                 return;
             }
-            if (raw == null)
-            {
-                sendMcpResponse(exchange, 200, buildJsonRpcError(ERROR_INTERNAL,
-                    "The tools/list response from backend port " + backend.getPort() //$NON-NLS-1$
-                        + " is larger than " + MAX_BODY_BYTES //$NON-NLS-1$
-                        + " bytes, which the proxy cannot inject the router tools into. " //$NON-NLS-1$
-                        + "Reduce that backend's published tool set (progressive disclosure) " //$NON-NLS-1$
-                        + "or connect to it directly.", requestId), null); //$NON-NLS-1$
-                return;
-            }
-            String injected = RouterTools.injectIntoToolsList(Backend.stripSseFraming(raw));
+            String injected = RouterTools.injectIntoToolsList(raw);
             registry.cacheToolsListResponse(injected);
             sendMcpResponse(exchange, 200, rewriteId(injected, requestId), null);
             return;
         }
-        if (unreachablePort != null)
+        if (rescan)
         {
             registry.refresh();
         }
@@ -623,9 +604,9 @@ public final class McpProxyHandler implements HttpHandler
                 break;
             }
         }
-        String body = authenticationFailure != null ? buildJsonRpcError(ERROR_AUTHENTICATION, authenticationFailure, requestId)
-            : unreachablePort != null ? buildJsonRpcError(ERROR_BACKEND_UNREACHABLE,
-                deadBackendMessage(unreachablePort, ""), requestId) : minimalToolsListResponse(requestId); //$NON-NLS-1$
+        String body = authenticationFailure != null ? JsonRpc.error(McpWire.ERROR_AUTHENTICATION, authenticationFailure, requestId)
+            : unreachablePort != null ? JsonRpc.error(McpWire.ERROR_BACKEND_UNREACHABLE,
+                deadBackendMessage(unreachablePort, "", rescan), requestId) : minimalToolsListResponse(requestId); //$NON-NLS-1$
         sendMcpResponse(exchange, 200, body, null);
     }
 
@@ -651,7 +632,7 @@ public final class McpProxyHandler implements HttpHandler
             // cancellation ends it at once with an empty 202; a tool call the proxy serves itself (the list_projects
             // fan-out, a router tool, a routing error) stays so until it is answered, its late answer suppressed -
             // there is no single backend to forward one to.
-            local = forwarded.open(proxySession, id, null);
+            local = forwarded.open(proxySession, id);
             ForwardedCalls.Call call = local;
             if (call == null || !call.onCancel(() -> endFromCancellation(exchange, call)))
             {
@@ -719,7 +700,7 @@ public final class McpProxyHandler implements HttpHandler
                 break;
             case ERROR:
             default:
-                answerLocal(exchange, failureBody(isToolCall, ERROR_BACKEND_UNREACHABLE, route.errorMessage, requestId,
+                answerLocal(exchange, failureBody(isToolCall, McpWire.ERROR_BACKEND_UNREACHABLE, route.errorMessage, requestId,
                     allowStructuredContent), local);
                 break;
         }
@@ -735,8 +716,8 @@ public final class McpProxyHandler implements HttpHandler
     private static String failureBody(boolean isToolCall, int jsonRpcCode, String message, Object requestId,
         boolean allowStructuredContent)
     {
-        return isToolCall ? RouterTools.toolCallError(message, requestId, allowStructuredContent)
-            : buildJsonRpcError(jsonRpcCode, message, requestId);
+        return isToolCall ? JsonRpc.toolError(message, requestId, allowStructuredContent)
+            : JsonRpc.error(jsonRpcCode, message, requestId);
     }
 
     /** Writes an answer to the client; an {@link IOException} it throws is the client's side failing. */
@@ -818,7 +799,7 @@ public final class McpProxyHandler implements HttpHandler
 
     /**
      * Forwards {@code rawBody} to {@code backend} - WITH the client's own {@code Accept}
-     * header (see {@link Backend#forward(String, String)}), so the backend answers in the
+     * header (see {@link Backend#forward}), so the backend answers in the
      * framing that client actually asked for - and streams its response back byte-for-byte
      * (status, {@code Content-Type}, chunked body copy). The ONE exception is a {@code tools/call}
      * from a session that opted OUT of {@code structuredContent}: that response is buffered and
@@ -827,10 +808,10 @@ public final class McpProxyHandler implements HttpHandler
      * <p>
      * The backend's side and the client's side fail apart, and so do "before" and "after" the request was handed
      * to the backend. A failure before - a handshake, the workspace check, a connection that was never made -
-     * means nothing ran: the registry is refreshed and the error says a retry is safe. A failure after
-     * ({@link Backend.OutcomeUnknownException}, or the response breaking off) means the outcome is unknown: the
-     * error names the EDT and says to check before repeating a write, and only a broken connection - not a mere
-     * timeout of a busy EDT - makes the registry rescan. Each is in the tool-call error shape for a
+     * means nothing ran: the error says a retry is safe. A failure after ({@link Backend.OutcomeUnknownException},
+     * or the response breaking off) means the outcome is unknown: the error names the EDT and says to check before
+     * repeating a write. Either way the registry rescans only as {@link Backend#callsForRescan} says - a broken
+     * connection, not a mere timeout of a busy EDT. Each is in the tool-call error shape for a
      * {@code tools/call}, a plain JSON-RPC error otherwise. Once the relay has begun there is one answer and it
      * is under way: nothing replaces it, whichever side fails ({@link #streamBackendResponse}).
      */
@@ -847,7 +828,7 @@ public final class McpProxyHandler implements HttpHandler
         }
         catch (Backend.AuthenticationException e)
         {
-            answerLocal(exchange, failureBody(isToolCall, ERROR_AUTHENTICATION, e.getMessage(), requestId,
+            answerLocal(exchange, failureBody(isToolCall, McpWire.ERROR_AUTHENTICATION, e.getMessage(), requestId,
                 allowStructuredContent), call);
             return;
         }
@@ -860,20 +841,21 @@ public final class McpProxyHandler implements HttpHandler
         }
         catch (Backend.OutcomeUnknownException e)
         {
-            if (e.connectionBroke())
+            if (Backend.callsForRescan(e))
             {
-                // A connection that broke may be an EDT that is gone. A timeout is an EDT that is busy, and an
-                // interrupted wait says nothing about it: a rescan would only make every backend answer a probe.
                 registry.refresh();
             }
-            answerOnce(call, true, () -> writeBackendFailure(exchange, outcomeUnknownMessage(backend.getPort(),
+            answerOnce(call, true, () -> writeBackendFailure(exchange, outcomeUnknownMessage(backend,
                 e.getMessage()), isToolCall, requestId, allowStructuredContent, call));
             return;
         }
-        catch (Backend.WorkspaceMismatchException e)
+        catch (Backend.WorkspaceMismatchException | Backend.WorkspaceUnconfirmedException e)
         {
-            registry.refresh();
-            answerLocal(exchange, failureBody(isToolCall, ERROR_BACKEND_UNREACHABLE, e.getMessage(), requestId,
+            if (Backend.callsForRescan(e))
+            {
+                registry.refresh();
+            }
+            answerLocal(exchange, failureBody(isToolCall, McpWire.ERROR_BACKEND_UNREACHABLE, e.getMessage(), requestId,
                 allowStructuredContent), call);
             return;
         }
@@ -886,15 +868,19 @@ public final class McpProxyHandler implements HttpHandler
         catch (IOException e)
         {
             // Before the request was handed to the backend: nothing ran.
-            registry.refresh();
-            answerOnce(call, true, () -> writeBackendFailure(exchange, notSentMessage(backend.getPort(), e), isToolCall,
-                requestId, allowStructuredContent, call));
+            boolean rescan = Backend.callsForRescan(e);
+            if (rescan)
+            {
+                registry.refresh();
+            }
+            answerOnce(call, true, () -> writeBackendFailure(exchange, notSentMessage(backend.getPort(), e, rescan),
+                isToolCall, requestId, allowStructuredContent, call));
             return;
         }
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            answerOnce(call, true, () -> sendPlain(exchange, 500, failureBody(isToolCall, ERROR_INTERNAL,
+            answerOnce(call, true, () -> sendPlain(exchange, 500, failureBody(isToolCall, McpWire.ERROR_INTERNAL,
                 "Interrupted while forwarding to a backend", requestId, allowStructuredContent))); //$NON-NLS-1$
             return;
         }
@@ -921,8 +907,18 @@ public final class McpProxyHandler implements HttpHandler
     {
         if (response.statusCode() == 202)
         {
-            // No JSON-RPC message - a call its client cancelled: the same answer as the proxy's own, not a chunked
-            // body with nothing in it.
+            if (call != null && !call.isCancelled() && sessions.isValid(sessionId(exchange)))
+            {
+                // No JSON-RPC message for a call nobody ended: its client did not cancel it and did not close its
+                // session. A backend that ends a call nobody cancelled with an empty 202 - a plugin older than the
+                // one that answers such a call itself when its MCP server stops does so on a server stop - would
+                // otherwise leave the client waiting for an answer that never comes.
+                writeBackendFailure(exchange, outcomeUnknownMessage(backend, "the EDT ended the call without a result"), //$NON-NLS-1$
+                    isToolCall, requestId, allowStructuredContent, call);
+                return;
+            }
+            // No JSON-RPC message - a call its client cancelled, or whose session its client closed: the same answer
+            // as the proxy's own, not a chunked body with nothing in it.
             sendEmpty202(exchange);
             return;
         }
@@ -946,9 +942,12 @@ public final class McpProxyHandler implements HttpHandler
         {
             // The backend's response broke off while it was buffered: nothing was written, so this is still
             // answered as the backend's failure - of a call it had taken.
-            registry.refresh();
-            writeBackendFailure(exchange, outcomeUnknownMessage(backend.getPort(),
-                "its response broke off (" + e.getMessage() + ")"), isToolCall, requestId, allowStructuredContent, //$NON-NLS-1$ //$NON-NLS-2$
+            if (Backend.callsForRescan(e))
+            {
+                registry.refresh();
+            }
+            writeBackendFailure(exchange, outcomeUnknownMessage(backend,
+                "its response broke off (" + Backend.describe(e) + ")"),isToolCall, requestId, allowStructuredContent, //$NON-NLS-1$ //$NON-NLS-2$
                 call);
             return;
         }
@@ -972,7 +971,7 @@ public final class McpProxyHandler implements HttpHandler
             return;
         }
         sendMcpResponse(exchange, 200,
-            failureBody(isToolCall, ERROR_BACKEND_UNREACHABLE, message, requestId, allowStructuredContent), null);
+            failureBody(isToolCall, McpWire.ERROR_BACKEND_UNREACHABLE, message, requestId, allowStructuredContent), null);
     }
 
     /**
@@ -993,17 +992,20 @@ public final class McpProxyHandler implements HttpHandler
      * under the backend session that call went out on and with the client's own request id. A failure
      * is logged: the notification has no response to carry it.
      */
-    private void relayCancellation(String proxySession, String rawBody, JsonObject requestJson)
+    private void relayCancellation(String proxySession, JsonObject requestJson)
     {
         JsonObject params = Json.obj(requestJson, McpWire.KEY_PARAMS);
+        JsonElement requestId = params != null ? params.get(McpWire.KEY_REQUEST_ID) : null;
         // Recorded here, on the ticket; sent from the relay pool, so a slow backend cannot hold a worker
         // thread - the cancellation is answered at once either way.
-        ForwardedCalls.Target target = forwarded.cancel(proxySession, params != null ? params.get("requestId") : null); //$NON-NLS-1$
+        ForwardedCalls.Target target = forwarded.cancel(proxySession, requestId);
         if (target == null)
         {
             return;
         }
-        boolean accepted = Backend.notifyLater(() -> {
+        // What waits in the backend's queue is rebuilt from the two members it needs, not the client's body.
+        String relayed = Json.compact(McpRequests.cancellation(params));
+        boolean accepted = target.backend().notifyLater(() -> {
             if (!target.stillOpen())
             {
                 // The call finished while this relay waited in the pool: its id may already name another request
@@ -1012,12 +1014,12 @@ public final class McpProxyHandler implements HttpHandler
             }
             try
             {
-                target.backend().sendNotification(rawBody, target.session());
+                target.backend().sendNotification(relayed, target.session());
             }
             catch (IOException e)
             {
-                LOG.info("Could not forward " + METHOD_CANCELLED + " to backend :" + target.backend().getPort() //$NON-NLS-1$ //$NON-NLS-2$
-                    + ": " + e.getMessage()); //$NON-NLS-1$
+                LOG.info("Could not forward " + McpWire.METHOD_CANCELLED + " to backend :" + target.backend().getPort() //$NON-NLS-1$ //$NON-NLS-2$
+                    + ": " + Backend.describe(e)); //$NON-NLS-1$
             }
             catch (InterruptedException e)
             {
@@ -1026,8 +1028,11 @@ public final class McpProxyHandler implements HttpHandler
         });
         if (!accepted)
         {
-            // A burst of cancellations is something clients do; the call it names runs to its own end.
-            LOG.info("Too many cancellations waiting to be forwarded; this one is dropped"); //$NON-NLS-1$
+            // A burst of cancellations is something clients do; the call it names runs on, and a repeated
+            // cancellation may still reach it.
+            target.relayRefused();
+            LOG.info("Too many notifications waiting for backend :" + target.backend().getPort() //$NON-NLS-1$
+                + "; this cancellation is dropped"); //$NON-NLS-1$
         }
     }
 
@@ -1062,44 +1067,58 @@ public final class McpProxyHandler implements HttpHandler
     }
 
     /**
-     * Calls {@code list_projects} on every live backend and merges the results via
-     * {@link FanOut#mergeListProjects}. A backend that fails the call simply contributes no
-     * response (mirroring the registry's own defensive {@code list_projects} handling); the
-     * registry is refreshed once when at least one backend failed. The merge is told whether the
-     * CALLING SESSION's client accepts {@code structuredContent}: the proxy answered that handshake
+     * Calls {@code list_projects} on every live backend - or on the one a {@code workspacePath} selected - and
+     * merges the results via {@link FanOut#mergeListings}. A backend whose projects the answer lacks - it did not
+     * answer, its list was cut, its plugin has no machine list, it refused the proxy's credentials - contributes
+     * none and is named in a warning with its reason; one that did not answer its last listing is given the short
+     * discovery timeout. The registry is refreshed once when a connection to one of them failed. The merge is told
+     * whether the CALLING SESSION's client accepts {@code structuredContent}: the proxy answered that handshake
      * itself, so the backends never saw the capability and the gate has to be applied here.
      */
     private void handleFanOut(HttpExchange exchange, Object requestId, boolean jsonFormat,
         boolean allowStructuredContent, Backend only, String workspacePath, ForwardedCalls.Call local)
         throws IOException
     {
+        List<BackendRegistry.BackendView> views = registry.backendViews();
         // A workspace-scoped listing goes to the backend its route selected, and to no other.
-        List<Backend> live = only != null ? List.of(only) : registry.live();
+        List<Backend> live = only != null ? List.of(only) : views.stream().map(BackendRegistry.BackendView::backend).toList();
         List<ProjectListing> listings = new ArrayList<>(live.size());
-        List<String> authenticationFailures = new ArrayList<>();
+        // Every EDT whose projects are missing from the answer is named in it, with its reason.
+        List<String> warnings = new ArrayList<>();
         boolean anyBackendFailed = false;
         for (Backend backend : live)
         {
+            // One that did not answer its last listing is given the scan's short wait, not a call's: the listing
+            // of every other EDT must not wait on it.
+            boolean silent = views.stream().anyMatch(
+                view -> view.backend() == backend && view.listing() == BackendRegistry.Listing.UNANSWERED);
             try
             {
                 // Always ask for the MACHINE payload: the merge reads structuredContent.projects, and
                 // the human table of the merged response is re-rendered from it. A backend whose
                 // plugin ignores the parameter answers without structuredContent and contributes
                 // nothing - the registry reports it as an unsupported plugin version.
-                listings.add(backend.listProjects(-1, workspacePath));
+                ProjectListing listing =
+                    backend.listProjects(silent ? registry.discoveryTimeoutSeconds : -1, workspacePath);
+                BackendRegistry.ProjectsUnknown unknown = BackendRegistry.ProjectsUnknown.of(listing);
+                if (unknown != null)
+                {
+                    warnings.add(missingFromTheAnswer(backend, unknown));
+                }
+                listings.add(listing);
             }
             catch (Backend.AuthenticationException e)
             {
-                authenticationFailures.add(e.getMessage());
+                warnings.add(e.getMessage());
             }
             catch (IOException e)
             {
-                anyBackendFailed = true;
+                warnings.add(missingFromTheAnswer(backend, BackendRegistry.ProjectsUnknown.of(e)));
+                anyBackendFailed |= Backend.callsForRescan(e);
             }
             catch (InterruptedException e)
             {
                 Thread.currentThread().interrupt();
-                anyBackendFailed = true;
                 break;
             }
         }
@@ -1108,7 +1127,13 @@ public final class McpProxyHandler implements HttpHandler
             registry.refresh();
         }
         answerLocal(exchange, FanOut.mergeListings(listings, requestId, jsonFormat, allowStructuredContent,
-            authenticationFailures), local);
+            warnings), local);
+    }
+
+    /** The fan-out's warning for an EDT whose projects its answer lacks. */
+    private static String missingFromTheAnswer(Backend backend, BackendRegistry.ProjectsUnknown why)
+    {
+        return why.sentence(backend.getPort()) + "."; //$NON-NLS-1$
     }
 
     /** Answers {@code router_status} / {@code router_refresh} itself via {@link RouterTools}. */
@@ -1140,7 +1165,7 @@ public final class McpProxyHandler implements HttpHandler
         {
             // Too big to rewrite in memory. Relaying it as-is would leak the very field this
             // client rejected, so answer with an actionable tool error instead.
-            sendMcpResponse(exchange, 200, RouterTools.toolCallError(
+            sendMcpResponse(exchange, 200, JsonRpc.toolError(
                 "The backend's response is larger than " + MAX_BODY_BYTES + " bytes, which this " //$NON-NLS-1$ //$NON-NLS-2$
                     + "client's structuredContent opt-out cannot be applied to. Narrow the " //$NON-NLS-1$
                     + "request, or connect without the opt-out.", requestId, false), null); //$NON-NLS-1$
@@ -1168,7 +1193,7 @@ public final class McpProxyHandler implements HttpHandler
 
     private static String rewriteEnvelopes(String raw)
     {
-        if (raw.stripLeading().startsWith("{")) //$NON-NLS-1$
+        if (SseBody.isBareJson(raw))
         {
             return withoutStructuredContent(raw);
         }
@@ -1195,7 +1220,7 @@ public final class McpProxyHandler implements HttpHandler
             return envelopeJson;
         }
         result.remove(McpWire.KEY_STRUCTURED_CONTENT);
-        result.add(McpWire.KEY_CONTENT, FanOut.textContent(FanOut.capText(Json.compact(structured))));
+        result.add(McpWire.KEY_CONTENT, JsonRpc.payloadAsText(structured));
         return Json.compact(envelope);
     }
 
@@ -1229,7 +1254,10 @@ public final class McpProxyHandler implements HttpHandler
                 {
                     LOG.log(Level.WARNING, "Backend :" + backend.getPort() //$NON-NLS-1$
                         + " broke off its response while it was being relayed; the client's answer is cut short", e); //$NON-NLS-1$
-                    registry.refresh();
+                    if (Backend.callsForRescan(e))
+                    {
+                        registry.refresh();
+                    }
                     return;
                 }
                 if (read < 0)
@@ -1386,25 +1414,6 @@ public final class McpProxyHandler implements HttpHandler
     }
     // </mirrored region>
 
-    /**
-     * Extracts a JSON-RPC {@code id} as an {@link Object} (String, Number, or {@code null})
-     * so it can be handed to {@link FanOut#writeId} / {@link RouterTools}.
-     */
-    private static Object extractRequestId(JsonObject requestJson)
-    {
-        if (requestJson == null)
-        {
-            return null;
-        }
-        com.google.gson.JsonElement id = requestJson.get(McpWire.KEY_ID);
-        if (id == null || id.isJsonNull() || !id.isJsonPrimitive())
-        {
-            return null;
-        }
-        JsonPrimitive primitive = id.getAsJsonPrimitive();
-        return primitive.isNumber() ? primitive.getAsNumber() : primitive.getAsString();
-    }
-
     /** Re-stamps the {@code id} of a cached raw JSON-RPC response with the caller's request id. */
     private static String rewriteId(String rawEnvelope, Object requestId)
     {
@@ -1413,7 +1422,7 @@ public final class McpProxyHandler implements HttpHandler
         {
             return rawEnvelope;
         }
-        FanOut.writeId(envelope, requestId);
+        JsonRpc.writeId(envelope, requestId);
         return Json.compact(envelope);
     }
 
@@ -1422,7 +1431,7 @@ public final class McpProxyHandler implements HttpHandler
     {
         JsonObject result = new JsonObject();
         result.add(McpWire.KEY_TOOLS, RouterTools.descriptorsArray());
-        return RouterTools.wrapEnvelope(result, requestId);
+        return JsonRpc.result(result, requestId);
     }
 
     /**
@@ -1431,18 +1440,24 @@ public final class McpProxyHandler implements HttpHandler
      *
      * @param what what that means for the request, appended to "stopped responding"; may be empty
      */
-    private static String deadBackendMessage(int port, String what)
+    private static String deadBackendMessage(int port, String what, boolean rescanned)
     {
-        return "Backend at :" + port + " stopped responding" + what + "; refreshed registry; retry."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return "Backend at :" + port + " stopped responding" + what //$NON-NLS-1$ //$NON-NLS-2$
+            + (rescanned ? "; refreshed registry" : "") + "; retry."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
      * {@link #deadBackendMessage} for a call: the backend failed BEFORE the call was handed to it - its handshake,
-     * the workspace check or the connection itself - so nothing ran.
+     * the workspace check or the connection itself - so nothing ran. A backend whose answer there was too large to
+     * buffer did not stop responding, and repeating the call meets the same answer: that is said instead.
      */
-    private static String notSentMessage(int port, IOException cause)
+    private static String notSentMessage(int port, IOException cause, boolean rescanned)
     {
-        return deadBackendMessage(port, " (" + cause.getMessage() + "). The call was not sent, so nothing ran"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (cause instanceof Backend.ResponseTooLargeException)
+        {
+            return cause.getMessage() + "; " + CALL_NOT_SENT + "."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return deadBackendMessage(port, " (" + Backend.describe(cause) + "); " + CALL_NOT_SENT, rescanned); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -1451,17 +1466,26 @@ public final class McpProxyHandler implements HttpHandler
      *
      * @param what what became of the answer
      */
-    private static String outcomeUnknownMessage(int port, String what)
+    private String outcomeUnknownMessage(Backend backend, String what)
     {
+        int port = backend.getPort();
+        // Through the proxy get_mcp_history goes to the EDT its workspacePath selects - without one, to the first
+        // EDT, which is not necessarily this one.
+        String workspace = registry.backendViews().stream().filter(view -> view.backend() == backend)
+            .map(BackendRegistry.BackendView::workspacePath).filter(path -> path != null).findFirst().orElse(null);
+        String history = workspace != null
+            ? "call get_mcp_history with workspacePath '" + workspace + "' to see whether that EDT recorded it." //$NON-NLS-1$ //$NON-NLS-2$
+            : "the proxy does not know the workspacePath of the EDT at :" + port + " now; router_status shows it" //$NON-NLS-1$ //$NON-NLS-2$
+                + " once that EDT reports it - pass it to get_mcp_history to see whether that EDT recorded the call."; //$NON-NLS-1$
         return "The call was sent to the EDT at :" + port + " and its outcome is unknown: " + what //$NON-NLS-1$ //$NON-NLS-2$
             + ". It may have run, or may still be running there. Check the project state before repeating a call" //$NON-NLS-1$
-            + " that writes; get_mcp_history on that EDT lists the call if it was recorded."; //$NON-NLS-1$
+            + " that writes; " + history; //$NON-NLS-1$
     }
 
     /** The JSON-RPC error for a request on a proxy session that is not, or no longer, open. */
     private static String unknownSessionError(String sessionId, Object requestId)
     {
-        return buildJsonRpcError(ERROR_INVALID_REQUEST,
+        return JsonRpc.error(McpWire.ERROR_INVALID_REQUEST,
             "Unknown or expired session '" + sessionId + "' - call initialize again.", requestId); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -1474,7 +1498,7 @@ public final class McpProxyHandler implements HttpHandler
     /** The JSON-RPC internal-error body for a failure nothing narrower handled. */
     private static String internalError(Exception e, Object requestId)
     {
-        return buildJsonRpcError(ERROR_INTERNAL, "Internal proxy error: " + e.getMessage(), requestId); //$NON-NLS-1$
+        return JsonRpc.error(McpWire.ERROR_INTERNAL, "Internal proxy error: " + e.getMessage(), requestId); //$NON-NLS-1$
     }
 
     private static String buildSimpleError(String message)
@@ -1482,11 +1506,5 @@ public final class McpProxyHandler implements HttpHandler
         JsonObject envelope = new JsonObject();
         envelope.addProperty(McpWire.KEY_ERROR, message);
         return Json.compact(envelope);
-    }
-
-    /** Mirrors the plugin's {@code JsonUtils.buildJsonRpcError} envelope shape. */
-    private static String buildJsonRpcError(int code, String message, Object requestId)
-    {
-        return FanOut.jsonRpcError(code, message, requestId);
     }
 }

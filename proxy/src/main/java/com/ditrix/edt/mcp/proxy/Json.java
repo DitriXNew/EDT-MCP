@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.proxy;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -16,13 +17,18 @@ import com.google.gson.JsonParser;
  * Thin, null-safe JSON helpers around one shared {@link Gson} instance.
  *
  * <p>The proxy only ever <b>parses</b> request JSON to pick a route and <b>builds</b> its own
- * small responses; it never rewrites a forwarded body. All helpers return {@code null} instead
- * of throwing on malformed or missing data, so the callers can degrade gracefully.
+ * small responses; a forwarded body is rewritten only to drop the proxy's own {@code workspacePath} argument.
+ * All helpers return {@code null} instead of throwing on malformed or missing data, so the callers can degrade
+ * gracefully.
  */
 public final class Json
 {
-    /** The single shared Gson instance (thread-safe). */
-    private static final Gson GSON = new Gson();
+    /**
+     * The single shared Gson instance (thread-safe). It writes an explicit {@code null} member: an answer whose id
+     * cannot be told carries {@code "id":null}, and a client's message the proxy re-serialises keeps every member
+     * it had - a {@code null} argument of a write is an argument too.
+     */
+    private static final Gson GSON = new GsonBuilder().serializeNulls().create();
 
     private Json()
     {
@@ -89,7 +95,8 @@ public final class Json
     }
 
     /**
-     * Serializes a JSON element to its compact (single-line, no extra whitespace) form.
+     * Serializes a JSON element to its compact (single-line, no extra whitespace) form, member for member: an
+     * explicit {@code null} member is written as {@code null}, never dropped.
      *
      * @param e the element to serialize; {@code null} is treated as JSON {@code null}
      * @return the compact JSON text, never {@code null}
@@ -119,12 +126,12 @@ public final class Json
      * The human-readable {@code error.message} of a JSON-RPC error response, for putting a
      * backend's own words into the failure the caller sees instead of a generic one.
      *
-     * @param body the raw response body (may be {@code null})
-     * @return the error message, or a short placeholder when there is none to read
+     * @param envelope the response (may be {@code null})
+     * @return the error message, or the one placeholder for an error that gives none
      */
-    public static String jsonRpcErrorMessage(String body)
+    public static String jsonRpcErrorMessage(JsonObject envelope)
     {
-        String message = str(obj(parseObject(body), McpWire.KEY_ERROR), "message"); //$NON-NLS-1$
-        return message == null || message.isBlank() ? "no message given" : message; //$NON-NLS-1$
+        String message = str(obj(envelope, McpWire.KEY_ERROR), McpWire.KEY_MESSAGE);
+        return message == null || message.isBlank() ? "a JSON-RPC error without a message" : message; //$NON-NLS-1$
     }
 }

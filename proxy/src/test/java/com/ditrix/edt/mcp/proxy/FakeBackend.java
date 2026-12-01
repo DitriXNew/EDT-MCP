@@ -16,7 +16,6 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -59,21 +58,16 @@ import com.sun.net.httpserver.HttpServer;
  */
 public final class FakeBackend
 {
-    private static final String HEADER_SESSION_ID = "Mcp-Session-Id";
-    private static final String HEADER_ACCEPT = "Accept";
     private static final String VALUE_TEXT_EVENT_STREAM = "text/event-stream";
-    private static final String VALUE_APPLICATION_JSON = "application/json";
 
     private final int requestedPort;
     private volatile List<String> projects;
     private volatile String workspacePath;
     private volatile JsonObject lastToolArguments;
     private volatile Runnable afterNextListProjects;
-    private volatile boolean brokenListProjects;
-    private volatile boolean failingListProjects;
+    private volatile ListProjects listProjectsAnswer = ListProjects.LISTS;
     private volatile int answerPaddingBytes;
-    private volatile int listProjectsRefusalStatus;
-    private volatile CountDownLatch deleteGate;
+    private volatile RequestGate deleteGate;
     private volatile long listProjectsDelayMillis;
 
     private HttpServer server;
@@ -95,14 +89,18 @@ public final class FakeBackend
     private final AtomicInteger toolsListCount = new AtomicInteger();
     private final AtomicReference<RequestGate> nextRequestGate = new AtomicReference<>();
     private final AtomicReference<RequestGate> nextInitializeGate = new AtomicReference<>();
+    /**
+     * Whether every {@code initialize} issues a session of its own, all valid at once - the plugin's behaviour, see
+     * {@link #startedWithOwnSessions} - instead of the single current session the other tests pin.
+     */
     private volatile boolean distinctSessions;
     private volatile boolean dropConnectionOnCancel;
+    private volatile boolean endCallsOfDeletedSessions;
     private final java.util.Set<String> liveSessions = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final AtomicInteger distinctSessionCounter = new AtomicInteger();
     private final List<String> deletedSessions = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final List<ToolCall> toolCalls = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final List<String> cancelledCallIds = new java.util.concurrent.CopyOnWriteArrayList<>();
-    private final AtomicInteger listProjectsCount = new AtomicInteger();
 
     /** A {@code tools/call} this backend received: the tool and the session it came on. */
     record ToolCall(String tool, String session, String id) { }
@@ -127,15 +125,51 @@ public final class FakeBackend
         return gate;
     }
 
+    /**
+     * The one way this backend holds a request until the test lets it go: the next request of a kind
+     * ({@link #pauseNextRequest}, {@link #pauseNextInitialize}), or every one of a kind ({@link #holdDeletes},
+     * {@link #holdCancellations}, {@link #holdHealth}). {@link #close()} releases what it holds and what comes after.
+     */
     static final class RequestGate implements AutoCloseable
     {
+        /** Longer than any wait a test makes on what a hold delays. */
+        private static final long MAX_HOLD_SECONDS = 30;
+
+        /** Counted down when the gate holds its first request. */
         final CountDownLatch entered = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+        private final AtomicInteger held = new AtomicInteger();
+
+        /** @return how many requests this gate has held */
+        int held()
+        {
+            return held.get();
+        }
+
+        /** Holds the calling request until {@link #close()}; the request fails if the test never releases it. */
+        private void hold() throws IOException
+        {
+            held.incrementAndGet();
+            entered.countDown();
+            if (!Await.quietly(release, MAX_HOLD_SECONDS * 1000))
+            {
+                throw new IOException("The test did not release a held request"); //$NON-NLS-1$
+            }
+        }
 
         @Override
         public void close()
         {
             release.countDown();
+        }
+    }
+
+    /** Holds the request at {@code gate}; a {@code null} gate holds nothing. */
+    private static void holdAt(RequestGate gate) throws IOException
+    {
+        if (gate != null)
+        {
+            gate.hold();
         }
     }
 
@@ -204,7 +238,7 @@ public final class FakeBackend
     static FakeBackend startedWithOwnSessions(int port, String... projects) throws IOException
     {
         FakeBackend backend = new FakeBackend(port, projects);
-        backend.setDistinctSessions(true);
+        backend.distinctSessions = true;
         backend.start();
         return backend;
     }
@@ -269,26 +303,31 @@ public final class FakeBackend
         this.projects = new ArrayList<>(Arrays.asList(newProjects));
     }
 
-    /**
-     * Makes {@code tools/call list_projects} return an unparseable body (or restores the
-     * normal behaviour), for testing the registry's defensive parse.
-     *
-     * @param broken whether list_projects should answer garbage
-     */
-    public void setBrokenListProjects(boolean broken)
+    /** How {@code tools/call list_projects} answers, while {@code /health} keeps answering. */
+    enum ListProjects
     {
-        this.brokenListProjects = broken;
+        /** With the machine project list - a current plugin. */
+        LISTS,
+        /** A tool error (HTTP 200, {@code isError}) - an EDT too busy to list its projects. */
+        BUSY,
+        /** The human table only, no {@code structuredContent} - a plugin from before the machine project list. */
+        LEGACY,
+        /** The machine list as text, CUT by the plugin's output size cap - a plain-text-mode plugin, a long list. */
+        TRUNCATED,
+        /** A JSON-RPC {@code error} under HTTP 200: the request itself refused, not a tool that ran and failed. */
+        REFUSED,
+        /** HTTP 503 and a body that is no JSON-RPC message at all. */
+        UNAVAILABLE
     }
 
     /**
-     * Makes {@code tools/call list_projects} answer a tool error (HTTP 200, {@code isError}) while
-     * {@code /health} keeps answering - an EDT too busy to list its projects, e.g. one whose tool queue is full.
+     * Sets how {@code tools/call list_projects} answers from now on.
      *
-     * @param failing whether list_projects should answer a tool error
+     * @param answer the kind of answer; {@link ListProjects#LISTS} restores the normal one
      */
-    void setFailingListProjects(boolean failing)
+    void listProjectsAnswers(ListProjects answer)
     {
-        this.failingListProjects = failing;
+        this.listProjectsAnswer = answer;
     }
 
     /**
@@ -303,24 +342,12 @@ public final class FakeBackend
     }
 
     /**
-     * Makes {@code tools/call list_projects} refuse the request itself - not a tool that ran and failed. With
-     * {@code 200} the refusal is a JSON-RPC {@code error}; with any other status it is that HTTP status and a
-     * body that is no JSON-RPC message at all. {@code 0} restores the normal answer.
-     *
-     * @param httpStatus the HTTP status of the refusal, e.g. 200 or 503
+     * Holds every {@code DELETE /mcp} before it is recorded, until the returned gate is closed: a backend that is
+     * slow to close a session.
      */
-    void setListProjectsRefusal(int httpStatus)
+    RequestGate holdDeletes()
     {
-        this.listProjectsRefusalStatus = httpStatus;
-    }
-
-    /**
-     * Holds every {@code DELETE /mcp} before it is recorded, until the returned latch is counted down: a backend
-     * that is slow to close a session.
-     */
-    CountDownLatch holdDeletes()
-    {
-        CountDownLatch gate = new CountDownLatch(1);
+        RequestGate gate = new RequestGate();
         deleteGate = gate;
         return gate;
     }
@@ -379,15 +406,6 @@ public final class FakeBackend
     }
 
     /**
-     * Makes every {@code initialize} issue a session of its own, all valid at once - the plugin's real
-     * behaviour - instead of the single current session the other tests pin.
-     */
-    void setDistinctSessions(boolean distinct)
-    {
-        distinctSessions = distinct;
-    }
-
-    /**
      * Makes a cancelled {@link #TOOL_WAIT_FOR_CANCEL} drop its connection, as a plugin does that cannot yet end a
      * cancelled call with an empty 202.
      */
@@ -429,7 +447,7 @@ public final class FakeBackend
     /** @return how many {@code list_projects} calls arrived - each registry scan makes one */
     int listProjectsCount()
     {
-        return listProjectsCount.get();
+        return toolCallIds(ProjectRouter.TOOL_LIST_PROJECTS).size();
     }
 
     /**
@@ -443,10 +461,64 @@ public final class FakeBackend
         return initializeCount.get();
     }
 
+    private volatile String healthStatus = Backend.HEALTH_STATUS_OK;
+    private volatile RequestGate healthGate;
+
+    /**
+     * Makes {@code /health} report another status - {@code starting} or {@code degraded}, as the plugin does - or
+     * {@code ok} again.
+     */
+    void setHealthStatus(String status)
+    {
+        healthStatus = status;
+    }
+
+    /**
+     * Holds every {@code /health} answer until the returned gate is closed: an EDT too slow to answer its health
+     * probe in time, while its port stays open.
+     */
+    RequestGate holdHealth()
+    {
+        RequestGate gate = new RequestGate();
+        healthGate = gate;
+        return gate;
+    }
+
+    /** What {@link #answerHealthAsAnotherProgram} makes {@code /health} answer; {@code null} for the EDT answer. */
+    private record HealthAnswer(int httpStatus, String body) {}
+
+    private volatile HealthAnswer otherProgram;
+
+    /**
+     * Makes {@code /health} answer as a program that is not EDT would - another server that took the port - or, with
+     * {@code body == null}, as EDT again.
+     *
+     * @param httpStatus the HTTP status of the answer
+     * @param body the body, served as text; {@code null} restores the EDT answer
+     */
+    void answerHealthAsAnotherProgram(int httpStatus, String body)
+    {
+        otherProgram = body == null ? null : new HealthAnswer(httpStatus, body);
+    }
+
     private void handleHealth(HttpExchange exchange) throws IOException
     {
-        sendPlain(exchange, 200, "application/json",
-            "{\"status\":\"ok\",\"edt_version\":\"fake\",\"padding\":\"" + "x".repeat(answerPaddingBytes) + "\"}");
+        try
+        {
+            holdAt(healthGate);
+            HealthAnswer other = otherProgram;
+            if (other != null)
+            {
+                sendPlain(exchange, other.httpStatus(), "text/html", other.body());
+                return;
+            }
+            sendPlain(exchange, 200, McpWire.APPLICATION_JSON, "{\"status\":\"" + healthStatus
+                + "\",\"edt_version\":\"fake\",\"padding\":\"" + "x".repeat(answerPaddingBytes) + "\"}");
+        }
+        finally
+        {
+            exchange.close();
+        }
     }
 
     private void handleMcp(HttpExchange exchange) throws IOException
@@ -457,45 +529,49 @@ public final class FakeBackend
             lastAuthorization = authorization;
             boolean authorized = authToken == null || ("Bearer " + authToken).equals(authorization);
             int rejectedStatus = authFailureStatus;
-            hold(nextRequestGate.getAndSet(null));
+            holdAt(nextRequestGate.getAndSet(null));
             if (!authorized)
             {
                 rejectedAuthCount.incrementAndGet();
-                sendPlain(exchange, rejectedStatus, "application/json", "{\"error\":\"Unauthorized\"}");
+                sendPlain(exchange, rejectedStatus, McpWire.APPLICATION_JSON, "{\"error\":\"Unauthorized\"}");
                 return;
             }
             if ("DELETE".equals(exchange.getRequestMethod()))
             {
-                String closing = exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID);
-                awaitRelease(deleteGate);
+                String closing = exchange.getRequestHeaders().getFirst(McpWire.HEADER_SESSION_ID);
+                holdAt(deleteGate);
                 if (closing != null)
                 {
                     liveSessions.remove(closing);
                     deletedSessions.add(closing);
+                    synchronized (cancellations)
+                    {
+                        cancellations.notifyAll();
+                    }
                 }
                 sendPlain(exchange, 200, "text/plain", "");
                 return;
             }
-            if (!"POST".equals(exchange.getRequestMethod()))
+            if (!McpWire.HTTP_METHOD_POST.equals(exchange.getRequestMethod()))
             {
                 sendPlain(exchange, 405, "text/plain", "method not allowed");
                 return;
             }
-            String acceptHeader = exchange.getRequestHeaders().getFirst(HEADER_ACCEPT);
+            String acceptHeader = exchange.getRequestHeaders().getFirst(McpWire.HEADER_ACCEPT);
             boolean acceptsSse = acceptHeader != null && acceptHeader.contains(VALUE_TEXT_EVENT_STREAM);
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            JsonObject request = parseObject(body);
-            String method = request != null && request.get("method") != null
-                && request.get("method").isJsonPrimitive() ? request.get("method").getAsString() : "";
-            JsonElement id = request == null ? null : request.get("id");
+            JsonObject request = Json.parseObject(body);
+            String method = request != null && request.get(McpWire.KEY_METHOD) != null
+                && request.get(McpWire.KEY_METHOD).isJsonPrimitive() ? request.get(McpWire.KEY_METHOD).getAsString() : "";
+            JsonElement id = request == null ? null : request.get(McpWire.KEY_ID);
 
-            if ("initialize".equals(method))
+            if (McpWire.METHOD_INITIALIZE.equals(method))
             {
-                hold(nextInitializeGate.getAndSet(null));
+                holdAt(nextInitializeGate.getAndSet(null));
                 initializeCount.incrementAndGet();
                 if (issuesSessions)
                 {
-                    exchange.getResponseHeaders().add(HEADER_SESSION_ID, issueSessionId());
+                    exchange.getResponseHeaders().add(McpWire.HEADER_SESSION_ID, issueSessionId());
                 }
                 if (refusesInitialize)
                 {
@@ -503,15 +579,15 @@ public final class FakeBackend
                     // Whether a session header came with it is up to the backend: the plugin's
                     // session cap sends none (setIssuesSessions(false) here), while a backend
                     // that mints one first sends both. Neither is a completed handshake.
-                    sendFramed(exchange, jsonRpcError(id, -32603, "Session limit reached (10000)"),
+                    sendFramed(exchange, JsonRpc.error(McpWire.ERROR_INTERNAL, "Session limit reached (10000)", JsonRpc.answerableId(id)),
                         acceptsSse);
                     return;
                 }
-                sendFramed(exchange, jsonRpcResponse(id, paddedInitializeResult()), acceptsSse);
+                sendFramed(exchange, JsonRpc.result(paddedInitializeResult(), JsonRpc.answerableId(id)), acceptsSse);
                 return;
             }
 
-            String presented = exchange.getRequestHeaders().getFirst(HEADER_SESSION_ID);
+            String presented = exchange.getRequestHeaders().getFirst(McpWire.HEADER_SESSION_ID);
             if (issuesSessions)
             {
                 if (presented == null || presented.isBlank())
@@ -530,39 +606,35 @@ public final class FakeBackend
                 }
             }
 
-            if (method.startsWith("notifications/"))
+            if (method.startsWith(McpWire.NOTIFICATION_PREFIX))
             {
-                if ("notifications/cancelled".equals(method))
+                if (McpWire.METHOD_CANCELLED.equals(method))
                 {
-                    if (cancellationGate != null)
-                    {
-                        heldCancellations.incrementAndGet();
-                    }
-                    awaitRelease(cancellationGate);
-                    JsonObject params = request.get("params") != null && request.get("params").isJsonObject()
-                        ? request.getAsJsonObject("params") : new JsonObject();
+                    holdAt(cancellationGate);
+                    JsonObject params = request.get(McpWire.KEY_PARAMS) != null && request.get(McpWire.KEY_PARAMS).isJsonObject()
+                        ? request.getAsJsonObject(McpWire.KEY_PARAMS) : new JsonObject();
                     synchronized (cancellations)
                     {
-                        cancellations.add(new Cancellation(presented, String.valueOf(params.get("requestId"))));
+                        cancellations.add(new Cancellation(presented, String.valueOf(params.get(McpWire.KEY_REQUEST_ID)), body));
                         cancellations.notifyAll();
                     }
                 }
                 exchange.sendResponseHeaders(202, -1);
                 return;
             }
-            if ("tools/list".equals(method))
+            if (McpWire.METHOD_TOOLS_LIST.equals(method))
             {
                 toolsListCount.incrementAndGet();
-                sendFramed(exchange, jsonRpcResponse(id, toolsListResult()), acceptsSse);
+                sendFramed(exchange, JsonRpc.result(toolsListResult(), JsonRpc.answerableId(id)), acceptsSse);
                 return;
             }
-            if ("tools/call".equals(method))
+            if (McpWire.METHOD_TOOLS_CALL.equals(method))
             {
                 handleToolCall(exchange, request, id, acceptsSse, presented);
                 return;
             }
             // ping and anything else: an empty result
-            sendFramed(exchange, jsonRpcResponse(id, new JsonObject()), acceptsSse);
+            sendFramed(exchange, JsonRpc.result(new JsonObject(), JsonRpc.answerableId(id)), acceptsSse);
         }
         finally
         {
@@ -570,88 +642,44 @@ public final class FakeBackend
         }
     }
 
-    /**
-     * Holds a notification until the test counts {@code gate} down - for longer than any wait a test makes on what
-     * the hold delays; a {@code null} gate holds nothing.
-     */
-    private static void awaitRelease(CountDownLatch gate)
-    {
-        if (gate == null)
-        {
-            return;
-        }
-        try
-        {
-            gate.await(30, TimeUnit.SECONDS);
-        }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-        }
-    }
-
-    /** Holds the request at {@code gate} until the test releases it; a {@code null} gate holds nothing. */
-    private static void hold(RequestGate gate) throws IOException
-    {
-        if (gate == null)
-        {
-            return;
-        }
-        gate.entered.countDown();
-        try
-        {
-            if (!gate.release.await(10, TimeUnit.SECONDS))
-            {
-                throw new IOException("Timed out waiting for the test to release a response");
-            }
-        }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-            throw new IOException("Interrupted test response", e);
-        }
-    }
-
     private void handleToolCall(HttpExchange exchange, JsonObject request, JsonElement id, boolean acceptsSse,
         String presented) throws IOException
     {
-        JsonObject params = request.get("params") != null && request.get("params").isJsonObject()
-            ? request.getAsJsonObject("params") : new JsonObject();
-        lastToolArguments = Json.obj(params, "arguments");
-        String toolName = params.get("name") != null && params.get("name").isJsonPrimitive()
-            ? params.get("name").getAsString() : "";
+        JsonObject params = request.get(McpWire.KEY_PARAMS) != null && request.get(McpWire.KEY_PARAMS).isJsonObject()
+            ? request.getAsJsonObject(McpWire.KEY_PARAMS) : new JsonObject();
+        lastToolArguments = Json.obj(params, McpWire.KEY_ARGUMENTS);
+        String toolName = params.get(McpWire.KEY_NAME) != null && params.get(McpWire.KEY_NAME).isJsonPrimitive()
+            ? params.get(McpWire.KEY_NAME).getAsString() : "";
         // Recorded before anything a test waits on, so a snapshot taken after the wait includes it.
         toolCalls.add(new ToolCall(toolName, String.valueOf(presented), String.valueOf(id)));
-        if ("list_projects".equals(toolName))
-        {
-            listProjectsCount.incrementAndGet();
-        }
-
-        if ("list_projects".equals(toolName))
+        if (ProjectRouter.TOOL_LIST_PROJECTS.equals(toolName))
         {
             sleepIfDelayConfigured();
-            if (brokenListProjects)
+            switch (listProjectsAnswer)
             {
-                sendSseRaw(exchange, "this-is-not-json");
-                return;
-            }
-            int refusal = listProjectsRefusalStatus;
-            if (refusal == 200)
-            {
-                sendPlain(exchange, refusal, VALUE_APPLICATION_JSON, jsonRpcError(id, -32603, "EDT cannot take the request now"));
-                return;
-            }
-            if (refusal != 0)
-            {
-                sendPlain(exchange, refusal, "text/plain", "service unavailable");
-                return;
-            }
-            if (failingListProjects)
-            {
-                JsonObject busy = textResult("Not started: EDT is busy");
-                busy.addProperty("isError", true);
-                sendFramed(exchange, jsonRpcResponse(id, busy), acceptsSse);
-                return;
+                case REFUSED:
+                    sendPlain(exchange, 200, McpWire.APPLICATION_JSON, JsonRpc.error(McpWire.ERROR_INTERNAL, "EDT cannot take the request now", JsonRpc.answerableId(id)));
+                    return;
+                case UNAVAILABLE:
+                    sendPlain(exchange, 503, "text/plain", "service unavailable");
+                    return;
+                case BUSY:
+                    JsonObject busy = textResult("Not started: EDT is busy");
+                    busy.addProperty(McpWire.KEY_IS_ERROR, true);
+                    sendFramed(exchange, JsonRpc.result(busy, JsonRpc.answerableId(id)), acceptsSse);
+                    return;
+                case LEGACY:
+                    sendFramed(exchange, JsonRpc.result(textResult("| Name |\n|---|\n| " + String.join(" |\n| ", projects) + " |"), JsonRpc.answerableId(id)), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        acceptsSse);
+                    return;
+                case TRUNCATED:
+                    String payload = Json.compact(listProjectsResult().get(McpWire.KEY_STRUCTURED_CONTENT));
+                    sendFramed(exchange, JsonRpc.result(textResult(payload.substring(0, payload.length() / 2) + "\n\n" //$NON-NLS-1$
+                        + ProjectListing.TRUNCATION_MARKER), JsonRpc.answerableId(id)), acceptsSse);
+                    return;
+                case LISTS:
+                default:
+                    break;
             }
             JsonObject listed = listProjectsResult();
             Runnable callback = afterNextListProjects;
@@ -660,14 +688,13 @@ public final class FakeBackend
             {
                 callback.run();
             }
-            sendFramed(exchange, jsonRpcResponse(id, listed), acceptsSse);
+            sendFramed(exchange, JsonRpc.result(listed, JsonRpc.answerableId(id)), acceptsSse);
             return;
         }
         if (TOOL_WAIT_FOR_CANCEL.equals(toolName))
         {
             // Mirrors the plugin: the call runs until its own session cancels it, and a cancelled call
             // ends with an empty 202 - no JSON-RPC response.
-            waitingCalls.incrementAndGet();
             if (awaitCancellation(presented, WireIds.key(id)))
             {
                 cancelledCallIds.add(String.valueOf(id));
@@ -677,19 +704,19 @@ public final class FakeBackend
                 }
                 return;
             }
-            sendFramed(exchange, jsonRpcResponse(id, textResult("not cancelled")), acceptsSse);
+            sendFramed(exchange, JsonRpc.result(textResult("not cancelled"), JsonRpc.answerableId(id)), acceptsSse);
             return;
         }
         if (TOOL_ECHO_PORT.equals(toolName))
         {
-            sendFramed(exchange, jsonRpcResponse(id, echoPortResult()), acceptsSse);
+            sendFramed(exchange, JsonRpc.result(echoPortResult(), JsonRpc.answerableId(id)), acceptsSse);
             return;
         }
         if (TOOL_CUT_RESPONSE.equals(toolName))
         {
             // Headers that promise more than is written: closing the exchange then drops the connection.
             byte[] head = "{\"jsonrpc\":\"2.0\",".getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().add("Content-Type", VALUE_APPLICATION_JSON);
+            exchange.getResponseHeaders().add(McpWire.HEADER_CONTENT_TYPE, McpWire.APPLICATION_JSON);
             exchange.sendResponseHeaders(200, head.length + 1000L);
             exchange.getResponseBody().write(head);
             exchange.getResponseBody().flush();
@@ -700,14 +727,20 @@ public final class FakeBackend
             // No response at all: the caller's connection ends with the request accepted and nothing said.
             return;
         }
-        sendFramed(exchange, jsonRpcResponse(id, textResult("fake tool '" + toolName + "' executed")), acceptsSse);
+        if (TOOL_END_WITHOUT_RESULT.equals(toolName))
+        {
+            // What an older plugin answers a call nobody cancelled when its MCP server stops.
+            exchange.sendResponseHeaders(202, -1);
+            return;
+        }
+        sendFramed(exchange, JsonRpc.result(textResult("fake tool '" + toolName + "' executed"), JsonRpc.answerableId(id)), acceptsSse);
     }
 
     /**
-     * A {@code notifications/cancelled} this backend received: the session it came on and its requestId, as JSON
-     * text exactly as it arrived.
+     * A {@code notifications/cancelled} this backend received: the session it came on, its requestId as JSON text
+     * exactly as it arrived, and the whole message.
      */
-    record Cancellation(String session, String requestId)
+    record Cancellation(String session, String requestId, String body)
     {
         /**
          * Whether it names the request with this id key - by {@link WireIds}, the rule EDT and the proxy name a
@@ -728,29 +761,24 @@ public final class FakeBackend
     /** The tool that takes the request and closes the connection without a response. */
     static final String TOOL_DROP_CONNECTION = "drop_connection";
 
+    /** The tool whose call ends with an empty 202 and no JSON-RPC message, though its client did not cancel it. */
+    static final String TOOL_END_WITHOUT_RESULT = "end_without_result";
+
     /** The tool that runs until its own session cancels it (at most 10 s). */
     static final String TOOL_WAIT_FOR_CANCEL = "wait_for_cancel";
 
     private final List<Cancellation> cancellations = new java.util.ArrayList<>();
-    private final AtomicInteger waitingCalls = new AtomicInteger();
-    private volatile CountDownLatch cancellationGate;
-    private final AtomicInteger heldCancellations = new AtomicInteger();
+    private volatile RequestGate cancellationGate;
 
     /**
-     * Holds every {@code notifications/cancelled} before it is recorded, until the returned latch is counted
-     * down: a slow backend, while the call it names keeps running.
+     * Holds every {@code notifications/cancelled} before it is recorded, until the returned gate is closed: a slow
+     * backend, while the call it names keeps running. {@link RequestGate#held()} counts the cancellations it held.
      */
-    CountDownLatch holdCancellations()
+    RequestGate holdCancellations()
     {
-        CountDownLatch gate = new CountDownLatch(1);
+        RequestGate gate = new RequestGate();
         cancellationGate = gate;
         return gate;
-    }
-
-    /** @return how many cancellations arrived while they were held */
-    int heldCancellations()
-    {
-        return heldCancellations.get();
     }
 
     /** @return the cancellations received so far */
@@ -765,7 +793,16 @@ public final class FakeBackend
     /** @return how many {@link #TOOL_WAIT_FOR_CANCEL} calls have started */
     int waitingCalls()
     {
-        return waitingCalls.get();
+        return toolCallIds(TOOL_WAIT_FOR_CANCEL).size();
+    }
+
+    /**
+     * Mirrors the plugin: the DELETE of a session ends the calls of that session, each with an empty 202. Off by
+     * default, so that a test can watch a call outlive its session's DELETE.
+     */
+    void endCallsOfDeletedSessions()
+    {
+        endCallsOfDeletedSessions = true;
     }
 
     private boolean awaitCancellation(String session, String idKey)
@@ -781,6 +818,10 @@ public final class FakeBackend
                     {
                         return true;
                     }
+                }
+                if (endCallsOfDeletedSessions && session != null && deletedSessions.contains(session))
+                {
+                    return true;
                 }
                 long left = deadline - System.currentTimeMillis();
                 if (left <= 0)
@@ -886,10 +927,10 @@ public final class FakeBackend
         structured.add("projects", array);
         if (workspacePath != null)
         {
-            structured.addProperty("workspacePath", workspacePath);
+            structured.addProperty(WorkspaceRouting.WORKSPACE_PATH, workspacePath);
         }
         JsonObject result = textResult("projects listed");
-        result.add("structuredContent", structured);
+        result.add(McpWire.KEY_STRUCTURED_CONTENT, structured);
         return result;
     }
 
@@ -915,56 +956,16 @@ public final class FakeBackend
         structured.addProperty("success", true);
         structured.addProperty("port", port);
         JsonObject result = textResult("port " + port);
-        result.add("structuredContent", structured);
+        result.add(McpWire.KEY_STRUCTURED_CONTENT, structured);
         return result;
     }
 
     private static JsonObject textResult(String text)
     {
-        JsonObject block = new JsonObject();
-        block.addProperty("type", "text");
-        block.addProperty("text", text);
-        JsonArray content = new JsonArray();
-        content.add(block);
         JsonObject result = new JsonObject();
-        result.add("content", content);
-        result.addProperty("isError", false);
+        result.add(McpWire.KEY_CONTENT, JsonRpc.textContent(text));
+        result.addProperty(McpWire.KEY_IS_ERROR, false);
         return result;
-    }
-
-    private static String jsonRpcResponse(JsonElement id, JsonObject result)
-    {
-        JsonObject response = new JsonObject();
-        response.addProperty("jsonrpc", "2.0");
-        response.add("id", id);
-        response.add("result", result);
-        return response.toString();
-    }
-
-    /** A JSON-RPC error response - what a REFUSED call answers, inside an HTTP 200. */
-    private static String jsonRpcError(JsonElement id, int code, String message)
-    {
-        JsonObject error = new JsonObject();
-        error.addProperty("code", code);
-        error.addProperty("message", message);
-        JsonObject response = new JsonObject();
-        response.addProperty("jsonrpc", "2.0");
-        response.add("id", id);
-        response.add("error", error);
-        return response.toString();
-    }
-
-    private static JsonObject parseObject(String body)
-    {
-        try
-        {
-            JsonElement element = JsonParser.parseString(body);
-            return element.isJsonObject() ? element.getAsJsonObject() : null;
-        }
-        catch (RuntimeException e)
-        {
-            return null;
-        }
     }
 
     /**
@@ -980,7 +981,7 @@ public final class FakeBackend
         }
         else
         {
-            sendPlain(exchange, 200, VALUE_APPLICATION_JSON, json);
+            sendPlain(exchange, 200, McpWire.APPLICATION_JSON, json);
         }
     }
 
@@ -988,7 +989,7 @@ public final class FakeBackend
     {
         // Mirror the plugin's SSE framing: event + id + data lines, blank-line terminated.
         byte[] bytes = ("event: message\nid: 1\ndata: " + data + "\n\n").getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+        exchange.getResponseHeaders().add(McpWire.HEADER_CONTENT_TYPE, VALUE_TEXT_EVENT_STREAM);
         exchange.getResponseHeaders().add("Cache-Control", "no-cache");
         exchange.sendResponseHeaders(200, bytes.length);
         try (OutputStream os = exchange.getResponseBody())
@@ -1001,7 +1002,7 @@ public final class FakeBackend
         throws IOException
     {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().add("Content-Type", contentType);
+        exchange.getResponseHeaders().add(McpWire.HEADER_CONTENT_TYPE, contentType);
         exchange.sendResponseHeaders(status, bytes.length);
         try (OutputStream os = exchange.getResponseBody())
         {

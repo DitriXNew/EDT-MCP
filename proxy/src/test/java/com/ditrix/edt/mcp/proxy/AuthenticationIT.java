@@ -1,6 +1,10 @@
 /** Copyright (c) 2026 DitriX. Licensed under AGPL-3.0-or-later. */
 package com.ditrix.edt.mcp.proxy;
 
+import static com.ditrix.edt.mcp.proxy.McpTestClient.errorText;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.isToolError;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.projectArgs;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.structuredContent;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.*;
 import static org.junit.Assert.*;
 
@@ -39,10 +43,8 @@ public class AuthenticationIT
     private static final String CLIENT_TOKEN = "test-proxy-client-key";
     private static final String FIRST_TOKEN = "test-first-edt-key";
     private static final String SECOND_TOKEN = "test-second-edt-key";
-    private static final String INITIALIZE = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-        + "\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},"
-        + "\"clientInfo\":{\"name\":\"auth-test\",\"version\":\"1\"}}}";
-    private static final String PING = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}";
+    private static final String INITIALIZE = McpTestClient.initializeRequest(new JsonObject());
+    private static final String PING = McpTestClient.requestMessage("2", McpWire.METHOD_PING, null);
 
     @Rule
     public final TemporaryFolder temporary = new TemporaryFolder();
@@ -88,17 +90,17 @@ public class AuthenticationIT
     public void discoversAndRoutesTwoEdtsWithoutForwardingTheClientToken() throws Exception
     {
         connect();
-        assertPort(first.getPort(), client.callTool("echo_port", projectArgs("Alpha")));
-        assertPort(second.getPort(), client.callTool("echo_port", projectArgs("Beta")));
+        assertPort(first.getPort(), client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")));
+        assertPort(second.getPort(), client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Beta")));
         JsonObject args = new JsonObject();
         args.addProperty("format", "json");
-        assertEquals(4, structuredContent(client.callTool("list_projects", args)).getAsJsonArray("projects").size());
-        assertNotNull(client.request("tools/list", new JsonObject()).getAsJsonObject("result"));
+        assertEquals(4, structuredContent(client.callTool(ProjectRouter.TOOL_LIST_PROJECTS, args)).getAsJsonArray("projects").size());
+        assertNotNull(client.listTools().getAsJsonObject("result"));
         assertEquals("Bearer " + FIRST_TOKEN, first.lastAuthorization());
         assertEquals("Bearer " + SECOND_TOKEN, second.lastAuthorization());
         assertEquals(0, first.rejectedAuthCount());
         assertEquals(0, second.rejectedAuthCount());
-        assertNoSecrets(client.callTool("router_status", new JsonObject()).toString());
+        assertNoSecrets(client.callTool(ProjectRouter.TOOL_ROUTER_STATUS, new JsonObject()).toString());
     }
 
     @Test
@@ -118,11 +120,11 @@ public class AuthenticationIT
         connect();
         assertEquals("Bearer " + firstToken, first.lastAuthorization());
         assertEquals("Bearer " + secondToken, second.lastAuthorization());
-        assertPort(first.getPort(), client.callTool("echo_port", projectArgs("Alpha")));
-        assertPort(second.getPort(), client.callTool("echo_port", projectArgs("Beta")));
+        assertPort(first.getPort(), client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")));
+        assertPort(second.getPort(), client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Beta")));
         assertEquals(0, first.rejectedAuthCount());
         assertEquals(0, second.rejectedAuthCount());
-        String status = client.callTool("router_status", new JsonObject()).toString();
+        String status = client.callTool(ProjectRouter.TOOL_ROUTER_STATUS, new JsonObject()).toString();
         assertFalse(status.contains(firstToken));
         assertFalse(status.contains(secondToken));
         assertNoSecrets(status);
@@ -133,13 +135,13 @@ public class AuthenticationIT
     {
         connect();
         JsonObject args = projectArgs("Shared");
-        args.addProperty("workspacePath", "/work/second");
-        assertPort(second.getPort(), client.callTool("echo_port", args));
+        args.addProperty(WorkspaceRouting.WORKSPACE_PATH, "/work/second");
+        assertPort(second.getPort(), client.callTool(FakeBackend.TOOL_ECHO_PORT, args));
         int initializations = second.getInitializeCount();
         second.stop();
         second.invalidateSessions();
         second.start();
-        assertPort(second.getPort(), client.callTool("echo_port", args));
+        assertPort(second.getPort(), client.callTool(FakeBackend.TOOL_ECHO_PORT, args));
         assertTrue(second.getInitializeCount() > initializations);
         assertEquals("Bearer " + SECOND_TOKEN, second.lastAuthorization());
         assertEquals(0, second.rejectedAuthCount());
@@ -199,15 +201,15 @@ public class AuthenticationIT
     {
         properties.setProperty("backend." + second.getPort() + ".token", "incorrect-edt-key");
         connect();
-        assertPort(first.getPort(), client.callTool("echo_port", projectArgs("Alpha")));
-        String status = client.callTool("router_status", new JsonObject()).toString();
+        assertPort(first.getPort(), client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")));
+        String status = client.callTool(ProjectRouter.TOOL_ROUTER_STATUS, new JsonObject()).toString();
         assertTrue(status, status.contains("authenticationError"));
         assertTrue(status, status.contains("HTTP 401"));
-        String error = errorText(client.callTool("echo_port", projectArgs("Beta")));
+        String error = errorText(client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Beta")));
         assertTrue(error, error.contains("backend." + second.getPort() + ".token"));
         assertNoSecrets(status + error);
         assertFalse((status + error).contains("incorrect-edt-key"));
-        JsonObject listing = client.callTool("list_projects", new JsonObject());
+        JsonObject listing = client.callTool(ProjectRouter.TOOL_LIST_PROJECTS, new JsonObject());
         assertFalse("A rejected EDT must not hide another EDT's projects", isToolError(listing));
         assertTrue(listing.toString().contains("partial project list"));
         assertTrue(listing.toString().contains("Alpha"));
@@ -215,15 +217,15 @@ public class AuthenticationIT
         assertTrue(listing.toString().contains("HTTP 401"));
         JsonObject arguments = new JsonObject();
         arguments.addProperty("format", "json");
-        JsonObject payload = structuredContent(client.callTool("list_projects", arguments));
+        JsonObject payload = structuredContent(client.callTool(ProjectRouter.TOOL_LIST_PROJECTS, arguments));
         assertEquals(2, payload.getAsJsonArray("projects").size());
         String diagnostic = structuredContent(Json.parseObject(status)).getAsJsonArray("backends").get(1)
             .getAsJsonObject().get("authenticationError").getAsString();
         assertEquals(diagnostic, payload.getAsJsonArray("warnings").get(0).getAsString());
         assertNoSecrets(payload.toString());
         assertFalse(payload.toString().contains("incorrect-edt-key"));
-        arguments.addProperty("workspacePath", "/work/first");
-        JsonObject scoped = structuredContent(client.callTool("list_projects", arguments));
+        arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, "/work/first");
+        JsonObject scoped = structuredContent(client.callTool(ProjectRouter.TOOL_LIST_PROJECTS, arguments));
         assertEquals(2, scoped.getAsJsonArray("projects").size());
         assertFalse("An excluded backend must not warn about a scoped result", scoped.has("warnings"));
     }
@@ -236,7 +238,7 @@ public class AuthenticationIT
         connect();
         JsonObject arguments = new JsonObject();
         arguments.addProperty("format", "json");
-        JsonObject response = client.callTool("list_projects", arguments);
+        JsonObject response = client.callTool(ProjectRouter.TOOL_LIST_PROJECTS, arguments);
         assertFalse(isToolError(response));
         JsonObject payload = structuredContent(response);
         assertEquals(2, payload.getAsJsonArray("projects").size());
@@ -255,7 +257,7 @@ public class AuthenticationIT
         properties.setProperty("backend." + first.getPort() + ".token", "wrong-first");
         properties.remove("backend." + second.getPort() + ".token");
         connect();
-        JsonObject response = client.callTool("list_projects", new JsonObject());
+        JsonObject response = client.callTool(ProjectRouter.TOOL_LIST_PROJECTS, new JsonObject());
         assertTrue(isToolError(response));
         String error = errorText(response);
         assertTrue(error.contains(":" + first.getPort()));
@@ -272,8 +274,8 @@ public class AuthenticationIT
         connect();
         assertNull(second.lastAuthorization());
         assertTrue(second.rejectedAuthCount() > 0);
-        assertTrue(client.callTool("router_status", new JsonObject()).toString().contains("authenticationError"));
-        assertPort(first.getPort(), client.callTool("echo_port", projectArgs("Alpha")));
+        assertTrue(client.callTool(ProjectRouter.TOOL_ROUTER_STATUS, new JsonObject()).toString().contains("authenticationError"));
+        assertPort(first.getPort(), client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")));
     }
 
     @Test
@@ -282,26 +284,26 @@ public class AuthenticationIT
         properties.remove("backend." + first.getPort() + ".token");
         connect();
         int rejected = first.rejectedAuthCount();
-        assertNotNull(client.request("tools/list", new JsonObject()).getAsJsonObject("result"));
+        assertNotNull(client.listTools().getAsJsonObject("result"));
         assertEquals(1, second.toolsListCount());
         assertEquals("Known authentication failures must not be retried for discovery", rejected,
             first.rejectedAuthCount());
-        assertPort(second.getPort(), client.callTool("echo_port", projectArgs("Beta")));
+        assertPort(second.getPort(), client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Beta")));
     }
 
     @Test
     public void cachedToolsRemainAvailableWhenAllDonorsRejectAuthentication() throws Exception
     {
         connect();
-        JsonObject initial = client.request("tools/list", new JsonObject()).getAsJsonObject("result");
+        JsonObject initial = client.listTools().getAsJsonObject("result");
         first.setAuthToken("revoked-first");
         second.setAuthToken("revoked-second");
-        JsonObject response = client.request("tools/list", new JsonObject());
+        JsonObject response = client.listTools();
         assertEquals(initial, response.getAsJsonObject("result"));
         assertEquals(1, first.rejectedAuthCount());
         assertEquals(1, second.rejectedAuthCount());
-        assertTrue(client.callTool("router_status", new JsonObject()).toString().contains("authenticationError"));
-        assertTrue(isToolError(client.callTool("echo_port", projectArgs("Alpha"))));
+        assertTrue(client.callTool(ProjectRouter.TOOL_ROUTER_STATUS, new JsonObject()).toString().contains("authenticationError"));
+        assertTrue(isToolError(client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha"))));
     }
 
     @Test
@@ -310,7 +312,7 @@ public class AuthenticationIT
         properties.remove("backend." + first.getPort() + ".token");
         properties.remove("backend." + second.getPort() + ".token");
         connect();
-        JsonObject response = client.request("tools/list", new JsonObject());
+        JsonObject response = client.listTools();
         assertEquals(-32002, response.getAsJsonObject("error").get("code").getAsInt());
         assertTrue(response.toString().contains("HTTP 401"));
         assertNoSecrets(response.toString());
@@ -320,22 +322,22 @@ public class AuthenticationIT
     public void olderSuccessCannotClearANewerAuthenticationFailure() throws Exception
     {
         Backend backend = new Backend(first.getPort(), http, 3, FIRST_TOKEN);
-        backend.ensureSession();
+        backend.listProjects(-1, null);
         var executor = Executors.newSingleThreadExecutor();
         try (var gate = first.pauseNextRequest())
         {
-            var older = executor.submit(() -> backend.callToolBlocking("echo_port", projectArgs("Alpha")));
+            var older = executor.submit(() -> backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT));
             assertTrue(gate.entered.await(3, TimeUnit.SECONDS));
             first.setAuthToken("revoked");
             assertThrows(Backend.AuthenticationException.class,
-                () -> backend.callToolBlocking("echo_port", projectArgs("Alpha")));
+                () -> backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT));
             String failure = backend.authenticationError();
             assertNotNull(failure);
             gate.close();
             older.get(3, TimeUnit.SECONDS);
             assertEquals(failure, backend.authenticationError());
             first.setAuthToken(FIRST_TOKEN);
-            backend.callToolBlocking("echo_port", projectArgs("Alpha"));
+            backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT);
             assertNull(backend.authenticationError());
         }
         finally
@@ -348,17 +350,17 @@ public class AuthenticationIT
     public void olderFailureCannotOverwriteANewerAuthenticatedResponse() throws Exception
     {
         Backend backend = new Backend(first.getPort(), http, 3, FIRST_TOKEN);
-        backend.ensureSession();
+        backend.listProjects(-1, null);
         first.setAuthToken("revoked");
         first.setAuthFailureStatus(403);
         var executor = Executors.newSingleThreadExecutor();
         try (var gate = first.pauseNextRequest())
         {
             var older = executor.submit(() -> assertThrows(Backend.AuthenticationException.class,
-                () -> backend.callToolBlocking("echo_port", projectArgs("Alpha"))));
+                () -> backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT)));
             assertTrue(gate.entered.await(3, TimeUnit.SECONDS));
             first.setAuthToken(FIRST_TOKEN);
-            backend.callToolBlocking("echo_port", projectArgs("Alpha"));
+            backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT);
             gate.close();
             older.get(3, TimeUnit.SECONDS);
             assertNull(backend.authenticationError());
@@ -376,21 +378,21 @@ public class AuthenticationIT
         first.setAuthToken("rotated-edt-key");
         first.setAuthFailureStatus(403);
         int initializations = first.getInitializeCount();
-        JsonObject response = client.request("tools/list", new JsonObject());
+        JsonObject response = client.listTools();
         assertNotNull(response.getAsJsonObject("result"));
         assertEquals(1, second.toolsListCount());
-        assertTrue(client.callTool("router_status", new JsonObject()).toString().contains("HTTP 403"));
+        assertTrue(client.callTool(ProjectRouter.TOOL_ROUTER_STATUS, new JsonObject()).toString().contains("HTTP 403"));
         assertFalse(response.toString().contains("stopped responding"));
         assertEquals(1, first.rejectedAuthCount());
         assertEquals(initializations, first.getInitializeCount());
-        assertTrue(isToolError(client.callTool("echo_port", projectArgs("Alpha"))));
+        assertTrue(isToolError(client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha"))));
         assertNoSecrets(response.toString());
 
         proxy.stop();
         properties.setProperty("backend." + first.getPort() + ".token", "rotated-edt-key");
         connect();
-        assertPort(first.getPort(), client.callTool("echo_port", projectArgs("Alpha")));
-        assertFalse(client.callTool("router_status", new JsonObject()).toString().contains("authenticationError"));
+        assertPort(first.getPort(), client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")));
+        assertFalse(client.callTool(ProjectRouter.TOOL_ROUTER_STATUS, new JsonObject()).toString().contains("authenticationError"));
     }
 
     @Test
@@ -444,14 +446,9 @@ public class AuthenticationIT
             registry.refresh();
             assertNull("The system HTTP proxy must never receive an EDT credential", interceptor.lastAuthorization());
             assertEquals(2, registry.live().size());
-            Backend backend = registry.byProject("Alpha");
+            Backend backend = BackendRegistry.holding(registry.backendViews(), "Alpha", null).get(0).backend();
             assertNotNull(backend);
-            HttpResponse<java.io.InputStream> response = backend.forward(PING);
-            try (var body = response.body())
-            {
-                assertEquals(200, response.statusCode());
-                body.readAllBytes();
-            }
+            assertTrue(Json.parseObject(backend.send(PING, McpWire.METHOD_PING)).has(McpWire.KEY_RESULT));
             registry.refresh();
             assertNull(interceptor.lastAuthorization());
             assertEquals("Bearer " + FIRST_TOKEN, first.lastAuthorization());

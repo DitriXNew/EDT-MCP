@@ -32,6 +32,36 @@ final class McpWire
     static final String KEY_RESULT = "result"; //$NON-NLS-1$
     static final String KEY_ERROR = "error"; //$NON-NLS-1$
 
+    /** A JSON-RPC {@code error}: its code and its message. */
+    static final String KEY_CODE = "code"; //$NON-NLS-1$
+    static final String KEY_MESSAGE = "message"; //$NON-NLS-1$
+
+    /** The JSON-RPC error codes the proxy answers with. */
+    static final int ERROR_PARSE = -32700;
+    static final int ERROR_INVALID_REQUEST = -32600;
+    static final int ERROR_METHOD_NOT_FOUND = -32601;
+    /** The message the plugin's dispatcher answers a method it does not have with. */
+    static final String MESSAGE_METHOD_NOT_FOUND = "Method not found"; //$NON-NLS-1$
+    /** The message the plugin answers text that is not JSON with ({@link #ERROR_PARSE}). */
+    static final String MESSAGE_INVALID_JSON = "Invalid JSON"; //$NON-NLS-1$
+    /** The message the plugin answers a message that is not a JSON-RPC 2.0 message naming a method with. */
+    static final String MESSAGE_INVALID_REQUEST = "Invalid JSON-RPC request"; //$NON-NLS-1$
+    static final int ERROR_INTERNAL = -32603;
+    /** No backend could take the request (a server error in JSON-RPC's implementation-defined range). */
+    static final int ERROR_BACKEND_UNREACHABLE = -32000;
+    /** A backend refused the proxy's credentials. */
+    static final int ERROR_AUTHENTICATION = -32002;
+
+    static final String METHOD_PING = "ping"; //$NON-NLS-1$
+    static final String METHOD_TOOLS_LIST = "tools/list"; //$NON-NLS-1$
+    /** What every notification's method starts with. */
+    static final String NOTIFICATION_PREFIX = "notifications/"; //$NON-NLS-1$
+    static final String METHOD_INITIALIZED = "notifications/initialized"; //$NON-NLS-1$
+    static final String METHOD_CANCELLED = "notifications/cancelled"; //$NON-NLS-1$
+
+    /** {@code params.requestId} of a {@code notifications/cancelled}: the request it cancels. */
+    static final String KEY_REQUEST_ID = "requestId"; //$NON-NLS-1$
+
     /** {@code initialize}: its params and its result. */
     static final String KEY_PROTOCOL_VERSION = "protocolVersion"; //$NON-NLS-1$
     static final String KEY_CAPABILITIES = "capabilities"; //$NON-NLS-1$
@@ -50,6 +80,8 @@ final class McpWire
     static final String KEY_CONTENT = "content"; //$NON-NLS-1$
     static final String KEY_TYPE = "type"; //$NON-NLS-1$
     static final String KEY_TEXT = "text"; //$NON-NLS-1$
+    /** The {@code type} of a plain text content item. */
+    static final String TYPE_TEXT = "text"; //$NON-NLS-1$
     static final String KEY_STRUCTURED_CONTENT = "structuredContent"; //$NON-NLS-1$
     static final String KEY_IS_ERROR = "isError"; //$NON-NLS-1$
 

@@ -9,10 +9,7 @@ package com.ditrix.edt.mcp.proxy;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
-import java.io.InputStream;
 import java.net.http.HttpClient;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 import org.junit.After;
@@ -20,6 +17,8 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.Timeout;
+
+import com.google.gson.JsonObject;
 
 /**
  * A long-lived proxy meeting a backend that has been UPGRADED to validate MCP sessions.
@@ -47,7 +46,7 @@ public class BackendSessionUpgradeIT
         backend = new FakeBackend("Alpha");
         backend.start();
         client = new Backend(backend.getPort(),
-            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(), 15);
+            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(), 15, null);
     }
 
     @After
@@ -64,25 +63,22 @@ public class BackendSessionUpgradeIT
     {
         // The proxy handshakes with the OLD plugin: no session is issued, and none is needed.
         backend.setIssuesSessions(false);
-        assertEquals("the sessionless handshake must work", 200, forwardPing().statusCode());
+        assertAnswered("the sessionless handshake must work", forwardPing()); //$NON-NLS-1$
         assertEquals("and it must be cached, not repeated", 1, backend.getInitializeCount());
 
         // That plugin is upgraded underneath the running proxy. The cached handshake now
         // presents no session, which the upgraded plugin refuses with 400.
         backend.setIssuesSessions(true);
 
-        HttpResponse<InputStream> response = forwardPing();
+        String response = forwardPing();
 
-        assertEquals("the refusal must be recovered from, not returned to the client", //$NON-NLS-1$
-            200, response.statusCode());
+        assertAnswered("the refusal must be recovered from, not returned to the client", response); //$NON-NLS-1$
         assertTrue("recovery means a fresh handshake, not a lucky retry: " //$NON-NLS-1$
             + backend.getInitializeCount(), backend.getInitializeCount() >= 2);
-        assertTrue("and the retried call must actually be answered", //$NON-NLS-1$
-            bodyOf(response).contains("jsonrpc"));
 
         // And the recovery is durable: the next call reuses the session it just obtained.
         int handshakesSoFar = backend.getInitializeCount();
-        assertEquals(200, forwardPing().statusCode());
+        assertAnswered(forwardPing());
         assertEquals("a recovered backend must not re-handshake on every call", //$NON-NLS-1$
             handshakesSoFar, backend.getInitializeCount());
     }
@@ -92,10 +88,10 @@ public class BackendSessionUpgradeIT
     {
         // The pre-existing recovery must keep working: this change added a second trigger, it
         // did not replace the first.
-        assertEquals(200, forwardPing().statusCode());
+        assertAnswered(forwardPing());
         backend.invalidateSessions();
 
-        assertEquals(200, forwardPing().statusCode());
+        assertAnswered(forwardPing());
         assertTrue("a 404 must still force a re-handshake", backend.getInitializeCount() >= 2); //$NON-NLS-1$
     }
 
@@ -105,13 +101,12 @@ public class BackendSessionUpgradeIT
         // The other direction of the same change: 400 is only a session signal when we sent no
         // session. A backend answering 400 to a properly-sessioned call is reporting a bad
         // request, and retrying it would turn one client error into two calls forever.
-        assertEquals(200, forwardPing().statusCode());
+        assertAnswered(forwardPing());
         int handshakesAfterFirstCall = backend.getInitializeCount();
 
         // A malformed body: the fake answers it inside the session, so any 400 here would be
         // about the request, not the session.
-        HttpResponse<InputStream> response = client.forward("{\"jsonrpc\":\"2.0\",\"id\":9}"); //$NON-NLS-1$
-        drain(response);
+        client.send("{\"jsonrpc\":\"2.0\",\"id\":9}", McpWire.METHOD_PING); //$NON-NLS-1$
 
         assertEquals("a call inside a valid session must not trigger a re-handshake", //$NON-NLS-1$
             handshakesAfterFirstCall, backend.getInitializeCount());
@@ -138,7 +133,7 @@ public class BackendSessionUpgradeIT
         }
 
         backend.setRefusesInitialize(false);
-        assertEquals("and nothing was cached, so recovery is immediate", 200, forwardPing().statusCode()); //$NON-NLS-1$
+        assertAnswered("and nothing was cached, so recovery is immediate", forwardPing()); //$NON-NLS-1$
     }
 
     @Test
@@ -167,24 +162,23 @@ public class BackendSessionUpgradeIT
         // rather than staying stuck on a poisoned session.
         backend.setRefusesInitialize(false);
         backend.setIssuesSessions(true);
-        assertEquals(200, forwardPing().statusCode());
+        assertAnswered(forwardPing());
     }
 
-    private HttpResponse<InputStream> forwardPing() throws Exception
+    private String forwardPing() throws Exception
     {
-        return client.forward("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"params\":{}}"); //$NON-NLS-1$
+        return client.send(McpTestClient.requestMessage("1", McpWire.METHOD_PING, null), McpWire.METHOD_PING); //$NON-NLS-1$
     }
 
-    private static String bodyOf(HttpResponse<InputStream> response) throws Exception
+    private static void assertAnswered(String body)
     {
-        try (InputStream in = response.body())
-        {
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        }
+        assertAnswered("the ping was answered", body); //$NON-NLS-1$
     }
 
-    private static void drain(HttpResponse<InputStream> response) throws Exception
+    /** A JSON-RPC result, not a refusal: the backend took the request and answered it. */
+    private static void assertAnswered(String why, String body)
     {
-        bodyOf(response);
+        JsonObject answer = Json.parseObject(body);
+        assertTrue(why + ": " + body, answer != null && answer.has(McpWire.KEY_RESULT)); //$NON-NLS-1$
     }
 }

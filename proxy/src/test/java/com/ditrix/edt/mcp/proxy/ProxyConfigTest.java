@@ -36,10 +36,11 @@ public class ProxyConfigTest
     @Test
     public void theDefaultTimeoutOutlastsTheBackendsOwnResponseDeadline()
     {
-        // EDT answers a tool call that is still running after 570 s with its own "outcome unknown" result
-        // (McpServer.DEFERRED_RESPONSE_DEADLINE_MS in the plugin); the proxy must still be waiting for it then.
-        int backendResponseDeadlineSeconds = 570;
-        assertTrue(ProxyConfig.parse(NO_ARGS, Map.of()).backendTimeoutSeconds > backendResponseDeadlineSeconds);
+        // EDT answers a tool call that is still running after its own deadline with its own "outcome unknown"
+        // result; the proxy must still be waiting for it then. That the constant is the plugin's deadline is
+        // MirroredSourcesTest's to check.
+        assertTrue(ProxyConfig.parse(NO_ARGS, Map.of()).backendTimeoutSeconds
+            > ProxyConfig.BACKEND_RESPONSE_DEADLINE_SECONDS);
     }
 
     @Test
@@ -51,7 +52,7 @@ public class ProxyConfigTest
         assertEquals(8765, cfg.scanFrom);
         assertEquals(8774, cfg.scanTo);
         assertEquals(20, cfg.refreshSeconds);
-        assertEquals(600, cfg.backendTimeoutSeconds);
+        assertEquals(ProxyConfig.DEFAULT_BACKEND_TIMEOUT_SECONDS, cfg.backendTimeoutSeconds);
         // Security default: loopback only, no bind host configured.
         assertFalse(cfg.allowRemote);
         assertNull(cfg.bindHost);
@@ -66,7 +67,7 @@ public class ProxyConfigTest
         assertEquals(8765, cfg.scanFrom);
         assertEquals(8774, cfg.scanTo);
         assertEquals(20, cfg.refreshSeconds);
-        assertEquals(600, cfg.backendTimeoutSeconds);
+        assertEquals(ProxyConfig.DEFAULT_BACKEND_TIMEOUT_SECONDS, cfg.backendTimeoutSeconds);
         assertFalse(cfg.allowRemote);
         assertNull(cfg.bindHost);
     }
@@ -183,7 +184,7 @@ public class ProxyConfigTest
         assertEquals(9110, cfg.scanTo);
         // Defaults apply where neither CLI nor env says anything.
         assertEquals(20, cfg.refreshSeconds);
-        assertEquals(600, cfg.backendTimeoutSeconds);
+        assertEquals(ProxyConfig.DEFAULT_BACKEND_TIMEOUT_SECONDS, cfg.backendTimeoutSeconds);
     }
 
     @Test
@@ -391,7 +392,7 @@ public class ProxyConfigTest
         assertEquals(8765, cfg.scanFrom);
         assertEquals(8774, cfg.scanTo);
         assertEquals(20, cfg.refreshSeconds);
-        assertEquals(600, cfg.backendTimeoutSeconds);
+        assertEquals(ProxyConfig.DEFAULT_BACKEND_TIMEOUT_SECONDS, cfg.backendTimeoutSeconds);
     }
 
     @Test

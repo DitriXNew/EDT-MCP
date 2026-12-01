@@ -70,9 +70,9 @@ public class BackendRegistryTest
         assertEquals(2, live.size());
         assertEquals(ports[0], live.get(0).getPort());
         assertEquals(ports[1], live.get(1).getPort());
-        assertEquals(ports[0], registry.byProject("ProjectA").getPort()); //$NON-NLS-1$
-        assertEquals(ports[1], registry.byProject("ProjectB").getPort()); //$NON-NLS-1$
-        assertEquals(List.of("ProjectA", "ProjectB"), registry.knownProjects()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(ports[0], BackendRegistry.holding(registry.backendViews(), "ProjectA", null).get(0).backend().getPort()); //$NON-NLS-1$
+        assertEquals(ports[1], BackendRegistry.holding(registry.backendViews(), "ProjectB", null).get(0).backend().getPort()); //$NON-NLS-1$
+        assertEquals(List.of("ProjectA", "ProjectB"), knownProjects(registry)); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("a completed refresh must record a timestamp", registry.lastRefreshMillis() > 0); //$NON-NLS-1$
     }
 
@@ -90,7 +90,7 @@ public class BackendRegistryTest
 
         registry.refresh();
 
-        Map<String, List<Integer>> duplicates = registry.duplicateProjects();
+        Map<String, List<Integer>> duplicates = BackendRegistry.duplicateProjects(registry.backendViews());
         assertEquals(List.of(ports[0], ports[1]), duplicates.get("Shared")); //$NON-NLS-1$
         assertEquals("both duplicate holders must still be live", 2, registry.live().size()); //$NON-NLS-1$
     }
@@ -127,7 +127,7 @@ public class BackendRegistryTest
         assertEquals("the slow backend must still be reported live - only list_projects hung, not /health", //$NON-NLS-1$
             1, registry.live().size());
         assertTrue("a backend whose list_projects didn't return in time must contribute no projects", //$NON-NLS-1$
-            registry.knownProjects().isEmpty());
+            knownProjects(registry).isEmpty());
     }
 
     /**
@@ -146,19 +146,14 @@ public class BackendRegistryTest
         backendTwo.start();
         BackendRegistry registry = new BackendRegistry(scanningConfig(ports[0], ports[1]));
         registry.discoveryTimeoutSeconds = 1;
-        JsonObject arguments = new JsonObject();
-        arguments.addProperty("projectName", "Shared"); //$NON-NLS-1$ //$NON-NLS-2$
-        JsonObject params = new JsonObject();
-        params.addProperty("name", "echo_port"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.add("arguments", arguments); //$NON-NLS-1$
-        JsonObject request = new JsonObject();
-        request.add("params", params); //$NON-NLS-1$
+        JsonObject request =
+            McpTestClient.toolCall("1", FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs("Shared")); //$NON-NLS-1$ //$NON-NLS-2$
 
         registry.refresh();
 
         assertEquals("both are live", 2, registry.live().size()); //$NON-NLS-1$
-        assertEquals("the silent one's projects are unknown", List.of(ports[1]), BackendRegistry.unanswered(registry.backendViews())); //$NON-NLS-1$
-        ProjectRouter.RouteResult refused = new ProjectRouter(registry).route("tools/call", request); //$NON-NLS-1$
+        assertEquals("the silent one's projects are unknown", List.of(ports[1]), BackendRegistry.portsWith(registry.backendViews(), BackendRegistry.Listing.UNANSWERED)); //$NON-NLS-1$
+        ProjectRouter.RouteResult refused = new ProjectRouter(registry).route(McpWire.METHOD_TOOLS_CALL, request);
         assertEquals("not routed to the one backend known to hold the project", //$NON-NLS-1$
             ProjectRouter.RouteResult.Kind.ERROR, refused.kind);
         assertTrue(refused.errorMessage, refused.errorMessage.contains("did not answer the project listing") //$NON-NLS-1$
@@ -168,8 +163,8 @@ public class BackendRegistryTest
         backendTwo.setProjects("Other"); //$NON-NLS-1$
         registry.refresh();
 
-        assertTrue("an answered listing makes it known again", BackendRegistry.unanswered(registry.backendViews()).isEmpty()); //$NON-NLS-1$
-        ProjectRouter.RouteResult routed = new ProjectRouter(registry).route("tools/call", request); //$NON-NLS-1$
+        assertTrue("an answered listing makes it known again", BackendRegistry.portsWith(registry.backendViews(), BackendRegistry.Listing.UNANSWERED).isEmpty()); //$NON-NLS-1$
+        ProjectRouter.RouteResult routed = new ProjectRouter(registry).route(McpWire.METHOD_TOOLS_CALL, request);
         assertEquals(ProjectRouter.RouteResult.Kind.BACKEND, routed.kind);
         assertEquals(ports[0], routed.backend.getPort());
     }
@@ -195,7 +190,7 @@ public class BackendRegistryTest
         CountDownLatch go = new CountDownLatch(1);
         Runnable callRefresh = () -> {
             bothReady.countDown();
-            awaitUninterruptibly(go);
+            Await.quietly(go, 10_000);
             registry.refresh();
         };
         Thread first = new Thread(callRefresh, "refresh-1"); //$NON-NLS-1$
@@ -209,7 +204,7 @@ public class BackendRegistryTest
 
         assertEquals("two overlapping refresh() calls must coalesce into ONE scan", 1, registry.scanCount()); //$NON-NLS-1$
         assertEquals(1, registry.live().size());
-        assertEquals(List.of("ProjectA"), registry.knownProjects()); //$NON-NLS-1$
+        assertEquals(List.of("ProjectA"), knownProjects(registry)); //$NON-NLS-1$
     }
 
     // ---- empty scan range -> live() empty ----
@@ -224,8 +219,8 @@ public class BackendRegistryTest
         registry.refresh();
 
         assertTrue(registry.live().isEmpty());
-        assertTrue(registry.knownProjects().isEmpty());
-        assertTrue(registry.duplicateProjects().isEmpty());
+        assertTrue(knownProjects(registry).isEmpty());
+        assertTrue(BackendRegistry.duplicateProjects(registry.backendViews()).isEmpty());
         assertTrue("refresh() must still record that it ran", registry.lastRefreshMillis() > 0); //$NON-NLS-1$
     }
 
@@ -322,7 +317,7 @@ public class BackendRegistryTest
         // The response DOES carry a machine list, so only the isError-FIRST ordering keeps those
         // names out of the routing table (the probe returns no projects for a tool error).
         assertTrue("the response must be recognised as a tool error", //$NON-NLS-1$
-            ProjectListing.decode(raw).toolError());
+            ProjectListing.decode(200, raw).toolError());
         assertTrue("...even though it also carries a projects array", //$NON-NLS-1$
             hasMachineList(raw));
     }
@@ -347,13 +342,13 @@ public class BackendRegistryTest
     /** The project names a raw {@code list_projects} answer lists. */
     private static List<String> names(String raw)
     {
-        return ProjectListing.decode(raw).names();
+        return ProjectListing.decode(200, raw).names();
     }
 
     /** Whether a raw {@code list_projects} answer carries the machine project list. */
     private static boolean hasMachineList(String raw)
     {
-        return ProjectListing.decode(raw).projects() != null;
+        return ProjectListing.decode(200, raw).projects() != null;
     }
 
     private static ProxyConfig scanningConfig(int from, int to)
@@ -362,27 +357,27 @@ public class BackendRegistryTest
     }
 
     /**
-     * Awaits a latch, converting an {@link InterruptedException} into re-asserting the
-     * thread's interrupt flag instead of propagating a checked exception - keeps the
-     * concurrency test's {@link Runnable} lambda simple.
-     */
-    private static void awaitUninterruptibly(CountDownLatch latch)
-    {
-        try
-        {
-            latch.await();
-        }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-        }
-    }
-
-    /**
      * A backend whose machine list the output cap CUT is a size problem, not an old plugin: telling
      * the operator to upgrade would send them after the wrong thing. Discovery must classify it the
      * way the fan-out already does.
      */
+    @Test
+    public void testAFailureWithoutAMessageOfItsOwnIsDescribedInWords()
+    {
+        // How the JDK's HTTP client wraps a failure whose cause carries no message.
+        assertEquals("the connection was closed", //$NON-NLS-1$
+            Backend.describe(new IOException(null, new java.nio.channels.ClosedChannelException())));
+        assertEquals("the connection was closed", Backend.describe(new java.io.EOFException())); //$NON-NLS-1$
+        assertEquals("connection refused", Backend.describe(new java.net.ConnectException())); //$NON-NLS-1$
+        assertEquals("the cause's own words", "reset by peer", //$NON-NLS-1$ //$NON-NLS-2$
+            Backend.describe(new IOException(null, new IOException("reset by peer")))); //$NON-NLS-1$
+        assertEquals("no further detail", Backend.describe(new IOException())); //$NON-NLS-1$
+        assertEquals("an anonymous class has no name to read", "no further detail", //$NON-NLS-1$ //$NON-NLS-2$
+            Backend.describe(new IOException() { private static final long serialVersionUID = 1L; }));
+        assertEquals("its own message first", "refused: busy", //$NON-NLS-1$ //$NON-NLS-2$
+            Backend.describe(new IOException("refused: busy", new java.io.EOFException()))); //$NON-NLS-1$
+    }
+
     @Test
     public void testATruncatedPayloadIsNotReportedAsAnUnsupportedPlugin()
     {
@@ -407,18 +402,24 @@ public class BackendRegistryTest
     public void testToolsListDonorSkipsAnUnsupportedBackend()
     {
         BackendRegistry registry = new BackendRegistry(ProxyConfig.parse(new String[0], Map.of()));
-        Backend old = new Backend(8765, java.net.http.HttpClient.newHttpClient(), 5);
-        Backend current = new Backend(8766, java.net.http.HttpClient.newHttpClient(), 5);
-        registry.installStateForTest(List.of(old, current), Map.of(), List.of(8765));
+        Backend old = new Backend(8765, java.net.http.HttpClient.newHttpClient(), 5, null);
+        Backend current = new Backend(8766, java.net.http.HttpClient.newHttpClient(), 5, null);
+        registry.installStateForTest(List.of(old, current), Map.of(), Map.of(8765, BackendRegistry.Listing.UNSUPPORTED), Map.of());
 
         assertEquals("the donor must be the supported backend", //$NON-NLS-1$
-            8766, registry.toolsListDonor().getPort());
+            8766, registry.toolsListDonors().get(0).getPort());
 
         // With no supported backend at all, the lowest port still has to serve something.
-        registry.installStateForTest(List.of(old), Map.of(), List.of(8765));
-        assertEquals(8765, registry.toolsListDonor().getPort());
+        registry.installStateForTest(List.of(old), Map.of(), Map.of(8765, BackendRegistry.Listing.UNSUPPORTED), Map.of());
+        assertEquals(8765, registry.toolsListDonors().get(0).getPort());
 
-        registry.installStateForTest(List.of(), Map.of(), List.of());
-        assertNull("no live backend means no donor", registry.toolsListDonor()); //$NON-NLS-1$
+        registry.installStateForTest(List.of(), Map.of(), Map.of(), Map.of());
+        assertTrue("no live backend means no donor", registry.toolsListDonors().isEmpty()); //$NON-NLS-1$
+    }
+
+    /** The projects the live backends of a registry's snapshot listed, sorted, each once. */
+    static List<String> knownProjects(BackendRegistry registry)
+    {
+        return registry.backendViews().stream().flatMap(view -> view.projects().stream()).distinct().sorted().toList();
     }
 }

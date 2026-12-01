@@ -15,7 +15,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
 
 import com.google.gson.JsonObject;
@@ -55,6 +54,12 @@ public final class ProxyServer
      * not a CPU one.
      */
     static final int WORKER_THREADS = 32;
+
+    /**
+     * The workers no request that waits on a backend may take, so that a {@code notifications/cancelled} and a
+     * {@code ping} are served while every other worker waits ({@code McpProxyHandler.MAX_BACKEND_REQUESTS}).
+     */
+    static final int CONTROL_THREADS = 4;
 
     private final ProxyConfig cfg;
     private final BackendRegistry registry;
@@ -146,15 +151,9 @@ public final class ProxyServer
         // the retryable 503 this is for. A queued exchange is a few hundred bytes and a shed one
         // is answered in microseconds, so the queue drains as fast as workers can pick from it,
         // and the 50-in-flight ceiling is what actually bounds the work in progress.
-        AtomicInteger workerCounter = new AtomicInteger();
         executor = new ThreadPoolExecutor(
             WORKER_THREADS, WORKER_THREADS, 60L, TimeUnit.SECONDS,
-            new LinkedBlockingQueue<>(),
-            r -> {
-                Thread thread = new Thread(r, "edt-mcp-proxy-worker-" + workerCounter.incrementAndGet()); //$NON-NLS-1$
-                thread.setDaemon(true);
-                return thread;
-            });
+            new LinkedBlockingQueue<>(), DaemonThreads.numbered("edt-mcp-proxy-worker")); //$NON-NLS-1$
         executor.allowCoreThreadTimeOut(true);
         httpServer.setExecutor(executor);
         handler.setWorkerPool(executor);
@@ -233,8 +232,8 @@ public final class ProxyServer
                 return;
             }
             JsonObject body = new JsonObject();
-            body.addProperty("status", "ok"); //$NON-NLS-1$ //$NON-NLS-2$
-            body.addProperty("role", "proxy"); //$NON-NLS-1$ //$NON-NLS-2$
+            body.addProperty(Backend.HEALTH_KEY_STATUS, Backend.HEALTH_STATUS_OK);
+            body.addProperty(Backend.HEALTH_KEY_ROLE, Backend.HEALTH_ROLE_PROXY);
             body.addProperty("backends", registry.live().size()); //$NON-NLS-1$
             sendJson(exchange, 200, Json.compact(body));
         }
@@ -315,7 +314,7 @@ public final class ProxyServer
      */
     private void triggerShutdown()
     {
-        Thread shutdownThread = new Thread(() -> {
+        DaemonThreads.named("edt-mcp-proxy-admin-shutdown").newThread(() -> { //$NON-NLS-1$
             Runnable callback = shutdownCallback;
             if (callback != null)
             {
@@ -325,9 +324,7 @@ public final class ProxyServer
             {
                 stop();
             }
-        }, "edt-mcp-proxy-admin-shutdown"); //$NON-NLS-1$
-        shutdownThread.setDaemon(true);
-        shutdownThread.start();
+        }).start();
     }
 
     private static void sendJson(HttpExchange exchange, int status, String body) throws IOException

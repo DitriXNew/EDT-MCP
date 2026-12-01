@@ -8,9 +8,6 @@ package com.ditrix.edt.mcp.proxy;
 import static com.ditrix.edt.mcp.proxy.McpTestClient.cancellationRequest;
 import static com.ditrix.edt.mcp.proxy.McpTestClient.toolCallRequest;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.PROJECT_A;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.PROJECT_B;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.reserveFreePorts;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.stopQuietly;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
@@ -23,23 +20,15 @@ import java.util.logging.Logger;
 
 import org.junit.After;
 import org.junit.Before;
-import org.junit.Rule;
 import org.junit.Test;
-import org.junit.rules.Timeout;
 
 /**
  * One exchange gets one answer from one writer, and a client that went away is not answered a second time. The
  * handler is driven directly with {@link RecordingExchange}, which counts the writers and can leave at a chosen
  * point; the backends are real loopback {@link FakeBackend}s.
  */
-public class ProxyAnswerOnceIT
+public class ProxyAnswerOnceIT extends ProxyRoutingIT.TwoEdts
 {
-    private static final String ECHO = FakeBackend.TOOL_ECHO_PORT;
-    private static final String TOOLS_LIST = McpTestClient.requestMessage("33", "tools/list", null); //$NON-NLS-1$ //$NON-NLS-2$
-
-    @Rule
-    public final Timeout globalTimeout = Timeout.seconds(60);
-
     private final Logger handlerLog = Logger.getLogger(McpProxyHandler.class.getName());
     private final List<LogRecord> problems = new CopyOnWriteArrayList<>();
     private final Handler problemRecorder = new Handler()
@@ -66,19 +55,11 @@ public class ProxyAnswerOnceIT
         }
     };
 
-    private FakeBackend backendA;
-    private FakeBackend backendB;
-    private ProxyRoutingIT.ProxyFixture proxy;
     private McpProxyHandler handler;
 
     @Before
-    public void setUp() throws Exception
+    public void setUp()
     {
-        int[] ports = reserveFreePorts(2);
-        backendA = FakeBackend.startedWithOwnSessions(ports[0], PROJECT_A);
-        backendB = FakeBackend.startedWithOwnSessions(ports[1], PROJECT_B);
-        proxy = new ProxyRoutingIT.ProxyFixture(ports[0], ports[1]);
-        proxy.start();
         handler = proxy.handler();
         handlerLog.addHandler(problemRecorder);
     }
@@ -87,12 +68,6 @@ public class ProxyAnswerOnceIT
     public void tearDown()
     {
         handlerLog.removeHandler(problemRecorder);
-        if (proxy != null)
-        {
-            proxy.stop();
-        }
-        stopQuietly(backendA);
-        stopQuietly(backendB);
     }
 
     @Test
@@ -102,14 +77,14 @@ public class ProxyAnswerOnceIT
         // The client's first call opens its backend session, and the backend refuses that handshake: the call
         // fails before it is sent, while a cancellation would still end it locally.
         backendA.setRefusesInitialize(true);
-        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(31, ECHO, PROJECT_A));
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(31, FakeBackend.TOOL_ECHO_PORT, PROJECT_A));
         call.whenAnswerBegins(() -> handle(RecordingExchange.post(session, cancellationRequest(31))));
 
         handle(call);
 
         assertEquals("one writer: the failure had claimed the exchange before the cancellation arrived", //$NON-NLS-1$
             List.of(200), call.headerWrites());
-        assertTrue(call.body(), call.body().contains("\"isError\":true")); //$NON-NLS-1$
+        assertTrue(call.body(), McpTestClient.isToolError(call.body())); //$NON-NLS-1$
         assertEquals(1, call.closes());
     }
 
@@ -118,7 +93,7 @@ public class ProxyAnswerOnceIT
     {
         String session = openSession();
         int scans = backendA.listProjectsCount();
-        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(32, ECHO, PROJECT_A)).clientGoneAtBody();
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(32, FakeBackend.TOOL_ECHO_PORT, PROJECT_A)).clientGoneAtBody();
 
         handle(call);
 
@@ -153,7 +128,9 @@ public class ProxyAnswerOnceIT
         proxy.registry().setRefreshForTest(() -> {
             throw new IllegalStateException("scan failed"); //$NON-NLS-1$
         });
-        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(37, ECHO, "ProjectNobodyHas")); //$NON-NLS-1$
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(37, FakeBackend.TOOL_ECHO_PORT, "ProjectNobodyHas")); //$NON-NLS-1$
+        // A cancellation that lands while that answer is written: it could end the call too, and must not.
+        call.whenAnswerBegins(() -> handle(RecordingExchange.post(session, cancellationRequest(37))));
 
         handle(call);
 
@@ -167,7 +144,9 @@ public class ProxyAnswerOnceIT
     public void aCallWhoseWorkerIsInterruptedWhileItForwardsIsAnsweredOnce()
     {
         String session = openSession();
-        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(38, ECHO, PROJECT_A));
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(38, FakeBackend.TOOL_ECHO_PORT, PROJECT_A));
+        // A cancellation that lands while that answer is written: it could end the call too, and must not.
+        call.whenAnswerBegins(() -> handle(RecordingExchange.post(session, cancellationRequest(38))));
         Thread.currentThread().interrupt();
         try
         {
@@ -181,8 +160,94 @@ public class ProxyAnswerOnceIT
         assertEquals(List.of(500), call.headerWrites());
         assertTrue(call.body(), call.body().contains("Interrupted while forwarding")); //$NON-NLS-1$
         assertTrue("a tool call's failure is a tool result, here as for every other failure: " + call.body(), //$NON-NLS-1$
-            call.body().contains("\"isError\":true")); //$NON-NLS-1$
-        assertTrue("the call never reached the backend", backendA.toolCallSessions(ECHO).isEmpty()); //$NON-NLS-1$
+            McpTestClient.isToolError(call.body())); //$NON-NLS-1$
+        assertTrue("the call never reached the backend", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aCancellationThatLandsWhileARoutingErrorIsAnsweredAddsNoSecondWriter()
+    {
+        String session = openSession();
+        proxy.registry().setRefreshForTest(() -> { });
+        RecordingExchange call =
+            RecordingExchange.post(session, toolCallRequest(42, FakeBackend.TOOL_ECHO_PORT, "ProjectNobodyHas")); //$NON-NLS-1$
+        call.whenAnswerBegins(() -> handle(RecordingExchange.post(session, cancellationRequest(42))));
+
+        handle(call);
+
+        assertEquals("one writer: the routing error had claimed the exchange", List.of(200), call.headerWrites()); //$NON-NLS-1$
+        assertTrue(call.body(), McpTestClient.isToolError(call.body()));
+        assertEquals(1, call.closes());
+    }
+
+    @Test
+    public void aCallCancelledAndThenClosedOnItsWayToTheBackendGetsTheCancellationsAnswerOnly()
+    {
+        String session = openSession();
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(43, FakeBackend.TOOL_ECHO_PORT, PROJECT_A));
+        // Its backend is chosen, nothing is sent yet: the client cancels it, then closes its session.
+        // The 4th read of the session header is forwardToolCall's, after the lookup, the session check and the route;
+        // McpProxyHandler offers no named hook at that point.
+        call.whenSessionIsRead(4, () -> {
+            handle(RecordingExchange.post(session, cancellationRequest(43)));
+            handle(RecordingExchange.delete(session));
+        });
+
+        handle(call);
+
+        assertEquals("the cancellation answered; the closed session's 404 is not written over it", //$NON-NLS-1$
+            List.of(202), call.headerWrites());
+        assertEquals(1, call.closes());
+        assertTrue("never sent", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theHandlerThatLostTheAnswerDoesNotCloseTheExchangeUnderTheCancellationsWrite() throws Exception
+    {
+        String session = openSession();
+        // The call's route lookup rescans, and the rescan is held: the call is open and sent nowhere.
+        java.util.concurrent.CountDownLatch scanning = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch scanReleased = new java.util.concurrent.CountDownLatch(1);
+        proxy.registry().setRefreshForTest(() -> {
+            scanning.countDown();
+            Await.quietly(scanReleased, 10_000);
+        });
+        RecordingExchange call =
+            RecordingExchange.post(session, toolCallRequest(44, FakeBackend.TOOL_ECHO_PORT, "ProjectNobodyHas")); //$NON-NLS-1$
+        // The cancellation ends the call, and its write is held.
+        java.util.concurrent.CountDownLatch writing = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch writeReleased = new java.util.concurrent.CountDownLatch(1);
+        call.whenAnswerBegins(() -> {
+            writing.countDown();
+            Await.quietly(writeReleased, 10_000);
+        });
+        Thread handlerThread = new Thread(() -> handle(call));
+        handlerThread.start();
+        Thread cancelling = null;
+        try
+        {
+            assertTrue(scanning.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            cancelling = new Thread(() -> handle(RecordingExchange.post(session, cancellationRequest(44))));
+            cancelling.start();
+            assertTrue("the cancellation writes", writing.await(5, java.util.concurrent.TimeUnit.SECONDS)); //$NON-NLS-1$
+
+            // The route resolves, and the handler has its own answer - but the cancellation claimed the exchange.
+            scanReleased.countDown();
+            // McpProxyHandler.awaitAnswer is where the handler that lost the answer waits; with no named hook there, its
+            // frame is looked for by name.
+            Await.until("the handler waits for the cancellation's write", () -> java.util.Arrays //$NON-NLS-1$
+                .stream(handlerThread.getStackTrace()).anyMatch(frame -> frame.getMethodName().equals("awaitAnswer"))); //$NON-NLS-1$
+            assertEquals("not closed under the write", 0, call.closes()); //$NON-NLS-1$
+        }
+        finally
+        {
+            scanReleased.countDown();
+            writeReleased.countDown();
+        }
+        handlerThread.join(10_000);
+        cancelling.join(10_000);
+        assertEquals("the cancellation's answer only", List.of(202), call.headerWrites()); //$NON-NLS-1$
+        assertEquals(1, call.closes());
     }
 
     @Test
@@ -191,7 +256,7 @@ public class ProxyAnswerOnceIT
         String session = openSession();
         // 2^53 + 1: a double would answer with another id.
         RecordingExchange status = RecordingExchange
-            .post(session, toolCallRequest("9007199254740993", "router_status", null)); //$NON-NLS-1$ //$NON-NLS-2$
+            .post(session, toolCallRequest("9007199254740993", ProjectRouter.TOOL_ROUTER_STATUS, null)); //$NON-NLS-1$
 
         handle(status);
 
@@ -207,7 +272,6 @@ public class ProxyAnswerOnceIT
             valid.replace("\"jsonrpc\":\"2.0\"", "\"jsonrpc\":\"1.0\""), //$NON-NLS-1$ //$NON-NLS-2$
             valid.replace("\"jsonrpc\":\"2.0\",", ""), //$NON-NLS-1$ //$NON-NLS-2$
             valid.replace("\"jsonrpc\":\"2.0\"", "\"jsonrpc\":2.0"), //$NON-NLS-1$ //$NON-NLS-2$
-            valid.replace("\"jsonrpc\":\"2.0\"", "\"jsonrpc\":\"2.0\",\"id\":5"), //$NON-NLS-1$ //$NON-NLS-2$
         };
         for (String message : invalid)
         {
@@ -216,14 +280,18 @@ public class ProxyAnswerOnceIT
 
             assertEquals(message + " leaves no mark", 0, handler.cancellationMarkCount()); //$NON-NLS-1$
             assertEquals(message, List.of(200), answer.headerWrites());
-            assertTrue(message + " is answered as an invalid request: " + answer.body(), //$NON-NLS-1$
-                answer.body().contains("-32600")); //$NON-NLS-1$
         }
+        // With an id it is a request. JsonRpcRefusalIT has the answers to each of these.
+        RecordingExchange request =
+            RecordingExchange.post(session, valid.replace("\"jsonrpc\":\"2.0\"", "\"jsonrpc\":\"2.0\",\"id\":5")); //$NON-NLS-1$ //$NON-NLS-2$
+        handle(request);
+        assertEquals("a request leaves no mark", 0, handler.cancellationMarkCount()); //$NON-NLS-1$
+        assertEquals(List.of(200), request.headerWrites());
         // The call it named was never cancelled.
-        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(39, ECHO, PROJECT_A));
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(39, FakeBackend.TOOL_ECHO_PORT, PROJECT_A));
         handle(call);
         assertEquals(List.of(200), call.headerWrites());
-        assertEquals(1, backendA.toolCallSessions(ECHO).size());
+        assertEquals(1, backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size());
 
         RecordingExchange acknowledged = RecordingExchange.post(session, valid);
         handle(acknowledged);
@@ -236,6 +304,8 @@ public class ProxyAnswerOnceIT
     {
         String session = openSession();
         // The session is found open, and closed before the cancellation is applied.
+        // The 2nd read of the session header is requireValidSession's, right after the lookup that found it open;
+        // McpProxyHandler offers no named hook at that point.
         RecordingExchange cancellation = RecordingExchange.post(session, cancellationRequest(40))
             .whenSessionIsCheckedAgain(() -> handle(RecordingExchange.delete(session)));
 
@@ -283,7 +353,7 @@ public class ProxyAnswerOnceIT
         int fetched = backendA.toolsListCount() + backendB.toolsListCount();
         int scans = backendA.listProjectsCount();
         RecordingExchange list = RecordingExchange
-            .post(session, TOOLS_LIST).clientGoneAtBody();
+            .post(session, McpTestClient.toolsListRequest("33")).clientGoneAtBody(); //$NON-NLS-1$
 
         handle(list);
 

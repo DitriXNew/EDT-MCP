@@ -26,8 +26,8 @@ public class BackendInternalIdTest
     @Test
     public void theProxysOwnRequestIdsAreStringsWithThePerProcessPrefix()
     {
-        Backend first = new Backend(1, HttpClient.newHttpClient(), 5);
-        Backend second = new Backend(2, HttpClient.newHttpClient(), 5);
+        Backend first = new Backend(1, HttpClient.newHttpClient(), 5, null);
+        Backend second = new Backend(2, HttpClient.newHttpClient(), 5, null);
         JsonElement a = id(first);
         JsonElement b = id(first);
         JsonElement c = id(second);

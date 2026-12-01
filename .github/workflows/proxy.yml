@@ -1,16 +1,44 @@
 name: Proxy
 
 on:
+  # The plugin sources the proxy mirrors, or is sized against, are listed too: a change to them alone must run
+  # the proxy's MirroredSourcesTest.
   push:
     branches: [master]
     paths:
       - 'proxy/**'
       - '.github/workflows/proxy.yml'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/WireIds.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/transport/CancellationSlots.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/transport/HttpTransport.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/McpServer.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/McpConstants.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/McpKeys.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/JsonUtils.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/jsonrpc/JsonRpcRequest.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/utils/OutputSizeGuard.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/utils/DaemonThreads.java'
+      - 'mcp/tests/com.ditrix.edt.mcp.server.tests/src/com/ditrix/edt/mcp/server/protocol/WireIdsTest.java'
+      - 'mcp/tests/com.ditrix.edt.mcp.server.tests/src/com/ditrix/edt/mcp/server/transport/CancellationSlotsTest.java'
+      - 'mcp/tests/com.ditrix.edt.mcp.server.tests/src/com/ditrix/edt/mcp/server/transport/JsonRpcWireBytesTest.java'
   pull_request:
     branches: [master]
     paths:
       - 'proxy/**'
       - '.github/workflows/proxy.yml'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/WireIds.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/transport/CancellationSlots.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/transport/HttpTransport.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/McpServer.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/McpConstants.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/McpKeys.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/JsonUtils.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/jsonrpc/JsonRpcRequest.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/utils/OutputSizeGuard.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/utils/DaemonThreads.java'
+      - 'mcp/tests/com.ditrix.edt.mcp.server.tests/src/com/ditrix/edt/mcp/server/protocol/WireIdsTest.java'
+      - 'mcp/tests/com.ditrix.edt.mcp.server.tests/src/com/ditrix/edt/mcp/server/transport/CancellationSlotsTest.java'
+      - 'mcp/tests/com.ditrix.edt.mcp.server.tests/src/com/ditrix/edt/mcp/server/transport/JsonRpcWireBytesTest.java'
   workflow_dispatch: {}
 
 jobs:

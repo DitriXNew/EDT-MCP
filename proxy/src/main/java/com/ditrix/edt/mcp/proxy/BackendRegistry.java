@@ -32,8 +32,10 @@ import java.util.logging.Logger;
  * {@link #refresh()} port-scans the configured range, health-probes every port, asks each
  * live backend for its workspace projects ({@code list_projects}, bounded by the SHORT
  * {@link #DISCOVERY_TIMEOUT_SECONDS} so one backend hung on a tool call cannot stall the
- * whole scan), and atomically swaps in a new immutable routing snapshot: the live backend
- * list, the project-to-backend owner map, and the duplicate-project map. Readers always see
+ * whole scan), and atomically swaps in a new immutable routing snapshot: the live backends, the projects and
+ * the workspace each reported, and why the projects of each other one are unknown ({@link ProjectsUnknown}).
+ * Who holds a project, and which projects are held twice, are read from one snapshot's {@link #backendViews()}
+ * ({@link #holding}, {@link #duplicateProjects}). Readers always see
  * a consistent snapshot; a failed or mid-flight refresh never exposes a half-built state.
  * <p>
  * {@link Backend} instances are cached per port across refreshes so their MCP sessions
@@ -196,9 +198,8 @@ public final class BackendRegistry
         List<Backend> live = new ArrayList<>();
         Map<String, List<Backend>> holders = new LinkedHashMap<>();
         Map<Integer, String> workspaces = new LinkedHashMap<>();
-        List<Integer> unsupported = new ArrayList<>();
-        List<Integer> truncated = new ArrayList<>();
-        List<Integer> unanswered = new ArrayList<>();
+        Map<Integer, ProjectsUnknown> unknown = new TreeMap<>();
+        Snapshot previous = snapshot;
         for (int port = cfg.scanFrom; port <= cfg.scanTo; port++)
         {
             if (Thread.currentThread().isInterrupted())
@@ -207,36 +208,44 @@ public final class BackendRegistry
             }
             Backend backend = backendsByPort.computeIfAbsent(port,
                 p -> new Backend(p, client, cfg.backendTimeoutSeconds, cfg.credentials.backendToken(p)));
-            if (!backend.probeHealth())
+            Backend.Health health = backend.probeHealth();
+            ProjectsProbe probe;
+            if (health.unsure() && previous.live.contains(backend))
+            {
+                // A live EDT whose probe timed out or answered not ok is still there: dropping it for a scan would make a
+                // project it shares with another EDT look routable. It stays live, its projects unknown.
+                probe = ProjectsProbe.unknown(ProjectsUnknown.of(health));
+            }
+            else if (health == Backend.Health.OK)
+            {
+                probe = fetchProjectNames(backend, discoveryTimeoutSeconds);
+            }
+            else
             {
                 continue;
             }
             live.add(backend);
-            ProjectsProbe probe = fetchProjectNames(backend, discoveryTimeoutSeconds);
-            if (probe.workspacePath != null)
+            // A backend that did not answer keeps the workspace it reported last: a call that names it can still
+            // select it, and the workspace check before the send confirms it. One whose list was cut or whose plugin
+            // gives none keeps no workspace: the check reads the workspace from that same list, so it could never
+            // confirm one, and a call naming it is refused here rather than at that check.
+            String workspace = ProjectsUnknown.listingOf(probe.unknown()) == Listing.UNANSWERED
+                ? previous.workspaces.get(port) : probe.workspacePath();
+            if (workspace != null)
             {
-                workspaces.put(port, probe.workspacePath);
+                workspaces.put(port, workspace);
             }
-            if (!probe.answered)
+            if (probe.unknown() != null)
             {
-                unanswered.add(backend.getPort());
+                unknown.put(port, probe.unknown());
             }
-            else if (probe.truncated)
-            {
-                truncated.add(backend.getPort());
-            }
-            else if (!probe.supported)
-            {
-                unsupported.add(backend.getPort());
-            }
-            for (String project : probe.names)
+            for (String project : probe.names())
             {
                 holders.computeIfAbsent(project, k -> new ArrayList<>()).add(backend);
             }
         }
 
-        Snapshot previous = snapshot;
-        snapshot = Snapshot.build(live, holders, unsupported, truncated, unanswered, workspaces);
+        snapshot = Snapshot.build(live, holders, unknown, workspaces);
         lastRefreshMillis = System.currentTimeMillis();
         logChange(previous, snapshot);
     }
@@ -291,8 +300,9 @@ public final class BackendRegistry
         List<BackendView> views = new ArrayList<>();
         for (Backend backend : current.live)
         {
-            views.add(new BackendView(backend, current.workspaces.get(backend.getPort()),
-                current.projectsByPort.get(backend.getPort()), !current.unanswered.contains(backend.getPort())));
+            int port = backend.getPort();
+            views.add(new BackendView(backend, current.workspaces.get(port), current.projectsByPort.get(port),
+                current.unknown.get(port)));
         }
         return List.copyOf(views);
     }
@@ -304,21 +314,23 @@ public final class BackendRegistry
     volatile Runnable afterViewsReadForTest;
 
     /**
-     * The ports, among the backends one snapshot saw, whose project listing got no answer (see
-     * {@link BackendView#projectsKnown()}).
+     * The ports, among the backends one snapshot saw, whose project listing ended one way.
      *
      * @param views the views of one {@link #backendViews()} read
+     * @param listing how it ended
      * @return the ports, ascending; possibly empty
      */
-    static List<Integer> unanswered(List<BackendView> views)
+    static List<Integer> portsWith(List<BackendView> views, Listing listing)
     {
-        return portsOf(views.stream().filter(view -> !view.projectsKnown()).toList());
+        return portsOf(views.stream().filter(view -> view.listing() == listing).toList());
     }
 
     /**
      * The backends, among those one snapshot saw, that a selector names: who holds a project, who runs in a
      * workspace, or both. The one answer to "who serves this" - routing asks it for a call, and the duplicate
-     * report asks it for every project; more than one backend in it is an ambiguity.
+     * report asks it for every project; more than one backend in it is an ambiguity. A backend whose projects are
+     * unknown is named by its workspace alone: the workspace check before the send confirms it, and the EDT itself
+     * answers for the project.
      *
      * @param views the views of one {@link #backendViews()} read
      * @param project the project name, or {@code null} for any
@@ -328,7 +340,8 @@ public final class BackendRegistry
     static List<BackendView> holding(List<BackendView> views, String project, String workspace)
     {
         return views.stream()
-            .filter(view -> project == null || view.projects().contains(project))
+            .filter(view -> project == null || view.projects().contains(project)
+                || workspace != null && !view.projectsKnown())
             .filter(view -> workspace == null || workspace.equals(view.workspacePath()))
             .toList();
     }
@@ -369,166 +382,170 @@ public final class BackendRegistry
      * @param backend the backend
      * @param workspacePath the workspace it reported, or {@code null}
      * @param projects the projects it listed
-     * @param projectsKnown {@code false} when its last project listing got no answer - a timeout, a broken
-     *            connection, a refused request, a tool error such as "EDT is busy". Its projects are then UNKNOWN,
-     *            which is not "none": it may hold a project that another backend is known to hold, so a call
-     *            naming only that project cannot be routed safely. Carried with the view, so that a routing
-     *            decision reads "who holds it" and "whose answer is missing" from the same snapshot. One answered
-     *            listing makes it {@code true} again; a backend whose {@code /health} stops answering is not live
-     *            at all, and one that refuses the proxy's credentials is known to serve nothing.
+     * @param unknown why its projects are unknown, or {@code null} when its last listing was answered - carried
+     *            with the view, so that a routing decision and the status read "who holds it" and "why a backend
+     *            cannot be routed" from the same snapshot
      */
-    record BackendView(Backend backend, String workspacePath, List<String> projects, boolean projectsKnown)
+    record BackendView(Backend backend, String workspacePath, List<String> projects, ProjectsUnknown unknown)
     {
-    }
-
-    /**
-     * Resolves the backend that owns a project. When a project is served by MULTIPLE
-     * backends this returns the lowest-port holder; callers that must not route an
-     * ambiguous project check {@link #duplicateProjects()} first.
-     *
-     * @param projectName the EDT project name
-     * @return the owning backend, or {@code null} when no live backend serves the project
-     */
-    public Backend byProject(String projectName)
-    {
-        if (projectName == null)
+        /** @return how its last project listing ended */
+        Listing listing()
         {
-            return null;
-        }
-        List<BackendView> holders = holding(views(snapshot), projectName, null);
-        return holders.isEmpty() ? null : holders.get(0).backend();
-    }
-
-    /**
-     * Returns the projects served by MORE than one live backend.
-     *
-     * @return an unmodifiable map of project name to the ascending ports holding it;
-     *         only entries with two or more ports are present
-     */
-    public Map<String, List<Integer>> duplicateProjects()
-    {
-        return duplicateProjects(views(snapshot));
-    }
-
-    /**
-     * Returns all project names known to the current snapshot, sorted alphabetically.
-     *
-     * @return an unmodifiable sorted list; never {@code null}
-     */
-    public List<String> knownProjects()
-    {
-        return snapshot.knownProjects;
-    }
-
-    /**
-     * Returns the projects of every live backend, keyed by ascending port. A live backend
-     * with no (fetchable) projects maps to an empty list; a duplicated project appears
-     * under every backend that holds it. Used to render actionable routing errors and the
-     * {@code router_status} payload.
-     *
-     * @return an unmodifiable map of port to its sorted project names
-     */
-    public Map<Integer, List<String>> projectsByPort()
-    {
-        return snapshot.projectsByPort;
-    }
-
-    /**
-     * Ports of live backends that DO support the machine project list but whose last answer was CUT
-     * by the output size cap, so it could not be parsed. Reported separately from
-     * {@link #unsupportedBackends()}: the fix is a smaller list, not a plugin upgrade.
-     *
-     * @return the ascending ports, possibly empty
-     */
-    public List<Integer> truncatedBackends()
-    {
-        return snapshot.truncated;
-    }
-
-    /**
-     * Both unroutable-backend classifications taken from ONE snapshot.
-     * <p>
-     * Reading {@link #unsupportedBackends()} and {@link #truncatedBackends()} separately can straddle
-     * a refresh and report the same port in both lists, which would tell the operator two different
-     * causes for one backend.
-     *
-     * @return the classifications of the current snapshot
-     */
-    public UnroutableBackends unroutableBackends()
-    {
-        Snapshot current = snapshot;
-        return new UnroutableBackends(current.unsupported, current.truncated);
-    }
-
-    /** The ports that cannot serve routing, by cause - see {@link #unroutableBackends()}. */
-    public static final class UnroutableBackends
-    {
-        private final List<Integer> unsupported;
-        private final List<Integer> truncated;
-
-        private UnroutableBackends(List<Integer> unsupported, List<Integer> truncated)
-        {
-            this.unsupported = unsupported;
-            this.truncated = truncated;
+            return ProjectsUnknown.listingOf(unknown);
         }
 
-        /** @return ports whose plugin has no machine project list at all */
-        public List<Integer> unsupported()
+        /**
+         * @return {@code false} when its last project listing gave no project list the proxy can read - no answer
+         *         (a timeout, a broken connection, a refused request, a tool error such as "EDT is busy", a health
+         *         probe that timed out), a list the output size cap cut, or a plugin too old to give one. Its
+         *         projects are then UNKNOWN, which is not "none": it may hold a project that another backend is
+         *         known to hold, so a call naming only that project cannot be routed safely. One answered listing
+         *         makes it {@code true} again; a backend whose port is gone is not live at all, and one that refuses
+         *         the proxy's credentials is known to serve nothing.
+         */
+        boolean projectsKnown()
         {
-            return unsupported;
-        }
-
-        /** @return ports whose machine project list was CUT by the output size cap */
-        public List<Integer> truncated()
-        {
-            return truncated;
+            return unknown == null;
         }
     }
 
+    /** How a backend's last project listing ended. */
+    enum Listing
+    {
+        /** It answered with its machine project list (or refused the proxy's credentials: it serves nothing). */
+        ANSWERED,
+        /** It did not answer: its projects are unknown. */
+        UNANSWERED,
+        /** It answered with a machine project list the output size cap cut, so it does not parse. */
+        TRUNCATED,
+        /** It answered without a machine project list: its plugin predates {@code format=json}. */
+        UNSUPPORTED
+    }
+
     /**
-     * The backend whose {@code tools/list} the proxy should publish: the lowest-port live backend
-     * that supports the machine contract, falling back to the lowest-port live one when none does.
+     * Why a live backend's projects are unknown, in words an agent can act on - the one place they are worded,
+     * for the routing refusal, the {@code list_projects} fan-out and {@code router_status} alike.
+     *
+     * @param listing how its last listing ended; never {@link Listing#ANSWERED}
+     * @param why what happened, worded to follow "EDT at :port "
+     * @param silent whether the EDT said nothing within the time it was given: only then is it guessed to be busy
+     *            or still starting, and waiting may help. One that answered is quoted, and nothing is promised
+     */
+    record ProjectsUnknown(Listing listing, String why, boolean silent)
+    {
+        /** What every unanswered listing begins with; what follows says how it went unanswered. */
+        private static final String NOT_ANSWERED = "did not answer the project listing"; //$NON-NLS-1$
+
+        /**
+         * @param unknown why the projects of a backend are unknown, or {@code null} when its listing was answered
+         * @return how that listing ended
+         */
+        static Listing listingOf(ProjectsUnknown unknown)
+        {
+            return unknown == null ? Listing.ANSWERED : unknown.listing();
+        }
+
+        /** For a listing that ended as it did with nothing more to say - and for a test-installed snapshot. */
+        static ProjectsUnknown of(Listing listing)
+        {
+            return switch (listing)
+            {
+                case TRUNCATED -> new ProjectsUnknown(listing,
+                    "answered with a project list that was CUT by the output size cap, so it no longer parses and the" //$NON-NLS-1$
+                        + " proxy cannot tell which projects it holds - that is a size problem, not an old plugin:" //$NON-NLS-1$
+                        + " shorten the project list of that EDT", //$NON-NLS-1$
+                    false);
+                case UNSUPPORTED -> new ProjectsUnknown(listing,
+                    "runs an EDT-MCP plugin version too old to list its projects for routing (list_projects with" //$NON-NLS-1$
+                        + " format=json) - update the plugin in that EDT", //$NON-NLS-1$
+                    false);
+                default -> new ProjectsUnknown(Listing.UNANSWERED, NOT_ANSWERED, true);
+            };
+        }
+
+        /**
+         * Why a listing leaves the projects of its EDT unknown: a refusal or a tool error in the EDT's own words, a
+         * list the output size cap cut, a plugin too old to give one.
+         *
+         * @return the reason; {@code null} when the listing was answered with a project list
+         */
+        static ProjectsUnknown of(ProjectListing listing)
+        {
+            Listing kind = listing.kind();
+            return switch (kind)
+            {
+                case ANSWERED -> null;
+                case UNANSWERED -> new ProjectsUnknown(kind, NOT_ANSWERED + "; it answered: " //$NON-NLS-1$
+                    + withoutFinalPeriod(listing.unansweredReason()), false);
+                default -> of(kind);
+            };
+        }
+
+        /** A listing that failed on the way: a timeout is the EDT saying nothing. */
+        static ProjectsUnknown of(Exception failure)
+        {
+            return new ProjectsUnknown(Listing.UNANSWERED,
+                NOT_ANSWERED + ": " + withoutFinalPeriod(Backend.describe(failure)), //$NON-NLS-1$
+                Backend.timedOut(failure));
+        }
+
+        /** A backend that was live and whose health probe now leaves it unsure. */
+        static ProjectsUnknown of(Backend.Health health)
+        {
+            return health == Backend.Health.TIMED_OUT
+                ? new ProjectsUnknown(Listing.UNANSWERED, "did not answer its health probe in time", true) //$NON-NLS-1$
+                : new ProjectsUnknown(Listing.UNANSWERED, "reports through its health check that it is not ready", //$NON-NLS-1$
+                    false);
+        }
+
+        /** @return {@link #why}, with the guess a silent EDT gets */
+        String text()
+        {
+            return silent ? why + " - busy, or still starting" : why; //$NON-NLS-1$
+        }
+
+        /**
+         * @param port the backend's port
+         * @return the sentence that names the backend and says why, without a final period
+         */
+        String sentence(int port)
+        {
+            return "EDT at :" + port + " " + text(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        private static String withoutFinalPeriod(String text)
+        {
+            String stripped = text.strip();
+            return stripped.endsWith(".") ? stripped.substring(0, stripped.length() - 1) : stripped; //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * The backends whose {@code tools/list} the proxy may publish, from one snapshot, best first: the live ones
+     * that accept the proxy's credentials, those that support the machine contract before those that do not, and
+     * those that did not answer their last project listing last of all, each group by ascending port.
      * <p>
      * In a mixed-version fleet the lowest port may run an old plugin, and publishing ITS descriptors
      * would advertise a {@code list_projects} without the {@code format} parameter - hiding the
      * machine contract from schema-driven clients even though the proxy and the other backends
      * support it.
      *
-     * @return the donor backend, or {@code null} when no live backend is eligible
+     * @return the donors; empty when no live backend is eligible
      */
-    public Backend toolsListDonor()
-    {
-        List<Backend> candidates = toolsListDonors();
-        return candidates.isEmpty() ? null : candidates.get(0);
-    }
-
-    /** Eligible donors from one snapshot, preferring the machine contract and then ascending ports. */
     List<Backend> toolsListDonors()
     {
-        Snapshot current = snapshot;
-        List<Backend> candidates = new ArrayList<>();
-        for (Backend backend : current.live)
-        {
-            if (backend.authenticationError() == null)
+        // One that did not answer its listing may not answer this either: it is asked last. The sort is stable, so
+        // each group keeps the ascending ports of the snapshot.
+        return views(snapshot).stream()
+            .filter(view -> view.backend().authenticationError() == null)
+            .sorted(Comparator.comparingInt(view -> switch (view.listing())
             {
-                candidates.add(backend);
-            }
-        }
-        candidates.sort(java.util.Comparator.comparing(backend -> current.unsupported.contains(backend.getPort())));
-        return List.copyOf(candidates);
-    }
-
-    /**
-     * Ports of live backends whose EDT-MCP plugin does NOT support the machine project list
-     * ({@code list_projects} with {@code format=json}) - an unsupported plugin version. Their
-     * projects cannot be routed; surfaced so a routing failure can say so instead of just
-     * "unknown project".
-     *
-     * @return an unmodifiable list of ports, ascending; empty when every live backend is supported
-     */
-    public List<Integer> unsupportedBackends()
-    {
-        return snapshot.unsupported;
+                case UNANSWERED -> 2;
+                case UNSUPPORTED -> 1;
+                default -> 0;
+            }))
+            .map(BackendView::backend)
+            .toList();
     }
 
     /**
@@ -596,56 +613,37 @@ public final class BackendRegistry
     }
 
     /**
-     * Test seam: installs a routing snapshot directly, bypassing the port scan, so router
-     * rules can be unit-tested without sockets. Package-private on purpose.
+     * Test seam: installs a routing snapshot directly, bypassing the port scan, so router rules can be unit-tested
+     * without sockets: the live backends, who holds which project, how each backend's listing ended and the
+     * workspace each reported. Package-private on purpose.
      *
      * @param liveBackends the backends to expose as live (any order; sorted by port here)
      * @param projectHolders project name to the backends holding it (any order)
-     */
-    void installStateForTest(List<Backend> liveBackends, Map<String, List<Backend>> projectHolders)
-    {
-        installStateForTest(liveBackends, projectHolders, List.of());
-    }
-
-    /**
-     * As {@link #installStateForTest(List, Map)}, but marking some ports as running a plugin without
-     * the machine project list - so donor selection and the operator-facing notes can be tested.
-     *
-     * @param liveBackends the backends to expose as live (any order; sorted by port here)
-     * @param projectHolders project name to the backends holding it (any order)
-     * @param unsupportedPorts ports whose plugin does not support the machine list
-     */
-    void installStateForTest(List<Backend> liveBackends, Map<String, List<Backend>> projectHolders,
-        List<Integer> unsupportedPorts)
-    {
-        snapshot = Snapshot.build(liveBackends, projectHolders, unsupportedPorts);
-    }
-
-    /**
-     * As {@link #installStateForTest(List, Map)}, with the ports whose project listing got no answer and the
-     * workspace each backend reported - so the routing rules that depend on them can be tested without sockets.
-     *
-     * @param liveBackends the backends to expose as live (any order; sorted by port here)
-     * @param projectHolders project name to the backends holding it (any order)
-     * @param unansweredPorts ports whose projects are unknown
+     * @param listings port to how its listing ended; a port not in it answered
      * @param workspaces port to the workspace path that backend reported
      */
     void installStateForTest(List<Backend> liveBackends, Map<String, List<Backend>> projectHolders,
-        List<Integer> unansweredPorts, Map<Integer, String> workspaces)
+        Map<Integer, Listing> listings, Map<Integer, String> workspaces)
     {
-        snapshot = Snapshot.build(liveBackends, projectHolders, List.of(), List.of(), unansweredPorts, workspaces);
+        Map<Integer, ProjectsUnknown> unknown = new TreeMap<>();
+        listings.forEach((port, listing) -> {
+            if (listing != Listing.ANSWERED)
+            {
+                unknown.put(port, ProjectsUnknown.of(listing));
+            }
+        });
+        snapshot = Snapshot.build(liveBackends, projectHolders, unknown, workspaces);
     }
 
     /**
-     * Fetches a backend's project names via {@code list_projects}, defensively: any
-     * transport failure, refused request or tool error yields {@link ProjectsProbe#unanswered()} and the backend
-     * stays live. Bounded by the SHORT discovery timeout rather than the backend's own end-user
-     * {@link ProxyConfig#backendTimeoutSeconds} - a backend that answers {@code /health} but
-     * hangs on this call must not be able to stall the whole scan.
+     * Fetches a backend's project names via {@code list_projects}, defensively: any transport failure, refused
+     * request or tool error leaves its projects unknown and the backend live. Bounded by the SHORT discovery
+     * timeout rather than the backend's own end-user {@link ProxyConfig#backendTimeoutSeconds} - a backend that
+     * answers {@code /health} but hangs on this call must not be able to stall the whole scan.
      *
      * @param backend the live backend to query
      * @param timeoutSeconds how long to wait for its answer
-     * @return the project names; unanswered on any failure
+     * @return the project names, or why they are unknown
      */
     private static ProjectsProbe fetchProjectNames(Backend backend, int timeoutSeconds)
     {
@@ -655,47 +653,21 @@ public final class BackendRegistry
             // the parameter (an older MCP version) answers with the human Markdown only - which this proxy
             // deliberately does NOT parse; such a backend is reported as an unsupported plugin version instead.
             ProjectListing listing = backend.listProjects(timeoutSeconds, null);
-            if (listing.refused())
+            ProjectsUnknown unknown = ProjectsUnknown.of(listing);
+            if (unknown == null)
             {
-                // The request itself was refused - an HTTP failure, a JSON-RPC error. That says nothing about the
-                // plugin's version and nothing about the workspace: the listing went unanswered.
-                LOGGER.log(Level.FINE, "list_projects(format=json) was refused on backend :" + backend.getPort() //$NON-NLS-1$
-                    + " (HTTP " + listing.status() + ") - its projects are unknown"); //$NON-NLS-1$ //$NON-NLS-2$
-                return ProjectsProbe.unanswered();
+                return new ProjectsProbe(listing.names(), null, listing.workspacePath());
             }
-            if (listing.toolError())
-            {
-                // A CURRENT plugin can fail this call transiently (its own ToolResult.error - "EDT is busy"
-                // above all). That is not evidence of an unsupported version, and not an empty workspace
-                // either: its projects are unknown (checked FIRST, so a failed response carrying a
-                // partial/stale projects array cannot register names) until the next scan gets an answer.
-                LOGGER.log(Level.FINE, "list_projects(format=json) returned a tool error on backend :" //$NON-NLS-1$
-                    + backend.getPort() + " - its projects are unknown"); //$NON-NLS-1$
-                return ProjectsProbe.unanswered();
-            }
-            if (listing.payload() == null)
-            {
-                if (listing.truncated())
-                {
-                    // A CURRENT plugin whose payload the output cap cut in half. Telling the operator
-                    // to upgrade would send them after the wrong problem.
-                    LOGGER.warning("Backend :" + backend.getPort() //$NON-NLS-1$
-                        + " answered list_projects(format=json) with a project list that was CUT by" //$NON-NLS-1$
-                        + " the output size cap, so it no longer parses; its projects are not" //$NON-NLS-1$
-                        + " routable until the list gets smaller."); //$NON-NLS-1$
-                    return ProjectsProbe.truncated();
-                }
-                LOGGER.warning("Backend :" + backend.getPort() //$NON-NLS-1$
-                    + " did not answer list_projects(format=json) with a machine project list" //$NON-NLS-1$
-                    + " - unsupported EDT-MCP plugin version; its projects are not routable."); //$NON-NLS-1$
-                return ProjectsProbe.unsupported();
-            }
-            return new ProjectsProbe(listing.names(), true, false, listing.workspacePath());
+            // An unanswered listing - refused, or a tool error of a CURRENT plugin ("EDT is busy" above all) - passes
+            // with the next scan that gets an answer; a cut or a missing machine list lasts, and the operator is told.
+            LOGGER.log(unknown.listing() == Listing.UNANSWERED ? Level.FINE : Level.WARNING,
+                unknown.sentence(backend.getPort()));
+            return ProjectsProbe.unknown(unknown);
         }
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            return ProjectsProbe.unanswered();
+            return ProjectsProbe.unknown(ProjectsUnknown.of(e));
         }
         catch (Backend.AuthenticationException e)
         {
@@ -703,66 +675,28 @@ public final class BackendRegistry
             // routed to it at all. It is reported as such (Backend.authenticationError) and, unlike a backend
             // that is merely busy, does not hold up the routing of the others.
             LOGGER.log(Level.FINE, "list_projects was refused on backend :" + backend.getPort(), e); //$NON-NLS-1$
-            return ProjectsProbe.unauthenticated();
+            return new ProjectsProbe(List.of(), null, null);
         }
         catch (IOException | RuntimeException e)
         {
             LOGGER.log(Level.FINE,
                 "list_projects failed on backend :" + backend.getPort() + " - its projects are unknown", e); //$NON-NLS-1$ //$NON-NLS-2$
-            return ProjectsProbe.unanswered();
+            return ProjectsProbe.unknown(ProjectsUnknown.of(e));
         }
     }
 
     /**
-     * The outcome of probing one backend for its projects: the discovered names, plus whether the
-     * backend's plugin SUPPORTS the machine contract at all (an unsupported one contributes no
-     * routable projects and is reported to the operator).
+     * The outcome of probing one backend for its projects.
+     *
+     * @param names the projects it listed
+     * @param unknown why its projects are unknown, or {@code null} when it answered
+     * @param workspacePath the workspace it reported, or {@code null}
      */
-    private static final class ProjectsProbe
+    private record ProjectsProbe(List<String> names, ProjectsUnknown unknown, String workspacePath)
     {
-        final List<String> names;
-        final boolean supported;
-        final String workspacePath;
-
-        /** The plugin DOES support the machine list, but this answer was cut by the output cap. */
-        final boolean truncated;
-
-        /** Whether the backend answered the listing at all; {@code false} leaves its projects unknown. */
-        final boolean answered;
-
-        private ProjectsProbe(List<String> names, boolean supported, boolean truncated, String workspacePath)
+        static ProjectsProbe unknown(ProjectsUnknown why)
         {
-            this(names, supported, truncated, workspacePath, true);
-        }
-
-        private ProjectsProbe(List<String> names, boolean supported, boolean truncated, String workspacePath,
-            boolean answered)
-        {
-            this.names = names;
-            this.supported = supported;
-            this.truncated = truncated;
-            this.workspacePath = workspacePath;
-            this.answered = answered;
-        }
-
-        static ProjectsProbe unanswered()
-        {
-            return new ProjectsProbe(List.of(), true, false, null, false);
-        }
-
-        static ProjectsProbe unauthenticated()
-        {
-            return new ProjectsProbe(List.of(), true, false, null);
-        }
-
-        static ProjectsProbe unsupported()
-        {
-            return new ProjectsProbe(List.of(), false, false, null);
-        }
-
-        static ProjectsProbe truncated()
-        {
-            return new ProjectsProbe(List.of(), false, true, null);
+            return new ProjectsProbe(List.of(), why, null);
         }
     }
 
@@ -792,49 +726,28 @@ public final class BackendRegistry
      */
     private static final class Snapshot
     {
-        static final Snapshot EMPTY = build(List.of(), Map.of(), List.of());
+        static final Snapshot EMPTY = build(List.of(), Map.of(), Map.of(), Map.of());
 
         final List<Backend> live;
         final List<String> knownProjects;
         final Map<Integer, List<String>> projectsByPort;
         final Map<Integer, String> workspaces;
-        /** Ports of live backends whose plugin does not support the machine project list. */
-        final List<Integer> unsupported;
 
-        /** Ports of live backends that DO support it but whose answer the output cap cut. */
-        final List<Integer> truncated;
+        /** By port, the live backends whose projects are unknown, and why; a port not in it answered its listing. */
+        final Map<Integer, ProjectsUnknown> unknown;
 
-        /** Ports of live backends whose project listing got no answer: their projects are unknown. */
-        final List<Integer> unanswered;
-
-        private Snapshot(List<Backend> live, List<String> knownProjects,
-            Map<Integer, List<String>> projectsByPort, List<Integer> unsupported, List<Integer> truncated,
-            List<Integer> unanswered, Map<Integer, String> workspaces)
+        private Snapshot(List<Backend> live, List<String> knownProjects, Map<Integer, List<String>> projectsByPort,
+            Map<Integer, ProjectsUnknown> unknown, Map<Integer, String> workspaces)
         {
-            this.unsupported = unsupported;
-            this.truncated = truncated;
-            this.unanswered = unanswered;
             this.live = live;
             this.knownProjects = knownProjects;
             this.projectsByPort = projectsByPort;
+            this.unknown = unknown;
             this.workspaces = workspaces;
         }
 
         static Snapshot build(List<Backend> liveIn, Map<String, List<Backend>> holders,
-            List<Integer> unsupportedIn)
-        {
-            return build(liveIn, holders, unsupportedIn, List.of());
-        }
-
-        static Snapshot build(List<Backend> liveIn, Map<String, List<Backend>> holders,
-            List<Integer> unsupportedIn, List<Integer> truncatedIn)
-        {
-            return build(liveIn, holders, unsupportedIn, truncatedIn, List.of(), Map.of());
-        }
-
-        static Snapshot build(List<Backend> liveIn, Map<String, List<Backend>> holders,
-            List<Integer> unsupportedIn, List<Integer> truncatedIn, List<Integer> unansweredIn,
-            Map<Integer, String> workspaces)
+            Map<Integer, ProjectsUnknown> unknown, Map<Integer, String> workspaces)
         {
             List<Backend> live = new ArrayList<>(liveIn);
             live.sort(Comparator.comparingInt(Backend::getPort));
@@ -867,9 +780,7 @@ public final class BackendRegistry
                 Collections.unmodifiableList(live),
                 Collections.unmodifiableList(projectNames),
                 Collections.unmodifiableMap(frozenByPort),
-                Collections.unmodifiableList(new ArrayList<>(unsupportedIn)),
-                Collections.unmodifiableList(new ArrayList<>(truncatedIn)),
-                List.copyOf(unansweredIn),
+                Map.copyOf(unknown),
                 Map.copyOf(workspaces));
         }
     }

@@ -10,7 +10,6 @@ import java.util.List;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 
 /**
@@ -25,9 +24,6 @@ import com.google.gson.JsonObject;
  */
 public final class FanOut
 {
-    /** JSON-RPC error code used when not a single backend produced a usable response. */
-    static final int ERROR_NO_BACKENDS = -32000;
-
     /** Error message for the zero-usable-responses case. */
     static final String MSG_NO_BACKENDS = "No running EDT backends"; //$NON-NLS-1$
 
@@ -43,8 +39,6 @@ public final class FanOut
     private static final String KEY_WARNINGS = "warnings"; //$NON-NLS-1$
     private static final String KEY_RESOURCE = "resource"; //$NON-NLS-1$
     private static final String KEY_BLOB = "blob"; //$NON-NLS-1$
-    /** The {@code type} value of a plain text content item (Cursor plain-text mode). */
-    private static final String TYPE_TEXT = "text"; //$NON-NLS-1$
     private static final String KEY_URI = "uri"; //$NON-NLS-1$
     private static final String KEY_MIME_TYPE = "mimeType"; //$NON-NLS-1$
     private static final String KEY_STATE = "state"; //$NON-NLS-1$
@@ -52,8 +46,6 @@ public final class FanOut
     private static final String KEY_OPEN = "open"; //$NON-NLS-1$
     private static final String KEY_EDT_PROJECT = "edtProject"; //$NON-NLS-1$
     private static final String KEY_NATURES = "natures"; //$NON-NLS-1$
-    private static final String KEY_CODE = "code"; //$NON-NLS-1$
-    private static final String KEY_MESSAGE = "message"; //$NON-NLS-1$
 
     private FanOut()
     {
@@ -61,84 +53,29 @@ public final class FanOut
     }
 
     /**
-     * Merges raw {@code list_projects} JSON-RPC responses from several backends into one.
+     * Merges the {@code list_projects} answers of several backends into one response.
      *
-     * <p>The {@code result.structuredContent.projects} arrays are concatenated in the order
-     * the responses are given. The first usable response donates the envelope (content
-     * digest, structuredContent shape); its {@code id} is rewritten to {@code requestId}.
-     * Unparseable responses, JSON-RPC error responses, and tool-level errors
-     * ({@code result.isError == true}) are skipped. When not a single usable response
-     * remains, a JSON-RPC error response (code {@link #ERROR_NO_BACKENDS}, message
-     * {@value #MSG_NO_BACKENDS}) is returned.</p>
+     * <p>The {@code result.structuredContent.projects} arrays are concatenated in the order the answers are given.
+     * The first {@link ProjectListing#answered() answered} listing donates the envelope (content digest,
+     * structuredContent shape); its {@code id} is rewritten to {@code requestId}; the others that were not
+     * answered are skipped. When not a single answered listing remains, the answer is a tool error carrying the
+     * {@code warnings} when there are any, else a JSON-RPC error (code {@link McpWire#ERROR_BACKEND_UNREACHABLE}, message
+     * {@value #MSG_NO_BACKENDS}).</p>
      *
-     * @param backendResponses raw JSON-RPC response strings, one per backend (may be {@code null})
-     * @param requestId the client's request id to echo (String, Number, or {@code null})
-     * @return the merged JSON-RPC response, never {@code null}
-     */
-    public static String mergeListProjects(List<String> backendResponses, Object requestId)
-    {
-        return mergeListProjects(backendResponses, requestId, false);
-    }
-
-    /**
-     * As {@link #mergeListProjects(List, Object)}, but shaping the merged response to the format the
-     * CALLER asked for: {@code jsonFormat=true} keeps the machine payload
-     * ({@code structuredContent.projects}), {@code false} (the {@code format=md} default) returns the
-     * human table only, exactly like a direct {@code list_projects} call of that format. The fan-out
-     * always QUERIES the backends with {@code format=json} (the merge needs the machine list); this
-     * flag only decides what the client receives.
-     *
-     * @param backendResponses raw JSON-RPC response strings, one per backend (may be {@code null})
-     * @param requestId the client's request id to echo (String, Number, or {@code null})
-     * @param jsonFormat whether the caller asked for {@code format=json}
-     * @return the merged JSON-RPC response, never {@code null}
-     */
-    public static String mergeListProjects(List<String> backendResponses, Object requestId,
-        boolean jsonFormat)
-    {
-        return mergeListProjects(backendResponses, requestId, jsonFormat, true);
-    }
-
-    /**
-     * As {@link #mergeListProjects(List, Object, boolean)}, but honouring the CLIENT's
-     * structuredContent opt-out. The proxy terminates the MCP handshake itself, so a backend never
-     * sees {@code capabilities.experimental.structuredContent=false} and cannot apply its own gate -
-     * this parameter carries that decision into the merge. With {@code allowStructuredContent=false}
-     * and {@code format=json} the merged payload is delivered as a TEXT block and no
-     * {@code structuredContent} is written, exactly like a DIRECT call to a backend by such a client:
-     * the data is still returned, just in the channel the client can accept.
-     *
-     * @param backendResponses the raw backend responses
-     * @param requestId the id to write into the merged envelope
-     * @param jsonFormat whether the caller asked for {@code format=json}
-     * @param allowStructuredContent whether the client accepts {@code structuredContent}
-     * @return the merged response JSON
-     */
-    public static String mergeListProjects(List<String> backendResponses, Object requestId,
-        boolean jsonFormat, boolean allowStructuredContent)
-    {
-        return mergeListProjects(backendResponses, requestId, jsonFormat, allowStructuredContent, List.of());
-    }
-
-    /** Merges available project lists and exposes rejected-backend diagnostics in every output format. */
-    static String mergeListProjects(List<String> backendResponses, Object requestId,
-        boolean jsonFormat, boolean allowStructuredContent, List<String> warnings)
-    {
-        List<ProjectListing> listings = new java.util.ArrayList<>();
-        if (backendResponses != null)
-        {
-            for (String raw : backendResponses)
-            {
-                listings.add(ProjectListing.decode(raw));
-            }
-        }
-        return mergeListings(listings, requestId, jsonFormat, allowStructuredContent, warnings);
-    }
-
-    /**
-     * As {@link #mergeListProjects(List, Object, boolean, boolean, List)}, for answers already decoded.
+     * <p>The response takes the format the CALLER asked for: {@code jsonFormat=true} keeps the machine payload
+     * ({@code structuredContent.projects}), {@code false} (the {@code format=md} default) returns the human table
+     * only, exactly like a direct {@code list_projects} call of that format - the fan-out always QUERIES the
+     * backends with {@code format=json}. It also honours the CLIENT's structuredContent opt-out, which no backend
+     * sees because the proxy terminates the handshake itself: with {@code allowStructuredContent=false} and
+     * {@code format=json} the merged payload is delivered as a TEXT block and no {@code structuredContent} is
+     * written, exactly like a direct call to a backend by such a client.</p>
      *
      * @param listings the backends' answers, one per backend
+     * @param requestId the client's request id to echo (String, Number, or {@code null})
+     * @param jsonFormat whether the caller asked for {@code format=json}
+     * @param allowStructuredContent whether the client accepts {@code structuredContent}
+     * @param warnings what the answer must say about the backends whose projects it lacks, in every format
+     * @return the merged JSON-RPC response, never {@code null}
      */
     static String mergeListings(List<ProjectListing> listings, Object requestId,
         boolean jsonFormat, boolean allowStructuredContent, List<String> warnings)
@@ -147,32 +84,27 @@ public final class FanOut
         JsonObject firstEnvelope = null;
         int supportedBackends = 0;
         int answeringBackends = 0;
-        int truncatedBackends = 0;
 
         for (ProjectListing listing : listings)
         {
-            JsonObject envelope = listing.envelope();
-            if (!isUsable(listing))
+            BackendRegistry.Listing kind = listing.kind();
+            if (kind == BackendRegistry.Listing.UNANSWERED)
             {
                 continue;
             }
             answeringBackends++;
             if (firstEnvelope == null)
             {
-                firstEnvelope = envelope;
+                firstEnvelope = listing.envelope();
             }
-            // Only the MACHINE contract is merged: the fan-out asks every backend for
-            // format=json, so a response without structuredContent.projects comes from a plugin
-            // too old to support it. Such a backend contributes nothing here and is reported as
-            // an unsupported version by the registry - the proxy deliberately does NOT scrape the
-            // human Markdown as a fallback.
-            if (appendStructuredProjects(listing, mergedProjects))
+            // Only the MACHINE contract is merged: the fan-out asks every backend for format=json, so a response
+            // without a machine project list comes from a plugin too old to support it, or was cut by the output
+            // size cap. Such a backend contributes nothing here and is named by the caller's warnings - the proxy
+            // deliberately does NOT scrape the human Markdown as a fallback.
+            if (kind == BackendRegistry.Listing.ANSWERED)
             {
+                appendStructuredProjects(listing, mergedProjects);
                 supportedBackends++;
-            }
-            else if (listing.truncated())
-            {
-                truncatedBackends++;
             }
         }
 
@@ -180,26 +112,20 @@ public final class FanOut
         {
             if (!warnings.isEmpty())
             {
-                return RouterTools.toolCallError("No requested EDT backend returned a usable project list. "
+                return JsonRpc.toolError("No requested EDT backend returned a usable project list. "
                     + String.join(" ", warnings) + " Use router_status to inspect each backend.",
                     requestId, allowStructuredContent);
             }
-            return jsonRpcError(ERROR_NO_BACKENDS, MSG_NO_BACKENDS, requestId);
+            return JsonRpc.error(McpWire.ERROR_BACKEND_UNREACHABLE, MSG_NO_BACKENDS, requestId);
         }
         if (supportedBackends == 0)
         {
             // Backends ANSWERED, but none returned a machine-readable list. Reporting success with an
-            // empty table would read as "no projects anywhere", hiding a live EDT whose plugin is too
-            // old (or whose list_projects is disabled) - the one case where an empty result is a
-            // version problem rather than a fact about the workspace.
-            String cause = truncatedBackends > 0
-                ? " their project list was CUT by the output size cap (" + truncatedBackends //$NON-NLS-1$
-                    + " of them), so it no longer parses - that is a size problem, not an old plugin." //$NON-NLS-1$
-                : " their MCP plugin predates it, or list_projects is disabled there. Upgrade the" //$NON-NLS-1$
-                    + " plugin, or call list_projects on that EDT directly."; //$NON-NLS-1$
-            return jsonRpcError(ERROR_NO_BACKENDS, answeringBackends
-                + " live EDT backend(s) answered, but none returned a machine-readable project list -" //$NON-NLS-1$
-                + cause + " 'router_status' names them." //$NON-NLS-1$
+            // empty table would read as "no projects anywhere", hiding a live EDT whose list was cut or whose
+            // plugin is too old. Why, for each of them, is what the warnings say.
+            return JsonRpc.error(McpWire.ERROR_BACKEND_UNREACHABLE, answeringBackends
+                + " live EDT backend(s) answered, but none returned a machine-readable project list." //$NON-NLS-1$
+                + " 'router_status' names them." //$NON-NLS-1$
                 + (warnings.isEmpty() ? "" : " " + String.join(" ", warnings)), requestId);
         }
 
@@ -231,12 +157,12 @@ public final class FanOut
             // Opted out: the machine payload as text - the table would be rendered only to be thrown
             // away, and its "read the full list from structuredContent" hint would name a field this
             // response deliberately omits.
-            result.add(McpWire.KEY_CONTENT, freshTextContent(capText(machinePayload(mergedProjects, warnings))));
+            result.add(McpWire.KEY_CONTENT, JsonRpc.payloadAsText(machinePayload(mergedProjects, warnings)));
         }
         else
         {
             String markdown = capMarkdown(warningText + renderProjectsTable(mergedProjects), false);
-            result.add(McpWire.KEY_CONTENT, plainText ? freshTextContent(markdown) : freshResourceContent(markdown));
+            result.add(McpWire.KEY_CONTENT, plainText ? JsonRpc.textContent(markdown) : freshResourceContent(markdown));
         }
         if (structuredJson)
         {
@@ -260,7 +186,7 @@ public final class FanOut
             // a direct markdown call carries none, and an opted-out client must not be sent one.
             result.remove(McpWire.KEY_STRUCTURED_CONTENT);
         }
-        writeId(firstEnvelope, requestId);
+        JsonRpc.writeId(firstEnvelope, requestId);
         return Json.compact(firstEnvelope);
     }
 
@@ -271,16 +197,16 @@ public final class FanOut
      *
      * @param mergedProjects the merged projects array
      * @param warnings diagnostics for selected backends that rejected authentication
-     * @return the payload as compact JSON
+     * @return the payload
      */
-    private static String machinePayload(JsonArray mergedProjects, List<String> warnings)
+    private static JsonObject machinePayload(JsonArray mergedProjects, List<String> warnings)
     {
         JsonObject payload = new JsonObject();
         payload.addProperty(McpWire.KEY_SUCCESS, true);
         // Put warnings before the potentially huge project list so a capped text payload keeps them.
         addWarnings(payload, warnings);
         payload.add(McpWire.KEY_PROJECTS, mergedProjects);
-        return Json.compact(payload);
+        return payload;
     }
 
     private static void addWarnings(JsonObject payload, List<String> warnings)
@@ -355,7 +281,7 @@ public final class FanOut
                 resource.addProperty(McpWire.KEY_TEXT, markdown); // a TEXT embedded resource
                 return;
             }
-            if (resource == null && TYPE_TEXT.equals(Json.str(item, McpWire.KEY_TYPE)))
+            if (resource == null && McpWire.TYPE_TEXT.equals(Json.str(item, McpWire.KEY_TYPE)))
             {
                 item.addProperty(McpWire.KEY_TEXT, markdown); // a plain text block (Cursor plain-text mode)
                 return;
@@ -457,22 +383,6 @@ public final class FanOut
             && ProjectListing.ofResult(result).projects() != null;
     }
 
-    /** A one-item {@code content} array carrying {@code markdown} as a plain {@code text} block. */
-    static JsonArray textContent(String text)
-    {
-        return freshTextContent(text);
-    }
-
-    private static JsonArray freshTextContent(String markdown)
-    {
-        JsonObject item = new JsonObject();
-        item.addProperty(McpWire.KEY_TYPE, TYPE_TEXT);
-        item.addProperty(McpWire.KEY_TEXT, markdown);
-        JsonArray content = new JsonArray();
-        content.add(item);
-        return content;
-    }
-
     /** A one-item {@code content} array carrying {@code markdown} as an embedded {@code text/markdown} resource. */
     private static JsonArray freshResourceContent(String markdown)
     {
@@ -489,39 +399,17 @@ public final class FanOut
     }
 
     /**
-     * A response is usable when it parses to a JSON object, is not a JSON-RPC error response,
-     * carries a {@code result} object, and that result is not a tool-level error
-     * ({@code isError == true}).
-     */
-    private static boolean isUsable(ProjectListing listing)
-    {
-        // Whatever HTTP status it came under: only what the answer says counts here.
-        return listing.envelope() != null && !listing.envelope().has(McpWire.KEY_ERROR) && listing.result() != null
-            && !listing.toolError();
-    }
-
-    /**
-     * Appends the machine project list to the merged array and reports whether that payload was
-     * present at all - accepted from {@code structuredContent.projects} AND from the same JSON
-     * delivered as content text by a plain-text-mode backend, but never scraped from the Markdown. A
-     * response WITHOUT that array comes from a backend whose plugin does not support
-     * {@code format=json} (the registry reports it as an unsupported version) and contributes
-     * nothing - the proxy never scrapes the human Markdown as a fallback.
+     * Appends the machine project list of an {@link BackendRegistry.Listing#ANSWERED answered} listing to the
+     * merged array - accepted from {@code structuredContent.projects} AND from the same JSON delivered as content
+     * text by a plain-text-mode backend, never scraped from the Markdown. An empty array is authoritative: that
+     * EDT has no projects.
      *
-     * @param listing the usable backend answer
+     * @param listing the answered listing
      * @param mergedProjects the accumulator to append to
      */
-    private static boolean appendStructuredProjects(ProjectListing listing, JsonArray mergedProjects)
+    private static void appendStructuredProjects(ProjectListing listing, JsonArray mergedProjects)
     {
-        // The decoded listing accepts the machine list from structuredContent AND from a plain-text-mode
-        // backend (the same JSON payload delivered as content text), but never scrapes the Markdown.
         JsonArray projects = listing.projects();
-        if (projects == null)
-        {
-            // No machine payload at all - a backend too old for it, NOT a backend with zero projects
-            // (that one answers with an empty array, which is authoritative).
-            return false;
-        }
         String workspace = listing.workspacePath();
         for (JsonElement project : projects)
         {
@@ -537,53 +425,5 @@ public final class FanOut
             }
             mergedProjects.add(copy);
         }
-        return true;
-    }
-
-    /**
-     * Writes a JSON-RPC {@code id} member into an envelope, mirroring the plugin's id
-     * handling: a {@code null} id is serialized as an explicit {@code "id":null} (required by
-     * JSON-RPC 2.0 for undeterminable ids), numbers stay numbers, everything else becomes a
-     * string. Shared by the fan-out merge, {@code RouterTools}, and {@code McpProxyHandler}.
-     *
-     * @param envelope the response envelope to stamp
-     * @param requestId the request id (String, Number, or {@code null})
-     */
-    static void writeId(JsonObject envelope, Object requestId)
-    {
-        if (requestId == null)
-        {
-            envelope.add(McpWire.KEY_ID, JsonNull.INSTANCE);
-        }
-        else if (requestId instanceof Number)
-        {
-            envelope.addProperty(McpWire.KEY_ID, (Number)requestId);
-        }
-        else
-        {
-            envelope.addProperty(McpWire.KEY_ID, String.valueOf(requestId));
-        }
-    }
-
-    /**
-     * Builds a JSON-RPC error response, mirroring the plugin's
-     * {@code JsonUtils.buildJsonRpcError} shape:
-     * {@code {"jsonrpc":"2.0","error":{"code":N,"message":"..."},"id":...}}.
-     *
-     * @param code the JSON-RPC error code
-     * @param message the error message ({@code null} becomes {@code "Unknown error"})
-     * @param requestId the request id to echo (String, Number, or {@code null})
-     * @return the serialized error response
-     */
-    static String jsonRpcError(int code, String message, Object requestId)
-    {
-        JsonObject envelope = new JsonObject();
-        envelope.addProperty(McpWire.KEY_JSONRPC, McpWire.JSONRPC_VERSION);
-        JsonObject error = new JsonObject();
-        error.addProperty(KEY_CODE, code);
-        error.addProperty(KEY_MESSAGE, message != null ? message : "Unknown error"); //$NON-NLS-1$
-        envelope.add(McpWire.KEY_ERROR, error);
-        writeId(envelope, requestId);
-        return Json.compact(envelope);
     }
 }

@@ -27,22 +27,22 @@ import com.google.gson.JsonPrimitive;
  */
 public class ForwardedCallsTest
 {
-    private final Backend backend = new Backend(1, HttpClient.newHttpClient(), 5);
+    private final Backend backend = new Backend(1, HttpClient.newHttpClient(), 5, null);
 
     @Test
     public void aCancellationBeforeTheCallRefusesItAndIsConsumed()
     {
         ForwardedCalls calls = new ForwardedCalls();
         assertNull("nothing to forward yet", calls.cancel("s", new JsonPrimitive(7)));
-        assertNull("the call is refused", calls.open("s", new JsonPrimitive(7), backend));
-        assertNotNull("the mark is consumed", calls.open("s", new JsonPrimitive(7), backend));
+        assertNull("the call is refused", open(calls, new JsonPrimitive(7)));
+        assertNotNull("the mark is consumed", open(calls, new JsonPrimitive(7)));
     }
 
     @Test
     public void aCancellationBeforeTheSendRefusesTheSendAndIsNotForwarded() throws Exception
     {
         ForwardedCalls calls = new ForwardedCalls();
-        ForwardedCalls.Call call = calls.open("s", new JsonPrimitive(3), backend);
+        ForwardedCalls.Call call = open(calls, new JsonPrimitive(3));
         assertNull("not sent yet: nothing to forward", calls.cancel("s", new JsonPrimitive(3)));
         try
         {
@@ -59,7 +59,7 @@ public class ForwardedCallsTest
     public void aCancellationAfterTheSendTargetsItsBackendSessionOnly() throws Exception
     {
         ForwardedCalls calls = new ForwardedCalls();
-        ForwardedCalls.Call call = calls.open("s", new JsonPrimitive(4), backend);
+        ForwardedCalls.Call call = open(calls, new JsonPrimitive(4));
         call.sending("backend-session");
         ForwardedCalls.Target target = calls.cancel("s", new JsonPrimitive(4));
         assertNotNull(target);
@@ -83,10 +83,10 @@ public class ForwardedCallsTest
         ForwardedCalls calls = new ForwardedCalls();
         // 2^53 and 2^53 + 1 are one double and two ids: the id reaches the key as the token the client wrote.
         calls.cancel("s", JsonParser.parseString("9007199254740992"));
-        assertNotNull("another id", calls.open("s", JsonParser.parseString("9007199254740993"), backend));
-        assertNull("the id it named", calls.open("s", JsonParser.parseString("9007199254740992"), backend));
+        assertNotNull("another id", open(calls, JsonParser.parseString("9007199254740993")));
+        assertNull("the id it named", open(calls, JsonParser.parseString("9007199254740992")));
         calls.cancel("s", JsonParser.parseString("1e2"));
-        assertNull("the same number, spelled differently", calls.open("s", new JsonPrimitive(100), backend));
+        assertNull("the same number, spelled differently", open(calls, new JsonPrimitive(100)));
     }
 
     @Test
@@ -95,17 +95,17 @@ public class ForwardedCallsTest
         ForwardedCalls calls = new ForwardedCalls();
         String longest = "x".repeat(WireIds.MAX_MARK_ID_CHARS);
         calls.cancel("s", new JsonPrimitive(longest));
-        assertNull("an id of exactly the bound keeps its mark", calls.open("s", new JsonPrimitive(longest), backend));
+        assertNull("an id of exactly the bound keeps its mark", open(calls, new JsonPrimitive(longest)));
         String tooLong = longest + "x";
         calls.cancel("s", new JsonPrimitive(tooLong));
-        assertNotNull("no mark keeps a longer id", calls.open("s", new JsonPrimitive(tooLong), backend));
+        assertNotNull("no mark keeps a longer id", open(calls, new JsonPrimitive(tooLong)));
     }
 
     @Test
     public void aRepeatedCancellationIsForwardedOnce() throws Exception
     {
         ForwardedCalls calls = new ForwardedCalls();
-        ForwardedCalls.Call call = calls.open("s", new JsonPrimitive(6), backend);
+        ForwardedCalls.Call call = open(calls, new JsonPrimitive(6));
         call.sending("backend-session");
         assertNotNull("the first one goes to the backend", calls.cancel("s", new JsonPrimitive(6)));
         assertNull("a repeat adds nothing to forward", calls.cancel("s", new JsonPrimitive(6)));
@@ -115,7 +115,7 @@ public class ForwardedCallsTest
     public void aCancellationRelayForAFinishedCallIsNotSent() throws Exception
     {
         ForwardedCalls calls = new ForwardedCalls();
-        ForwardedCalls.Call call = calls.open("s", new JsonPrimitive(8), backend);
+        ForwardedCalls.Call call = open(calls, new JsonPrimitive(8));
         call.sending("backend-session");
         ForwardedCalls.Target target = calls.cancel("s", new JsonPrimitive(8));
         assertTrue("the call still runs: the relay may send", target.stillOpen());
@@ -128,7 +128,7 @@ public class ForwardedCallsTest
     public void aRetryAfterAStaleSessionEndsLocallyAgainAndNamesNoExpiredSession() throws Exception
     {
         ForwardedCalls calls = new ForwardedCalls();
-        ForwardedCalls.Call call = calls.open("s", new JsonPrimitive(9), backend);
+        ForwardedCalls.Call call = open(calls, new JsonPrimitive(9));
         int[] endedLocally = new int[1];
         assertTrue(call.onCancel(() -> endedLocally[0]++));
         call.beforeAttempt();
@@ -144,7 +144,7 @@ public class ForwardedCallsTest
     public void aCancellationAfterTheRetryWasSentTargetsTheReopenedSession() throws Exception
     {
         ForwardedCalls calls = new ForwardedCalls();
-        ForwardedCalls.Call call = calls.open("s", new JsonPrimitive(10), backend);
+        ForwardedCalls.Call call = open(calls, new JsonPrimitive(10));
         int[] endedLocally = new int[1];
         assertTrue(call.onCancel(() -> endedLocally[0]++));
         call.beforeAttempt();
@@ -162,7 +162,7 @@ public class ForwardedCallsTest
     public void theLoserOfTheAnswerWaitsForTheWinnersWriteEvenWhenInterrupted() throws Exception
     {
         ForwardedCalls calls = new ForwardedCalls();
-        ForwardedCalls.Call call = calls.open("s", new JsonPrimitive(11), backend);
+        ForwardedCalls.Call call = open(calls, new JsonPrimitive(11));
         assertTrue("the winner", call.claimAnswer());
         boolean[] interruptKept = new boolean[1];
         Thread loser = new Thread(() -> {
@@ -186,8 +186,19 @@ public class ForwardedCallsTest
     public void aSessionlessBackendGetsNoCancellation() throws Exception
     {
         ForwardedCalls calls = new ForwardedCalls();
-        ForwardedCalls.Call call = calls.open("s", new JsonPrimitive(5), backend);
+        ForwardedCalls.Call call = open(calls, new JsonPrimitive(5));
         call.sending(null);
         assertNull("the backend could not tell clients apart", calls.cancel("s", new JsonPrimitive(5)));
+    }
+
+    /** Opens a call the way the proxy does: before its route is known, then handed to its backend. */
+    private ForwardedCalls.Call open(ForwardedCalls calls, com.google.gson.JsonElement id)
+    {
+        ForwardedCalls.Call call = calls.open("s", id); //$NON-NLS-1$
+        if (call != null)
+        {
+            call.handOff(backend);
+        }
+        return call;
     }
 }

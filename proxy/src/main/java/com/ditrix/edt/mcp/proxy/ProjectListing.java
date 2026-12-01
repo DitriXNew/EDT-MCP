@@ -34,7 +34,7 @@ final class ProjectListing
     private static final String FORMAT_JSON = "json"; //$NON-NLS-1$
 
     /** The notice the plugin appends when its output size guard cuts a result. */
-    private static final String TRUNCATION_MARKER = "[OUTPUT TRUNCATED]"; //$NON-NLS-1$
+    static final String TRUNCATION_MARKER = "[OUTPUT TRUNCATED]"; //$NON-NLS-1$
 
     private static final int HTTP_OK = 200;
 
@@ -88,22 +88,10 @@ final class ProjectListing
         return new ProjectListing(status, envelope, Json.obj(envelope, McpWire.KEY_RESULT));
     }
 
-    /** As {@link #decode(int, String)}, for an answer whose HTTP status its caller does not have: taken as 200. */
-    static ProjectListing decode(String body)
-    {
-        return decode(HTTP_OK, body);
-    }
-
     /** A listing from the {@code result} object alone, for a caller that holds one already. */
     static ProjectListing ofResult(JsonObject result)
     {
         return new ProjectListing(HTTP_OK, null, result);
-    }
-
-    /** @return the HTTP status the answer came under */
-    int status()
-    {
-        return status;
     }
 
     /** @return the whole JSON-RPC response, or {@code null} when the body was not a JSON object */
@@ -112,19 +100,81 @@ final class ProjectListing
         return envelope;
     }
 
-    /** @return the {@code result} object, or {@code null} when there is none */
-    JsonObject result()
+    /**
+     * Whether the backend answered the listing: a {@code 2xx}, a JSON-RPC response with a {@code result} and no
+     * {@code error}, from a tool that did not report failure. The one test of it for every caller; what an
+     * unanswered or an incomplete listing means stays with each of them. An unanswered listing says nothing about
+     * the plugin's version and nothing about the workspace - the EDT may only be busy.
+     *
+     * @return {@code true} when the listing was answered
+     */
+    boolean answered()
     {
-        return result;
+        return status / 100 == 2 && envelope != null && !envelope.has(McpWire.KEY_ERROR) && result != null
+            && !toolError();
     }
 
     /**
-     * @return whether the REQUEST was refused - an HTTP failure, or a JSON-RPC {@code error}. That says nothing
-     *         about the plugin's version and nothing about the workspace
+     * How the listing ended: the one classification of it for every caller. An unanswered listing is checked
+     * first, so a failed answer carrying a partial or stale projects array cannot register names.
+     *
+     * @return how it ended
      */
-    boolean refused()
+    BackendRegistry.Listing kind()
     {
-        return status / 100 != 2 || (envelope != null && envelope.has(McpWire.KEY_ERROR));
+        if (!answered())
+        {
+            return BackendRegistry.Listing.UNANSWERED;
+        }
+        if (payload != null)
+        {
+            return BackendRegistry.Listing.ANSWERED;
+        }
+        return truncated() ? BackendRegistry.Listing.TRUNCATED : BackendRegistry.Listing.UNSUPPORTED;
+    }
+
+    /**
+     * What the backend said instead of answering, in its own words where it gave any: the text of its tool error,
+     * the message of its JSON-RPC error, or the HTTP status.
+     *
+     * @return the reason; {@code null} when the listing was {@link #answered()}
+     */
+    String unansweredReason()
+    {
+        if (answered())
+        {
+            return null;
+        }
+        if (toolError())
+        {
+            String text = contentText(result);
+            return text != null ? text : "its list_projects reported an error"; //$NON-NLS-1$
+        }
+        if (Json.obj(envelope, McpWire.KEY_ERROR) != null)
+        {
+            return Json.jsonRpcErrorMessage(envelope);
+        }
+        return status / 100 != 2 ? "HTTP " + status : "no JSON-RPC result"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** The text blocks of a result's {@code content}, joined; {@code null} when it has none. */
+    private static String contentText(JsonObject result)
+    {
+        JsonElement content = result.get(McpWire.KEY_CONTENT);
+        if (content == null || !content.isJsonArray())
+        {
+            return null;
+        }
+        List<String> texts = new ArrayList<>();
+        for (JsonElement item : content.getAsJsonArray())
+        {
+            String text = item.isJsonObject() ? Json.str(item.getAsJsonObject(), McpWire.KEY_TEXT) : null;
+            if (text != null && !text.isBlank())
+            {
+                texts.add(text.strip());
+            }
+        }
+        return texts.isEmpty() ? null : String.join(" ", texts); //$NON-NLS-1$
     }
 
     /**
@@ -136,15 +186,6 @@ final class ProjectListing
         JsonElement isError = result == null ? null : result.get(McpWire.KEY_IS_ERROR);
         return isError != null && isError.isJsonPrimitive() && isError.getAsJsonPrimitive().isBoolean()
             && isError.getAsBoolean();
-    }
-
-    /**
-     * @return the complete machine payload, from structured or plain-text transport; {@code null} when the
-     *         backend did not produce one (its plugin predates {@code format=json}, or the answer is no listing)
-     */
-    JsonObject payload()
-    {
-        return payload;
     }
 
     /** @return the machine project list, or {@code null} when there is no machine payload */

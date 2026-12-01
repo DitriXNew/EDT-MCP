@@ -14,10 +14,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.Objects;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -31,16 +31,15 @@ import com.google.gson.JsonObject;
  * <p>
  * Owns the MCP client-side sessions against that instance - one shared by the proxy's own
  * traffic and one per proxy client, all of them a {@link SessionState}: established
- * lazily on first use ({@link #ensureSession()}), cached, and transparently re-established
- * once when the backend reports it stale (HTTP 404 on {@link #forward(String)}).
- * All requests mirror the wire behaviour of the e2e harness client: JSON body and the
- * {@code Mcp-Session-Id} header echoed back verbatim once the backend issues one. The
- * {@code Accept} header defaults to {@code application/json, text/event-stream} for every
- * internal caller (the session handshake, {@link #callToolBlocking}, the fan-out path) since
- * they all parse the response themselves and tolerate either framing; the ROUTED pass-through
- * ({@link #forward(String, String)}) instead forwards the end client's own {@code Accept}
- * header, so the backend answers in the framing that client actually asked for and the
- * byte-for-byte relay stays correct.
+ * lazily on first use, cached, and transparently re-established once when the backend reports
+ * it stale (HTTP 404). All requests mirror the wire behaviour of the e2e harness client: JSON
+ * body and the {@code Mcp-Session-Id} header echoed back verbatim once the backend issues one.
+ * The {@code Accept} header defaults to {@code application/json, text/event-stream} for every
+ * request whose answer the proxy reads itself (the session handshake, {@link #send},
+ * {@link #listProjects}), since it tolerates either framing; the routed pass-through
+ * ({@link #forward}) instead forwards the end client's own {@code Accept} header, so the
+ * backend answers in the framing that client actually asked for and the byte-for-byte relay
+ * stays correct.
  */
 public final class Backend
 {
@@ -49,6 +48,21 @@ public final class Backend
 
     private static final String HEADER_PROTOCOL_VERSION = "MCP-Protocol-Version"; //$NON-NLS-1$
     private static final String ACCEPT_JSON_AND_SSE = "application/json, text/event-stream"; //$NON-NLS-1$
+
+    /**
+     * The {@code status} values of the EDT plugin's {@code /health}: ready, and the two it reports while it is not
+     * (its {@code JsonUtils.HEALTH_STATUS_*}; {@code MirroredSourcesTest} compares them).
+     */
+    static final String HEALTH_STATUS_OK = "ok"; //$NON-NLS-1$
+    static final String HEALTH_STATUS_STARTING = "starting"; //$NON-NLS-1$
+    static final String HEALTH_STATUS_DEGRADED = "degraded"; //$NON-NLS-1$
+
+    /** The member of a {@code /health} answer that carries one of those values (the plugin's {@code KEY_STATUS}). */
+    static final String HEALTH_KEY_STATUS = "status"; //$NON-NLS-1$
+
+    /** The member, and its value, by which the proxy's own {@code /health} says it is a proxy and not an EDT. */
+    static final String HEALTH_KEY_ROLE = "role"; //$NON-NLS-1$
+    static final String HEALTH_ROLE_PROXY = "proxy"; //$NON-NLS-1$
 
     /** Health probes must stay cheap: a hung port must not stall a whole registry scan. */
     private static final int HEALTH_TIMEOUT_SECONDS = 2;
@@ -225,12 +239,13 @@ public final class Backend
     /**
      * One client's backend session, with what only client sessions have: each forwarded request holds its exact
      * instance from start to end ({@link #acquireClientSession}/{@link #releaseClientSession}), which is what
-     * keeps eviction off a session in use. {@code closing} and {@code inFlight} are guarded by the instance.
+     * keeps eviction off a session in use. {@code inFlight} is guarded by the instance; whether it is closed is its
+     * {@link SessionState}'s one flag, closed under the instance's monitor. The monitors are only ever taken in that
+     * order - this instance, then its state - never the other way round.
      */
     private static final class ClientSession
     {
         private final SessionState state;
-        private boolean closing;
         private int inFlight;
         /** Last use, for evicting the least recently used idle session past the cap. */
         private volatile long lastUsed = System.nanoTime();
@@ -267,42 +282,152 @@ public final class Backend
     /** Who the proxy says it is when it opens a session with an EDT. */
     private static final String CLIENT_NAME = "edt-mcp-proxy"; //$NON-NLS-1$
 
-    private static final int NOTIFIER_THREADS = 4;
-    private static final int NOTIFIER_QUEUE = 256;
+    /** The threads that send notifications to every backend; package-visible so the README's number is pinned. */
+    static final int NOTIFIER_THREADS = 4;
+
+    /** How many of the {@link #NOTIFIER_THREADS} work for one backend at most. */
+    static final int NOTIFIER_THREADS_PER_BACKEND = NOTIFIER_THREADS / 2;
+
+    /** How many notifications wait for one backend at most, by default. */
+    static final int NOTIFIER_QUEUE = 256;
 
     /**
      * What the proxy tells a backend off the request threads: a client's cancellation, and the DELETE of a session
-     * the proxy closed. One pool for both, bounded in threads and in queue: a backend that is slow to answer holds
-     * one of its threads and not every other backend's notification, and a flood cannot grow memory.
+     * the proxy closed. One pool for both, and each backend gets at most {@link #NOTIFIER_THREADS_PER_BACKEND} of
+     * its threads: a backend that is slow to answer holds up its own notifications, not every other backend's. Its
+     * queue holds at most that many tasks per backend; what waits beyond them waits in the backend's own bounded
+     * queue ({@link #waitingNotifications}), so a flood cannot grow memory.
      */
     private static final ThreadPoolExecutor NOTIFIER = new ThreadPoolExecutor(NOTIFIER_THREADS, NOTIFIER_THREADS, 30L,
-        TimeUnit.SECONDS, new ArrayBlockingQueue<>(NOTIFIER_QUEUE), r -> {
-            Thread thread = new Thread(r, "edt-mcp-proxy-backend-notifier"); //$NON-NLS-1$
-            thread.setDaemon(true);
-            return thread;
-        });
+        TimeUnit.SECONDS, new LinkedBlockingQueue<>(), DaemonThreads.named("edt-mcp-proxy-backend-notifier")); //$NON-NLS-1$
 
     static
     {
         NOTIFIER.allowCoreThreadTimeOut(true);
     }
 
+    /** This backend's notifications that wait for one of its pool threads; guards {@link #notifying}. */
+    private final ArrayDeque<Runnable> waitingNotifications = new ArrayDeque<>();
+
+    /** How many pool threads work for this backend now. */
+    private int notifying;
+
+    /** How many notifications may wait for this backend; package-visible so a test can lower it. */
+    int maxWaitingNotifications = NOTIFIER_QUEUE;
+
     /**
-     * Runs a notification to a backend off the calling thread.
+     * Runs a notification to this backend off the calling thread.
      *
      * @param notification sends it
-     * @return false when too many are waiting already: this one is dropped, and its caller says what that means
+     * @return false when too many are waiting for this backend already: this one is dropped, and its caller says
+     *         what that means
      */
-    static boolean notifyLater(Runnable notification)
+    boolean notifyLater(Runnable notification)
     {
+        synchronized (waitingNotifications)
+        {
+            if (notifying >= NOTIFIER_THREADS_PER_BACKEND)
+            {
+                if (waitingNotifications.size() >= maxWaitingNotifications)
+                {
+                    return false;
+                }
+                waitingNotifications.add(notification);
+                return true;
+            }
+            notifying++;
+        }
+        return startInTurn(notification);
+    }
+
+    /**
+     * Starts a pool thread for this backend, holding a share {@link #notifying} counts already; the share is given
+     * back when the thread cannot be started.
+     *
+     * @return false when the pool refused it: the notification is dropped
+     */
+    private boolean startInTurn(Runnable notification)
+    {
+        boolean started = false;
         try
         {
-            NOTIFIER.execute(notification);
-            return true;
+            NOTIFIER.execute(() -> notifyInTurn(notification));
+            started = true;
         }
-        catch (RejectedExecutionException e)
+        catch (java.util.concurrent.RejectedExecutionException e)
         {
-            return false;
+            LOG.log(java.util.logging.Level.WARNING, "The notifier pool refused a notification to backend :" + port, e); //$NON-NLS-1$
+        }
+        finally
+        {
+            if (!started)
+            {
+                synchronized (waitingNotifications)
+                {
+                    notifying--;
+                }
+            }
+        }
+        return started;
+    }
+
+    /** @return how many notifications to this backend run or wait; package-visible for tests */
+    int notificationsUnderWay()
+    {
+        synchronized (waitingNotifications)
+        {
+            return notifying + waitingNotifications.size();
+        }
+    }
+
+    /**
+     * Runs a notification, then whatever waits for this backend, on one of its pool threads. A notification that
+     * throws an {@link Error} ends this thread, not this backend's share of the pool: what waits goes on in a
+     * thread of its own.
+     */
+    private void notifyInTurn(Runnable first)
+    {
+        Runnable next = first;
+        while (next != null)
+        {
+            boolean ran = false;
+            try
+            {
+                next.run();
+                ran = true;
+            }
+            catch (RuntimeException e)
+            {
+                ran = true;
+                LOG.log(java.util.logging.Level.WARNING, "A notification to backend :" + port + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            finally
+            {
+                if (!ran)
+                {
+                    Runnable rest;
+                    synchronized (waitingNotifications)
+                    {
+                        rest = waitingNotifications.poll();
+                        if (rest == null)
+                        {
+                            notifying--;
+                        }
+                    }
+                    if (rest != null)
+                    {
+                        startInTurn(rest);
+                    }
+                }
+            }
+            synchronized (waitingNotifications)
+            {
+                next = waitingNotifications.poll();
+                if (next == null)
+                {
+                    notifying--;
+                }
+            }
         }
     }
 
@@ -312,13 +437,8 @@ public final class Backend
      * @param port the backend's HTTP port
      * @param client the shared HTTP client to send requests through
      * @param timeoutSeconds the per-forwarded-call timeout in seconds
+     * @param authToken the token of this local backend port only, or {@code null}
      */
-    public Backend(int port, HttpClient client, int timeoutSeconds)
-    {
-        this(port, client, timeoutSeconds, null);
-    }
-
-    /** The configured token belongs only to this local backend port. */
     Backend(int port, HttpClient client, int timeoutSeconds, String authToken)
     {
         this.port = port;
@@ -351,10 +471,14 @@ public final class Backend
      * Registering a proxy as a backend makes every forwarded request re-enter a proxy and
      * recurse without bound, exhausting memory or the request pool.
      *
-     * @return {@code true} when the backend answered 200 with {@code status == "ok"} and is
-     *         not itself a proxy
+     * @return {@link Health#OK} when the backend answered 200 with {@code status == "ok"} and is not itself a
+     *         proxy; {@link Health#TIMED_OUT} when the probe timed out; {@link Health#NOT_READY} when the backend
+     *         answered 200 with a JSON object whose {@code status} is one EDT reports while not ready
+     *         ({@code starting}, {@code degraded}) and is not a proxy; {@link Health#GONE} otherwise - any other
+     *         {@code status}, a refused
+     *         or broken connection, another HTTP status, a body that is not a JSON object with a {@code status}
      */
-    public boolean probeHealth()
+    public Health probeHealth()
     {
         HttpRequest request = HttpRequest.newBuilder(healthUri)
             .timeout(Duration.ofSeconds(HEALTH_TIMEOUT_SECONDS))
@@ -371,36 +495,71 @@ public final class Backend
                 text = response.statusCode() == 200 ? McpProxyHandler.readBounded(in) : null;
             }
             JsonObject body = Json.parseObject(text);
-            return body != null && "ok".equals(Json.str(body, "status")) //$NON-NLS-1$ //$NON-NLS-2$
-                && !"proxy".equals(Json.str(body, "role")); //$NON-NLS-1$ //$NON-NLS-2$
+            String status = Json.str(body, HEALTH_KEY_STATUS);
+            if (status == null || HEALTH_ROLE_PROXY.equals(Json.str(body, HEALTH_KEY_ROLE)))
+            {
+                return Health.GONE;
+            }
+            if (HEALTH_STATUS_OK.equals(status))
+            {
+                return Health.OK;
+            }
+            // Only a status EDT reports while it is not ready keeps a live backend in doubt: a program that took the
+            // port after EDT exited - a 404, a page that is not JSON, a health endpoint of its own - would otherwise
+            // keep it live, its projects unknown, for good.
+            return HEALTH_STATUS_STARTING.equals(status) || HEALTH_STATUS_DEGRADED.equals(status) ? Health.NOT_READY
+                : Health.GONE;
+        }
+        catch (java.net.http.HttpTimeoutException e)
+        {
+            return Health.TIMED_OUT;
         }
         catch (IOException e)
         {
-            return false;
+            return Health.GONE;
         }
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            return false;
+            return Health.GONE;
+        }
+    }
+
+    /** What a {@code /health} probe found. */
+    public enum Health
+    {
+        /** A live EDT-MCP backend. */
+        OK,
+        /**
+         * The port did not answer in time. Whether it serves is unknown: a backend that was live stays live with its
+         * projects unknown, one that was not stays out.
+         */
+        TIMED_OUT,
+        /** The port answered as EDT does while not ok - starting, degraded. Unknown as {@link #TIMED_OUT} is. */
+        NOT_READY,
+        /**
+         * Nothing serves on the port (the connection was refused or broke), or what does is no backend: another
+         * HTTP status, a body that is not EDT's, a proxy.
+         */
+        GONE;
+
+        /** @return whether the probe leaves it unknown whether the backend serves */
+        boolean unsure()
+        {
+            return this == TIMED_OUT || this == NOT_READY;
         }
     }
 
     /**
-     * Ensures an MCP session against the backend, performing the lazy handshake on first
-     * use: {@code initialize} (capturing the {@code Mcp-Session-Id} response header) followed
-     * by {@code notifications/initialized}. The result is cached until
-     * {@link #invalidateSession()}; a session-less backend (no header issued, and no error
-     * reported) is cached too, so the handshake runs at most once per (in)validation cycle. A
-     * JSON-RPC error in the reply means the backend REFUSED - whether or not it minted a session
-     * on the way - and is thrown, never cached.
+     * Whether a failure to talk to a backend is the backend saying nothing within the time it was given.
      *
-     * @return the backend-issued session id, or {@code null} when the backend is session-less
-     * @throws IOException when the handshake request fails or the backend rejects it
-     * @throws InterruptedException when the calling thread is interrupted mid-handshake
+     * @param failure the failure
+     * @return {@code true} for a timeout, also one {@link OutcomeUnknownException} carries
      */
-    public String ensureSession() throws IOException, InterruptedException
+    static boolean timedOut(Exception failure)
     {
-        return shared.ensure();
+        return failure instanceof java.net.http.HttpTimeoutException
+            || failure.getCause() instanceof java.net.http.HttpTimeoutException;
     }
 
     /**
@@ -421,7 +580,7 @@ public final class Backend
                 clientSessions.computeIfAbsent(client.session(), key -> new ClientSession(new SessionState()));
             synchronized (session)
             {
-                if (!session.closing)
+                if (!session.state.isClosed())
                 {
                     session.inFlight++;
                     session.lastUsed = System.nanoTime();
@@ -471,20 +630,17 @@ public final class Backend
         {
             return;
         }
+        String held;
         synchronized (session)
         {
-            session.closing = true;
+            held = session.state.close();
         }
-        dispose(session);
+        deleteHeld(held);
     }
 
-    /**
-     * Ends a client session that is out of the map and marked closing, whichever way it got there: nothing is
-     * handed out or published on it from now on, and the id it held is deleted on the backend.
-     */
-    private void dispose(ClientSession session)
+    /** Deletes on the backend the id a client session held when it was closed, if it held one. */
+    private void deleteHeld(String held)
     {
-        String held = session.state.close();
         if (held != null)
         {
             deleteBackendSessionLater(held);
@@ -508,7 +664,7 @@ public final class Backend
             boolean idle;
             synchronized (candidate)
             {
-                idle = candidate.inFlight == 0 && !candidate.closing;
+                idle = candidate.inFlight == 0 && !candidate.state.isClosed();
             }
             if (!entry.getKey().equals(keep) && idle && candidate.lastUsed < oldestUse)
             {
@@ -521,17 +677,18 @@ public final class Backend
         {
             return false;
         }
+        String held;
         synchronized (victim)
         {
             // Checked again under its monitor, where a request takes it: one that started using it since the
             // scan keeps it, and the scan runs again.
-            if (victim.inFlight != 0 || victim.closing || !clientSessions.remove(oldest, victim))
+            if (victim.inFlight != 0 || victim.state.isClosed() || !clientSessions.remove(oldest, victim))
             {
                 return true;
             }
-            victim.closing = true;
+            held = victim.state.close();
         }
-        dispose(victim);
+        deleteHeld(held);
         return true;
     }
 
@@ -566,7 +723,15 @@ public final class Backend
         }
     }
 
-    /** The two-request MCP handshake; returns the issued session id, or {@code null} for a session-less backend. */
+    /**
+     * The two-request MCP handshake: {@code initialize} (capturing the {@code Mcp-Session-Id} response header)
+     * followed by {@code notifications/initialized}. Its result is cached by {@link SessionState} until the
+     * backend reports it stale; a session-less backend (no header issued, and no error reported) is cached too. A
+     * JSON-RPC error in the reply means the backend REFUSED - whether or not it minted a session on the way - and
+     * is thrown, never cached.
+     *
+     * @return the issued session id, or {@code null} for a session-less backend
+     */
     private String handshake() throws IOException, InterruptedException
     {
         HttpRequest initialize = newPostRequest(
@@ -601,7 +766,7 @@ public final class Backend
             if (Json.isJsonRpcError(handshakeBody))
             {
                 throw new IOException("initialize against backend :" + port + " was refused: " //$NON-NLS-1$ //$NON-NLS-2$
-                    + Json.jsonRpcErrorMessage(handshakeBody));
+                    + Json.jsonRpcErrorMessage(Json.parseObject(handshakeBody)));
             }
 
             String initialized = Json.compact(McpRequests.initializedNotification());
@@ -621,69 +786,25 @@ public final class Backend
     }
 
     /**
-     * Drops the cached shared session so the next {@link #ensureSession()} re-handshakes.
-     */
-    public void invalidateSession()
-    {
-        shared.invalidate();
-    }
-
-    /**
-     * Forwards a raw JSON-RPC request body to the backend's {@code /mcp} endpoint using the
-     * cached session and the default {@code Accept} header (see the class javadoc). Equivalent
-     * to {@code forward(rawBody, null)}.
-     *
-     * @param rawBody the raw JSON-RPC request body to forward unchanged
-     * @return the backend's HTTP response with a streaming body
-     * @throws IOException when the request (or the re-handshake) fails at the HTTP level
-     * @throws InterruptedException when the calling thread is interrupted mid-call
-     */
-    public HttpResponse<InputStream> forward(String rawBody) throws IOException, InterruptedException
-    {
-        return forward(rawBody, null);
-    }
-
-    /**
-     * Forwards a raw JSON-RPC request body to the backend's {@code /mcp} endpoint using the
-     * cached session and the given {@code Accept} header. On HTTP 404 (the backend no longer
-     * knows the session, e.g. it was restarted) the session is re-established ONCE (via
-     * {@link SessionState#invalidateIfCurrent}, a compare-and-invalidate so a concurrent caller's
-     * freshly re-established session is not wiped out) and the request retried; a second 404
-     * is returned to the caller as-is.
+     * Forwards a raw JSON-RPC request body to the backend's {@code /mcp} endpoint - the routed pass-through. On
+     * HTTP 404 (the backend no longer knows the session, e.g. it was restarted) the session is re-established ONCE
+     * (via {@link SessionState#invalidateIfCurrent}, a compare-and-invalidate so a concurrent caller's freshly
+     * re-established session is not wiped out) and the request retried; a second 404 is returned to the caller
+     * as-is. An explicit workspace selection is verified first in the same backend session as the forwarded call;
+     * {@code dispatch} learns which backend session each attempt goes out under, right before it is sent - so a
+     * cancellation can name that session - and may refuse the send of a call already cancelled.
      * <p>
-     * The response body is an {@link InputStream} so the caller can stream it back to the
-     * client byte-for-byte without buffering; the caller owns closing it. This is the ROUTED
-     * pass-through's entry point: {@code acceptHeader} should be the end client's own
-     * {@code Accept} header so the backend answers in the framing that client actually asked
-     * for, and the byte-for-byte relay stays correct.
+     * The response body is an {@link InputStream} so the caller can stream it back to the client byte-for-byte
+     * without buffering; the caller owns closing it. {@code acceptHeader} should be the end client's own
+     * {@code Accept} header, so the backend answers in the framing that client actually asked for.
      *
      * @param rawBody the raw JSON-RPC request body to forward unchanged
-     * @param acceptHeader the {@code Accept} header to send; {@code null} or blank falls back
-     *            to the default {@code application/json, text/event-stream}
-     * @return the backend's HTTP response with a streaming body
-     * @throws IOException when the request (or the re-handshake) fails at the HTTP level
-     * @throws InterruptedException when the calling thread is interrupted mid-call
-     */
-    public HttpResponse<InputStream> forward(String rawBody, String acceptHeader)
-        throws IOException, InterruptedException
-    {
-        return sendWithStaleSessionRetry(rawBody, acceptHeader, timeoutSeconds);
-    }
-
-    /** Verifies explicit workspace selection in the same backend session as the forwarded call. */
-    HttpResponse<InputStream> forward(String rawBody, String acceptHeader, String workspacePath)
-        throws IOException, InterruptedException
-    {
-        return forward(rawBody, acceptHeader, workspacePath, null, null);
-    }
-
-    /**
-     * As {@link #forward(String, String, String)}, under the backend session of one proxy client, and telling
-     * {@code dispatch} which backend session each attempt goes out under, right before it is sent - so a
-     * cancellation can name that session - and letting it refuse the send of a call already cancelled.
-     *
+     * @param acceptHeader the {@code Accept} header to send; {@code null} or blank falls back to the default
+     *            {@code application/json, text/event-stream}
+     * @param workspacePath the workspace the backend must confirm first, or {@code null}
      * @param dispatch the observer, or {@code null}
      * @param client the client, or {@code null} for the shared session
+     * @return the backend's HTTP response with a streaming body
      * @throws ClientSessionClosedException when the client's proxy session is closed: nothing is sent for it,
      *             and no session is opened or reopened
      * @throws OutcomeUnknownException when the request was handed to the backend and no response came back
@@ -746,9 +867,9 @@ public final class Backend
         /** The backend did not answer within the timeout, or the connection to it broke. */
         static OutcomeUnknownException of(IOException cause, int timeoutSeconds)
         {
-            return cause instanceof java.net.http.HttpTimeoutException
-                ? new OutcomeUnknownException("it did not answer within " + timeoutSeconds + " s", false, cause) //$NON-NLS-1$ //$NON-NLS-2$
-                : new OutcomeUnknownException("the connection broke (" + cause.getMessage() + ")", true, cause); //$NON-NLS-1$ //$NON-NLS-2$
+            return callsForRescan(cause)
+                ? new OutcomeUnknownException("the connection broke (" + describe(cause) + ")", true, cause) //$NON-NLS-1$ //$NON-NLS-2$
+                : new OutcomeUnknownException("it did not answer within " + timeoutSeconds + " s", false, cause); //$NON-NLS-1$ //$NON-NLS-2$
         }
 
         /** The proxy's worker was interrupted while it waited for the answer. */
@@ -765,6 +886,58 @@ public final class Backend
         {
             return connectionBroke;
         }
+    }
+
+    /**
+     * Whether a failure to talk to a backend calls for a registry rescan: the one rule for every request path. A
+     * connection that was refused or broke may be an EDT that is gone, and one that names another workspace than
+     * the snapshot says was replaced. A timeout is an EDT that is busy, not a dead one, and one that did not
+     * confirm its workspace, like one whose answer is larger than the proxy can buffer, is there and answering - a
+     * rescan would only find it so again; an interrupted wait says nothing about the backend - a rescan would only
+     * make every backend answer a probe.
+     *
+     * @param failure the failure
+     * @return {@code true} when the registry should rescan
+     */
+    static boolean callsForRescan(IOException failure)
+    {
+        if (failure instanceof OutcomeUnknownException outcomeUnknown)
+        {
+            return outcomeUnknown.connectionBroke();
+        }
+        return !(timedOut(failure) || failure instanceof WorkspaceUnconfirmedException
+            || failure instanceof ResponseTooLargeException || failure instanceof AuthenticationException
+            || failure instanceof ClientSessionClosedException || failure instanceof CancelledBeforeSendException);
+    }
+
+    /**
+     * What a failure to talk to a backend was, in words: its message, or - for one that carries none, as a refused
+     * connection does on some platforms, or the JDK's HTTP client wrapping a cause without one - its cause's, or
+     * what a failure of its kind means. Every text built from such a failure takes it from here.
+     *
+     * @param failure the failure
+     * @return the description; never {@code null} or blank
+     */
+    static String describe(Exception failure)
+    {
+        java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (Throwable each = failure; each != null && seen.add(each); each = each.getCause())
+        {
+            String message = each.getMessage();
+            if (message != null && !message.isBlank())
+            {
+                return message;
+            }
+            if (each instanceof java.net.ConnectException)
+            {
+                return "connection refused"; //$NON-NLS-1$
+            }
+            if (each instanceof java.nio.channels.ClosedChannelException || each instanceof java.io.EOFException)
+            {
+                return "the connection was closed"; //$NON-NLS-1$
+            }
+        }
+        return "no further detail"; //$NON-NLS-1$
     }
 
     /** The client cancelled a call before it was sent: the backend never saw it. */
@@ -790,12 +963,6 @@ public final class Backend
     void sendNotification(String rawBody, String session) throws IOException, InterruptedException
     {
         sendMcpRequest(newPostRequest(rawBody, session, HANDSHAKE_TIMEOUT_SECONDS), HttpResponse.BodyHandlers.discarding());
-    }
-
-    private HttpResponse<InputStream> sendWithStaleSessionRetry(String rawBody, String acceptHeader,
-        int requestTimeoutSeconds) throws IOException, InterruptedException
-    {
-        return sendWithStaleSessionRetry(rawBody, acceptHeader, requestTimeoutSeconds, null, null, null);
     }
 
     private HttpResponse<InputStream> sendWithStaleSessionRetry(String rawBody, String acceptHeader,
@@ -903,18 +1070,27 @@ public final class Backend
         }
         // Sent here, not through listProjects: it must go out under exactly this session, inside the attempt that
         // is about to use it.
-        HttpResponse<InputStream> response = sendMcpRequest(newPostRequest(
-            toolCallRequest(ProjectRouter.TOOL_LIST_PROJECTS, ProjectListing.arguments()), session,
+        HttpResponse<InputStream> response = sendMcpRequest(newPostRequest(listingRequest(), session,
             HANDSHAKE_TIMEOUT_SECONDS), HttpResponse.BodyHandlers.ofInputStream());
         if (isStaleSession(response, session))
         {
             closeQuietly(response.body());
             return false;
         }
-        ProjectListing listing = ProjectListing.decode(response.statusCode(),
-            readResponse(response, ProjectRouter.TOOL_LIST_PROJECTS));
+        ProjectListing listing = readListing(response);
+        BackendRegistry.ProjectsUnknown unknown = BackendRegistry.ProjectsUnknown.of(listing);
+        if (unknown != null)
+        {
+            // An EDT that did not say which workspace it runs is not one that names another. It answered, so
+            // nothing promises that waiting helps: what it said is quoted - or, for a list that was cut or that an
+            // old plugin gives without its machine part, why no workspace can be read from it.
+            throw new WorkspaceUnconfirmedException("EDT at :" + port //$NON-NLS-1$
+                + " did not confirm its workspace; " + McpProxyHandler.CALL_NOT_SENT + ". " //$NON-NLS-1$ //$NON-NLS-2$
+                + (listing.answered() ? "It " + unknown.text() + "." //$NON-NLS-1$ //$NON-NLS-2$
+                    : "The EDT answered: " + listing.unansweredReason())); //$NON-NLS-1$
+        }
         String actual = listing.workspacePath();
-        if (listing.status() != 200 || listing.toolError() || !expected.equals(actual))
+        if (!expected.equals(actual))
         {
             throw new WorkspaceMismatchException("Backend :" + port + " no longer confirms workspacePath '" //$NON-NLS-1$ //$NON-NLS-2$
                 + expected + "' (reported: " + actual + "). Call router_refresh and select the workspace again."); //$NON-NLS-1$ //$NON-NLS-2$
@@ -922,11 +1098,26 @@ public final class Backend
         return true;
     }
 
+    /** The backend answered the workspace check, and named another workspace or none. */
     static final class WorkspaceMismatchException extends IOException
     {
         private static final long serialVersionUID = 1L;
 
         WorkspaceMismatchException(String message)
+        {
+            super(message);
+        }
+    }
+
+    /**
+     * The backend did not answer the workspace check (busy, or the request refused), or answered it with a list that
+     * gives no workspace (cut by the output size cap, or an old plugin's): the call was not sent.
+     */
+    static final class WorkspaceUnconfirmedException extends IOException
+    {
+        private static final long serialVersionUID = 1L;
+
+        WorkspaceUnconfirmedException(String message)
         {
             super(message);
         }
@@ -991,80 +1182,24 @@ public final class Backend
     }
 
     /**
-     * Calls one tool on the backend and returns the inner JSON-RPC response string, using the
-     * backend's own configured per-call timeout. Equivalent to
-     * {@code callToolBlocking(toolName, arguments, -1)}.
+     * Sends a request whose answer the proxy reads itself - {@code tools/list} - under the shared session, with
+     * the default {@code Accept} (see the class javadoc) and this backend's own timeout, and reads the whole
+     * response with its SSE framing stripped.
      *
-     * @param toolName the tool to call
-     * @param arguments the tool arguments; {@code null} means no arguments
-     * @return the JSON-RPC response as a compact JSON string
-     * @throws IOException when the HTTP call fails
-     * @throws InterruptedException when the calling thread is interrupted mid-call
+     * @param rawBody the request
+     * @param what what it asks for, for the failure message
+     * @return the plain JSON-RPC response
+     * @throws ResponseTooLargeException when the answer is larger than the proxy can hold
      */
-    public String callToolBlocking(String toolName, JsonObject arguments) throws IOException, InterruptedException
+    String send(String rawBody, String what) throws IOException, InterruptedException
     {
-        return callToolBlocking(toolName, arguments, -1);
+        return readResponse(sendWithStaleSessionRetry(rawBody, null, timeoutSeconds, null, null, null), what);
     }
 
     /**
-     * Calls one tool on the backend and returns the inner JSON-RPC response string.
-     * <p>
-     * Builds a {@code tools/call} JSON-RPC request, forwards it (default {@code Accept}, see
-     * the class javadoc) bounded by {@code timeoutSecondsOverride} instead of the backend's own
-     * configured timeout, reads the whole response body, and strips the SSE framing (the
-     * {@code "data: "} payload of the message event) so the caller gets the plain JSON-RPC
-     * response. A plain-JSON (non-SSE) body is returned unchanged. Used by the registry
-     * ({@code list_projects} during a scan, bounded by the SHORT discovery timeout so one
-     * hung backend cannot stall a whole scan) and by the fan-out path (the normal end-user
-     * timeout, no override).
-     *
-     * @param toolName the tool to call
-     * @param arguments the tool arguments; {@code null} means no arguments
-     * @param timeoutSecondsOverride the per-call timeout in seconds; {@code <= 0} means "use
-     *            this backend's own configured timeout" (no override)
-     * @return the JSON-RPC response as a compact JSON string
-     * @throws IOException when the HTTP call fails
-     * @throws InterruptedException when the calling thread is interrupted mid-call
-     */
-    public String callToolBlocking(String toolName, JsonObject arguments, int timeoutSecondsOverride)
-        throws IOException, InterruptedException
-    {
-        return callToolBlocking(toolName, arguments, timeoutSecondsOverride, null);
-    }
-
-    String callToolBlocking(String toolName, JsonObject arguments, int timeoutSecondsOverride, String workspacePath)
-        throws IOException, InterruptedException
-    {
-        return callTool(toolName, arguments, timeoutSecondsOverride, workspacePath).body();
-    }
-
-    /**
-     * A backend's answer to a tool call, with the HTTP status it came under: a body alone cannot tell an answer
-     * from a refusal.
-     *
-     * @param status the HTTP status
-     * @param body the JSON-RPC response, its SSE framing stripped
-     */
-    record ToolResponse(int status, String body)
-    {
-    }
-
-    /**
-     * As {@link #callToolBlocking(String, JsonObject, int)}, keeping the HTTP status of the answer.
-     *
-     * @param workspacePath the workspace the backend must confirm first, or {@code null}
-     */
-    ToolResponse callTool(String toolName, JsonObject arguments, int timeoutSecondsOverride, String workspacePath)
-        throws IOException, InterruptedException
-    {
-        int effectiveTimeoutSeconds = timeoutSecondsOverride > 0 ? timeoutSecondsOverride : timeoutSeconds;
-        HttpResponse<InputStream> response = sendWithStaleSessionRetry(toolCallRequest(toolName, arguments), null,
-            effectiveTimeoutSeconds, workspacePath, null, null);
-        return new ToolResponse(response.statusCode(), readResponse(response, toolName));
-    }
-
-    /**
-     * Asks the backend for its machine project listing ({@link ProjectListing}).
+     * Asks the backend for its machine project listing ({@link ProjectListing}) under the shared session. Used by
+     * the registry (during a scan, bounded by the SHORT discovery timeout so one hung backend cannot stall a whole
+     * scan) and by the fan-out path.
      *
      * @param timeoutSecondsOverride the per-call timeout in seconds; {@code <= 0} for this backend's own
      * @param workspacePath the workspace the backend must confirm first, or {@code null}
@@ -1073,15 +1208,37 @@ public final class Backend
     ProjectListing listProjects(int timeoutSecondsOverride, String workspacePath)
         throws IOException, InterruptedException
     {
-        ToolResponse response =
-            callTool(ProjectRouter.TOOL_LIST_PROJECTS, ProjectListing.arguments(), timeoutSecondsOverride, workspacePath);
-        return ProjectListing.decode(response.status(), response.body());
+        int effectiveTimeoutSeconds = timeoutSecondsOverride > 0 ? timeoutSecondsOverride : timeoutSeconds;
+        return readListing(
+            sendWithStaleSessionRetry(listingRequest(), null, effectiveTimeoutSeconds, workspacePath, null, null));
     }
 
-    /** The {@code tools/call} request for one tool, with an id of the proxy's own. */
-    private String toolCallRequest(String toolName, JsonObject arguments)
+    /** The machine {@code list_projects} request, with an id of the proxy's own. */
+    private String listingRequest()
     {
-        return buildJsonRpcRequest(McpWire.METHOD_TOOLS_CALL, McpRequests.toolCallParams(toolName, arguments));
+        return buildJsonRpcRequest(McpWire.METHOD_TOOLS_CALL,
+            McpRequests.toolCallParams(ProjectRouter.TOOL_LIST_PROJECTS, ProjectListing.arguments()));
+    }
+
+    /** Reads and decodes the answer to {@link #listingRequest()}. */
+    private ProjectListing readListing(HttpResponse<InputStream> response) throws IOException
+    {
+        return ProjectListing.decode(response.statusCode(), readResponse(response, ProjectRouter.TOOL_LIST_PROJECTS));
+    }
+
+    /**
+     * A response larger than the proxy can hold in memory ({@link McpProxyHandler#MAX_BODY_BYTES}): the backend
+     * answered, so it is no backend that stopped responding, and the same request meets the same answer. Its message
+     * is the one text for it, without a final period.
+     */
+    static final class ResponseTooLargeException extends IOException
+    {
+        private static final long serialVersionUID = 1L;
+
+        ResponseTooLargeException(String message)
+        {
+            super(message);
+        }
     }
 
     /**
@@ -1089,6 +1246,7 @@ public final class Backend
      * stripped.
      *
      * @param what what the response answers, for the failure message
+     * @throws ResponseTooLargeException when it is larger than the cap
      */
     private String readResponse(HttpResponse<InputStream> response, String what) throws IOException
     {
@@ -1101,10 +1259,10 @@ public final class Backend
         {
             // It arrives on a discovery, fan-out or request worker, where an unterminated or huge body would
             // grow unopposed.
-            throw new IOException("Response to '" + what + "' from backend port " + port //$NON-NLS-1$ //$NON-NLS-2$
+            throw new ResponseTooLargeException("Response to '" + what + "' from backend port " + port //$NON-NLS-1$ //$NON-NLS-2$
                 + " exceeds the " + McpProxyHandler.MAX_BODY_BYTES //$NON-NLS-1$
                 + "-byte limit the proxy can buffer; call that backend directly for a result " //$NON-NLS-1$
-                + "this large."); //$NON-NLS-1$
+                + "this large"); //$NON-NLS-1$
         }
         return stripSseFraming(body);
     }
@@ -1121,7 +1279,7 @@ public final class Backend
     static String stripSseFraming(String body)
     {
         String trimmed = body == null ? "" : body.trim(); //$NON-NLS-1$
-        if (trimmed.startsWith("{")) //$NON-NLS-1$
+        if (SseBody.isBareJson(trimmed))
         {
             return trimmed;
         }
@@ -1136,7 +1294,7 @@ public final class Backend
         // session, next to that client's calls, and a numeric id could equal one of theirs - the backend would then
         // register the two under one key, and a cancellation could reach the wrong one.
         return Json.compact(
-            McpRequests.request(INTERNAL_ID_PREFIX + requestId.incrementAndGet(), method, params));
+            JsonRpc.request(INTERNAL_ID_PREFIX + requestId.incrementAndGet(), method, params));
     }
 
     /** Builds a POST request with the default {@code Accept} header (the session handshake). */

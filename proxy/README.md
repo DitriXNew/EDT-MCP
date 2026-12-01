@@ -10,8 +10,9 @@ every `tools/call` to the EDT instance that owns the requested project.
 
 The proxy is a plain Java process (no Eclipse, no OSGi). It talks to EDT-MCP servers
 over their normal `/mcp` endpoint using the same MCP Streamable HTTP wire contract.
-Current plugins report their workspace identity in `list_projects(format=json)`;
-older plugins remain routable by unique project names.
+Current plugins report their workspace identity in `list_projects(format=json)`.
+In a mixed-version fleet, a call that names only a project is refused while an EDT whose plugin is too old to
+list its projects for routing is running - pass `workspacePath` to select the EDT yourself.
 
 Workspace routing and hot-plug are supported. Backend ports and proxy startup still
 use the configuration below. Automatic port fallback and plugin-managed proxy
@@ -269,21 +270,33 @@ gets no answer - a timeout, a broken connection, a refused request (an HTTP fail
 JSON-RPC error), a tool error such as "EDT is busy" - stays
 registered (it still serves unscoped calls and fan-out), but its projects are **unknown**, not
 "none": `router_status` lists it under `unansweredBackends` until a later scan gets an answer,
-and project-only routing is held back meanwhile (see the rules below). A backend whose
-`/health` stops answering is dropped, and one that refuses the proxy's credentials is reported
-with its `authenticationError` and holds up nothing.
+and project-only routing is held back meanwhile (see the rules below); it keeps the `workspacePath`
+it reported last. The projects of a backend whose list was cut by the output size cap
+(`truncatedBackends`) or whose plugin gives no machine list (`unsupportedBackends`) are unknown as
+well, and hold back project-only routing the same way; such a backend keeps no `workspacePath`, because
+the proxy reads the workspace from that same list. `router_status` says, per backend, why its
+projects are unknown (`projectsUnknownReasons`). A live backend whose
+`/health` probe times out, or answers `200` with a JSON object whose `status` is one EDT reports
+while not ready (`starting`, `degraded`), stays registered with its projects unknown, as above. One
+whose port stops taking connections, or answers `/health` otherwise - another HTTP status, a body
+that is not such a JSON object, another `status`, a proxy - is dropped. One that refuses the
+proxy's credentials is reported with its `authenticationError` and holds up nothing.
 
 ### Routing rules for `tools/call`
 
 1. **`router_status` / `router_refresh`** — answered by the proxy itself (see below).
 2. **`list_projects`** — fanned out to **all** live backends; the project arrays are
-   merged into a single response (ordered by backend port).
+   merged into a single response (ordered by backend port). Every backend whose projects the
+   response lacks is named in its `warnings` with the reason - `EDT at :<port> did not answer the
+   project listing: ...` with the EDT's own words where it gave any, or that its list was cut or its
+   plugin is too old; when none answers, the call is a tool error carrying those lines. A backend
+   that did not answer its last listing is given the short discovery timeout here.
 3. **Project-scoped call** — if the tool arguments contain `projectName` (or `project`),
    the call is routed to the backend that owns that project:
-   - owned by exactly one backend → forwarded there - unless a live backend did not answer the
-     project listing (`unansweredBackends`): it may hold a project of that name too, so the call is
-     refused, not sent, and the error names that backend; pass `workspacePath`, or repeat the call
-     once the backend answers again;
+   - owned by exactly one backend → forwarded there - unless the projects of another live backend
+     are unknown (see Discovery): it may hold a project of that name too, so the call is refused,
+     not sent, and the error names that backend and why; pass `workspacePath`. Only when every such
+     backend said nothing in time does the error add that repeating the call shortly may help;
    - owned by **more than one** backend → error naming the ports that hold the
      duplicate and their `workspacePath` values; pass the chosen workspace explicitly;
    - **unknown** → the proxy rescans **once** immediately (the hot-plug path: the AI
@@ -293,17 +306,23 @@ with its `authenticationError` and holds up nothing.
 4. **`workspacePath` supplied** — restricts routing to that exact workspace, with or
    without `projectName`. A missing workspace triggers one immediate rescan, then an
    actionable error. An invalid or blank selector is refused. A selector never falls
-   back to another workspace. `list_projects` with this selector lists only that workspace.
+   back to another workspace. `list_projects` with this selector lists only that workspace. A
+   backend that did not answer its last project listing is selected by the workspace it reported last.
+   One whose list was cut or whose plugin gives no machine list cannot be selected by workspace at all:
+   the workspace check before the send reads the workspace from that list, so shorten that EDT's project
+   list or update its plugin. A check that meets such a list refuses the call - it is not sent.
 5. **No project or workspace argument** — forwarded to the first live backend (ascending port
-   order). With zero live backends the call errors, naming the scan range.
+   order), a backend that did not answer its last project listing last. With zero live backends
+   the call errors, naming the scan range.
 
 Routed responses are forwarded **byte-for-byte** (except the existing structured-content
 opt-out). Requests without `workspacePath` are also unchanged; the proxy consumes that
 selector before sending a selected request to the backend. It verifies the workspace
 in the same backend MCP session before forwarding, including after a stale-session
 retry, so a replacement EDT on the same port cannot receive a call for another workspace.
-The proxy maintains its own MCP session with each backend (lazy `initialize`
-handshake per backend, transparent re-handshake if a backend restarts), so clients
+The proxy maintains its own MCP sessions with each backend - one for its own requests
+and one per client it routes there (see [Other MCP methods](#other-mcp-methods)); each is
+opened lazily and re-opened transparently if the backend restarts - so clients
 only ever see the proxy's own `Mcp-Session-Id`.
 
 ### Duplicate project names
@@ -325,18 +344,31 @@ name guessing is applied. For example, these are distinct calls through the same
 If both copies report the same workspace, routing remains ambiguous and the proxy
 refuses the call. If an older plugin does not report `workspacePath`, update that
 plugin before selecting it this way. A unique project name continues to work without
-the additional argument.
+the additional argument - except while the projects of another live EDT are unknown (see
+Discovery): then the call needs `workspacePath`.
 
 ### Other MCP methods
 
 - `initialize` / `ping` — the proxy answers itself and issues its own session id.
 - `tools/list` — prefers an authenticated backend supporting the machine project-list
-  contract, with the two router tools injected. A rejected/unreachable donor is skipped;
+  contract, and one that did not answer its last project listing last, with the two router
+  tools injected. A rejected/unreachable donor is skipped;
   the next eligible backend is tried, then the last cached descriptors. With no cache
   and no eligible donor, authentication failures remain explicit in the response.
 - `notifications/*` — accepted with `202`, mirroring the plugin; never shed by the overload check.
-  A `notifications/cancelled` takes effect only as a JSON-RPC 2.0 notification (`"jsonrpc":"2.0"`, no `id`);
-  anything else under that method name cancels nothing and is answered as an invalid request (`-32600`).
+  Each takes effect only as a JSON-RPC 2.0 notification (`"jsonrpc":"2.0"`, no `id`; an `id` that is
+  `null` counts as none); anything else under a `notifications/` method name has no effect - a
+  `notifications/cancelled` cancels nothing. One with `"jsonrpc":"2.0"` and a string or number `id` is a
+  request for a method that does not exist and is answered `-32601` (`Method not found`) under that id, as
+  EDT answers it; any other is answered as an invalid request (`-32600`).
+- A message the proxy cannot dispatch, whatever its method, is answered by the proxy as EDT answers it and
+  never forwarded: text that is not JSON with `-32700` (`Invalid JSON`); JSON that is not an object, a
+  `jsonrpc` other than `"2.0"`, a method that is not a string, an `id` that is not a string, a number or
+  `null`, `params` that are not an object, and a request method other than `notifications/*` without an
+  `id`, with `-32600` (`Invalid JSON-RPC request`). The answer carries the message's `id` when that is a
+  string or a number, else `"id":null`. A message that is not valid JSON-RPC 2.0 is refused before its
+  `Mcp-Session-Id` is checked, as EDT refuses it; a request method without an `id` and a `notifications/*`
+  method with one are valid messages and are refused only after that check.
   A `notifications/cancelled` is also forwarded to the backend that runs the named `tools/call`, with
   the client's own request id; if the cancellation wins over the result, the backend ends that call and
   its request ends with an empty `202`, otherwise the result is relayed as usual.
@@ -356,8 +388,9 @@ the additional argument.
   cancellation can only reach a call of the client that sent it. `DELETE /mcp` closes the client's
   backend sessions too, at once - also one a call of that client still waits on, which is what takes a
   call out of EDT's wait queue. Those DELETEs and the forwarded cancellations leave the request threads
-  through one bounded pool (4 threads, 256 waiting), so one slow EDT does not hold up the others; past
-  that bound a notification is dropped and logged. A request of the closed session that the proxy has not sent yet is
+  through one pool of 4 threads, of which one EDT takes at most 2, with at most 256 waiting per EDT - so
+  one slow EDT does not hold up the others; past that bound a notification is dropped and logged, and a
+  dropped cancellation may be sent again. A request of the closed session that the proxy has not sent yet is
   answered `404` and never sent; no backend session is opened or reopened for it. The proxy's own
   traffic (discovery, `tools/list`, the `list_projects` fan-out) uses a session of its own.
 - Concurrency: at most 28 requests wait on backends at once - tool calls, the `list_projects` fan-out,
@@ -376,7 +409,8 @@ Two extra tools are injected into `tools/list` (both take no parameters):
 
 - **`router_status`** — returns the proxy port, the live backends with their workspace paths and projects,
   detected duplicate project names, the backends whose projects cannot be routed and why
-  (`unsupportedBackends`, `truncatedBackends`, `unansweredBackends`), the last refresh timestamp, and
+  (`unsupportedBackends`, `truncatedBackends`, `unansweredBackends`, and the reason for each port in
+  `projectsUnknownReasons`), the last refresh timestamp, and
   the scan range.
 - **`router_refresh`** — forces an immediate rescan, then returns the same status
   payload. Call it right after starting a new EDT instance to register it without
@@ -408,15 +442,24 @@ refresh, by an explicit `router_refresh`, or by the on-miss rescan triggered by 
 next project-scoped call.
 
 If a backend fails **before** a call was handed to it (its handshake, the workspace check,
-a refused connection), the proxy refreshes the registry and returns an error of the form
-`Backend at :<port> stopped responding (...). The call was not sent, so nothing ran; refreshed
-registry; retry.` — simply retry the call.
+a refused connection), the proxy returns an error of the form
+`Backend at :<port> stopped responding (connection refused); the call was not sent, so nothing ran;
+refreshed registry; retry.` - the parenthesis says what failed - simply retry the call. A timeout does
+not make the proxy rescan, and then the text does not say `refreshed registry`. An EDT that answers
+the workspace check with a refusal is no workspace mismatch: the error says `EDT at :<port> did not
+confirm its workspace; the call was not sent, so nothing ran. The EDT answered: ...`, with the EDT's
+own words, and nothing is rescanned.
 
 If it fails **after** the call was handed over - no answer within `--timeout`, or the
 connection breaking - the error says `The call was sent to the EDT at :<port> and its outcome
 is unknown: ...`. The call may have run or may still be running: check the project state
-before repeating a call that writes. A timeout alone does not make the proxy rescan (a busy
-EDT is not a dead one); a broken connection does.
+before repeating a call that writes. The text names that EDT's `workspacePath` and says to
+pass it to `get_mcp_history` - through the proxy, that tool goes to the EDT its
+`workspacePath` selects - or, when the proxy does not know it, points to `router_status`. The
+same holds for a backend that ends a call nobody cancelled with an empty `202` - a plugin older
+than the one that answers such a call itself when its MCP server stops does so on a server
+stop. A timeout alone does not make the proxy rescan (a busy EDT is not
+a dead one); a broken connection does.
 
 ## Autostart
 

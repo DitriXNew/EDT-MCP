@@ -84,14 +84,15 @@ public final class ProjectRouter
      * <ul>
      * <li>{@code router_status} / {@code router_refresh} — the proxy answers itself;</li>
      * <li>{@code list_projects} — fan out to every live backend and merge;</li>
-     * <li>a project argument that maps to exactly one backend — that backend, unless a live backend did
-     *     not answer the project listing: its projects are unknown, it may hold that project too, and the
-     *     call is refused unless it names its workspace;</li>
+     * <li>a project argument that maps to exactly one backend — that backend, unless the projects of another
+     *     live backend are unknown (it did not answer the project listing, its list was cut by the output size
+     *     cap, or its plugin gives no machine list): it may hold that project too, and the call is refused unless
+     *     it names its workspace;</li>
      * <li>a project served by several backends — an error naming the ports;</li>
      * <li>an unknown project — ONE on-miss rescan (hot-plug), then re-lookup; still
      *     unknown — an actionable error;</li>
-     * <li>no project argument — the first live backend; zero live — an error naming the
-     *     scan range.</li>
+     * <li>no project argument — the first live backend, one that did not answer its last project listing
+     *     last; zero live — an error naming the scan range.</li>
      * </ul>
      * A non-{@code tools/call} method skips the tool rules and routes like an unscoped call.
      *
@@ -139,7 +140,7 @@ public final class ProjectRouter
      */
     private RouteResult routeScoped(String project, String workspace)
     {
-        RouteResult known = lookup(project, workspace);
+        RouteResult known = lookup(registry.backendViews(), project, workspace);
         if (known != null)
         {
             return known;
@@ -147,81 +148,50 @@ public final class ProjectRouter
         // On-miss rescan: the AI agent may have just started the EDT instance that
         // serves this project — notice it NOW instead of waiting for the periodic refresh.
         registry.refresh();
-        RouteResult rescanned = lookup(project, workspace);
+        // One read after the rescan: the decision and the error that explains it describe the same snapshot.
+        List<BackendRegistry.BackendView> views = registry.backendViews();
+        RouteResult rescanned = lookup(views, project, workspace);
         if (rescanned != null)
         {
             return rescanned;
         }
-        List<BackendRegistry.BackendView> views = registry.backendViews();
         return RouteResult.error((project == null ? "No running EDT instance matches" //$NON-NLS-1$
             : "No running EDT instance serves project '" + project + "'") //$NON-NLS-1$ //$NON-NLS-2$
             + (workspace == null ? "" : " in workspacePath '" + workspace + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + ". Live backends: " + describeLiveBackends(views) //$NON-NLS-1$
-            + describeUnansweredBackends(views)
-            + describeUnsupportedBackends()
-            + describeAuthenticationFailures()
+            + describeUnknownBackends(views)
+            + describeAuthenticationFailures(views)
             + (workspace == null ? "" : ". Copy workspacePath exactly from list_projects or router_status; " //$NON-NLS-1$ //$NON-NLS-2$
                 + "update plugins that do not report workspacePath") //$NON-NLS-1$
             + ". If you just started EDT it may still be initializing - retry in ~30 s, or call router_refresh."); //$NON-NLS-1$
     }
 
     /**
-     * A clause naming the live backends whose EDT-MCP plugin does NOT support the machine project
-     * list, or {@code ""} when every live backend supports it. Such a backend's projects can never be
-     * routed, so a routing failure must say WHY instead of just reporting the project as unknown.
+     * A clause naming the live backends whose projects are unknown, each with why, or {@code ""} when every live
+     * backend's projects are known: a routing failure must say why a project cannot be found there, and
+     * "projects: none" would be wrong for them.
      *
      * @return the clause to append to a routing error, possibly empty
      */
-    private String describeUnsupportedBackends()
+    private static String describeUnknownBackends(List<BackendRegistry.BackendView> views)
     {
-        BackendRegistry.UnroutableBackends unroutable = registry.unroutableBackends();
-        List<Integer> unsupported = unroutable.unsupported();
-        List<Integer> truncated = unroutable.truncated();
-        StringBuilder note = new StringBuilder();
-        if (!unsupported.isEmpty())
-        {
-            note.append(". NOTE: backend(s) on port(s) ").append(joinPorts(unsupported)) //$NON-NLS-1$
-                .append(" run an EDT-MCP plugin version that does not support the machine project") //$NON-NLS-1$
-                .append(" list (list_projects with format=json), so their projects cannot be routed") //$NON-NLS-1$
-                .append(" - update the plugin in those EDT instances"); //$NON-NLS-1$
-        }
-        if (!truncated.isEmpty())
-        {
-            // A DIFFERENT cause with a different fix: the plugin is current, its answer was too big.
-            note.append(". NOTE: backend(s) on port(s) ").append(joinPorts(truncated)) //$NON-NLS-1$
-                .append(" answered with a project list that was CUT by the output size cap, so it") //$NON-NLS-1$
-                .append(" could not be parsed and their projects cannot be routed - that is a size") //$NON-NLS-1$
-                .append(" problem, not an old plugin"); //$NON-NLS-1$
-        }
-        return note.toString();
+        String unknown = whyProjectsUnknown(views);
+        return unknown.isEmpty() ? "" : ". NOTE: the projects of these EDT instances are unknown: " + unknown; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    /**
-     * A clause naming the live backends whose project listing got no answer, or {@code ""} when every one
-     * answered: "projects: none" would be wrong for them.
-     *
-     * @return the clause to append to a routing error, possibly empty
-     */
-    private static String describeUnansweredBackends(List<BackendRegistry.BackendView> views)
+    /** The sentences of the backends, among one read, whose projects are unknown, joined; {@code ""} for none. */
+    private static String whyProjectsUnknown(List<BackendRegistry.BackendView> views)
     {
-        List<Integer> unanswered = BackendRegistry.unanswered(views);
-        return unanswered.isEmpty() ? "" //$NON-NLS-1$
-            : ". NOTE: " + didNotAnswer(unanswered) + ", so their projects are unknown"; //$NON-NLS-1$ //$NON-NLS-2$
+        return String.join("; ", views.stream().filter(view -> view.unknown() != null) //$NON-NLS-1$
+            .map(view -> view.unknown().sentence(view.backend().getPort())).toList());
     }
 
-    /** "The EDT instance(s) on port(s) ... did not answer the project listing": said the same way wherever it is said. */
-    private static String didNotAnswer(List<Integer> unanswered)
-    {
-        return "the EDT instance(s) on port(s) " + joinPorts(unanswered) //$NON-NLS-1$
-            + " did not answer the project listing (busy, or still starting)"; //$NON-NLS-1$
-    }
-
-    private String describeAuthenticationFailures()
+    private static String describeAuthenticationFailures(List<BackendRegistry.BackendView> views)
     {
         StringBuilder note = new StringBuilder();
-        for (Backend backend : registry.live())
+        for (BackendRegistry.BackendView view : views)
         {
-            String error = backend.authenticationError();
+            String error = view.backend().authenticationError();
             if (error != null)
             {
                 note.append(". ").append(error);
@@ -234,13 +204,13 @@ public final class ProjectRouter
      * Looks the project up in the current snapshot: the duplicate error wins over the
      * owner route (a duplicated project is "known" too, but must not be routed silently).
      *
+     * @param views the views of one {@link BackendRegistry#backendViews()} read: who holds the project and whose
+     *            projects are unknown must come from the same snapshot, or a refresh in between could route a call
+     *            that neither snapshot permits
      * @return the decision, or {@code null} when the project is unknown
      */
-    private RouteResult lookup(String project, String workspace)
+    private static RouteResult lookup(List<BackendRegistry.BackendView> views, String project, String workspace)
     {
-        // One read of the registry: who holds the project and whose answer is missing must come from the same
-        // snapshot, or a refresh in between could route a call that neither snapshot permits.
-        List<BackendRegistry.BackendView> views = registry.backendViews();
         List<BackendRegistry.BackendView> candidates = BackendRegistry.holding(views, project, workspace);
         if (candidates.size() > 1)
         {
@@ -257,31 +227,37 @@ public final class ProjectRouter
         {
             return null;
         }
-        List<Integer> unanswered = BackendRegistry.unanswered(views);
-        if (workspace == null && !unanswered.isEmpty())
+        List<BackendRegistry.BackendView> unknown = views.stream().filter(view -> !view.projectsKnown()).toList();
+        if (workspace == null && !unknown.isEmpty())
         {
             // One EDT is known to hold the project, and another did not say what it holds. Routing on what is
             // known would send a write to the wrong workspace whenever the silent one holds that project too.
             int known = candidates.get(0).backend().getPort();
+            // Waiting is offered only when it may help for every one of them: one that stays as it is blocks the call.
+            boolean waitingMayHelp = unknown.stream().allMatch(view -> view.unknown().silent());
             return RouteResult.error("Project '" + project + "' is served by the EDT instance on port " + known //$NON-NLS-1$ //$NON-NLS-2$
-                + ", but " + didNotAnswer(unanswered) + ", so the proxy cannot tell" //$NON-NLS-1$ //$NON-NLS-2$
-                + " whether they hold a project of that name too. The call was not sent. Name the workspace" //$NON-NLS-1$
-                + " with workspacePath (from list_projects or router_status) to select the EDT yourself, or" //$NON-NLS-1$
-                + " repeat the call in a few seconds - router_refresh asks the EDT instances again."); //$NON-NLS-1$
+                + ", but the projects of another live EDT are unknown: " + whyProjectsUnknown(unknown) //$NON-NLS-1$
+                + ". The proxy cannot tell whether it holds a project of that name too; " //$NON-NLS-1$
+                + McpProxyHandler.CALL_NOT_SENT + ". Name the workspace with workspacePath (from list_projects or" //$NON-NLS-1$
+                + " router_status) to select the EDT yourself" //$NON-NLS-1$
+                + (waitingMayHelp ? ", or repeat the call in a few seconds - router_refresh asks the EDT instances again." //$NON-NLS-1$
+                    : ".")); //$NON-NLS-1$
         }
         return RouteResult.backend(candidates.get(0).backend());
     }
 
     /**
-     * Routes an unscoped call: the first (lowest-port) live backend, or the zero-backend
-     * error naming the scan range.
+     * Routes an unscoped call: the first (lowest-port) live backend that answered its last project listing, else
+     * the first live one, or the zero-backend error naming the scan range.
      */
     private RouteResult routeUnscoped()
     {
-        List<Backend> live = registry.live();
-        if (!live.isEmpty())
+        // One that did not answer its last project listing may not answer this either: it is the last choice.
+        java.util.Optional<BackendRegistry.BackendView> first = registry.backendViews().stream()
+            .min(java.util.Comparator.comparing(view -> view.listing() == BackendRegistry.Listing.UNANSWERED));
+        if (first.isPresent())
         {
-            return RouteResult.backend(live.get(0));
+            return RouteResult.backend(first.get().backend());
         }
         ProxyConfig cfg = registry.getConfig();
         return RouteResult.error("No running EDT backends. Scanned ports " + cfg.scanFrom + "-" + cfg.scanTo //$NON-NLS-1$ //$NON-NLS-2$

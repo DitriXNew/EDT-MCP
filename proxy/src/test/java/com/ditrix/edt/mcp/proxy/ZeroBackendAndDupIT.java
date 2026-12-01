@@ -6,17 +6,17 @@
 
 package com.ditrix.edt.mcp.proxy;
 
+import static com.ditrix.edt.mcp.proxy.McpTestClient.errorText;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.isToolError;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.projectArgs;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.structuredContent;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.toolNames;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.TOOL_ECHO_PORT;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.TOOL_LIST_PROJECTS;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.TOOL_ROUTER_REFRESH;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.TOOL_ROUTER_STATUS;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.errorText;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.isToolError;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.projectArgs;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.reserveFreePorts;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.stopQuietly;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.structuredContent;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.toolNames;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -92,7 +92,7 @@ public class ZeroBackendAndDupIT
             initResult.getAsJsonObject("serverInfo").get("name").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
 
         // tools/list: no backend and no cache -> the minimal router_*-only list.
-        JsonObject toolsList = client.request("tools/list", new JsonObject()); //$NON-NLS-1$
+        JsonObject toolsList = client.listTools();
         Set<String> names = toolNames(toolsList);
         assertEquals("with zero backends and no cache the list must hold ONLY the router tools: " + names, //$NON-NLS-1$
             Set.of(TOOL_ROUTER_STATUS, TOOL_ROUTER_REFRESH), names);
