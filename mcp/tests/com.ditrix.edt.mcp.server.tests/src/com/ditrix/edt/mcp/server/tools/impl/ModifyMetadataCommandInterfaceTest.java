@@ -189,6 +189,49 @@ public class ModifyMetadataCommandInterfaceTest
         assertNull(result.get("stored")); //$NON-NLS-1$
     }
 
+    @Test
+    public void testARefusedSectionExportStillQueuesTheSwitchedOwner()
+    {
+        List<String> asked = new ArrayList<>();
+        boolean persisted = ModifyMetadataTool.exportCommandInterfaceWrite(
+            "Subsystem.Sales", "Subsystem.Owner", fqn -> { //$NON-NLS-1$ //$NON-NLS-2$
+                asked.add(fqn);
+                return !"Subsystem.Sales".equals(fqn); //$NON-NLS-1$
+            });
+        assertFalse(persisted);
+        assertEquals(List.of("Subsystem.Sales", "Subsystem.Owner"), asked); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testARefusedOwnerExportIsNotPersisted()
+    {
+        List<String> asked = new ArrayList<>();
+        boolean persisted = ModifyMetadataTool.exportCommandInterfaceWrite(
+            "Subsystem.Sales", "Subsystem.Owner", fqn -> asked.add(fqn) && "Subsystem.Sales".equals(fqn)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertFalse(persisted);
+        assertEquals(List.of("Subsystem.Sales", "Subsystem.Owner"), asked); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testExportsOfAWrite()
+    {
+        List<String> asked = new ArrayList<>();
+        assertTrue(ModifyMetadataTool.exportCommandInterfaceWrite("Subsystem.Sales", "Subsystem.Owner", //$NON-NLS-1$ //$NON-NLS-2$
+            fqn -> asked.add(fqn)));
+        assertEquals(List.of("Subsystem.Sales", "Subsystem.Owner"), asked); //$NON-NLS-1$ //$NON-NLS-2$
+        asked.clear();
+        assertTrue("a state-only write exports only the owner", //$NON-NLS-1$
+            ModifyMetadataTool.exportCommandInterfaceWrite(null, "Subsystem.Owner", fqn -> asked.add(fqn))); //$NON-NLS-1$
+        assertEquals(List.of("Subsystem.Owner"), asked); //$NON-NLS-1$
+        asked.clear();
+        assertTrue(ModifyMetadataTool.exportCommandInterfaceWrite("Subsystem.Sales", null, fqn -> asked.add(fqn))); //$NON-NLS-1$
+        assertEquals(List.of("Subsystem.Sales"), asked); //$NON-NLS-1$
+        asked.clear();
+        assertFalse("nothing written, nothing persisted", //$NON-NLS-1$
+            ModifyMetadataTool.exportCommandInterfaceWrite(null, null, fqn -> asked.add(fqn)));
+        assertTrue(asked.isEmpty());
+    }
+
     private static CommandInterfaceSection.Plan plan(String json)
     {
         List<JsonObject> entries = new ArrayList<>();

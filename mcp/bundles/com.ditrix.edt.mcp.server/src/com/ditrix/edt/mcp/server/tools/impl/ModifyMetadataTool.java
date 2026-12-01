@@ -1920,11 +1920,31 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         {
             return ToolResult.error(edit.error).toJson();
         }
-        // A write that only switched the owner's state has no section file of its own to export.
-        boolean persisted = (edit.writtenFqn != null || edit.ownerFqn != null)
-            && (edit.writtenFqn == null || BmTransactions.forceExportToDisk(ctx.project, edit.writtenFqn))
-            && (edit.ownerFqn == null || BmTransactions.forceExportToDisk(ctx.project, edit.ownerFqn));
+        boolean persisted = exportCommandInterfaceWrite(edit.writtenFqn, edit.ownerFqn,
+            fqn -> BmTransactions.forceExportToDisk(ctx.project, fqn));
         return buildCommandInterfaceResult(address.canonicalFqn(), edit, persisted);
+    }
+
+    /**
+     * Queues the exports of a 'commands' write: the section's own file and the owner whose state the write
+     * switched. Each is attempted on its own - a refused section export must not leave a switched owner's
+     * {@code .mdo} unqueued. A write that only switched the owner's state has no section file to export.
+     * Package-visible for tests.
+     *
+     * @param writtenFqn the top object of the section's file, or {@code null} when the section was not written
+     * @param ownerFqn the owner whose state the write switched, or {@code null}
+     * @param export queues one top object's export; {@code true} when the platform accepted it
+     * @return whether something was written and every export was accepted
+     */
+    static boolean exportCommandInterfaceWrite(String writtenFqn, String ownerFqn, Predicate<String> export)
+    {
+        if (writtenFqn == null && ownerFqn == null)
+        {
+            return false;
+        }
+        boolean section = writtenFqn == null || export.test(writtenFqn);
+        boolean owner = ownerFqn == null || export.test(ownerFqn);
+        return section && owner;
     }
 
     /** The success JSON of a 'commands' change. Package-visible for tests. */
