@@ -893,7 +893,8 @@ public final class CommandInterfaceSupport
     /** The FQN of the top object an owner lives in ({@code Configuration} for the root), or {@code null}. */
     static String topFqnOf(EObject owner)
     {
-        if (owner instanceof IBmObject)
+        // A transient (detached) object has no top object, and BM asserts on asking it for one.
+        if (owner instanceof IBmObject && !((IBmObject)owner).bmIsTransient())
         {
             IBmObject top = ((IBmObject)owner).bmGetTopObject();
             return top == null ? null : top.bmGetFqn();
