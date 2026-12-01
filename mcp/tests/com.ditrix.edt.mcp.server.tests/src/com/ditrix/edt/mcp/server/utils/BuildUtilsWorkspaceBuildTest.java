@@ -11,6 +11,9 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyZeroInteractions;
+import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -18,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -28,6 +32,7 @@ import org.eclipse.core.runtime.jobs.Job;
 import org.junit.After;
 import org.junit.Test;
 
+import com._1c.g5.v8.derived.IDerivedDataManager;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.BuildWait;
 
 /**
@@ -119,7 +124,7 @@ public class BuildUtilsWorkspaceBuildTest
     {
         try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(Job.getJobManager(), List.of(family)))
         {
-            assertFalse(watch.sawBuild());
+            assertEquals(0L, watch.events());
             Job other = new Job("test #1067 job of another family") //$NON-NLS-1$
             {
                 @Override
@@ -130,14 +135,96 @@ public class BuildUtilsWorkspaceBuildTest
             };
             other.schedule();
             other.join();
-            assertFalse("a job of another family is not a build", watch.sawBuild()); //$NON-NLS-1$
+            assertEquals("a job of another family is not a build", 0L, watch.events()); //$NON-NLS-1$
             Job job = familyJob(0);
             job.schedule();
             job.join();
             assertFalse("the finished build has left the queue", //$NON-NLS-1$
                 BuildUtils.hasPendingJobs(Job.getJobManager(), List.of(family)));
-            assertTrue("only the watch still knows a build ran", watch.sawBuild()); //$NON-NLS-1$
+            assertTrue("only the watch still knows a build ran", watch.events() > 0L); //$NON-NLS-1$
+            assertFalse("it ended well", watch.buildFailed()); //$NON-NLS-1$
+            assertFalse("and its end was notified before the join returned", watch.buildUnfinished()); //$NON-NLS-1$
         }
+    }
+
+    @Test
+    public void testAWatchKeepsAFailedBuildOnRecordUntilTheSameJobRunsAgainAndEndsWell() throws Exception
+    {
+        AtomicReference<IStatus> outcome = new AtomicReference<>(Status.CANCEL_STATUS);
+        Job job = new Job("test #1067 build that fails once") //$NON-NLS-1$
+        {
+            @Override
+            protected IStatus run(IProgressMonitor monitor)
+            {
+                return outcome.get();
+            }
+
+            @Override
+            public boolean belongsTo(Object candidate)
+            {
+                return candidate == family;
+            }
+        };
+        job.setSystem(true);
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(Job.getJobManager(), List.of(family)))
+        {
+            assertFalse(watch.buildFailed());
+            job.schedule();
+            job.join();
+            awaitWatch("a build that ended canceled is on record", watch, true); //$NON-NLS-1$
+            assertFalse("though it has left the queue", //$NON-NLS-1$
+                BuildUtils.hasPendingJobs(Job.getJobManager(), List.of(family)));
+            long afterFailure = watch.events();
+            outcome.set(Status.OK_STATUS);
+            job.schedule();
+            job.join();
+            awaitWatch("its next run ended well and made up for it", watch, false); //$NON-NLS-1$
+            assertTrue("the count only grows", watch.events() > afterFailure); //$NON-NLS-1$
+        }
+    }
+
+    /** The job manager notifies its listeners after a job has left the queue: wait, bounded, for the notification. */
+    private static void awaitWatch(String message, BuildUtils.BuildWatch watch, boolean failed) throws Exception
+    {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CEILING_MS);
+        while (watch.buildFailed() != failed && System.nanoTime() - deadline < 0)
+        {
+            Thread.sleep(10);
+        }
+        assertEquals(message, Boolean.valueOf(failed), Boolean.valueOf(watch.buildFailed()));
+    }
+
+    @Test
+    public void testAValidationProbeThatFailsIsUnknownNotPending()
+    {
+        // Codex 4748076580: a probe that throws used to answer "not validated", which a caller waits on and asks
+        // again. Every failure is UNKNOWN - the build queue, the manager lookup, the manager itself.
+        IDerivedDataManager derivedData = mock(IDerivedDataManager.class);
+        when(derivedData.isIdle()).thenThrow(new IllegalStateException("disposed")); //$NON-NLS-1$
+        assertEquals(BuildUtils.Validation.UNKNOWN, BuildUtils.validationOf(() -> false, () -> derivedData));
+        assertEquals(BuildUtils.Validation.UNKNOWN, BuildUtils.validationOf(() -> {
+            throw new IllegalStateException("no job manager"); //$NON-NLS-1$
+        }, () -> derivedData));
+        assertEquals(BuildUtils.Validation.UNKNOWN, BuildUtils.validationOf(() -> false, () -> {
+            throw new IllegalStateException("no provider"); //$NON-NLS-1$
+        }));
+        assertEquals("a manager that is not there cannot vouch for anything", BuildUtils.Validation.UNKNOWN, //$NON-NLS-1$
+            BuildUtils.validationOf(() -> false, () -> null));
+    }
+
+    @Test
+    public void testAValidationProbeAnswersFromTheBuildQueueFirstAndThenTheDerivedData()
+    {
+        IDerivedDataManager derivedData = mock(IDerivedDataManager.class);
+        assertEquals(BuildUtils.Validation.PENDING, BuildUtils.validationOf(() -> true, () -> derivedData));
+        verifyZeroInteractions(derivedData);
+        assertEquals("the derived data is busy", BuildUtils.Validation.PENDING, //$NON-NLS-1$
+            BuildUtils.validationOf(() -> false, () -> derivedData));
+        when(derivedData.isIdle()).thenReturn(true);
+        assertEquals("idle but not fully computed", BuildUtils.Validation.PENDING, //$NON-NLS-1$
+            BuildUtils.validationOf(() -> false, () -> derivedData));
+        when(derivedData.isAllComputed()).thenReturn(true);
+        assertEquals(BuildUtils.Validation.VALIDATED, BuildUtils.validationOf(() -> false, () -> derivedData));
     }
 
     @Test
@@ -148,10 +235,17 @@ public class BuildUtilsWorkspaceBuildTest
         closed.close();
         try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(Job.getJobManager(), List.of(family)))
         {
-            familyJob(-1).schedule(60_000);
-            assertTrue("a sleeping build was scheduled", watch.sawBuild()); //$NON-NLS-1$
+            Job sleeping = familyJob(-1);
+            sleeping.schedule(60_000);
+            assertTrue("a sleeping build was scheduled", watch.events() > 0L); //$NON-NLS-1$
+            assertTrue("and has not ended", watch.buildUnfinished()); //$NON-NLS-1$
+            long scheduled = watch.events();
+            sleeping.cancel();
+            assertFalse("a build canceled in the queue has ended", watch.buildUnfinished()); //$NON-NLS-1$
+            assertTrue("without having validated anything", watch.buildFailed()); //$NON-NLS-1$
+            assertTrue(watch.events() > scheduled);
         }
-        assertFalse(closed.sawBuild());
+        assertEquals(0L, closed.events());
     }
 
     @Test

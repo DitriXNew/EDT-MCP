@@ -3025,15 +3025,40 @@ public class WriteModuleSourceToolTest
             }
 
             @Override
-            public boolean validated(String projectName)
+            public BuildUtils.Validation validation(String projectName)
             {
-                return true;
+                return BuildUtils.Validation.VALIDATED;
             }
 
             @Override
             public BuildUtils.BuildWatch watchBuilds()
             {
-                throw new IllegalStateException("the response shape takes no baseline"); //$NON-NLS-1$
+                return new BuildUtils.BuildWatch()
+                {
+                    @Override
+                    public long events()
+                    {
+                        return 0L;
+                    }
+
+                    @Override
+                    public boolean buildFailed()
+                    {
+                        return false;
+                    }
+
+                    @Override
+                    public boolean buildUnfinished()
+                    {
+                        return false;
+                    }
+
+                    @Override
+                    public void close()
+                    {
+                        // Nothing to stop.
+                    }
+                };
             }
 
             @Override
@@ -3061,8 +3086,9 @@ public class WriteModuleSourceToolTest
                 return false;
             }
         };
-        return ModuleMarkers.collect(env, "P", "CommonModules/OK/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
-            new ArrayList<ModuleMarkers.Entry>(), 10_000L);
+        // A module that did not exist: its baseline is empty, and the one marker read below is the closing one.
+        return ModuleMarkers.Observation.open(env, "P", "CommonModules/OK/Module.bsl", false, () -> 1L) //$NON-NLS-1$ //$NON-NLS-2$
+            .report(10_000L, () -> true);
     }
 
     @Test

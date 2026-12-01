@@ -610,18 +610,45 @@ public class WriteModuleSourceTool implements IMcpTool
             return plan.error;
         }
 
-        // The module's markers BEFORE the write (#1067) are the base of newMarkers. Everything that can wait is
-        // done here, before any rule is taken: a build or validation an earlier save left behind is waited for
-        // (bounded; the build needs the workspace lock) and the markers are read (bounded, on a job of its own).
-        // Under the modify rule below the baseline is only CONFIRMED, without waiting: when the module or the
+        // The module's markers (#1067) come from ONE observation of the workspace build, open from here - before
+        // its first probe - until the final marker read. Everything that can wait is done before any rule is
+        // taken: a build or validation an earlier save left behind is waited for (bounded; the build needs the
+        // workspace lock) and the markers before the write, the base of newMarkers, are read (bounded, on a job of
+        // its own). Under the modify rule the baseline is only CONFIRMED, without waiting: when the module or the
         // workspace moved since the read it is unknown and newMarkers is not offered. On the SWT thread, and
-        // with awaitMarkers=false, nothing is read or waited for at all.
-        boolean readMarkers = req.awaitMarkers && !onUiThread();
-        ModuleMarkers.Baseline markersBefore = readMarkers
-            ? ModuleMarkers.Baseline.take(ModuleMarkers.PLATFORM, req.projectName, req.modulePath, fileExists,
+        // with awaitMarkers=false, nothing is watched, read or waited for at all.
+        ModuleMarkers.Observation markers = req.awaitMarkers && !onUiThread()
+            ? ModuleMarkers.Observation.open(ModuleMarkers.PLATFORM, req.projectName, req.modulePath, fileExists,
                 () -> synchronizedStamp(file))
-            : ModuleMarkers.Baseline.unknown();
+            : ModuleMarkers.Observation.unobserved();
+        try
+        {
+            return writePlanned(req, file, fileExists, scope, mutationEntered, mutationCommitted, writtenHash, plan,
+                charFix.summary(), markers);
+        }
+        finally
+        {
+            // The report closes the observation itself; a refused or failed write, and a failed adopted-module
+            // step, never reach it.
+            markers.close();
+        }
+    }
 
+    /**
+     * The rest of {@link #writeModule} once the first plan has passed and the marker observation is open: the
+     * write itself - for an existing module a compare-and-write under the file's modify rule - and the response.
+     * Split off only so that the observation is closed on every path out of it.
+     *
+     * @param firstPlan the plan computed before any lock was taken
+     * @param normalizedCharacters the summary of the look-alike characters normalized in the incoming source
+     * @param markers the open marker observation, or the unobserved one
+     * @return what {@link #writeModule} returns
+     */
+    private String writePlanned(WriteRequest req, IFile file, boolean fileExists, MetadataScope scope, // NOSONAR the facts of writeModule, passed on unchanged
+        AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash,
+        WritePlan firstPlan, String normalizedCharacters, ModuleMarkers.Observation markers) throws Exception
+    {
+        WritePlan plan = firstPlan;
         // Method-targeted writes always carry a hash and build a whole replacement module in
         // memory, so a concurrent change must not be overwritten. Re-reading the hash and then
         // writing as two operations leaves a window between them; the two run inside ONE
@@ -665,7 +692,7 @@ public class WriteModuleSourceTool implements IMcpTool
                     // After the final plan and right before setContents: the rule excludes other workspace
                     // writers, so no save can land between this check and the write. Non-blocking probes only -
                     // no wait, no job and no marker read under the rule.
-                    markersBefore.confirm();
+                    markers.confirmBaseline();
                     mutationEntered.set(true);
                     writtenHash.set(writeFile(file, current.newLines, current.hasBom, fileExists, current.lineDelimiter));
                     mutationCommitted.set(true);
@@ -678,16 +705,8 @@ public class WriteModuleSourceTool implements IMcpTool
             // The workspace comes from the resource itself - tools/impl must not add another
             // ResourcesPlugin.getWorkspace() copy (rule #4, enforced by ProjectContextAdoptionRatchetTest).
             IWorkspace workspace = file.getWorkspace();
-            try
-            {
-                workspace.run(operation, workspace.getRuleFactory().modifyRule(file),
-                    IWorkspace.AVOID_UPDATE, null);
-            }
-            finally
-            {
-                // A refused or failed write never reaches the confirmation that stops the build watch.
-                markersBefore.close();
-            }
+            workspace.run(operation, workspace.getRuleFactory().modifyRule(file),
+                IWorkspace.AVOID_UPDATE, null);
             if (failure[0] != null)
             {
                 throw failure[0];
@@ -724,15 +743,13 @@ public class WriteModuleSourceTool implements IMcpTool
         return finishWrite(contentHash,
             () -> AdoptedModuleState.ensureExtended(file.getProject(), scope, file.getProjectRelativePath().toString()),
             moduleState -> buildSuccessResponse(req.projectName, req.modulePath, req.mode, req.skipSyntaxCheck,
-                newLines, fileExists, totalOriginal, contentHash, charFix.summary(), moduleState,
+                newLines, fileExists, totalOriginal, contentHash, normalizedCharacters, moduleState,
                 methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll),
                 // The wait for EDT's validation runs here: after the write and the adopted-module step, outside
-                // the modify rule and every transaction.
-                markerReport(req.awaitMarkers, !readMarkers && req.awaitMarkers, req.modulePath,
-                    () -> ModuleMarkers.collect(ModuleMarkers.PLATFORM, req.projectName, req.modulePath,
-                        markersBefore.entries(), WrittenObjectMarkers.VALIDATION_BUDGET_MS,
-                        // An adopted module's export read-back may have outlived a failed build.
-                        moduleState.outcome() != AdoptedModuleState.Outcome.NOT_APPLICABLE,
+                // the modify rule and every transaction. The observation has been open across that step too, so
+                // a build that failed while an adopted module's .mdo was exported is on its record.
+                markerReport(req.awaitMarkers, onUiThread(), req.modulePath,
+                    () -> markers.report(WrittenObjectMarkers.VALIDATION_BUDGET_MS,
                         () -> moduleStillHolds(file, contentHash)))));
     }
 

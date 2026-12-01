@@ -11,12 +11,16 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
@@ -208,8 +212,9 @@ public final class BuildUtils
 
     /**
      * A non-blocking probe: whether any workspace build (auto or manual) is sleeping, waiting or running. A save
-     * only SCHEDULES the auto-build, and until it runs the derived data stays idle and "fully computed", so
-     * {@link #isProjectValidated} alone cannot tell a state that still has a build ahead of it. Never waits.
+     * only SCHEDULES the auto-build, and until it runs the derived data stays idle and "fully computed", so the
+     * derived data alone cannot tell a state that still has a build ahead of it ({@link #probeValidation} asks
+     * both). Never waits.
      *
      * @return {@code true} when a build job is pending or running; {@code false} when none is
      */
@@ -239,13 +244,33 @@ public final class BuildUtils
     }
 
     /**
-     * Remembers whether a workspace build job did anything - was scheduled, woken, put to sleep, started or
-     * finished - since {@link #watchWorkspaceBuild} opened it. It listens to the job manager until it is closed.
+     * What the workspace build jobs did since {@link #watchWorkspaceBuild} opened the watch: how many times one of
+     * them changed state (was scheduled, woken, put to sleep, started or finished), and whether one of them ended
+     * canceled or with an error and has not run successfully since. It listens to the job manager until it is
+     * closed.
      */
     public interface BuildWatch extends AutoCloseable
     {
-        /** @return whether a workspace build job changed state since the watch was opened; never waits */
-        boolean sawBuild();
+        /**
+         * @return the number of state changes of workspace build jobs since the watch was opened. It only grows,
+         *         so two equal readings prove that no build job moved between them. Never waits.
+         */
+        long events();
+
+        /**
+         * @return whether the latest run of some workspace build job that finished since the watch was opened
+         *         ended canceled or with an error: what that build should have validated was not, and no later run
+         *         of the same job has made up for it. A build that was interrupted and rescheduled itself (see
+         *         {@link #awaitWorkspaceBuild}) reads {@code true} only until its next run ends well. Never waits.
+         */
+        boolean buildFailed();
+
+        /**
+         * @return whether some workspace build job the watch has seen scheduled, woken, put to sleep or started
+         *         has not been reported finished yet: it is still in the queue, or it has just left it and the
+         *         notification of its end - which carries its outcome - is still on its way. Never waits.
+         */
+        boolean buildUnfinished();
 
         /** Stops listening. Idempotent. */
         @Override
@@ -253,15 +278,27 @@ public final class BuildUtils
     }
 
     /**
-     * Opens a {@link BuildWatch} on the workspace build. With an {@link #isWorkspaceBuildPending} probe taken
-     * AFTER it is opened it proves that no build ran up to a later {@link BuildWatch#sawBuild}: a build that was
-     * not pending at the probe has to be scheduled before it can run, and the watch sees that. The two probes
-     * alone cannot: a build scheduled and finished between them leaves no trace in the queue.
+     * Opens a {@link BuildWatch} on the workspace build. The job manager queues the notification of a job's state
+     * change while it holds its lock and delivers it right after, and it makes no further state change of the same
+     * job before that job's earlier notifications were delivered ({@code JobManager.withWriteLock} and
+     * {@code JobListeners.waitAndSendEvents}; verified in org.eclipse.core.jobs 3.15, which gives this order up
+     * only after a listener has blocked it for 3 s). A build that is not in the queue has to be scheduled before it
+     * can start, so it cannot start before the watch has counted its scheduling. Hence a reading of
+     * {@link BuildWatch#events}, then an {@link #isWorkspaceBuildPending} probe that finds the queue empty, then an
+     * equal reading later prove that no build ran between the probe and the second reading. The probes alone
+     * cannot: a build scheduled and finished between two of them leaves no trace in the queue.
+     * <p>
+     * A job leaves the queue BEFORE the notification of its end is delivered: for a moment the queue is empty and
+     * the outcome is not on record yet. {@link BuildWatch#buildUnfinished} covers that moment for every build the
+     * watch has seen moving.
      * <p>
      * Eclipse schedules a job of the auto-build family at the end of EVERY top-level workspace operation
      * ({@code Workspace.endOperation} -> {@code BuildManager.endTopLevel} -> {@code AutoBuildJob.build}; with
      * automatic build off it is the no-build stand-in of the same family; verified in org.eclipse.core.resources
      * 3.23), so the watch also sees every workspace operation that completed meanwhile.
+     * <p>
+     * Not seen: what happened before the watch was opened - a build that had left the queue by then, whatever its
+     * outcome.
      *
      * @return the open watch; the caller closes it
      */
@@ -285,12 +322,16 @@ public final class BuildUtils
         return watch;
     }
 
-    /** The listener behind {@link #watchJobFamilies}: any state change of a job of the families is remembered. */
+    /** The listener behind {@link #watchJobFamilies}: every state change of a job of the families is counted. */
     private static final class FamilyWatch extends JobChangeAdapter implements BuildWatch
     {
         private final IJobManager manager;
         private final List<Object> families;
-        private final AtomicBoolean seen = new AtomicBoolean();
+        private final AtomicLong events = new AtomicLong();
+        /** The jobs whose latest finished run ended canceled or with an error. */
+        private final Set<Job> failed = ConcurrentHashMap.newKeySet();
+        /** The jobs seen scheduled, woken, put to sleep or started whose end has not been notified yet. */
+        private final Set<Job> unfinished = ConcurrentHashMap.newKeySet();
 
         FamilyWatch(IJobManager manager, List<Object> families)
         {
@@ -299,9 +340,21 @@ public final class BuildUtils
         }
 
         @Override
-        public boolean sawBuild()
+        public long events()
         {
-            return seen.get();
+            return events.get();
+        }
+
+        @Override
+        public boolean buildFailed()
+        {
+            return !failed.isEmpty();
+        }
+
+        @Override
+        public boolean buildUnfinished()
+        {
+            return !unfinished.isEmpty();
         }
 
         @Override
@@ -343,23 +396,44 @@ public final class BuildUtils
         @Override
         public void done(IJobChangeEvent event)
         {
-            note(event);
+            if (!watched(event.getJob()))
+            {
+                return;
+            }
+            // The outcome first, the count after: a reader that still finds the count unchanged and then asks for a
+            // failed build cannot miss this one.
+            IStatus result = event.getResult();
+            if (result != null && (result.getSeverity() == IStatus.CANCEL || result.matches(IStatus.ERROR)))
+            {
+                failed.add(event.getJob());
+            }
+            else
+            {
+                failed.remove(event.getJob());
+            }
+            unfinished.remove(event.getJob());
+            events.incrementAndGet();
         }
 
         private void note(IJobChangeEvent event)
         {
-            if (seen.get())
+            if (watched(event.getJob()))
             {
-                return;
+                unfinished.add(event.getJob());
+                events.incrementAndGet();
             }
+        }
+
+        private boolean watched(Job job)
+        {
             for (Object family : families)
             {
-                if (event.getJob().belongsTo(family))
+                if (job.belongsTo(family))
                 {
-                    seen.set(true);
-                    return;
+                    return true;
                 }
             }
+            return false;
         }
     }
 
@@ -399,24 +473,61 @@ public final class BuildUtils
         }
     }
 
+    /** What a non-blocking probe of a project's validation found ({@link #probeValidation}). */
+    public enum Validation
+    {
+        /** No workspace build is pending and the project's derived data is idle and fully computed. */
+        VALIDATED,
+        /** A workspace build is pending, or the derived data is still being computed. */
+        PENDING,
+        /**
+         * The state could not be asked - a service is missing or the probe threw. It is neither of the two above: a
+         * caller must not wait and ask again as if it were {@link #PENDING}.
+         */
+        UNKNOWN
+    }
+
     /**
-     * A non-blocking probe: whether the project's derived data is idle and fully computed, i.e. nothing it has
-     * seen (a save whose validation is queued included) is still waiting to be validated. Never waits.
+     * A non-blocking probe: whether EDT has validated everything it has seen of the project - no workspace build
+     * is sleeping, waiting or running (a save whose build is only scheduled is not in the derived data yet), and
+     * the project's derived data is idle and fully computed. Never waits and never throws; a failure is reported
+     * as {@link Validation#UNKNOWN}, not as "not yet".
      *
      * @param project the project
-     * @return {@code true} only when the project is idle and fully computed; {@code false} when it is not or
-     *         cannot be asked
+     * @return the state
      */
-    public static boolean isProjectValidated(IProject project)
+    public static Validation probeValidation(IProject project)
+    {
+        return validationOf(BuildUtils::isWorkspaceBuildPending, () -> resolveDerivedDataManager(project));
+    }
+
+    /**
+     * {@link #probeValidation} over any build-queue probe and derived-data source; package-visible so a test can
+     * drive every outcome without a live EDT.
+     *
+     * @param buildPending whether a workspace build is pending
+     * @param derivedData the project's derived-data manager, or {@code null} when it is unavailable
+     * @return the state; {@link Validation#UNKNOWN} when either source threw or the manager is unavailable
+     */
+    static Validation validationOf(BooleanSupplier buildPending, Supplier<IDerivedDataManager> derivedData)
     {
         try
         {
-            IDerivedDataManager ddManager = resolveDerivedDataManager(project);
-            return ddManager != null && ddManager.isIdle() && ddManager.isAllComputed();
+            if (buildPending.getAsBoolean())
+            {
+                return Validation.PENDING;
+            }
+            IDerivedDataManager ddManager = derivedData.get();
+            if (ddManager == null)
+            {
+                return Validation.UNKNOWN;
+            }
+            return ddManager.isIdle() && ddManager.isAllComputed() ? Validation.VALIDATED : Validation.PENDING;
         }
-        catch (RuntimeException e) // NOSONAR a failed probe is "not validated"
+        catch (RuntimeException e) // NOSONAR reported as UNKNOWN: a probe that failed is not "pending"
         {
-            return false;
+            Activator.logWarning("Could not probe the validation state: " + e); //$NON-NLS-1$
+            return Validation.UNKNOWN;
         }
     }
 
