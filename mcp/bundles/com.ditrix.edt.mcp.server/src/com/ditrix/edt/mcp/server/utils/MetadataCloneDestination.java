@@ -46,20 +46,23 @@ public final class MetadataCloneDestination
     /** The extension destination's base configuration; {@code null} for a configuration destination. */
     public final Configuration base;
     public final String baseProjectName;
+    /** The BM namespace of {@link #base}; {@code null} for a configuration destination. */
+    private final String baseNamespace;
     private final String sourceNamespace;
     private final String namespace;
     private final Function<URI, EObject> resolve;
     private final Predicate<String> folderExists;
 
     MetadataCloneDestination(String projectName, Configuration configuration, boolean extension, Configuration base,
-        String baseProjectName, String sourceNamespace, String namespace, Function<URI, EObject> resolve,
-        Predicate<String> folderExists)
+        String baseProjectName, String baseNamespace, String sourceNamespace, String namespace,
+        Function<URI, EObject> resolve, Predicate<String> folderExists)
     {
         this.projectName = projectName;
         this.configuration = configuration;
         this.extension = extension;
         this.base = base;
         this.baseProjectName = baseProjectName;
+        this.baseNamespace = baseNamespace;
         this.sourceNamespace = sourceNamespace;
         this.namespace = namespace;
         this.resolve = resolve;
@@ -89,7 +92,27 @@ public final class MetadataCloneDestination
         Configuration configuration = configuration(resolve, namespace, projectName);
         Configuration base = extension ? configuration(resolve, baseNamespace, baseProjectName) : null;
         return new MetadataCloneDestination(projectName, configuration, extension, base, baseProjectName,
-            sourceNamespace, namespace, resolve, folderExists);
+            extension ? baseNamespace : null, sourceNamespace, namespace, resolve, folderExists);
+    }
+
+    /**
+     * Whether the source lives in the base configuration of this extension destination. The extension inherits
+     * every base object, adopted or not, so the source stays visible next to its clone there, as it does in a clone
+     * inside one project: what follows from the two living side by side applies to this clone too.
+     */
+    public boolean inheritsSource()
+    {
+        return extension && baseNamespace != null && baseNamespace.equals(sourceNamespace);
+    }
+
+    /**
+     * What a side-by-side warning adds when the source is not in the destination project but inherited by it;
+     * {@code null} when the destination does not see the source ({@link #inheritsSource}).
+     */
+    String inheritedSourceNote()
+    {
+        return !inheritsSource() ? null : "The source stays in '" + baseProjectName + "', the base configuration "
+            + "that extension '" + projectName + "' inherits, so the extended configuration has both.";
     }
 
     /** The source project's configuration, read in the destination's transaction by its namespace. */
@@ -131,15 +154,13 @@ public final class MetadataCloneDestination
             throw new MetadataClonePlan.Refusal(address + " already exists in project '" + projectName
                 + "' (case-insensitive). " + advice);
         }
-        if (base != null && MetadataTypeUtils.findObject(base, kind, name) != null)
+        String clash = MetadataClonePlan.baseNameClash(base, source, name, projectName, baseProjectName, false,
+            advice);
+        if (clash == null)
         {
-            throw new MetadataClonePlan.Refusal(address + " exists in '" + baseProjectName + "', the base configuration "
-                + "of extension '" + projectName + "', and the extension has not adopted it: an own object of the "
-                + "extension must not repeat a base name. " + advice + " To extend that base object instead, adopt it "
-                + "with adopt_metadata_object.");
+            clash = MetadataClonePlan.sessionParameterClash(configuration, base, source, name, projectName,
+                baseProjectName, false);
         }
-        String clash = MetadataClonePlan.sessionParameterClash(configuration, base, source, name, projectName,
-            baseProjectName, false);
         if (clash != null)
         {
             throw new MetadataClonePlan.Refusal(clash);

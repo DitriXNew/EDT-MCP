@@ -30,7 +30,6 @@ import com._1c.g5.v8.dt.core.platform.IExtensionProject;
 import com._1c.g5.v8.dt.md.copy.IModelObjectCopySupport;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.ExchangePlan;
-import com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.wiring.ServiceAccess;
 import com.ditrix.edt.mcp.server.Activator;
@@ -302,7 +301,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             preview = BmTransactions.read(model, NAME + ": preview", (tx, monitor) -> {
                 Configuration config = (Configuration)tx.getTopObjectByFqn("Configuration");
                 MdObject source = MetadataClonePlan.source(config, fqn);
-                Configuration base = baseOf(tx, source, extensionProject, baseNamespace, baseName, projectName);
+                Configuration base = baseOf(tx, extensionProject, baseNamespace, baseName, projectName);
                 checkDestination(config, source, newName, projectName, base, baseName);
                 return MetadataClonePlan.capture(ctx.project, model, config, source, newName, transfer, fs, true,
                     extensionProject, base, baseName);
@@ -350,7 +349,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                 () -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
                 Configuration config = (Configuration)tx.getTopObjectByFqn("Configuration");
                 MdObject source = MetadataClonePlan.source(config, fqn);
-                Configuration base = baseOf(tx, source, extensionProject, baseNamespace, baseName, projectName);
+                Configuration base = baseOf(tx, extensionProject, baseNamespace, baseName, projectName);
                 checkDestination(config, source, newName, projectName, base, baseName);
                 MetadataClonePlan current = MetadataClonePlan.capture(ctx.project, model, config, source,
                     newName, transfer, fs, false, extensionProject, base, baseName);
@@ -434,21 +433,23 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
     }
 
     /**
-     * The base configuration of an extension project, read in {@code tx}; {@code null} when the clone does not need it
-     * (outside an extension, or for a kind whose name rules do not look at the base).
+     * The base configuration of an extension project, read in {@code tx}; {@code null} outside an extension. A clone
+     * of any kind inside an extension needs it: the extension inherits the base's objects, so the clone's name is
+     * checked against them like a clone written into the extension from another project.
      */
-    private static Configuration baseOf(IBmTransaction tx, MdObject source, boolean extensionProject,
-        String baseNamespace, String baseName, String projectName)
+    static Configuration baseOf(IBmTransaction tx, boolean extensionProject, String baseNamespace,
+        String baseName, String projectName)
     {
-        if (!extensionProject || !(source instanceof FunctionalOption))
+        if (!extensionProject)
         {
             return null;
         }
         if (baseNamespace == null)
         {
             throw new MetadataClonePlan.Refusal("Extension '" + projectName + "' has no loaded base configuration "
-                + "project, so a FunctionalOption name cannot be checked against its session parameters. Import or "
-                + "open the base project, wait for list_projects to report it ready, then preview again.");
+                + "project, so the clone's name cannot be checked against the objects the extension inherits from "
+                + "it. Import or open the base project, wait for list_projects to report it ready, then preview "
+                + "again.");
         }
         return MetadataCloneDestination.source(tx, baseNamespace, baseName);
     }

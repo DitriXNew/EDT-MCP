@@ -314,6 +314,136 @@ public class MetadataClonePlanTest
         }
     }
 
+    /**
+     * Codex review of #1090 (round 2): a clone inside an extension gets an own object, and the extension inherits
+     * every base object, so a name the base uses for the kind is a clash there as it is for a clone written into
+     * the extension from another project. The rule is one for every kind, old and new.
+     */
+    @Test
+    public void aCloneInsideAnExtensionCannotRepeatAnUnadoptedBaseNameOfItsKind()
+    {
+        for (EClass kind : List.of(MdClassPackage.Literals.COMMON_TEMPLATE, MdClassPackage.Literals.COMMON_COMMAND,
+            MdClassPackage.Literals.FUNCTIONAL_OPTION, MdClassPackage.Literals.CATALOG))
+        {
+            String type = kind.getName();
+            Configuration extension = MdClassFactory.eINSTANCE.createConfiguration();
+            Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+            MdObject source = named(extension, kind, "ext_Own");
+            named(base, kind, "BaseOnly");
+
+            // An explicit name, compared case-insensitively like every other name.
+            String explicit = baseRefusal(extension, source, "baseonly", base);
+            assertTrue(explicit, explicit.startsWith(type + ".baseonly exists in 'Main', the base configuration of "
+                + "extension 'Ext', and the extension has not adopted it"));
+            assertTrue(explicit, explicit.contains("Choose another newName."));
+            assertTrue(explicit, explicit.contains("adopt_metadata_object"));
+
+            // The name EDT generates: ext_Own is taken by the source, so EDT would pick ext_Own1.
+            named(base, kind, "ext_Own1");
+            String generated = baseRefusal(extension, source, null, base);
+            assertTrue(generated, generated.startsWith(type + ".ext_Own1, the name EDT would pick for the clone, "
+                + "exists in 'Main', the base configuration of extension 'Ext'"));
+            assertTrue(generated, generated.contains("Pass a newName that is unused there."));
+
+            // A free name passes; so does the same name in a configuration project, which has no base.
+            MetadataClonePlan.checkName(extension, source, "ext_Free", "Ext", base, "Main");
+            MetadataClonePlan.checkName(extension, source, "BaseOnly", "Ext", null, null);
+            MetadataClonePlan.checkName(extension, source, null, "Ext", null, null);
+            MetadataClonePlan.checkName(extension, source, "BaseOnly");
+
+            // A base object the extension adopted is the extension's own collection's business: it is found there.
+            named(extension, kind, "BaseOnly");
+            try
+            {
+                MetadataClonePlan.checkName(extension, source, "BaseOnly", "Ext", base, "Main");
+                fail(type + ": an adopted name is taken in the extension itself");
+            }
+            catch (MetadataClonePlan.Refusal unexpected)
+            {
+                throw new AssertionError(type + ": the extension's own collection answers first", unexpected);
+            }
+            catch (IllegalArgumentException expected)
+            {
+                assertTrue(expected.getMessage(),
+                    expected.getMessage().contains("newName 'BaseOnly' is already taken"));
+            }
+        }
+    }
+
+    /** The base is asked about the clone's kind only: another kind may carry the same name there. */
+    @Test
+    public void aBaseObjectOfAnotherKindDoesNotTakeTheNameOfACloneInsideAnExtension()
+    {
+        Configuration extension = MdClassFactory.eINSTANCE.createConfiguration();
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        MdObject command = named(extension, MdClassPackage.Literals.COMMON_COMMAND, "ext_Open");
+        named(base, MdClassPackage.Literals.COMMON_TEMPLATE, "Print");
+        named(base, MdClassPackage.Literals.CATALOG, "ext_Open1");
+        MetadataClonePlan.checkName(extension, command, "Print", "Ext", base, "Main");
+        MetadataClonePlan.checkName(extension, command, null, "Ext", base, "Main");
+        assertNull(MetadataClonePlan.baseNameClash(base, command, "Print", "Ext", "Main", false, "Advice."));
+        assertNull(MetadataClonePlan.baseNameClash(null, command, "Print", "Ext", null, false, "Advice."));
+        // Unknown project names do not break the text.
+        named(base, MdClassPackage.Literals.COMMON_COMMAND, "Print");
+        String unnamed = MetadataClonePlan.baseNameClash(base, command, "Print", null, null, false, "Advice.");
+        assertTrue(unnamed, unnamed.startsWith("CommonCommand.Print exists in the base configuration of extension, "
+            + "and the extension has not adopted it"));
+        assertTrue(unnamed, unnamed.contains(" Advice. "));
+    }
+
+    /** The preview and the write path both go through capture: the base it is given reaches the name rule. */
+    @Test
+    public void captureInsideAnExtensionRefusesABaseNameOfTheKindBeforeAnythingElse() throws Exception
+    {
+        MetadataCloneFilesFixture fixture = new MetadataCloneFilesFixture();
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        named(base, MdClassPackage.Literals.CATALOG, "BaseOnly");
+        named(base, MdClassPackage.Literals.CATALOG, "Source1");
+        for (String newName : new String[] { "BaseOnly", null })
+        {
+            try
+            {
+                MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config, fixture.source, newName,
+                    List.of(), fixture.fs, false, true, base, "Main");
+                fail("The base configuration has a catalog of that name: " + newName);
+            }
+            catch (MetadataClonePlan.Refusal expected)
+            {
+                assertTrue(expected.getMessage(), expected.getMessage().contains(newName == null
+                    ? "Catalog.Source1, the name EDT would pick for the clone, exists in 'Main'"
+                    : "Catalog.BaseOnly exists in 'Main'"));
+            }
+        }
+        verifyZeroInteractions(fixture.fs);
+        assertNotNull("A name the base does not use passes", MetadataClonePlan.capture(fixture.project,
+            fixture.model, fixture.config, fixture.source, "Copy", List.of(), fixture.fs, false, true, base, "Main"));
+        assertNotNull("Without a base (a configuration project) the name is free", MetadataClonePlan.capture(
+            fixture.project, fixture.model, fixture.config, fixture.source, "BaseOnly", List.of(), fixture.fs, false));
+    }
+
+    private static String baseRefusal(Configuration extension, MdObject source, String newName, Configuration base)
+    {
+        try
+        {
+            MetadataClonePlan.checkName(extension, source, newName, "Ext", base, "Main");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            return expected.getMessage();
+        }
+        throw new AssertionError(source.eClass().getName() + ": a base name of the kind must be refused: " + newName);
+    }
+
+    /** A named object of {@code kind} in the collection of {@code config} that owns the kind. */
+    @SuppressWarnings("unchecked")
+    private static MdObject named(Configuration config, EClass kind, String name)
+    {
+        MdObject object = (MdObject)MdClassFactory.eINSTANCE.create(kind);
+        object.eSet(kind.getEStructuralFeature("name"), name);
+        ((List<EObject>)config.eGet(MetadataClonePlan.collection(config, object))).add(object);
+        return object;
+    }
+
     /** Codex review of #1090: without newName the checks run on the name EDT generates. */
     @Test
     public void edtsGeneratedCloneNameFollowsItsAlgorithm()

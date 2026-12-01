@@ -404,6 +404,49 @@ public class MetadataCloneKindsTest
             .startsWith("FunctionalOption.Premium: the clone keeps 1 content item(s)"));
     }
 
+    /**
+     * Codex review of #1090 (round 2): what follows from the clone living next to its source applies whenever the
+     * clone's project sees the source - also when the source is inherited from the base configuration.
+     */
+    @Test
+    public void aSourceInheritedFromTheBaseKeepsTheSideBySideWarningsAndSaysWhereItIs()
+    {
+        String note = "The source stays in 'Main'.";
+        CommonCommand command = MdClassFactory.eINSTANCE.createCommonCommand();
+        command.setName("Open");
+        TypeDescription types = McoreFactory.eINSTANCE.createTypeDescription();
+        types.getTypes().add(proxy(McorePackage.Literals.TYPE, "unresolved:/Catalog.Goods"));
+        command.setCommandParameterType(types);
+        FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        option.getContent().add(proxy(MdClassPackage.Literals.CATALOG, "unresolved:/Catalog.Goods"));
+        ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
+        job.setName("Nightly");
+        job.setUse(true);
+
+        for (MdObject source : List.of(command, option))
+        {
+            String same = MetadataClonePlan.kindWarningsFor(source, true).get(0);
+            assertEquals("The same-project text is the two-argument one", List.of(same),
+                MetadataClonePlan.kindWarningsFor(source, true, null));
+            assertEquals("An inherited source keeps the consequence and names its place", List.of(same + " " + note),
+                MetadataClonePlan.kindWarningsFor(source, true, note));
+            assertTrue("A project that does not see the source has no such consequence",
+                MetadataClonePlan.kindWarningsFor(source, false, null).isEmpty());
+            assertTrue("The note alone never makes the source visible",
+                MetadataClonePlan.kindWarningsFor(source, false, note).isEmpty());
+        }
+        assertTrue(MetadataClonePlan.kindWarningsFor(command, true, note).get(0).contains("next to the source"));
+        assertTrue(MetadataClonePlan.kindWarningsFor(option, true, note).get(0).contains("the same storage"));
+        // A consequence that does not depend on the two living side by side is the same everywhere.
+        assertEquals(MetadataClonePlan.kindWarningsFor(job), MetadataClonePlan.kindWarningsFor(job, true, note));
+        assertEquals(MetadataClonePlan.kindWarningsFor(job), MetadataClonePlan.kindWarningsFor(job, false, null));
+        var template = MdClassFactory.eINSTANCE.createCommonTemplate();
+        template.setName("PrintForm");
+        assertTrue("A template has no side-by-side consequence",
+            MetadataClonePlan.kindWarningsFor(template, true, note).isEmpty());
+    }
+
     @SuppressWarnings("unchecked")
     private static <T extends org.eclipse.emf.ecore.EObject> T proxy(EClass type, String uri)
     {

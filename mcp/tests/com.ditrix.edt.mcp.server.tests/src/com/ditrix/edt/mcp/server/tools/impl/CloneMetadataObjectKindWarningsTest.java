@@ -146,6 +146,36 @@ public class CloneMetadataObjectKindWarningsTest
             List.of(), fs, false, true, base, "Main"));
     }
 
+    /**
+     * Codex review of #1090 (round 2): a clone of ANY kind inside an extension reads the base configuration, because
+     * the clone's name is checked against what the extension inherits; a configuration project reads nothing.
+     */
+    @Test
+    public void aCloneInsideAnExtensionReadsTheBaseConfigurationWhateverTheKind()
+    {
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.bm.core.IBmTransaction tx = mock(com._1c.g5.v8.bm.core.IBmTransaction.class);
+        when(tx.getObjectByUri(com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("BaseNs", "Configuration")))
+            .thenReturn((com._1c.g5.v8.bm.core.IBmObject)base);
+        assertSame(base, CloneMetadataObjectTool.baseOf(tx, true, "BaseNs", "Main", "Ext"));
+
+        com._1c.g5.v8.bm.core.IBmTransaction untouched = mock(com._1c.g5.v8.bm.core.IBmTransaction.class);
+        assertNull("A configuration project has no base", CloneMetadataObjectTool.baseOf(untouched, false, "BaseNs",
+            "Main", "Main"));
+        try
+        {
+            CloneMetadataObjectTool.baseOf(untouched, true, null, "Main", "Ext");
+            fail("Without the base the inherited names cannot be checked");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            String message = expected.getMessage();
+            assertTrue(message, message.contains("Extension 'Ext' has no loaded base configuration project"));
+            assertTrue(message, message.contains("list_projects"));
+        }
+        verifyZeroInteractions(untouched);
+    }
+
     /** Review #940: a partial apply may leave the clone in place, so its kind warning must survive. */
     @Test
     public void partialApplyAfterCommitKeepsTheApplyWarning()

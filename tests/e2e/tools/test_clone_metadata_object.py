@@ -1267,8 +1267,9 @@ def _adopt(fqn, ctx):
 @e2e_test(tool="clone_metadata_object", kind="write-metadata")
 def test_clone_common_command_into_the_extension_keeps_module_group_and_parameter_type():
     """A command whose command group and parameter type the extension has (adopted first, as the refusal
-    advises) clones into the extension as an own object: the module is copied byte for byte, the group and
-    the parameter type resolve there, and the same-project "appears next to the source" warning is absent."""
+    advises) clones into the extension as an own object: the module is copied byte for byte, and the group and
+    the parameter type resolve there. The source project is the BASE of that extension, which inherits the
+    source command: the "appears next to the source" warning of a same-project clone applies and says so."""
     def body():
         source = "CommonCommand.E2ECrossCmdOk"
         module = "CommonCommands/E2ECrossCmdOk/CommandModule.bsl"
@@ -1288,9 +1289,14 @@ def test_clone_common_command_into_the_extension_keeps_module_group_and_paramete
         preview = _settled_cross_preview(PROJECT, **scope)
         assert preview["selectedTransfers"] == [], preview
         assert all(row["transferSupport"] == "reportedOnly" for row in preview["incomingRelations"]), preview
-        assert "next to the source" not in preview["warning"], "the same-project warning does not apply: %r" % preview
+        # The extension inherits its base's command, so the clone does appear next to its source there.
+        inherited = "The source stays in '%s', the base configuration that extension '%s' inherits" % (
+            PROJECT, TESTS_PROJECT)
+        assert "has commandParameterType 1 type(s)" in preview["warning"], preview
+        assert "next to the source" in preview["warning"] and inherited in preview["warning"], preview
         data = _cross_apply(PROJECT, preview, TESTS_PROJECT, **scope)
         assert data["fqn"] == "CommonCommand.tests_E2ECrossCmdOk", data
+        assert "next to the source" in data["warning"] and inherited in data["warning"], data
         _assert_source_unchanged(source_before, "a clone into the extension must not touch the source project")
         assert _read_bytes("src/" + module) == source_bytes, "the source module is unchanged"
 
@@ -1313,8 +1319,10 @@ def test_clone_common_command_into_the_extension_keeps_module_group_and_paramete
 @e2e_test(tool="clone_metadata_object", kind="write-metadata")
 def test_clone_functional_option_into_the_extension_keeps_location_and_content():
     """An option whose storage constant the extension adopted clones into the extension with its location
-    and its content (the adopted Catalog.Catalog). A name that only the BASE configuration uses for a
-    session parameter is refused first: the extension inherits that parameter."""
+    and its content (the adopted Catalog.Catalog). The extension inherits what its BASE has: a name the base
+    uses for a session parameter, or for another option it has not adopted, is refused - for a clone from the
+    base and for a clone inside the extension alike - and the clone shares its storage with the source option
+    the extension inherits, so the shared-storage warning of a same-project clone applies."""
     def body():
         source = "FunctionalOption.E2EFoOk"
         _seed(("create_metadata", {"fqn": "Constant.E2EFoOkFlag"}, "seed storage constant"),
@@ -1334,13 +1342,22 @@ def test_clone_functional_option_into_the_extension_keeps_location_and_content()
         assert_error_quality(message, names=["FunctionalOption.SessionParameter", "SessionParameter.SessionParameter",
                                              "base configuration", TESTS_PROJECT], suggests=["newName"])
         assert "resync_to_disk" not in message, message
+        # Without newName the clone keeps the source name, which is a base name the extension has not adopted.
+        kept = assert_error(_cross(PROJECT, fqn=source, targetProjectName=TESTS_PROJECT),
+                            "the source name is an unadopted base name of the kind")
+        assert_error_quality(kept, names=[source, PROJECT, "base configuration", "has not adopted"],
+                             suggests=["newName", "adopt_metadata_object"])
         assert _ext_state() == extension_before, "the refusal writes nothing into the extension"
 
         scope = {"fqn": source, "newName": "tests_E2EFoOk", "targetProjectName": TESTS_PROJECT}
         preview = _settled_cross_preview(PROJECT, **scope)
-        assert "same storage" not in preview["warning"], "the same-project warning does not apply: %r" % preview
+        # The extension inherits the base option, so the clone and its source do read the same storage there.
+        inherited = "The source stays in '%s', the base configuration that extension '%s' inherits" % (
+            PROJECT, TESTS_PROJECT)
+        assert "same storage" in preview["warning"] and inherited in preview["warning"], preview
         data = _cross_apply(PROJECT, preview, TESTS_PROJECT, **scope)
         assert data["fqn"] == "FunctionalOption.tests_E2EFoOk", data
+        assert "same storage" in data["warning"] and inherited in data["warning"], data
         _assert_source_unchanged(source_before, "a clone into the extension must not touch the source project")
         assert _read_bytes("src/FunctionalOptions/E2EFoOk/E2EFoOk.mdo") == source_bytes, "the source is unchanged"
 
@@ -1355,4 +1372,16 @@ def test_clone_functional_option_into_the_extension_keeps_location_and_content()
         details = _ext_details("FunctionalOption.tests_E2EFoOk")
         assert_contains(details, "Constant.E2EFoOkFlag", "location read back from the extension")
         assert_contains(details, "Catalog.Catalog", "content read back from the extension")
+
+        # A clone INSIDE the extension: the base's FunctionalOption.E2EFoOk is inherited, not adopted, so an
+        # own object of the extension must not take its name - the refusal the clone from the base got above.
+        settle_or_fail("the base-name refusal inside the extension")
+        extension_after = _ext_state()
+        inside = assert_error(_ext_clone(fqn="FunctionalOption.tests_E2EFoOk", newName="E2EFoOk"),
+                              "a base name of the kind for a clone inside the extension")
+        assert_error_quality(inside, names=[source, PROJECT, "base configuration", "has not adopted"],
+                             suggests=["newName", "adopt_metadata_object"])
+        assert "resync_to_disk" not in inside, "a taken base name is final, not a stale source: " + inside
+        assert _ext_state() == extension_after, "the refusal writes nothing into the extension"
+        _assert_source_unchanged(source_before, "a refused clone inside the extension must not touch the base")
     _restoring_extension("a cross-project option clone", body)
