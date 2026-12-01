@@ -2,7 +2,6 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -80,25 +79,18 @@ public final class RenameEditorGuard
             affected.add(project);
             affected.addAll(alreadyDiscovered);
             affected.addAll(dependents);
-            var dirty = new ArrayList<String>();
-            for (IProject item : affected)
-            {
-                var model = findModel.apply(item);
-                if (model == null)
-                {
-                    return new Verification(List.of(),
-                        UNVERIFIED + " Unverified project: '" + item.getName() + "'."); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-                // The native planner calls save() on these contexts before loading contributors.
-                if (model.getAllLocalContexts().stream().anyMatch(context -> context.isDirty()))
-                {
-                    dirty.add("'" + item.getName() + "'"); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-            }
-            if (!dirty.isEmpty())
+            // The native planner calls save() on these contexts before loading contributors.
+            var inspected = UnsavedModelContexts.inspect(affected, findModel);
+            if (!inspected.isVerified())
             {
                 return new Verification(List.of(),
-                    "Open EDT editors have unsaved changes in " + String.join(", ", dirty.stream().sorted().toList()) //$NON-NLS-1$ //$NON-NLS-2$
+                    UNVERIFIED + " Unverified project: '" + inspected.unverifiedProject() + "'."); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            if (!inspected.dirtyProjects().isEmpty())
+            {
+                return new Verification(List.of(),
+                    "Open EDT editors have unsaved changes in " //$NON-NLS-1$
+                    + String.join(", ", inspected.dirtyProjects().stream().map(name -> "'" + name + "'").toList()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + ". Building the rename would make EDT save them without asking, so nothing was renamed or saved. " //$NON-NLS-1$
                     + "Save or discard those edits in EDT, then retry."); //$NON-NLS-1$
             }

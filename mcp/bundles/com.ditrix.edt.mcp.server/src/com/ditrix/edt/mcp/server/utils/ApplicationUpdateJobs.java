@@ -2,6 +2,7 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -41,6 +42,32 @@ public final class ApplicationUpdateJobs
             return id;
         }
         running.remove(target);
+        return null;
+    }
+
+    /**
+     * Returns the id of a live update job whose effective project is any of {@code projects}, or null.
+     * Jobs are keyed by the effective project (the base project when an extension inherits its applications).
+     */
+    public synchronized String runningJobIdForAnyProject(Collection<String> projects)
+    {
+        if (projects == null || projects.isEmpty())
+        {
+            return null;
+        }
+        for (Map.Entry<Target, String> entry : new java.util.ArrayList<>(running.entrySet()))
+        {
+            if (!projects.contains(entry.getKey().project()))
+            {
+                continue;
+            }
+            JobSnapshot snapshot = jobs.get(entry.getValue());
+            if (snapshot != null && (snapshot.getStatus() == BackgroundJobs.Status.RUNNING || snapshot.isClaimed()))
+            {
+                return entry.getValue();
+            }
+            running.remove(entry.getKey());
+        }
         return null;
     }
 
