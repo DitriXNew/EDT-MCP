@@ -2094,15 +2094,17 @@ public final class LaunchLifecycleUtils
         }
         Activator.logInfo("Pre-launch DB update: application=" + applicationId //$NON-NLS-1$
             + ", stateBefore=" + stateBefore); //$NON-NLS-1$
-        // THE choke point of every pre-launch DB update: this one call can raise three
+        // THE choke point of every pre-launch DB update: the platform update call can raise three
         // different blocking EDT modals on the UI thread - "Application update",
         // "Restructure data" and, when the infobase was changed outside EDT, "Infobase
         // configuration changes". Nothing presses them in an unattended run, so the worker
         // thread waits inside Display.syncCall forever: no launch, no report, no client,
         // until the tool times out. Arming HERE - rather than at each caller - covers every
         // path that reaches the update (launch's preflight and the YAXUnit auto-chain's
-        // finalizeFreshLaunchPrep alike), which is exactly how this slipped through before:
-        // only the launch itself was armed, never the update that precedes it.
+        // finalizeFreshLaunchPrep alike). The arm is held for the platform update call ONLY
+        // (UpdateArmingGuard): the server pre-flight, a recovery stop and the reads before a
+        // retry wait for other things, and the armed matchers answer by title, so they would
+        // also answer a dialog some other operation raised meanwhile.
         ApplicationUpdateState after;
         // EDT's conflict modal names the INFOBASE it is about; passing that name makes the
         // auto-press ATTRIBUTABLE (a conflict dialog for some other infobase is cancelled, never
@@ -2113,13 +2115,15 @@ public final class LaunchLifecycleUtils
         try (LaunchUpdateDialogAutoConfirmer.ConflictWatch watch =
             LaunchUpdateDialogAutoConfirmer.beginConflictWatch(infobaseName))
         {
-            boolean autoConfirmerArmed = LaunchUpdateDialogAutoConfirmer.arm(true, false, true,
-                policy, infobaseName);
+            UpdateArmingGuard armingGuard = new UpdateArmingGuard(
+                () -> LaunchUpdateDialogAutoConfirmer.arm(true, false, true, policy, infobaseName),
+                () -> LaunchUpdateDialogAutoConfirmer.disarm(true, false, true, policy, infobaseName));
             try
             {
                 after = StandaloneServerStateRecovery.updateWithRecovery(appManager,
                     application.getProject(), application, applicationId,
-                    ApplicationUpdateType.INCREMENTAL, context, new NullProgressMonitor());
+                    ApplicationUpdateType.INCREMENTAL, context, new NullProgressMonitor(),
+                    armingGuard);
             }
             catch (ApplicationException ex)
             {
@@ -2144,10 +2148,8 @@ public final class LaunchLifecycleUtils
             }
             finally
             {
-                if (autoConfirmerArmed)
-                {
-                    LaunchUpdateDialogAutoConfirmer.disarm(true, false, true, policy, infobaseName);
-                }
+                // A backstop: every attempt already disarmed when it ended (attemptFinished).
+                armingGuard.suspend();
             }
             // Same as the catch above, for the path where the cancelled server start lets update()
             // return a (cached, therefore meaningless) state rather than throwing.
@@ -2192,6 +2194,71 @@ public final class LaunchLifecycleUtils
             return Optional.empty();
         }
         return Optional.of(staleInfobaseError(after));
+    }
+
+    /**
+     * The {@link StandaloneServerStateRecovery.AttemptGuard} of the pre-launch update: it asks nothing
+     * of the target and only owns the dialog auto-confirmer, which it arms exactly for one platform
+     * update attempt.
+     *
+     * <ul>
+     *   <li>{@link #preflightRefusalOrNull()} arms nothing (the pre-flight waits for a server).</li>
+     *   <li>{@link #refusalOrNull()} arms, immediately before the attempt; the retry after a recovery
+     *       stop arms again.</li>
+     *   <li>{@link #attemptFinished()} disarms as soon as the platform update returned or threw.</li>
+     * </ul>
+     *
+     * <p>Balance: {@code arm} returns {@code true} (one disarm is owed, paid once by {@link #suspend()}),
+     * {@code false} (nothing was armed) or throws with nothing armed (it is atomic). The caller's
+     * {@code finally} calls {@link #suspend()} as a backstop; it is a no-op once the arm is paid.
+     */
+    static final class UpdateArmingGuard implements StandaloneServerStateRecovery.AttemptGuard
+    {
+        private final BooleanSupplier arm;
+        private final Runnable disarm;
+        private boolean armed;
+
+        /**
+         * @param arm arms the auto-confirmer; {@code true} when a matching disarm is owed
+         * @param disarm the matching disarm; must not throw
+         */
+        UpdateArmingGuard(BooleanSupplier arm, Runnable disarm)
+        {
+            this.arm = arm;
+            this.disarm = disarm;
+        }
+
+        @Override
+        public String preflightRefusalOrNull()
+        {
+            suspend();
+            return null;
+        }
+
+        @Override
+        public String refusalOrNull()
+        {
+            suspend();
+            // An arm that throws armed nothing (it is atomic), so nothing is owed for it.
+            armed = arm.getAsBoolean();
+            return null;
+        }
+
+        @Override
+        public void attemptFinished()
+        {
+            suspend();
+        }
+
+        /** Disarms when an arm is held. Idempotent: the arm is given up before the disarm runs. */
+        void suspend()
+        {
+            if (armed)
+            {
+                armed = false;
+                disarm.run();
+            }
+        }
     }
 
     /**
