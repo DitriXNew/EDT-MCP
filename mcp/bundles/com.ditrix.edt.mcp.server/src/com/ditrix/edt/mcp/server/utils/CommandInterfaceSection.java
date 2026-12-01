@@ -317,6 +317,13 @@ public final class CommandInterfaceSection
         /** The actionable error, or {@code null} on success. */
         public final String error;
         /**
+         * Whether the section is an adopted one of a configuration extension whose owner's command interface
+         * is Extended already, or is switched to it by the write. The answer to such a plan reports that
+         * state whatever the plan changes, also when it changes nothing; {@code false} for a section of the
+         * project's own.
+         */
+        public final boolean adopted;
+        /**
          * Whether the write is still needed with an empty plan: the adopted owner's command interface is
          * not yet Extended, so the platform ignores what the section stores until the write marks it.
          */
@@ -324,20 +331,34 @@ public final class CommandInterfaceSection
 
         private PlanResult(Plan plan, String error)
         {
-            this(plan, error, false);
+            this(plan, error, false, false);
         }
 
-        private PlanResult(Plan plan, String error, boolean stateWrite)
+        private PlanResult(Plan plan, String error, boolean adopted, boolean stateWrite)
         {
             this.plan = plan;
             this.error = error;
+            this.adopted = adopted;
             this.stateWrite = stateWrite;
         }
 
-        /** @return this plan, which changes nothing in the section, flagged as needing the state write */
-        PlanResult withStateWrite()
+        /**
+         * @param ownerExtended whether the owner's command interface is Extended already; when it is not, a
+         *     plan that changes nothing in the section is flagged as still needing the state write
+         * @return this plan as the plan of an adopted section
+         */
+        PlanResult forAdoptedSection(boolean ownerExtended)
         {
-            return new PlanResult(plan, error, true);
+            return new PlanResult(plan, error, true, !ownerExtended && plan != null && plan.isEmpty());
+        }
+
+        /**
+         * @return whether the write has something to do: the plan changes the section, or the owner's state
+         *     still has to be switched. Without an error only.
+         */
+        boolean needsWrite()
+        {
+            return !plan.isEmpty() || stateWrite;
         }
     }
 

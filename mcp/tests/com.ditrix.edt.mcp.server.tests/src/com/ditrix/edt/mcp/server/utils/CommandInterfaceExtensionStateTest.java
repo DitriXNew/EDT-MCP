@@ -241,6 +241,8 @@ public class CommandInterfaceExtensionStateTest
         assertNull(result.error, result.error);
         assertTrue(result.plan.isEmpty());
         assertTrue(result.stateWrite);
+        assertTrue(result.adopted);
+        assertTrue("the write is opened for the state alone", result.needsWrite()); //$NON-NLS-1$
         // Read-only: the switch itself happens inside the write.
         verify(access, never()).setPropertyState(any(), any(), any());
     }
@@ -254,6 +256,9 @@ public class CommandInterfaceExtensionStateTest
         assertNull(result.error, result.error);
         assertTrue(result.plan.isEmpty());
         assertFalse(result.stateWrite);
+        assertFalse("nothing to write, so no write is opened", result.needsWrite()); //$NON-NLS-1$
+        // PR #1087: the answer to this no-op takes "adopted, already Extended" from here, as nothing is applied.
+        assertTrue(result.adopted);
     }
 
     @Test
@@ -266,5 +271,37 @@ public class CommandInterfaceExtensionStateTest
         assertNull(result.error, result.error);
         assertFalse(result.plan.isEmpty());
         assertFalse(result.stateWrite);
+        assertTrue(result.adopted);
+        assertTrue(result.needsWrite());
+    }
+
+    @Test
+    public void testAChangingPlanOfAnExtendedOwnerIsAnAdoptedSectionsToo()
+    {
+        state(MdPropertyState.EXTENDED);
+        PlanResult result = CommandInterfaceSupport.adoptedPlanResult(
+            planOf("[{command:'CommonCommand.Print', visible:false}]"), owner, FEATURE, ext, SECTION); //$NON-NLS-1$
+
+        assertNull(result.error, result.error);
+        assertTrue(result.adopted);
+        assertFalse(result.stateWrite);
+        assertTrue(result.needsWrite());
+    }
+
+    @Test
+    public void testAPlanOfASectionOfTheProjectsOwnCarriesNoState()
+    {
+        PlanResult plain = planOf(NO_OP);
+        assertFalse(plain.adopted);
+        assertFalse(plain.stateWrite);
+        assertFalse(plain.needsWrite());
+
+        // An owner the state decision does not take for an adopted one has no state to switch or to report.
+        owner.setObjectBelonging(ObjectBelonging.NATIVE);
+        PlanResult result = CommandInterfaceSupport.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext, SECTION);
+        assertNull(result.error, result.error);
+        assertFalse(result.adopted);
+        assertFalse(result.stateWrite);
+        verifyZeroInteractions(access);
     }
 }

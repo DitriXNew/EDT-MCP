@@ -12,9 +12,12 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.Test;
 
@@ -28,14 +31,20 @@ import com.google.gson.JsonParser;
 
 /**
  * Tests for the command-interface surface of {@link ModifyMetadataTool} (issue #666): the declared
- * {@code commands} payload, its refusals, the success shape, and the answer to a write that committed but
- * could not be read back (issue #1049).
+ * {@code commands} payload, its refusals, the success shape, the answer to a write that committed but
+ * could not be read back, and the members every answer carries whichever path the edit took (issue #1049).
  */
 public class ModifyMetadataCommandInterfaceTest
 {
     private static final String OWNER = CommandInterfaceTestEdits.OWNER;
 
     private static final String SECTION = CommandInterfaceTestEdits.SECTION_FQN;
+
+    /** What every answer about an edit says, whichever path the edit took; a refusal has none of them. */
+    private static final String[] EDIT_MEMBERS = { "fqn", "commands", "persisted" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    /** What every such answer adds for an adopted section of an extension, and never for an own one. */
+    private static final String[] STATE_MEMBERS = { "extensionState", "stateSwitched" }; //$NON-NLS-1$ //$NON-NLS-2$
 
     @Test
     public void testSchemaDeclaresCommandsAsAnOptionalPayload()
@@ -197,6 +206,161 @@ public class ModifyMetadataCommandInterfaceTest
     }
 
     @Test
+    public void testANoOpOfAnAdoptedSectionStillReportsItsState()
+    {
+        // PR #1087: the owner is Extended already and every entry asks for what the section has, so the edit
+        // returns from its read, without a write and without anything applied to take the state from.
+        CommandInterfaceTestEdits.Run run = CommandInterfaceTestEdits.showPrintInAnAdoptedSection(true, true);
+        assertNull(run.thrown);
+        assertTrue("nothing to write opens no write", run.events.isEmpty()); //$NON-NLS-1$
+
+        JsonObject result = answer(run);
+        assertTrue(result.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("unchanged", result.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(SECTION, result.get("fqn").getAsString()); //$NON-NLS-1$
+        assertEquals("Extended", result.get("extensionState").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("stateSwitched is reported, as false, not left out", result.has("stateSwitched")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(result.get("stateSwitched").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(result.get("persisted").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("{\"visibility\":0,\"placement\":0,\"order\":0}", result.get("commands").toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("[\"CommonCommand.Print\"]", result.get("unchanged").toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(result.get("stored")); //$NON-NLS-1$
+        assertNull(result.get("mutationCommitted")); //$NON-NLS-1$
+        assertEquals("Nothing to change in Subsystem.Sales.CommandInterface: every entry requested what the " //$NON-NLS-1$
+            + "section already has", result.get("message").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testANoOpFoundInsideTheWriteIsAnsweredAsTheOneFoundInTheRead()
+    {
+        // The read still saw the owner in None and opened the write for the state; by then it is Extended.
+        CommandInterfaceTestEdits.Run inWrite = CommandInterfaceTestEdits.showPrintInAnAdoptedSection(false, true);
+        assertNull(inWrite.thrown);
+        assertEquals("the write was opened and applied nothing", //$NON-NLS-1$
+            Collections.singletonList(CommandInterfaceTestEdits.COMMIT), inWrite.events);
+
+        JsonObject result = answer(inWrite);
+        assertEquals("unchanged", result.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Extended", result.get("extensionState").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(result.get("stateSwitched").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(result.get("persisted").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("the same answer whichever transaction found there was nothing to do", //$NON-NLS-1$
+            answer(CommandInterfaceTestEdits.showPrintInAnAdoptedSection(true, true)), result);
+    }
+
+    @Test
+    public void testAStateOnlyWriteThroughTheEditAnswersModifiedWithTheStateSwitched()
+    {
+        CommandInterfaceTestEdits.Run run = CommandInterfaceTestEdits.showPrintInAnAdoptedSection(false, false);
+        assertNull(run.thrown);
+        assertEquals("the owner alone is exported, and nothing is read back", //$NON-NLS-1$
+            Arrays.asList(CommandInterfaceTestEdits.APPLY, CommandInterfaceTestEdits.COMMIT,
+                CommandInterfaceTestEdits.export(OWNER)),
+            run.events);
+
+        JsonObject result = answer(run);
+        assertTrue(result.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("modified", result.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Extended", result.get("extensionState").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result.get("stateSwitched").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(result.get("persisted").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("{\"visibility\":0,\"placement\":0,\"order\":0}", result.get("commands").toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("[\"CommonCommand.Print\"]", result.get("unchanged").toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(result.get("stored")); //$NON-NLS-1$
+        assertTrue(result.get("message").getAsString() //$NON-NLS-1$
+            .startsWith("Marked the command interface of Subsystem.Sales Extended: ")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testANoOpOfAnOwnSectionHasNoStateFields()
+    {
+        CommandInterfaceTestEdits.Run run = CommandInterfaceTestEdits.showPrintInAnOwnSection();
+        assertNull(run.thrown);
+        assertTrue("nothing to write opens no write", run.events.isEmpty()); //$NON-NLS-1$
+
+        JsonObject result = answer(run);
+        assertTrue(result.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("unchanged", result.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(result.get("persisted").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("[\"CommonCommand.Print\"]", result.get("unchanged").toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("a section of the project's own has no state", result.has("extensionState")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(result.has("stateSwitched")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testResultOfAnAdoptedSectionAlreadyExtendedSaysItWasNotSwitched()
+    {
+        CommandInterfaceSupport.EditResult edit = new CommandInterfaceSupport.EditResult();
+        edit.plan = plan("[{command:'CommonCommand.Print', visible:false}]"); //$NON-NLS-1$
+        edit.writtenFqn = SECTION;
+        edit.extensionState = "Extended"; //$NON-NLS-1$
+        JsonObject result = JsonParser.parseString(ModifyMetadataTool.commandInterfaceAnswer(SECTION, edit))
+            .getAsJsonObject();
+        assertEquals("modified", result.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Extended", result.get("extensionState").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result.has("stateSwitched")); //$NON-NLS-1$
+        assertFalse(result.get("stateSwitched").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("Modified Subsystem.Sales.CommandInterface (visibility: 1, placement: 0, order: 0)", //$NON-NLS-1$
+            result.get("message").getAsString()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testARefusalIsAPlainErrorWithoutTheMembersOfAnEdit()
+    {
+        CommandInterfaceSupport.EditResult edit = new CommandInterfaceSupport.EditResult();
+        edit.error = "commands[0].command 'CommonCommand.Nope' is not in the command interface"; //$NON-NLS-1$
+        JsonObject result = JsonParser.parseString(ModifyMetadataTool.commandInterfaceAnswer(SECTION, edit))
+            .getAsJsonObject();
+        assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals(edit.error, result.get("error").getAsString()); //$NON-NLS-1$
+        assertEquals("nothing was changed, so nothing about a change is reported", //$NON-NLS-1$
+            Set.of("success", "error"), result.keySet()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testEveryAnswerThatIsNotARefusalCarriesTheSameMembersOnEveryPath()
+    {
+        RuntimeException disposed = new IllegalStateException("the model was disposed"); //$NON-NLS-1$
+        Map<String, CommandInterfaceTestEdits.Run> adopted = new LinkedHashMap<>();
+        adopted.put("nothing to write, found in the read", //$NON-NLS-1$
+            CommandInterfaceTestEdits.showPrintInAnAdoptedSection(true, true));
+        adopted.put("nothing to write, found inside the write", //$NON-NLS-1$
+            CommandInterfaceTestEdits.showPrintInAnAdoptedSection(false, true));
+        adopted.put("the state alone", CommandInterfaceTestEdits.showPrintInAnAdoptedSection(false, false)); //$NON-NLS-1$
+        adopted.put("a change", CommandInterfaceTestEdits.hidePrint(OWNER, fqn -> true, null, null)); //$NON-NLS-1$
+        adopted.put("a change that could not be read back", //$NON-NLS-1$
+            CommandInterfaceTestEdits.hidePrint(OWNER, fqn -> true, null, disposed));
+        for (Map.Entry<String, CommandInterfaceTestEdits.Run> path : adopted.entrySet())
+        {
+            JsonObject result = answer(path.getValue());
+            assertMembers(path.getKey(), result, EDIT_MEMBERS, true);
+            assertMembers(path.getKey(), result, STATE_MEMBERS, true);
+            assertEquals(path.getKey(), "Extended", result.get("extensionState").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        Map<String, CommandInterfaceTestEdits.Run> own = new LinkedHashMap<>();
+        own.put("nothing to write", CommandInterfaceTestEdits.showPrintInAnOwnSection()); //$NON-NLS-1$
+        own.put("a change", CommandInterfaceTestEdits.hidePrint(null, fqn -> true, null, null)); //$NON-NLS-1$
+        own.put("a change that could not be read back", //$NON-NLS-1$
+            CommandInterfaceTestEdits.hidePrint(null, fqn -> true, null, disposed));
+        for (Map.Entry<String, CommandInterfaceTestEdits.Run> path : own.entrySet())
+        {
+            JsonObject result = answer(path.getValue());
+            assertMembers(path.getKey(), result, EDIT_MEMBERS, true);
+            assertMembers(path.getKey(), result, STATE_MEMBERS, false);
+        }
+    }
+
+    private static void assertMembers(String path, JsonObject answer, String[] members, boolean present)
+    {
+        for (String member : members)
+        {
+            assertEquals(path + ": " + member + " in " + answer, Boolean.valueOf(present), //$NON-NLS-1$ //$NON-NLS-2$
+                Boolean.valueOf(answer.has(member)));
+        }
+    }
+
+    @Test
     public void testAReadBackThatFailsAfterTheCommitIsAnsweredAsACommittedWrite()
     {
         WriteScope scope = new WriteScope();
@@ -221,6 +385,10 @@ public class ModifyMetadataCommandInterfaceTest
         assertEquals("Extended", result.get("extensionState").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(result.get("stateSwitched").getAsBoolean()); //$NON-NLS-1$
         assertNull("nothing was read back", result.get("stored")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("what the committed plan changed is reported as for a success", //$NON-NLS-1$
+            "{\"visibility\":1,\"placement\":0,\"order\":0}", result.get("commands").toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("the edit's one answer is this one", answer, //$NON-NLS-1$
+            ModifyMetadataTool.commandInterfaceAnswer(SECTION, run.result));
         assertEquals("The change to Subsystem.Sales.CommandInterface was committed, and the section's command " //$NON-NLS-1$
             + "interface was marked Extended in Subsystem.Sales. Its export to disk was submitted for " //$NON-NLS-1$
             + "Subsystem.Sales.CommandInterface, Subsystem.Sales. Only the read-back of what the section now " //$NON-NLS-1$
@@ -261,6 +429,14 @@ public class ModifyMetadataCommandInterfaceTest
         assertNull(result.get("stateSwitched")); //$NON-NLS-1$
         assertTrue(result.get("error").getAsString().startsWith("The change to Subsystem.Sales.CommandInterface " //$NON-NLS-1$ //$NON-NLS-2$
             + "was committed. Its export to disk was submitted for Subsystem.Sales.CommandInterface. ")); //$NON-NLS-1$
+    }
+
+    /** The tool's answer to a run of the edit, whichever path it took. */
+    private static JsonObject answer(CommandInterfaceTestEdits.Run run)
+    {
+        assertNull("the edit itself never throws on these paths", run.thrown); //$NON-NLS-1$
+        return JsonParser.parseString(ModifyMetadataTool.commandInterfaceAnswer(SECTION, run.result))
+            .getAsJsonObject();
     }
 
     private static CommandInterfaceSection.Plan plan(String json)

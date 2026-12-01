@@ -487,6 +487,20 @@ def test_command_interface_of_an_adopted_subsystem_own_command():
                          lambda t: (_row(_groups(t), command) or ("", ""))[1] == "no",
                          "the command hidden in the read-back")
         assert command in _commands_of(_groups(text), "NavigationPanelOrdinary"), text[:1500]
+
+        # The same batch again changes nothing, so nothing is written - and the answer still says the
+        # section is an adopted one whose owner is Extended, as the answer to the write did.
+        before = tree_snapshot(fixture_rel=TESTS_PROJECT_REL)
+        again = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": ADOPTED_SECTION, "commands": [
+            {"command": command, "visible": False, "group": "NavigationPanelOrdinary"}]})
+        assert_ok(again, "repeat the batch the adopted section already has")
+        s = _structured(again, "adopted section no-op")
+        assert s.get("action") == "unchanged" and s.get("unchanged") == [command], s
+        assert s.get("persisted") is False, s
+        assert s.get("extensionState") == "Extended" and s.get("stateSwitched") is False, \
+            "a no-op in an adopted section reports its owner's state like a write does: %r" % (s,)
+        assert_tree_unchanged(before, "a no-op batch in an adopted section must not touch the disk",
+                              fixture_rel=TESTS_PROJECT_REL)
     except E2ECallTimeout:
         raise
     except BaseException:

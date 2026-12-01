@@ -85,20 +85,9 @@ public final class CommandInterfaceTestEdits
     public static Run hidePrint(String switchedOwner, Exporter exporter, RuntimeException applyFailure,
         RuntimeException readBackFailure)
     {
-        Run run = new Run();
         IBmTransaction readTx = mock(IBmTransaction.class);
         IBmTransaction writeTx = mock(IBmTransaction.class);
-        run.model = mock(IBmModel.class);
-        when(run.model.executeReadonlyTask(any())).thenAnswer(inv -> {
-            IBmTask<?> task = inv.getArgument(0);
-            return task.execute(readTx, null);
-        });
-        when(run.model.execute(any())).thenAnswer(inv -> {
-            IBmTask<?> task = inv.getArgument(0);
-            Object result = task.execute(writeTx, null);
-            run.events.add(COMMIT);
-            return result;
-        });
+        Run run = newRun(readTx, writeTx);
         List<JsonObject> entries = new ArrayList<>();
         entries.add(JsonParser.parseString("{command:'CommonCommand.Print', visible:false}").getAsJsonObject()); //$NON-NLS-1$
         CommandInterfaceSection section = CommandInterfaceTestSections.salesSection();
@@ -133,6 +122,85 @@ public final class CommandInterfaceTestEdits
         {
             run.thrown = e;
         }
+        return run;
+    }
+
+    /**
+     * Asks, through the real edit flow, for what the sales section already has - {@code CommonCommand.Print}
+     * visible - in a section of the project's own. Nothing may be applied, exported or read back.
+     *
+     * @return the run
+     */
+    public static Run showPrintInAnOwnSection()
+    {
+        return showPrint(false, false, false);
+    }
+
+    /**
+     * The same batch in an adopted section of an extension, whose owner's command interface is Extended, or
+     * still None, when the batch is planned in the read and when the write plans it again. A write that still
+     * finds None switches the state and does nothing else: the batch changes nothing in the section.
+     *
+     * @param extendedAtRead whether the owner's command interface is Extended when the read plans the batch
+     * @param extendedAtWrite whether it is when the write plans the batch again
+     * @return the run
+     */
+    public static Run showPrintInAnAdoptedSection(boolean extendedAtRead, boolean extendedAtWrite)
+    {
+        return showPrint(true, extendedAtRead, extendedAtWrite);
+    }
+
+    private static Run showPrint(boolean adopted, boolean extendedAtRead, boolean extendedAtWrite)
+    {
+        IBmTransaction readTx = mock(IBmTransaction.class);
+        IBmTransaction writeTx = mock(IBmTransaction.class);
+        Run run = newRun(readTx, writeTx);
+        List<JsonObject> entries = new ArrayList<>();
+        entries.add(JsonParser.parseString("{command:'CommonCommand.Print', visible:true}").getAsJsonObject()); //$NON-NLS-1$
+        CommandInterfaceSection section = CommandInterfaceTestSections.salesSection();
+        try
+        {
+            run.result = CommandInterfaceSupport.edit(run.model, entries, (tx, e) -> {
+                CommandInterfaceSection.PlanResult planned = section.plan(e, ref -> null);
+                return adopted ? planned.forAdoptedSection(tx == readTx ? extendedAtRead : extendedAtWrite)
+                    : planned;
+            }, (tx, plan) -> null, (tx, pm, plan) -> {
+                assertSame("applied inside the write transaction", writeTx, tx); //$NON-NLS-1$
+                run.events.add(APPLY);
+                // The state step alone: the section's own file is not touched.
+                return new Applied(null, new StateStep(true, OWNER));
+            }, (tx, fqn, plan) -> {
+                throw new AssertionError("nothing of the section was written, so nothing is read back"); //$NON-NLS-1$
+            }, fqn -> {
+                run.events.add(export(fqn));
+                return true;
+            }, OWNER);
+        }
+        catch (RuntimeException e)
+        {
+            run.thrown = e;
+        }
+        return run;
+    }
+
+    /**
+     * A run against a mock model whose read and write transactions are the given ones; a write that returns
+     * records {@link #COMMIT}.
+     */
+    private static Run newRun(IBmTransaction readTx, IBmTransaction writeTx)
+    {
+        Run run = new Run();
+        run.model = mock(IBmModel.class);
+        when(run.model.executeReadonlyTask(any())).thenAnswer(inv -> {
+            IBmTask<?> task = inv.getArgument(0);
+            return task.execute(readTx, null);
+        });
+        when(run.model.execute(any())).thenAnswer(inv -> {
+            IBmTask<?> task = inv.getArgument(0);
+            Object result = task.execute(writeTx, null);
+            run.events.add(COMMIT);
+            return result;
+        });
         return run;
     }
 }

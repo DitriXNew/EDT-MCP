@@ -144,9 +144,14 @@ public final class CommandInterfaceSupport
         public JsonObject stored;
         /** The top-object FQN of the owner whose command-interface state this write switched, or {@code null}. */
         public String ownerFqn;
-        /** {@code "Extended"} when the section is an adopted one of an extension and was written, else {@code null}. */
+        /**
+         * {@code "Extended"} for an adopted section of an extension on every path that is not a refusal - the
+         * write switched its owner's state, the write found it Extended, or there was nothing to write at all;
+         * {@code null} for a section of the project's own. Set by {@link #record} or {@link #recordUnchanged},
+         * one of which every such path goes through.
+         */
         public String extensionState;
-        /** Whether this write changed the owner's state to Extended. */
+        /** Whether this call changed the owner's state to Extended; {@code false} when it already was. */
         public boolean stateSwitched;
         /**
          * Every top object the committed write changed - the section's command interface, the owner whose state
@@ -170,6 +175,24 @@ public final class CommandInterfaceSupport
                 extensionState = MdPropertyState.EXTENDED.getName();
                 stateSwitched = applied.state.switched;
                 ownerFqn = applied.state.switched ? applied.state.ownerTopFqn : null;
+            }
+        }
+
+        /**
+         * Takes over what a plan that needs no write says about the owner's state. Nothing is applied for
+         * such a plan, so there is no {@link Applied} to take it from: a plan of an adopted section needs no
+         * write only when its owner's command interface is Extended already
+         * ({@link PlanResult#forAdoptedSection}), and this call did not switch it.
+         *
+         * @param planned the plan that needs no write
+         */
+        void recordUnchanged(PlanResult planned)
+        {
+            if (planned.adopted)
+            {
+                extensionState = MdPropertyState.EXTENDED.getName();
+                stateSwitched = false;
+                ownerFqn = null;
             }
         }
     }
@@ -732,6 +755,11 @@ public final class CommandInterfaceSupport
      * the write, verified against the stored section, and that plan is the one applied. Once the write has
      * committed, the exports are submitted ({@link #submitExports}) and only then is the section read back;
      * neither step throws.
+     * <p>
+     * Every outcome that is not a refusal says what it knows about an adopted owner's state: a plan that is
+     * applied through what the transaction did ({@link EditResult#record}), a plan that needs no write - found
+     * so in the read, which then opens none, or by the write's own planning - through the plan itself
+     * ({@link EditResult#recordUnchanged}).
      */
     static EditResult edit(IBmModel model, List<JsonObject> entries, Planner planner, Verifier verifier, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
         Applier applier, ReadBack readBack, Exporter exporter, String ownerFqn)
@@ -760,8 +788,10 @@ public final class CommandInterfaceSupport
             return result;
         }
         result.plan = planned.plan;
-        if (planned.plan.isEmpty() && !planned.stateWrite)
+        if (!planned.needsWrite())
         {
+            // No write is opened, so what the answer says about an adopted owner's state comes from the plan.
+            result.recordUnchanged(planned);
             return result;
         }
         EditResult written;
@@ -781,9 +811,15 @@ public final class CommandInterfaceSupport
                 }
                 EditResult applied = new EditResult();
                 applied.plan = fresh.plan;
-                if (!fresh.plan.isEmpty() || fresh.stateWrite)
+                if (fresh.needsWrite())
                 {
                     applied.record(applier.apply(tx, pm, fresh.plan));
+                }
+                else
+                {
+                    // Everything the batch asks for, the owner's state too, was done since the read: nothing
+                    // is applied, and the answer is the one of the no-op that never opens the write.
+                    applied.recordUnchanged(fresh);
                 }
                 return applied;
             });
@@ -908,14 +944,15 @@ public final class CommandInterfaceSupport
      * Checks a plan for an adopted section against its owner's state. Every plan, a no-op too, is refused
      * for a state or a mode the write cannot work in; a no-op whose owner is not yet Extended is flagged
      * as still needing the write, because the settings the section stores are invisible to the platform
-     * until the owner is marked Extended.
+     * until the owner is marked Extended. A plan that passes carries the state it was checked against
+     * ({@link PlanResult#adopted}), so the answer reports it also when nothing is written.
      *
      * @param planned the plan without an error
      * @param owner the section's owner
      * @param feature the owner's command-interface feature
      * @param ext the services, may be {@code null}
      * @param sectionFqn the section, named in a refusal
-     * @return the plan, flagged when it needs only the state write, or a failure
+     * @return the plan as an adopted section's, flagged when it needs only the state write, or a failure
      */
     static PlanResult adoptedPlanResult(PlanResult planned, EObject owner, EReference feature, ExtensionWrite ext,
         String sectionFqn)
@@ -925,12 +962,17 @@ public final class CommandInterfaceSupport
         {
             return CommandInterfaceSection.failed(refusal);
         }
-        if (planned.plan.isEmpty()
-            && AdoptedModuleState.decide(owner, feature, ext.access).kind == AdoptedModuleState.Verdict.Kind.SWITCH)
+        // Not refused, so the owner's command interface is None, which the write switches, or Extended.
+        AdoptedModuleState.Verdict.Kind state = AdoptedModuleState.decide(owner, feature, ext.access).kind;
+        if (state == AdoptedModuleState.Verdict.Kind.SWITCH)
         {
-            return planned.withStateWrite();
+            return planned.forAdoptedSection(false);
         }
-        return planned;
+        if (state == AdoptedModuleState.Verdict.Kind.ALREADY_EXTENDED)
+        {
+            return planned.forAdoptedSection(true);
+        }
+        return planned; // not an adopted owner: it has no state to switch or to report
     }
 
     /** What a batch may change in an adopted section, with the hint for a command the section does not show. */
