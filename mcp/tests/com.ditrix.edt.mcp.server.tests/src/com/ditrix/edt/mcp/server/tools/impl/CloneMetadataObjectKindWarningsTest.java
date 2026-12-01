@@ -92,6 +92,60 @@ public class CloneMetadataObjectKindWarningsTest
         assertTrue(warning, warning.contains("both options read the same storage"));
     }
 
+    /**
+     * Codex review of #1090: a clone of a FunctionalOption in the same project is checked on the name EDT generates
+     * when newName is omitted, and an extension's base configuration is looked at too, before anything is written.
+     */
+    @Test
+    public void captureChecksTheGeneratedNameAndTheBaseOfAFunctionalOptionClone() throws Exception
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        config.getFunctionalOptions().add(option);
+        IProjectFileSystemSupport fs = mock(IProjectFileSystemSupport.class);
+        IFile file = MetadataCloneFilesFixture.file("Premium/Premium.mdo", true, "<FunctionalOption/>");
+        IFolder folder = mock(IFolder.class);
+        IFolder collection = mock(IFolder.class);
+        when(fs.getFile(option)).thenReturn(file);
+        when(file.getParent()).thenReturn(folder);
+        when(folder.getProjectRelativePath()).thenReturn(new Path("src/Catalogs/Premium"));
+        when(folder.getParent()).thenReturn(collection);
+        when(collection.getFolder(any(org.eclipse.core.runtime.IPath.class))).thenReturn(mock(IFolder.class));
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.dt.metadata.mdclass.SessionParameter inherited = MdClassFactory.eINSTANCE.createSessionParameter();
+        inherited.setName("Premium1");
+        base.getSessionParameters().add(inherited);
+
+        // EDT would name the clone Premium1, a session parameter that only the base configuration has.
+        try
+        {
+            MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, option, null, List.of(), fs,
+                false, true, base, "Main");
+            fail("The generated name repeats an inherited session parameter");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("SessionParameter.Premium1"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("the base configuration"));
+        }
+        // The same parameter in the project itself is found without a base.
+        config.getSessionParameters().add(inherited);
+        try
+        {
+            MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, option, null, List.of(), fs,
+                false);
+            fail("The generated name repeats a session parameter of the project");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("the name EDT would pick"));
+        }
+        // An explicit free newName passes with the base too.
+        assertNotNull(MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, option, "Premium9",
+            List.of(), fs, false, true, base, "Main"));
+    }
+
     /** Review #940: a partial apply may leave the clone in place, so its kind warning must survive. */
     @Test
     public void partialApplyAfterCommitKeepsTheApplyWarning()

@@ -216,6 +216,31 @@ public class MetadataCloneDestinationTest
         extension.checkName(catalog, null);
     }
 
+    /** Codex review of #1090: a session parameter that only the base configuration has is inherited by the extension. */
+    @Test
+    public void aFunctionalOptionNameMustNotRepeatASessionParameterOfTheBaseConfiguration()
+    {
+        Configuration target = MdClassFactory.eINSTANCE.createConfiguration();
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.dt.metadata.mdclass.SessionParameter inherited = MdClassFactory.eINSTANCE.createSessionParameter();
+        inherited.setName("Region");
+        base.getSessionParameters().add(inherited);
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        MetadataCloneDestination extension = destination(target, true, base, uri -> null);
+
+        String clash = refusal(() -> extension.checkName(option, "region"));
+        assertTrue(clash, clash.contains("FunctionalOption.region would repeat the name of SessionParameter.region"));
+        assertTrue(clash, clash.contains("'Base', the base configuration of the extension 'Dst'"));
+        // The source name is the clone's name without newName.
+        option.setName("Region");
+        assertTrue(refusal(() -> extension.checkName(option, null)).contains("the base configuration"));
+        extension.checkName(option, "Free");
+        // A configuration destination has no base to look at, and another kind may share the name.
+        destination(target, false, null, uri -> null).checkName(option, null);
+        extension.checkName(catalog("Region"), null);
+    }
+
     @Test
     public void aDataCompositionSchemaTemplateIsRefusedForAnotherProjectButOtherTemplatesAreNot()
     {

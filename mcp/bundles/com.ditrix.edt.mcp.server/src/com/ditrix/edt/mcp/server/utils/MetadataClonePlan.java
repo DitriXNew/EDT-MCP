@@ -388,18 +388,57 @@ public final class MetadataClonePlan
 
     public static void checkName(Configuration config, MdObject source, String newName)
     {
-        checkName(config, source, newName, null);
+        checkName(config, source, newName, null, null, null);
     }
 
-    /** {@link #checkName(Configuration, MdObject, String)} naming {@code projectName} in a refusal. */
-    static void checkName(Configuration config, MdObject source, String newName, String projectName)
+    /**
+     * The name EDT gives a clone of {@code source} in the same project when no {@code newName} is passed: the
+     * algorithm of {@code AttachingModelObjectCopier.generateMdCopyName} (read from EDT 2026.2 bytecode). The source
+     * name is kept when no object of the kind has it, which a same-project clone never sees; otherwise the name
+     * without its digit suffix, then that name followed by 1, 2, ... - the first not used by an object of the same
+     * kind (case-insensitive).
+     */
+    public static String generatedName(Configuration config, MdObject source)
+    {
+        List<? extends MdObject> siblings = MetadataTypeUtils.getObjects(config, source.eClass().getName());
+        String name = source.getName();
+        if (MetadataTypeUtils.findByName(siblings, name) == null)
+        {
+            return name;
+        }
+        String base = StringUtils.trimDigitSuffix(name);
+        String candidate = base;
+        for (int number = 1; MetadataTypeUtils.findByName(siblings, candidate) != null; number++)
+        {
+            candidate = base + number;
+        }
+        return candidate;
+    }
+
+    /** The clone's name in the same project: {@code newName}, or the one EDT generates ({@link #generatedName}). */
+    public static String effectiveName(Configuration config, MdObject source, String newName)
+    {
+        return newName != null ? newName : generatedName(config, source);
+    }
+
+    /**
+     * {@link #checkName(Configuration, MdObject, String)} on the name the clone will really get: an omitted
+     * {@code newName} is replaced by EDT's generated one before the name rules apply.
+     *
+     * @param projectName the project of {@code config}, {@code null} when unknown
+     * @param base the base configuration of an extension project, {@code null} otherwise
+     * @param baseProjectName the project of {@code base}
+     */
+    public static void checkName(Configuration config, MdObject source, String newName, String projectName,
+        Configuration base, String baseProjectName)
     {
         if (newName != null && MetadataTypeUtils.findObject(config, source.eClass().getName(), newName) != null)
         {
             throw new IllegalArgumentException("newName '" + newName + "' is already taken in "
                 + source.eClass().getName() + " (case-insensitive). Choose an unused identifier or omit newName.");
         }
-        String clash = sessionParameterClash(config, source, newName, projectName);
+        String clash = sessionParameterClash(config, base, source, effectiveName(config, source, newName),
+            projectName, baseProjectName, newName == null);
         if (clash != null)
         {
             throw new Refusal(clash);
@@ -407,23 +446,44 @@ public final class MetadataClonePlan
     }
 
     /**
-     * EDT reports a FunctionalOption named like a session parameter of its configuration as an error. The one place
-     * of that rule (stand experiment X2): drop this method and its two callers if EDT turns out not to report it.
+     * EDT reports a FunctionalOption named like a session parameter of its configuration as an error; in an
+     * extension the parameter may come from the extension (own or adopted) or from its base configuration, and both
+     * are looked at. The one place of that rule (stand experiment X2): drop this method and its callers if EDT turns
+     * out not to report it.
      *
-     * @param name the clone's name, {@code null} when EDT picks it
+     * @param base the extension's base configuration, {@code null} outside an extension
+     * @param name the clone's name, {@code null} when it is not known
      * @param projectName the project of {@code config}, {@code null} when unknown
+     * @param baseProjectName the project of {@code base}, {@code null} when unknown
+     * @param generated whether {@code name} is the one EDT picks because the caller passed no newName
      * @return the refusal text, or {@code null} when the name is fine
      */
-    static String sessionParameterClash(Configuration config, MdObject source, String name, String projectName)
+    static String sessionParameterClash(Configuration config, Configuration base, MdObject source, String name,
+        String projectName, String baseProjectName, boolean generated)
     {
-        if (!(source instanceof FunctionalOption) || name == null
-            || MetadataTypeUtils.findObject(config, "SessionParameter", name) == null) //$NON-NLS-1$
+        if (!(source instanceof FunctionalOption) || name == null)
         {
             return null;
         }
-        return "FunctionalOption." + name + " would repeat the name of SessionParameter." + name + " in "
-            + (projectName == null ? "this project" : "project '" + projectName + "'")
-            + "; EDT reports an option named like a session parameter as an error. Choose another newName.";
+        String where;
+        if (MetadataTypeUtils.findObject(config, "SessionParameter", name) != null) //$NON-NLS-1$
+        {
+            where = projectName == null ? "this project" : "project '" + projectName + "'";
+        }
+        else if (base != null && MetadataTypeUtils.findObject(base, "SessionParameter", name) != null) //$NON-NLS-1$
+        {
+            where = (baseProjectName == null ? "the base configuration" : "'" + baseProjectName
+                + "', the base configuration") + " of the extension" + (projectName == null ? ""
+                    : " '" + projectName + "'");
+        }
+        else
+        {
+            return null;
+        }
+        return "FunctionalOption." + name + (generated ? ", the name EDT would pick for the clone," : "")
+            + " would repeat the name of SessionParameter." + name + " in " + where
+            + "; EDT reports an option named like a session parameter as an error. "
+            + (generated ? "Pass a newName that is not a session parameter name." : "Choose another newName.");
     }
 
     /** {@link #capture(IProject, IBmModel, Configuration, MdObject, String, List, IProjectFileSystemSupport,
@@ -445,7 +505,24 @@ public final class MetadataClonePlan
         MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
         boolean scanReferences, boolean extensionProject)
     {
-        return capture(project, model, config, source, newName, transfer, fs, scanReferences, extensionProject, null);
+        return capture(project, model, config, source, newName, transfer, fs, scanReferences, extensionProject, null,
+            null, null);
+    }
+
+    /**
+     * {@link #capture(IProject, IBmModel, Configuration, MdObject, String, List, IProjectFileSystemSupport, boolean,
+     * boolean)} in an extension project whose base configuration is known, so that the name rules look at the base
+     * as well.
+     *
+     * @param base the base configuration of the extension, {@code null} when it is not read
+     * @param baseProjectName the project of {@code base}
+     */
+    public static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
+        MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
+        boolean scanReferences, boolean extensionProject, Configuration base, String baseProjectName)
+    {
+        return capture(project, model, config, source, newName, transfer, fs, scanReferences, extensionProject, null,
+            base, baseProjectName);
     }
 
     /**
@@ -458,18 +535,19 @@ public final class MetadataClonePlan
         boolean scanReferences)
     {
         return capture(project, model, config, source, newName, List.of(), fs, scanReferences,
-            destination.extension, destination);
+            destination.extension, destination, null, null);
     }
 
     private static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
         MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
-        boolean scanReferences, boolean extensionProject, MetadataCloneDestination destination)
+        boolean scanReferences, boolean extensionProject, MetadataCloneDestination destination,
+        Configuration base, String baseProjectName)
     {
         String fqn = source.eClass().getName() + "." + source.getName();
         List<String> missing = List.of();
         if (destination == null)
         {
-            checkName(config, source, newName, project.getName());
+            checkName(config, source, newName, project.getName(), base, baseProjectName);
         }
         else
         {
@@ -488,11 +566,18 @@ public final class MetadataClonePlan
         appendModel(content, Collections.singletonMap("configuration", config));
         IFile rootFile = fs.getFile(source);
         requireFile(rootFile, "source metadata");
-        if (destination == null && newName != null && rootFile.getParent().getParent()
-            .getFolder(new org.eclipse.core.runtime.Path(newName)).exists())
+        if (destination == null)
         {
-            throw new IllegalArgumentException("Destination folder for newName '" + newName
-                + "' already exists. Inspect its files and choose an unused name; clone never overwrites a folder.");
+            // Without newName the folder of EDT's generated name is checked: the native copy would stop on it
+            // only after it has started writing.
+            String name = effectiveName(config, source, newName);
+            if (rootFile.getParent().getParent().getFolder(new org.eclipse.core.runtime.Path(name)).exists())
+            {
+                throw new IllegalArgumentException("Destination folder for "
+                    + (newName == null ? "EDT's automatic name" : "newName") + " '" + name + "' already exists. "
+                    + "Inspect its files and choose an unused " + (newName == null ? "newName" : "name")
+                    + "; clone never overwrites a folder.");
+            }
         }
         if (destination != null)
         {

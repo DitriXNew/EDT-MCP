@@ -1231,3 +1231,106 @@ def test_clone_common_kinds_between_projects():
         assert _ext_state() == extension_before, "the refused DCS clone writes nothing into the extension"
         assert not _ext_registered("commonTemplates", "CommonTemplate.tests_E2ECrossDcs"), "nothing registered"
     _restoring_extension("cross-project common kinds", body)
+
+
+def _ext_details(fqn):
+    result = call("get_metadata_details", {"projectName": TESTS_PROJECT, "objectFqns": [fqn], "full": True})
+    assert_ok(result, "clone read-back from the extension model")
+    return result.text
+
+
+def _adopt(fqn, ctx):
+    assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": fqn, "extensionProjectName": TESTS_PROJECT}), ctx)
+    wait_for_project_ready()
+
+
+@e2e_test(tool="clone_metadata_object", kind="write-metadata")
+def test_clone_common_command_into_the_extension_keeps_module_group_and_parameter_type():
+    """A command whose command group and parameter type the extension has (adopted first, as the refusal
+    advises) clones into the extension as an own object: the module is copied byte for byte, the group and
+    the parameter type resolve there, and the same-project "appears next to the source" warning is absent."""
+    def body():
+        source = "CommonCommand.E2ECrossCmdOk"
+        module = "CommonCommands/E2ECrossCmdOk/CommandModule.bsl"
+        text = ("&AtClient\nProcedure CommandProcessing(CommandParameter, CommandExecuteParameters)\n"
+                "\tText = \"E2ECrossCmdOk\";\nEndProcedure\n")
+        _seed(("create_metadata", {"fqn": "CommandGroup.E2ECrossGroupOk"}, "seed command group"),
+              ("create_metadata", {"fqn": source}, "seed command"),
+              _write_module(module, text, "seed command module"))
+        _modify(source, ("commandParameterType", _CATALOG_REF), ("group", "CommandGroup.E2ECrossGroupOk"),
+                ctx="seed command type and group")
+        source_bytes = _read_bytes("src/" + module)
+        # Catalog.Catalog is adopted in the extension already; the group is adopted here.
+        _adopt("CommandGroup.E2ECrossGroupOk", "adopt the command group into the extension")
+        settle_or_fail("the cross-project command clone")
+        scope = {"fqn": source, "newName": "tests_E2ECrossCmdOk", "targetProjectName": TESTS_PROJECT}
+        preview = _settled_cross_preview(PROJECT, **scope)
+        assert preview["selectedTransfers"] == [], preview
+        assert all(row["transferSupport"] == "reportedOnly" for row in preview["incomingRelations"]), preview
+        assert "next to the source" not in preview["warning"], "the same-project warning does not apply: %r" % preview
+        data = _cross_apply(PROJECT, preview, TESTS_PROJECT, **scope)
+        assert data["fqn"] == "CommonCommand.tests_E2ECrossCmdOk", data
+        assert_no_diff("a clone into the extension must not touch the source project")
+        assert _read_bytes("src/" + module) == source_bytes, "the source module is unchanged"
+
+        # Disk of the destination first, then an independent reader.
+        folder = "src/CommonCommands/tests_E2ECrossCmdOk/"
+        assert _ext_bytes(folder + "CommandModule.bsl") == source_bytes, "the module is copied byte for byte"
+        root = _ext_xml(folder + "tests_E2ECrossCmdOk.mdo")
+        text_of_root = ET.tostring(root, encoding="unicode")
+        assert root.findtext("name") == "tests_E2ECrossCmdOk", text_of_root
+        assert root.find("objectBelonging") is None and root.find("extension") is None, text_of_root
+        assert "E2ECrossGroupOk" in (root.findtext("group") or ""), text_of_root
+        assert root.find("commandParameterType") is not None and "Catalog" in text_of_root, text_of_root
+        assert _ext_registered("commonCommands", "CommonCommand.tests_E2ECrossCmdOk")
+        details = _ext_details("CommonCommand.tests_E2ECrossCmdOk")
+        assert_contains(details, "E2ECrossGroupOk", "group read back from the extension")
+        assert_contains(details, "CatalogRef.Catalog", "parameter type read back from the extension")
+    _restoring_extension("a cross-project command clone", body)
+
+
+@e2e_test(tool="clone_metadata_object", kind="write-metadata")
+def test_clone_functional_option_into_the_extension_keeps_location_and_content():
+    """An option whose storage constant the extension adopted clones into the extension with its location
+    and its content (the adopted Catalog.Catalog). A name that only the BASE configuration uses for a
+    session parameter is refused first: the extension inherits that parameter."""
+    def body():
+        source = "FunctionalOption.E2EFoOk"
+        _seed(("create_metadata", {"fqn": "Constant.E2EFoOkFlag"}, "seed storage constant"),
+              ("create_metadata", {"fqn": source}, "seed functional option"))
+        _modify("Constant.E2EFoOkFlag", ("type", _BOOLEAN), ctx="make the storage boolean")
+        _modify(source, ("location", "Constant.E2EFoOkFlag"), ctx="seed location")
+        _modify(source, ("content", ["Catalog.Catalog"]), ctx="seed content")
+        source_bytes = _read_bytes("src/FunctionalOptions/E2EFoOk/E2EFoOk.mdo")
+        _adopt("Constant.E2EFoOkFlag", "adopt the storage constant into the extension")
+        settle_or_fail("the cross-project option clone")
+
+        # The base configuration has SessionParameter.SessionParameter and the extension does not.
+        extension_before = _ext_state()
+        refused = _cross(PROJECT, fqn=source, newName="SessionParameter", targetProjectName=TESTS_PROJECT)
+        message = assert_error(refused, "a name of a session parameter that only the base configuration has")
+        assert_error_quality(message, names=["FunctionalOption.SessionParameter", "SessionParameter.SessionParameter",
+                                             "base configuration", TESTS_PROJECT], suggests=["newName"])
+        assert "resync_to_disk" not in message, message
+        assert _ext_state() == extension_before, "the refusal writes nothing into the extension"
+
+        scope = {"fqn": source, "newName": "tests_E2EFoOk", "targetProjectName": TESTS_PROJECT}
+        preview = _settled_cross_preview(PROJECT, **scope)
+        assert "same storage" not in preview["warning"], "the same-project warning does not apply: %r" % preview
+        data = _cross_apply(PROJECT, preview, TESTS_PROJECT, **scope)
+        assert data["fqn"] == "FunctionalOption.tests_E2EFoOk", data
+        assert_no_diff("a clone into the extension must not touch the source project")
+        assert _read_bytes("src/FunctionalOptions/E2EFoOk/E2EFoOk.mdo") == source_bytes, "the source is unchanged"
+
+        root = _ext_xml("src/FunctionalOptions/tests_E2EFoOk/tests_E2EFoOk.mdo")
+        text_of_root = ET.tostring(root, encoding="unicode")
+        assert root.findtext("name") == "tests_E2EFoOk", text_of_root
+        assert root.attrib["uuid"] != ET.fromstring(source_bytes).attrib["uuid"]
+        assert root.find("objectBelonging") is None and root.find("extension") is None, text_of_root
+        assert root.findtext("location") == "Constant.E2EFoOkFlag", text_of_root
+        assert [node.text for node in root.findall("content")] == ["Catalog.Catalog"], text_of_root
+        assert _ext_registered("functionalOptions", "FunctionalOption.tests_E2EFoOk")
+        details = _ext_details("FunctionalOption.tests_E2EFoOk")
+        assert_contains(details, "Constant.E2EFoOkFlag", "location read back from the extension")
+        assert_contains(details, "Catalog.Catalog", "content read back from the extension")
+    _restoring_extension("a cross-project option clone", body)

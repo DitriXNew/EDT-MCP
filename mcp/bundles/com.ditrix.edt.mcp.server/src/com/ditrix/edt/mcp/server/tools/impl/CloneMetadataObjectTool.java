@@ -21,6 +21,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 
 import com._1c.g5.v8.bm.core.IBmObject;
+import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupport;
 import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupportProvider;
@@ -29,6 +30,7 @@ import com._1c.g5.v8.dt.core.platform.IExtensionProject;
 import com._1c.g5.v8.dt.md.copy.IModelObjectCopySupport;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.ExchangePlan;
+import com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.wiring.ServiceAccess;
 import com.ditrix.edt.mcp.server.Activator;
@@ -285,15 +287,25 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                 + "'. Refresh/reopen the configuration and preview again.").toJson();
         }
         MetadataCloneEditors.requireClean(ctx.project);
+        // An extension's base configuration is read in the same transaction, by its namespace, like a
+        // cross-project clone does: a name taken there is a clash too.
+        IProject baseHandle = extensionProject
+            ? ((IExtensionProject)Activator.getDefault().getV8ProjectManager().getProject(ctx.project))
+                .getParentProject() : null;
+        BmModelResolver.Resolution baseResolution = baseHandle == null ? null : BmModelResolver.resolve(baseHandle);
+        String baseNamespace = baseResolution != null && baseResolution.isAvailable()
+            ? baseResolution.getModel().getEngine().getId() : null;
+        String baseName = baseHandle == null ? null : baseHandle.getName();
         MetadataClonePlan preview;
         try
         {
             preview = BmTransactions.read(model, NAME + ": preview", (tx, monitor) -> {
                 Configuration config = (Configuration)tx.getTopObjectByFqn("Configuration");
                 MdObject source = MetadataClonePlan.source(config, fqn);
-                checkDestination(config, source, newName);
+                Configuration base = baseOf(tx, source, extensionProject, baseNamespace, baseName, projectName);
+                checkDestination(config, source, newName, projectName, base, baseName);
                 return MetadataClonePlan.capture(ctx.project, model, config, source, newName, transfer, fs, true,
-                    extensionProject);
+                    extensionProject, base, baseName);
             });
         }
         catch (RuntimeException e)
@@ -338,9 +350,10 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                 () -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
                 Configuration config = (Configuration)tx.getTopObjectByFqn("Configuration");
                 MdObject source = MetadataClonePlan.source(config, fqn);
-                checkDestination(config, source, newName);
+                Configuration base = baseOf(tx, source, extensionProject, baseNamespace, baseName, projectName);
+                checkDestination(config, source, newName, projectName, base, baseName);
                 MetadataClonePlan current = MetadataClonePlan.capture(ctx.project, model, config, source,
-                    newName, transfer, fs, false, extensionProject);
+                    newName, transfer, fs, false, extensionProject, base, baseName);
                 if (!ContentHash.matches(current.fingerprint, expectedHash))
                 {
                     throw new IllegalArgumentException("Preview scope changed. Run clone_metadata_object without "
@@ -348,7 +361,10 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                 }
                 WriteScope.recordUndeterminable("native copy may write external files before failure", List.of(projectName));
                 started.set(true);
-                NativeMetadataClone copier = NativeMetadataClone.create(tx, model, config, source, newName,
+                // The name EDT would generate is computed by the same algorithm and passed explicitly: every check
+                // above ran on it, so the copier cannot pick another one.
+                String name = MetadataClonePlan.effectiveName(config, source, newName);
+                NativeMetadataClone copier = NativeMetadataClone.create(tx, model, config, source, name,
                     attached -> actualFqn.set(attached.eClass().getName() + "." + attached.getName()));
                 MdObject clone = (MdObject)copier.copy(source, config, MetadataClonePlan.collection(config, source));
                 if (!(clone instanceof IBmObject) || model.getEngine().getCurrentTransaction() != tx)
@@ -363,7 +379,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                     throw new IllegalStateException("Clone metadata file already exists for '" + created
                         + "'. Inspect the destination and choose an unused name.");
                 }
-                validateClone(source, clone, newName);
+                validateClone(source, clone, name);
                 Set<String> exports = new LinkedHashSet<>(copier.attachedTopFqns());
                 exports.add(created);
                 exports.addAll(MetadataClonePlan.collectTopFqns(MetadataClonePlan.graph(clone)));
@@ -417,16 +433,37 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
         }
     }
 
-    private static void checkDestination(Configuration config, MdObject source, String newName)
+    /**
+     * The base configuration of an extension project, read in {@code tx}; {@code null} when the clone does not need it
+     * (outside an extension, or for a kind whose name rules do not look at the base).
+     */
+    private static Configuration baseOf(IBmTransaction tx, MdObject source, boolean extensionProject,
+        String baseNamespace, String baseName, String projectName)
     {
-        String target = source.eClass().getName() + "." + (newName == null ? source.getName() + "Clone" : newName);
+        if (!extensionProject || !(source instanceof FunctionalOption))
+        {
+            return null;
+        }
+        if (baseNamespace == null)
+        {
+            throw new MetadataClonePlan.Refusal("Extension '" + projectName + "' has no loaded base configuration "
+                + "project, so a FunctionalOption name cannot be checked against its session parameters. Import or "
+                + "open the base project, wait for list_projects to report it ready, then preview again.");
+        }
+        return MetadataCloneDestination.source(tx, baseNamespace, baseName);
+    }
+
+    private static void checkDestination(Configuration config, MdObject source, String newName, String projectName,
+        Configuration base, String baseName)
+    {
+        String target = source.eClass().getName() + "." + MetadataClonePlan.effectiveName(config, source, newName);
         String refusal = VendorSupportGuard.refusalFor(config, MetadataScope.ofConfiguration(config),
             "Configuration", target, "modified to create a clone");
         if (refusal != null)
         {
             throw new IllegalArgumentException(refusal);
         }
-        MetadataClonePlan.checkName(config, source, newName);
+        MetadataClonePlan.checkName(config, source, newName, projectName, base, baseName);
     }
 
     /**

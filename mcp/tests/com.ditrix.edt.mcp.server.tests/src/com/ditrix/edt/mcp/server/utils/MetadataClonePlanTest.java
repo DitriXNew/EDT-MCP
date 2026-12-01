@@ -260,16 +260,142 @@ public class MetadataClonePlanTest
             assertTrue(message, message.contains("this project"));
             assertTrue(message, message.contains("Choose another newName"));
         }
-        String named = MetadataClonePlan.sessionParameterClash(config, option, "Region", "Main");
+        String named = MetadataClonePlan.sessionParameterClash(config, null, option, "Region", "Main", null, false);
         assertTrue(named, named.contains("project 'Main'"));
         MetadataClonePlan.checkName(config, option, "Other");
         MetadataClonePlan.checkName(config, option, null);
-        assertNull(MetadataClonePlan.sessionParameterClash(config, option, null, "Main"));
+        assertNull(MetadataClonePlan.sessionParameterClash(config, null, option, null, "Main", null, false));
 
         com._1c.g5.v8.dt.metadata.mdclass.Constant constant = MdClassFactory.eINSTANCE.createConstant();
         constant.setName("Premium");
         config.getConstants().add(constant);
         MetadataClonePlan.checkName(config, constant, "Region");
+    }
+
+    /** Codex review of #1090: a session parameter only the base configuration has is inherited by the extension. */
+    @Test
+    public void aFunctionalOptionCannotRepeatASessionParameterOfTheBaseConfigurationOfItsExtension()
+    {
+        Configuration extension = MdClassFactory.eINSTANCE.createConfiguration();
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.dt.metadata.mdclass.SessionParameter inherited = MdClassFactory.eINSTANCE.createSessionParameter();
+        inherited.setName("Region");
+        base.getSessionParameters().add(inherited);
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        extension.getFunctionalOptions().add(option);
+
+        try
+        {
+            MetadataClonePlan.checkName(extension, option, "Region", "Ext", base, "Main");
+            fail("The extension inherits SessionParameter.Region from its base");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            String message = expected.getMessage();
+            assertTrue(message, message.contains("SessionParameter.Region"));
+            assertTrue(message, message.contains("'Main', the base configuration of the extension 'Ext'"));
+        }
+        MetadataClonePlan.checkName(extension, option, "Other", "Ext", base, "Main");
+        // Without a base (a configuration project) the same name is not a clash.
+        MetadataClonePlan.checkName(extension, option, "Region", "Ext", null, null);
+        // The own or adopted parameter of the extension is still named by the extension.
+        com._1c.g5.v8.dt.metadata.mdclass.SessionParameter own = MdClassFactory.eINSTANCE.createSessionParameter();
+        own.setName("Own");
+        extension.getSessionParameters().add(own);
+        try
+        {
+            MetadataClonePlan.checkName(extension, option, "Own", "Ext", base, "Main");
+            fail("The extension's own session parameter is a clash too");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("project 'Ext'"));
+        }
+    }
+
+    /** Codex review of #1090: without newName the checks run on the name EDT generates. */
+    @Test
+    public void edtsGeneratedCloneNameFollowsItsAlgorithm()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption premium = MdClassFactory.eINSTANCE.createFunctionalOption();
+        premium.setName("Premium");
+        config.getFunctionalOptions().add(premium);
+        assertEquals("Premium1", MetadataClonePlan.generatedName(config, premium));
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption taken = MdClassFactory.eINSTANCE.createFunctionalOption();
+        taken.setName("PREMIUM1");
+        config.getFunctionalOptions().add(taken);
+        assertEquals("Taken names are compared ignoring case", "Premium2",
+            MetadataClonePlan.generatedName(config, premium));
+        // The digit suffix of the source name is dropped, and a free base name is used as it is.
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption numbered = MdClassFactory.eINSTANCE.createFunctionalOption();
+        numbered.setName("Plan7");
+        config.getFunctionalOptions().add(numbered);
+        assertEquals("Plan", MetadataClonePlan.generatedName(config, numbered));
+        // Only the objects of the same kind count: a constant does not occupy the name.
+        com._1c.g5.v8.dt.metadata.mdclass.Constant constant = MdClassFactory.eINSTANCE.createConstant();
+        constant.setName("Premium2");
+        config.getConstants().add(constant);
+        assertEquals("Premium2", MetadataClonePlan.generatedName(config, premium));
+        assertEquals("Premium2", MetadataClonePlan.effectiveName(config, premium, null));
+        assertEquals("Explicit", MetadataClonePlan.effectiveName(config, premium, "Explicit"));
+    }
+
+    /** Codex review of #1090: the generated name is the one the session-parameter rule is applied to. */
+    @Test
+    public void aGeneratedFunctionalOptionNameCannotRepeatASessionParameterName()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        config.getFunctionalOptions().add(option);
+        com._1c.g5.v8.dt.metadata.mdclass.SessionParameter parameter = MdClassFactory.eINSTANCE.createSessionParameter();
+        parameter.setName("Premium1");
+        config.getSessionParameters().add(parameter);
+
+        try
+        {
+            MetadataClonePlan.checkName(config, option, null, "Main", null, null);
+            fail("EDT would name the clone Premium1, which is a session parameter");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            String message = expected.getMessage();
+            assertTrue(message, message.contains("FunctionalOption.Premium1, the name EDT would pick"));
+            assertTrue(message, message.contains("SessionParameter.Premium1"));
+            assertTrue(message, message.contains("Pass a newName"));
+        }
+        // An explicit newName skips the generated one.
+        MetadataClonePlan.checkName(config, option, "Premium9", "Main", null, null);
+        // A source of another kind never meets the rule.
+        com._1c.g5.v8.dt.metadata.mdclass.Constant constant = MdClassFactory.eINSTANCE.createConstant();
+        constant.setName("Premium");
+        config.getConstants().add(constant);
+        MetadataClonePlan.checkName(config, constant, null, "Main", null, null);
+    }
+
+    /** Codex review of #1090: the folder of EDT's generated name is checked before the native copy starts. */
+    @Test
+    public void theFolderOfEdtsGeneratedNameIsCheckedBeforeAnyWrite() throws Exception
+    {
+        MetadataCloneFilesFixture fixture = new MetadataCloneFilesFixture();
+        IFolder occupied = mock(IFolder.class);
+        when(occupied.exists()).thenReturn(true);
+        when(fixture.sourceFile.getParent().getParent().getFolder(new Path("Source1"))).thenReturn(occupied);
+        try
+        {
+            MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config, fixture.source, null, List.of(),
+                fixture.fs, false);
+            fail("EDT would name the clone Source1, whose folder exists");
+        }
+        catch (IllegalArgumentException expected)
+        {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("EDT's automatic name 'Source1'"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("choose an unused newName"));
+        }
+        assertNotNull("An explicit free name is not affected", MetadataClonePlan.capture(fixture.project,
+            fixture.model, fixture.config, fixture.source, "Copy", List.of(), fixture.fs, false));
     }
 
     @Test

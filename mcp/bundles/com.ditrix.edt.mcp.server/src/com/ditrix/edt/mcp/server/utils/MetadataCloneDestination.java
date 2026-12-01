@@ -23,10 +23,8 @@ import org.eclipse.emf.ecore.util.EcoreUtil;
 import com._1c.g5.v8.bm.core.BmUriUtil;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
-import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
-import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 
 /**
@@ -140,7 +138,8 @@ public final class MetadataCloneDestination
                 + "extension must not repeat a base name. " + advice + " To extend that base object instead, adopt it "
                 + "with adopt_metadata_object.");
         }
-        String clash = MetadataClonePlan.sessionParameterClash(configuration, source, name, projectName);
+        String clash = MetadataClonePlan.sessionParameterClash(configuration, base, source, name, projectName,
+            baseProjectName, false);
         if (clash != null)
         {
             throw new MetadataClonePlan.Refusal(clash);
