@@ -22,6 +22,7 @@ import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
+import org.eclipse.core.runtime.jobs.MultiRule;
 import org.eclipse.swt.widgets.Display;
 
 /**
@@ -30,10 +31,11 @@ import org.eclipse.swt.widgets.Display;
  * <p>
  * <b>Invariant.</b> The restored bytes are the raw bytes the file held right before the write (read under the same
  * modify rule, in the same operation), not text rebuilt from lines. Under the file's modify rule the rollback first
- * proves that the file exists, is in sync with the disk, still has the modification stamp the write left and still
- * holds the written text; any difference refuses it. It then writes without {@code FORCE} (the platform itself
- * refuses an out-of-sync file) and with {@code KEEP_HISTORY} (the rejected text stays in the local history), and
- * reads the file back. A new file is deleted the same way ({@link EmptyModuleRemoval#remove}: no {@code FORCE},
+ * refreshes the file from the disk when it is out of sync (EDT re-saves the module of an adopted object outside
+ * the resource API right after the write, #1067), then proves that the file exists, is in sync and still holds the
+ * written text - the identity of "what the write left" is the text hash, not the modification stamp; any
+ * difference refuses it. It then writes without {@code FORCE} (the platform itself refuses an out-of-sync file)
+ * and with {@code KEEP_HISTORY} (the rejected text stays in the local history), and reads the file back. A new file is deleted the same way ({@link EmptyModuleRemoval#remove}: no {@code FORCE},
  * {@code KEEP_HISTORY}), then the folders this call created, bottom up, only when empty.
  * <p>
  * Whatever goes wrong with the attribution of markers can therefore cost at most the write's own text - never text
@@ -44,9 +46,9 @@ public final class ModuleRollback
     /** Why a rollback was refused: nothing was touched. */
     public enum Reason
     {
-        /** The module was saved again after the write (stamp or text differ). */
+        /** The module holds another text than the write left (it was saved again with a different text). */
         MODULE_CHANGED("moduleChanged"), //$NON-NLS-1$
-        /** The file is out of sync with the disk. */
+        /** The file is out of sync with the disk and stays so after a refresh. */
         OUT_OF_SYNC("outOfSync"), //$NON-NLS-1$
         /** The file is gone. */
         MODULE_MISSING("moduleMissing"), //$NON-NLS-1$
@@ -144,16 +146,13 @@ public final class ModuleRollback
     {
         private final byte[] beforeBytes;
         private final String beforeHash;
-        private final long writtenStamp;
         private final String writtenHash;
         private final boolean newFile;
 
-        private Snapshot(byte[] beforeBytes, String beforeHash, long writtenStamp, String writtenHash,
-            boolean newFile)
+        private Snapshot(byte[] beforeBytes, String beforeHash, String writtenHash, boolean newFile)
         {
             this.beforeBytes = beforeBytes;
             this.beforeHash = beforeHash;
-            this.writtenStamp = writtenStamp;
             this.writtenHash = writtenHash;
             this.newFile = newFile;
         }
@@ -163,25 +162,23 @@ public final class ModuleRollback
          *
          * @param beforeBytes the raw bytes the write replaced
          * @param beforeHash the {@code contentHash} of those bytes decoded as {@code read_module_source} does
-         * @param writtenStamp the modification stamp right after the write
          * @param writtenHash the {@code contentHash} of the written text
          * @return the snapshot
          */
-        public static Snapshot existing(byte[] beforeBytes, String beforeHash, long writtenStamp, String writtenHash)
+        public static Snapshot existing(byte[] beforeBytes, String beforeHash, String writtenHash)
         {
-            return new Snapshot(beforeBytes.clone(), beforeHash, writtenStamp, writtenHash, false);
+            return new Snapshot(beforeBytes.clone(), beforeHash, writtenHash, false);
         }
 
         /**
          * The write that created the file.
          *
-         * @param writtenStamp the modification stamp right after the file was created
          * @param writtenHash the {@code contentHash} of the written text
          * @return the snapshot
          */
-        public static Snapshot created(long writtenStamp, String writtenHash)
+        public static Snapshot created(String writtenHash)
         {
-            return new Snapshot(null, null, writtenStamp, writtenHash, true);
+            return new Snapshot(null, null, writtenHash, true);
         }
 
         /** @return whether the write created the file */
@@ -241,8 +238,12 @@ public final class ModuleRollback
         /** @return whether the file is in sync with the disk */
         boolean isSynchronized();
 
-        /** @return the file's modification stamp */
-        long stamp();
+        /**
+         * Refreshes the file from the disk ({@code DEPTH_ZERO}). Called only inside {@link #runUnder}.
+         *
+         * @throws Exception when the refresh fails
+         */
+        void refresh() throws Exception;
 
         /**
          * @return the file's text as {@code read_module_source} reads it
@@ -344,6 +345,12 @@ public final class ModuleRollback
     {
         try
         {
+            // EDT re-saves the module of an adopted object outside the resource API right after the write, so the
+            // file may be out of sync with the very text the write left (#1067): take the disk state first.
+            if (!target.isSynchronized())
+            {
+                target.refresh();
+            }
             if (!target.exists())
             {
                 return Outcome.refused(Reason.MODULE_MISSING);
@@ -352,8 +359,7 @@ public final class ModuleRollback
             {
                 return Outcome.refused(Reason.OUT_OF_SYNC);
             }
-            if (target.stamp() != snapshot.writtenStamp
-                || !snapshot.writtenHash.equals(ContentHash.of(target.readText())))
+            if (!snapshot.writtenHash.equals(ContentHash.of(target.readText())))
             {
                 return Outcome.refused(Reason.MODULE_CHANGED);
             }
@@ -432,8 +438,7 @@ public final class ModuleRollback
     {
         try
         {
-            return target.exists() && target.stamp() == snapshot.writtenStamp
-                && snapshot.writtenHash.equals(ContentHash.of(target.readText()));
+            return target.exists() && snapshot.writtenHash.equals(ContentHash.of(target.readText()));
         }
         catch (Exception e)
         {
@@ -482,16 +487,18 @@ public final class ModuleRollback
         {
             IWorkspace workspace = file.getWorkspace();
             IResourceRuleFactory rules = workspace.getRuleFactory();
-            ISchedulingRule rule;
+            ISchedulingRule base;
             if (folders.isEmpty())
             {
-                rule = rules.modifyRule(file);
+                base = rules.modifyRule(file);
             }
             else
             {
                 // The deleteRule of the topmost created folder covers the file and every folder below it.
-                rule = rules.deleteRule(folders.get(folders.size() - 1));
+                base = rules.deleteRule(folders.get(folders.size() - 1));
             }
+            // The refresh of an out-of-sync file runs under the same rule.
+            ISchedulingRule rule = MultiRule.combine(base, rules.refreshRule(file));
             Exception[] failure = new Exception[1];
             ICoreRunnable operation = monitor -> {
                 try
@@ -523,9 +530,9 @@ public final class ModuleRollback
         }
 
         @Override
-        public long stamp()
+        public void refresh() throws Exception
         {
-            return file.getModificationStamp();
+            file.refreshLocal(IResource.DEPTH_ZERO, new NullProgressMonitor());
         }
 
         @Override

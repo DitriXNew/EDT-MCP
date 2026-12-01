@@ -57,7 +57,6 @@ public class ModuleRollbackTest
     private static class FakeTarget implements ModuleRollback.Target
     {
         byte[] content;
-        long stamp = 5L;
         boolean exists = true;
         boolean inSync = true;
         boolean uiThread;
@@ -74,6 +73,9 @@ public class ModuleRollbackTest
         final java.util.Map<String, Integer> members = new java.util.HashMap<>();
         final java.util.Set<String> undeletable = new java.util.HashSet<>();
         RuntimeException readFailure;
+        /** What the refresh does to the fake file; {@code null}: nothing. */
+        Runnable onRefresh;
+        Exception refreshFailure;
 
         FakeTarget(byte[] content)
         {
@@ -123,10 +125,17 @@ public class ModuleRollbackTest
         }
 
         @Override
-        public long stamp()
+        public void refresh() throws Exception
         {
-            note("stamp"); //$NON-NLS-1$
-            return stamp;
+            note("refresh"); //$NON-NLS-1$
+            if (refreshFailure != null)
+            {
+                throw refreshFailure;
+            }
+            if (onRefresh != null)
+            {
+                onRefresh.run();
+            }
         }
 
         @Override
@@ -149,7 +158,6 @@ public class ModuleRollbackTest
                 throw writeFailure;
             }
             content = storesInstead != null ? storesInstead : bytes;
-            stamp++;
         }
 
         @Override
@@ -193,7 +201,7 @@ public class ModuleRollbackTest
 
     private static Snapshot existing()
     {
-        return Snapshot.existing(BEFORE, ContentHash.of(decode(BEFORE)), 5L, ContentHash.of(decode(WRITTEN)));
+        return Snapshot.existing(BEFORE, ContentHash.of(decode(BEFORE)), ContentHash.of(decode(WRITTEN)));
     }
 
     @Test
@@ -205,7 +213,7 @@ public class ModuleRollbackTest
         assertArrayEquals(BEFORE, target.content);
         assertNull(outcome.reason());
         // Every check, the write and the read-back are between enter and exit, in this order.
-        assertEquals(Arrays.asList("ui", "enter", "in:exists", "in:sync", "in:stamp", "in:read", "in:write", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+        assertEquals(Arrays.asList("ui", "enter", "in:sync", "in:exists", "in:sync", "in:read", "in:write", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
             "in:exists", "in:read", "exit"), target.journal); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
@@ -214,26 +222,24 @@ public class ModuleRollbackTest
     {
         byte[] before = { (byte) 0xCF, (byte) 0xF0, (byte) 0xE8, (byte) 0xE2, 0x0D, 0x0A, (byte) 0xE5 };
         FakeTarget target = new FakeTarget(WRITTEN);
-        Snapshot snapshot = Snapshot.existing(before, ContentHash.of(decode(before)), 5L,
+        Snapshot snapshot = Snapshot.existing(before, ContentHash.of(decode(before)),
             ContentHash.of(decode(WRITTEN)));
         assertEquals(Kind.DONE, ModuleRollback.restore(snapshot, target).kind());
         assertArrayEquals(before, target.content);
     }
 
     @Test
-    public void aDifferentStampRefusesAndNeverWrites()
+    public void aSaveOfTheSameTextIsStillRolledBack()
     {
+        // The stamp is not compared: a save that left the same text loses nobody's text.
         FakeTarget target = new FakeTarget(WRITTEN);
-        target.stamp = 6L;
         Outcome outcome = ModuleRollback.restore(existing(), target);
-        assertEquals(Kind.REFUSED, outcome.kind());
-        assertSame(Reason.MODULE_CHANGED, outcome.reason());
-        assertFalse(target.journal.contains("in:write")); //$NON-NLS-1$
-        assertArrayEquals(WRITTEN, target.content);
+        assertEquals(Kind.DONE, outcome.kind());
+        assertArrayEquals(BEFORE, target.content);
     }
 
     @Test
-    public void anotherTextUnderTheSameStampRefuses()
+    public void anotherTextRefuses()
     {
         FakeTarget target = new FakeTarget(bomText("something somebody saved")); //$NON-NLS-1$
         Outcome outcome = ModuleRollback.restore(existing(), target);
@@ -243,14 +249,87 @@ public class ModuleRollbackTest
     }
 
     @Test
-    public void anOutOfSyncFileRefuses()
+    public void anInSyncFileIsNotRefreshed()
+    {
+        FakeTarget target = new FakeTarget(WRITTEN);
+        assertEquals(Kind.DONE, ModuleRollback.restore(existing(), target).kind());
+        assertFalse(target.journal.contains("in:refresh")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anOutOfSyncFileThatStaysSoAfterTheRefreshRefuses()
     {
         FakeTarget target = new FakeTarget(WRITTEN);
         target.inSync = false;
         Outcome outcome = ModuleRollback.restore(existing(), target);
         assertEquals(Kind.REFUSED, outcome.kind());
         assertSame(Reason.OUT_OF_SYNC, outcome.reason());
+        assertTrue(target.journal.contains("in:refresh")); //$NON-NLS-1$
         assertFalse(target.journal.contains("in:write")); //$NON-NLS-1$
+        assertArrayEquals(WRITTEN, target.content);
+    }
+
+    @Test
+    public void anOutOfSyncFileWithTheSameTextAfterTheRefreshIsRolledBack()
+    {
+        FakeTarget target = new FakeTarget(WRITTEN);
+        target.inSync = false;
+        target.onRefresh = () -> target.inSync = true;
+        Outcome outcome = ModuleRollback.restore(existing(), target);
+        assertEquals(Kind.DONE, outcome.kind());
+        assertArrayEquals(BEFORE, target.content);
+        assertTrue(target.journal.indexOf("in:refresh") < target.journal.indexOf("in:write")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void anOutOfSyncNewFileWithTheSameTextAfterTheRefreshIsDeleted()
+    {
+        FakeTarget target = new FakeTarget(WRITTEN);
+        target.inSync = false;
+        target.onRefresh = () -> target.inSync = true;
+        Outcome outcome = ModuleRollback.restore(Snapshot.created(ContentHash.of(decode(WRITTEN))), target);
+        assertEquals(Kind.DONE, outcome.kind());
+        assertFalse(target.exists);
+    }
+
+    @Test
+    public void anOutOfSyncFileWithAnotherTextAfterTheRefreshRefuses()
+    {
+        FakeTarget target = new FakeTarget(WRITTEN);
+        target.inSync = false;
+        target.onRefresh = () -> {
+            target.inSync = true;
+            target.content = bomText("what EDT or somebody saved"); //$NON-NLS-1$
+        };
+        Outcome outcome = ModuleRollback.restore(existing(), target);
+        assertEquals(Kind.REFUSED, outcome.kind());
+        assertSame(Reason.MODULE_CHANGED, outcome.reason());
+        assertFalse(target.journal.contains("in:write")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anOutOfSyncFileThatTheRefreshShowsGoneIsMissing()
+    {
+        FakeTarget target = new FakeTarget(WRITTEN);
+        target.inSync = false;
+        target.onRefresh = () -> target.exists = false;
+        Outcome outcome = ModuleRollback.restore(existing(), target);
+        assertEquals(Kind.REFUSED, outcome.kind());
+        assertSame(Reason.MODULE_MISSING, outcome.reason());
+        assertFalse(target.journal.contains("in:write")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aRefreshThatThrowsIsFailedWithoutWriting()
+    {
+        FakeTarget target = new FakeTarget(WRITTEN);
+        target.inSync = false;
+        target.refreshFailure = new IOException("refresh failed"); //$NON-NLS-1$
+        Outcome outcome = ModuleRollback.restore(existing(), target);
+        assertEquals(Kind.FAILED, outcome.kind());
+        assertTrue(outcome.detail().contains("refresh failed")); //$NON-NLS-1$
+        assertFalse(target.journal.contains("in:write")); //$NON-NLS-1$
+        assertArrayEquals(WRITTEN, target.content);
     }
 
     @Test
@@ -321,7 +400,7 @@ public class ModuleRollbackTest
         FakeTarget target = new FakeTarget(WRITTEN);
         target.folders = Arrays.asList("src/A/B", "src/A"); //$NON-NLS-1$ //$NON-NLS-2$
         target.members.put("src/A", Integer.valueOf(1)); // somebody put a file there meanwhile //$NON-NLS-1$
-        Outcome outcome = ModuleRollback.restore(Snapshot.created(5L, ContentHash.of(decode(WRITTEN))), target);
+        Outcome outcome = ModuleRollback.restore(Snapshot.created(ContentHash.of(decode(WRITTEN))), target);
         assertEquals(Kind.DONE, outcome.kind());
         assertFalse(target.exists);
         assertEquals(Collections.singletonList("src/A"), outcome.leftFolders()); //$NON-NLS-1$
@@ -337,17 +416,16 @@ public class ModuleRollbackTest
         FakeTarget target = new FakeTarget(WRITTEN);
         target.folders = Collections.singletonList("src/A"); //$NON-NLS-1$
         target.undeletable.add("src/A"); //$NON-NLS-1$
-        Outcome outcome = ModuleRollback.restore(Snapshot.created(5L, ContentHash.of(decode(WRITTEN))), target);
+        Outcome outcome = ModuleRollback.restore(Snapshot.created(ContentHash.of(decode(WRITTEN))), target);
         assertEquals(Kind.DONE, outcome.kind());
         assertEquals(Collections.singletonList("src/A"), outcome.leftFolders()); //$NON-NLS-1$
     }
 
     @Test
-    public void aNewFileSavedAgainIsNotDeleted()
+    public void aNewFileSavedAgainWithAnotherTextIsNotDeleted()
     {
-        FakeTarget target = new FakeTarget(WRITTEN);
-        target.stamp = 9L;
-        Outcome outcome = ModuleRollback.restore(Snapshot.created(5L, ContentHash.of(decode(WRITTEN))), target);
+        FakeTarget target = new FakeTarget(bomText("saved again")); //$NON-NLS-1$
+        Outcome outcome = ModuleRollback.restore(Snapshot.created(ContentHash.of(decode(WRITTEN))), target);
         assertEquals(Kind.REFUSED, outcome.kind());
         assertSame(Reason.MODULE_CHANGED, outcome.reason());
         assertTrue(target.exists);
@@ -359,21 +437,21 @@ public class ModuleRollbackTest
     {
         FakeTarget untouched = new FakeTarget(WRITTEN);
         untouched.deleteFailure = new IOException("multi status"); //$NON-NLS-1$
-        Outcome refused = ModuleRollback.restore(Snapshot.created(5L, ContentHash.of(decode(WRITTEN))), untouched);
+        Outcome refused = ModuleRollback.restore(Snapshot.created(ContentHash.of(decode(WRITTEN))), untouched);
         assertEquals(Kind.REFUSED, refused.kind());
         assertSame(Reason.OUT_OF_SYNC, refused.reason());
 
-        // The failure also changed the file: its stamp moved.
+        // The failure also changed the file: its text moved.
         FakeTarget moved = new FakeTarget(WRITTEN)
         {
             @Override
             public void deleteFile() throws Exception
             {
-                stamp++;
+                content = bomText("partial"); //$NON-NLS-1$
                 throw new IOException("partial"); //$NON-NLS-1$
             }
         };
-        Outcome failed = ModuleRollback.restore(Snapshot.created(5L, ContentHash.of(decode(WRITTEN))), moved);
+        Outcome failed = ModuleRollback.restore(Snapshot.created(ContentHash.of(decode(WRITTEN))), moved);
         assertEquals(Kind.FAILED, failed.kind());
     }
 
@@ -410,12 +488,12 @@ public class ModuleRollbackTest
     public void aSnapshotKeepsItsOwnCopyOfTheBytes()
     {
         byte[] bytes = BEFORE.clone();
-        Snapshot snapshot = Snapshot.existing(bytes, ContentHash.of(decode(BEFORE)), 5L, ContentHash.of(decode(WRITTEN)));
+        Snapshot snapshot = Snapshot.existing(bytes, ContentHash.of(decode(BEFORE)), ContentHash.of(decode(WRITTEN)));
         bytes[5] = 'X';
         FakeTarget target = new FakeTarget(WRITTEN);
         assertEquals(Kind.DONE, ModuleRollback.restore(snapshot, target).kind());
         assertArrayEquals(BEFORE, target.content);
         assertFalse(snapshot.isNewFile());
-        assertTrue(Snapshot.created(1L, "h").isNewFile()); //$NON-NLS-1$
+        assertTrue(Snapshot.created("h").isNewFile()); //$NON-NLS-1$
     }
 }

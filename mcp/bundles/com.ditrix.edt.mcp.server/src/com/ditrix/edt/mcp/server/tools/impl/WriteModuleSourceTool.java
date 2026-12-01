@@ -811,7 +811,7 @@ public class WriteModuleSourceTool implements IMcpTool
                     if (before != null)
                     {
                         rollbackSnapshot[0] = ModuleRollback.Snapshot.existing(before, current.readHash,
-                            file.getModificationStamp(), writtenHash.get());
+                            writtenHash.get());
                     }
                     mutationCommitted.set(true);
                 }
@@ -846,7 +846,7 @@ public class WriteModuleSourceTool implements IMcpTool
             writtenHash.set(writeFile(file, plan.newLines, plan.hasBom, fileExists, plan.lineDelimiter));
             if (guarded)
             {
-                rollbackSnapshot[0] = ModuleRollback.Snapshot.created(file.getModificationStamp(), writtenHash.get());
+                rollbackSnapshot[0] = ModuleRollback.Snapshot.created(writtenHash.get());
             }
             // IFile.setContents/create has returned: any later exception is response work after the
             // workspace mutation, not a refusal that left the module untouched.
