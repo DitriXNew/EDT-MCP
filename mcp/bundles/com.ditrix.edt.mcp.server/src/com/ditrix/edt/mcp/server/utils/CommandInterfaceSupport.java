@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +46,8 @@ import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
 import com._1c.g5.v8.dt.core.platform.IDerivedDataManagerProvider;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
+import com._1c.g5.v8.dt.md.extension.IMdAdoptedPropertyAccess;
+import com._1c.g5.v8.dt.md.extension.IMdPropertyTypeProvider;
 import com._1c.g5.v8.dt.mcore.Command;
 import com._1c.g5.v8.dt.mcore.CommandGroup;
 import com._1c.g5.v8.dt.mcore.StandardCommandGroup;
@@ -56,12 +59,16 @@ import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
 import com._1c.g5.v8.dt.metadata.mdclass.StandardCommand;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyType;
+import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Group;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Item;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Panel;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Plan;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.PlanResult;
+import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Policy;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Visibility;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -104,11 +111,22 @@ public final class CommandInterfaceSupport
         public final CommandInterfaceSection section;
         /** The actionable error, or {@code null}. */
         public final String error;
+        /** Who owns the section, or {@code null} on error. */
+        public final SectionOwnership ownership;
+        /** For an adopted section: the state of its owner's command interface ({@code Extended}, {@code None}, ...), or {@code null}. */
+        public final String extensionState;
 
         Snapshot(CommandInterfaceSection section, String error)
         {
+            this(section, error, null, null);
+        }
+
+        Snapshot(CommandInterfaceSection section, String error, SectionOwnership ownership, String extensionState)
+        {
             this.section = section;
             this.error = error;
+            this.ownership = ownership;
+            this.extensionState = extensionState;
         }
     }
 
@@ -123,6 +141,54 @@ public final class CommandInterfaceSupport
         public String writtenFqn;
         /** Read back after the write: every command an entry named, and the ordered groups. */
         public JsonObject stored;
+        /** The top-object FQN of the owner whose command-interface state this write switched, or {@code null}. */
+        public String ownerFqn;
+        /** {@code "Extended"} when the section is an adopted one of an extension and was written, else {@code null}. */
+        public String extensionState;
+        /** Whether this write changed the owner's state to Extended. */
+        public boolean stateSwitched;
+    }
+
+    /** Who owns a section, which decides what a batch may change in it. */
+    public enum SectionOwnership
+    {
+        /** The project's own section: a configuration's, or an extension's own subsystem (also under an adopted parent). */
+        OWN,
+        /** A section adopted from the base configuration: stored as the extension's changes. */
+        ADOPTED
+    }
+
+    /** What a write into an adopted section needs from EDT: the project's version and two services. */
+    public static final class ExtensionWrite
+    {
+        final Version version;
+        final IMdAdoptedPropertyAccess access;
+        final IMdPropertyTypeProvider types;
+
+        /**
+         * @param version the extension's platform version
+         * @param access EDT's adopted-property service, may be {@code null}
+         * @param types EDT's property-type service, may be {@code null}
+         */
+        public ExtensionWrite(Version version, IMdAdoptedPropertyAccess access, IMdPropertyTypeProvider types)
+        {
+            this.version = version;
+            this.access = access;
+            this.types = types;
+        }
+    }
+
+    /** What the state step did, for the response and the second export. */
+    static final class StateStep
+    {
+        final boolean switched;
+        final String ownerTopFqn;
+
+        StateStep(boolean switched, String ownerTopFqn)
+        {
+            this.switched = switched;
+            this.ownerTopFqn = ownerTopFqn;
+        }
     }
 
     // ===== read =====================================================================================
@@ -208,6 +274,25 @@ public final class CommandInterfaceSupport
             + "change yet - read it again in a few seconds."; //$NON-NLS-1$
     }
 
+    /**
+     * @param state the state of the owner's command interface ({@code Extended}, {@code None}, ...), or {@code null}
+     * @return the note a read of an adopted section of an extension carries
+     */
+    public static String adoptedSectionNote(String state)
+    {
+        String note = "Adopted section of a configuration extension: only commands of objects in the " //$NON-NLS-1$
+            + "extension are listed (the base configuration's own commands are not part of this project). " //$NON-NLS-1$
+            + "What is shown is the extension's change set applied over the base section; its " //$NON-NLS-1$
+            + "command-interface state is " + (state == null ? "unknown" : state) + ". Commands marked " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "'base' are read-only for modify_metadata here."; //$NON-NLS-1$
+        if ("None".equals(state)) //$NON-NLS-1$
+        {
+            note += " The platform ignores these settings until the state is Extended; a modify_metadata " //$NON-NLS-1$
+                + "'commands' write sets it."; //$NON-NLS-1$
+        }
+        return note;
+    }
+
     /** @return the refusal for {@code Configuration.CommandInterface}, which holds sections, not commands */
     public static String sectionsPanelRefusal()
     {
@@ -218,41 +303,42 @@ public final class CommandInterfaceSupport
     }
 
     /**
-     * The refusal for a section that a configuration extension ADOPTED from its base configuration: its
-     * command interface is stored as extension changes, which this tool does not write yet. A section the
-     * extension owns (objectBelonging Native) is stored like a configuration's own and is not refused.
+     * Who owns the section. A section adopted from the base configuration is {@code ADOPTED}; everything
+     * else - a configuration's, an extension's own subsystem, also one under an adopted parent - is
+     * {@code OWN}: it is stored like a configuration's own.
      *
      * @param address the parsed address
-     * @param config the project's root, an adopted one in an extension
+     * @param config the project's root
      * @param subsystem the resolved subsystem for a {@link CommandInterfaceAddress.Kind#SUBSYSTEM} address
-     * @return the reason, or {@code null} when the section is the project's own
+     * @return the ownership
      */
-    static String adoptedRefusal(CommandInterfaceAddress address, Configuration config, Subsystem subsystem)
+    static SectionOwnership classify(CommandInterfaceAddress address, Configuration config, Subsystem subsystem)
     {
-        String suffix = "; editing an adopted section's command interface (stored as extension " //$NON-NLS-1$
-            + "changes) is not supported yet"; //$NON-NLS-1$
-        if (address.kind() == CommandInterfaceAddress.Kind.MAIN_SECTION)
+        EObject owner = address.kind() == CommandInterfaceAddress.Kind.MAIN_SECTION ? config : subsystem;
+        return owner instanceof MdObject && ((MdObject)owner).getObjectBelonging() == ObjectBelonging.ADOPTED
+            ? SectionOwnership.ADOPTED : SectionOwnership.OWN;
+    }
+
+    /**
+     * Whether the extension owns the command: a command of its own object, or one it added to an
+     * adopted object. A command of an adopted object, and a stored command that no longer resolves, are
+     * the base's.
+     *
+     * @param command the command, may be {@code null}
+     * @return {@code true} for the extension's own command
+     */
+    static boolean ownedByExtension(Command command)
+    {
+        if (command == null || command instanceof UnresolvedCommand)
         {
-            return config != null && config.getObjectBelonging() == ObjectBelonging.ADOPTED
-                ? address.canonicalFqn() + " is adopted from the base configuration" + suffix //$NON-NLS-1$
-                : null;
+            return false;
         }
-        String[] chain = address.subsystemChain();
-        int depth = chain == null ? 0 : chain.length;
-        int level = depth;
-        for (Subsystem s = subsystem; s != null && level > 0; s = s.getParentSubsystem(), level--)
+        if (command instanceof StandardCommand)
         {
-            if (s.getObjectBelonging() != ObjectBelonging.ADOPTED)
-            {
-                continue;
-            }
-            String adopted = SubsystemUtils.chainFqn(chain, level);
-            return level == depth
-                ? adopted + " is adopted from the base configuration" + suffix //$NON-NLS-1$
-                : address.ownerFqn() + " is nested under " + adopted + ", which is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "configuration" + suffix; //$NON-NLS-1$
+            EObject owner = command.eContainer();
+            return owner instanceof MdObject && ((MdObject)owner).getObjectBelonging() == ObjectBelonging.NATIVE;
         }
-        return null;
+        return command instanceof MdObject && ((MdObject)command).getObjectBelonging() == ObjectBelonging.NATIVE;
     }
 
     static Snapshot snapshotInTx(IBmTransaction tx, CommandInterfaceAddress address)
@@ -269,21 +355,17 @@ public final class CommandInterfaceSupport
         }
         IBmObject root = tx.getTopObjectByFqn(ROOT_FQN);
         CommandContainer container;
+        Subsystem subsystem = null;
         if (address.kind() == CommandInterfaceAddress.Kind.SUBSYSTEM)
         {
             String[] chain = Objects.requireNonNull(address.subsystemChain());
-            Subsystem subsystem = SubsystemUtils.resolveByPath(config, chain, chain.length);
+            subsystem = SubsystemUtils.resolveByPath(config, chain, chain.length);
             if (subsystem == null)
             {
                 return new Snapshot(null, "Subsystem not found: " + address.ownerFqn() + ". Address a " //$NON-NLS-1$ //$NON-NLS-2$
                     + "section as 'Subsystem.<Name>.CommandInterface' or " //$NON-NLS-1$
                     + "'Subsystem.<Parent>.Subsystem.<Child>.CommandInterface' by programmatic Names; " //$NON-NLS-1$
                     + "list_subsystems lists them."); //$NON-NLS-1$
-            }
-            String adoptedRefusal = adoptedRefusal(address, config, subsystem);
-            if (adoptedRefusal != null)
-            {
-                return new Snapshot(null, adoptedRefusal);
             }
             if (!isIncludedInCommandInterface(subsystem))
             {
@@ -297,11 +379,6 @@ public final class CommandInterfaceSupport
         }
         else
         {
-            String adoptedRefusal = adoptedRefusal(address, config, null);
-            if (adoptedRefusal != null)
-            {
-                return new Snapshot(null, adoptedRefusal);
-            }
             container = root instanceof CommandInterfaceRoot
                 ? ((CommandInterfaceRoot)root).getMainSectionCommandInterface() : null;
         }
@@ -311,7 +388,32 @@ public final class CommandInterfaceSupport
                 + address.ownerFqn() + " yet (it is part of the project's derived data). Retry in a " //$NON-NLS-1$
                 + "few seconds, once list_projects reports the project ready."); //$NON-NLS-1$
         }
-        return new Snapshot(buildSection(container, address), null);
+        SectionOwnership ownership = classify(address, config, subsystem);
+        return new Snapshot(buildSection(container, address), null, ownership,
+            ownership == SectionOwnership.ADOPTED ? stateName(ownerOf(config, subsystem, address), address) : null);
+    }
+
+    private static EObject ownerOf(Configuration config, Subsystem subsystem, CommandInterfaceAddress address)
+    {
+        return address.kind() == CommandInterfaceAddress.Kind.SUBSYSTEM ? subsystem : config;
+    }
+
+    /** The state of the owner's command interface for a read note: {@code Extended}, {@code None}, ... or {@code null}. */
+    private static String stateName(EObject owner, CommandInterfaceAddress address)
+    {
+        AdoptedModuleState.Verdict verdict = AdoptedModuleState.decide(owner, featureOf(address),
+            ExtensionServices.adoptedPropertyAccess());
+        switch (verdict.kind)
+        {
+        case SWITCH:
+            return "None"; //$NON-NLS-1$
+        case ALREADY_EXTENDED:
+            return "Extended"; //$NON-NLS-1$
+        case OTHER_STATE:
+            return verdict.detail;
+        default:
+            return null; // NOSONAR null: the state is unknown
+        }
     }
 
     private static boolean isIncludedInCommandInterface(Subsystem subsystem)
@@ -412,7 +514,7 @@ public final class CommandInterfaceSupport
                 UnresolvedCommand unresolved = (UnresolvedCommand)command;
                 Item item = new Item(String.valueOf(unresolved.getProxyName()), null,
                     unresolved.getProxyCommand(), visibility, commandItem.isVisibilityCustomized(),
-                    commandItem.isGroupCustomized(), false);
+                    commandItem.isGroupCustomized(), false, false);
                 item.derived = commandItem;
                 group.items.add(item);
                 continue;
@@ -421,7 +523,8 @@ public final class CommandInterfaceSupport
             if (names != null)
             {
                 Item item = new Item(names[0], names[1], command, visibility,
-                    commandItem.isVisibilityCustomized(), commandItem.isGroupCustomized(), true);
+                    commandItem.isVisibilityCustomized(), commandItem.isGroupCustomized(), true,
+                    ownedByExtension(command));
                 item.derived = commandItem;
                 group.items.add(item);
             }
@@ -507,9 +610,33 @@ public final class CommandInterfaceSupport
      */
     public static EditResult edit(IBmModel model, CommandInterfaceAddress address, List<JsonObject> entries)
     {
-        EditResult result = edit(model, entries, (tx, e) -> planInTx(tx, address, e),
+        return edit(model, address, entries, null);
+    }
+
+    /**
+     * {@link #edit(IBmModel, CommandInterfaceAddress, List)} in an extension project: an adopted section
+     * is changed only through the extension's own commands, and its owner's command-interface state is
+     * set to Extended in the same transaction, so the platform takes the settings.
+     *
+     * @param model the project's BM model
+     * @param address the parsed address
+     * @param entries the payload entries
+     * @param ext the services an adopted section needs, or {@code null} outside an extension
+     * @return the outcome
+     */
+    public static EditResult edit(IBmModel model, CommandInterfaceAddress address, List<JsonObject> entries,
+        ExtensionWrite ext)
+    {
+        StateStep[] step = new StateStep[1];
+        EditResult result = edit(model, entries, (tx, e) -> planInTx(tx, address, e, ext),
             (tx, plan) -> staleReason(storedInTx(tx, address), plan),
-            (tx, pm, plan) -> applyInTx(tx, pm, address, plan), address.ownerFqn());
+            (tx, pm, plan) -> applyInTx(tx, pm, address, plan, ext, step), address.ownerFqn());
+        if (result.error == null && step[0] != null)
+        {
+            result.extensionState = MdPropertyState.EXTENDED.getName();
+            result.stateSwitched = step[0].switched;
+            result.ownerFqn = step[0].switched ? step[0].ownerTopFqn : null;
+        }
         if (result.writtenFqn != null)
         {
             String writtenFqn = result.writtenFqn;
@@ -622,7 +749,8 @@ public final class CommandInterfaceSupport
         }
     }
 
-    private static PlanResult planInTx(IBmTransaction tx, CommandInterfaceAddress address, List<JsonObject> entries)
+    private static PlanResult planInTx(IBmTransaction tx, CommandInterfaceAddress address, List<JsonObject> entries,
+        ExtensionWrite ext)
     {
         Snapshot snapshot = snapshotInTx(tx, address);
         if (snapshot.error != null)
@@ -630,7 +758,147 @@ public final class CommandInterfaceSupport
             return CommandInterfaceSection.failed(snapshot.error);
         }
         Configuration config = (Configuration)tx.getTopObjectByFqn(CONFIGURATION_FQN);
-        return snapshot.section.plan(entries, ref -> canonicalRole(config, ref));
+        if (snapshot.ownership != SectionOwnership.ADOPTED)
+        {
+            return snapshot.section.plan(entries, ref -> canonicalRole(config, ref));
+        }
+        PlanResult planned = snapshot.section.plan(entries, ref -> canonicalRole(config, ref),
+            adoptedPolicy(address));
+        if (planned.error != null || planned.plan.isEmpty())
+        {
+            return planned; // a no-op needs nothing from the extension's state and changes none
+        }
+        String refusal = extensionStateRefusal(ownerInTx(config, address), featureOf(address), ext,
+            address.canonicalFqn());
+        return refusal == null ? planned : CommandInterfaceSection.failed(refusal);
+    }
+
+    /** What a batch may change in an adopted section, with the hint for a command the section does not show. */
+    static Policy adoptedPolicy(CommandInterfaceAddress address)
+    {
+        String hint = address.kind() == CommandInterfaceAddress.Kind.MAIN_SECTION
+            ? "In an extension, the main section lists the commands of all the extension's objects only while " //$NON-NLS-1$
+                + "the extension has no subsystem included in the command interface; with one, it lists only " //$NON-NLS-1$
+                + "commands added to it explicitly, and adding a command to the main section is not supported." //$NON-NLS-1$
+            : "In an extension a section lists only the extension's objects: add the object to the section's " //$NON-NLS-1$
+                + "content in this project first (modify_metadata content)."; //$NON-NLS-1$
+        return Policy.extensionChanges(address.canonicalFqn(), hint);
+    }
+
+    /**
+     * Why an adopted section cannot be written, or {@code null} when its owner's command interface is, or
+     * can be put into, the state Extended. Read-only.
+     *
+     * @param owner the section's owner: the adopted subsystem or the extension's root
+     * @param feature the owner's command-interface feature
+     * @param ext the services, may be {@code null}
+     * @param sectionFqn the section, named in the refusal
+     * @return the refusal, or {@code null}
+     */
+    static String extensionStateRefusal(EObject owner, EReference feature, ExtensionWrite ext, String sectionFqn)
+    {
+        if (ext == null || ext.access == null)
+        {
+            return sectionFqn + ": EDT's adopted-property service is not available (the md.extension bundle " //$NON-NLS-1$
+                + "may not be active)."; //$NON-NLS-1$
+        }
+        if (ext.types == null || ext.version == null)
+        {
+            return sectionFqn + ": EDT's property-type service or the extension's compatibility mode is not " //$NON-NLS-1$
+                + "available, so it cannot be told whether the extension may change this command interface."; //$NON-NLS-1$
+        }
+        Collection<MdPropertyType> types;
+        try
+        {
+            types = ext.types.getPropertyTypes(owner, feature, ext.version);
+        }
+        catch (RuntimeException e) // NOSONAR an unanswered question is refused, never guessed
+        {
+            Activator.logError("Error reading the extension property types of " + feature.getName(), e); //$NON-NLS-1$
+            types = null;
+        }
+        if (types == null || !types.contains(MdPropertyType.EXTENSIBLE))
+        {
+            return sectionFqn + ": the extension's compatibility mode " + ext.version //$NON-NLS-1$
+                + " does not let an extension change this command interface."; //$NON-NLS-1$
+        }
+        AdoptedModuleState.Verdict verdict = AdoptedModuleState.decide(owner, feature, ext.access);
+        return verdictRefusal(verdict, owner, sectionFqn);
+    }
+
+    /** The refusal a state verdict calls for, or {@code null} for one that allows the write. */
+    private static String verdictRefusal(AdoptedModuleState.Verdict verdict, EObject owner, String sectionFqn)
+    {
+        switch (verdict.kind)
+        {
+        case NO_EXTENSION_BLOCK:
+            return sectionFqn + ": the adopted owner has no extension block in its .mdo, so the state of its " //$NON-NLS-1$
+                + "command interface cannot be recorded. " //$NON-NLS-1$
+                + (owner instanceof Configuration
+                    ? "Recreate the extension with create_project (an extension root made by an earlier version " //$NON-NLS-1$
+                        + "has no block) and add its objects again." //$NON-NLS-1$
+                    : "EDT writes that block whenever it adopts an object, so the .mdo was changed outside " //$NON-NLS-1$
+                        + "EDT: restore the block, for example from version control, and retry."); //$NON-NLS-1$
+        case OTHER_STATE:
+            return sectionFqn + ": the command interface of its owner is marked " + verdict.detail //$NON-NLS-1$
+                + " in the extension, not Extended; change it to Extended in EDT (the section's properties in " //$NON-NLS-1$
+                + "the extension) and retry."; //$NON-NLS-1$
+        case FAILED:
+            return sectionFqn + ": the state of its owner's command interface cannot be read: " //$NON-NLS-1$
+                + (verdict.failure != null ? verdict.failure.getMessage() : verdict.detail) + "."; //$NON-NLS-1$
+        default:
+            return null;
+        }
+    }
+
+    /**
+     * Puts the owner's command interface into the state Extended inside the write, the way EDT's editor
+     * does before its customization tasks: decided again here, because the state may have changed since
+     * the plan was made. Nothing is written for a state that is already Extended.
+     *
+     * @param tx the write transaction
+     * @param owner the section's owner
+     * @param feature the owner's command-interface feature
+     * @param ext the services, may be {@code null}
+     * @param sectionFqn the section, named in a refusal
+     * @return what was done
+     * @throws SectionChangedException when the state no longer allows the write: the transaction rolls back
+     */
+    static StateStep ensureExtendedInTx(IBmTransaction tx, EObject owner, EReference feature, ExtensionWrite ext,
+        String sectionFqn)
+    {
+        if (ext == null || ext.access == null)
+        {
+            throw new SectionChangedException(extensionStateRefusal(owner, feature, ext, sectionFqn));
+        }
+        EObject txOwner = tx.toTransactionObject(owner);
+        if (txOwner == null)
+        {
+            throw new SectionChangedException(sectionFqn + ": its owner disappeared."); //$NON-NLS-1$
+        }
+        AdoptedModuleState.Verdict verdict = AdoptedModuleState.decide(txOwner, feature, ext.access);
+        String refusal = verdictRefusal(verdict, txOwner, sectionFqn);
+        if (refusal != null)
+        {
+            throw new SectionChangedException(refusal);
+        }
+        boolean switched = verdict.kind == AdoptedModuleState.Verdict.Kind.SWITCH;
+        if (switched)
+        {
+            ext.access.setPropertyState(txOwner, feature, MdPropertyState.EXTENDED);
+        }
+        return new StateStep(switched, topFqnOf(txOwner));
+    }
+
+    /** The FQN of the top object an owner lives in ({@code Configuration} for the root), or {@code null}. */
+    static String topFqnOf(EObject owner)
+    {
+        if (owner instanceof IBmObject)
+        {
+            IBmObject top = ((IBmObject)owner).bmGetTopObject();
+            return top == null ? null : top.bmGetFqn();
+        }
+        return null;
     }
 
     /** Maps a requested role FQN to {@code Role.<Name>}, or {@code null} when the configuration has none. */
@@ -641,9 +909,15 @@ public final class CommandInterfaceSupport
     }
 
     private static String applyInTx(IBmTransaction tx, IProgressMonitor pm, CommandInterfaceAddress address,
-        Plan plan)
+        Plan plan, ExtensionWrite ext, StateStep[] stepOut)
     {
         Configuration config = (Configuration)tx.getTopObjectByFqn(CONFIGURATION_FQN);
+        EObject owner = ownerInTx(config, address);
+        if (owner instanceof MdObject && ((MdObject)owner).getObjectBelonging() == ObjectBelonging.ADOPTED)
+        {
+            // The editor's own order: the state first, then the customization tasks.
+            stepOut[0] = ensureExtendedInTx(tx, owner, featureOf(address), ext, address.canonicalFqn());
+        }
         Target target = commandInterfaceInTx(tx, config, address);
         CommandInterface commandInterface = target.commandInterface;
         for (Map.Entry<Item, Visibility> e : plan.visibility().entrySet())
