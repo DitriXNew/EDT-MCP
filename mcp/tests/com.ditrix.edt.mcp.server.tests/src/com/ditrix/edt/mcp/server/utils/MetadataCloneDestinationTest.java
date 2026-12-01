@@ -304,18 +304,109 @@ public class MetadataCloneDestinationTest
         MetadataCloneDestination fromBase = extensionOfTheSource(target, base);
         assertTrue(fromBase.inheritsSource());
         assertEquals("The source stays in 'Main', the base configuration that extension 'Dst' inherits, so the "
-            + "extended configuration has both.", fromBase.inheritedSourceNote());
+            + "extended configuration has both.", fromBase.sourceNote("Main"));
+        assertFalse(fromBase.extendedTogetherWithSource());
+        assertNull("A base name kept by the clone is a refusal there, not a warning",
+            fromBase.sameNameWarning(catalog("Goods"), null, "Main"));
 
         MetadataCloneDestination foreign = destination(target, true, base, uri -> null);
         assertFalse("The base is a third project", foreign.inheritsSource());
-        assertNull(foreign.inheritedSourceNote());
+        assertNull(foreign.sourceNote("Src"));
         MetadataCloneDestination configuration = destination(target, false, null, uri -> null);
         assertFalse("A configuration inherits nothing", configuration.inheritsSource());
-        assertNull(configuration.inheritedSourceNote());
+        assertNull(configuration.sourceNote("Src"));
         assertFalse("A base namespace without an extension is not a base", new MetadataCloneDestination(DST, target,
-            false, null, null, SRC, SRC, DST, uri -> null, folder -> false).inheritsSource());
+            false, null, null, SRC, SRC, null, DST, uri -> null, folder -> false).inheritsSource());
         assertFalse("An extension whose base is unknown inherits nothing known", new MetadataCloneDestination(DST,
-            target, true, base, "Main", null, SRC, DST, uri -> null, folder -> false).inheritsSource());
+            target, true, base, "Main", null, SRC, null, DST, uri -> null, folder -> false).inheritsSource());
+    }
+
+    /**
+     * The other direction of the same class: an own object of an extension cloned into the configuration that
+     * extension extends, or into another extension of it. The destination project does not see the source, the
+     * extended configuration has both; a clone that keeps the source's name then repeats it there.
+     */
+    @Test
+    public void aSourceInAnExtensionOfTheSameConfigurationMeetsItsCloneInTheExtendedConfiguration()
+    {
+        Configuration target = MdClassFactory.eINSTANCE.createConfiguration();
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        Catalog source = catalog("Goods");
+
+        MetadataCloneDestination intoBase = baseOfTheSource(target);
+        assertTrue(intoBase.extendedTogetherWithSource());
+        assertFalse("The configuration does not inherit its extension", intoBase.inheritsSource());
+        assertEquals("The source stays in 'Ext', an extension of 'Dst', so the configuration extended by it has "
+            + "both.", intoBase.sourceNote("Ext"));
+        String kept = intoBase.sameNameWarning(source, null, "Ext");
+        assertTrue(kept, kept.startsWith("Catalog.Goods keeps the name of its source, an own object of 'Ext', an "
+            + "extension of 'Dst': an own object of an extension must not repeat a base name."));
+        assertTrue(kept, kept.contains("or pass a newName"));
+        assertTrue("Names are compared case-insensitively",
+            intoBase.sameNameWarning(source, "GOODS", "Ext").startsWith("Catalog.GOODS keeps the name"));
+        assertNull("Another name does not repeat the source's", intoBase.sameNameWarning(source, "Wares", "Ext"));
+
+        MetadataCloneDestination sibling = siblingOfTheSource(target, base);
+        assertTrue(sibling.extendedTogetherWithSource());
+        assertFalse(sibling.inheritsSource());
+        assertEquals("The source stays in extension 'Ext', which extends 'Main' like extension 'Dst' does, so the "
+            + "configuration extended by both has both.", sibling.sourceNote("Ext"));
+        String twice = sibling.sameNameWarning(source, null, "Ext");
+        assertTrue(twice, twice.startsWith("Catalog.Goods keeps the name of its source, an own object of extension "
+            + "'Ext', which extends 'Main' like extension 'Dst' does"));
+        assertTrue(twice, twice.contains("collide when both extensions are applied"));
+        assertNull(sibling.sameNameWarning(source, "ext2_Goods", "Ext"));
+
+        // An extension of some other configuration, and a source that is not an extension at all.
+        for (MetadataCloneDestination unrelated : List.of(
+            new MetadataCloneDestination(DST, target, false, null, null, null, SRC, "Other", DST, uri -> null,
+                folder -> false),
+            new MetadataCloneDestination(DST, target, true, base, "Main", BASE, SRC, "Other", DST, uri -> null,
+                folder -> false),
+            destination(target, false, null, uri -> null), destination(target, true, base, uri -> null)))
+        {
+            assertFalse(unrelated.extendedTogetherWithSource());
+            assertNull(unrelated.sourceNote("Ext"));
+            assertNull(unrelated.sameNameWarning(source, null, "Ext"));
+        }
+    }
+
+    /** A clone out of an extension into its base carries both warnings through capture; a new name carries one. */
+    @Test
+    public void aCrossCaptureFromAnExtensionIntoItsBaseWarnsAboutTheKeptNameAndTheSourceNextToTheClone()
+        throws Exception
+    {
+        Configuration sourceConfig = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption option =
+            (com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption)named(sourceConfig,
+                MdClassPackage.Literals.FUNCTIONAL_OPTION, "ext_Premium");
+        option.getContent().add(proxy(MdClassPackage.Literals.CATALOG, URI.createURI("unresolved:/Catalog.Goods")));
+        IProjectFileSystemSupport fs = files(option);
+        IProject extensionProject = mock(IProject.class);
+        when(extensionProject.getName()).thenReturn("Ext");
+        Configuration target = MdClassFactory.eINSTANCE.createConfiguration();
+
+        List<String> kept = MetadataClonePlan.captureInto(baseOfTheSource(target), extensionProject,
+            mock(IBmModel.class), sourceConfig, option, null, fs, false).kindWarnings;
+        assertEquals(String.valueOf(kept), 2, kept.size());
+        assertEquals(MetadataClonePlan.kindWarningsFor(option).get(0) + " The source stays in 'Ext', an extension of "
+            + "'Dst', so the configuration extended by it has both.", kept.get(0));
+        assertTrue(kept.get(1), kept.get(1).startsWith("FunctionalOption.ext_Premium keeps the name of its source, "
+            + "an own object of 'Ext', an extension of 'Dst'"));
+
+        List<String> renamed = MetadataClonePlan.captureInto(baseOfTheSource(target), extensionProject,
+            mock(IBmModel.class), sourceConfig, option, "Premium", fs, false).kindWarnings;
+        assertEquals("A new name leaves the side-by-side consequence only", List.of(kept.get(0)), renamed);
+
+        // A kind without a side-by-side consequence still repeats the name, and only when it is kept.
+        MetadataCloneFilesFixture fixture = new MetadataCloneFilesFixture();
+        when(fixture.project.getName()).thenReturn("Ext");
+        List<String> catalog = MetadataClonePlan.captureInto(baseOfTheSource(target), fixture.project, fixture.model,
+            fixture.config, fixture.source, null, fixture.fs, false).kindWarnings;
+        assertEquals(String.valueOf(catalog), 1, catalog.size());
+        assertTrue(catalog.get(0), catalog.get(0).startsWith("Catalog.Source keeps the name of its source"));
+        assertEquals(List.of(), MetadataClonePlan.captureInto(baseOfTheSource(target), fixture.project,
+            fixture.model, fixture.config, fixture.source, "Copy", fixture.fs, false).kindWarnings);
     }
 
     /** The destination read in a transaction knows its base by namespace, which is how it knows the source. */
@@ -331,19 +422,32 @@ public class MetadataCloneDestinationTest
         when(tx.getObjectByUri(top(BASE, "Configuration"))).thenReturn((com._1c.g5.v8.bm.core.IBmObject)third);
 
         MetadataCloneDestination fromBase = MetadataCloneDestination.read(tx, DST, DST, true, "Main", SRC, SRC,
-            folder -> false);
+            null, folder -> false);
         assertSame(target, fromBase.configuration);
         assertSame(main, fromBase.base);
         assertTrue("The extension's base is the source project", fromBase.inheritsSource());
+        assertFalse(fromBase.extendedTogetherWithSource());
         MetadataCloneDestination foreign = MetadataCloneDestination.read(tx, DST, DST, true, "Third", BASE, SRC,
-            folder -> false);
+            null, folder -> false);
         assertSame(third, foreign.base);
         assertFalse("The extension's base is a third project", foreign.inheritsSource());
+        assertFalse(foreign.extendedTogetherWithSource());
         MetadataCloneDestination configuration = MetadataCloneDestination.read(tx, DST, DST, false, null, SRC, SRC,
-            folder -> false);
+            null, folder -> false);
         assertNull(configuration.base);
         assertFalse("A configuration destination has no base, whatever namespace is passed",
             configuration.inheritsSource());
+        assertFalse(configuration.extendedTogetherWithSource());
+
+        // The source project is an extension: of the destination configuration, or of the destination's base.
+        MetadataCloneDestination intoBase = MetadataCloneDestination.read(tx, DST, DST, false, null, null, SRC, DST,
+            folder -> false);
+        assertTrue("The source extension extends the destination", intoBase.extendedTogetherWithSource());
+        assertFalse(intoBase.inheritsSource());
+        MetadataCloneDestination sibling = MetadataCloneDestination.read(tx, DST, DST, true, "Third", BASE, SRC,
+            BASE, folder -> false);
+        assertTrue("Both extensions extend the third project", sibling.extendedTogetherWithSource());
+        assertFalse(sibling.inheritsSource());
     }
 
     /**
@@ -384,7 +488,7 @@ public class MetadataCloneDestinationTest
             assertTrue(inherited.get(0), inherited.get(0).endsWith("The source stays in 'Main', the base "
                 + "configuration that extension 'Dst' inherits, so the extended configuration has both."));
             assertEquals("The consequence is the same-project one", MetadataClonePlan.kindWarningsFor(source).get(0)
-                + " " + extensionOfTheSource(target, sourceConfig).inheritedSourceNote(), inherited.get(0));
+                + " " + extensionOfTheSource(target, sourceConfig).sourceNote("Main"), inherited.get(0));
 
             // An extension of a third project, and a configuration: the source is not there.
             assertEquals(List.of(), MetadataClonePlan.captureInto(destination(target, true,
@@ -500,7 +604,7 @@ public class MetadataCloneDestinationTest
         assertEquals("The same-project capture is unchanged", sameProject, fixture.preview().fingerprint);
 
         assertNotEquals("Another destination project", into, capture(fixture, new MetadataCloneDestination("Other",
-            target, false, null, null, null, SRC, DST, uri -> null, folder -> false)));
+            target, false, null, null, null, SRC, null, DST, uri -> null, folder -> false)));
         Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
         String asExtension = capture(fixture, destination(target, true, base, uri -> null));
         assertNotEquals("The destination kind", into, asExtension);
@@ -537,7 +641,7 @@ public class MetadataCloneDestinationTest
 
         List<String> asked = new ArrayList<>();
         MetadataCloneDestination occupied = new MetadataCloneDestination(DST, target, false, null, null, null, SRC,
-            DST, uri -> null, folder -> asked.add(folder));
+            null, DST, uri -> null, folder -> asked.add(folder));
         try
         {
             MetadataClonePlan.captureInto(occupied, fixture.project, fixture.model, fixture.config, fixture.source,
@@ -575,13 +679,27 @@ public class MetadataCloneDestinationTest
         Function<URI, EObject> resolve)
     {
         return new MetadataCloneDestination(DST, target, extension, base, base == null ? null : "Base",
-            base == null ? null : BASE, SRC, DST, resolve, folder -> false);
+            base == null ? null : BASE, SRC, null, DST, resolve, folder -> false);
     }
 
     /** An extension destination whose base configuration is the source project. */
     private static MetadataCloneDestination extensionOfTheSource(Configuration target, Configuration base)
     {
-        return new MetadataCloneDestination(DST, target, true, base, "Main", SRC, SRC, DST, uri -> null,
+        return new MetadataCloneDestination(DST, target, true, base, "Main", SRC, SRC, null, DST, uri -> null,
+            folder -> false);
+    }
+
+    /** A configuration destination that the source project, an extension, extends. */
+    private static MetadataCloneDestination baseOfTheSource(Configuration target)
+    {
+        return new MetadataCloneDestination(DST, target, false, null, null, null, SRC, DST, DST, uri -> null,
+            folder -> false);
+    }
+
+    /** An extension destination of the configuration that the source project, another extension, extends too. */
+    private static MetadataCloneDestination siblingOfTheSource(Configuration target, Configuration base)
+    {
+        return new MetadataCloneDestination(DST, target, true, base, "Main", BASE, SRC, BASE, DST, uri -> null,
             folder -> false);
     }
 

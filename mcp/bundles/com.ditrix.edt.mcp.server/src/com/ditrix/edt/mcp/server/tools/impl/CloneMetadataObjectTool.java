@@ -533,11 +533,16 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
         String targetNamespace = model.getEngine().getId();
         String baseNamespace = baseResolution == null ? null : baseResolution.getModel().getEngine().getId();
         String baseName = baseProject == null ? null : baseProject.getName();
+        com._1c.g5.v8.dt.core.platform.IV8Project sourceProject =
+            Activator.getDefault().getV8ProjectManager().getProject(source.project);
+        String sourceBaseNamespace = sourceBaseNamespace(sourceProject instanceof IExtensionProject
+            ? ((IExtensionProject)sourceProject).getParentProject() : null, target.project, targetNamespace,
+            baseProject, baseNamespace);
         IProject destinationHandle = target.project;
         CrossRead read = tx -> {
             Configuration sourceConfig = MetadataCloneDestination.source(tx, sourceNamespace, projectName);
             MetadataCloneDestination destination = MetadataCloneDestination.read(tx, targetName, targetNamespace,
-                extension, baseName, baseNamespace, sourceNamespace,
+                extension, baseName, baseNamespace, sourceNamespace, sourceBaseNamespace,
                 folder -> destinationHandle.getFolder(new org.eclipse.core.runtime.Path(folder)).exists());
             return new CrossState(sourceConfig, destination, MetadataClonePlan.source(sourceConfig, fqn));
         };
@@ -667,6 +672,26 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             return started.get() ? partial(actualFqn.get(), unwrapCauseMessage(e), applyWarning)
                 : ToolResult.error(unwrapCauseMessage(e)).toJson();
         }
+    }
+
+    /**
+     * The namespace of the base configuration of a source extension, known when that base is one of the projects of
+     * this clone: the destination itself, or the base of the destination extension. Only then does one extended
+     * configuration hold the source and the clone, and nothing else is asked about that base.
+     *
+     * @param sourceBase the base configuration project of the source extension, {@code null} for a source that is
+     *     not an extension or has no loaded base
+     * @param destinationBase the base configuration project of the destination extension, {@code null} otherwise
+     */
+    static String sourceBaseNamespace(IProject sourceBase, IProject destination, String destinationNamespace,
+        IProject destinationBase, String destinationBaseNamespace)
+    {
+        if (sourceBase == null)
+        {
+            return null;
+        }
+        return sourceBase.equals(destination) ? destinationNamespace
+            : sourceBase.equals(destinationBase) ? destinationBaseNamespace : null;
     }
 
     /** Reads the cross-project state in the transaction it is given. */

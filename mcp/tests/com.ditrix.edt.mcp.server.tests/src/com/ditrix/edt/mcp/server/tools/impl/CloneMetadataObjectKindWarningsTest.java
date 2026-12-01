@@ -176,6 +176,25 @@ public class CloneMetadataObjectKindWarningsTest
         verifyZeroInteractions(untouched);
     }
 
+    /** The base of a source extension matters only when it is the destination or the destination's base. */
+    @Test
+    public void theBaseOfASourceExtensionIsKnownWhenItIsAProjectOfTheClone()
+    {
+        IProject destination = mock(IProject.class);
+        IProject destinationBase = mock(IProject.class);
+        IProject other = mock(IProject.class);
+        assertEquals("The source extends the destination configuration", "DstNs",
+            CloneMetadataObjectTool.sourceBaseNamespace(destination, destination, "DstNs", null, null));
+        assertEquals("The source and the destination extend one configuration", "BaseNs",
+            CloneMetadataObjectTool.sourceBaseNamespace(destinationBase, destination, "DstNs", destinationBase,
+                "BaseNs"));
+        assertNull("The source extends some other configuration",
+            CloneMetadataObjectTool.sourceBaseNamespace(other, destination, "DstNs", destinationBase, "BaseNs"));
+        assertNull(CloneMetadataObjectTool.sourceBaseNamespace(other, destination, "DstNs", null, null));
+        assertNull("The source is not an extension",
+            CloneMetadataObjectTool.sourceBaseNamespace(null, destination, "DstNs", destinationBase, "BaseNs"));
+    }
+
     /** Review #940: a partial apply may leave the clone in place, so its kind warning must survive. */
     @Test
     public void partialApplyAfterCommitKeepsTheApplyWarning()

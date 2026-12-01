@@ -268,13 +268,14 @@ public final class MetadataClonePlan
     }
 
     /**
-     * {@link #kindWarningsFor(MdObject)} for a clone whose project may not see the source. The consequences of a
+     * {@link #kindWarningsFor(MdObject)} for a clone that may not meet its source. The consequences of a
      * CommonCommand placed next to its source and of a FunctionalOption sharing its source's storage exist whenever
-     * the clone's project sees the source: a clone into the same project, and a clone into an extension from its
-     * base configuration, whose objects the extension inherits, adopted or not. Reads the source's own features
-     * only.
+     * one configuration, extended or not, holds both objects: a clone into the same project, a clone into an
+     * extension from its base configuration (the extension inherits every base object, adopted or not), and a
+     * clone of an extension's own object into the base configuration or into another extension of it. Reads the
+     * source's own features only.
      *
-     * @param sourceVisible whether the clone's project sees the source
+     * @param sourceVisible whether one configuration holds the clone and the source
      */
     public static List<String> kindWarningsFor(MdObject source, boolean sourceVisible)
     {
@@ -282,13 +283,13 @@ public final class MetadataClonePlan
     }
 
     /**
-     * {@link #kindWarningsFor(MdObject, boolean)} with the place of a source that is visible without living in the
-     * clone's project.
+     * {@link #kindWarningsFor(MdObject, boolean)} with the place of a source that meets its clone without living
+     * in the clone's project.
      *
-     * @param inheritedSource what such a warning adds about a source inherited from the base configuration
-     *     ({@link MetadataCloneDestination#inheritedSourceNote}); {@code null} for a source of the clone's project
+     * @param sourceNote what such a warning adds about where that source is
+     *     ({@link MetadataCloneDestination#sourceNote}); {@code null} for a source of the clone's project
      */
-    static List<String> kindWarningsFor(MdObject source, boolean sourceVisible, String inheritedSource)
+    static List<String> kindWarningsFor(MdObject source, boolean sourceVisible, String sourceNote)
     {
         List<String> warnings = new ArrayList<>();
         String coexistence = !sourceVisible ? null
@@ -296,7 +297,7 @@ public final class MetadataClonePlan
             : source instanceof FunctionalOption ? optionWarning((FunctionalOption)source) : null;
         if (coexistence != null)
         {
-            warnings.add(inheritedSource == null ? coexistence : coexistence + " " + inheritedSource);
+            warnings.add(sourceNote == null ? coexistence : coexistence + " " + sourceNote);
         }
         if (source instanceof ScheduledJob && ((ScheduledJob)source).isUse())
         {
@@ -734,11 +735,17 @@ public final class MetadataClonePlan
         grouped.sort(java.util.Comparator.comparing(item -> item.getAsJsonObject().get("kind").getAsString()));
         JsonArray incoming = new JsonArray();
         grouped.forEach(incoming::add);
-        // The source is visible from the clone's project when it is that project, or the base configuration of
-        // the extension the clone is written into.
-        String inheritedSource = destination == null ? null : destination.inheritedSourceNote();
-        List<String> warnings = new ArrayList<>(kindWarningsFor(source, destination == null
-            || inheritedSource != null, inheritedSource));
+        // The clone meets its source in the same project, and in another project of the same configuration: an
+        // extension and its base either way round, or two extensions of one base.
+        String sourceNote = destination == null ? null : destination.sourceNote(project.getName());
+        List<String> warnings = new ArrayList<>(kindWarningsFor(source, destination == null || sourceNote != null,
+            sourceNote));
+        String sameName = destination == null ? null
+            : destination.sameNameWarning(source, newName, project.getName());
+        if (sameName != null)
+        {
+            warnings.add(sameName);
+        }
         String prefix = !extensionProject ? null
             : prefixWarning(destination == null ? config : destination.configuration, source, newName);
         if (prefix != null)

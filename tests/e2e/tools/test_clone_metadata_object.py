@@ -985,15 +985,25 @@ def test_clone_into_the_extension_refuses_missing_references_and_name_collisions
 def test_clone_from_the_extension_into_the_configuration():
     """An own catalog of the extension clones into its base configuration as a plain configuration object;
     the extension is not touched. Its own role cannot: the rights model names that own catalog, which the
-    configuration does not have."""
+    configuration does not have. A clone that would keep the source's name is warned about: the extension's
+    own object would then repeat a base name."""
     settle_or_fail("the extension-to-configuration clone")
     source_bytes = _ext_bytes("src/Catalogs/tests_ExtOnly/tests_ExtOnly.mdo")
     rights = assert_error(_cross(TESTS_PROJECT, fqn="Role.tests_DefaultRole", newName="E2ECrossRole",
                                  targetProjectName=PROJECT), "a role whose rights name an extension object")
     assert_error_quality(rights, names=["Catalog.tests_ExtOnly", PROJECT], suggests=["create_metadata"])
+    # Without newName the clone would keep the name of the extension's own source, which would then repeat a
+    # base name: not refused (moving an object into the base needs the same name), but the preview says so.
+    kept = _cross(TESTS_PROJECT, fqn=_EXT_SOURCE, targetProjectName=PROJECT)
+    assert_ok(kept, "a preview that keeps the name of the extension's own source")
+    assert kept.structured["action"] == "preview" and kept.structured["writtenProjects"] == [], kept.structured
+    assert "Catalog.tests_ExtOnly keeps the name of its source" in kept.structured["warning"], kept.structured
+    assert "an own object of '%s', an extension of '%s'" % (TESTS_PROJECT, PROJECT) in kept.structured["warning"], \
+        kept.structured
     preview = _settled_cross_preview(TESTS_PROJECT, fqn=_EXT_SOURCE, newName="E2ECrossFromExtension",
                                      targetProjectName=PROJECT)
     assert all(row["transferSupport"] == "reportedOnly" for row in preview["incomingRelations"]), preview
+    assert "keeps the name of its source" not in preview["warning"], "another name repeats nothing: %r" % preview
     data = _cross_apply(TESTS_PROJECT, preview, PROJECT, fqn=_EXT_SOURCE, newName="E2ECrossFromExtension",
                         targetProjectName=PROJECT)
     assert data["fqn"] == "Catalog.E2ECrossFromExtension", data

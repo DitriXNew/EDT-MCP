@@ -49,13 +49,15 @@ public final class MetadataCloneDestination
     /** The BM namespace of {@link #base}; {@code null} for a configuration destination. */
     private final String baseNamespace;
     private final String sourceNamespace;
+    /** The BM namespace of the base configuration of the SOURCE project when that is an extension; else null. */
+    private final String sourceBaseNamespace;
     private final String namespace;
     private final Function<URI, EObject> resolve;
     private final Predicate<String> folderExists;
 
     MetadataCloneDestination(String projectName, Configuration configuration, boolean extension, Configuration base,
-        String baseProjectName, String baseNamespace, String sourceNamespace, String namespace,
-        Function<URI, EObject> resolve, Predicate<String> folderExists)
+        String baseProjectName, String baseNamespace, String sourceNamespace, String sourceBaseNamespace,
+        String namespace, Function<URI, EObject> resolve, Predicate<String> folderExists)
     {
         this.projectName = projectName;
         this.configuration = configuration;
@@ -64,6 +66,7 @@ public final class MetadataCloneDestination
         this.baseProjectName = baseProjectName;
         this.baseNamespace = baseNamespace;
         this.sourceNamespace = sourceNamespace;
+        this.sourceBaseNamespace = sourceBaseNamespace;
         this.namespace = namespace;
         this.resolve = resolve;
         this.folderExists = folderExists;
@@ -72,11 +75,13 @@ public final class MetadataCloneDestination
     /**
      * Reads the destination in {@code tx}, which may belong to any of the involved models.
      *
+     * @param sourceBaseNamespace the namespace of the base configuration of the source project when the source
+     *     project is an extension and that base is known; {@code null} otherwise
      * @param folderExists whether a project-relative folder exists in the destination project
      */
     public static MetadataCloneDestination read(IBmTransaction tx, String projectName, String namespace,
         boolean extension, String baseProjectName, String baseNamespace, String sourceNamespace,
-        Predicate<String> folderExists)
+        String sourceBaseNamespace, Predicate<String> folderExists)
     {
         Function<URI, EObject> resolve = uri -> {
             try
@@ -92,7 +97,8 @@ public final class MetadataCloneDestination
         Configuration configuration = configuration(resolve, namespace, projectName);
         Configuration base = extension ? configuration(resolve, baseNamespace, baseProjectName) : null;
         return new MetadataCloneDestination(projectName, configuration, extension, base, baseProjectName,
-            extension ? baseNamespace : null, sourceNamespace, namespace, resolve, folderExists);
+            extension ? baseNamespace : null, sourceNamespace, sourceBaseNamespace, namespace, resolve,
+            folderExists);
     }
 
     /**
@@ -106,13 +112,65 @@ public final class MetadataCloneDestination
     }
 
     /**
-     * What a side-by-side warning adds when the source is not in the destination project but inherited by it;
-     * {@code null} when the destination does not see the source ({@link #inheritsSource}).
+     * Whether the source is an own object of an extension of the configuration this destination belongs to: the
+     * destination is that configuration itself, or another extension of it. The destination project does not see
+     * such a source, but the configuration extended by the source's extension holds the source and the clone
+     * together, like the other direction ({@link #inheritsSource}) does.
      */
-    String inheritedSourceNote()
+    public boolean extendedTogetherWithSource()
     {
-        return !inheritsSource() ? null : "The source stays in '" + baseProjectName + "', the base configuration "
-            + "that extension '" + projectName + "' inherits, so the extended configuration has both.";
+        String root = extension ? baseNamespace : namespace;
+        return root != null && root.equals(sourceBaseNamespace);
+    }
+
+    /**
+     * Where the source is when one configuration, extended or not, holds it together with the clone although the
+     * two are in different projects; {@code null} when no configuration holds both. A side-by-side warning of a
+     * clone inside one project applies exactly when this is not {@code null}, and ends with it.
+     *
+     * @param sourceProjectName the project of the source
+     */
+    String sourceNote(String sourceProjectName)
+    {
+        if (inheritsSource())
+        {
+            return "The source stays in '" + baseProjectName + "', the base configuration that extension '"
+                + projectName + "' inherits, so the extended configuration has both.";
+        }
+        if (!extendedTogetherWithSource())
+        {
+            return null;
+        }
+        return extension ? "The source stays in extension '" + sourceProjectName + "', which extends '"
+            + baseProjectName + "' like extension '" + projectName + "' does, so the configuration extended by both "
+            + "has both."
+            : "The source stays in '" + sourceProjectName + "', an extension of '" + projectName
+                + "', so the configuration extended by it has both.";
+    }
+
+    /**
+     * The warning for a clone that keeps its source's name while the source stays an own object of an extension of
+     * the same configuration ({@link #extendedTogetherWithSource}): the rule {@link #checkName} refuses on in the
+     * other direction is then broken from the source's side. A warning, not a refusal: moving an own object of an
+     * extension into its base configuration needs the same name, and the source is removed afterwards.
+     *
+     * @return the warning, or {@code null} when the names differ or no extended configuration holds both
+     */
+    String sameNameWarning(MdObject source, String newName, String sourceProjectName)
+    {
+        String name = effectiveName(source, newName);
+        if (!extendedTogetherWithSource() || !name.equalsIgnoreCase(source.getName()))
+        {
+            return null;
+        }
+        String address = source.eClass().getName() + "." + name;
+        return extension ? address + " keeps the name of its source, an own object of extension '"
+            + sourceProjectName + "', which extends '" + baseProjectName + "' like extension '" + projectName
+            + "' does: own objects of two extensions with one name collide when both extensions are applied. Pass "
+            + "a newName, or remove or rename the source in its extension after the clone."
+            : address + " keeps the name of its source, an own object of '" + sourceProjectName
+                + "', an extension of '" + projectName + "': an own object of an extension must not repeat a base "
+                + "name. Remove or rename the source in the extension after the clone, or pass a newName.";
     }
 
     /** The source project's configuration, read in the destination's transaction by its namespace. */
