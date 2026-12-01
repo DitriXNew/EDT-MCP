@@ -215,6 +215,11 @@ def test_await_markers_false_returns_without_reading_markers():
 # ---------------------------------------------------------------------------------------------------------------
 
 _ERROR_CLASS = ("ERRORS", "BLOCKER", "CRITICAL")
+# A parser error (org.eclipse.xtext.diagnostics.Diagnostic.Syntax, severity ERRORS). The bare identifier of BAD is
+# only MAJOR (library-module + simple-statement checks), below the `errors` level, so it cannot prove a rejection.
+# skipSyntaxCheck keeps the plugin's own pre-write check out of the way: the point is EDT's marker after the write.
+PARSE_ERROR = "\n\u041f\u0440\u043e\u0446\u0435\u0434\u0443\u0440\u0430 E2eMarkersProbeXyz()\n\t\u0410 = (1 + ;\n" \
+              "\u041a\u043e\u043d\u0435\u0446\u041f\u0440\u043e\u0446\u0435\u0434\u0443\u0440\u044b\n"
 _HASH = r'contentHash:\s*"?([0-9a-f]{16})"?'
 
 
@@ -272,7 +277,7 @@ def test_reject_on_errors_undoes_a_write_that_adds_a_syntax_error():
     """Scenarios B and F: a rejected write leaves the module byte for byte as it was."""
     before_hash, _ = _read()
     before_checks = _checks()
-    r = _reject("append", "errors", source=BAD)
+    r = _reject("append", "errors", skipSyntaxCheck=True, source=PARSE_ERROR)
     data = _error_json(r)
     if data.get("status") != "rejected" or data.get("rollback") != "done":
         raise E2EAssertion("expected a rejected write with a done rollback:\n%s" % json.dumps(data)[:800])
@@ -282,7 +287,7 @@ def test_reject_on_errors_undoes_a_write_that_adds_a_syntax_error():
         raise E2EAssertion("the answer's contentHash %s is not the module's hash before the call %s"
                            % (data.get("contentHash"), before_hash))
     rows = data.get("newMarkers") or []
-    if not rows or data.get("rejectingMarkerCount", 0) < 1 or any(row.get("severity") not in _ERROR_CLASS for row in rows[:1]):
+    if not rows or data.get("rejectingMarkerCount", 0) < 1 or not any(row.get("severity") in _ERROR_CLASS for row in rows):
         raise E2EAssertion("the rejection names no marker of the error class:\n%s" % json.dumps(data)[:800])
     after_hash, text = _read()
     if after_hash != before_hash:
@@ -330,7 +335,7 @@ def test_reject_on_all_keeps_a_harmless_write():
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_reject_removes_a_new_module_and_the_folder_it_created():
     module = "CommonModules/E2E1067New/Module.bsl"
-    r = _reject("replace", "errors", module=module, source="E2eMarkersProbeXyz\n")
+    r = _reject("replace", "errors", module=module, skipSyntaxCheck=True, source=PARSE_ERROR.lstrip("\n"))
     data = _error_json(r)
     if data.get("status") != "rejected" or data.get("rollback") != "done" or data.get("newFile") is not True:
         raise E2EAssertion("expected a rejected new module:\n%s" % json.dumps(data)[:800])
@@ -350,7 +355,8 @@ def test_reject_works_for_a_method_targeted_mode_too():
                                           "source": "\n// e2e-seed-1067\n", "awaitMarkers": False})
     assert_ok(seeded, "seed a comment")
     before_hash, _ = _read()
-    r = _reject("searchReplace", "errors", oldSource="// e2e-seed-1067", source="E2eMarkersProbeXyz")
+    r = _reject("searchReplace", "errors", oldSource="// e2e-seed-1067", skipSyntaxCheck=True,
+                source=PARSE_ERROR.strip("\n"))
     data = _error_json(r)
     if data.get("status") != "rejected" or data.get("rollback") != "done":
         raise E2EAssertion("expected a rejected searchReplace:\n%s" % json.dumps(data)[:800])
@@ -369,6 +375,6 @@ def test_reject_arguments_are_refused_before_anything_is_written():
     bogus = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "append",
                                          "source": BAD, "rejectOnNewMarkers": "bogus"})
     err = assert_error(bogus, "an unknown level")
-    assert_contains(err, "none, errors, major, all", "the error lists the values")
+    assert_contains(err, "'none', 'errors', 'major', 'all'", "the error lists the values")
     if _read()[0] != before_hash:
         raise E2EAssertion("a refused call changed the module")
