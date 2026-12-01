@@ -18,6 +18,7 @@ import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolCallResult;
 import com.ditrix.edt.mcp.server.transport.ToolCallResponder;
+import com.ditrix.edt.mcp.server.utils.Log;
 
 import com.sun.net.httpserver.HttpExchange;
 
@@ -138,7 +139,7 @@ public class ActiveToolCall
                 }
                 catch (RuntimeException | Error e) // NOSONAR the remaining actions must still run
                 {
-                    logQuietly("A tool call's cleanup step failed", e); //$NON-NLS-1$
+                    Log.quietly("A tool call's cleanup step failed", e); //$NON-NLS-1$
                 }
             }
         }
@@ -289,7 +290,7 @@ public class ActiveToolCall
         }
         catch (RuntimeException | Error e) // NOSONAR the selection has won: its caller must still learn it and deliver
         {
-            logQuietly("Cannot record the outcome of tool " + toolName + " in the call history", e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.quietly("Cannot record the outcome of tool " + toolName + " in the call history", e); //$NON-NLS-1$ //$NON-NLS-2$
         }
         finally
         {
@@ -433,7 +434,7 @@ public class ActiveToolCall
         {
             return;
         }
-        logQuietly("No thread could deliver the " + chosen.outcome() + " outcome of tool " + toolName //$NON-NLS-1$ //$NON-NLS-2$
+        Log.quietly("No thread could deliver the " + chosen.outcome() + " outcome of tool " + toolName //$NON-NLS-1$ //$NON-NLS-2$
             + "; its exchange is closed without a response", null); //$NON-NLS-1$
         try
         {
@@ -455,26 +456,6 @@ public class ActiveToolCall
             // Not even the closer can take it. A close can block as a write can, so it is not done here either:
             // the exchange is left to the transport's own timeout, and the call is cleaned up as the last resort.
             atDelivery.reach();
-        }
-    }
-
-    /** Logs without ever throwing: the caller is in the middle of ending a call. */
-    private static void logQuietly(String message, Throwable failure)
-    {
-        try
-        {
-            if (failure == null)
-            {
-                Activator.logInfo(message);
-            }
-            else
-            {
-                Activator.logError(message, failure);
-            }
-        }
-        catch (Throwable ignored) // NOSONAR the log line is best effort; the call must still end
-        {
-            // nothing more to do
         }
     }
 

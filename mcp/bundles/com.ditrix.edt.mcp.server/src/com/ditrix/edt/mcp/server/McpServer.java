@@ -872,8 +872,9 @@ public class McpServer
 
     /**
      * Ends a call with an outcome that sends no response - a cancellation, its transport going away - if it has
-     * none yet. The one way such an end is made: the selection retires what the call was published to, and the
-     * delivery runs off the calling thread.
+     * none yet: the selection retires what the call was published to, and the delivery runs off the calling
+     * thread. A closing IPC connection ends its calls inline instead ({@code IpcConnection.close}): nothing is
+     * written for them, and its {@code close()} must return with their leases given back.
      *
      * @param call the call
      * @param outcome how it ends

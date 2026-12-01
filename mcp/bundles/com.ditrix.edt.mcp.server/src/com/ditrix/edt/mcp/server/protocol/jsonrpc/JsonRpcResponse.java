@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.protocol.jsonrpc;
 
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
@@ -16,7 +18,7 @@ import com.google.gson.JsonObject;
  */
 public class JsonRpcResponse
 {
-    private final String jsonrpc = "2.0"; //$NON-NLS-1$ // NOSONAR must stay an instance field (Gson serializes it into the JSON-RPC envelope; static would drop it)
+    private final String jsonrpc = McpConstants.JSONRPC_VERSION; // NOSONAR must stay an instance field (Gson serializes it into the JSON-RPC envelope; static would drop it)
     private Object id;
     private Object result;
     private JsonRpcError error;
@@ -85,10 +87,10 @@ public class JsonRpcResponse
         failure.addProperty("code", code); //$NON-NLS-1$
         if (message != null)
         {
-            failure.addProperty("message", message); //$NON-NLS-1$
+            failure.addProperty(McpKeys.MESSAGE, message);
         }
         JsonObject envelope = envelope(id);
-        envelope.add("error", failure); //$NON-NLS-1$
+        envelope.add(McpKeys.ERROR, failure);
         return envelope.toString();
     }
 
@@ -102,7 +104,7 @@ public class JsonRpcResponse
     public static String notification(String method, JsonElement params)
     {
         JsonObject message = new JsonObject();
-        message.addProperty("jsonrpc", VERSION); //$NON-NLS-1$
+        message.addProperty("jsonrpc", McpConstants.JSONRPC_VERSION); //$NON-NLS-1$
         message.addProperty("method", method); //$NON-NLS-1$
         if (params != null)
         {
@@ -111,12 +113,10 @@ public class JsonRpcResponse
         return message.toString();
     }
 
-    private static final String VERSION = "2.0"; //$NON-NLS-1$
-
     private static JsonObject envelope(Object id)
     {
         JsonObject envelope = new JsonObject();
-        envelope.addProperty("jsonrpc", VERSION); //$NON-NLS-1$
+        envelope.addProperty("jsonrpc", McpConstants.JSONRPC_VERSION); //$NON-NLS-1$
         JsonElement token;
         if (id == null)
         {
@@ -136,7 +136,8 @@ public class JsonRpcResponse
         }
         else
         {
-            // Not a valid id, but whatever the client sent is what it gets back.
+            // Not a valid id, but whatever the client sent is what it gets back. Gson's defaults, not
+            // GsonProvider.get(): that one drops a null member too, so it would echo this id no closer.
             token = new Gson().toJsonTree(id);
         }
         envelope.add("id", token); //$NON-NLS-1$

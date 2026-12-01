@@ -11,7 +11,6 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
-import java.util.function.Function;
 
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.ActiveToolCall;
@@ -22,11 +21,12 @@ import com.ditrix.edt.mcp.server.history.McpCallHistory;
 import com.ditrix.edt.mcp.server.history.McpCallHistory.CallCapture;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.InFlightToolCalls;
-import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.utils.DaemonThreads;
+import com.ditrix.edt.mcp.server.utils.Log;
 
 /**
  * Starts a {@code tools/call} on its own worker thread and returns at once; the call's
@@ -41,8 +41,8 @@ import com.ditrix.edt.mcp.server.utils.DaemonThreads;
  * call's history row.
  *
  * <p>Extracted from {@code McpServer} so the transport's interruption concern is isolated from socket
- * lifecycle. JSON id/name extraction reuses {@link McpProtocolHandler#normalizeId} (the same path the
- * dispatch uses) rather than re-parsing the body independently.
+ * lifecycle. The id and the tool name are read from the request the transport parsed, not from the body again.
+ * A failure of the dispatch or of the handoff is answered here, the same way on every transport.
  */
 public class InterruptibleToolExecutor
 {
@@ -93,10 +93,6 @@ public class InterruptibleToolExecutor
      *            {@code execution}, or when the operation never starts
      * @param tracked the calls of the transport endpoint, which ends them when it goes away; a call it
      *            refuses (the endpoint is closing) never starts
-     * @param errorResponse wraps a failure into the response the client gets, under the request's id. The
-     *            failure it is handed carries the text to send as its message - {@link #OUTCOME_UNKNOWN} for a
-     *            failure of the dispatch, {@link #NOT_RUN} for one of the handoff - and the original as its
-     *            cause
      * @param deadlineMillis after how long a deadline response ends the wait; {@code 0} for none
      * @param admission the permits the call must take before its operation starts, waiting for one in their
      *            queue; {@code null} when the transport admitted the call itself and {@code releasePermit} gives
@@ -105,9 +101,8 @@ public class InterruptibleToolExecutor
      */
     public record Start(ToolCallResponder responder, String requestBody, JsonRpcRequest request, long startNanos,
         ClientCapabilities capabilities, Object session, HeadlessLifetime.Lease execution,
-        HeadlessLifetime.Lease delivery, Runnable releasePermit, TrackedCalls tracked,
-        Function<Throwable, String> errorResponse, long deadlineMillis, ToolAdmission admission,
-        long queueWaitMillis)
+        HeadlessLifetime.Lease delivery, Runnable releasePermit, TrackedCalls tracked, long deadlineMillis,
+        ToolAdmission admission, long queueWaitMillis)
     {
     }
 
@@ -124,7 +119,7 @@ public class InterruptibleToolExecutor
     public ActiveToolCall start(Start start)
     {
         JsonRpcRequest request = start.request();
-        Object requestId = request != null ? McpProtocolHandler.normalizeId(request.getId()) : null;
+        Object requestId = request != null ? request.getId() : null;
         String toolName = request != null && request.getToolName() != null ? request.getToolName() : "unknown"; //$NON-NLS-1$
         CallCapture capture = McpCallHistory.getInstance().beginCall(
             request != null ? request.getMethod() : null, toolName, start.requestBody(), start.startNanos());
@@ -147,6 +142,16 @@ public class InterruptibleToolExecutor
             }
         };
         Runnable closeExecution = ActiveToolCall.once(() -> close(start.execution()));
+        // What a call whose operation does not run gives back.
+        Runnable giveBack = () -> {
+            releasePermit.run();
+            closeExecution.run();
+        };
+        // What a call whose operation ran gives back once it and every job it retained have ended.
+        Runnable executionEnded = () -> {
+            closeExecution.run();
+            releasePermit.run();
+        };
         AtomicBoolean launched = new AtomicBoolean();
         AtomicReference<ScheduledFuture<?>> deadline = new AtomicReference<>();
         AtomicReference<ScheduledFuture<?>> queueWait = new AtomicReference<>();
@@ -191,12 +196,12 @@ public class InterruptibleToolExecutor
         {
             if (!server.registerToolCall(start.session(), call))
             {
-                return refuse(call, Outcome.CANCELLED, releasePermit, closeExecution);
+                return refuse(call, Outcome.CANCELLED, giveBack);
             }
             call.whenDelivered(() -> server.unregisterToolCall(start.session(), call));
             if (!start.tracked().add(call))
             {
-                return refuse(call, Outcome.ABORTED, releasePermit, closeExecution);
+                return refuse(call, Outcome.ABORTED, giveBack);
             }
             call.whenDelivered(() -> start.tracked().remove(call));
             // No deadline, no start: without it a call whose operation never returns would keep its exchange
@@ -205,10 +210,10 @@ public class InterruptibleToolExecutor
         }
         catch (RuntimeException | Error e)
         {
-            failHandoff(start, call, requestId, toolName, releasePermit, closeExecution, e);
+            failHandoff(call, requestId, toolName, giveBack, e);
             return call;
         }
-        Runnable launch = () -> launch(start, call, requestId, capture, toolName, releasePermit, closeExecution,
+        Runnable launch = () -> launch(start, call, requestId, capture, toolName, giveBack, executionEnded,
             launched, queueWait);
         if (admission == null)
         {
@@ -226,7 +231,7 @@ public class InterruptibleToolExecutor
         }
         catch (RuntimeException | Error e)
         {
-            failHandoff(start, call, requestId, toolName, releasePermit, closeExecution, e);
+            failHandoff(call, requestId, toolName, giveBack, e);
             return call;
         }
         switch (admitted)
@@ -258,7 +263,7 @@ public class InterruptibleToolExecutor
      * Starts the operation of a call that holds a permit, now or later from the queue. Never throws.
      */
     private void launch(Start start, ActiveToolCall call, Object requestId, CallCapture capture, String toolName,
-        Runnable releasePermit, Runnable closeExecution, AtomicBoolean launched,
+        Runnable giveBack, Runnable executionEnded, AtomicBoolean launched,
         AtomicReference<ScheduledFuture<?>> queueWait)
     {
         launched.set(true);
@@ -269,8 +274,7 @@ public class InterruptibleToolExecutor
             {
                 // Ended while it waited for the permit (cancelled, its session or the server gone, its deadline):
                 // it never starts, and the permit goes on to the next call.
-                releasePermit.run();
-                closeExecution.run();
+                giveBack.run();
                 return;
             }
             if (!start.tracked().mayStart())
@@ -279,8 +283,7 @@ public class InterruptibleToolExecutor
                 // calls: this one must not begin its operation after that, in whatever order the close reaches it.
                 // The permit goes on to the next call, which ends the same way if it belongs to that endpoint.
                 server.endToolCall(call, Outcome.ABORTED);
-                releasePermit.run();
-                closeExecution.run();
+                giveBack.run();
                 return;
             }
             server.publishActiveToolCall(call);
@@ -289,16 +292,12 @@ public class InterruptibleToolExecutor
             {
                 // Ended while being published (a cancellation, the endpoint closing): it does not start. A UI
                 // signal is not such an end: it told the client the operation goes on, so it starts.
-                releasePermit.run();
-                closeExecution.run();
+                giveBack.run();
                 return;
             }
             // The operation counts as running until its worker has returned and written the result, and every
             // job it scheduled and stopped waiting for has ended: only then are the lease and the permit free.
-            Runnable workerDone = call.beginExecution(() -> {
-                closeExecution.run();
-                releasePermit.run();
-            });
+            Runnable workerDone = call.beginExecution(executionEnded);
             try
             {
                 Thread worker = workerThreads.newThread(
@@ -319,28 +318,19 @@ public class InterruptibleToolExecutor
         }
         catch (RuntimeException | Error e)
         {
-            failHandoff(start, call, requestId, toolName, releasePermit, closeExecution, e);
+            failHandoff(call, requestId, toolName, giveBack, e);
         }
     }
 
     /** Ends a published call whose operation cannot be started. Never throws. */
-    private void failHandoff(Start start, ActiveToolCall call, Object requestId, String toolName,
-        Runnable releasePermit, Runnable closeExecution, Throwable e)
+    private void failHandoff(ActiveToolCall call, Object requestId, String toolName, Runnable giveBack, Throwable e)
     {
-        // The call is published and owns the exchange: nothing below may throw. The failure is passed on
-        // as a cause only - reading it (its message, its log line) could fail as well.
-        releasePermit.run();
-        closeExecution.run();
-        ActiveToolCall.handOver(call.select(Outcome.FAILED_HANDOFF, errorResponse(start, requestId,
-            new IllegalStateException(NOT_RUN, e))), call, server::deliverLater);
-        try
-        {
-            Activator.logError("Cannot start the tool worker for " + toolName, e); //$NON-NLS-1$
-        }
-        catch (Throwable ignored) // NOSONAR the outcome is already delivered; the log line is best effort
-        {
-            // nothing more to do
-        }
+        // The call is published and owns the exchange: nothing below may throw. The answer does not read the
+        // failure, and the log line is best effort - reading it could fail as well.
+        giveBack.run();
+        ActiveToolCall.handOver(call.select(Outcome.FAILED_HANDOFF,
+            JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INTERNAL, NOT_RUN)), call, server::deliverLater);
+        Log.quietly("Cannot start the tool worker for " + toolName, e); //$NON-NLS-1$
         // Not rethrown, not even a VirtualMachineError: the call owns the exchange now, and a throw would
         // hand it back to the transport, which would close it under the delivery.
     }
@@ -453,10 +443,9 @@ public class InterruptibleToolExecutor
     }
 
     /** Ends a call that will not run: gives back what was taken for it and delivers the outcome. */
-    private ActiveToolCall refuse(ActiveToolCall call, Outcome outcome, Runnable releasePermit, Runnable closeExecution)
+    private ActiveToolCall refuse(ActiveToolCall call, Outcome outcome, Runnable giveBack)
     {
-        releasePermit.run();
-        closeExecution.run();
+        giveBack.run();
         server.endToolCall(call, outcome);
         return call;
     }
@@ -506,7 +495,8 @@ public class InterruptibleToolExecutor
             catch (Throwable e) // NOSONAR an Error must still end the call, or its client waits and its lease leaks
             {
                 failure = e;
-                response = errorResponse(start, requestId, new IllegalStateException(afterDispatch(e), e));
+                response = JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INTERNAL, afterDispatch(e));
+                Log.quietly("Tool execution failed: " + call.getToolName(), e); //$NON-NLS-1$
             }
             finally
             {
@@ -529,29 +519,25 @@ public class InterruptibleToolExecutor
     /** {@link #OUTCOME_UNKNOWN}, with the failure's own message when it has one that can be read. */
     private static String afterDispatch(Throwable failure)
     {
-        String cause;
-        try
-        {
-            cause = failure.getMessage();
-        }
-        catch (RuntimeException e)
-        {
-            cause = null;
-        }
+        String cause = messageOf(failure);
         return cause == null || cause.isBlank() ? OUTCOME_UNKNOWN : OUTCOME_UNKNOWN + " Cause: " + cause; //$NON-NLS-1$
     }
 
-    /** The transport's error response, or a fixed one when building it fails too. */
-    private static String errorResponse(Start start, Object requestId, Throwable failure)
+    /**
+     * Reads a failure's message without throwing.
+     *
+     * @param failure the failure
+     * @return its message, or {@code null} when it has none or reading it throws
+     */
+    private static String messageOf(Throwable failure)
     {
         try
         {
-            return start.errorResponse().apply(failure);
+            return failure.getMessage();
         }
-        catch (Throwable e) // NOSONAR the call must still be answered and cleaned up, whatever the mapper threw
+        catch (RuntimeException e)
         {
-            // Its cause is not inspected again here: it may be what broke the mapper.
-            return JsonUtils.buildJsonRpcError(McpConstants.ERROR_INTERNAL, failure.getMessage(), requestId);
+            return null;
         }
     }
 

@@ -24,6 +24,7 @@ import com.ditrix.edt.mcp.server.protocol.McpSessionRegistry;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.utils.EdtVersion;
+import com.ditrix.edt.mcp.server.utils.Log;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 
@@ -490,7 +491,7 @@ public class McpHttpHandler implements HttpHandler
                 response = JsonUtils.buildJsonRpcError(McpConstants.ERROR_INTERNAL,
                     "Session limit reached (" + McpSessionRegistry.MAX_SESSIONS //$NON-NLS-1$
                         + "); close idle sessions with DELETE /mcp and retry.", //$NON-NLS-1$
-                    McpProtocolHandler.normalizeId(request.getId()));
+                    request.getId());
             }
         }
 
@@ -529,7 +530,7 @@ public class McpHttpHandler implements HttpHandler
         long startNanos, ClientCapabilities sessionCapabilities, String sessionId, boolean acceptsSse)
         throws IOException
     {
-        Object requestId = McpProtocolHandler.normalizeId(request.getId());
+        Object requestId = request.getId();
         HeadlessLifetime.ToolRequest admission;
         HeadlessLifetime lifetime = currentLifetime();
         admission = lifetime == null ? null : lifetime.toolRequest();
@@ -545,8 +546,7 @@ public class McpHttpHandler implements HttpHandler
             interruptibleExecutor.start(new InterruptibleToolExecutor.Start(
                 new ToolCallResponder.Http(exchange, acceptsSse, eventIdCounter), requestBody, request, startNanos,
                 sessionCapabilities, sessionId, admission != null ? admission.execution() : null,
-                admission != null ? admission.delivery() : null, null, toolCalls,
-                failure -> internalError(failure, requestId), deferredResponseDeadlineMs,
+                admission != null ? admission.delivery() : null, null, toolCalls, deferredResponseDeadlineMs,
                 server.admissionFor(request.getToolName()),
                 server.getToolQueueWaitMs()));
         }
@@ -584,29 +584,15 @@ public class McpHttpHandler implements HttpHandler
         return true;
     }
 
-    /** The response to a failure of a tool call's dispatch or handoff, answering its request id. */
+    /**
+     * The response to a tool call whose handoff to the executor threw before anything was published, answering
+     * its request id. A failure after that is answered by the executor itself.
+     */
     private static String internalError(Throwable failure, Object requestId)
     {
-        String message = null;
-        try
-        {
-            message = failure.getMessage();
-        }
-        catch (RuntimeException e)
-        {
-            // The failure cannot even be read: the request must still be answered under its id.
-        }
-        try
-        {
-            Activator.logError("MCP request processing error", failure); //$NON-NLS-1$
-        }
-        catch (RuntimeException e)
-        {
-            // The answer does not depend on the log line.
-        }
-        // Without a message this is a failure of the handoff itself, before anything was started.
-        return JsonUtils.buildJsonRpcError(McpConstants.ERROR_INTERNAL,
-            message != null ? message : InterruptibleToolExecutor.NOT_RUN, requestId);
+        // Nothing was published, so nothing ran - the same answer the IPC transport gives for this case.
+        Log.quietly("MCP request processing error", failure); //$NON-NLS-1$
+        return JsonUtils.buildJsonRpcError(McpConstants.ERROR_INTERNAL, InterruptibleToolExecutor.NOT_RUN, requestId);
     }
 
     private static HeadlessLifetime currentLifetime()
@@ -631,7 +617,7 @@ public class McpHttpHandler implements HttpHandler
     private boolean requireValidSession(HttpExchange exchange, String sessionId,
         ClientCapabilities capabilities, JsonRpcRequest request) throws IOException
     {
-        Object requestId = McpProtocolHandler.normalizeId(request.getId());
+        Object requestId = request.getId();
         if (sessionId == null || sessionId.isBlank())
         {
             HttpTransport.sendResponse(exchange, 400, JsonUtils.buildJsonRpcError(

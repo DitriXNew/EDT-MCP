@@ -25,7 +25,7 @@ import com.google.gson.JsonObject;
 public class JsonRpcRequest
 {
     /** The {@code params} member of {@code notifications/cancelled} that names the request to cancel. */
-    static final String PARAM_REQUEST_ID = "requestId"; //$NON-NLS-1$
+    public static final String PARAM_REQUEST_ID = "requestId"; //$NON-NLS-1$
 
     private String jsonrpc;
     private Object id;

@@ -57,8 +57,7 @@ public final class McpJobs
         if (lifetime != null && lease == null) { throw new IllegalStateException("Headless EDT is shutting down"); }
         // The job is work of the tool call that schedules it. That call's operation counts as running - its
         // execution permit stays taken - until the job has ended, also when the tool stops waiting for it.
-        var server = activator == null ? null : activator.getMcpServer();
-        var call = server == null ? null : server.getExecutingToolCall();
+        var call = ExecutingToolCall.current();
         Runnable endOfWork = call == null ? null : call.retainExecution();
         if (lease == null && endOfWork == null) { job.schedule(); return; }
         Runnable finished = ActiveToolCall.once(() -> {

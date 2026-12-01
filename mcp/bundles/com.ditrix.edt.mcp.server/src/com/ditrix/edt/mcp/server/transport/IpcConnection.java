@@ -16,13 +16,13 @@ import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.ActiveToolCall;
 import com.ditrix.edt.mcp.server.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.McpServer;
-import com.ditrix.edt.mcp.server.ipc.StdioBootstrap;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.utils.DaemonThreads;
+import com.ditrix.edt.mcp.server.utils.Log;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonElement;
@@ -88,22 +88,22 @@ public final class IpcConnection implements AutoCloseable
         JsonRpcRequest request;
         try { request = JsonRpcRequest.fromJson(frame); }
         catch (RuntimeException e)
-        { send(JsonRpcResponse.errorEnvelope(null, -32700, "Invalid JSON")); return; }
+        { send(JsonRpcResponse.errorEnvelope(null, McpConstants.ERROR_PARSE, McpConstants.REFUSAL_INVALID_JSON)); return; }
         if (request == null || !request.isValid())
-        { send(JsonRpcResponse.errorEnvelope(null, -32600, "Invalid JSON-RPC request")); return; }
+        { send(JsonRpcResponse.errorEnvelope(null, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_INVALID_REQUEST)); return; }
         var id = request.idToken();
-        if ("initialize".equals(request.getMethod()))
+        if (McpConstants.METHOD_INITIALIZE.equals(request.getMethod()))
         {
             if (initializeReceived)
-            { send(JsonRpcResponse.errorEnvelope(id, -32600, "Already initialized")); return; }
+            { send(JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_ALREADY_INITIALIZED)); return; }
             capabilities = McpProtocolHandler.parseClientCapabilities(request).withPlainTextMode(plainTextMode);
             initializeReceived = true;
         }
-        else if ("notifications/initialized".equals(request.getMethod()))
+        else if (McpConstants.METHOD_INITIALIZED.equals(request.getMethod()))
         { initialized = initializeReceived; return; }
-        else if (!initialized && !"ping".equals(request.getMethod()))
+        else if (!initialized && !McpConstants.METHOD_PING.equals(request.getMethod()))
         {
-            if (!id.isJsonNull()) { send(JsonRpcResponse.errorEnvelope(id, -32600, "Initialize this MCP connection first")); }
+            if (!id.isJsonNull()) { send(JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_NOT_INITIALIZED)); }
             return;
         }
         else if (McpConstants.METHOD_HOST_SHUTDOWN.equals(request.getMethod()))
@@ -111,6 +111,7 @@ public final class IpcConnection implements AutoCloseable
             // The connection's handshake secret plus this gate are the whole authorization. The
             // answer is immediate: "accepted" means this host is going down and the caller must
             // wait for the exit, "refused" means it keeps running and must NOT be killed.
+            // Stricter than isNotification() on purpose: an explicit "id": null does not start a shutdown either.
             if (!request.hasIdMember()) {
                 // Answer before starting: the accepted receipt must reach the client before the
                 // host begins closing, and the refused one tells it the process keeps running.
@@ -124,13 +125,13 @@ public final class IpcConnection implements AutoCloseable
             {
                 // A request with an id expects a response, and an unanswered id leaves the
                 // client waiting forever. Answer it, without starting anything.
-                send(JsonRpcResponse.errorEnvelope(id, -32600,
+                send(JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INVALID_REQUEST,
                     McpConstants.METHOD_HOST_SHUTDOWN + " is a notification; send it without an id."));
             }
             return;
         }
         // Only a notification cancels: with an id it is a request, cancels nothing and is answered below.
-        if (McpConstants.METHOD_CANCELLED.equals(request.getMethod()) && id.isJsonNull())
+        if (request.isNotification() && McpConstants.METHOD_CANCELLED.equals(request.getMethod()))
         {
             // This connection is the session: only its own calls can be cancelled.
             server.cancelToolCall(this, request.getCancelledRequestId());
@@ -141,7 +142,7 @@ public final class IpcConnection implements AutoCloseable
             }
             return;
         }
-        if ("tools/call".equals(request.getMethod()))
+        if (McpConstants.METHOD_TOOLS_CALL.equals(request.getMethod()))
         { startToolCall(frame, request, start, id); return; }
         String response = dispatcher.processRequest(frame, request, start, capabilities);
         if (response != null && !id.isJsonNull()) { send(response); }
@@ -167,15 +168,12 @@ public final class IpcConnection implements AutoCloseable
         {
             // A connection that is closing refuses the call inside start(), and it never runs.
             executor.start(new InterruptibleToolExecutor.Start(responder, frame, request, start, capabilities,
-                this, execution, delivery, null, calls, e -> {
-                    Activator.logError("IPC tool execution failed", e);
-                    return JsonRpcResponse.errorEnvelope(id, -32603, e.getMessage());
-                }, 0, null, 0));
+                this, execution, delivery, null, calls, 0, null, 0));
         }
         catch (RuntimeException | Error e)
         {
             // start() throws only before it published the call: nothing ran, and the leases are still ours.
-            Activator.logError("Cannot start the IPC tool call", e);
+            Log.quietly("Cannot start the IPC tool call", e);
             if (admission != null)
             {
                 execution.close();
@@ -183,7 +181,7 @@ public final class IpcConnection implements AutoCloseable
             }
             if (!id.isJsonNull())
             {
-                send(JsonRpcResponse.errorEnvelope(id, -32603, InterruptibleToolExecutor.NOT_RUN));
+                send(JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INTERNAL, InterruptibleToolExecutor.NOT_RUN));
             }
             if (e instanceof VirtualMachineError fatal)
             {
@@ -236,7 +234,7 @@ public final class IpcConnection implements AutoCloseable
 
     public void toolsChanged()
     {
-        if (initialized) { send(JsonRpcResponse.notification(StdioBootstrap.TOOLS_CHANGED, null)); }
+        if (initialized) { send(JsonRpcResponse.notification(McpConstants.METHOD_TOOLS_LIST_CHANGED, null)); }
     }
 
     @Override public void close()

@@ -610,8 +610,8 @@ public class McpServerCallLifecycleTest
         JsonRpcRequest request = JsonRpcRequest.fromJson(body);
         return executor.start(new InterruptibleToolExecutor.Start(responder, body, request, System.nanoTime(), null,
             "s", responder.executionClosed::incrementAndGet, responder.deliveryClosed::incrementAndGet,
-            permits == null ? responder.permitReleased::incrementAndGet : null, tracked,
-            failure -> "{\"error\":\"" + failure + "\"}", 0, permits, McpServer.TOOL_QUEUE_WAIT_MS));
+            permits == null ? responder.permitReleased::incrementAndGet : null, tracked, 0, permits,
+            McpServer.TOOL_QUEUE_WAIT_MS));
     }
 
     /** Selects an outcome nobody can deliver for a call that owns {@code responder}. */

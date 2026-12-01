@@ -357,14 +357,13 @@ public class McpProtocolHandler
         {
             if (request != null)
             {
-                requestId = normalizeId(request.getId());
+                requestId = request.getId();
             }
 
-            // Validate JSON-RPC version
-            if (request == null || !McpConstants.JSONRPC_VERSION.equals(request.getJsonrpc()))
+            if (request == null || !request.isValid())
             {
-                return buildErrorResponse(McpConstants.ERROR_INVALID_REQUEST, 
-                    "Invalid JSON-RPC version, expected 2.0", requestId); //$NON-NLS-1$
+                return buildErrorResponse(McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_INVALID_REQUEST,
+                    requestId);
             }
             
             String method = request.getMethod();
@@ -441,9 +440,9 @@ public class McpProtocolHandler
             }
 
             // A notification is never answered, not even with an error (JSON-RPC 2.0, section 4.1).
-            // Gson reads an omitted id and an explicit "id": null alike, so the method decides:
-            // MCP notifications are exactly the notifications/* methods.
-            if (request.getId() == null && method != null && method.startsWith("notifications/")) //$NON-NLS-1$
+            // isNotification() counts an explicit "id": null as no id, as MCP forbids a null request id, so
+            // the method decides as well: MCP notifications are exactly the notifications/* methods.
+            if (request.isNotification() && method.startsWith("notifications/")) //$NON-NLS-1$
             {
                 return null;
             }
@@ -479,32 +478,6 @@ public class McpProtocolHandler
         }
     }
 
-    /**
-     * Normalizes a JSON-RPC request id for the echo in a response. An id read from
-     * a message already prints the literal its client wrote (see
-     * {@link JsonRpcRequest#fromJson}) and is returned unchanged. A whole-number
-     * {@link Double} - the id of a request built in code - is converted to
-     * {@link Long} so it serializes as {@code 0} (not {@code 0.0}), which is
-     * required for JSON-RPC id matching. Strings, nulls, and non-whole numbers
-     * are returned unchanged.
-     *
-     * @param id the raw id from a parsed request (may be {@code null})
-     * @return the normalized id
-     */
-    public static Object normalizeId(Object id)
-    {
-        if (id instanceof Double)
-        {
-            double d = (Double) id;
-            if (!Double.isInfinite(d) && d == Math.floor(d)
-                && d >= Long.MIN_VALUE && d <= Long.MAX_VALUE)
-            {
-                return ((Double) id).longValue();
-            }
-        }
-        return id;
-    }
-    
     /**
      * Handles a tools/call request.
      */

@@ -149,6 +149,23 @@ public final class McpConstants
     /** Ping utility method (MCP basic utilities): respond promptly with an empty result {}. */
     public static final String METHOD_PING = "ping"; //$NON-NLS-1$
 
+    /** The server's tool list changed: a client reads it again with {@link #METHOD_TOOLS_LIST}. */
+    public static final String METHOD_TOOLS_LIST_CHANGED = "notifications/tools/list_changed"; //$NON-NLS-1$
+
+    // Refusals of a connection's messages, the same text on every transport. Compile-time constants: the stdio
+    // bridge runs without this class and gets them inlined.
+    /** A frame that is not JSON ({@link #ERROR_PARSE}). */
+    public static final String REFUSAL_INVALID_JSON = "Invalid JSON"; //$NON-NLS-1$
+
+    /** A message that is not a JSON-RPC 2.0 message naming a method ({@link #ERROR_INVALID_REQUEST}). */
+    public static final String REFUSAL_INVALID_REQUEST = "Invalid JSON-RPC request"; //$NON-NLS-1$
+
+    /** A second {@code initialize} on one connection. */
+    public static final String REFUSAL_ALREADY_INITIALIZED = "Already initialized"; //$NON-NLS-1$
+
+    /** A request before the connection completed its handshake. */
+    public static final String REFUSAL_NOT_INITIALIZED = "Initialize this MCP connection first"; //$NON-NLS-1$
+
     /** URI scheme prefix for a per-tool how-to guide resource ({@code guide://<toolName>}) */
     public static final String GUIDE_URI_SCHEME = "guide://"; //$NON-NLS-1$
 

@@ -846,6 +846,17 @@ public class McpProtocolHandlerTest
     }
 
     @Test
+    public void aMessageWithoutAMethodIsAnInvalidRequest()
+    {
+        // The same answer the IPC connection and the stdio bridge give it.
+        String response = handler.processRequest("{\"jsonrpc\":\"2.0\",\"id\":1}");
+
+        JsonObject error = parseResponse(response).getAsJsonObject("error");
+        assertEquals(McpConstants.ERROR_INVALID_REQUEST, error.get("code").getAsInt());
+        assertEquals(McpConstants.REFUSAL_INVALID_REQUEST, error.get("message").getAsString());
+    }
+
+    @Test
     public void testMethodNotFound()
     {
         String request = buildJsonRpcRequest(1, "unknown/method", null);
