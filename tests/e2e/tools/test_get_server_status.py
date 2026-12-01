@@ -48,7 +48,7 @@ import time
 
 import harness
 from harness import (
-    call, assert_ok, assert_no_diff, e2e_test, PROJECT,
+    call, assert_ok, assert_no_diff, e2e_test, wait_until, PROJECT,
 )
 
 # Code-anchored constant from McpConstants.PROTOCOL_VERSION; if the server spoke a
@@ -205,10 +205,8 @@ def test_ignores_unexpected_argument_gracefully():
 # Running work (#993): a call that is still executing is visible to a second request
 # ──────────────────────────────────────────────────────────────────────────────
 
-# wait_for_break with an applicationId no session can have blocks for exactly its `timeout`
-# and then answers {hit:false, reason:"timeout"} (see test_wait_for_break.py): a call whose
-# duration is set by the test, not by the stand's load, and that touches no model.
-SLOW_TOOL = "wait_for_break"
+# harness.SLOW_TOOL: a call whose duration is set by the test, not by the stand's load, and that touches no model.
+SLOW_TOOL = harness.SLOW_TOOL
 SLOW_SECONDS = 8
 NO_SUCH_APP = "attach:NoSuchApp_ZZZ_e2e993"
 
@@ -235,30 +233,32 @@ def test_lists_a_running_call_of_another_request_and_drops_it_once_answered():
 
     worker = threading.Thread(target=slow, name="e2e-993-slow-call", daemon=True)
     started = time.time()
+    polled = {"seen": None, "last": None}
+
+    def listed():
+        """One look at the running calls; true once the slow call is listed, or once it has ended."""
+        r = call("get_server_status", {})
+        assert_ok(r, "get_server_status while another call runs")
+        last = polled["last"] = r.structured or {}
+        if "activeCalls" not in last:
+            raise AssertionError(
+                "get_server_status must report activeCalls (the calls running now); keys=%r" % sorted(last))
+        if any(c.get("tool") == "get_server_status" for c in last["activeCalls"]):
+            raise AssertionError(
+                "the asking get_server_status call must not list itself: %r" % (last["activeCalls"],))
+        found = harness.running_calls(SLOW_TOOL, snapshot=last)
+        if found and found[0].get("elapsedMs", 0) > 0:
+            polled["seen"] = found[0]
+            return True
+        return not worker.is_alive()
+
     worker.start()
-    seen = None
-    last = None
     try:
-        # Poll, never sleep for a fixed time: the entry must appear while the slow call runs.
-        while time.time() - started < SLOW_SECONDS - 1 and worker.is_alive():
-            r = call("get_server_status", {})
-            assert_ok(r, "get_server_status while another call runs")
-            last = r.structured or {}
-            if "activeCalls" not in last:
-                raise AssertionError(
-                    "get_server_status must report activeCalls (the calls running now); keys=%r"
-                    % sorted(last))
-            if any(c.get("tool") == "get_server_status" for c in last["activeCalls"]):
-                raise AssertionError(
-                    "the asking get_server_status call must not list itself: %r"
-                    % (last["activeCalls"],))
-            found = harness.running_calls(SLOW_TOOL, snapshot=last)
-            if found and found[0].get("elapsedMs", 0) > 0:
-                seen = found[0]
-                break
-            time.sleep(0.2)
+        # The entry must appear while the slow call runs.
+        wait_until("a running %s call listed in activeCalls" % SLOW_TOOL, listed, SLOW_SECONDS - 1)
     finally:
         worker.join(SLOW_SECONDS + harness.CALL_TIMEOUT)
+    seen, last = polled["seen"], polled["last"]
 
     if "error" in outcome:
         raise AssertionError("the slow %s call failed: %r" % (SLOW_TOOL, outcome["error"]))
@@ -291,3 +291,16 @@ def test_lists_a_running_call_of_another_request_and_drops_it_once_answered():
             "an answered call must no longer be listed: %r" % ((after.structured or {}).get("activeCalls"),))
 
     assert_no_diff("listing running calls must not touch the project on disk")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Slots of its own: answered while every execution slot is busy
+# ──────────────────────────────────────────────────────────────────────────────
+
+@e2e_test(tool="get_server_status", kind="read")
+def test_get_server_status_answers_while_every_slot_is_busy():
+    """get_server_status is one of the control tools (McpServer.CONTROL_TOOLS), which have slots of their own:
+    with all EXECUTION_SLOTS busy it is answered at once, not after a holder ends. That is what lets an agent
+    see - and with cancel_job or edt_dialog end - the work that holds every slot."""
+    harness.answered_while_every_slot_is_held("get_server_status", "e2e-get-server-status")
+    assert_no_diff("asking for the server status must not change the project")

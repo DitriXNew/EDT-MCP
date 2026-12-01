@@ -43,6 +43,8 @@ public class McpConstantsTest
         assertEquals(-32601, McpConstants.ERROR_METHOD_NOT_FOUND);
         assertEquals(-32602, McpConstants.ERROR_INVALID_PARAMS);
         assertEquals(-32603, McpConstants.ERROR_INTERNAL);
+        assertEquals(-32000, McpConstants.ERROR_TOO_MANY_REQUESTS);
+        assertEquals(-32002, McpConstants.ERROR_NOT_ATTACHED);
     }
 
     @Test
@@ -52,6 +54,32 @@ public class McpConstantsTest
         assertEquals("notifications/initialized", McpConstants.METHOD_INITIALIZED);
         assertEquals("tools/list", McpConstants.METHOD_TOOLS_LIST);
         assertEquals("tools/call", McpConstants.METHOD_TOOLS_CALL);
+        // The tests build their frames from these constants: only a literal here catches a misspelt one, which every
+        // client would then stop reaching.
+        assertEquals("notifications/cancelled", McpConstants.METHOD_CANCELLED);
+        assertEquals("notifications/tools/list_changed", McpConstants.METHOD_TOOLS_LIST_CHANGED);
+        assertEquals("notifications/", McpConstants.NOTIFICATION_PREFIX);
+    }
+
+    @Test
+    public void theRefusalsAreTheTextsEveryTransportAndTheProxyWrite()
+    {
+        assertEquals("Invalid JSON", McpConstants.REFUSAL_INVALID_JSON);
+        assertEquals("Invalid JSON-RPC request", McpConstants.REFUSAL_INVALID_REQUEST);
+        assertEquals("Method not found", McpConstants.REFUSAL_METHOD_NOT_FOUND);
+        assertEquals("Already initialized", McpConstants.REFUSAL_ALREADY_INITIALIZED);
+        assertEquals("Initialize this MCP connection first", McpConstants.REFUSAL_NOT_INITIALIZED);
+    }
+
+    @Test
+    public void theMemberNamesAreThoseOfJsonRpc()
+    {
+        assertEquals("jsonrpc", McpKeys.JSONRPC);
+        assertEquals("id", McpKeys.ID);
+        assertEquals("method", McpKeys.METHOD);
+        assertEquals("params", McpKeys.PARAMS);
+        assertEquals("result", McpKeys.RESULT);
+        assertEquals("code", McpKeys.CODE);
     }
 
     @Test

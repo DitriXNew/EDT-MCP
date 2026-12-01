@@ -8,14 +8,19 @@ import java.util.concurrent.*;
 import java.util.function.Function;
 import org.junit.*;
 import org.junit.rules.TemporaryFolder;
-import com.ditrix.edt.mcp.server.TestFrames;
+import com.ditrix.edt.mcp.server.SavedToolsAndHistory;
+import com.ditrix.edt.mcp.server.ToolAnswers;
 import com.ditrix.edt.mcp.server.ipc.*;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.google.gson.*;
 
 abstract class StdioTestSupport
 {
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
+    @Rule public SavedToolsAndHistory savedToolsAndHistory = new SavedToolsAndHistory();
+    /** The tool registry; {@link #savedToolsAndHistory} puts back the tools a test replaces. */
+    protected final McpToolRegistry tools = McpToolRegistry.getInstance();
     private int registries;
     @Before public void secureTemporaryDirectory() throws Exception
     { PrivatePaths.directory(temporary.getRoot().toPath()); }
@@ -42,29 +47,28 @@ abstract class StdioTestSupport
     protected static void assertRefusal(ByteArrayOutputStream output, int id, String text) throws Exception
     {
         // A call that waits for EDT to be attached is answered when the attach ends, not when it is accepted.
-        com.ditrix.edt.mcp.server.Poller.sees(() -> output.toString(StandardCharsets.UTF_8).contains("\"id\":" + id + ","), 4000);
+        com.ditrix.edt.mcp.server.Poller.waitUntil("the answer to " + id,
+            () -> frames(output).stream().anyMatch(frame -> answers(frame, id)));
         for (String frame : frames(output))
         {
+            if (!answers(frame, id)) { continue; }
             var response = JsonParser.parseString(frame).getAsJsonObject();
-            if (!response.has("id") || response.get("id").getAsInt() != id) { continue; }
             var result = response.getAsJsonObject("result");
             assertTrue(result.get("isError").getAsBoolean());
-            var payload = JsonParser.parseString(result.getAsJsonArray("content").get(0)
-                .getAsJsonObject().get("text").getAsString()).getAsJsonObject();
+            var payload = JsonParser.parseString(ToolAnswers.textOf(result)).getAsJsonObject();
             assertFalse(payload.get("success").getAsBoolean());
             assertEquals(text, payload.get("error").getAsString()); return;
         }
         fail("Missing response for " + id);
     }
 
+    /** The input schema of a tool without parameters. */
+    protected static final String NO_PROPERTIES = "{\"type\":\"object\",\"properties\":{}}";
+
     protected static JsonObject catalog()
     {
         return JsonParser.parseString("{\"versions\":[\"2025-11-25\"],\"initialize\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"test\",\"version\":\"1\"}},\"tools\":{\"tools\":[{\"name\":\"read\",\"inputSchema\":{\"type\":\"object\"}}]}}").getAsJsonObject();
     }
-    protected static String init(int id, boolean optOut)
-    { return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"initialize\",\"params\":{\"capabilities\":{\"experimental\":{\"structuredContent\":" + !optOut + "}}}}"; }
-    protected static String initialized() { return "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"; }
-    protected static String call(int id, String name) { return TestFrames.call(Integer.toString(id), name); }
 
     /** The catalog with its one tool renamed. */
     protected static JsonObject catalog(String toolName)
@@ -87,11 +91,12 @@ abstract class StdioTestSupport
         return frames;
     }
 
-    /** Whether a frame answers the request with this numeric id. */
+    /** Whether a frame answers the request with this numeric id; a frame under any other id does not. */
     protected static boolean answers(String frame, int id)
     {
         var message = JsonParser.parseString(frame).getAsJsonObject();
-        return message.has("id") && message.get("id").isJsonPrimitive() && message.get("id").getAsInt() == id;
+        return message.has("id") && message.get("id").isJsonPrimitive()
+            && message.get("id").getAsJsonPrimitive().isNumber() && message.get("id").getAsInt() == id;
     }
 
     /**

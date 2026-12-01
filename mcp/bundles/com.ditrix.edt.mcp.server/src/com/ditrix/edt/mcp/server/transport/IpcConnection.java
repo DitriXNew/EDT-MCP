@@ -6,7 +6,6 @@
 package com.ditrix.edt.mcp.server.transport;
 
 import java.io.IOException;
-import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -22,10 +21,6 @@ import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.utils.DaemonThreads;
-import com.ditrix.edt.mcp.server.utils.Log;
-import com.google.gson.JsonParser;
-import com.google.gson.JsonNull;
-import com.google.gson.JsonElement;
 
 /** One authenticated UDS peer with private capabilities, response waiters and notification sink. */
 public final class IpcConnection implements AutoCloseable
@@ -48,8 +43,12 @@ public final class IpcConnection implements AutoCloseable
         if (success != null) { params = new com.google.gson.JsonObject(); params.addProperty("success", success); }
         return JsonRpcResponse.notification(method, params);
     }
-    /** The tool calls of this connection still in flight; guarded by itself. */
-    private final TrackedCalls calls = new TrackedCalls();
+    /**
+     * The tool calls of this connection still in flight; guarded by itself. A call this connection ends because it
+     * went away is told nothing - nobody is left to tell - so it is delivered here, which writes nothing.
+     */
+    private final TrackedCalls calls = new TrackedCalls(
+        call -> ActiveToolCall.handOver(call.select(ActiveToolCall.Outcome.ABORTED, null), call, ActiveToolCall::deliver));
     private volatile boolean closed;
     private ClientCapabilities capabilities = ClientCapabilities.ABSENT;
     private volatile boolean initialized;
@@ -68,7 +67,7 @@ public final class IpcConnection implements AutoCloseable
     public IpcConnection(McpServer server, McpProtocolHandler dispatcher, Consumer<String> sink,
         Boolean plainTextMode, Runnable detach)
     {
-        this(server, dispatcher, sink, plainTextMode, detach, currentLifetime());
+        this(server, dispatcher, sink, plainTextMode, detach, HeadlessLifetime.current());
     }
 
     IpcConnection(McpServer server, McpProtocolHandler dispatcher, Consumer<String> sink,
@@ -85,12 +84,13 @@ public final class IpcConnection implements AutoCloseable
     {
         if (closed) { return; }
         long start = System.nanoTime();
-        JsonRpcRequest request;
-        try { request = JsonRpcRequest.fromJson(frame); }
-        catch (RuntimeException e)
-        { send(JsonRpcResponse.errorEnvelope(null, McpConstants.ERROR_PARSE, McpConstants.REFUSAL_INVALID_JSON)); return; }
-        if (request == null || !request.isValid())
-        { send(JsonRpcResponse.errorEnvelope(null, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_INVALID_REQUEST)); return; }
+        JsonRpcRequest request = JsonRpcRequest.readValid(frame);
+        if (request == null) { send(JsonRpcRequest.refusal(frame)); return; }
+        // In every state of the connection. A host shutdown keeps the answer of its own below. From here a message
+        // without an id is a notification.
+        String refused = McpConstants.METHOD_HOST_SHUTDOWN.equals(request.getMethod()) ? null
+            : request.answerBeforeDispatch();
+        if (refused != null) { send(refused); return; }
         var id = request.idToken();
         if (McpConstants.METHOD_INITIALIZE.equals(request.getMethod()))
         {
@@ -103,7 +103,7 @@ public final class IpcConnection implements AutoCloseable
         { initialized = initializeReceived; return; }
         else if (!initialized && !McpConstants.METHOD_PING.equals(request.getMethod()))
         {
-            if (!id.isJsonNull()) { send(JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_NOT_INITIALIZED)); }
+            if (!request.isNotification()) { send(JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_NOT_INITIALIZED)); }
             return;
         }
         else if (McpConstants.METHOD_HOST_SHUTDOWN.equals(request.getMethod()))
@@ -130,7 +130,7 @@ public final class IpcConnection implements AutoCloseable
             }
             return;
         }
-        // Only a notification cancels: with an id it is a request, cancels nothing and is answered below.
+        // Only a notification cancels: one with an id was answered above as the unknown method it is.
         if (request.isNotification() && McpConstants.METHOD_CANCELLED.equals(request.getMethod()))
         {
             // This connection is the session: only its own calls can be cancelled.
@@ -143,57 +143,22 @@ public final class IpcConnection implements AutoCloseable
             return;
         }
         if (McpConstants.METHOD_TOOLS_CALL.equals(request.getMethod()))
-        { startToolCall(frame, request, start, id); return; }
+        { startToolCall(frame, request, start); return; }
+        // The dispatcher answers nothing but a notification with null.
         String response = dispatcher.processRequest(frame, request, start, capabilities);
-        if (response != null && !id.isJsonNull()) { send(response); }
+        if (response != null) { send(response); }
     }
-    private void startToolCall(String frame, JsonRpcRequest request, long start, JsonElement id)
+    private void startToolCall(String frame, JsonRpcRequest request, long start) throws IOException
     {
-        // Admit once for both owners: the worker can outlive the response waiter.
-        var admission = lifetime == null ? null : lifetime.toolRequest();
-        if (lifetime != null && admission == null)
-        {
-            if (!id.isJsonNull()) { send(dispatcher.shuttingDownResponse(id, request.getToolName(), capabilities)); }
-            return;
-        }
-        var execution = admission == null ? null : admission.execution();
-        var delivery = admission == null ? null : admission.delivery();
         // The call delivers itself when it ends; a write the socket refuses closes this connection.
         ToolCallResponder responder = new ToolCallResponder.Ipc(response -> {
-            if (id.isJsonNull()) { return; }
             try { send(response); }
             catch (RuntimeException e) { close(); throw e; }
         });
-        try
-        {
-            // A connection that is closing refuses the call inside start(), and it never runs.
-            executor.start(new InterruptibleToolExecutor.Start(responder, frame, request, start, capabilities,
-                this, execution, delivery, null, calls, 0, null, 0));
-        }
-        catch (RuntimeException | Error e)
-        {
-            // start() throws only before it published the call: nothing ran, and the leases are still ours.
-            Log.quietly("Cannot start the IPC tool call", e);
-            if (admission != null)
-            {
-                execution.close();
-                delivery.close();
-            }
-            if (!id.isJsonNull())
-            {
-                send(JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INTERNAL, InterruptibleToolExecutor.NOT_RUN));
-            }
-            if (e instanceof VirtualMachineError fatal)
-            {
-                throw fatal;
-            }
-        }
-    }
-
-    private static HeadlessLifetime currentLifetime()
-    {
-        var activator = Activator.getDefault();
-        return activator == null ? null : activator.getHeadlessLifetime();
+        // Admitted once for both owners: the worker can outlive the response waiter. A connection that is
+        // closing refuses the call inside the start, and it never runs.
+        executor.handOff(new InterruptibleToolExecutor.Start(responder, frame, request, start, capabilities,
+            this, null, null, calls, 0, null, 0, () -> true), lifetime, this::send);
     }
 
     private void send(String response)
@@ -241,12 +206,7 @@ public final class IpcConnection implements AutoCloseable
     {
         // End this connection's calls without a response; their EDT operations keep running.
         closed = true;
-        List<ActiveToolCall> open = calls.close();
-        for (ActiveToolCall call : open)
-        {
-            // Nothing is written for an aborted call on this transport, so it is delivered here.
-            ActiveToolCall.handOver(call.select(ActiveToolCall.Outcome.ABORTED, null), call, ActiveToolCall::deliver);
-        }
+        calls.close();
         // No frame of this connection can arrive any more, so its cancellation marks can name nothing.
         server.forgetCancellations(this);
     }

@@ -17,10 +17,15 @@ touched, so a DELETE here cannot log the rest of the suite out.
 
 import json
 
+import uuid
+
 from harness import (
-    MCP_URL, PROTOCOL_VERSION, SESSION_HEADER, assert_no_diff, close_raw_session, e2e_test, open_raw_session,
-    raw_request, rpc_message, _fail,
+    MCP_URL, PROTOCOL_VERSION, SESSION_HEADER, answered_while_every_slot_is_held, assert_no_diff, assert_ok, call,
+    close_raw_session, e2e_test, open_raw_session, raw_request, raw_tool_call, rpc_message, _fail,
 )
+
+# JSON-RPC: the answer to a message that is not a valid request.
+INVALID_REQUEST = -32600
 
 
 CLIENT_NAME = "e2e-transport-session"
@@ -36,9 +41,7 @@ def test_plaintext_route_delivers_the_entire_json_result():
     url = MCP_URL + "/plaintext"
     session = open_raw_session(CLIENT_NAME, url=url)
     try:
-        answer = raw_request(
-            rpc_message("tools/call", {"name": "get_server_status", "arguments": {}}, request_id=1),
-            session=session, url=url)
+        answer = raw_tool_call(1, "get_server_status", {}, session=session, url=url)
         assert answer.status == 200, answer.body
         result = answer.body["result"]
         assert not result.get("isError"), result
@@ -192,3 +195,62 @@ def test_a_refused_origin_gets_no_cors_grant():
     if granted:
         _fail("a refused Origin must not receive Access-Control-Allow-Origin, got %r" % granted)
     assert_no_diff("a refused request must not mutate the project")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Messages that are not valid requests, and the control tools while every slot is held
+# ──────────────────────────────────────────────────────────────────────────────
+
+def _assert_invalid_request(answer, request_id, ctx):
+    """HTTP 200 with the JSON-RPC invalid-request error under `request_id` (None for "id":null)."""
+    body = answer.body if isinstance(answer.body, dict) else {}
+    error = body.get("error") or {}
+    if answer.status != 200 or error.get("code") != INVALID_REQUEST:
+        _fail("%s must be answered 200 with %d, got %s: %s"
+              % (ctx, INVALID_REQUEST, answer.status, _error_text(answer.body)))
+    if "id" not in body or body["id"] != request_id:
+        _fail("%s must be answered under the id %r, written out: %s" % (ctx, request_id, answer.text))
+
+
+@e2e_test(tool="_transport_session", kind="read")
+def test_a_tool_call_without_an_id_is_refused_and_starts_nothing():
+    # A tools/call is a request: without an id nobody could be told its outcome, so it must not run at all.
+    marker = "e2e-no-id-" + uuid.uuid4().hex
+    session = open_raw_session(CLIENT_NAME)
+    try:
+        answer = raw_request(rpc_message("tools/call", {"name": "get_server_status",
+                                                        "arguments": {"projectName": marker}}), session=session)
+        _assert_invalid_request(answer, None, "a tools/call without an id")
+    finally:
+        close_raw_session(session)
+    history = call("get_mcp_history", {"tool": "get_server_status", "limit": 1000, "includeBodies": True})
+    assert_ok(history, "read the call history back")
+    # History records the exchange - the refusal itself - and nothing else: the tool produced no result.
+    rows = [rec for rec in (history.structured or {}).get("records") or []
+            if marker in (rec.get("requestJson") or "")]
+    ran = [rec for rec in rows
+           if rec.get("status") != "error" or "-32600" not in (rec.get("responseJson") or "")]
+    if len(rows) != 1 or ran:
+        _fail("a tools/call without an id must be recorded once, as the refusal it got, and must not run: %r" % rows)
+    assert_no_diff("a refused call must not mutate the project")
+
+
+@e2e_test(tool="_transport_session", kind="read")
+def test_an_invalid_message_without_a_session_gets_the_invalid_request_answer():
+    # Whether a message is a valid request is decided before its session is looked at: the client is told what is
+    # wrong with the message, not that a session is missing.
+    request_id = "e2e-invalid-" + uuid.uuid4().hex
+    message = rpc_message("tools/list", {}, request_id)
+    message["jsonrpc"] = "1.0"
+    answer = raw_request(message)
+    _assert_invalid_request(answer, request_id, "a JSON-RPC 1.0 message without a session")
+    if SESSION_HEADER.lower() in json.dumps(answer.body or {}).lower():
+        _fail("an invalid message must not be told about a missing session: %s" % _error_text(answer.body))
+
+
+@e2e_test(tool="_transport_session", kind="read")
+def test_get_mcp_history_answers_while_every_slot_is_busy():
+    """get_mcp_history is one of the control tools (McpServer.CONTROL_TOOLS): every answer that leaves an outcome
+    open sends the agent to it, so it must answer while all execution slots are held."""
+    answered_while_every_slot_is_held("get_mcp_history", CLIENT_NAME)
+    assert_no_diff("reading the call history must not change the project")

@@ -12,6 +12,7 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /**
  * JSON-RPC 2.0 request object.
@@ -39,31 +40,123 @@ public class JsonRpcRequest
 
     /**
      * Reads what decides how a message is treated - its version, its method, its id - from a message that is
-     * already parsed, by the same rules as {@link #fromJson}; the parameters are left out. For a transport
-     * that keeps the parsed message to pass it on as it is.
+     * already parsed, by the same rules as {@link #fromJson}; the parameters are left out, so a message whose
+     * parameters cannot be read still yields the id its {@link #refusal} is answered under.
      *
      * @param message the parsed message
      * @return its header
      */
-    public static JsonRpcRequest headerOf(JsonObject message)
+    private static JsonRpcRequest headerOf(JsonObject message)
     {
         return JsonRpcRequestAdapter.header(message);
     }
 
     /**
      * Whether this is a JSON-RPC 2.0 message that names a method: the version is the JSON string
-     * {@code "2.0"} and the method is a JSON string. The one test of it for every transport.
+     * {@code "2.0"}, the method is a JSON string, and the id, when there is one, is a string, a number or
+     * {@code null}. The one test of it for every transport.
      *
      * @return true for a message that can be dispatched
      */
     public boolean isValid()
     {
-        return McpConstants.JSONRPC_VERSION.equals(jsonrpc) && method != null;
+        return McpConstants.JSONRPC_VERSION.equals(jsonrpc) && method != null && hasAnswerableId();
+    }
+
+    /** Whether the id, when there is one, is a string, a number or {@code null}: the only ids an answer can carry. */
+    private boolean hasAnswerableId()
+    {
+        return idToken.isJsonNull() || idToken.isJsonPrimitive() && !idToken.getAsJsonPrimitive().isBoolean();
     }
 
     /**
-     * Whether this is a notification: a valid message without an id. An id that is {@code null} counts as none,
-     * as MCP forbids a null request id.
+     * Reads a message that can be dispatched.
+     *
+     * @param message the message as it was received
+     * @return the request, or {@code null} when {@link #fromJson} cannot read it or it is not {@link #isValid
+     *         valid}; {@link #refusal} is then its answer
+     */
+    public static JsonRpcRequest readValid(String message)
+    {
+        try
+        {
+            JsonRpcRequest request = fromJson(message);
+            return request != null && request.isValid() ? request : null;
+        }
+        catch (RuntimeException e)
+        {
+            return null;
+        }
+    }
+
+    /**
+     * The answer to a message that cannot be dispatched, the same on every transport; there is always one. Text
+     * that is not JSON - no text, an empty or a blank one among it - is a parse error. Any other message is an invalid
+     * request, answered under its id when that id is a string or a number, and under a null id otherwise: JSON
+     * that is not an object, an id of another type, a message without an id whose parameters cannot be read.
+     *
+     * @param message a message {@link #readValid} refused
+     * @return the JSON-RPC error response
+     */
+    public static String refusal(String message)
+    {
+        JsonElement value;
+        try
+        {
+            // The lenient parser reads an empty or blank text as JSON null.
+            value = message == null || message.isBlank() ? null : JsonParser.parseString(message);
+        }
+        catch (RuntimeException e)
+        {
+            value = null;
+        }
+        if (value == null)
+        {
+            return JsonRpcResponse.errorEnvelope(null, McpConstants.ERROR_PARSE, McpConstants.REFUSAL_INVALID_JSON);
+        }
+        JsonElement id = JsonNull.INSTANCE;
+        if (value.isJsonObject())
+        {
+            JsonRpcRequest header = headerOf(value.getAsJsonObject());
+            if (header.hasAnswerableId())
+            {
+                id = header.idToken();
+            }
+        }
+        return JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_INVALID_REQUEST);
+    }
+
+    /**
+     * The answer a valid message gets before it is dispatched, the same on every transport; the one test of it.
+     * MCP notifications are exactly the {@code notifications/*} methods. One of them that carries an id is a request
+     * for a method this server does not have: it cancels nothing, completes no handshake, and is answered as every
+     * such request is. Any other method without an id is refused for that alone, before its method is looked up -
+     * whether this server has it or not, so that a transport that does not know the method list gives the same
+     * answer: nothing runs and nothing is relayed for it.
+     *
+     * @return that answer, or {@code null} when the message is dispatched: a request with an id, a notification,
+     *         or a message that is not {@link #isValid valid} ({@link #refusal} answers that one)
+     */
+    public String answerBeforeDispatch()
+    {
+        if (!isValid())
+        {
+            return null;
+        }
+        if (method.startsWith(McpConstants.NOTIFICATION_PREFIX))
+        {
+            return id != null ? JsonRpcResponse.methodNotFound(idToken) : null;
+        }
+        return id == null
+            ? JsonRpcResponse.errorEnvelope(null, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_INVALID_REQUEST)
+            : null;
+    }
+
+    /**
+     * Whether this is a notification: a valid message without an id. An explicit {@code "id": null} counts as no
+     * id on purpose, for compatibility: the server accepted such a notification before, and a client library that
+     * writes {@code "id":null} into its notifications would otherwise fail its handshake. Only a
+     * {@code notifications/*} method is one once {@link #answerBeforeDispatch} has refused the others.
      *
      * @return true for a notification
      */

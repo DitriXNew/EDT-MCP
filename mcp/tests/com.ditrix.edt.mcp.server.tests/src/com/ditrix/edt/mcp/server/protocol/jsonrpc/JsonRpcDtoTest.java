@@ -13,10 +13,12 @@ import java.util.Map;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 
 /**
- * Tests for JSON-RPC DTOs: {@link JsonRpcRequest}, {@link JsonRpcResponse}, {@link JsonRpcError}.
+ * Tests for JSON-RPC DTOs: {@link JsonRpcRequest}, {@link JsonRpcResponse}.
  */
 public class JsonRpcDtoTest
 {
@@ -25,7 +27,7 @@ public class JsonRpcDtoTest
     @Test
     public void testRequestDeserialization()
     {
-        String json = "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"tools/list\"}";
+        String json = TestFrames.toolsList("42");
         JsonRpcRequest request = GsonProvider.fromJson(json, JsonRpcRequest.class);
 
         assertNotNull(request);
@@ -36,8 +38,7 @@ public class JsonRpcDtoTest
     @Test
     public void testRequestWithParams()
     {
-        String json = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\","
-            + "\"params\":{\"name\":\"get_edt_version\",\"arguments\":{\"projectName\":\"TestProject\"}}}";
+        String json = TestFrames.call("1", "get_edt_version", "{\"projectName\":\"TestProject\"}");
         JsonRpcRequest request = GsonProvider.fromJson(json, JsonRpcRequest.class);
 
         assertEquals("tools/call", request.getMethod());
@@ -51,7 +52,7 @@ public class JsonRpcDtoTest
     @Test
     public void testRequestNoParams()
     {
-        String json = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}";
+        String json = TestFrames.request("1", "initialize");
         JsonRpcRequest request = GsonProvider.fromJson(json, JsonRpcRequest.class);
 
         assertNull(request.getParams());
@@ -66,11 +67,11 @@ public class JsonRpcDtoTest
         for (String literal : new String[] { "9007199254740993", "0", "1.0", "1e2", "-7", "1.250" })
         {
             JsonRpcRequest request =
-                JsonRpcRequest.fromJson("{\"jsonrpc\":\"2.0\",\"id\":" + literal + ",\"method\":\"ping\"}");
+                JsonRpcRequest.fromJson(TestFrames.ping(literal));
             assertTrue(literal, request.getId() instanceof Number);
             assertEquals(literal, request.getId().toString());
             assertEquals("the id is echoed as written",
-                "{\"jsonrpc\":\"2.0\",\"id\":" + literal + ",\"result\":\"ok\"}",
+                TestFrames.result(literal, "\"ok\""),
                 GsonProvider.toJson(JsonRpcResponse.success(request.getId(), "ok")));
         }
     }
@@ -78,19 +79,17 @@ public class JsonRpcDtoTest
     @Test
     public void theRequestIdOfACancellationKeepsItsLiteralAndNothingElseChanges()
     {
-        String cancelled = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\"";
-        JsonRpcRequest request = JsonRpcRequest.fromJson(cancelled
-            + ",\"params\":{\"requestId\":9007199254740993,\"reason\":\"stop\",\"count\":2,"
-            + "\"nested\":{\"requestId\":3}}}");
+        JsonRpcRequest request = JsonRpcRequest.fromJson(TestFrames.notification(McpConstants.METHOD_CANCELLED,
+            "{\"requestId\":9007199254740993,\"reason\":\"stop\",\"count\":2,\"nested\":{\"requestId\":3}}"));
         assertEquals("9007199254740993", request.getCancelledRequestId().toString());
         assertEquals("stop", request.getParams().get("reason"));
         assertEquals("any other number is read as before", Double.valueOf(2), request.getParams().get("count"));
         assertEquals("only the member of params itself names a request", Double.valueOf(3),
             ((Map<?, ?>)request.getParams().get("nested")).get("requestId"));
 
-        JsonRpcRequest named = JsonRpcRequest.fromJson(cancelled + ",\"params\":{\"requestId\":\"abc\"}}");
+        JsonRpcRequest named = JsonRpcRequest.fromJson(TestFrames.cancellation(TestFrames.quoted("abc")));
         assertEquals("abc", named.getCancelledRequestId());
-        assertNull(JsonRpcRequest.fromJson(cancelled + "}").getCancelledRequestId());
+        assertNull(JsonRpcRequest.fromJson(TestFrames.notification(McpConstants.METHOD_CANCELLED)).getCancelledRequestId());
     }
 
     @Test
@@ -109,7 +108,7 @@ public class JsonRpcDtoTest
     public void aMalformedRequestIsStillASyntaxError()
     {
         for (String json : new String[] { "[]", "\"text\"", "{\"params\":[]}", "{\"params\":\"x\"}",
-            "{\"params\":{\"a\":1,\"a\":2}}", "{\"id\":", "{\"params\":{\"requestId\":}}" })
+            "{\"params\":{\"a\":1,\"a\":2}}", "{\"params\":{\"a\":null,\"a\":1}}", "{\"id\":","{\"params\":{\"requestId\":}}" })
         {
             try
             {
@@ -133,13 +132,13 @@ public class JsonRpcDtoTest
     @Test
     public void oneViewOfAMessageSaysWhetherItIsValidANotificationAndWhatItsIdIs()
     {
-        JsonRpcRequest call = JsonRpcRequest.fromJson("{\"jsonrpc\":\"2.0\",\"id\":9007199254740993,\"method\":\"m\"}");
+        JsonRpcRequest call = JsonRpcRequest.fromJson(TestFrames.request("9007199254740993", "m"));
         assertTrue(call.isValid());
         assertFalse("it carries an id: a request", call.isNotification());
         assertTrue(call.hasIdMember());
         assertEquals("the id token exactly as written", "9007199254740993", call.idToken().toString());
 
-        JsonRpcRequest notification = JsonRpcRequest.fromJson("{\"jsonrpc\":\"2.0\",\"method\":\"m\"}");
+        JsonRpcRequest notification = JsonRpcRequest.fromJson(TestFrames.notification("m"));
         assertTrue(notification.isNotification());
         assertFalse(notification.hasIdMember());
         assertTrue(notification.idToken().isJsonNull());
@@ -147,10 +146,28 @@ public class JsonRpcDtoTest
         JsonRpcRequest nullId = JsonRpcRequest.fromJson("{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"m\"}");
         assertTrue("a null id counts as none", nullId.isNotification());
         assertTrue("but the member is there", nullId.hasIdMember());
+        for (String method : new String[] { "notifications/initialized", "notifications/cancelled" })
+        {
+            JsonRpcRequest withNullId = JsonRpcRequest.fromJson("{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"" + method + "\"}");
+            assertTrue("a notifications/* method with a null id is still the notification: " + method,
+                withNullId.isNotification());
+            assertNull(method, withNullId.answerBeforeDispatch());
+
+            JsonRpcRequest withId = JsonRpcRequest.fromJson(TestFrames.request("1", method));
+            assertTrue("with an id it is a valid request: " + method, withId.isValid());
+            assertFalse(method, withId.isNotification());
+            assertEquals("for a method this server does not have", TestFrames.methodNotFound("1"),
+                withId.answerBeforeDispatch());
+        }
+        assertNull("any other method with an id is the dispatcher's to answer",
+            JsonRpcRequest.fromJson(TestFrames.ping("1")).answerBeforeDispatch());
 
         for (String invalid : new String[] { "{\"jsonrpc\":\"1.0\",\"method\":\"m\"}", "{\"jsonrpc\":2.0,\"method\":\"m\"}",
             "{\"method\":\"m\"}", "{\"jsonrpc\":\"2.0\"}", "{\"jsonrpc\":\"2.0\",\"method\":5}",
-            "{\"jsonrpc\":\"2.0\",\"method\":{}}", "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"method\":null}" })
+            "{\"jsonrpc\":\"2.0\",\"method\":{}}", "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"method\":null}",
+            // An id names a request only as a string or a number.
+            "{\"jsonrpc\":\"2.0\",\"id\":true,\"method\":\"m\"}", "{\"jsonrpc\":\"2.0\",\"id\":[1],\"method\":\"m\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":{},\"method\":\"m\"}" })
         {
             JsonRpcRequest request = JsonRpcRequest.fromJson(invalid);
             assertFalse(invalid, request.isValid());
@@ -159,18 +176,28 @@ public class JsonRpcDtoTest
     }
 
     @Test
-    public void theHeaderOfAParsedMessageIsReadByTheSameRules()
+    public void aNumericIdOfAThousandAndTwentyFourDigitsIsReadAndEchoedAsAString()
     {
-        com.google.gson.JsonObject message = com.google.gson.JsonParser.parseString(
-            "{\"jsonrpc\":\"2.0\",\"id\":9007199254740993,\"method\":\"tools/call\",\"params\":{\"name\":\"x\"}}")
-            .getAsJsonObject();
-        JsonRpcRequest head = JsonRpcRequest.headerOf(message);
-        assertTrue(head.isValid());
-        assertEquals("tools/call", head.getMethod());
-        assertEquals("9007199254740993", head.idToken().toString());
-        assertNull("the parameters stay with the message", head.getParams());
-        assertFalse(JsonRpcRequest.headerOf(com.google.gson.JsonParser.parseString(
-            "{\"jsonrpc\":2.0,\"method\":\"m\"}").getAsJsonObject()).isValid());
+        // Gson reads a number token inside its 1024-character buffer; a literal that fills it is not read as a
+        // number, and the lenient reader takes it as an unquoted string. Pinned as it is today: such an id is
+        // keyed and echoed as a string, on every transport alike.
+        String digits = "1".repeat(1024);
+        JsonRpcRequest request = JsonRpcRequest.fromJson(TestFrames.ping(digits));
+        assertTrue(request.isValid());
+        assertTrue(request.idToken().getAsJsonPrimitive().isString());
+        assertEquals("s:" + digits, com.ditrix.edt.mcp.server.protocol.WireIds.key(request.idToken()));
+        assertEquals(TestFrames.result(TestFrames.quoted(digits), "{}"),
+            JsonRpcResponse.resultEnvelope(request.idToken(), new com.google.gson.JsonObject()));
+        assertTrue("a shorter literal stays a number", JsonRpcRequest.fromJson(
+            TestFrames.ping("1".repeat(64))).idToken().getAsJsonPrimitive().isNumber());
+    }
+
+    @Test
+    public void theRefusalReadsTheIdOfAMessageByTheSameRules()
+    {
+        assertEquals("the id exactly as written, whatever the parameters",
+            TestFrames.error("9007199254740993", -32600, "Invalid JSON-RPC request"),
+            JsonRpcRequest.refusal("{\"jsonrpc\":\"1.0\",\"id\":9007199254740993,\"method\":\"tools/call\",\"params\":[]}"));
     }
 
     @Test
@@ -232,19 +259,20 @@ public class JsonRpcDtoTest
         assertEquals("2.0", response.getJsonrpc());
         assertEquals(1, response.getId());
         assertEquals("ok", response.getResult());
-        assertNull(response.getError());
     }
 
     @Test
     public void testErrorResponse()
     {
-        JsonRpcResponse response = JsonRpcResponse.error(2, -32600, "Invalid request");
-        assertEquals("2.0", response.getJsonrpc());
-        assertEquals(2, response.getId());
-        assertNull(response.getResult());
-        assertNotNull(response.getError());
-        assertEquals(-32600, response.getError().getCode());
-        assertEquals("Invalid request", response.getError().getMessage());
+        com.google.gson.JsonObject response = com.google.gson.JsonParser.parseString(
+            JsonRpcResponse.errorEnvelope(2, -32600, "Invalid request")).getAsJsonObject();
+        assertEquals("2.0", response.get("jsonrpc").getAsString());
+        assertEquals(2, response.get("id").getAsInt());
+        assertFalse(response.has("result"));
+        assertEquals(-32600, response.getAsJsonObject("error").get("code").getAsInt());
+        assertEquals("Invalid request", response.getAsJsonObject("error").get("message").getAsString());
+        assertEquals("the error carries its code and its message, nothing else", 2,
+            response.getAsJsonObject("error").size());
     }
 
     @Test
@@ -258,14 +286,4 @@ public class JsonRpcDtoTest
         assertFalse(json.contains("\"error\""));
     }
 
-    @Test
-    public void testErrorResponseSerialization()
-    {
-        JsonRpcResponse response = JsonRpcResponse.error(1, -32601, "Method not found");
-        String json = GsonProvider.toJson(response);
-
-        assertTrue(json.contains("\"jsonrpc\":\"2.0\""));
-        assertTrue(json.contains("\"code\":-32601"));
-        assertTrue(json.contains("\"message\":\"Method not found\""));
-    }
 }

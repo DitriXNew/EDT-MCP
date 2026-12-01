@@ -17,10 +17,9 @@ import com.ditrix.edt.mcp.server.history.McpCallHistory.CallCapture;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolCallResult;
+import com.ditrix.edt.mcp.server.transport.ToolAdmission;
 import com.ditrix.edt.mcp.server.transport.ToolCallResponder;
 import com.ditrix.edt.mcp.server.utils.Log;
-
-import com.sun.net.httpserver.HttpExchange;
 
 /**
  * One tool call as the transport sees it: the single decision of how it ends, and the delivery of
@@ -54,7 +53,11 @@ public class ActiveToolCall
         CANCELLED(true),
         /** The call outlived the transport's deadline; an error result says the outcome is unknown. */
         TIMED_OUT(true),
-        /** The transport went away (server stop, connection closed); nothing can be sent. */
+        /**
+         * The transport endpoint went away - before the call could start, or while it ran - and ended it the
+         * endpoint's way: a stopping HTTP listener answers with a tool error result saying whether the operation had
+         * begun ({@link ActiveToolCall#selectAborted}); a closing IPC connection sends nothing: nobody is left to tell.
+         */
         ABORTED(true),
         /** The worker could not be started; an internal error is sent. */
         FAILED_HANDOFF(false),
@@ -83,6 +86,17 @@ public class ActiveToolCall
 
     private record Selection(Outcome outcome, String response) { }
 
+    /** What a call whose operation never began is told: nothing ran, so a retry is safe. */
+    public static final String NOTHING_RAN = "Nothing ran, so retrying is safe, even for a tool that writes."; //$NON-NLS-1$
+
+    /**
+     * What a call is told when its operation may have begun and its end is not known: the one wording of what an
+     * unknown outcome means for the agent, after a sentence that says what happened.
+     */
+    public static final String OUTCOME_UNKNOWN = "Its outcome is unknown: it may still be running, may have finished " //$NON-NLS-1$
+        + "or may have failed. Before repeating a tool that writes, verify the state of the project it works on. " //$NON-NLS-1$
+        + "get_mcp_history shows this call and how it ended if history recorded it."; //$NON-NLS-1$
+
     private final ToolCallResponder responder;
     private final String toolName;
     private final Object requestId;
@@ -102,6 +116,12 @@ public class ActiveToolCall
     private final AtomicInteger running = new AtomicInteger();
     /** Runs when {@link #running} returns to zero; set before the worker starts. */
     private volatile Runnable executionEnded;
+    /** Makes {@link #beginExecution} and the choice of the answer in {@link #selectAborted} one order. */
+    private final Object beginLock = new Object();
+    /** Whether {@link #beginExecution} was called; guarded by {@link #beginLock}. */
+    private boolean begun;
+    /** The execution slots the call takes; {@code null} for a call of a transport that takes none. */
+    private volatile ToolAdmission admission;
 
     /**
      * Actions that wait for a moment in the call's life and run once it has come - or at once, when it already
@@ -154,18 +174,11 @@ public class ActiveToolCall
     /**
      * Creates a new active tool call.
      *
-     * @param exchange the HTTP exchange
+     * @param responder writes the outcome; owned by the call
      * @param toolName the tool being executed
      * @param requestId the JSON-RPC request ID
+     * @param historyCapture the call's history row, or {@code null} for none
      */
-    public ActiveToolCall(HttpExchange exchange, String toolName, Object requestId)
-    {
-        this(exchange, toolName, requestId, null);
-    }
-
-    public ActiveToolCall(HttpExchange exchange, String toolName, Object requestId, CallCapture historyCapture)
-    { this(new ToolCallResponder.Http(exchange), toolName, requestId, historyCapture); }
-
     public ActiveToolCall(ToolCallResponder responder, String toolName, Object requestId, CallCapture historyCapture)
     {
         this.responder = responder;
@@ -173,6 +186,22 @@ public class ActiveToolCall
         this.requestId = requestId;
         this.startTime = System.currentTimeMillis();
         this.historyCapture = historyCapture;
+    }
+
+    /**
+     * Names the execution slots the call takes. Set before the call is published, once.
+     *
+     * @param slots the slots, or {@code null} for a transport whose calls take none
+     */
+    public void admittedBy(ToolAdmission slots)
+    {
+        admission = slots;
+    }
+
+    /** @return the execution slots the call takes, or {@code null} for a call of a transport that takes none */
+    public ToolAdmission getAdmission()
+    {
+        return admission;
     }
 
     /**
@@ -210,6 +239,10 @@ public class ActiveToolCall
      */
     public Runnable beginExecution(Runnable ended)
     {
+        synchronized (beginLock)
+        {
+            begun = true;
+        }
         executionEnded = ended;
         running.set(1);
         return releaseOnce();
@@ -270,6 +303,28 @@ public class ActiveToolCall
     }
 
     /**
+     * Gives two things back in turn: the second even when giving back the first fails, so a lease that fails to
+     * close does not keep what is given back after it.
+     *
+     * @param first gives back the first
+     * @param then gives back the second
+     * @return both, in that order
+     */
+    public static Runnable inOrder(Runnable first, Runnable then)
+    {
+        return () -> {
+            try
+            {
+                first.run();
+            }
+            finally
+            {
+                then.run();
+            }
+        };
+    }
+
+    /**
      * Selects how this call ends, if nothing was selected yet, records the call's one history row and runs
      * what was registered with {@link #whenSelected}. Performs no I/O: the caller that wins delivers with
      * {@link #deliver}.
@@ -322,6 +377,27 @@ public class ActiveToolCall
     }
 
     /**
+     * Selects {@link Outcome#ABORTED} for a call whose HTTP listener stopped, or closed before the call could
+     * start, with a tool error result that says whether its operation had begun: "not started" when it
+     * had not, and "outcome unknown" when it had. The choice and the selection are one step against
+     * {@link #beginExecution}: an execution that begins after it finds the call ended before its operation runs,
+     * so a call told "not started" never runs.
+     *
+     * @return true if this selection won
+     */
+    public boolean selectAborted()
+    {
+        synchronized (beginLock)
+        {
+            return selection.get() == null && select(Outcome.ABORTED, begun
+                ? outcomeUnknown(String.format("EDT's MCP server stopped while the EDT operation '%s' was running, " //$NON-NLS-1$
+                    + "so this response ends the wait.", toolName)) //$NON-NLS-1$
+                : buildErrorResult(String.format("EDT's MCP server stopped before the EDT operation '%s' started. %s", //$NON-NLS-1$
+                    toolName, NOTHING_RAN)));
+        }
+    }
+
+    /**
      * Hands the call to its delivery if a selection just won: the one place where "this path ended the call"
      * becomes "and this is who delivers it", so a winner is never left without a delivery and a loser never
      * delivers. The delivery is the caller's policy - off its thread ({@code McpServer.deliverLater}) for a
@@ -350,17 +426,29 @@ public class ActiveToolCall
     }
 
     /**
+     * Whether the call has ended in a way that keeps its operation from beginning: the client cancelled it, or
+     * its endpoint went away - nobody waits for it. A UI signal is not such an end: it told the client that the
+     * operation goes on in the background, so the operation still starts.
+     *
+     * @return true if the operation must not begin
+     */
+    public boolean forbidsStart()
+    {
+        Outcome ended = getOutcome();
+        return ended == Outcome.CANCELLED || ended == Outcome.ABORTED;
+    }
+
+    /**
      * Writes the selected outcome to the transport and runs what was registered with {@link #whenDelivered} -
      * once, whoever calls it. It may block on a slow client, so it runs on the call's worker or on a delivery
-     * thread, never on a thread that only selected the outcome. A
-     * response is written only for an outcome that carries one; {@link Outcome#RESULT} without a response
-     * (a request with no id) is acknowledged; the others close the transport without a response. A failed
-     * write is not retried: after the headers went out there is no second response to give.
+     * thread, never on a thread that only selected the outcome. A response is written only for an outcome that
+     * carries one - every result does, as a call always has an id; the others close the transport without a
+     * response. A failed write is not retried: after the headers went out there is no second response to give.
      */
     public void deliver()
     {
-        Selection chosen = selection.get();
-        if (chosen == null || !delivering.compareAndSet(false, true))
+        Selection chosen = claimDelivery();
+        if (chosen == null)
         {
             return;
         }
@@ -384,11 +472,6 @@ public class ActiveToolCall
                     Activator.logInfo("User signal response sent for tool: " + toolName); //$NON-NLS-1$
                 }
             }
-            else if (selected == Outcome.RESULT)
-            {
-                responder.acknowledge();
-                delivered = true;
-            }
             else
             {
                 responder.abandon();
@@ -407,14 +490,31 @@ public class ActiveToolCall
         }
         finally
         {
-            try
-            {
-                responder.close();
-            }
-            finally
-            {
-                atDelivery.reach();
-            }
+            closeAndClean();
+        }
+    }
+
+    /**
+     * Claims the one delivery of the selected outcome.
+     *
+     * @return the selection to deliver; {@code null} when there is none yet or another thread claimed it
+     */
+    private Selection claimDelivery()
+    {
+        Selection chosen = selection.get();
+        return chosen == null || !delivering.compareAndSet(false, true) ? null : chosen;
+    }
+
+    /** Ends the delivery: closes the transport, then runs what was registered with {@link #whenDelivered}. */
+    private void closeAndClean()
+    {
+        try
+        {
+            responder.close();
+        }
+        finally
+        {
+            atDelivery.reach();
         }
     }
 
@@ -429,8 +529,8 @@ public class ActiveToolCall
      */
     public void abandonDelivery(Executor closer)
     {
-        Selection chosen = selection.get();
-        if (chosen == null || !delivering.compareAndSet(false, true))
+        Selection chosen = claimDelivery();
+        if (chosen == null)
         {
             return;
         }
@@ -440,16 +540,7 @@ public class ActiveToolCall
         {
             // The close is the end of the delivery: what the call holds - its place among the exchanges above
             // all - comes back only once the exchange is really gone.
-            closer.execute(() -> {
-                try
-                {
-                    responder.close();
-                }
-                finally
-                {
-                    atDelivery.reach();
-                }
-            });
+            closer.execute(this::closeAndClean);
         }
         catch (RuntimeException | OutOfMemoryError e)
         {
@@ -533,12 +624,18 @@ public class ActiveToolCall
 
     private String buildTimeoutResponse(long seconds)
     {
-        return buildErrorResult(String.format(
-            "The EDT operation '%s' did not finish within %d s, so this response ends the wait. Its outcome is " //$NON-NLS-1$
-                + "unknown: it may still be running, may have finished or may have failed. Before repeating a " //$NON-NLS-1$
-                + "tool that writes, verify the state of the project it works on. get_mcp_history shows this " //$NON-NLS-1$
-                + "call and how it ended if history recorded it.", //$NON-NLS-1$
+        return outcomeUnknown(String.format(
+            "The EDT operation '%s' did not finish within %d s, so this response ends the wait.", //$NON-NLS-1$
             toolName, seconds));
+    }
+
+    /**
+     * A tool error result for a call ended while its operation may still run: {@code what} happened, then the one
+     * wording of what an unknown outcome means for the agent.
+     */
+    private String outcomeUnknown(String what)
+    {
+        return buildErrorResult(what + " " + OUTCOME_UNKNOWN); //$NON-NLS-1$
     }
 
     /**
@@ -550,12 +647,12 @@ public class ActiveToolCall
      */
     public boolean selectNotStarted(String text)
     {
-        return select(Outcome.NOT_STARTED, buildErrorResult(text));
+        return selection.get() == null && select(Outcome.NOT_STARTED, buildErrorResult(text));
     }
 
     /**
      * A tool error result carrying {@code messageText}: the outcome of a call that is ended without its tool's
-     * result (a signal, a deadline, a refusal to start). {@link ToolCallResult#refusal} says why it is an error.
+     * result (a signal, a deadline, a refusal to start, a stop). {@link ToolCallResult#refusal} says why it is an error.
      */
     private String buildErrorResult(String messageText)
     {

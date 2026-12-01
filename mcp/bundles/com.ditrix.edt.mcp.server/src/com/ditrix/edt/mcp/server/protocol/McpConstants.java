@@ -89,6 +89,12 @@ public final class McpConstants
     
     /** Internal error */
     public static final int ERROR_INTERNAL = -32603;
+
+    /** The stdio bridge cannot serve a request without an attached EDT, or lost EDT while it was outstanding. */
+    public static final int ERROR_NOT_ATTACHED = -32002;
+
+    /** A client has as many requests outstanding as it may have. */
+    public static final int ERROR_TOO_MANY_REQUESTS = -32000;
     
     // HTTP Headers
     /** MCP Protocol Version header */
@@ -101,6 +107,12 @@ public final class McpConstants
     /** Initialize method */
     public static final String METHOD_INITIALIZE = "initialize"; //$NON-NLS-1$
     
+    /**
+     * What the name of every MCP notification starts with. A message of such a method that carries an id is a
+     * request for a method this server does not have.
+     */
+    public static final String NOTIFICATION_PREFIX = "notifications/"; //$NON-NLS-1$
+
     /** Initialized notification */
     public static final String METHOD_INITIALIZED = "notifications/initialized"; //$NON-NLS-1$
 
@@ -159,6 +171,9 @@ public final class McpConstants
 
     /** A message that is not a JSON-RPC 2.0 message naming a method ({@link #ERROR_INVALID_REQUEST}). */
     public static final String REFUSAL_INVALID_REQUEST = "Invalid JSON-RPC request"; //$NON-NLS-1$
+
+    /** A request for a method this server does not have ({@link #ERROR_METHOD_NOT_FOUND}). */
+    public static final String REFUSAL_METHOD_NOT_FOUND = "Method not found"; //$NON-NLS-1$
 
     /** A second {@code initialize} on one connection. */
     public static final String REFUSAL_ALREADY_INITIALIZED = "Already initialized"; //$NON-NLS-1$

@@ -15,6 +15,7 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -45,11 +46,31 @@ public class McpProtocolDialogNoticeTest
                 return result;
             }
         });
+        return processed(TestFrames.call("1", name), notice);
+    }
+
+    /** @return the answer to {@code body} while {@code notice} is the pending dialog notice */
+    private static String processed(String body, String notice)
+    {
         return new McpProtocolHandler()
         {
             @Override String dialogNotice() { return notice; }
-        }.processRequest("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\","
-            + "\"params\":{\"name\":\"" + name + "\",\"arguments\":{}}}");
+        }.processRequest(body);
+    }
+
+    @Test
+    public void aRefusedToolCallKeepsItsExactBytesWithADialogOpen()
+    {
+        String withoutId = TestFrames.notification(McpConstants.METHOD_TOOLS_CALL, "{\"name\":\"notice_probe\"}");
+        String wrongVersion = TestFrames.call("7", "notice_probe").replace("\"2.0\"", "\"1.0\"");
+        for (String refused : new String[] { withoutId, wrongVersion })
+        {
+            String plain = processed(refused, null);
+            assertTrue(plain, plain.contains("\"error\":{\"code\":-32600"));
+            assertEquals("a refusal is not a dispatched call: the notice is not added, and nothing is lost", plain,
+                processed(refused, NOTICE));
+        }
+        assertTrue("the refusal keeps its null id", processed(withoutId, NOTICE).contains("\"id\":null"));
     }
 
     @Test

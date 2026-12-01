@@ -37,11 +37,21 @@ public class McpServerTest
         ActiveToolCall active = mock(ActiveToolCall.class);
         when(active.getToolName()).thenReturn("newer_call");
         when(active.getElapsedSeconds()).thenReturn(7L);
-        server.setActiveToolCall(active);
+        server.publishActiveToolCall(active);
         server.clearActiveToolCall(mock(ActiveToolCall.class));
         assertTrue("The status-bar menu must still offer interruption", server.isToolExecuting());
         assertEquals("newer_call", server.getCurrentToolName());
         assertEquals(7L, server.getToolExecutionSeconds());
+    }
+
+    @Test
+    public void theHistoryToolThatTheAnswersOfAStuckCallNameHasSlotsOfItsOwn()
+    {
+        McpServer server = new McpServer();
+        String history = com.ditrix.edt.mcp.server.tools.impl.GetMcpHistoryTool.NAME;
+        assertTrue("an answer that sends the agent to " + history + " must not send it into the queue that refused it",
+            server.admissionFor(history) != server.admissionFor(null));
+        assertTrue(McpServer.CONTROL_TOOLS.contains(history));
     }
 
     @Test
@@ -52,10 +62,10 @@ public class McpServerTest
         ActiveToolCall second = mock(ActiveToolCall.class);
         UserSignal signal = new UserSignal(UserSignal.SignalType.CANCEL, "Stop waiting");
         when(first.selectSignal(signal)).thenAnswer(invocation -> {
-            server.setActiveToolCall(second);
+            server.publishActiveToolCall(second);
             return true;
         });
-        server.setActiveToolCall(first);
+        server.publishActiveToolCall(first);
         assertTrue(server.interruptToolCall(signal));
         assertSame("Signal delivery must only clear its own call", second, server.getActiveToolCall());
         verify(second, never()).selectSignal(signal);
@@ -231,7 +241,7 @@ public class McpServerTest
         java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
         try
         {
-            server.setActiveToolCall(first);
+            server.publishActiveToolCall(first);
             var older = workers.submit(() -> {
                 server.bindToolCall(first);
                 try
@@ -249,7 +259,7 @@ public class McpServerTest
             });
             assertTrue(firstBound.await(2, java.util.concurrent.TimeUnit.SECONDS));
             server.setUserSignal(first, firstSignal);
-            server.setActiveToolCall(second);
+            server.publishActiveToolCall(second);
             server.setUserSignal(second, secondSignal);
             var newer = workers.submit(() -> {
                 server.bindToolCall(second);

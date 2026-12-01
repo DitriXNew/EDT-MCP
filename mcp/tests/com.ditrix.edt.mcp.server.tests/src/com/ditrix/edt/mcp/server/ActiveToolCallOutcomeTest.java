@@ -15,7 +15,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -27,8 +26,6 @@ import com.ditrix.edt.mcp.server.transport.ToolCallResponder;
 /** One outcome per call, selected without I/O and delivered once. */
 public class ActiveToolCallOutcomeTest
 {
-    /** The response deadline of a deferred call, in the seconds a timeout answer names. */
-    private static final long DEADLINE_S = McpServer.DEFERRED_RESPONSE_DEADLINE_MS / 1000;
 
     @Test
     public void onlyTheFirstOutcomeWinsAndItIsDeliveredOnce()
@@ -85,7 +82,7 @@ public class ActiveToolCallOutcomeTest
 
         RecordingResponder late = new RecordingResponder();
         ActiveToolCall timedOut = new ActiveToolCall(late, "tool", 1, null);
-        assertTrue(timedOut.selectTimeout(DEADLINE_S));
+        assertTrue(timedOut.selectTimeout(ToolAnswers.DEADLINE_S));
         timedOut.deliver();
         assertEquals(RecordingResponder.SEND_IMMEDIATE, late.actions.get(0));
     }
@@ -93,15 +90,14 @@ public class ActiveToolCallOutcomeTest
     @Test
     public void concurrentSelectionsHaveExactlyOneWinnerWithItsOwnResponse() throws Exception
     {
-        for (int round = 0; round < 2000; round++)
+        for (int round = 0; round < Race.RACES; round++)
         {
             RecordingResponder transport = new RecordingResponder();
             ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null);
-            CyclicBarrier go = new CyclicBarrier(2);
-            CompletableFuture<Boolean> a = CompletableFuture.supplyAsync(() -> { await(go); return call.select(Outcome.RESULT, "result"); });
-            CompletableFuture<Boolean> b = CompletableFuture.supplyAsync(() -> { await(go); return call.select(Outcome.TIMED_OUT, "deadline"); });
-            boolean resultWon = a.get(5, TimeUnit.SECONDS);
-            boolean deadlineWon = b.get(5, TimeUnit.SECONDS);
+            Race.Both<Boolean, Boolean> won = Race.run(() -> call.select(Outcome.RESULT, "result"),
+                () -> call.select(Outcome.TIMED_OUT, "deadline"));
+            boolean resultWon = won.first();
+            boolean deadlineWon = won.second();
             assertTrue(resultWon ^ deadlineWon);
             call.deliver();
             assertEquals(List.of(resultWon ? "result" : "deadline"), transport.responses);
@@ -113,15 +109,57 @@ public class ActiveToolCallOutcomeTest
     {
         RecordingResponder transport = new RecordingResponder();
         ActiveToolCall call = new ActiveToolCall(transport, "write_module_source", 1, null);
-        assertTrue(call.selectTimeout(DEADLINE_S));
+        assertTrue(call.selectTimeout(ToolAnswers.DEADLINE_S));
         call.deliver();
         String text = transport.lastResponse;
-        assertTrue(text, text.contains("did not finish within " + DEADLINE_S + " s"));
-        assertTrue(text, text.contains("outcome is unknown"));
-        assertTrue("the agent is told to check the project before a write is repeated: " + text,
-            text.contains("verify the state of the project"));
-        assertTrue("history is offered only as far as it was recorded: " + text, text.contains("if history recorded"));
+        assertTrue(text, text.contains("did not finish within " + ToolAnswers.DEADLINE_S + " s"));
+        // That text tells the agent to check the project before a write is repeated, and offers history only as far
+        // as it was recorded.
+        ToolAnswers.assertOutcomeUnknown(text);
         assertFalse("nothing promises that the result arrives later: " + text, text.contains("will be attached"));
+    }
+
+    @Test
+    public void aStopAnswersWhetherTheOperationHadBegun()
+    {
+        RecordingResponder before = new RecordingResponder();
+        ActiveToolCall notBegun = new ActiveToolCall(before, "write_module_source", 1, null);
+        assertTrue(notBegun.selectAborted());
+        notBegun.deliver();
+        assertEquals(RecordingResponder.SEND_IMMEDIATE, before.actions.get(0));
+        ToolAnswers.assertStoppedBeforeItStarted(before.lastResponse);
+
+        RecordingResponder during = new RecordingResponder();
+        ActiveToolCall begun = new ActiveToolCall(during, "write_module_source", 1, null);
+        begun.beginExecution(() -> { });
+        assertTrue(begun.selectAborted());
+        assertFalse("only the first selection counts", begun.selectAborted());
+        begun.deliver();
+        assertEquals(RecordingResponder.SEND_IMMEDIATE, during.actions.get(0));
+        ToolAnswers.assertStoppedWhileItRan(during.lastResponse);
+    }
+
+    @Test
+    public void aCallToldItDidNotStartNeverRunsWhateverTheRaceWithItsStart() throws Exception
+    {
+        for (int round = 0; round < Race.RACES; round++)
+        {
+            RecordingResponder transport = new RecordingResponder();
+            ActiveToolCall call = new ActiveToolCall(transport, "tool", 1, null);
+            // What a launch does: begin the execution, then run the operation unless the call has ended meanwhile.
+            Race.Both<Boolean, Boolean> raced = Race.run(() -> {
+                call.beginExecution(() -> { });
+                return !call.forbidsStart();
+            }, call::selectAborted);
+            boolean ran = raced.first();
+            assertTrue(raced.second());
+            call.deliver();
+            if (ran)
+            {
+                // An operation that ran must not be called not started.
+                ToolAnswers.assertOutcomeUnknown(transport.lastResponse);
+            }
+        }
     }
 
     @Test
@@ -219,7 +257,7 @@ public class ActiveToolCallOutcomeTest
         call.abandonDelivery(Runnable::run);
         assertEquals("nothing to abandon before an outcome is selected", 0, cleanups.get());
 
-        assertTrue(call.selectTimeout(DEADLINE_S));
+        assertTrue(call.selectTimeout(ToolAnswers.DEADLINE_S));
         call.abandonDelivery(Runnable::run);
         call.abandonDelivery(Runnable::run);
         call.deliver();
@@ -250,6 +288,32 @@ public class ActiveToolCallOutcomeTest
         secondJob.run();
         call.retainExecution().run();
         assertEquals("an ended execution is not reopened", 1, ended.get());
+    }
+
+    @Test
+    public void whatIsRegisteredForDeliveryRunsExactlyOnceWhateverTheRaceWithTheDelivery() throws Exception
+    {
+        for (int round = 0; round < Race.RACES; round++)
+        {
+            ActiveToolCall call = new ActiveToolCall(new RecordingResponder(), "tool", 1, null);
+            assertTrue(call.select(Outcome.CANCELLED, null));
+            AtomicInteger ran = new AtomicInteger();
+            Race.run(() -> { call.whenDelivered(ran::incrementAndGet); return null; }, () -> { call.deliver(); return null; });
+            assertEquals("round " + round, 1, ran.get());
+        }
+    }
+
+    @Test
+    public void whatIsRegisteredForSelectionRunsExactlyOnceWhateverTheRaceWithTheSelection() throws Exception
+    {
+        for (int round = 0; round < Race.RACES; round++)
+        {
+            ActiveToolCall call = new ActiveToolCall(new RecordingResponder(), "tool", 1, null);
+            AtomicInteger ran = new AtomicInteger();
+            assertTrue(Race.run(() -> { call.whenSelected(ran::incrementAndGet); return null; },
+                () -> call.select(Outcome.CANCELLED, null)).second());
+            assertEquals("round " + round, 1, ran.get());
+        }
     }
 
     @Test
@@ -305,9 +369,4 @@ public class ActiveToolCallOutcomeTest
         assertFalse(call.isResponseDelivered());
     }
 
-    private static void await(CyclicBarrier barrier)
-    {
-        try { barrier.await(5, TimeUnit.SECONDS); }
-        catch (Exception e) { throw new AssertionError(e); }
-    }
 }

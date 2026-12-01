@@ -9,33 +9,32 @@ import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-import org.eclipse.core.runtime.NullProgressMonitor;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.GatedDispatcher;
+import com.ditrix.edt.mcp.server.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.McpServer;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
+import com.ditrix.edt.mcp.server.Poller;
+import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.UserSignal;
 import com.ditrix.edt.mcp.server.UserSignal.SignalType;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
-import com.ditrix.edt.mcp.server.protocol.McpConstants;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
-import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 
 /** Transport isolation at the protocol dispatch boundary; no live platform operation is started. */
 public class InterruptibleToolExecutorTest
 {
-    private static final String BODY = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\","
-        + "\"params\":{\"name\":\"update_database\",\"arguments\":{\"confirm\":true}}}";
-    private static final String RESULT = "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}";
+    private static final String BODY = TestFrames.call("7", "update_database", "{\"confirm\":true}");
+    private static final String RESULT = GatedDispatcher.resultOf("7");
 
     @Test
     public void brokenJsonResponseDoesNotCancelCompletedOperation() throws Exception
@@ -60,13 +59,10 @@ public class InterruptibleToolExecutorTest
             doThrow(new IOException("Broken pipe")).when(call.exchange).sendResponseHeaders(anyInt(), anyLong());
             call.start();
             // The peer is gone while dispatch is still running. Response I/O is attempted only later.
-            assertFalse(call.monitor.isCanceled());
-            assertTrue(call.operationThread.get().isAlive());
-            call.release.countDown();
+            assertTrue(call.operationThread().isAlive());
+            call.release();
             call.awaitRequest();
-            assertTrue(call.completed.get());
-            assertFalse(call.interrupted.get());
-            assertFalse(call.monitor.isCanceled());
+            assertTrue(call.completed());
             verify(call.exchange).sendResponseHeaders(eq(200), anyLong());
         }
     }
@@ -77,17 +73,16 @@ public class InterruptibleToolExecutorTest
         try (Call call = new Call())
         {
             call.start();
-            call.requestThread.join(5000);
-            assertFalse("the dispatch thread must not wait for the tool", call.requestThread.isAlive());
-            assertNull(call.requestFailure.get());
+            call.post.requestThread.join(TimeUnit.SECONDS.toMillis(MockedExchange.WAIT_S));
+            assertFalse("the dispatch thread must not wait for the tool", call.post.requestThread.isAlive());
+            assertNull(call.post.failure.get());
             assertEquals("the call owns the exchange until it ends", 1, call.closed.getCount());
-            assertFalse(call.completed.get());
-            assertTrue(call.operationThread.get().isAlive());
+            assertFalse(call.completed());
+            assertTrue(call.operationThread().isAlive());
             verify(call.exchange, never()).sendResponseHeaders(anyInt(), anyLong());
-            call.release.countDown();
+            call.release();
             call.awaitRequest();
-            assertTrue(call.completed.get());
-            assertFalse(call.interrupted.get());
+            assertTrue(call.completed());
             verify(call.exchange).sendResponseHeaders(eq(200), anyLong());
         }
     }
@@ -98,20 +93,12 @@ public class InterruptibleToolExecutorTest
         try (Call call = new Call())
         {
             call.start();
-            HttpExchange deletion = mock(HttpExchange.class);
-            when(deletion.getRequestMethod()).thenReturn("DELETE");
-            Headers headers = new Headers();
-            headers.add(McpConstants.HEADER_SESSION_ID, call.sessionId);
-            when(deletion.getRequestHeaders()).thenReturn(headers);
-            when(deletion.getResponseBody()).thenReturn(new ByteArrayOutputStream());
-            call.http.handle(deletion);
+            MockedExchange.delete(call.http, call.sessionId).answer();
             assertFalse(call.http.getSessions().isValid(call.sessionId));
-            assertFalse(call.monitor.isCanceled());
-            assertTrue(call.operationThread.get().isAlive());
-            call.release.countDown();
+            assertTrue(call.operationThread().isAlive());
+            call.release();
             call.awaitRequest();
-            assertTrue(call.completed.get());
-            assertFalse(call.interrupted.get());
+            assertTrue(call.completed());
         }
     }
 
@@ -121,20 +108,17 @@ public class InterruptibleToolExecutorTest
         try (Call call = new Call())
         {
             call.start();
-            HttpExchange cancel = notification(call.sessionId, 7);
-            call.http.handle(cancel);
+            HttpExchange cancel = call.cancel(call.sessionId);
             verify(cancel).sendResponseHeaders(202, -1);
             call.awaitRequest();
             // No JSON-RPC response: an empty 202 ends the exchange so the JDK stops counting it.
             verify(call.exchange).sendResponseHeaders(202, -1);
             verify(call.exchange, never()).sendResponseHeaders(eq(200), anyLong());
-            assertFalse(call.completed.get());
-            assertTrue(call.operationThread.get().isAlive());
-            assertFalse(call.monitor.isCanceled());
-            call.release.countDown();
+            assertFalse(call.completed());
+            assertTrue(call.operationThread().isAlive());
+            call.release();
             call.awaitOperation();
-            assertTrue(call.completed.get());
-            assertFalse(call.interrupted.get());
+            assertTrue(call.completed());
             // Counted after BOTH paths finished: the late result neither writes nor closes again.
             verify(call.exchange, times(1)).sendResponseHeaders(anyInt(), anyLong());
             verify(call.exchange, times(1)).close();
@@ -164,14 +148,14 @@ public class InterruptibleToolExecutorTest
                 }
                 else
                 {
-                    call.http.handle(notification(call.sessionId, 7));
+                    call.cancel(call.sessionId);
                 }
                 // Reaching this line while the write is held proves the caller did not do the write.
                 assertTrue(writing.await(5, TimeUnit.SECONDS));
                 assertNotSame("the write runs on a delivery thread", Thread.currentThread(), writer.get());
                 release.countDown();
                 call.awaitRequest();
-                call.release.countDown();
+                call.release();
                 call.awaitOperation();
                 verify(call.exchange, times(1)).sendResponseHeaders(anyInt(), anyLong());
                 verify(call.exchange, times(1)).close();
@@ -192,7 +176,7 @@ public class InterruptibleToolExecutorTest
                 }
             });
             call.start();
-            call.release.countDown();
+            call.release();
             call.awaitRequest();
             call.awaitOperation();
             verify(call.exchange, times(1)).sendResponseHeaders(anyInt(), anyLong());
@@ -205,18 +189,17 @@ public class InterruptibleToolExecutorTest
     {
         try (Call call = new Call())
         {
-            HttpExchange cancel = notification(call.sessionId, 7);
-            call.http.handle(cancel);
+            HttpExchange cancel = call.cancel(call.sessionId);
             verify(cancel).sendResponseHeaders(202, -1);
-            call.requestThread.start();
+            call.post.start();
             call.awaitRequest();
             verify(call.exchange).sendResponseHeaders(202, -1);
             verify(call.exchange, times(1)).sendResponseHeaders(anyInt(), anyLong());
             verify(call.exchange, times(1)).close();
-            assertEquals("the operation must never start", 1, call.entered.getCount());
-            assertNull(call.operationThread.get());
+            assertEquals("the operation must never start", 0, call.protocol.entered.get());
+            assertTrue(call.protocol.workers.isEmpty());
             assertTrue("its execution permit is back",
-                call.server.getToolPermits().availablePermits() == McpServer.TOOL_EXECUTION_PERMITS);
+                call.server.admissionFor("update_database").availablePermits() == McpServer.TOOL_EXECUTION_PERMITS);
         }
     }
 
@@ -227,28 +210,12 @@ public class InterruptibleToolExecutorTest
         {
             call.start();
             String otherSession = call.http.getSessions().create(ClientCapabilities.ABSENT);
-            call.http.handle(notification(otherSession, 7));
+            call.cancel(otherSession);
             assertFalse("a foreign session must not end the call", call.closed.await(300, TimeUnit.MILLISECONDS));
-            call.release.countDown();
+            call.release();
             call.awaitRequest();
             verify(call.exchange).sendResponseHeaders(eq(200), anyLong());
         }
-    }
-
-    /** A {@code notifications/cancelled} POST for {@code requestId} on {@code sessionId}. */
-    private static HttpExchange notification(String sessionId, int requestId) throws IOException
-    {
-        String body = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":"
-            + requestId + ",\"reason\":\"timeout\"}}";
-        HttpExchange exchange = mock(HttpExchange.class);
-        Headers headers = new Headers();
-        headers.add(McpConstants.HEADER_SESSION_ID, sessionId);
-        when(exchange.getRequestMethod()).thenReturn("POST");
-        when(exchange.getRequestHeaders()).thenReturn(headers);
-        when(exchange.getResponseHeaders()).thenReturn(new Headers());
-        when(exchange.getRequestBody()).thenReturn(new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)));
-        when(exchange.getResponseBody()).thenReturn(new ByteArrayOutputStream());
-        return exchange;
     }
 
     @Test
@@ -259,13 +226,11 @@ public class InterruptibleToolExecutorTest
             call.start();
             assertTrue(call.server.interruptToolCall(new UserSignal(SignalType.CANCEL, "Stop waiting")));
             call.awaitRequest();
-            assertFalse(call.completed.get());
-            assertFalse(call.monitor.isCanceled());
-            assertTrue(call.output.toString(StandardCharsets.UTF_8).contains("may still be running"));
-            call.release.countDown();
+            assertFalse(call.completed());
+            assertTrue(call.post.body().contains("may still be running"));
+            call.release();
             call.awaitOperation();
-            assertTrue(call.completed.get());
-            assertFalse(call.interrupted.get());
+            assertTrue(call.completed());
         }
     }
 
@@ -274,9 +239,9 @@ public class InterruptibleToolExecutorTest
         try (Call call = new Call())
         {
             call.exchange.getRequestHeaders().add("Accept", "text/event-stream");
-            call.start(); call.release.countDown(); call.awaitRequest();
+            call.start(); call.release(); call.awaitRequest();
             assertEquals("text/event-stream", call.exchange.getResponseHeaders().getFirst("Content-Type"));
-            assertEquals("event: message\nid: 1\ndata: " + RESULT + "\n\n", call.output.toString(StandardCharsets.UTF_8));
+            assertEquals("event: message\nid: 1\ndata: " + RESULT + "\n\n", call.post.body());
             verify(call.exchange).sendResponseHeaders(eq(200), anyLong());
         }
     }
@@ -289,110 +254,122 @@ public class InterruptibleToolExecutorTest
             assertTrue(call.server.interruptToolCall(new UserSignal(SignalType.BACKGROUND, "Return control")));
             call.awaitRequest();
             assertEquals("application/json", call.exchange.getResponseHeaders().getFirst("Content-Type"));
-            var response = com.google.gson.JsonParser.parseString(call.output.toString(StandardCharsets.UTF_8)).getAsJsonObject();
+            var response = com.google.gson.JsonParser.parseString(call.post.body()).getAsJsonObject();
             assertEquals(7, response.get("id").getAsInt()); assertTrue(response.getAsJsonObject("result").get("isError").getAsBoolean());
-            call.release.countDown(); call.awaitOperation();
+            call.release(); call.awaitOperation();
             verify(call.exchange).sendResponseHeaders(eq(200), anyLong()); verify(call.exchange, times(1)).close();
+        }
+    }
+
+    @Test
+    public void aStartThatFailsBeforeItPublishedAnythingIsAnsweredNotRunAndGivesTheLeasesBack() throws Exception
+    {
+        for (Throwable failure : new Throwable[] { new IllegalStateException("no place for the test"),
+            new OutOfMemoryError("no place for the test") })
+        {
+            // The first step of a call that takes a permit, before anything is published.
+            McpServer server = new McpServer() {
+                @Override public boolean reserveDeferredExchange()
+                {
+                    if (failure instanceof Error error)
+                    {
+                        throw error;
+                    }
+                    throw (RuntimeException)failure;
+                }
+            };
+            HeadlessLifetime lifetime = new HeadlessLifetime(java.time.Duration.ZERO, () -> { });
+            List<String> answers = new CopyOnWriteArrayList<>();
+            List<Thread> answeredOn = new CopyOnWriteArrayList<>();
+            com.ditrix.edt.mcp.server.RecordingResponder responder = new com.ditrix.edt.mcp.server.RecordingResponder();
+            InterruptibleToolExecutor.Start start = new InterruptibleToolExecutor.Start(responder, BODY,
+                JsonRpcRequest.fromJson(BODY), System.nanoTime(), null, "s", null, null, new TrackedCalls(call -> { }),
+                0, server.admissionFor("update_database"), McpServer.TOOL_QUEUE_WAIT_MS, () -> true);
+            boolean tookOver;
+            try
+            {
+                tookOver = new InterruptibleToolExecutor(server, new GatedDispatcher()).handOff(start, lifetime,
+                    response -> {
+                        answers.add(response);
+                        answeredOn.add(Thread.currentThread());
+                    });
+                assertFalse("a VirtualMachineError is rethrown: " + failure, failure instanceof Error);
+            }
+            catch (OutOfMemoryError rethrown)
+            {
+                assertSame("a VirtualMachineError is rethrown once answered", failure, rethrown);
+                tookOver = false;
+            }
+            assertFalse(failure.toString(), tookOver);
+            assertEquals(failure.toString(), List.of(TestFrames.error("7", McpConstants.ERROR_INTERNAL,
+                InterruptibleToolExecutor.NOT_RUN)), answers);
+            assertEquals("on the request's own thread", List.of(Thread.currentThread()), answeredOn);
+            assertEquals("the call never owned its responder", List.of(), responder.actions);
+            CountDownLatch drained = new CountDownLatch(1);
+            lifetime.requestShutdown(drained::countDown);
+            assertEquals("both leases are back: nothing holds the drain", 0, drained.getCount());
+            lifetime.close();
         }
     }
 
     private static final class Call implements AutoCloseable
     {
         final McpServer server = new McpServer();
-        final HttpExchange exchange = mock(HttpExchange.class);
-        final NullProgressMonitor monitor = new NullProgressMonitor();
-        final CountDownLatch entered = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
-        final AtomicBoolean completed = new AtomicBoolean();
-        final AtomicBoolean interrupted = new AtomicBoolean();
-        final AtomicReference<Thread> operationThread = new AtomicReference<>();
-        final AtomicReference<Throwable> requestFailure = new AtomicReference<>();
-        final ByteArrayOutputStream output = new ByteArrayOutputStream();
+        final GatedDispatcher protocol = new GatedDispatcher();
+        final McpHttpHandler http = MockedExchange.route(server, protocol);
+        final MockedExchange post = MockedExchange.post(http, BODY);
+        final HttpExchange exchange = post.exchange;
         /** Counted down when the call closes its exchange - the end of the HTTP request. */
-        final CountDownLatch closed = new CountDownLatch(1);
-        final McpHttpHandler http;
-        final String sessionId;
-        final Thread requestThread;
-
-        Call() throws Exception
-        {
-            McpProtocolHandler protocol = mock(McpProtocolHandler.class);
-            McpProtocolHandler parser = new McpProtocolHandler();
-            when(protocol.parse(anyString())).thenAnswer(invocation -> parser.parse(invocation.getArgument(0)));
-            when(protocol.processRequest(eq(BODY), any(), anyLong(), any(), any())).thenAnswer(invocation -> {
-                operationThread.set(Thread.currentThread());
-                entered.countDown();
-                try
-                {
-                    if (!release.await(10, TimeUnit.SECONDS))
-                    {
-                        throw new AssertionError("Operation was not released");
-                    }
-                    interrupted.set(Thread.currentThread().isInterrupted());
-                    completed.set(true);
-                    return RESULT;
-                }
-                catch (InterruptedException e)
-                {
-                    interrupted.set(true);
-                    throw e;
-                }
-            });
-            http = new McpHttpHandler(server, protocol, new InterruptibleToolExecutor(server, protocol), false);
-            sessionId = http.getSessions().create(ClientCapabilities.ABSENT);
-            Headers headers = new Headers();
-            headers.add(McpConstants.HEADER_SESSION_ID, sessionId);
-            when(exchange.getRequestMethod()).thenReturn("POST");
-            when(exchange.getRequestHeaders()).thenReturn(headers);
-            when(exchange.getResponseHeaders()).thenReturn(new Headers());
-            when(exchange.getRequestBody()).thenReturn(
-                new ByteArrayInputStream(BODY.getBytes(StandardCharsets.UTF_8)));
-            when(exchange.getResponseBody()).thenReturn(output);
-            doAnswer(invocation -> { closed.countDown(); return null; }).when(exchange).close();
-            requestThread = new Thread(() -> {
-                try
-                {
-                    http.handle(exchange);
-                }
-                catch (Throwable e)
-                {
-                    requestFailure.set(e);
-                }
-            }, "test-http-waiter");
-        }
+        final CountDownLatch closed = post.closed;
+        final String sessionId = post.sessionId;
 
         void start() throws Exception
         {
-            requestThread.start();
-            assertTrue("Dispatch did not start", entered.await(5, TimeUnit.SECONDS));
+            post.start();
+            Poller.waitUntil("dispatch started", () -> protocol.entered.get() == 1);
+        }
+
+        /** Lets the operation return. */
+        void release()
+        {
+            protocol.release.release(1);
+        }
+
+        /** @return whether the operation returned, its thread never interrupted */
+        boolean completed()
+        {
+            return protocol.finished.get() == 1 && protocol.interrupted.get() == 0;
+        }
+
+        Thread operationThread()
+        {
+            return protocol.workers.get(0);
         }
 
         void awaitRequest() throws Exception
         {
-            requestThread.join(5000);
-            assertFalse("Dispatch did not return", requestThread.isAlive());
-            assertNull(requestFailure.get());
-            assertTrue("The call did not close its exchange", closed.await(5, TimeUnit.SECONDS));
+            post.awaitAnswer();
+        }
+
+        /** Posts the cancellation of this call on {@code session} and waits for its answer. */
+        HttpExchange cancel(String session) throws Exception
+        {
+            // A client may say why it cancels; the reason changes nothing.
+            return MockedExchange.post(http, "/mcp", session, TestFrames.cancellation("7", "the user stopped it")).answer()
+                .exchange;
         }
 
         void awaitOperation() throws Exception
         {
-            operationThread.get().join(5000);
-            assertFalse("Dispatch did not finish", operationThread.get().isAlive());
+            protocol.awaitWorkersGone();
         }
 
         @Override
         public void close() throws Exception
         {
-            release.countDown();
-            if (requestThread.isAlive() || requestThread.getState() != Thread.State.NEW)
-            {
-                requestThread.join(5000);
-            }
-            if (operationThread.get() != null)
-            {
-                awaitOperation();
-            }
+            protocol.releaseAll();
+            post.join();
+            awaitOperation();
         }
     }
 }

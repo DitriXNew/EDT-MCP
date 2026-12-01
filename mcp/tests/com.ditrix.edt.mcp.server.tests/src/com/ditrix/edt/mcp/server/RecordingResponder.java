@@ -18,8 +18,6 @@ public class RecordingResponder implements ToolCallResponder
 
     public static final String SEND_IMMEDIATE = "sendImmediate"; //$NON-NLS-1$
 
-    public static final String ACKNOWLEDGE = "acknowledge"; //$NON-NLS-1$
-
     public static final String ABANDON = "abandon"; //$NON-NLS-1$
 
     public static final String CLOSE = "close"; //$NON-NLS-1$
@@ -47,12 +45,6 @@ public class RecordingResponder implements ToolCallResponder
     public void sendImmediate(String response) throws java.io.IOException
     {
         note(SEND_IMMEDIATE, response);
-    }
-
-    @Override
-    public void acknowledge() throws java.io.IOException
-    {
-        note(ACKNOWLEDGE, null);
     }
 
     @Override

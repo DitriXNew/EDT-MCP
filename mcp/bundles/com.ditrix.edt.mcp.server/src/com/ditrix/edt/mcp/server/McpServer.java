@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledFuture;
@@ -20,7 +21,6 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
@@ -32,7 +32,13 @@ import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.WireIds;
 import com.ditrix.edt.mcp.server.tools.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
+import com.ditrix.edt.mcp.server.tools.impl.CancelJobTool;
+import com.ditrix.edt.mcp.server.tools.impl.EdtDialogTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetJobStatusTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetMcpHistoryTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetServerStatusTool;
 import com.ditrix.edt.mcp.server.tools.impl.ListProjectsTool;
+import com.ditrix.edt.mcp.server.tools.impl.TerminateLaunchTool;
 import com.ditrix.edt.mcp.server.transport.CancellationSlots;
 import com.ditrix.edt.mcp.server.transport.HealthHandler;
 import com.ditrix.edt.mcp.server.transport.HttpTransport;
@@ -81,7 +87,10 @@ public class McpServer
     /** How many tool operations the HTTP transport runs at once. */
     public static final int TOOL_EXECUTION_PERMITS = 8;
 
-    /** How many HTTP tool calls may wait for a permit: with the 8 running, 50 in all, as before the permits. */
+    /**
+     * How many HTTP tool calls may wait for one of the {@link #TOOL_EXECUTION_PERMITS}: together with those, as many
+     * calls as the transport took at once before the permits.
+     */
     public static final int TOOL_QUEUE_LIMIT = 42;
 
     /** How long an HTTP tool call waits for a permit before it is answered "not started", in ms. */
@@ -99,10 +108,26 @@ public class McpServer
     /**
      * How many {@code list_projects} calls may wait for one of those slots. Sized for the burst of one proxy,
      * which checks the workspace before every call it forwards and waits on at most 28 backend requests at
-     * once (its {@code MAX_BACKEND_REQUESTS}; this plugin does not compile against it): 2 running and 30
-     * waiting cover that.
+     * once (its {@code MAX_BACKEND_REQUESTS}; this plugin does not compile against it): the
+     * {@link #LIST_PROJECTS_PERMITS} running and these waiting cover that.
      */
     public static final int LIST_PROJECTS_QUEUE_LIMIT = 30;
+
+    /**
+     * The tools that inspect or end stuck work. A slot stays taken until its operation and every job it scheduled
+     * have ended, so all of them can be held by work that does not end - and these tools are how an agent gets out
+     * of that: they are admitted on slots of their own, not in the queue of the operations they are about. Among
+     * them the call history, which every answer that leaves a call's outcome open, or says it did not start, sends
+     * the agent to.
+     */
+    public static final Set<String> CONTROL_TOOLS = Set.of(CancelJobTool.NAME, EdtDialogTool.NAME,
+        TerminateLaunchTool.NAME, GetJobStatusTool.NAME, GetServerStatusTool.NAME, GetMcpHistoryTool.NAME);
+
+    /** How many {@link #CONTROL_TOOLS} calls the HTTP transport runs at once, on slots of their own. */
+    public static final int CONTROL_PERMITS = 2;
+
+    /** How many {@link #CONTROL_TOOLS} calls may wait for one of those slots. */
+    public static final int CONTROL_QUEUE_LIMIT = 6;
 
     /** {@link #TOOL_QUEUE_WAIT_MS}; package-visible so a test can shorten it. */
     long toolQueueWaitMs = TOOL_QUEUE_WAIT_MS;
@@ -110,7 +135,7 @@ public class McpServer
     /**
      * HTTP tool executions in flight and the calls waiting for one. A permit is taken when a {@code tools/call}
      * starts and given back only when its EDT operation has returned and its result was written - not when a
-     * cancellation or a signal ends the client's wait - so "8" counts operations, not waiters. It belongs to
+     * cancellation or a signal ends the client's wait - so the permits count operations, not waiters. It belongs to
      * this object, not to one start: the operations of a stopped listener still run, and a restarted one must
      * count them.
      */
@@ -120,24 +145,40 @@ public class McpServer
     private final ToolAdmission listProjectsPermits = new ToolAdmission(LIST_PROJECTS_PERMITS,
         LIST_PROJECTS_QUEUE_LIMIT, "slots for " + ListProjectsTool.NAME); //$NON-NLS-1$
 
+    /** The slots of the {@link #CONTROL_TOOLS} and their queue. */
+    private final ToolAdmission controlPermits = new ToolAdmission(CONTROL_PERMITS, CONTROL_QUEUE_LIMIT,
+        "control slots"); //$NON-NLS-1$
+
+    /** Every admission of the HTTP tool calls. */
+    private final List<ToolAdmission> admissions = List.of(toolPermits, listProjectsPermits, controlPermits);
+
     /**
      * The HTTP tool calls of the live listener whose exchange is still owned by the call. One per listener:
-     * stopping it closes the set, which ends the calls in it and refuses any handoff still on its way.
+     * stopping it closes the set, which ends the calls in it and refuses any handoff still on its way - each with
+     * {@link #abortToolCall}.
      */
-    private volatile TrackedCalls httpCalls = new TrackedCalls();
+    private volatile TrackedCalls httpCalls = new TrackedCalls(this::abortToolCall);
 
     /** The clock of the cancellation marks; package-visible so a test can move it past their lifetime. */
     LongSupplier clock = System::currentTimeMillis;
 
     /**
-     * How many HTTP tool calls may own an exchange at once: the running and the waiting ones of both
-     * admissions - the 8 + 42 of the execution slots, the 2 + 30 of {@code list_projects} - and room for 14
-     * calls whose answer - "not started", a cancellation's empty 202 - is on its way. A call past it is
-     * answered by the thread of its own request and takes nothing on, so the exchanges and the request bodies
-     * kept until a delivery are bounded.
+     * How many HTTP tool calls whose answer - "not started", a cancellation's empty 202 - is on its way may own an
+     * exchange beyond those that run or wait: the room of {@link #DEFERRED_EXCHANGE_LIMIT} above its admissions.
+     */
+    private static final int ANSWERS_ON_THEIR_WAY = 14;
+
+    /**
+     * How many HTTP tool calls may own an exchange at once: the running and the waiting ones of every admission -
+     * {@link #TOOL_EXECUTION_PERMITS} and {@link #TOOL_QUEUE_LIMIT}, {@link #LIST_PROJECTS_PERMITS} and
+     * {@link #LIST_PROJECTS_QUEUE_LIMIT}, {@link #CONTROL_PERMITS} and {@link #CONTROL_QUEUE_LIMIT} - and
+     * {@link #ANSWERS_ON_THEIR_WAY}. A call past it is answered by the thread of its own request and takes nothing
+     * on, so the exchanges and the request bodies kept until a delivery are bounded. A compile-time constant: it
+     * sizes the delivery pool and the closer's queue as well.
      */
     public static final int DEFERRED_EXCHANGE_LIMIT = TOOL_EXECUTION_PERMITS + TOOL_QUEUE_LIMIT
-        + LIST_PROJECTS_PERMITS + LIST_PROJECTS_QUEUE_LIMIT + 14;
+        + LIST_PROJECTS_PERMITS + LIST_PROJECTS_QUEUE_LIMIT + CONTROL_PERMITS + CONTROL_QUEUE_LIMIT
+        + ANSWERS_ON_THEIR_WAY;
 
     /** The places of {@link #DEFERRED_EXCHANGE_LIMIT}: taken before a call takes its exchange on, free again once it is delivered. */
     private final Semaphore deferredExchanges = new Semaphore(DEFERRED_EXCHANGE_LIMIT);
@@ -279,7 +320,7 @@ public class McpServer
         // listener could read "loopback" while stop() is closing the socket, and with the token
         // erased that answer authorizes it.
         long deadline = deferredResponseDeadlineMs;
-        TrackedCalls listenerCalls = new TrackedCalls();
+        TrackedCalls listenerCalls = new TrackedCalls(this::abortToolCall);
         httpCalls = listenerCalls;
         server.createContext("/mcp", //$NON-NLS-1$
             new McpHttpHandler(this, protocolHandler, interruptibleExecutor, allowRemote, null, deadline, listenerCalls));
@@ -406,9 +447,10 @@ public class McpServer
     {
         if (server != null)
         {
-            // The deferred exchanges belong to this listener: end them before it goes, so their
-            // cleanup (delivery lease, registration, deadline) runs instead of the socket just
-            // vanishing. Their EDT operations keep running and keep their permits until they return.
+            // The deferred exchanges belong to this listener: answer them before it goes - "not started" or
+            // "outcome unknown" - so their client learns what became of its call and their cleanup (delivery
+            // lease, registration, deadline) runs instead of the socket just vanishing. Their EDT operations
+            // keep running and keep their permits until they return.
             abortDeferredHttpCalls();
             server.stop(1);
             server = null;
@@ -675,18 +717,9 @@ public class McpServer
     }
 
     /**
-     * Sets the interrupt target to the most recently registered call; older calls are not restored.
-     * 
-     * @param toolCall the active tool call
-     */
-    public void setActiveToolCall(ActiveToolCall toolCall)
-    {
-        this.activeToolCall.set(toolCall);
-    }
-
-    /**
-     * Publishes a call that is being started as the interrupt target - unless it has already ended, in
-     * which case the target it replaced is put back, so an ended call never displaces a live one.
+     * Publishes a call that is being started as the interrupt target, replacing the current one - unless it has
+     * already ended: then nothing is published and the current target stays, so an ended call never displaces
+     * a live one. A target that is replaced is not put back when the newer call ends.
      *
      * @param toolCall the call being started
      */
@@ -771,7 +804,7 @@ public class McpServer
     public boolean cancelToolCall(Object session, Object requestId)
     {
         ActiveToolCall call = callSlots.cancel(session, WireIds.key(requestId));
-        return call != null && endToolCall(call, ActiveToolCall.Outcome.CANCELLED);
+        return call != null && endCancelled(call);
     }
 
     /**
@@ -782,11 +815,11 @@ public class McpServer
      */
     public void endQueuedCallsOf(Object session)
     {
-        for (ToolAdmission admission : List.of(toolPermits, listProjectsPermits))
+        for (ToolAdmission admission : admissions)
         {
             for (ActiveToolCall waiting : admission.removeQueuedOf(session))
             {
-                endToolCall(waiting, ActiveToolCall.Outcome.CANCELLED);
+                endCancelled(waiting);
             }
         }
     }
@@ -845,17 +878,16 @@ public class McpServer
      * The permits an HTTP tool call must take, and their queue: the one place that decides it.
      *
      * @param toolName the tool the call names
-     * @return the slots of {@code list_projects} for that tool, the execution slots for any other
+     * @return the slots of {@code list_projects} for that tool, the control slots for one of the
+     *         {@link #CONTROL_TOOLS}, the execution slots for any other
      */
     public ToolAdmission admissionFor(String toolName)
     {
-        return ListProjectsTool.NAME.equals(toolName) ? listProjectsPermits : toolPermits;
-    }
-
-    /** @return the HTTP tool-execution permits and their wait queue (see {@link #TOOL_EXECUTION_PERMITS}) */
-    public ToolAdmission getToolPermits()
-    {
-        return toolPermits;
+        if (ListProjectsTool.NAME.equals(toolName))
+        {
+            return listProjectsPermits;
+        }
+        return toolName != null && CONTROL_TOOLS.contains(toolName) ? controlPermits : toolPermits;
     }
 
     /** @return how long an HTTP tool call waits for a permit, in ms */
@@ -864,25 +896,39 @@ public class McpServer
         return toolQueueWaitMs;
     }
 
-    /** @return the HTTP calls of the live listener whose exchange is still owned by the call */
+    /**
+     * The HTTP calls of the live listener whose exchange is still owned by the call; a test seam, and what the
+     * handlers built without a listener of their own track their calls in.
+     *
+     * @return the calls
+     */
     public TrackedCalls getDeferredHttpCalls()
     {
         return httpCalls;
     }
 
     /**
-     * Ends a call with an outcome that sends no response - a cancellation, its transport going away - if it has
-     * none yet: the selection retires what the call was published to, and the delivery runs off the calling
-     * thread. A closing IPC connection ends its calls inline instead ({@code IpcConnection.close}): nothing is
-     * written for them, and its {@code close()} must return with their leases given back.
+     * The abort action of the HTTP listener's calls ({@link TrackedCalls}): ends a call that was stopped by its
+     * listener, or refused because the listener closed first, if it has no outcome yet. It is answered whether its
+     * operation had begun ({@link ActiveToolCall#selectAborted}), and the answer is delivered off the calling thread.
      *
      * @param call the call
-     * @param outcome how it ends
+     */
+    private void abortToolCall(ActiveToolCall call)
+    {
+        ActiveToolCall.handOver(call.selectAborted(), call, this::deliverLater);
+    }
+
+    /**
+     * Ends a call as cancelled, if it has no outcome yet: nothing is sent for it, the selection retires what the
+     * call was published to, and the delivery runs off the calling thread.
+     *
+     * @param call the call
      * @return true if this ended the call; false if it had ended another way
      */
-    public boolean endToolCall(ActiveToolCall call, ActiveToolCall.Outcome outcome)
+    public boolean endCancelled(ActiveToolCall call)
     {
-        return ActiveToolCall.handOver(call.select(outcome, null), call, this::deliverLater);
+        return ActiveToolCall.handOver(call.select(ActiveToolCall.Outcome.CANCELLED, null), call, this::deliverLater);
     }
 
     /**
@@ -921,12 +967,9 @@ public class McpServer
     private void abortDeferredHttpCalls()
     {
         // Closing the set and taking its calls is one step: a handoff still on its way is refused, and so is
-        // a call of this listener that gets its permit only now - neither starts. Delivery runs off this
-        // thread, which holds the server's monitor.
-        for (ActiveToolCall call : httpCalls.close())
-        {
-            endToolCall(call, ActiveToolCall.Outcome.ABORTED);
-        }
+        // a call of this listener that gets its permit only now - neither starts. Each is ended by
+        // abortToolCall, whose delivery runs off this thread, which holds the server's monitor.
+        httpCalls.close();
     }
 
     private static ExecutorService singleCloser()

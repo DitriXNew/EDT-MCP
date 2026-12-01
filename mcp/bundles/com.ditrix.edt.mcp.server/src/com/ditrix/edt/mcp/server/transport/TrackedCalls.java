@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import com.ditrix.edt.mcp.server.ActiveToolCall;
 
@@ -16,17 +17,30 @@ import com.ditrix.edt.mcp.server.ActiveToolCall;
  * The tool calls one transport endpoint - an HTTP listener or an IPC connection - still owns. Closing the
  * endpoint and handing a new call to it are one decision under one lock: a call is either added before
  * the close, and then the close ends it, or refused, and then it never starts.
+ *
+ * <p>The endpoint owns how its calls end when it goes away: one abort action, set by its owner, ends both a call
+ * the close finds and one refused because the close came first.
  */
 public final class TrackedCalls
 {
     private final Set<ActiveToolCall> calls = new HashSet<>();
+    private final Consumer<ActiveToolCall> abort;
     private boolean closed;
+
+    /**
+     * @param abort ends a call of this endpoint because the endpoint went away, if the call has not ended otherwise;
+     *            runs on the thread that closes the endpoint or refuses the call, and must not block
+     */
+    public TrackedCalls(Consumer<ActiveToolCall> abort)
+    {
+        this.abort = abort;
+    }
 
     /**
      * Adds a call that is being handed over.
      *
      * @param call the call
-     * @return false when the endpoint is already closed: the call must not start
+     * @return false when the endpoint is already closed: the call must not start, and {@link #abort} ends it
      */
     public synchronized boolean add(ActiveToolCall call)
     {
@@ -62,29 +76,41 @@ public final class TrackedCalls
     }
 
     /**
-     * Closes the endpoint: later {@link #add} calls are refused.
+     * Ends a call of this endpoint because the endpoint went away: the endpoint's own way, whether the close found
+     * the call or refused it.
      *
-     * @return the calls still in flight, which the caller ends
+     * @param call the call
      */
-    public synchronized List<ActiveToolCall> close()
+    public void abort(ActiveToolCall call)
     {
-        closed = true;
-        return new ArrayList<>(calls);
+        abort.accept(call);
     }
 
-    /** @return whether the endpoint was closed */
-    public synchronized boolean isClosed()
+    /**
+     * Closes the endpoint: later {@link #add} calls are refused, and the calls still in flight are ended by
+     * {@link #abort}, outside the lock.
+     */
+    public void close()
     {
-        return closed;
+        List<ActiveToolCall> open;
+        synchronized (this)
+        {
+            closed = true;
+            open = new ArrayList<>(calls);
+        }
+        for (ActiveToolCall call : open)
+        {
+            abort(call);
+        }
     }
 
-    /** @return how many calls are tracked */
+    /** @return how many calls are tracked; a test seam */
     public synchronized int size()
     {
         return calls.size();
     }
 
-    /** @return whether no call is in flight */
+    /** @return whether no call is in flight; a test seam */
     public synchronized boolean isEmpty()
     {
         return calls.isEmpty();

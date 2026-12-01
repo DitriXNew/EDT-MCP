@@ -54,6 +54,8 @@ public final class ToolAdmission
     private final int queueLimit;
     private final String slots;
     private int free;
+    /** How many of the taken permits belong to an operation whose tool has not returned yet. */
+    private int working;
     private final Deque<Waiting> queue = new ArrayDeque<>();
 
     /**
@@ -145,6 +147,27 @@ public final class ToolAdmission
             return false;
         });
         return calls;
+    }
+
+    /** Counts an operation that holds one of these permits and whose tool starts running now. */
+    public synchronized void toolStarted()
+    {
+        working++;
+    }
+
+    /** Its tool has returned; the permit may stay taken a while longer, by the jobs that tool scheduled. */
+    public synchronized void toolReturned()
+    {
+        working = Math.max(0, working - 1);
+    }
+
+    /**
+     * @return how many permits are taken by operations whose tool has returned and that are still finishing:
+     *         writing the result, or running a background job
+     */
+    public synchronized int finishing()
+    {
+        return Math.max(0, permits - free - working);
     }
 
     /** @return how many permits are free */

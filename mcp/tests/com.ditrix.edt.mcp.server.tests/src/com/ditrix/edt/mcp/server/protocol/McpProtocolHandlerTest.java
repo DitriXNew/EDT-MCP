@@ -18,12 +18,15 @@ import org.eclipse.core.runtime.ILog;
 import org.eclipse.core.runtime.ILogListener;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Platform;
-import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 
+import com.ditrix.edt.mcp.server.SavedToolsAndHistory;
+import com.ditrix.edt.mcp.server.TestFrames;
+import com.ditrix.edt.mcp.server.ToolAnswers;
 import com.ditrix.edt.mcp.server.UserSignal;
 import com.ditrix.edt.mcp.server.UserSignal.SignalType;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
@@ -49,18 +52,16 @@ public class McpProtocolHandlerTest
     private McpProtocolHandler handler;
     private McpToolRegistry registry;
 
+    /** Puts back the tools this test clears and registers its own in place of. */
+    @Rule
+    public final SavedToolsAndHistory savedToolsAndHistory = new SavedToolsAndHistory();
+
     @Before
     public void setUp()
     {
         registry = McpToolRegistry.getInstance();
         registry.clear();
         handler = new McpProtocolHandler();
-    }
-
-    @After
-    public void tearDown()
-    {
-        registry.clear();
     }
 
     @Test
@@ -146,7 +147,7 @@ public class McpProtocolHandlerTest
     {
         DurationCapturingHandler timed = new DurationCapturingHandler();
 
-        timed.processRequest(buildJsonRpcRequest(1, "initialize", null)); //$NON-NLS-1$
+        timed.processRequest(TestFrames.request("1", "initialize")); //$NON-NLS-1$
 
         // Lower bound only: load can only make this larger, never smaller.
         assertTrue("the parse belongs inside the recorded duration, got " + timed.recordedDurationMs //$NON-NLS-1$
@@ -161,7 +162,7 @@ public class McpProtocolHandlerTest
         // the exchange began. If the duration were taken here instead, everything the caller did
         // before handing the request down would vanish from the history.
         DurationCapturingHandler timed = new DurationCapturingHandler();
-        String request = buildJsonRpcRequest(1, "initialize", null); //$NON-NLS-1$
+        String request = TestFrames.request("1", "initialize"); //$NON-NLS-1$
         JsonRpcRequest parsed = timed.parse(request);
         long startedFiveSecondsAgo = System.nanoTime() - TimeUnit.SECONDS.toNanos(5);
 
@@ -176,7 +177,7 @@ public class McpProtocolHandlerTest
     @Test
     public void testInitialize()
     {
-        String request = buildJsonRpcRequest(1, "initialize", null);
+        String request = TestFrames.request("1", "initialize");
         String response = handler.processRequest(request);
 
         assertNotNull(response);
@@ -198,9 +199,9 @@ public class McpProtocolHandlerTest
     public void testInitializeEchosClientProtocolVersion()
     {
         // Per MCP spec: server must echo back client's requested protocol version
-        String request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},"
-            + "\"clientInfo\":{\"name\":\"lmstudio\",\"version\":\"1.0.0\"}}}";
+        String request = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},"
+            + "\"clientInfo\":{\"name\":\"lmstudio\",\"version\":\"1.0.0\"}}");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -212,7 +213,7 @@ public class McpProtocolHandlerTest
     public void testInitializeUsesOwnVersionWhenClientVersionMissing()
     {
         // When no protocolVersion in params, fall back to server's latest
-        String request = buildJsonRpcRequest(1, "initialize", null);
+        String request = TestFrames.request("1", "initialize");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -224,9 +225,9 @@ public class McpProtocolHandlerTest
     public void testInitializeEchosSupportedOlderVersion()
     {
         // An older but still-supported version (per SUPPORTED_VERSIONS) is echoed back.
-        String request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},"
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+        String request = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},"
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -241,9 +242,9 @@ public class McpProtocolHandlerTest
     {
         // A well-formed but unsupported (future) version must NOT be echoed; the
         // server negotiates down to its latest supported version (PROTOCOL_VERSION).
-        String request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2030-01-01\",\"capabilities\":{},"
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+        String request = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2030-01-01\",\"capabilities\":{},"
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -258,9 +259,9 @@ public class McpProtocolHandlerTest
     public void testInitializeNegotiatesUnknownNonDateVersionToLatest()
     {
         // A malformed / non-date version is also unsupported and negotiates to latest.
-        String request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"not-a-version\",\"capabilities\":{},"
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+        String request = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"not-a-version\",\"capabilities\":{},"
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -284,7 +285,7 @@ public class McpProtocolHandlerTest
     @Test
     public void testInitializePreservesRequestId()
     {
-        String request = buildJsonRpcRequest(42, "initialize", null);
+        String request = TestFrames.request("42", "initialize");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -295,7 +296,7 @@ public class McpProtocolHandlerTest
     public void testInitializeWithIdZeroPreservesIntegerType()
     {
         // LM Studio sends "id":0 - must not become "id":0.0 in response
-        String request = buildJsonRpcRequest(0, "initialize", null);
+        String request = TestFrames.request("0", "initialize");
         String response = handler.processRequest(request);
 
         assertNotNull(response);
@@ -307,7 +308,7 @@ public class McpProtocolHandlerTest
     @Test
     public void testInitializeStringId()
     {
-        String request = "{\"jsonrpc\":\"2.0\",\"id\":\"abc-123\",\"method\":\"initialize\"}";
+        String request = TestFrames.request(TestFrames.quoted("abc-123"), McpConstants.METHOD_INITIALIZE);
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -320,10 +321,10 @@ public class McpProtocolHandlerTest
     public void testInitializeParsesAndStoresClientCapabilities()
     {
         // (a) Capabilities sent in an initialize request are parsed and retrievable.
-        String request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2025-06-18\","
+        String request = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2025-06-18\","
             + "\"capabilities\":{\"roots\":{\"listChanged\":true},\"sampling\":{}},"
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         handler.processRequest(request);
 
         ClientCapabilities caps = handler.getClientCapabilities();
@@ -346,10 +347,10 @@ public class McpProtocolHandlerTest
         {
             padding.append('x');
         }
-        String request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2025-06-18\","
+        String request = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2025-06-18\","
             + "\"capabilities\":{\"roots\":{\"listChanged\":true},\"pad\":\"" + padding + "\"},"
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         handler.processRequest(request);
 
         ClientCapabilities caps = handler.getClientCapabilities();
@@ -370,10 +371,10 @@ public class McpProtocolHandlerTest
         {
             padding.append('x');
         }
-        String request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2025-06-18\","
+        String request = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2025-06-18\","
             + "\"capabilities\":{\"roots\":{\"listChanged\":true},\"pad\":\"" + padding + "\"},"
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         handler.processRequest(request);
 
         ClientCapabilities caps = handler.getClientCapabilities();
@@ -393,11 +394,11 @@ public class McpProtocolHandlerTest
         {
             padding.append('x');
         }
-        String request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2025-06-18\","
+        String request = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2025-06-18\","
             + "\"capabilities\":{\"experimental\":{\"structuredContent\":false},"
             + "\"roots\":{\"listChanged\":true},\"pad\":\"" + padding + "\"},"
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         handler.processRequest(request);
 
         ClientCapabilities caps = handler.getClientCapabilities();
@@ -420,11 +421,11 @@ public class McpProtocolHandlerTest
         {
             padding.append('x');
         }
-        String request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2025-06-18\","
+        String request = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2025-06-18\","
             + "\"capabilities\":{\"experimental\":{\"structuredContent\":false,"
             + "\"pad\":\"" + padding + "\"}},"
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         handler.processRequest(request);
 
         ClientCapabilities caps = handler.getClientCapabilities();
@@ -451,9 +452,9 @@ public class McpProtocolHandlerTest
     {
         // An initialize that omits capabilities entirely leaves the permissive
         // default in place (structuredContent allowed).
-        String request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2025-06-18\","
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+        String request = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2025-06-18\","
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         handler.processRequest(request);
 
         ClientCapabilities caps = handler.getClientCapabilities();
@@ -469,12 +470,12 @@ public class McpProtocolHandlerTest
         // must STILL emit structuredContent on a JSON-responseType tool result.
         registry.register(new StubJsonTool("ok_tool", "{\"value\":7}"));
 
-        String initialize = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2025-06-18\","
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+        String initialize = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2025-06-18\","
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         handler.processRequest(initialize);
 
-        String response = handler.processRequest(buildToolCallRequest(2, "ok_tool", null));
+        String response = handler.processRequest(TestFrames.call("2", "ok_tool"));
         JsonObject result = parseResponse(response).getAsJsonObject("result");
         assertNotNull("structuredContent must be present by default",
             result.get("structuredContent"));
@@ -489,12 +490,12 @@ public class McpProtocolHandlerTest
         // the default — structuredContent stays present.
         registry.register(new StubJsonTool("ok_tool", "{\"value\":7}"));
 
-        String initialize = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},"
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+        String initialize = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},"
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         handler.processRequest(initialize);
 
-        String response = handler.processRequest(buildToolCallRequest(2, "ok_tool", null));
+        String response = handler.processRequest(TestFrames.call("2", "ok_tool"));
         JsonObject result = parseResponse(response).getAsJsonObject("result");
         assertNotNull("empty capabilities must still emit structuredContent",
             result.get("structuredContent"));
@@ -507,7 +508,7 @@ public class McpProtocolHandlerTest
         // carries structuredContent (the default holder is permissive).
         registry.register(new StubJsonTool("ok_tool", "{\"value\":7}"));
 
-        String response = handler.processRequest(buildToolCallRequest(1, "ok_tool", null));
+        String response = handler.processRequest(TestFrames.call("1", "ok_tool"));
         JsonObject result = parseResponse(response).getAsJsonObject("result");
         assertNotNull("structuredContent must be present without any initialize",
             result.get("structuredContent"));
@@ -521,21 +522,20 @@ public class McpProtocolHandlerTest
         // JSON payload is then delivered as text so the data is still returned.
         registry.register(new StubJsonTool("ok_tool", "{\"value\":7}"));
 
-        String initialize = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2025-06-18\","
+        String initialize = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2025-06-18\","
             + "\"capabilities\":{\"experimental\":{\"structuredContent\":false}},"
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         handler.processRequest(initialize);
         assertFalse("an explicit opt-out must disable structuredContent",
             handler.getClientCapabilities().allowsStructuredContent());
 
-        String response = handler.processRequest(buildToolCallRequest(2, "ok_tool", null));
+        String response = handler.processRequest(TestFrames.call("2", "ok_tool"));
         JsonObject result = parseResponse(response).getAsJsonObject("result");
         assertNull("structuredContent must be suppressed for an opted-out client",
             result.get("structuredContent"));
         // The data is still returned as the text content payload.
-        String text = result.getAsJsonArray("content").get(0)
-            .getAsJsonObject().get("text").getAsString();
+        String text = ToolAnswers.textOf(result);
         assertTrue("the JSON payload must still be returned as text", text.contains("value"));
     }
 
@@ -543,10 +543,10 @@ public class McpProtocolHandlerTest
     public void testExplicitStructuredContentTrueStillAllows()
     {
         // experimental.structuredContent=true is the same as the default: allowed.
-        String request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2025-06-18\","
+        String request = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2025-06-18\","
             + "\"capabilities\":{\"experimental\":{\"structuredContent\":true}},"
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         handler.processRequest(request);
         assertTrue("explicit true must allow structuredContent",
             handler.getClientCapabilities().allowsStructuredContent());
@@ -557,10 +557,10 @@ public class McpProtocolHandlerTest
     {
         // A malformed (non-object) capabilities value must not break initialize and
         // must leave the permissive default in place.
-        String request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2025-06-18\","
+        String request = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2025-06-18\","
             + "\"capabilities\":\"not-an-object\","
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         String response = handler.processRequest(request);
 
         // initialize must still succeed.
@@ -578,15 +578,20 @@ public class McpProtocolHandlerTest
     @Test
     public void testInitializedNotification()
     {
-        String request = buildJsonRpcRequest(1, "notifications/initialized", null);
-        String response = handler.processRequest(request);
+        String response = handler.processRequest(TestFrames.initialized());
         assertNull("notifications/initialized should return null (202 Accepted)", response);
+        assertEquals("with an id it is not the notification: a request for a method this server does not have",
+            TestFrames.methodNotFound("1"),
+            handler.processRequest(TestFrames.request("1", "notifications/initialized")));
+        assertEquals("the same answer as any method this server does not have",
+            TestFrames.methodNotFound("1"),
+            handler.processRequest(TestFrames.request("1", "unknown/method")));
     }
 
     @Test
     public void testUnknownNotificationIsNotAnswered()
     {
-        String response = handler.processRequest("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/unknown\"}");
+        String response = handler.processRequest(TestFrames.notification("notifications/unknown"));
         assertNull("a notification is never answered, not even with Method not found", response);
     }
 
@@ -594,8 +599,9 @@ public class McpProtocolHandlerTest
     public void testUnknownMethodWithExplicitNullIdIsStillAnswered()
     {
         String response = handler.processRequest("{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"unknown/method\"}");
-        assertNotNull("an explicit null id is a request, not a notification", response);
-        assertTrue(response, response.contains("-32601"));
+        assertNotNull("a method outside notifications/* is no notification, so it is answered", response);
+        // Refused for having no id before any method lookup: a transport that does not know the methods answers alike.
+        assertTrue(response, response.contains(String.valueOf(McpConstants.ERROR_INVALID_REQUEST)));
     }
 
     // === Tools/List ===
@@ -603,7 +609,7 @@ public class McpProtocolHandlerTest
     @Test
     public void testToolsListEmpty()
     {
-        String request = buildJsonRpcRequest(1, "tools/list", null);
+        String request = TestFrames.request("1", "tools/list");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -616,7 +622,7 @@ public class McpProtocolHandlerTest
     public void testPingReturnsEmptyResult()
     {
         // MCP basic-utilities ping: no params, MUST respond promptly with an empty result {}.
-        String request = buildJsonRpcRequest(1, "ping", null);
+        String request = TestFrames.request("1", "ping");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -633,7 +639,7 @@ public class McpProtocolHandlerTest
         registry.register(new StubTool("tool_beta", "Beta tool",
             "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}}}"));
 
-        String request = buildJsonRpcRequest(1, "tools/list", null);
+        String request = TestFrames.request("1", "tools/list");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -658,11 +664,11 @@ public class McpProtocolHandlerTest
         registry.register(new StubSchemaJsonTool("schema_tool", "{\"value\":7}"));
 
         JsonObject listed = firstListedTool(handler.processRequest(
-            buildJsonRpcRequest(1, "tools/list", null)));
+            TestFrames.request("1", "tools/list")));
         assertNotNull("the default surface must advertise outputSchema", listed.get("outputSchema"));
 
         JsonObject called = parseResponse(handler.processRequest(
-            buildToolCallRequest(2, "schema_tool", null))).getAsJsonObject("result");
+            TestFrames.call("2", "schema_tool"))).getAsJsonObject("result");
         assertNotNull("a declared outputSchema obliges structuredContent",
             called.get("structuredContent"));
     }
@@ -676,26 +682,26 @@ public class McpProtocolHandlerTest
         // the whole call with -32600 when the two disagree, which silently killed eight tools.
         registry.register(new StubSchemaJsonTool("schema_tool", "{\"value\":7}"));
 
-        String initialize = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2025-06-18\","
+        String initialize = TestFrames.request("1", McpConstants.METHOD_INITIALIZE,
+            "{\"protocolVersion\":\"2025-06-18\","
             + "\"capabilities\":{\"experimental\":{\"structuredContent\":false}},"
-            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}}";
+            + "\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0.0\"}}");
         handler.processRequest(initialize);
 
         JsonObject listed = firstListedTool(handler.processRequest(
-            buildJsonRpcRequest(2, "tools/list", null)));
+            TestFrames.request("2", "tools/list")));
         assertNull("outputSchema must not be advertised when the call will not honour it",
             listed.get("outputSchema"));
 
         // The other half of the same invariant, asserted on the same session: the call really
         // does withhold the structured payload, so withholding the schema was right.
         JsonObject called = parseResponse(handler.processRequest(
-            buildToolCallRequest(3, "schema_tool", null))).getAsJsonObject("result");
+            TestFrames.call("3", "schema_tool"))).getAsJsonObject("result");
         assertNull("the opt-out must still suppress structuredContent",
             called.get("structuredContent"));
         // ... and the data is still delivered, in the text channel.
         assertTrue("the payload must still be returned as text",
-            called.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString()
+            ToolAnswers.textOf(called)
                 .contains("value"));
     }
 
@@ -793,7 +799,7 @@ public class McpProtocolHandlerTest
             registry.isToolEnabled("git"));
 
         JsonObject result = parseResponse(handler.processRequest(
-            buildToolCallRequest(1, "git", "{\"projectName\":\"X\"}"))).getAsJsonObject("result");
+            TestFrames.call("1", "git", "{\"projectName\":\"X\"}"))).getAsJsonObject("result");
 
         assertNull("a refused tool must not have run", tool.params);
         assertTrue("a refusal must be machine-distinguishable from a result",
@@ -803,8 +809,7 @@ public class McpProtocolHandlerTest
             result.has("structuredContent"));
         // The text channel is the ONLY channel a refusal has, so both the reason and the fix live
         // there - the machine half of the contract is carried by isError, not by a payload.
-        String text = result.getAsJsonArray("content").get(0).getAsJsonObject()
-            .get("text").getAsString();
+        String text = ToolAnswers.textOf(result);
         assertTrue(text, text.contains("Tool 'git' is disabled by the user"));
         assertTrue("the refusal must name where to switch it back on: " + text,
             text.contains("Tools tab"));
@@ -859,7 +864,7 @@ public class McpProtocolHandlerTest
     @Test
     public void testMethodNotFound()
     {
-        String request = buildJsonRpcRequest(1, "unknown/method", null);
+        String request = TestFrames.request("1", "unknown/method");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -887,7 +892,7 @@ public class McpProtocolHandlerTest
     public void testValidRequestIdStillEchoedOnError()
     {
         // A request that carries a real id but an unknown method must echo that id.
-        String request = buildJsonRpcRequest(7, "unknown/method", null);
+        String request = TestFrames.request("7", "unknown/method");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -921,9 +926,8 @@ public class McpProtocolHandlerTest
     public void testNullBody()
     {
         String response = handler.processRequest(null);
-        assertNotNull(response);
-        JsonObject json = parseResponse(response);
-        assertNotNull(json.get("error"));
+        assertEquals("no text is no JSON: a parse error",
+            TestFrames.error("null", -32700, "Invalid JSON"), response);
     }
 
     // === Resources (capability + resources/list + resources/read) ===
@@ -933,7 +937,7 @@ public class McpProtocolHandlerTest
     {
         // The server must advertise a resources capability so a client knows it can
         // call resources/list + resources/read for the per-tool guide:// documents.
-        String request = buildJsonRpcRequest(1, "initialize", null);
+        String request = TestFrames.request("1", "initialize");
         String response = handler.processRequest(request);
 
         JsonObject capabilities = parseResponse(response)
@@ -954,7 +958,7 @@ public class McpProtocolHandlerTest
         registry.register(new StubTool("tool_alpha", "Alpha tool", "{\"type\":\"object\"}"));
         registry.register(new StubTool("tool_beta", "Beta tool", "{\"type\":\"object\"}"));
 
-        String request = buildJsonRpcRequest(1, "resources/list", "{}");
+        String request = TestFrames.request("1", "resources/list", "{}");
         String response = handler.processRequest(request);
 
         JsonObject result = parseResponse(response).getAsJsonObject("result");
@@ -986,7 +990,7 @@ public class McpProtocolHandlerTest
         registry.register(new StubTool("tool_alpha", "Alpha tool",
             "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}}}"));
 
-        String request = buildJsonRpcRequest(1, "resources/read",
+        String request = TestFrames.request("1", "resources/read",
             "{\"uri\":\"guide://tool_alpha\"}");
         String response = handler.processRequest(request);
 
@@ -1009,7 +1013,7 @@ public class McpProtocolHandlerTest
     public void testResourcesReadUnknownToolReturnsError()
     {
         // A guide:// uri whose tool is not registered must be a JSON-RPC error.
-        String request = buildJsonRpcRequest(1, "resources/read",
+        String request = TestFrames.request("1", "resources/read",
             "{\"uri\":\"guide://no_such_tool\"}");
         String response = handler.processRequest(request);
 
@@ -1023,7 +1027,7 @@ public class McpProtocolHandlerTest
     public void testResourcesReadBadSchemeReturnsError()
     {
         // A uri that is not the guide:// scheme is unsupported and must error.
-        String request = buildJsonRpcRequest(1, "resources/read",
+        String request = TestFrames.request("1", "resources/read",
             "{\"uri\":\"file:///etc/passwd\"}");
         String response = handler.processRequest(request);
 
@@ -1037,7 +1041,7 @@ public class McpProtocolHandlerTest
     public void testResourcesReadMissingUriReturnsError()
     {
         // resources/read without a uri is an invalid-params error, not a crash.
-        String request = buildJsonRpcRequest(1, "resources/read", "{}");
+        String request = TestFrames.request("1", "resources/read", "{}");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -1057,7 +1061,7 @@ public class McpProtocolHandlerTest
         registry.register(new StubJsonTool("failing_tool",
             "{\"success\":false,\"error\":\"bad param\"}"));
 
-        String response = handler.processRequest(buildToolCallRequest(1, "failing_tool", null));
+        String response = handler.processRequest(TestFrames.call("1", "failing_tool"));
         JsonObject result = parseResponse(response).getAsJsonObject("result");
 
         assertTrue("error payload must still set isError:true",
@@ -1068,7 +1072,7 @@ public class McpProtocolHandlerTest
         assertEquals("structuredContent error must be unchanged", "bad param",
             result.getAsJsonObject("structuredContent").get("error").getAsString());
 
-        String text = result.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString();
+        String text = ToolAnswers.textOf(result);
         assertTrue("error text must point the caller to get_tool_guide",
             text.contains("get_tool_guide"));
         assertTrue("error text hint must name the failing tool", text.contains("failing_tool"));
@@ -1082,12 +1086,12 @@ public class McpProtocolHandlerTest
         registry.register(new StubJsonTool("get_tool_guide",
             "{\"success\":false,\"error\":\"Unknown tool: zzz\"}"));
 
-        String response = handler.processRequest(buildToolCallRequest(1, "get_tool_guide", null));
+        String response = handler.processRequest(TestFrames.call("1", "get_tool_guide"));
         JsonObject result = parseResponse(response).getAsJsonObject("result");
 
         assertTrue("the get_tool_guide failure is still an error",
             result.get("isError").getAsBoolean());
-        String text = result.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString();
+        String text = ToolAnswers.textOf(result);
         assertFalse("a get_tool_guide failure must NOT suggest itself",
             text.contains("get_tool_guide("));
     }
@@ -1098,9 +1102,9 @@ public class McpProtocolHandlerTest
         // The hint is error-only: a successful JSON tool result must not carry it.
         registry.register(new StubJsonTool("ok_tool", "{\"value\":7}"));
 
-        String response = handler.processRequest(buildToolCallRequest(1, "ok_tool", null));
+        String response = handler.processRequest(TestFrames.call("1", "ok_tool"));
         JsonObject result = parseResponse(response).getAsJsonObject("result");
-        String text = result.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString();
+        String text = ToolAnswers.textOf(result);
         assertFalse("a success result must not carry the guide hint",
             text.contains("get_tool_guide"));
     }
@@ -1119,7 +1123,7 @@ public class McpProtocolHandlerTest
     @Test
     public void testToolCallToolNotFound()
     {
-        String request = buildToolCallRequest(1, "nonexistent_tool", null);
+        String request = TestFrames.call("1", "nonexistent_tool");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -1160,6 +1164,39 @@ public class McpProtocolHandlerTest
 
     private void assertInvalidToolName(String paramsJson)
     {
+        List<String> answer = new ArrayList<>();
+        List<IStatus> logged = loggedWhile(
+            () -> answer.add(handler.processRequest(TestFrames.request("1", "tools/call", paramsJson))));
+        JsonObject json = parseResponse(answer.get(0));
+        assertTrue("Invalid params must not log an exception: " + logged,
+            logged.stream().noneMatch(status -> status.getException() != null));
+        assertTrue("Invalid params must not be logged as server errors: " + logged,
+            logged.stream().noneMatch(status -> status.getSeverity() == IStatus.ERROR));
+        assertEquals(1, json.get("id").getAsInt());
+        assertFalse(json.has("result"));
+        JsonObject error = json.getAsJsonObject("error");
+        assertEquals(McpConstants.ERROR_INVALID_PARAMS, error.get("code").getAsInt());
+        String message = error.get("message").getAsString();
+        assertTrue(message, message.contains("params.name"));
+        assertTrue(message, message.contains("tools/list"));
+    }
+
+    @Test
+    public void anUnreadableMessageIsRefusedWithoutAnErrorOrItsBodyInTheLog()
+    {
+        // A client's mistake the server answers with a refusal: not a server error, and the body is client data.
+        String body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"params\":[\"" + "secret".repeat(1000) + "\"]}";
+        List<IStatus> logged = loggedWhile(() -> assertNull(handler.parse(body)));
+        assertTrue("not logged as a server error: " + logged,
+            logged.stream().noneMatch(status -> status.getSeverity() == IStatus.ERROR));
+        assertTrue("nor with a stack trace: " + logged, logged.stream().noneMatch(status -> status.getException() != null));
+        assertTrue("nor with the message itself: " + logged,
+            logged.stream().noneMatch(status -> status.getMessage().contains("secret")));
+    }
+
+    /** @return what the server's bundle logged while {@code action} ran */
+    private static List<IStatus> loggedWhile(Runnable action)
+    {
         Bundle bundle = FrameworkUtil.getBundle(McpProtocolHandler.class);
         assertNotNull("Observe the real server bundle log", bundle);
         ILog log = Platform.getLog(bundle);
@@ -1173,24 +1210,13 @@ public class McpProtocolHandlerTest
         log.addLogListener(listener);
         try
         {
-            JsonObject json = parseResponse(handler.processRequest(
-                buildJsonRpcRequest(1, "tools/call", paramsJson)));
-            assertTrue("Invalid params must not log an exception: " + logged,
-                logged.stream().noneMatch(status -> status.getException() != null));
-            assertTrue("Invalid params must not be logged as server errors: " + logged,
-                logged.stream().noneMatch(status -> status.getSeverity() == IStatus.ERROR));
-            assertEquals(1, json.get("id").getAsInt());
-            assertFalse(json.has("result"));
-            JsonObject error = json.getAsJsonObject("error");
-            assertEquals(McpConstants.ERROR_INVALID_PARAMS, error.get("code").getAsInt());
-            String message = error.get("message").getAsString();
-            assertTrue(message, message.contains("params.name"));
-            assertTrue(message, message.contains("tools/list"));
+            action.run();
         }
         finally
         {
             log.removeLogListener(listener);
         }
+        return logged;
     }
 
     /**
@@ -1210,7 +1236,7 @@ public class McpProtocolHandlerTest
         RecordingTool tool = new RecordingTool("recording_tool");
         registry.register(tool);
 
-        handler.processRequest(buildToolCallRequest(1, "recording_tool",
+        handler.processRequest(TestFrames.call("1", "recording_tool",
             "{\"kept\":\"x\",\"dropped\":null}"));
 
         assertNotNull("the tool must have been called", tool.params);
@@ -1227,7 +1253,7 @@ public class McpProtocolHandlerTest
         registry.register(new StubJsonTool("failing_tool",
             "{\"success\":false,\"error\":\"boom\"}"));
 
-        String request = buildToolCallRequest(1, "failing_tool", null);
+        String request = TestFrames.call("1", "failing_tool");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -1244,7 +1270,7 @@ public class McpProtocolHandlerTest
     {
         registry.register(new StubJsonTool("ok_tool", "{\"value\":7}"));
 
-        String request = buildToolCallRequest(1, "ok_tool", null);
+        String request = TestFrames.call("1", "ok_tool");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -1255,8 +1281,7 @@ public class McpProtocolHandlerTest
         // The content fallback must carry a bounded, non-empty digest derived
         // from the structuredContent (NOT the opaque "Done"), so a spec-compliant
         // client that reads content[0].text still sees something meaningful.
-        String contentText = result.getAsJsonArray("content").get(0)
-            .getAsJsonObject().get("text").getAsString();
+        String contentText = ToolAnswers.textOf(result);
         assertFalse("content fallback must not be empty", contentText.isEmpty());
         assertNotEquals("content fallback must not be the opaque \"Done\"", "Done", contentText);
         assertTrue("digest must be bounded", contentText.length() <= 500);
@@ -1274,7 +1299,7 @@ public class McpProtocolHandlerTest
         registry.register(new StubJsonTool("ok_with_error_field",
             "{\"success\":true,\"error\":\"this is data, not a failure\",\"value\":7}"));
 
-        String request = buildToolCallRequest(1, "ok_with_error_field", null);
+        String request = TestFrames.call("1", "ok_with_error_field");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -1295,7 +1320,7 @@ public class McpProtocolHandlerTest
         String errorPayload = ToolResult.error("module not found").toJson();
         registry.register(new StubJsonTool("toolresult_error", errorPayload));
 
-        String request = buildToolCallRequest(1, "toolresult_error", null);
+        String request = TestFrames.call("1", "toolresult_error");
         String response = handler.processRequest(request);
 
         JsonObject json = parseResponse(response);
@@ -1316,7 +1341,7 @@ public class McpProtocolHandlerTest
         registry.register(new StubTypedTool("md_fail",
             "{\"success\":false,\"error\":\"boom\"}", IMcpTool.ResponseType.MARKDOWN));
 
-        String response = handler.processRequest(buildToolCallRequest(1, "md_fail", null));
+        String response = handler.processRequest(TestFrames.call("1", "md_fail"));
         JsonObject result = parseResponse(response).getAsJsonObject("result");
         assertTrue("markdown error payload must set isError:true",
             result.has("isError") && result.get("isError").getAsBoolean());
@@ -1330,7 +1355,7 @@ public class McpProtocolHandlerTest
         // Normal markdown output is unaffected: embedded resource, no isError.
         registry.register(new StubTypedTool("md_ok", "# Title", IMcpTool.ResponseType.MARKDOWN));
 
-        String response = handler.processRequest(buildToolCallRequest(1, "md_ok", null));
+        String response = handler.processRequest(TestFrames.call("1", "md_ok"));
         JsonObject result = parseResponse(response).getAsJsonObject("result");
         assertFalse("normal markdown must not carry isError", result.has("isError"));
         assertEquals("resource",
@@ -1344,7 +1369,7 @@ public class McpProtocolHandlerTest
         // mimeType agrees with the YAML body (text/yaml), not text/markdown.
         registry.register(new StubTypedTool("yaml_ok", "key: value\n", IMcpTool.ResponseType.YAML)); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String response = handler.processRequest(buildToolCallRequest(1, "yaml_ok", null)); //$NON-NLS-1$
+        String response = handler.processRequest(TestFrames.call("1", "yaml_ok")); //$NON-NLS-1$
         JsonObject result = parseResponse(response).getAsJsonObject("result");
         assertFalse("normal yaml must not carry isError", result.has("isError")); //$NON-NLS-1$
         assertEquals("resource",
@@ -1359,7 +1384,7 @@ public class McpProtocolHandlerTest
         registry.register(new StubTypedTool("txt_fail",
             "{\"success\":false,\"error\":\"boom\"}", IMcpTool.ResponseType.TEXT));
 
-        String response = handler.processRequest(buildToolCallRequest(1, "txt_fail", null));
+        String response = handler.processRequest(TestFrames.call("1", "txt_fail"));
         JsonObject result = parseResponse(response).getAsJsonObject("result");
         assertTrue("text error payload must set isError:true",
             result.has("isError") && result.get("isError").getAsBoolean());
@@ -1376,7 +1401,7 @@ public class McpProtocolHandlerTest
         String body = "# Title\n\n| Name | Value |\n| --- | --- |\n| Code | 9 |\n";
         registry.register(new StubTypedTool("md_small", body, IMcpTool.ResponseType.MARKDOWN));
 
-        String response = handler.processRequest(buildToolCallRequest(1, "md_small", null));
+        String response = handler.processRequest(TestFrames.call("1", "md_small"));
         JsonObject result = parseResponse(response).getAsJsonObject("result");
         String text = result.getAsJsonArray("content").get(0)
             .getAsJsonObject().getAsJsonObject("resource").get("text").getAsString();
@@ -1397,10 +1422,9 @@ public class McpProtocolHandlerTest
         }
         registry.register(new StubTypedTool("txt_huge", huge.toString(), IMcpTool.ResponseType.TEXT));
 
-        String response = handler.processRequest(buildToolCallRequest(1, "txt_huge", null));
+        String response = handler.processRequest(TestFrames.call("1", "txt_huge"));
         JsonObject result = parseResponse(response).getAsJsonObject("result");
-        String text = result.getAsJsonArray("content").get(0)
-            .getAsJsonObject().get("text").getAsString();
+        String text = ToolAnswers.textOf(result);
         assertTrue("over-budget content must be capped to the budget",
             text.length() <= OutputSizeGuard.MAX_CONTENT_CHARS);
         assertTrue("over-budget content must carry the truncation notice",
@@ -1423,7 +1447,7 @@ public class McpProtocolHandlerTest
         String payload = "{\"success\":true,\"blob\":\"" + bigValue + "\",\"value\":7}";
         registry.register(new StubJsonTool("json_huge", payload));
 
-        String response = handler.processRequest(buildToolCallRequest(1, "json_huge", null));
+        String response = handler.processRequest(TestFrames.call("1", "json_huge"));
         JsonObject result = parseResponse(response).getAsJsonObject("result");
         JsonObject structured = result.getAsJsonObject("structuredContent");
         // structuredContent must be intact and round-trip the full data.
@@ -1589,12 +1613,12 @@ public class McpProtocolHandlerTest
         SilentHandler silent = new SilentHandler();
 
         String[] requests = {
-            buildJsonRpcRequest(1, "initialize", null),
-            buildJsonRpcRequest(2, "tools/list", null),
-            buildToolCallRequest(3, "ok_tool", null),
-            buildJsonRpcRequest(4, "notifications/initialized", null),
-            buildJsonRpcRequest(5, "ping", null),
-            buildJsonRpcRequest(6, "unknown/method", null),
+            TestFrames.request("1", "initialize"),
+            TestFrames.request("2", "tools/list"),
+            TestFrames.call("3", "ok_tool"),
+            TestFrames.initialized(),
+            TestFrames.request("5", "ping"),
+            TestFrames.request("6", "unknown/method"),
             "not valid json {{{"
         };
         for (String req : requests)
@@ -1612,31 +1636,31 @@ public class McpProtocolHandlerTest
         registry.register(new StubJsonTool("ok_tool", "{\"value\":7}"));
         RecordingSpyHandler spy = new RecordingSpyHandler();
 
-        spy.processRequest(buildJsonRpcRequest(1, "initialize", null));
+        spy.processRequest(TestFrames.request("1", "initialize"));
         assertEquals("initialize must record exactly once", 1, spy.recordCount());
         assertEquals("initialize", spy.methods.get(0));
         assertNull("a non-tools/call has no tool name", spy.toolNames.get(0));
 
-        spy.processRequest(buildJsonRpcRequest(2, "tools/list", null));
+        spy.processRequest(TestFrames.request("2", "tools/list"));
         assertEquals(2, spy.recordCount());
         assertEquals("tools/list", spy.methods.get(1));
 
-        String toolResponse = spy.processRequest(buildToolCallRequest(3, "ok_tool", null));
+        String toolResponse = spy.processRequest(TestFrames.call("3", "ok_tool"));
         assertEquals(3, spy.recordCount());
         assertEquals("tools/call", spy.methods.get(2));
         assertEquals("a tools/call must record its tool name", "ok_tool", spy.toolNames.get(2));
         assertEquals("the recorded response must be dispatch's exact string",
             toolResponse, spy.responses.get(2));
 
-        spy.processRequest(buildJsonRpcRequest(4, "notifications/initialized", null));
+        spy.processRequest(TestFrames.initialized());
         assertEquals("a notification must record exactly once", 4, spy.recordCount());
         assertEquals("notifications/initialized", spy.methods.get(3));
 
-        spy.processRequest(buildJsonRpcRequest(5, "ping", null));
+        spy.processRequest(TestFrames.request("5", "ping"));
         assertEquals(5, spy.recordCount());
         assertEquals("ping", spy.methods.get(4));
 
-        spy.processRequest(buildJsonRpcRequest(6, "unknown/method", null));
+        spy.processRequest(TestFrames.request("6", "unknown/method"));
         assertEquals("an error response must still record exactly once", 6, spy.recordCount());
         assertEquals("unknown/method", spy.methods.get(5));
 
@@ -1655,7 +1679,7 @@ public class McpProtocolHandlerTest
         // error — so the recorder classifies it as ok.
         RecordingSpyHandler spy = new RecordingSpyHandler();
 
-        String response = spy.processRequest(buildJsonRpcRequest(1, "notifications/initialized", null));
+        String response = spy.processRequest(TestFrames.initialized());
 
         assertNull("a notification must still return null (202 Accepted)", response);
         assertEquals("the notification must be recorded exactly once", 1, spy.recordCount());
@@ -1674,11 +1698,11 @@ public class McpProtocolHandlerTest
         RecordingSpyHandler spy = new RecordingSpyHandler();
         spy.throwOnRecord = true;
 
-        String initResponse = spy.processRequest(buildJsonRpcRequest(1, "initialize", null));
+        String initResponse = spy.processRequest(TestFrames.request("1", "initialize"));
         assertNotNull("a throwing recorder must not suppress the response", initResponse);
         assertNotNull("initialize must still succeed", parseResponse(initResponse).get("result"));
 
-        String toolResponse = spy.processRequest(buildToolCallRequest(2, "ok_tool", null));
+        String toolResponse = spy.processRequest(TestFrames.call("2", "ok_tool"));
         JsonObject result = parseResponse(toolResponse).getAsJsonObject("result");
         assertEquals("the tool result must be intact despite a throwing recorder", 7,
             result.getAsJsonObject("structuredContent").get("value").getAsInt());
@@ -1688,41 +1712,6 @@ public class McpProtocolHandlerTest
     }
 
     // === Helpers ===
-
-    private String buildJsonRpcRequest(Object id, String method, String paramsJson)
-    {
-        StringBuilder sb = new StringBuilder("{\"jsonrpc\":\"2.0\"");
-        if (id instanceof String)
-        {
-            sb.append(",\"id\":\"").append(id).append("\"");
-        }
-        else
-        {
-            sb.append(",\"id\":").append(id);
-        }
-        sb.append(",\"method\":\"").append(method).append("\"");
-        if (paramsJson != null)
-        {
-            sb.append(",\"params\":").append(paramsJson);
-        }
-        sb.append("}");
-        return sb.toString();
-    }
-
-    private String buildToolCallRequest(Object id, String toolName, String argsJson)
-    {
-        StringBuilder params = new StringBuilder("{\"name\":\"").append(toolName).append("\"");
-        if (argsJson != null)
-        {
-            params.append(",\"arguments\":").append(argsJson);
-        }
-        else
-        {
-            params.append(",\"arguments\":{}");
-        }
-        params.append("}");
-        return buildJsonRpcRequest(id, "tools/call", params.toString());
-    }
 
     private JsonObject parseResponse(String response)
     {
@@ -1986,7 +1975,7 @@ public class McpProtocolHandlerTest
                 received.set(params); return "accepted";
             }
         });
-        String response = handler.processRequest(buildToolCallRequest(1, "argument_probe",
+        String response = handler.processRequest(TestFrames.call("1", "argument_probe",
             "{\"autoSortTopObjects\":false,\"unknownFutureArgument\":1}"));
         assertNotNull(response, received.get());
         assertEquals("false", received.get().get("autoSortTopObjects"));

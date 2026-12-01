@@ -57,4 +57,24 @@ public final class McpKeys
 
     /** Output key: an error field hand-built OUTSIDE {@link ToolResult} (see class javadoc). */
     public static final String ERROR = "error"; //$NON-NLS-1$
+
+    // --- Members of a JSON-RPC message ---
+
+    /** The protocol version of a JSON-RPC message. */
+    public static final String JSONRPC = "jsonrpc"; //$NON-NLS-1$
+
+    /** The id of a JSON-RPC request and of its response. */
+    public static final String ID = "id"; //$NON-NLS-1$
+
+    /** The method a JSON-RPC request or notification names. */
+    public static final String METHOD = "method"; //$NON-NLS-1$
+
+    /** The parameters of a JSON-RPC request or notification. */
+    public static final String PARAMS = "params"; //$NON-NLS-1$
+
+    /** The result of a JSON-RPC response that succeeded. */
+    public static final String RESULT = "result"; //$NON-NLS-1$
+
+    /** The code of the error of a JSON-RPC response that failed; its text is {@link #MESSAGE}. */
+    public static final String CODE = "code"; //$NON-NLS-1$
 }

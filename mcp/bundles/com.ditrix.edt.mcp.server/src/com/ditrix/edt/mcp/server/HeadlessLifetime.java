@@ -47,6 +47,13 @@ public final class HeadlessLifetime implements AutoCloseable
         arm();
     }
 
+    /** @return the lifetime of the headless host, or {@code null} in the windowed IDE and without a plugin context */
+    public static HeadlessLifetime current()
+    {
+        Activator activator = Activator.getDefault();
+        return activator == null ? null : activator.getHeadlessLifetime();
+    }
+
     /** Whether shutdown has stopped admitting new operations. */
     public synchronized boolean isStopping() { return stopping; }
 

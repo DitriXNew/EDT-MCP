@@ -11,6 +11,8 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.ToolAnswers;
+import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.transport.McpHttpHandler.Route;
@@ -22,13 +24,16 @@ import com.ditrix.edt.mcp.server.transport.McpHttpHandler.Route;
  */
 public class McpHttpHandlerTest
 {
+    @org.junit.Rule
+    public final com.ditrix.edt.mcp.server.SavedToolsAndHistory savedToolsAndHistory =
+        new com.ditrix.edt.mcp.server.SavedToolsAndHistory();
+
     private final McpProtocolHandler handler = new McpProtocolHandler();
 
     @Test
     public void concurrentRoutesDeliverTheSamePayloadWithoutSharingTheMode() throws Exception
     {
         var registry = com.ditrix.edt.mcp.server.tools.McpToolRegistry.getInstance();
-        var saved = registry.getAllTools();
         var preference = com.ditrix.edt.mcp.server.Activator.getDefault().getPreferenceStore();
         String key = com.ditrix.edt.mcp.server.preferences.PreferenceConstants.PREF_PLAIN_TEXT_MODE;
         boolean previous = preference.getBoolean(key);
@@ -37,7 +42,7 @@ public class McpHttpHandlerTest
         var tool = new com.ditrix.edt.mcp.server.tools.IMcpTool() {
             public String getName() { return "test_delivery"; }
             public String getDescription() { return "Test delivery"; }
-            public String getInputSchema() { return "{\"type\":\"object\",\"properties\":{}}"; }
+            public String getInputSchema() { return StdioTestSupport.NO_PROPERTIES; }
             public ResponseType getResponseType() { return ResponseType.JSON; }
             public String execute(java.util.Map<String, String> params) {
                 bothExecuting.countDown();
@@ -62,8 +67,8 @@ public class McpHttpHandlerTest
             var expected = com.google.gson.JsonParser.parseString(payload);
             assertEquals(expected, a.get("structuredContent"));
             assertEquals(expected, b.get("structuredContent"));
-            String digest = a.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString();
-            String fullText = b.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString();
+            String digest = ToolAnswers.textOf(a);
+            String fullText = ToolAnswers.textOf(b);
             assertTrue(digest.length() <= 500);
             org.junit.Assert.assertNotEquals(payload, digest);
             assertEquals(expected, com.google.gson.JsonParser.parseString(fullText));
@@ -71,33 +76,15 @@ public class McpHttpHandlerTest
         }
         finally
         {
-            workers.shutdownNow(); registry.replaceAll(saved); preference.setValue(key, previous);
+            workers.shutdownNow(); preference.setValue(key, previous);
         }
     }
 
     private static com.google.gson.JsonObject callRoute(McpHttpHandler route, String path) throws Exception
     {
-        var exchange = org.mockito.Mockito.mock(com.sun.net.httpserver.HttpExchange.class);
-        var headers = new com.sun.net.httpserver.Headers();
-        headers.set("Mcp-Session-Id", route.getSessions().create(
-            com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT));
-        var output = new java.io.ByteArrayOutputStream();
-        String body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\","
-            + "\"params\":{\"name\":\"test_delivery\",\"arguments\":{}}}";
-        org.mockito.Mockito.when(exchange.getRequestMethod()).thenReturn("POST");
-        org.mockito.Mockito.when(exchange.getRequestURI()).thenReturn(java.net.URI.create(path));
-        org.mockito.Mockito.when(exchange.getRequestHeaders()).thenReturn(headers);
-        org.mockito.Mockito.when(exchange.getResponseHeaders()).thenReturn(new com.sun.net.httpserver.Headers());
-        org.mockito.Mockito.when(exchange.getRequestBody()).thenReturn(
-            new java.io.ByteArrayInputStream(body.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        org.mockito.Mockito.when(exchange.getResponseBody()).thenReturn(output);
-        // A tool call takes the exchange over and closes it once its response is written.
-        var closed = new java.util.concurrent.CountDownLatch(1);
-        org.mockito.Mockito.doAnswer(invocation -> { closed.countDown(); return null; }).when(exchange).close();
-        route.handle(exchange);
-        assertTrue("the call must close its exchange", closed.await(5, java.util.concurrent.TimeUnit.SECONDS));
-        return com.google.gson.JsonParser.parseString(output.toString(java.nio.charset.StandardCharsets.UTF_8))
-            .getAsJsonObject().getAsJsonObject("result");
+        var post = MockedExchange.post(route, path, route.getSessions().create(
+            com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT), TestFrames.call("1", "test_delivery"));
+        return post.answer().json().getAsJsonObject("result");
     }
 
     @Test
@@ -107,9 +94,7 @@ public class McpHttpHandlerTest
         // the configuration for `initialize`, or naming a method that - serializes as the very
         // token the old probe looked for, and such a call was then answered with a stray
         // Mcp-Session-Id header on both the JSON and the SSE path.
-        String body = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\","
-            + "\"params\":{\"name\":\"search_in_code\","
-            + "\"arguments\":{\"query\":\"initialize\"}}}";
+        String body = TestFrames.call("7", "search_in_code", "{\"query\":\"initialize\"}");
 
         assertTrue("the substring probe this replaced must really match this body, "
             + "or the test proves nothing",
@@ -120,8 +105,7 @@ public class McpHttpHandlerTest
     @Test
     public void testTheRealInitializeStillRoutesAsInitialize()
     {
-        String body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
-            + "\"params\":{\"protocolVersion\":\"2025-11-25\"}}";
+        String body = TestFrames.initialize("1");
 
         assertEquals(Route.INITIALIZE, Route.of(handler.parse(body)));
     }
@@ -130,9 +114,9 @@ public class McpHttpHandlerTest
     public void testEveryOtherMethodTakesThePlainProtocolPath()
     {
         assertEquals(Route.OTHER,
-            Route.of(handler.parse("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")));
+            Route.of(handler.parse(TestFrames.toolsList("2"))));
         assertEquals(Route.OTHER,
-            Route.of(handler.parse("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}")));
+            Route.of(handler.parse(TestFrames.ping("3"))));
     }
 
     @Test

@@ -99,7 +99,7 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
             return 0;
         }
         long id = eventId.incrementAndGet();
-        String frame = "event: message\nid: " + id + "\ndata: " + jsonRpcMessage + "\n\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String frame = com.ditrix.edt.mcp.server.transport.ToolCallResponder.Http.sseEvent(id, jsonRpcMessage);
         int delivered = 0;
         for (SseStream stream : streams)
         {

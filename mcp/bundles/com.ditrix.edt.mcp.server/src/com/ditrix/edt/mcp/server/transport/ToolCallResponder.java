@@ -16,9 +16,6 @@ public interface ToolCallResponder extends AutoCloseable
     /** Writes a response that must reach the client at once, as plain JSON (UI signal, deadline). */
     default void sendImmediate(String response) throws IOException { send(response); }
 
-    /** Ends a request that has no response (it carried no id). */
-    default void acknowledge() throws IOException { }
-
     /**
      * Ends a request whose response must not be sent (cancelled, or its transport going away). No
      * JSON-RPC message is written.
@@ -34,42 +31,46 @@ public interface ToolCallResponder extends AutoCloseable
      *
      * @param exchange the exchange this responder owns until {@link #close}
      * @param acceptsSse whether the client accepts an SSE response
-     * @param eventIds the listener's SSE event id counter, or {@code null} to start at 1
+     * @param eventIds the listener's SSE event id counter
      */
     record Http(HttpExchange exchange, boolean acceptsSse, AtomicLong eventIds) implements ToolCallResponder
     {
-        public Http(HttpExchange exchange)
-        {
-            this(exchange, false, null);
-        }
+        // The response headers of this transport, named in this one place.
+        static final String CONTENT_TYPE = "Content-Type"; //$NON-NLS-1$
+        static final String TEXT_EVENT_STREAM = "text/event-stream"; //$NON-NLS-1$
+        static final String APPLICATION_JSON = "application/json"; //$NON-NLS-1$
+        static final String CACHE_CONTROL = "Cache-Control"; //$NON-NLS-1$
+        static final String NO_CACHE = "no-cache"; //$NON-NLS-1$
+        static final String CONNECTION = "Connection"; //$NON-NLS-1$
+        static final String KEEP_ALIVE = "keep-alive"; //$NON-NLS-1$
 
         @Override public void send(String response) throws IOException
         {
             if (acceptsSse)
             {
-                long eventId = eventIds != null ? eventIds.incrementAndGet() : 1;
-                byte[] bytes = sseEvent(eventId, response).getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().add("Content-Type", "text/event-stream"); //$NON-NLS-1$ //$NON-NLS-2$
-                exchange.getResponseHeaders().add("Cache-Control", "no-cache"); //$NON-NLS-1$ //$NON-NLS-2$
-                exchange.getResponseHeaders().add("Connection", "keep-alive"); //$NON-NLS-1$ //$NON-NLS-2$
+                byte[] bytes = sseEvent(eventIds.incrementAndGet(), response).getBytes(StandardCharsets.UTF_8);
+                streamHeaders(exchange);
                 write(bytes);
             }
             else
             {
-                exchange.getResponseHeaders().add("Connection", "keep-alive"); //$NON-NLS-1$ //$NON-NLS-2$
+                exchange.getResponseHeaders().add(CONNECTION, KEEP_ALIVE);
                 sendImmediate(response);
             }
         }
 
         @Override public void sendImmediate(String response) throws IOException
         {
-            exchange.getResponseHeaders().add("Content-Type", "application/json"); //$NON-NLS-1$ //$NON-NLS-2$
+            exchange.getResponseHeaders().add(CONTENT_TYPE, APPLICATION_JSON);
             write(response.getBytes(StandardCharsets.UTF_8));
         }
 
-        @Override public void acknowledge() throws IOException
+        /** The headers of an SSE response: an event stream, never cached, kept open. */
+        static void streamHeaders(HttpExchange exchange)
         {
-            HttpTransport.sendEmpty202(exchange);
+            exchange.getResponseHeaders().add(CONTENT_TYPE, TEXT_EVENT_STREAM);
+            exchange.getResponseHeaders().add(CACHE_CONTROL, NO_CACHE);
+            exchange.getResponseHeaders().add(CONNECTION, KEEP_ALIVE);
         }
 
         /** An empty {@code 202}, which carries no JSON-RPC message; see {@link HttpTransport#sendEmpty202}. */
@@ -88,7 +89,7 @@ public interface ToolCallResponder extends AutoCloseable
         @Override public void close() { exchange.close(); }
 
         /** One SSE {@code message} event carrying a JSON-RPC message, with its event id. */
-        static String sseEvent(long eventId, String response)
+        public static String sseEvent(long eventId, String response)
         {
             return "event: message\nid: " + eventId + "\ndata: " + response + "\n\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }

@@ -233,7 +233,7 @@ public class McpProtocolHandler
             {
                 EdtDialogs.getInstance().ensureInstalled();
             }
-            response = dispatch(request,
+            response = dispatch(requestBody, request,
                 sessionCapabilities != null ? sessionCapabilities : clientCapabilities.get(), execution);
             if (reportDialogs)
             {
@@ -339,6 +339,7 @@ public class McpProtocolHandler
      * body is parsed only once at the choke point. Never throws: every error is turned
      * into a JSON-RPC error response here.
      *
+     * @param requestBody the request as received, from which a message that cannot be dispatched is answered
      * @param request the parsed JSON-RPC request, or {@code null} for an unparseable
      *        body (handled as an invalid request)
      * @param capabilities the capabilities of the client this request belongs to (its session's,
@@ -346,7 +347,8 @@ public class McpProtocolHandler
      * @return JSON response with correct id from request ({@code null} for a
      *         notification answered with 202 Accepted)
      */
-    private String dispatch(JsonRpcRequest request, ClientCapabilities capabilities, HeadlessLifetime.Lease execution)
+    private String dispatch(String requestBody, JsonRpcRequest request, ClientCapabilities capabilities,
+        HeadlessLifetime.Lease execution)
     {
         // Per JSON-RPC 2.0: when the id cannot be determined (parse error /
         // invalid request) the error response id MUST be null. A real id from
@@ -362,10 +364,15 @@ public class McpProtocolHandler
 
             if (request == null || !request.isValid())
             {
-                return buildErrorResponse(McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_INVALID_REQUEST,
-                    requestId);
+                // The answer every transport gives a message it cannot dispatch.
+                return JsonRpcRequest.refusal(requestBody);
             }
-            
+            String refused = request.answerBeforeDispatch();
+            if (refused != null)
+            {
+                return refused;
+            }
+
             String method = request.getMethod();
             
             // Check for initialize method
@@ -439,16 +446,14 @@ public class McpProtocolHandler
                 return GsonProvider.toJson(JsonRpcResponse.success(requestId, new JsonObject()));
             }
 
-            // A notification is never answered, not even with an error (JSON-RPC 2.0, section 4.1).
-            // isNotification() counts an explicit "id": null as no id, as MCP forbids a null request id, so
-            // the method decides as well: MCP notifications are exactly the notifications/* methods.
-            if (request.isNotification() && method.startsWith("notifications/")) //$NON-NLS-1$
+            // A notification is never answered, not even with an error (JSON-RPC 2.0, section 4.1). Any other message
+            // without an id was refused above, so what is left without one is a notifications/* method.
+            if (request.isNotification())
             {
                 return null;
             }
 
-            // Method not found
-            return buildErrorResponse(McpConstants.ERROR_METHOD_NOT_FOUND, "Method not found", requestId); //$NON-NLS-1$
+            return JsonRpcResponse.methodNotFound(requestId);
         }
         catch (Exception e)
         {
@@ -473,7 +478,9 @@ public class McpProtocolHandler
         }
         catch (JsonSyntaxException e)
         {
-            Activator.logError("Failed to parse JSON-RPC request", e); //$NON-NLS-1$
+            // The client's mistake, answered with a refusal: not a server error. The body is client data and is not
+            // logged.
+            Activator.logInfo("Refused a message that is not a readable JSON-RPC request"); //$NON-NLS-1$
             return null;
         }
     }
@@ -536,7 +543,16 @@ public class McpProtocolHandler
         com.ditrix.edt.mcp.server.ActiveToolCall call = server != null ? server.getExecutingToolCall() : null;
 
         // Execute the tool (timed + logged + status-bar cleared in one place).
-        String result = executeToolTimed(tool, params, server, call, projectNameArgument(request), execution);
+        String result;
+        try
+        {
+            result = executeToolTimed(tool, params, server, call, projectNameArgument(request), execution);
+        }
+        catch (NotAdmittedException e)
+        {
+            // The same refusal a transport gives at its own admission, through the same delivery.
+            return shuttingDownResponse(requestId, tool.getName(), capabilities);
+        }
 
         // PII redaction (#242): the single wire-serialization choke point.
         // A no-op unless redaction is enabled AND the tool is flagged returnsInfobaseData -
@@ -618,8 +634,7 @@ public class McpProtocolHandler
         }
         // IPC already admitted this particular request before the worker was started. Other
         // callers still need top-level admission here, even while an IPC call holds a lease.
-        Activator activator = execution == null ? Activator.getDefault() : null;
-        HeadlessLifetime lifetime = activator == null ? null : activator.getHeadlessLifetime();
+        HeadlessLifetime lifetime = execution == null ? HeadlessLifetime.current() : null;
         // Listed by get_server_status while the tool runs (#993). Registered only once the headless
         // lease is granted - a call refused here never ran - and removed first in the finally, so
         // every exit after it - a result, a throw, an interruption - removes it; begin() cannot
@@ -627,7 +642,7 @@ public class McpProtocolHandler
         InFlightToolCalls.Handle inFlight = null;
         try (var lease = lifetime == null ? null : lifetime.tool())
         {
-            if (lifetime != null && lease == null) { return ToolResult.error(SHUTTING_DOWN).toJson(); }
+            if (lifetime != null && lease == null) { throw new NotAdmittedException(); }
             inFlight = InFlightToolCalls.begin(tool.getName(), projectName, call);
             result = tool.execute(params);
             threw = false;
@@ -863,6 +878,17 @@ public class McpProtocolHandler
 
     /** What a tool call is told when the headless host is draining and admits no new operation. */
     private static final String SHUTTING_DOWN = "Headless EDT is shutting down; reconnect and retry a read."; //$NON-NLS-1$
+
+    /** Ends {@link #executeToolTimed} for a call the draining host did not admit: its tool never ran. */
+    private static final class NotAdmittedException extends RuntimeException
+    {
+        private static final long serialVersionUID = 1L;
+
+        NotAdmittedException()
+        {
+            super(SHUTTING_DOWN, null, false, false);
+        }
+    }
 
     /**
      * The answer to a {@code tools/call} a draining headless host does not admit. A transport that refuses the
@@ -1573,10 +1599,15 @@ public class McpProtocolHandler
         return EdtDialogs.getInstance().notice();
     }
 
+    /**
+     * Only a call that is dispatched gets the notice: a refusal keeps its exact bytes, which the notice would
+     * rebuild without its {@code "id":null}.
+     */
     private static boolean shouldReportDialogNotice(JsonRpcRequest request)
     {
         return com.ditrix.edt.mcp.server.HostKind.current() == com.ditrix.edt.mcp.server.HostKind.WINDOWED
-            && request != null && McpConstants.METHOD_TOOLS_CALL.equals(request.getMethod())
+            && request != null && request.isValid() && request.answerBeforeDispatch() == null
+            && McpConstants.METHOD_TOOLS_CALL.equals(request.getMethod())
             && !"get_server_status".equals(request.getToolName())
             && !"edt_dialog".equals(request.getToolName());
     }

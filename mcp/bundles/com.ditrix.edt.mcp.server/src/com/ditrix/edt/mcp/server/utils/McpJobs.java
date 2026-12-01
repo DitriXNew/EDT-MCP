@@ -7,7 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import com.ditrix.edt.mcp.server.ActiveToolCall;
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.HostKind;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
@@ -40,8 +40,11 @@ public final class McpJobs
 
     /**
      * Schedules a job whose failure must not raise a modal dialog in the user's workbench. A job scheduled
-     * from a tool call's own thread is that call's work: the headless host stays up for it, and the call
-     * keeps its execution permit, until the job has ended - whether or not the tool waits that long.
+     * from a tool call's own thread is that call's work: the headless host stays up for it until the job has
+     * ended, and the call keeps its execution permit until the job has ended - whether or not the tool waits
+     * that long. A job that never ends keeps that permit; that is why the tools that end or inspect a job
+     * ({@code McpServer.CONTROL_TOOLS}) have slots of their own. A job scheduled from any other thread - a job's
+     * own thread, a listener of a job's end - belongs to no call and keeps no permit.
      *
      * @param job the job to schedule (never {@code null})
      */
@@ -49,8 +52,7 @@ public final class McpJobs
     {
         if (HostKind.current() == HostKind.WINDOWED)
         { markNoErrorDialog(job); }
-        var activator = Activator.getDefault();
-        var lifetime = activator == null ? null : activator.getHeadlessLifetime();
+        var lifetime = HeadlessLifetime.current();
         // This is the follow-up of a tool call that is already running, not a new request: it must
         // be admitted even after the drain begins, or the operation fails halfway through.
         var lease = lifetime == null ? null : lifetime.nestedTool();
@@ -60,10 +62,9 @@ public final class McpJobs
         var call = ExecutingToolCall.current();
         Runnable endOfWork = call == null ? null : call.retainExecution();
         if (lease == null && endOfWork == null) { job.schedule(); return; }
-        Runnable finished = ActiveToolCall.once(() -> {
-            if (lease != null) { lease.close(); }
-            if (endOfWork != null) { endOfWork.run(); }
-        });
+        // A lease that fails to close - its drained step throws - must not keep the call's permit.
+        Runnable finished = ActiveToolCall.once(ActiveToolCall.inOrder(() -> { if (lease != null) { lease.close(); } },
+            () -> { if (endOfWork != null) { endOfWork.run(); } }));
         var taken = new java.util.concurrent.atomic.AtomicBoolean();
         var listener = new JobChangeAdapter() {
             @Override public void scheduled(IJobChangeEvent event) { taken.set(true); }

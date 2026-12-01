@@ -11,6 +11,7 @@ Python stdlib only. No third-party dependencies.
 """
 
 import collections
+import contextlib
 import fnmatch
 import hashlib
 import http.client
@@ -469,16 +470,21 @@ def rpc_message(method, params=_NO_PARAMS, request_id=None):
     return message
 
 
+def _http_request(message=None, session=None, origin=None, http_method="POST", url=None):
+    """The urllib request of one message to the MCP endpoint; `message` None sends no body, as a DELETE does."""
+    data = json.dumps(message).encode("utf-8") if message is not None else None
+    return urllib.request.Request(url or MCP_URL, data=data, headers=_request_headers(session, origin),
+                                  method=http_method)
+
+
 def _post(method, params):
     global _REQUEST_ID, _SESSION_ID
     _REQUEST_ID += 1
-    body = json.dumps(rpc_message(method, params, _REQUEST_ID)).encode("utf-8")
-    headers = _request_headers(_SESSION_ID)
     if _TIMED_OUT:
         raise E2ECallTimeout(
             "refusing to send %s: %s, so the run is over. (The latch, not a new timeout - see "
             "_TIMED_OUT.)" % (method, _ABORT_REASON))
-    req = urllib.request.Request(MCP_URL, data=body, headers=headers)
+    req = _http_request(rpc_message(method, params, _REQUEST_ID), session=_SESSION_ID)
     try:
         with urllib.request.urlopen(req, timeout=CALL_TIMEOUT) as resp:
             sid = resp.headers.get(SESSION_HEADER)
@@ -1455,15 +1461,22 @@ def model_is_pristine():
     return _baseline_mismatch() is None
 
 
+def _initialize_params(client_name, capabilities=None):
+    """The params of the one `initialize` every session of the suite opens with."""
+    return {
+        "protocolVersion": PROTOCOL_VERSION,
+        "capabilities": capabilities or {},
+        "clientInfo": {"name": client_name, "version": "1"},
+    }
+
+
+# The method and params of the `notifications/initialized` that completes every handshake of the suite.
+_INITIALIZED = ("notifications/initialized", {})
+
+
 def _notify(method, params):
-    """Send a JSON-RPC notification (no id, no response expected)."""
-    body = json.dumps(rpc_message(method, params)).encode("utf-8")
-    req = urllib.request.Request(MCP_URL, data=body, headers=_request_headers(_SESSION_ID))
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            resp.read()  # notifications return 202 Accepted / empty body
-    except urllib.error.HTTPError:
-        pass
+    """Send a JSON-RPC notification on the suite's session; it is answered 202 with no body."""
+    raw_request(rpc_message(method, params), session=_SESSION_ID, timeout=30)
 
 
 def initialize(capabilities=None):
@@ -1474,12 +1487,8 @@ def initialize(capabilities=None):
     for the new session's capabilities and visible tools."""
     global _OUTPUT_SCHEMAS
     _OUTPUT_SCHEMAS = None
-    result = _post("initialize", {
-        "protocolVersion": PROTOCOL_VERSION,
-        "capabilities": capabilities or {},
-        "clientInfo": {"name": "edt-mcp-e2e", "version": "1"},
-    })
-    _notify("notifications/initialized", {})
+    result = _post("initialize", _initialize_params("edt-mcp-e2e", capabilities))
+    _notify(*_INITIALIZED)
     return result
 
 
@@ -1515,9 +1524,7 @@ def raw_request(message=None, session=None, origin=None, http_method="POST", url
 
     An HTTP error status is a result here, not an exception: the status is what such a test asserts.
     `message` is sent as the JSON body (see rpc_message); None sends no body, as a DELETE does."""
-    data = json.dumps(message).encode("utf-8") if message is not None else None
-    req = urllib.request.Request(url or MCP_URL, data=data, headers=_request_headers(session, origin),
-                                 method=http_method)
+    req = _http_request(message, session=session, origin=origin, http_method=http_method, url=url)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return RawResponse(resp.status, resp.headers, resp.read().decode("utf-8", "replace"))
@@ -1530,11 +1537,7 @@ def open_raw_session(client_name, url=None, opened=None):
 
     The id is appended to `opened` (when given) as soon as it is issued, so the caller's cleanup closes
     the session even when the rest of the handshake fails."""
-    response = raw_request(rpc_message("initialize", {
-        "protocolVersion": PROTOCOL_VERSION,
-        "capabilities": {},
-        "clientInfo": {"name": client_name, "version": "1.0"},
-    }, request_id="init"), url=url)
+    response = raw_request(rpc_message("initialize", _initialize_params(client_name), request_id="init"), url=url)
     if response.status != 200:
         _fail("initialize must be answered 200, got %s: %s" % (response.status, response.text))
     session = response.headers.get(SESSION_HEADER)
@@ -1542,7 +1545,7 @@ def open_raw_session(client_name, url=None, opened=None):
         _fail("initialize must issue an %s header; got headers %s" % (SESSION_HEADER, sorted(response.headers)))
     if opened is not None:
         opened.append(session)
-    raw_request(rpc_message("notifications/initialized"), session=session, url=url)
+    raw_request(rpc_message(*_INITIALIZED), session=session, url=url)
     return session
 
 
@@ -1551,11 +1554,29 @@ def close_raw_session(session, url=None):
     return raw_request(session=session, http_method="DELETE", url=url)
 
 
-def raw_tool_call(request_id, tool, arguments, session=None, timeout=None):
+def raw_tool_call(request_id, tool, arguments, session=None, timeout=None, url=None):
     """A tools/call sent as a raw request under an id the test chose - the way to keep a call running on
     a background thread, or to read its HTTP status. Waits for the answer, up to CALL_TIMEOUT by default."""
     return raw_request(rpc_message("tools/call", {"name": tool, "arguments": arguments}, request_id),
-                       session=session, timeout=CALL_TIMEOUT if timeout is None else timeout)
+                       session=session, timeout=CALL_TIMEOUT if timeout is None else timeout, url=url)
+
+
+def has_result(answer):
+    """Whether a RawResponse carries a JSON-RPC result that is not a tool error (an SSE frame included).
+
+    A call that was not started is answered with a result flagged isError: that is not a result here."""
+    result = answer.body.get("result") if isinstance(answer.body, dict) else None
+    return isinstance(result, dict) and not result.get("isError")
+
+
+def wait_until(what, condition, seconds):
+    """Polls `condition` until it holds, and fails the test when it does not within `seconds`."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return
+        time.sleep(0.2)
+    _fail("timed out after %ss waiting for: %s" % (seconds, what))
 
 
 def running_calls(tool, project_name=None, snapshot=None):
@@ -1572,6 +1593,111 @@ def running_calls(tool, project_name=None, snapshot=None):
     return [entry for entry in (snapshot.get("activeCalls") or [])
             if entry.get("tool") == tool and (project_name is None or entry.get("projectName") == project_name)]
 
+
+def quietly(action):
+    """Cleanup that must not mask the failure that brought the test here."""
+    try:
+        action()
+    except Exception:  # noqa: BLE001 - best-effort cleanup
+        pass
+
+
+# How many tool operations the server runs at once: McpServer.TOOL_EXECUTION_PERMITS.
+EXECUTION_SLOTS = 8
+# How long each holder of every_slot_held() keeps its slot, in s.
+SLOT_HOLD_SECONDS = 6
+# How long a call waits for a slot before it is answered "not started": McpServer.TOOL_QUEUE_WAIT_MS, in s.
+QUEUE_WAIT_SECONDS = 30
+# What the answer of a call that was not started says.
+NOT_STARTED = "did not start"
+# How far from a holder's SLOT_HOLD_SECONDS a call counts as having waited for it, or not, in s.
+SLOT_WAIT_MARGIN_SECONDS = 2.5
+# How long every_slot_held() may take to get all its holders running, in s. A test counts a call that took more
+# than SLOT_HOLD_SECONDS - SLOT_WAIT_MARGIN_SECONDS as having waited for a slot, while a call queued behind the
+# holders waits only for what is left of their SLOT_HOLD_SECONDS: once getting ready took SLOT_WAIT_MARGIN_SECONDS
+# or more, no check can tell waiting from not waiting. This keeps half a second short of that.
+SLOT_READY_LIMIT_SECONDS = SLOT_WAIT_MARGIN_SECONDS - 0.5
+# A long call that changes nothing: wait_for_break with an applicationId no debug session can have blocks
+# for exactly its `timeout` and then answers {hit:false, reason:"timeout"} (see test_wait_for_break.py).
+SLOW_TOOL = "wait_for_break"
+
+
+@contextlib.contextmanager
+def every_slot_held(client_name):
+    """Holds all EXECUTION_SLOTS with read-only wait_for_break calls of SLOT_HOLD_SECONDS on made-up application
+    ids, and yields (session, finish): finish() waits for the holders and checks that each ended with its
+    own result. While they run every ordinary tool call queues; list_projects and the control tools
+    (McpServer.CONTROL_TOOLS, get_server_status among them) have slots of their own. It fails when getting the
+    holders running took longer than SLOT_READY_LIMIT_SECONDS: past that, the timing checks of a test mean
+    nothing."""
+    sessions = []
+    holders = []
+    held = {}
+
+    def hold(index, session):
+        held[index] = raw_tool_call(
+            "e2e-hold-%d-%s" % (index, uuid.uuid4().hex), SLOW_TOOL,
+            {"applicationId": "e2e-hold-" + uuid.uuid4().hex, "timeout": SLOT_HOLD_SECONDS},
+            session=session, timeout=SLOT_HOLD_SECONDS + 60)
+
+    def finish():
+        for thread in holders:
+            thread.join(SLOT_HOLD_SECONDS + 60)
+        for index in range(EXECUTION_SLOTS):
+            kept = held.get(index)
+            if kept is None:
+                _fail("holder %d never got an answer: its request failed or is still waiting" % index)
+            if kept.status != 200 or not has_result(kept):
+                _fail("holder %d must end with its own result: %s %r" % (index, kept.status, kept.text))
+
+    try:
+        session = open_raw_session(client_name, opened=sessions)
+        # The holders' SLOT_HOLD_SECONDS run from their start, so readiness is measured from before it.
+        began = time.monotonic()
+        for i in range(EXECUTION_SLOTS):
+            thread = threading.Thread(target=hold, args=(i, session), name="e2e-hold-%d" % i, daemon=True)
+            thread.start()
+            holders.append(thread)
+        # Nothing else holds a slot in a serial e2e run: the holders are running once that many are listed.
+        wait_until("all %d holders running" % EXECUTION_SLOTS,
+                   lambda: len(running_calls(SLOW_TOOL)) >= EXECUTION_SLOTS, 30)
+        ready = time.monotonic() - began
+        if ready > SLOT_READY_LIMIT_SECONDS:
+            _fail("getting all %d holders running took %.1fs, more than %.1fs: with only %.1fs of their %ss left, "
+                  "no timing check can tell a call that waited for a slot from one that did not"
+                  % (EXECUTION_SLOTS, ready, SLOT_READY_LIMIT_SECONDS, SLOT_HOLD_SECONDS - ready, SLOT_HOLD_SECONDS))
+        yield session, finish
+    finally:
+        for thread in holders:
+            quietly(lambda thread=thread: thread.join(SLOT_HOLD_SECONDS + 60))
+        for session in sessions:
+            quietly(lambda session=session: close_raw_session(session))
+
+
+
+def answered_while_every_slot_is_held(tool, client_name):
+    """A tool with slots of its own (list_projects, the control tools) is answered at once while every_slot_held()
+    holds all EXECUTION_SLOTS: with its result, not "not started", and before any holder ends."""
+    with every_slot_held(client_name) as (session, finish):
+        started = time.monotonic()
+        answer = raw_tool_call("e2e-own-slot-" + uuid.uuid4().hex, tool, {},
+                               session=session, timeout=SLOT_HOLD_SECONDS + 60)
+        waited = time.monotonic() - started
+
+        if answer.status != 200 or not has_result(answer):
+            _fail("%s must be answered while the %d slots are busy: %s %r"
+                  % (tool, EXECUTION_SLOTS, answer.status, answer.text))
+        if NOT_STARTED in answer.text:
+            _fail("%s must run on its own slots, not be answered 'not started': %r" % (tool, answer.text))
+        if waited > SLOT_HOLD_SECONDS - SLOT_WAIT_MARGIN_SECONDS:
+            _fail("%s was answered after %.1fs: it waited for a slot of the %ss holders"
+                  % (tool, waited, SLOT_HOLD_SECONDS))
+        # Answered while every holder still ran: it did not get a slot one of them gave back.
+        still = len(running_calls(SLOW_TOOL))
+        if still < EXECUTION_SLOTS:
+            _fail("only %d of the %d holders still ran when %s was answered: it may have taken a slot one of them "
+                  "gave back" % (still, EXECUTION_SLOTS, tool))
+        finish()
 
 def wait_for_server(timeout=60):
     deadline = time.time() + timeout

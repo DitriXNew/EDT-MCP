@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.ditrix.edt.mcp.server.ActiveToolCall;
+import com.ditrix.edt.mcp.server.transport.ToolAdmission;
 
 /**
  * The {@code tools/call} invocations whose tool is executing right now, whatever transport they
@@ -56,9 +57,14 @@ public final class InFlightToolCalls
     /** Longest {@code projectName} kept, in UTF-16 units; a cut never splits a surrogate pair. */
     static final int MAX_PROJECT_NAME_CHARS = 200;
 
-    /** One running call as a reader sees it. */
+    /**
+     * One running call as a reader sees it.
+     *
+     * @param admission the execution slots the call holds; {@code null} for a call of a transport that takes none
+     *            (stdio and IPC, the in-process bridge)
+     */
     public record Snapshot(String tool, String projectName, long startedAtMs, long elapsedMs,
-        boolean responseSent)
+        boolean responseSent, ToolAdmission admission)
     {
     }
 
@@ -275,7 +281,7 @@ public final class InFlightToolCalls
         {
             long elapsedMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, nowNanos - startNanos));
             return new Snapshot(tool, projectName, startedAtMs, elapsedMs,
-                call != null && call.isResponseDelivered());
+                call != null && call.isResponseDelivered(), call != null ? call.getAdmission() : null);
         }
 
         /** Idempotent by the set itself: only the first close finds the entry to remove. */

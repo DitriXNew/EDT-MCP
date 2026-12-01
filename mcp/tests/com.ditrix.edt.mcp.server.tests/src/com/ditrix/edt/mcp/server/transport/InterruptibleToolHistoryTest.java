@@ -9,43 +9,41 @@ import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import java.io.ByteArrayOutputStream;
-import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.GatedDispatcher;
 import com.ditrix.edt.mcp.server.ActiveToolCall;
 import com.ditrix.edt.mcp.server.McpServer;
+import com.ditrix.edt.mcp.server.SavedToolsAndHistory;
+import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.UserSignal;
 import com.ditrix.edt.mcp.server.UserSignal.SignalType;
 import com.ditrix.edt.mcp.server.history.McpCallHistory;
 import com.ditrix.edt.mcp.server.history.McpCallRecord;
 import com.ditrix.edt.mcp.server.history.StatsAggregator;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
-import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
-import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.impl.GetMcpHistoryTool;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 
 /** Real protocol recorder and registered tool, with latches instead of timing-dependent races. */
 public class InterruptibleToolHistoryTest
 {
     private static final String NAME = "history_interrupt_probe";
-    private static final String BODY = "{\"jsonrpc\":\"2.0\",\"id\":577,\"method\":\"tools/call\","
-        + "\"params\":{\"name\":\"" + NAME + "\",\"arguments\":{}}}";
+    private static final String BODY = TestFrames.call("577", NAME);
+    @Rule
+    public final SavedToolsAndHistory savedToolsAndHistory = new SavedToolsAndHistory();
     private final McpCallHistory history = McpCallHistory.getInstance();
     private final McpToolRegistry registry = McpToolRegistry.getInstance();
 
@@ -55,13 +53,6 @@ public class InterruptibleToolHistoryTest
         history.clear();
         history.setRecordingEnabled(true);
         registry.clear();
-    }
-
-    @After
-    public void tearDown()
-    {
-        registry.clear();
-        history.clear();
     }
 
     @Test
@@ -304,7 +295,7 @@ public class InterruptibleToolHistoryTest
         assertEquals(1, history.size());
         McpCallRecord row = history.snapshot().get(0);
         assertEquals(BODY, row.getRequestJson());
-        assertEquals(call.output.toString(java.nio.charset.StandardCharsets.UTF_8), row.getResponseJson());
+        assertEquals(call.post.body(), row.getResponseJson());
         assertTrue(row.isInterrupted());
         assertTrue(JsonParser.parseString(row.getResponseJson()).getAsJsonObject()
             .getAsJsonObject("result").get("isError").getAsBoolean());
@@ -315,16 +306,15 @@ public class InterruptibleToolHistoryTest
     private final class Call implements AutoCloseable, McpCallHistory.HistoryListener
     {
         final McpServer server;
-        final HttpExchange exchange = mock(HttpExchange.class);
-        final ByteArrayOutputStream output = new ByteArrayOutputStream();
+        final MockedExchange post;
+        final HttpExchange exchange;
         final CountDownLatch entered = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
         final AtomicReference<Thread> worker = new AtomicReference<>();
-        final AtomicReference<String> response = new AtomicReference<>();
-        final AtomicReference<Throwable> failure = new AtomicReference<>();
+        /** The response body as it was when the call closed its exchange. */
+        final AtomicReference<String> response;
         /** Counted down when the call closes its exchange - the end of the HTTP request. */
-        final CountDownLatch closed = new CountDownLatch(1);
-        final Thread request;
+        final CountDownLatch closed;
         final String sessionId;
         int appended;
         int updated;
@@ -337,48 +327,27 @@ public class InterruptibleToolHistoryTest
         Call(McpServer server, boolean error, String text) throws Exception
         {
             this.server = server;
-            when(exchange.getResponseHeaders()).thenReturn(new Headers());
-            when(exchange.getResponseBody()).thenReturn(output);
             IMcpTool tool = mock(IMcpTool.class);
             when(tool.getName()).thenReturn(NAME);
             when(tool.getResponseType(anyMap())).thenReturn(IMcpTool.ResponseType.MARKDOWN);
             when(tool.execute(anyMap())).thenAnswer(invocation -> {
                 worker.set(Thread.currentThread());
                 entered.countDown();
-                assertTrue("Work was not released", release.await(10, TimeUnit.SECONDS));
+                assertTrue("Work was not released", release.await(GatedDispatcher.RELEASE_TIMEOUT_S, TimeUnit.SECONDS));
                 return error ? ToolResult.error(text).toJson() : text;
             });
             registry.register(tool);
             history.addListener(this);
-            McpProtocolHandler protocol = new McpProtocolHandler();
-            McpHttpHandler http = new McpHttpHandler(server, protocol,
-                new InterruptibleToolExecutor(server, protocol), false);
-            Headers headers = new Headers();
-            sessionId = http.getSessions().create(ClientCapabilities.ABSENT);
-            headers.add(McpConstants.HEADER_SESSION_ID, sessionId);
-            when(exchange.getRequestMethod()).thenReturn("POST");
-            when(exchange.getRequestHeaders()).thenReturn(headers);
-            when(exchange.getRequestBody()).thenReturn(new ByteArrayInputStream(BODY.getBytes(StandardCharsets.UTF_8)));
-            doAnswer(invocation -> {
-                response.set(output.toString(StandardCharsets.UTF_8));
-                closed.countDown();
-                return null;
-            }).when(exchange).close();
-            request = new Thread(() -> {
-                try
-                {
-                    http.handle(exchange);
-                }
-                catch (Throwable e)
-                {
-                    failure.set(e);
-                }
-            }, "test-history-request");
+            post = MockedExchange.post(MockedExchange.route(server, new McpProtocolHandler()), BODY);
+            exchange = post.exchange;
+            response = post.bodyAtClose;
+            closed = post.closed;
+            sessionId = post.sessionId;
         }
 
         void start() throws Exception
         {
-            request.start();
+            post.start();
             assertTrue("Tool did not start", entered.await(5, TimeUnit.SECONDS));
         }
 
@@ -395,10 +364,7 @@ public class InterruptibleToolHistoryTest
 
         void awaitRequest() throws Exception
         {
-            request.join(5000);
-            assertFalse("Dispatch did not return", request.isAlive());
-            assertNull(failure.get());
-            assertTrue("The call did not close its exchange", closed.await(5, TimeUnit.SECONDS));
+            post.awaitAnswer();
         }
 
         void finishWork() throws Exception
@@ -424,7 +390,7 @@ public class InterruptibleToolHistoryTest
         public void close() throws Exception
         {
             release.countDown();
-            request.join(5000);
+            post.join();
             if (worker.get() != null)
             {
                 worker.get().join(5000);

@@ -10,12 +10,8 @@ import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.Assume;
-import org.junit.Before;
-import org.junit.Rule;
 import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
 import com.ditrix.edt.mcp.server.McpServer;
-import com.ditrix.edt.mcp.server.ipc.EndpointRegistry;
 import com.ditrix.edt.mcp.server.ipc.HostShutdownClient;
 import com.ditrix.edt.mcp.server.ipc.PrivatePaths;
 
@@ -28,19 +24,8 @@ import com.ditrix.edt.mcp.server.ipc.PrivatePaths;
  * actually sent. It lives in this package because the listener constructor takes the server it
  * must arm, and that seam is package-private on purpose.
  */
-public class HostShutdownWireContractTest
+public class HostShutdownWireContractTest extends StdioTestSupport
 {
-    @Rule public TemporaryFolder temporary = new TemporaryFolder();
-
-    @Before public void secureTemporaryDirectory() throws Exception
-    { PrivatePaths.directory(temporary.getRoot().toPath()); }
-
-    private EndpointRegistry registry() throws Exception
-    {
-        return new EndpointRegistry(PrivatePaths.directory(temporary.newFolder().toPath()),
-            temporary.newFolder().toPath());
-    }
-
     private static PrintStream sink(ByteArrayOutputStream bytes)
     { return new PrintStream(bytes, true, StandardCharsets.UTF_8); }
 
@@ -89,26 +74,4 @@ public class HostShutdownWireContractTest
         }
     }
 
-    @Test public void aShutdownRequestWithAnIdIsAnsweredRatherThanIgnored() throws Exception
-    {
-        assumeUnixSockets();
-        var registry = registry();
-        var server = new McpServer();
-        var shutdowns = new java.util.concurrent.atomic.AtomicInteger();
-        server.setHostShutdown(completion -> shutdowns.incrementAndGet());
-        var frames = new java.util.concurrent.CopyOnWriteArrayList<String>();
-        try (var listener = new IpcListener(registry, "2.26.1", null, server);
-             var connection = new IpcConnection(server, new com.ditrix.edt.mcp.server.protocol.McpProtocolHandler(), frames::add))
-        {
-            connection.accept("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
-            connection.accept("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
-            connection.accept("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"notifications/host_shutdown\"}");
-            com.ditrix.edt.mcp.server.Poller.sees(() -> frames.size() >= 2, 5000);
-            assertEquals("An id must be answered, not left waiting", 2, frames.size());
-            var reply = com.google.gson.JsonParser.parseString(frames.get(1)).getAsJsonObject();
-            assertEquals(7, reply.get("id").getAsInt());
-            assertTrue("The answer is an error, because the method is a notification", reply.has("error"));
-            assertEquals("A request carrying an id must not start a shutdown", 0, shutdowns.get());
-        }
-    }
 }

@@ -91,14 +91,14 @@ public final class JsonUtils
      * Builds a JSON-RPC 2.0 error response.
      *
      * @param code the error code
-     * @param message the error message
+     * @param message the error message; see {@link com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse#errorEnvelope}
+     *            for a {@code null} one
      * @param requestId the request ID (can be null)
      * @return JSON-RPC error response string
      */
     public static String buildJsonRpcError(int code, String message, Object requestId)
     {
-        return com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.errorEnvelope(requestId, code,
-            message != null ? message : "Unknown error"); //$NON-NLS-1$
+        return com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.errorEnvelope(requestId, code, message);
     }
     
     /**

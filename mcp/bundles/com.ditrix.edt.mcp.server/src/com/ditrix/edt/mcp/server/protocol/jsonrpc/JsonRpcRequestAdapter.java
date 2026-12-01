@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
@@ -75,18 +76,18 @@ final class JsonRpcRequestAdapter extends TypeAdapter<JsonRpcRequest>
         {
             switch (in.nextName())
             {
-                case "jsonrpc": //$NON-NLS-1$
+                case McpKeys.JSONRPC:
                     request.setJsonrpc(string(in));
                     break;
-                case "id": //$NON-NLS-1$
+                case McpKeys.ID:
                     JsonElement token = JsonParser.parseReader(in);
                     request.setIdToken(token);
                     request.setId(exact(token));
                     break;
-                case "method": //$NON-NLS-1$
+                case McpKeys.METHOD:
                     request.setMethod(string(in));
                     break;
-                case "params": //$NON-NLS-1$
+                case McpKeys.PARAMS:
                     request.setParams(params(in));
                     break;
                 default:
@@ -110,12 +111,14 @@ final class JsonRpcRequestAdapter extends TypeAdapter<JsonRpcRequest>
         while (in.hasNext())
         {
             String name = in.nextName();
-            Object value = JsonRpcRequest.PARAM_REQUEST_ID.equals(name) ? exact(JsonParser.parseReader(in))
-                : VALUE.read(in);
-            if (params.put(name, value) != null)
+            // A member seen before is a duplicate whatever its first value was, a null included.
+            if (params.containsKey(name))
             {
                 throw new JsonSyntaxException("duplicate key: " + name); //$NON-NLS-1$
             }
+            Object value = JsonRpcRequest.PARAM_REQUEST_ID.equals(name) ? exact(JsonParser.parseReader(in))
+                : VALUE.read(in);
+            params.put(name, value);
         }
         in.endObject();
         return params;
@@ -145,7 +148,7 @@ final class JsonRpcRequestAdapter extends TypeAdapter<JsonRpcRequest>
         return VALUE.fromJsonTree(value);
     }
 
-    private static final String[] HEADER = { "jsonrpc", "id", "method" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    private static final String[] HEADER = { McpKeys.JSONRPC, McpKeys.ID, McpKeys.METHOD };
 
     /** See {@link JsonRpcRequest#headerOf}. */
     static JsonRpcRequest header(JsonObject message)
