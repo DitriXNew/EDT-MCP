@@ -3013,82 +3013,119 @@ public class WriteModuleSourceToolTest
         assertTrue(response, response.contains("warning: ") && response.contains("EDT cannot parse")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    /** A fixed answer of EDT's validation, for the response shape of #1067. */
+    /** A fixed answer of EDT's validation, for the response shape of #1067; counts what a call asks of it. */
+    private static final class FixedValidation implements ModuleMarkers.Environment
+    {
+        private final boolean validationFinishes;
+        int watchesOpened;
+        int watchesClosed;
+        /** Everything but the watch: probes, waits and reads. */
+        int asked;
+
+        FixedValidation(boolean validationFinishes)
+        {
+            this.validationFinishes = validationFinishes;
+        }
+
+        @Override
+        public boolean autoBuilding()
+        {
+            asked++;
+            return true;
+        }
+
+        @Override
+        public BuildUtils.Validation validation(String projectName)
+        {
+            asked++;
+            return BuildUtils.Validation.VALIDATED;
+        }
+
+        @Override
+        public BuildUtils.BuildWatch watchBuilds()
+        {
+            watchesOpened++;
+            return new BuildUtils.BuildWatch()
+            {
+                @Override
+                public BuildUtils.BuildWatch.Snapshot snapshot()
+                {
+                    return new BuildUtils.BuildWatch.Snapshot(0L, false, false);
+                }
+
+                @Override
+                public void close()
+                {
+                    watchesClosed++;
+                }
+            };
+        }
+
+        @Override
+        public BuildUtils.BuildWait awaitBuild(long timeoutMs)
+        {
+            asked++;
+            return BuildUtils.BuildWait.DRAINED;
+        }
+
+        @Override
+        public BuildUtils.DerivedDataState awaitDerivedData(String projectName, long timeoutMs)
+        {
+            asked++;
+            return validationFinishes ? BuildUtils.DerivedDataState.COMPUTED : BuildUtils.DerivedDataState.PENDING;
+        }
+
+        @Override
+        public List<ModuleMarkers.Entry> read(String projectName, String modulePath, long timeoutMs)
+        {
+            asked++;
+            return Arrays.asList(new ModuleMarkers.Entry(
+                com._1c.g5.v8.dt.validation.marker.MarkerSeverity.MINOR, "doc-comment-type", "msg", 4)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        @Override
+        public boolean checksDisabled()
+        {
+            return false;
+        }
+    }
+
     private static ModuleMarkers.Report markersReport(boolean validationFinishes)
     {
-        ModuleMarkers.Environment env = new ModuleMarkers.Environment()
-        {
-            @Override
-            public boolean autoBuilding()
-            {
-                return true;
-            }
-
-            @Override
-            public BuildUtils.Validation validation(String projectName)
-            {
-                return BuildUtils.Validation.VALIDATED;
-            }
-
-            @Override
-            public BuildUtils.BuildWatch watchBuilds()
-            {
-                return new BuildUtils.BuildWatch()
-                {
-                    @Override
-                    public long events()
-                    {
-                        return 0L;
-                    }
-
-                    @Override
-                    public boolean buildFailed()
-                    {
-                        return false;
-                    }
-
-                    @Override
-                    public boolean buildUnfinished()
-                    {
-                        return false;
-                    }
-
-                    @Override
-                    public void close()
-                    {
-                        // Nothing to stop.
-                    }
-                };
-            }
-
-            @Override
-            public BuildUtils.BuildWait awaitBuild(long timeoutMs)
-            {
-                return BuildUtils.BuildWait.DRAINED;
-            }
-
-            @Override
-            public boolean awaitDerivedData(String projectName, long timeoutMs)
-            {
-                return validationFinishes;
-            }
-
-            @Override
-            public List<ModuleMarkers.Entry> read(String projectName, String modulePath, long timeoutMs)
-            {
-                return Arrays.asList(new ModuleMarkers.Entry(
-                    com._1c.g5.v8.dt.validation.marker.MarkerSeverity.MINOR, "doc-comment-type", "msg", 4)); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-
-            @Override
-            public boolean checksDisabled()
-            {
-                return false;
-            }
-        };
         // A module that did not exist: its baseline is empty, and the one marker read below is the closing one.
-        return ModuleMarkers.Observation.open(env, "P", "CommonModules/OK/Module.bsl", false, () -> 1L) //$NON-NLS-1$ //$NON-NLS-2$
-            .report(10_000L, () -> true);
+        ModuleMarkers.Observation observation = ModuleMarkers.Observation.open(new FixedValidation(validationFinishes));
+        observation.takeBaseline("P", "CommonModules/OK/Module.bsl", false, () -> 1L); //$NON-NLS-1$ //$NON-NLS-2$
+        return observation.report(10_000L, () -> true);
+    }
+
+    @Test
+    public void testTheBuildWatchIsOpenedBeforeAnyCheckOfTheCallAndClosedWhenItIsRefused()
+    {
+        // Codex 4749840539: the watch used to be opened after the first plan, so a call refused earlier opened
+        // none, and a build that failed while the plan ran was not on record. It is the first thing a call does:
+        // even one refused by the very first argument check has opened it - and closed it again.
+        FixedValidation env = new FixedValidation(true);
+        String refused = new WriteModuleSourceTool(env).execute(Map.of());
+        assertTrue(refused, refused.contains("projectName is required")); //$NON-NLS-1$
+        assertEquals("opened before the arguments were checked", 1, env.watchesOpened); //$NON-NLS-1$
+        assertEquals("closed on the refusal", 1, env.watchesClosed); //$NON-NLS-1$
+        assertEquals("a refused call probes, waits for and reads nothing", 0, env.asked); //$NON-NLS-1$
+        // A call that reports no markers watches nothing: awaitMarkers=false, deleteModule, the SWT thread.
+        new WriteModuleSourceTool(env).execute(Map.of("awaitMarkers", "false")); //$NON-NLS-1$ //$NON-NLS-2$
+        new WriteModuleSourceTool(env).execute(Map.of("projectName", "Probe", //$NON-NLS-1$ //$NON-NLS-2$
+            "modulePath", "Catalogs/X/ObjectModule.bsl", "mode", "deleteModule")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals(1, env.watchesOpened);
+        assertTrue(WriteModuleSourceTool.observesMarkers(true, false, false));
+        assertFalse(WriteModuleSourceTool.observesMarkers(false, false, false));
+        assertFalse(WriteModuleSourceTool.observesMarkers(true, true, false));
+        assertFalse(WriteModuleSourceTool.observesMarkers(true, false, true));
+        // A later refusal - the project does not exist - is the same.
+        String noProject = new WriteModuleSourceTool(env).execute(Map.of("projectName", "NoSuchProject1067", //$NON-NLS-1$ //$NON-NLS-2$
+            "modulePath", "CommonModules/OK/Module.bsl", "mode", "append", "source", "// x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertTrue(noProject, noProject.contains("Project not found")); //$NON-NLS-1$
+        assertEquals(2, env.watchesOpened);
+        assertEquals(2, env.watchesClosed);
+        assertEquals("a refused call probes, waits for and reads nothing", 0, env.asked); //$NON-NLS-1$
     }
 
     @Test

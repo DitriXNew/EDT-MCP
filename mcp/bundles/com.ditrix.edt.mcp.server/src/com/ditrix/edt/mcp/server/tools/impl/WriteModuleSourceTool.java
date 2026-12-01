@@ -102,6 +102,26 @@ public class WriteModuleSourceTool implements IMcpTool
     /** UTF-8 BOM bytes */
     private static final byte[] UTF8_BOM = { (byte)0xEF, (byte)0xBB, (byte)0xBF };
 
+    /** The platform calls of the marker observation (#1067); only a test replaces them. */
+    private final ModuleMarkers.Environment markerEnvironment;
+
+    /** The tool over the live EDT. */
+    public WriteModuleSourceTool()
+    {
+        this(ModuleMarkers.PLATFORM);
+    }
+
+    /**
+     * The tool over any platform seam of the marker observation; package-visible so a test can see what a call
+     * watches, and when.
+     *
+     * @param markerEnvironment the platform calls of the marker observation
+     */
+    WriteModuleSourceTool(ModuleMarkers.Environment markerEnvironment)
+    {
+        this.markerEnvironment = markerEnvironment;
+    }
+
     @Override
     public String getName()
     {
@@ -199,6 +219,42 @@ public class WriteModuleSourceTool implements IMcpTool
         // 1. Extract and default the request parameters.
         WriteRequest req = WriteRequest.from(params);
 
+        // The module's markers (#1067) come from ONE observation of the workspace build, and its build watch is
+        // opened HERE - before the arguments are checked, the project resolved, the module read or the write
+        // planned. A save whose build is scheduled and ends canceled or failed while those run has left the queue
+        // by the time the markers before the write are read; only a watch that was already listening has it on
+        // record. Opening only starts to listen: nothing is waited for or read until the refusals have passed.
+        ModuleMarkers.Observation markers = observesMarkers(req.awaitMarkers, req.isDeleteModule(), onUiThread())
+            ? ModuleMarkers.Observation.open(markerEnvironment)
+            : ModuleMarkers.Observation.unobserved();
+        try
+        {
+            return executeObserved(params, req, markers);
+        }
+        finally
+        {
+            // The report closes the observation itself; a refusal at any step, a failed write and a failed
+            // adopted-module step never reach it and end here.
+            markers.close();
+        }
+    }
+
+    /**
+     * Whether a call observes the workspace build for its marker report: not with {@code awaitMarkers=false}, not
+     * for {@code deleteModule} (it reports no markers) and not on the SWT thread (nothing may wait there).
+     */
+    static boolean observesMarkers(boolean awaitMarkers, boolean deleteModule, boolean uiThread)
+    {
+        return awaitMarkers && !deleteModule && !uiThread;
+    }
+
+    /**
+     * {@link #execute} once the marker observation is open: every step from the argument checks to the response.
+     *
+     * @param markers the open marker observation, or the unobserved one; {@link #execute} closes it
+     */
+    private String executeObserved(Map<String, String> params, WriteRequest req, ModuleMarkers.Observation markers)
+    {
         // 2. Validate required parameters
         String argError = validateWriteArguments(params, req);
         if (argError != null)
@@ -285,7 +341,7 @@ public class WriteModuleSourceTool implements IMcpTool
             }
 
             return writeModule(req, file, fileExists, root.scope(), mutationEntered, mutationCommitted,
-                writtenHash);
+                writtenHash, markers);
         }
         catch (Exception e)
         {
@@ -572,15 +628,16 @@ public class WriteModuleSourceTool implements IMcpTool
      * @param file the resolved module file
      * @param fileExists whether {@code file} already exists on disk
      * @param scope the project's metadata root, for the adopted-module step after the write
+     * @param markers the marker observation, open since the call began, or the unobserved one
      * @return the success response, or a ready {@link ToolResult#error} JSON payload from a
      *         guard (returned verbatim) — the same value in the same case as the inline flow; once
      *         the text is written, a failed adopted-module step answers instead with a
      *         {@link ToolResult#errorAfterMutation} payload ({@code mutationCommitted:true}), see
      *         {@link #finishWrite}
      */
-    private String writeModule(WriteRequest req, IFile file, boolean fileExists, MetadataScope scope,
-        AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash)
-        throws Exception
+    private String writeModule(WriteRequest req, IFile file, boolean fileExists, MetadataScope scope, // NOSONAR the facts of execute, passed on unchanged
+        AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash,
+        ModuleMarkers.Observation markers) throws Exception
     {
         // Normalize source: \r\n -> \n (same point and order as the inline try block,
         // i.e. AFTER validateWriteArguments measured the raw length).
@@ -610,38 +667,25 @@ public class WriteModuleSourceTool implements IMcpTool
             return plan.error;
         }
 
-        // The module's markers (#1067) come from ONE observation of the workspace build, open from here - before
-        // its first probe - until the final marker read. Everything that can wait is done before any rule is
-        // taken: a build or validation an earlier save left behind is waited for (bounded; the build needs the
-        // workspace lock) and the markers before the write, the base of newMarkers, are read (bounded, on a job of
-        // its own). Under the modify rule the baseline is only CONFIRMED, without waiting: when the module or the
-        // workspace moved since the read it is unknown and newMarkers is not offered. On the SWT thread, and
-        // with awaitMarkers=false, nothing is watched, read or waited for at all.
-        ModuleMarkers.Observation markers = req.awaitMarkers && !onUiThread()
-            ? ModuleMarkers.Observation.open(ModuleMarkers.PLATFORM, req.projectName, req.modulePath, fileExists,
-                () -> synchronizedStamp(file))
-            : ModuleMarkers.Observation.unobserved();
-        try
-        {
-            return writePlanned(req, file, fileExists, scope, mutationEntered, mutationCommitted, writtenHash, plan,
-                charFix.summary(), markers);
-        }
-        finally
-        {
-            // The report closes the observation itself; a refused or failed write, and a failed adopted-module
-            // step, never reach it.
-            markers.close();
-        }
+        // The refusals have passed, so the marker observation - listening since the call began - takes its
+        // baseline now. Everything that can wait is done here, before any rule is taken: a build or validation an
+        // earlier save left behind is waited for (bounded; the build needs the workspace lock) and the markers
+        // before the write, the base of newMarkers, are read (bounded, on a job of its own). Under the modify rule
+        // the baseline is only CONFIRMED, without waiting: when the module or the workspace moved since the read
+        // it is unknown and newMarkers is not offered. On the SWT thread, and with awaitMarkers=false, nothing is
+        // watched, read or waited for at all.
+        markers.takeBaseline(req.projectName, req.modulePath, fileExists, () -> synchronizedStamp(file));
+        return writePlanned(req, file, fileExists, scope, mutationEntered, mutationCommitted, writtenHash, plan,
+            charFix.summary(), markers);
     }
 
     /**
-     * The rest of {@link #writeModule} once the first plan has passed and the marker observation is open: the
+     * The rest of {@link #writeModule} once the first plan has passed and the marker baseline is taken: the
      * write itself - for an existing module a compare-and-write under the file's modify rule - and the response.
-     * Split off only so that the observation is closed on every path out of it.
      *
      * @param firstPlan the plan computed before any lock was taken
      * @param normalizedCharacters the summary of the look-alike characters normalized in the incoming source
-     * @param markers the open marker observation, or the unobserved one
+     * @param markers the open marker observation with its baseline taken, or the unobserved one
      * @return what {@link #writeModule} returns
      */
     private String writePlanned(WriteRequest req, IFile file, boolean fileExists, MetadataScope scope, // NOSONAR the facts of writeModule, passed on unchanged

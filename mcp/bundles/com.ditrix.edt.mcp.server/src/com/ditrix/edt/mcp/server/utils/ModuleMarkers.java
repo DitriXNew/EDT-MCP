@@ -63,8 +63,8 @@ public final class ModuleMarkers
     public static final String KEY_SKIPPED = "markersSkipped"; //$NON-NLS-1$
 
     /**
-     * The most {@link Observation#open} waits for a build or validation still ahead of the baseline: half of the
-     * marker budget, so the closing wait after the write keeps its own full budget.
+     * The most {@link Observation#takeBaseline} waits for a build or validation still ahead of the baseline: half
+     * of the marker budget, so the closing wait after the write keeps its own full budget.
      */
     private static final long BASELINE_SETTLE_MS = WrittenObjectMarkers.VALIDATION_BUDGET_MS / 2;
 
@@ -173,7 +173,8 @@ public final class ModuleMarkers
         BuildUtils.Validation validation(String projectName);
 
         /**
-         * Opens the watch on the workspace build that an {@link Observation} keeps for the whole call.
+         * Opens the watch on the workspace build that an {@link Observation} keeps for the whole call. It only
+         * starts to listen: it never waits and reads nothing of the project.
          *
          * @return the open watch; the caller closes it
          */
@@ -183,7 +184,9 @@ public final class ModuleMarkers
          * Waits, bounded, for the workspace build the write scheduled.
          *
          * @param timeoutMs the deadline
-         * @return how the wait ended
+         * @return how the wait ended: {@link BuildUtils.BuildWait#DRAINED} when no build is pending,
+         *         {@link BuildUtils.BuildWait#TIMED_OUT} only when the deadline passed first; every other answer
+         *         (failed, suspended, interrupted, {@code null}) is a wait that could not establish either
          */
         BuildUtils.BuildWait awaitBuild(long timeoutMs);
 
@@ -193,29 +196,13 @@ public final class ModuleMarkers
          *
          * @param projectName the project
          * @param timeoutMs the deadline
-         * @return {@code true} only when the project's derived data completed
+         * @return {@link BuildUtils.DerivedDataState#COMPUTED} only when the project's derived data completed;
+         *         {@link BuildUtils.DerivedDataState#PENDING} only when the deadline passed first (or an earlier
+         *         wait for the project is still out); {@link BuildUtils.DerivedDataState#UNOBSERVABLE} when the
+         *         wait could not be made - the project or a service is gone, the platform call threw. An
+         *         implementation that throws, or answers {@code null}, is read as the last
          */
-        boolean awaitDerivedData(String projectName, long timeoutMs);
-
-        /**
-         * Waits, bounded, until no workspace build is pending and the project's derived data is complete: the
-         * state a baseline can be taken in. One budget covers both waits; reuses {@link #awaitBuild} and
-         * {@link #awaitDerivedData}.
-         *
-         * @param projectName the project
-         * @param timeoutMs the deadline for both waits together
-         * @return {@code true} only when the build drained and the derived data completed within the deadline
-         */
-        default boolean awaitQuiet(String projectName, long timeoutMs)
-        {
-            long deadlineAtMs = nowMs() + timeoutMs;
-            if (awaitBuild(timeoutMs) != BuildUtils.BuildWait.DRAINED)
-            {
-                return false;
-            }
-            long remainingMs = deadlineAtMs - nowMs();
-            return remainingMs >= MIN_USEFUL_WAIT_MS && awaitDerivedData(projectName, remainingMs);
-        }
+        BuildUtils.DerivedDataState awaitDerivedData(String projectName, long timeoutMs);
 
         /**
          * Reads the module's markers, bounded: a complete pass over the project's markers, filtered by the
@@ -330,23 +317,26 @@ public final class ModuleMarkers
     }
 
     /**
-     * ONE observation of the workspace build around ONE module write: opened before the first probe of the call,
-     * closed after the final marker read. Every statement the report makes about build and validation state is
-     * taken from it; there is no second mechanism beside it.
+     * ONE observation of the workspace build around ONE module write. Its build watch is opened as the FIRST thing
+     * the call does - before the request is checked, the module read or the write planned - and closed after the
+     * final marker read, or when the call is refused or fails. Every statement the report makes about build and
+     * validation state is taken from it; there is no second mechanism beside it.
      * <p>
      * <b>What is observed.</b> A {@link BuildUtils.BuildWatch} counts every state change of a workspace build job
      * for the whole call (Eclipse schedules one at the end of EVERY top-level workspace operation, so every
-     * completed save shows), remembers a build that ended canceled or failed, and knows of a build it saw moving
-     * whether its end has been notified. On top of it the validated state of the project is PROVEN the same way
-     * before the write and after it:
+     * completed save shows), remembers a build that ended canceled or failed, and knows of every build that was in
+     * the queue at the opening or entered it since whether its end has been notified. The observation always asks
+     * it for the three together, in one {@link BuildUtils.BuildWatch#snapshot}, which no notification can fall into
+     * the middle of. On top of it the validated state of the project is PROVEN the same way before the write and
+     * after it:
      * <ol>
      * <li>take the watch's event count - the mark;
      * <li>probe, without waiting, that no build is pending and the derived data is idle and fully computed. Only
      * {@link BuildUtils.Validation#VALIDATED} counts; a probe that could not be asked is
      * {@link BuildUtils.Validation#UNKNOWN} and is never waited on and asked again;
      * <li>read the module's markers completely;
-     * <li>probe once more, and find the event count still at the mark, no build with its end still to be notified,
-     * and no failed build on record.
+     * <li>probe once more, then take ONE snapshot of the watch and find in it the event count still at the mark, no
+     * build with its end still to be notified, and no failed build on record.
      * </ol>
      * A build that is not in the queue at step 2 has to be scheduled before it can start, and the job manager
      * delivers that notification before it lets the job start (see {@link BuildUtils#watchWorkspaceBuild}): an
@@ -354,10 +344,12 @@ public final class ModuleMarkers
      * <p>
      * <b>The intervals of the call</b>, by what a build event in each of them means:
      * <ol>
-     * <li><i>From the opening to the baseline mark.</i> When the first probe finds the project validated, the mark
-     * was taken right at the opening and this interval is empty. Otherwise it is the bounded wait for the build
-     * and validation an earlier save left behind: events are expected, the wait has to end successfully, and the
-     * proof starts after it.
+     * <li><i>From the opening to the baseline mark</i> ({@link #open} to {@link #takeBaseline}): the request is
+     * checked, the module read and the write planned; then, when the first probe finds a build or validation an
+     * earlier save left behind, the bounded wait for it. Build events are expected here - they belong to saves made
+     * before the write - and cost nothing by themselves. But the wait has to end successfully, and a build that
+     * ended canceled or failed in this interval, or whose end is still to be notified at the mark, makes the
+     * baseline unknown: what it should have validated was not. The proof starts at the mark.
      * <li><i>From the baseline mark to the write</i> ({@link #confirmBaseline}, under the modify rule, right before
      * the file is written). Any event, a build that failed or whose end is still to be notified, a module file
      * that changed or is out of sync with the disk, or a probe other than {@code VALIDATED} makes the baseline
@@ -365,23 +357,41 @@ public final class ModuleMarkers
      * <li><i>From the write to the closing mark</i> (the mark of the last closing pass). The build this write
      * requested: events are expected.
      * <li><i>From the closing mark to the end of the final marker read.</i> Any event, or EDT found busy again,
-     * means the list just read may predate a build. The pass (wait, mark, probe, read, probe) is repeated while
-     * passes and budget are left; when they run out the report is {@code markersIncomplete} with
-     * {@code validationPending}. A failed build on record, a probe that could not be asked and a module that no
-     * longer holds the written text make it {@code markersIncomplete} with {@code validationUnobservable}.
+     * means the list just read may predate a build. The pass (wait, mark, probe, read, probe, snapshot) is repeated
+     * while passes and budget are left; when they run out the report is {@code markersIncomplete} with
+     * {@code validationPending}. A failed build that stands on record, a wait or a probe that could not be made
+     * and a module that no longer holds the written text make it {@code markersIncomplete} with
+     * {@code validationUnobservable}.
      * </ol>
+     * <b>Three answers, never two.</b> Everything the observation asks has three answers - yes, not yet, could not
+     * be asked - and the third never reads as either of the others:
+     * <ul>
+     * <li>the probe: {@link BuildUtils.Validation}; one that throws or answers nothing is {@code UNKNOWN};
+     * <li>the build wait: {@link BuildUtils.BuildWait}; only {@code TIMED_OUT} is "not yet" - failed, suspended,
+     * interrupted, thrown and {@code null} could not establish either;
+     * <li>the derived-data wait: {@link BuildUtils.DerivedDataState}; a project or service that is gone and a
+     * platform call that threw are {@code UNOBSERVABLE}, only a deadline that passed is {@code PENDING};
+     * <li>the marker read: read, timed out ({@link WrittenObjectMarkers.ReadTimedOut}), or threw;
+     * <li>the module file's revision: a stamp, or negative / thrown when it cannot vouch for the text;
+     * <li>the auto-build setting and the checks switch: on, off, or thrown;
+     * <li>the watch: a snapshot, or none when it could not be opened or read.
+     * </ul>
+     * Before the write "not yet" and "could not be asked" both leave the baseline unknown. After it "not yet" is
+     * {@code validationPending} and "could not be asked" {@code validationUnobservable} ({@code readFailed} for a
+     * marker read that threw); neither is ever a complete report.
+     * <p>
      * <b>What is guaranteed.</b> A known baseline and a complete report are each a marker list read while the
      * project was proven validated, with no build job moving around the read. Between the two proofs the module
      * file was changed by this write only (its modification stamp up to the write, its content hash after). No
-     * build that ended canceled or failed while the observation was open stands behind either list. Whatever could
-     * not be established - an exception, a timeout, a missing service - is an unknown baseline or an incomplete
-     * report, never "no markers".
+     * build that ended canceled or failed while the observation was open - from the first moment of the call -
+     * stands behind either list. Whatever could not be established - an exception, a timeout, a missing service -
+     * is an unknown baseline or an incomplete report, never "no markers".
      * <p>
      * <b>What is not guaranteed, and why the platform gives no more.</b>
      * <ul>
-     * <li>A build that had left the queue BEFORE the observation opened and ended canceled or failed: a finished
-     * job leaves nothing in the queue, and {@code AutoBuildJob} keeps its "build still needed" flag private. Every
-     * build that moves while the observation is open is on its record, with its outcome.
+     * <li>A build that had left the queue BEFORE the call began and ended canceled or failed: a finished job leaves
+     * nothing in the queue, and {@code AutoBuildJob} keeps its "build still needed" flag private. Every build that
+     * is in the queue when the call begins, or moves during it, is on the observation's record, with its outcome.
      * <li>Whose change a build validates. Every save ends in the same workspace auto-build job, so the save of
      * ANOTHER file is validated together with this write when its workspace operation is still in flight at the
      * write (it has changed its file but requests its build only after it released its rule, in
@@ -398,8 +408,10 @@ public final class ModuleMarkers
      * <li>A change made outside Eclipse, with no workspace operation and no build: only the module file itself is
      * checked for being in sync with the disk.
      * </ul>
-     * Under the modify rule nothing waits: {@link #confirmBaseline} asks the watch, the file's revision and the
-     * probe, and neither joins a job nor reads markers, so a save of the file is never held up by this report.
+     * <b>Where it waits.</b> {@link #open} only starts to listen. {@link #takeBaseline} waits and reads, bounded,
+     * BEFORE the write's modify rule is taken; {@link #report} waits and reads after the rule was released. Under
+     * the rule nothing waits: {@link #confirmBaseline} asks the file's revision, the probe and the watch, and
+     * neither joins a job nor reads markers, so a save of the file is never held up by this report.
      */
     public static final class Observation implements AutoCloseable
     {
@@ -422,6 +434,19 @@ public final class ModuleMarkers
             UNOBSERVABLE
         }
 
+        /** What one snapshot of the build watch says against a mark. */
+        private enum Activity
+        {
+            /** The count is at the mark, no build is unfinished and none has failed. */
+            QUIET,
+            /** A build job changed state since the mark, or one has its end still to be notified. */
+            MOVED,
+            /** Nothing moved since the mark, and a build that ended canceled or failed is on record. */
+            FAILED,
+            /** There is no watch, or it could not be read. */
+            UNKNOWN
+        }
+
         /** One marker read after the write: the list, or why there is none. */
         private static final class Reading
         {
@@ -440,9 +465,9 @@ public final class ModuleMarkers
         }
 
         private final Environment env;
-        private final String projectName;
-        private final String modulePath;
-        private final LongSupplier revision;
+        private String projectName;
+        private String modulePath;
+        private LongSupplier revision;
         /** The one build watch of the call, open from {@link #open} until {@link #close}. */
         private BuildUtils.BuildWatch watch;
         /** The watch's event count taken before the probe that proved the state the baseline was read in. */
@@ -455,12 +480,9 @@ public final class ModuleMarkers
         /** The marker read of the latest closing pass. */
         private Reading closingRead;
 
-        private Observation(Environment env, String projectName, String modulePath, LongSupplier revision)
+        private Observation(Environment env)
         {
             this.env = env;
-            this.projectName = projectName;
-            this.modulePath = modulePath;
-            this.revision = revision;
         }
 
         /**
@@ -471,41 +493,69 @@ public final class ModuleMarkers
          */
         public static Observation unobserved()
         {
-            return new Observation(null, null, null, null);
+            return new Observation(null);
         }
 
         /**
-         * Opens the build watch - first of all, before anything is probed - and takes the baseline: lets a build or
-         * validation an earlier save left behind finish (at most half of the marker budget), then reads the
-         * module's markers (one bounded read). Call it BEFORE the write's modify rule is taken: a build needs the
-         * workspace lock, and the read joins a job. A module that does not exist yet has no markers and needs none
-         * of it. Never throws.
+         * Opens the build watch, and nothing else: it starts to listen to the job manager, waits for nothing and
+         * reads nothing of the project. Call it as the FIRST thing a write call does - before the request is
+         * checked, before the module is read and the write planned: a build that is scheduled and ends canceled or
+         * failed while those run has left the queue by the time the baseline is taken, and only a watch that was
+         * already listening has it on record. Never throws: a watch that could not be opened leaves the baseline
+         * unknown and the report {@code validationUnobservable}.
          *
          * @param env the platform seam
+         * @return the open observation; the caller closes it on every path - {@link #close} is idempotent, and
+         *         {@link #report} closes it too
+         */
+        public static Observation open(Environment env)
+        {
+            Observation observation = new Observation(env);
+            try
+            {
+                observation.watch = env.watchBuilds();
+            }
+            catch (RuntimeException e)
+            {
+                Activator.logWarning("Could not watch the workspace build for a module write: " + e); //$NON-NLS-1$
+            }
+            return observation;
+        }
+
+        /**
+         * Takes the baseline, once the call's refusals have passed: lets a build or validation an earlier save
+         * left behind finish (at most half of the marker budget), then reads the module's markers (one bounded
+         * read). Call it BEFORE the write's modify rule is taken: a build needs the workspace lock, and the read
+         * joins a job. A module that does not exist yet has no markers and needs none of it. Never throws.
+         * <p>
+         * The baseline of an existing module stays unknown until {@link #confirmBaseline} passes.
+         *
          * @param projectName the project
          * @param modulePath the src/-relative module path
          * @param moduleExists whether the module file exists now
          * @param revision a non-blocking probe of the module file's revision as the workspace knows it (its
          *        modification stamp); negative when it cannot vouch for the text on disk (the file is out of
          *        sync with it)
-         * @return the open observation; the caller closes it on every path that does not end in {@link #report}.
-         *         The baseline of an existing module stays unknown until {@link #confirmBaseline} passes
          */
-        public static Observation open(Environment env, String projectName, String modulePath, boolean moduleExists,
-            LongSupplier revision)
+        public void takeBaseline(String projectName, String modulePath, boolean moduleExists, LongSupplier revision)
         {
-            Observation observation = new Observation(env, projectName, modulePath, revision);
+            if (env == null)
+            {
+                return;
+            }
+            this.projectName = projectName;
+            this.modulePath = modulePath;
+            this.revision = revision;
+            baseline = null;
             try
             {
-                observation.watch = env.watchBuilds();
-                observation.baseline = moduleExists ? observation.settleAndRead() : Collections.<Entry> emptyList();
+                baseline = moduleExists ? settleAndRead() : Collections.<Entry> emptyList();
             }
             catch (RuntimeException e)
             {
                 Activator.logWarning("Could not read the markers of " + modulePath + " before the write: " + e); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            observation.unconfirmed = moduleExists && observation.baseline != null;
-            return observation;
+            unconfirmed = moduleExists && baseline != null;
         }
 
         /** The baseline's settle, proof and read; {@code null} when one of them was not established. */
@@ -516,19 +566,33 @@ public final class ModuleMarkers
                 return unknownBecause("Eclipse automatic build is off, so earlier saves were not validated"); //$NON-NLS-1$
             }
             // The mark precedes the probe that vouches for it, so a build that is scheduled and has finished between
-            // the two is counted. One that failed before the mark is on the watch's record, checked below.
-            baselineMark = watch.events();
+            // the two is counted. One that failed before the mark - since the call began - is on the watch's
+            // record, checked below.
+            BuildUtils.BuildWatch.Snapshot marked = watchNow();
+            if (marked == null)
+            {
+                return unknownBecause("the workspace build could not be watched"); //$NON-NLS-1$
+            }
+            baselineMark = marked.events();
             BuildUtils.Validation state = probe();
             if (state == BuildUtils.Validation.PENDING)
             {
-                if (!env.awaitQuiet(projectName, BASELINE_SETTLE_MS))
+                Pass stopped = awaitBuildAndDerivedData(nowMs() + BASELINE_SETTLE_MS);
+                if (stopped != null)
                 {
                     // Not probed again: a build that failed has left the queue, and the derived data it never fed
                     // still reads idle and fully computed.
-                    return unknownBecause("the build or validation of an earlier save did not finish successfully"); //$NON-NLS-1$
+                    return unknownBecause(stopped == Pass.PENDING
+                        ? "the build or validation of an earlier save did not finish in time" //$NON-NLS-1$
+                        : "the build of an earlier save failed, or its validation could not be waited for"); //$NON-NLS-1$
                 }
                 // The events of the wait belong to the earlier save: the proof starts after them.
-                baselineMark = watch.events();
+                marked = watchNow();
+                if (marked == null)
+                {
+                    return unknownBecause("the workspace build could not be watched"); //$NON-NLS-1$
+                }
+                baselineMark = marked.events();
                 state = probe();
             }
             if (state != BuildUtils.Validation.VALIDATED)
@@ -537,11 +601,10 @@ public final class ModuleMarkers
                 return unknownBecause(state == BuildUtils.Validation.PENDING ? "EDT is still validating the project" //$NON-NLS-1$
                     : "the validation state could not be asked"); //$NON-NLS-1$
             }
-            // In this order: the watch records an outcome before it takes the build off its unfinished ones.
-            if (watch.buildUnfinished() || watch.buildFailed())
+            if (activitySince(baselineMark) != Activity.QUIET)
             {
-                return unknownBecause("a workspace build ended canceled or failed during the call, or its end " //$NON-NLS-1$
-                    + "was not notified yet"); //$NON-NLS-1$
+                return unknownBecause("a workspace build ended canceled or failed during the call, its end was " //$NON-NLS-1$
+                    + "not notified yet, or one moved right after the probe"); //$NON-NLS-1$
             }
             revisionAtRead = revision.getAsLong();
             if (revisionAtRead < 0)
@@ -554,10 +617,10 @@ public final class ModuleMarkers
         /**
          * Closes the proof of the baseline, under the write's modify rule, after the write's final plan has passed
          * and immediately before the file is written: the rule excludes other workspace writers, so nothing can
-         * land between this and the write. Non-blocking: it asks the file's revision, the validation probe and the
-         * build watch, and never waits, joins a job or reads markers. When anything moved since the baseline mark
-         * the baseline becomes unknown. A baseline that is already final (unknown, or of a new module) is left as
-         * it is. Never throws.
+         * land between this and the write. Non-blocking: it asks the file's revision, the validation probe and -
+         * last, in one snapshot - the build watch, and never waits, joins a job or reads markers. When anything
+         * moved since the baseline mark the baseline becomes unknown. A baseline that is already final (unknown,
+         * or of a new module) is left as it is. Never throws.
          */
         public void confirmBaseline()
         {
@@ -570,7 +633,7 @@ public final class ModuleMarkers
             try
             {
                 unmoved = revision.getAsLong() == revisionAtRead && probe() == BuildUtils.Validation.VALIDATED
-                    && quietSince(baselineMark);
+                    && activitySince(baselineMark) == Activity.QUIET;
             }
             catch (RuntimeException e)
             {
@@ -649,6 +712,12 @@ public final class ModuleMarkers
                 }
                 while (outcome == Pass.MOVED && passes < MAX_CLOSING_PASSES
                     && deadlineAtMs - nowMs() >= MIN_USEFUL_WAIT_MS);
+                if ((outcome == Pass.MOVED || outcome == Pass.PENDING) && failedBuildStands())
+                {
+                    // The passes or the budget ran out while something else kept moving, but a build that failed
+                    // is not coming back by itself: more time would not have made this list complete.
+                    outcome = Pass.UNOBSERVABLE;
+                }
             }
             Reading reading = closingRead;
             // A read that timed out: the model is busy, the list is not known, not "empty". Builds that kept
@@ -662,7 +731,18 @@ public final class ModuleMarkers
                 unobservable = true;
                 Activator.logInfo("The module " + modulePath + " changed after the write: markers not attributed"); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            Reason reason = reasonOf(reading.failed, autoBuildOff, unobservable, pending, safeChecksDisabled(env));
+            boolean checksDisabled = false;
+            try
+            {
+                checksDisabled = env.checksDisabled();
+            }
+            catch (RuntimeException e)
+            {
+                // Fail closed: whether the checks ran at all is not known, so the list is not confirmed complete.
+                unobservable = true;
+                Activator.logWarning("Could not read whether project checks are disabled: " + e); //$NON-NLS-1$
+            }
+            Reason reason = reasonOf(reading.failed, autoBuildOff, unobservable, pending, checksDisabled);
             List<Entry> before = baseline();
             List<Entry> added =
                 before == null || !reading.known || !sameRevision ? null : newEntries(before, reading.entries);
@@ -675,18 +755,19 @@ public final class ModuleMarkers
 
         /**
          * One closing pass: the two bounded waits, then the proof - the mark, the probe, the marker read, the
-         * probe again and the watch. The markers are read on every path, so an unfinished validation still reports
-         * what is seen so far.
+         * probe again and one snapshot of the watch. The markers are read on every path, so an unfinished
+         * validation still reports what is seen so far.
          */
         private Pass closingPass(long deadlineAtMs)
         {
             Pass stopped = awaitBuildAndDerivedData(deadlineAtMs);
-            if (stopped != null || watch == null)
+            BuildUtils.BuildWatch.Snapshot marked = stopped == null ? watchNow() : null;
+            if (marked == null)
             {
                 closingRead = read(deadlineAtMs);
                 return stopped != null ? stopped : Pass.UNOBSERVABLE;
             }
-            long mark = watch.events();
+            long mark = marked.events();
             BuildUtils.Validation before = probe();
             closingRead = read(deadlineAtMs);
             BuildUtils.Validation after = before == BuildUtils.Validation.VALIDATED ? probe() : before;
@@ -694,36 +775,48 @@ public final class ModuleMarkers
             {
                 return Pass.UNOBSERVABLE;
             }
-            // A build whose end is still to be notified counts as moving: its outcome is not on record yet. The
-            // unfinished mark is read BEFORE the count: the watch counts a completion before clearing that mark, so
-            // a build ending between the two reads is seen by one of them.
-            boolean moved = watch.buildUnfinished() || watch.events() != mark;
-            if (!moved && watch.buildFailed())
+            // Last of all, and in one snapshot: whatever the job manager notified before it is in it. A build
+            // whose end is still to be notified counts as moving - its outcome is not on record yet.
+            Activity activity = activitySince(mark);
+            if (activity == Activity.FAILED || activity == Activity.UNKNOWN)
             {
                 // The build that failed is not coming back by itself: nothing has moved since the mark.
                 return Pass.UNOBSERVABLE;
             }
-            return !moved && before == BuildUtils.Validation.VALIDATED && after == BuildUtils.Validation.VALIDATED
-                ? Pass.PROVEN : Pass.MOVED;
+            return activity == Activity.QUIET && before == BuildUtils.Validation.VALIDATED
+                && after == BuildUtils.Validation.VALIDATED ? Pass.PROVEN : Pass.MOVED;
         }
 
-        /** The two bounded waits of a closing pass; {@code null} when both ended successfully. */
+        /**
+         * The two bounded waits, of a closing pass and of the baseline's settle; {@code null} when both ended
+         * successfully. {@link Pass#PENDING} only when a deadline passed first; a wait that failed, was cut short
+         * or could not be made is {@link Pass#UNOBSERVABLE}.
+         */
         private Pass awaitBuildAndDerivedData(long deadlineAtMs)
         {
             try
             {
                 BuildUtils.BuildWait built = env.awaitBuild(Math.max(0L, deadlineAtMs - nowMs()));
-                if (built == BuildUtils.BuildWait.FAILED)
-                {
-                    return Pass.UNOBSERVABLE;
-                }
-                if (built != BuildUtils.BuildWait.DRAINED)
+                if (built == BuildUtils.BuildWait.TIMED_OUT)
                 {
                     return Pass.PENDING;
                 }
+                if (built != BuildUtils.BuildWait.DRAINED)
+                {
+                    // Failed, suspended, interrupted or no answer: longer waiting was not what was missing.
+                    return Pass.UNOBSERVABLE;
+                }
                 long remainingMs = deadlineAtMs - nowMs();
-                return remainingMs < MIN_USEFUL_WAIT_MS || !env.awaitDerivedData(projectName, remainingMs)
-                    ? Pass.PENDING : null;
+                if (remainingMs < MIN_USEFUL_WAIT_MS)
+                {
+                    return Pass.PENDING;
+                }
+                BuildUtils.DerivedDataState computed = env.awaitDerivedData(projectName, remainingMs);
+                if (computed == BuildUtils.DerivedDataState.COMPUTED)
+                {
+                    return null;
+                }
+                return computed == BuildUtils.DerivedDataState.PENDING ? Pass.PENDING : Pass.UNOBSERVABLE;
             }
             catch (RuntimeException e)
             {
@@ -767,14 +860,46 @@ public final class ModuleMarkers
             }
         }
 
-        /**
-         * Whether no build job changed state since the mark, none has its end still to be notified and none has
-         * failed. Never waits.
-         */
-        private boolean quietSince(long mark)
+        /** One snapshot of the build watch; {@code null} when there is no watch or it could not be read. */
+        private BuildUtils.BuildWatch.Snapshot watchNow()
         {
-            // Unfinished and failed are read before the count (the watch's write order makes this race-free).
-            return watch != null && !watch.buildUnfinished() && !watch.buildFailed() && watch.events() == mark;
+            try
+            {
+                return watch == null ? null : watch.snapshot();
+            }
+            catch (RuntimeException e)
+            {
+                Activator.logWarning("Could not read the workspace build watch: " + e); //$NON-NLS-1$
+                return null;
+            }
+        }
+
+        /**
+         * What ONE snapshot of the watch says against the mark: the three facts are never asked for one by one,
+         * so no notification can fall between them. Never waits.
+         */
+        private Activity activitySince(long mark)
+        {
+            BuildUtils.BuildWatch.Snapshot now = watchNow();
+            if (now == null)
+            {
+                return Activity.UNKNOWN;
+            }
+            if (now.unfinished() || now.events() != mark)
+            {
+                return Activity.MOVED;
+            }
+            return now.failed() ? Activity.FAILED : Activity.QUIET;
+        }
+
+        /**
+         * Whether a build that ended canceled or failed is on record and no build is on its way to make up for it
+         * (one snapshot: an interrupted build that has rescheduled itself is unfinished again).
+         */
+        private boolean failedBuildStands()
+        {
+            BuildUtils.BuildWatch.Snapshot now = watchNow();
+            return now != null && now.failed() && !now.unfinished();
         }
 
         /** Stops the build watch; needed on every path that does not end in {@link #report}. Idempotent. */
@@ -867,6 +992,29 @@ public final class ModuleMarkers
         return copy;
     }
 
+    /**
+     * How a bounded derived-data wait ended, from its job's result and the wait's own answer - the mapping the
+     * per-object wait uses ({@code BuildUtils.waitForObjectValidation}): only a job still running or never started
+     * at the deadline is "not yet"; a job that threw, was interrupted or never ran, and a wait that answered
+     * nothing, could not be asked.
+     *
+     * @param result how the bounded job ended
+     * @param answered what the wait inside it answered; {@code null} when it did not get to answer
+     * @return the state; never {@code null}
+     */
+    static BuildUtils.DerivedDataState derivedDataState(BoundedJob.Result result, BuildUtils.DerivedDataState answered)
+    {
+        if (result.getOutcome() == BoundedJob.Outcome.COMPLETED && result.getFailure() == null)
+        {
+            return answered == null ? BuildUtils.DerivedDataState.UNOBSERVABLE : answered;
+        }
+        if (result.getFailure() != null || result.getOutcome() == BoundedJob.Outcome.NOT_RUN)
+        {
+            return BuildUtils.DerivedDataState.UNOBSERVABLE;
+        }
+        return BuildUtils.DerivedDataState.PENDING;
+    }
+
     private static long nowMs()
     {
         return System.nanoTime() / 1_000_000L;
@@ -877,18 +1025,6 @@ public final class ModuleMarkers
         try
         {
             return stillWritten.getAsBoolean();
-        }
-        catch (RuntimeException e)
-        {
-            return false;
-        }
-    }
-
-    private static boolean safeChecksDisabled(Environment env)
-    {
-        try
-        {
-            return env.checksDisabled();
         }
         catch (RuntimeException e)
         {
@@ -1055,25 +1191,26 @@ public final class ModuleMarkers
         }
 
         @Override
-        public boolean awaitDerivedData(String projectName, long timeoutMs)
+        public BuildUtils.DerivedDataState awaitDerivedData(String projectName, long timeoutMs)
         {
             ProjectContext context = ProjectContext.of(projectName);
             if (!context.exists())
             {
-                return false;
+                return BuildUtils.DerivedDataState.UNOBSERVABLE;
             }
             // The same single-slot discipline as the per-object wait: one outstanding wait per project.
             AtomicBoolean returned = BuildUtils.beginValidationWait(projectName, timeoutMs);
             if (returned == null)
             {
-                return false;
+                // An earlier wait for the project has not come back: EDT is still computing what it waits for.
+                return BuildUtils.DerivedDataState.PENDING;
             }
-            boolean[] completed = new boolean[1];
+            BuildUtils.DerivedDataState[] answered = new BuildUtils.DerivedDataState[1];
             BoundedJob.Result result = BoundedJob.run("Waiting for derived data after a module write in " //$NON-NLS-1$
                 + projectName, timeoutMs, monitor -> {
                     try
                     {
-                        completed[0] = BuildUtils.awaitDerivedData(context.project(), timeoutMs);
+                        answered[0] = BuildUtils.awaitDerivedDataState(context.project(), timeoutMs);
                     }
                     finally
                     {
@@ -1084,8 +1221,7 @@ public final class ModuleMarkers
             {
                 returned.set(true);
             }
-            return result.getOutcome() == BoundedJob.Outcome.COMPLETED && result.getFailure() == null
-                && completed[0];
+            return derivedDataState(result, answered[0]);
         }
 
         @Override

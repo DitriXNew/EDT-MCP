@@ -7,7 +7,9 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,7 +18,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
@@ -245,32 +246,94 @@ public final class BuildUtils
 
     /**
      * What the workspace build jobs did since {@link #watchWorkspaceBuild} opened the watch: how many times one of
-     * them changed state (was scheduled, woken, put to sleep, started or finished), and whether one of them ended
-     * canceled or with an error and has not run successfully since. It listens to the job manager until it is
-     * closed.
+     * them changed state (was scheduled, woken, put to sleep, started or finished), whether one of them ended
+     * canceled or with an error and has not run successfully since, and whether one of them has not been reported
+     * finished yet. It listens to the job manager until it is closed.
+     * <p>
+     * <b>One reading, never three.</b> The three facts change together - a build that ends is counted, has its
+     * outcome recorded and stops being unfinished in ONE notification - so they are read together too:
+     * {@link #snapshot} answers all three as they were at one moment, with every notification either wholly in it or
+     * wholly after it. A caller that has to decide anything from more than one of them takes ONE snapshot; the
+     * single-fact methods are each a snapshot of their own, for a caller that needs one fact only.
      */
     public interface BuildWatch extends AutoCloseable
     {
-        /**
-         * @return the number of state changes of workspace build jobs since the watch was opened. It only grows,
-         *         so two equal readings prove that no build job moved between them. Never waits.
-         */
-        long events();
+        /** The three facts of a watch as they were at one moment ({@link BuildWatch#snapshot}). */
+        final class Snapshot
+        {
+            private final long events;
+            private final boolean unfinished;
+            private final boolean failed;
+
+            /**
+             * @param events the number of state changes of workspace build jobs since the watch was opened
+             * @param unfinished whether some tracked build has not been reported finished yet
+             * @param failed whether the latest finished run of some build ended canceled or with an error
+             */
+            public Snapshot(long events, boolean unfinished, boolean failed)
+            {
+                this.events = events;
+                this.unfinished = unfinished;
+                this.failed = failed;
+            }
+
+            /**
+             * @return the number of state changes of workspace build jobs since the watch was opened. It only
+             *         grows, so two equal readings prove that no build job moved between them
+             */
+            public long events()
+            {
+                return events;
+            }
+
+            /**
+             * @return whether some workspace build job that was in the queue when the watch was opened, or was
+             *         seen scheduled, woken, put to sleep or started since, has not been reported finished yet: it
+             *         is still in the queue, or it has just left it and the notification of its end - which
+             *         carries its outcome - is still on its way
+             */
+            public boolean unfinished()
+            {
+                return unfinished;
+            }
+
+            /**
+             * @return whether the latest run of some workspace build job that finished since the watch was opened
+             *         ended canceled or with an error: what that build should have validated was not, and no later
+             *         run of the same job has made up for it. A build that was interrupted and rescheduled itself
+             *         (see {@link BuildUtils#awaitWorkspaceBuild}) reads {@code true} only until its next run ends
+             *         well
+             */
+            public boolean failed()
+            {
+                return failed;
+            }
+        }
 
         /**
-         * @return whether the latest run of some workspace build job that finished since the watch was opened
-         *         ended canceled or with an error: what that build should have validated was not, and no later run
-         *         of the same job has made up for it. A build that was interrupted and rescheduled itself (see
-         *         {@link #awaitWorkspaceBuild}) reads {@code true} only until its next run ends well. Never waits.
+         * @return the three facts as they are now, consistent with each other: every notification the job manager
+         *         has delivered to the watch is wholly in the answer, and one being delivered right now is either
+         *         wholly in it or wholly after it. Never waits for a job.
          */
-        boolean buildFailed();
+        Snapshot snapshot();
 
-        /**
-         * @return whether some workspace build job the watch has seen scheduled, woken, put to sleep or started
-         *         has not been reported finished yet: it is still in the queue, or it has just left it and the
-         *         notification of its end - which carries its outcome - is still on its way. Never waits.
-         */
-        boolean buildUnfinished();
+        /** @return {@link Snapshot#events} of a snapshot taken now: the mark a later snapshot is compared with */
+        default long events()
+        {
+            return snapshot().events();
+        }
+
+        /** @return {@link Snapshot#failed} of a snapshot taken now */
+        default boolean buildFailed()
+        {
+            return snapshot().failed();
+        }
+
+        /** @return {@link Snapshot#unfinished} of a snapshot taken now */
+        default boolean buildUnfinished()
+        {
+            return snapshot().unfinished();
+        }
 
         /** Stops listening. Idempotent. */
         @Override
@@ -284,13 +347,23 @@ public final class BuildUtils
      * {@code JobListeners.waitAndSendEvents}; verified in org.eclipse.core.jobs 3.15, which gives this order up
      * only after a listener has blocked it for 3 s). A build that is not in the queue has to be scheduled before it
      * can start, so it cannot start before the watch has counted its scheduling. Hence a reading of
-     * {@link BuildWatch#events}, then an {@link #isWorkspaceBuildPending} probe that finds the queue empty, then an
-     * equal reading later prove that no build ran between the probe and the second reading. The probes alone
-     * cannot: a build scheduled and finished between two of them leaves no trace in the queue.
+     * {@link BuildWatch#events} (the mark), then an {@link #isWorkspaceBuildPending} probe that finds the queue
+     * empty, then a {@link BuildWatch#snapshot} later with the count still at the mark prove that no build ran
+     * between the probe and the snapshot. The probes alone cannot: a build scheduled and finished between two of
+     * them leaves no trace in the queue.
      * <p>
      * A job leaves the queue BEFORE the notification of its end is delivered: for a moment the queue is empty and
-     * the outcome is not on record yet. {@link BuildWatch#buildUnfinished} covers that moment for every build the
-     * watch has seen moving.
+     * the outcome is not on record yet. {@link BuildWatch.Snapshot#unfinished} covers that moment for every build
+     * the watch tracks, and it tracks every build that was in the queue when it was opened or entered it later.
+     * <p>
+     * <b>Every notification against every reading.</b> The watch is a monitor: a notification (scheduled, awake,
+     * sleeping, aboutToRun, running, done) changes the count, the unfinished builds and the failed builds under one
+     * lock, and a snapshot reads the three under the same lock. So there is no order of separate writes and
+     * separate reads to get right: a reader never sees a build counted but not yet unfinished, or finished but not
+     * yet counted, or no longer unfinished with its outcome not yet on record. Whatever was notified before the
+     * snapshot is in it - a start as a higher count and an unfinished build, an end as a higher count and its
+     * outcome. Under the lock only the count and the two sets are touched - no job, no job manager, no wait - so a
+     * listener never holds the job manager up.
      * <p>
      * Eclipse schedules a job of the auto-build family at the end of EVERY top-level workspace operation
      * ({@code Workspace.endOperation} -> {@code BuildManager.endTopLevel} -> {@code AutoBuildJob.build}; with
@@ -298,7 +371,9 @@ public final class BuildUtils
      * 3.23), so the watch also sees every workspace operation that completed meanwhile.
      * <p>
      * Not seen: what happened before the watch was opened - a build that had left the queue by then, whatever its
-     * outcome.
+     * outcome - and a state change whose notification the job manager has not begun to deliver yet. The latter
+     * costs nothing: a build that was not in the queue cannot have started before its scheduling was notified, and
+     * one that has left the queue stays unfinished until its end is.
      *
      * @return the open watch; the caller closes it
      */
@@ -318,20 +393,36 @@ public final class BuildUtils
     static BuildWatch watchJobFamilies(IJobManager manager, List<Object> families)
     {
         FamilyWatch watch = new FamilyWatch(manager, families);
+        // Listening first, then the builds already in the queue: one that ends in between has its end notified to
+        // the listener, which is how trackQueued tells it from one that is still to end.
         manager.addJobChangeListener(watch);
+        watch.trackQueued();
         return watch;
     }
 
-    /** The listener behind {@link #watchJobFamilies}: every state change of a job of the families is counted. */
+    /**
+     * The listener behind {@link #watchJobFamilies}: a monitor over the count, the unfinished builds and the failed
+     * builds (see {@link #watchWorkspaceBuild}). Every method that touches them is synchronized on the watch and,
+     * while it holds the lock, uses nothing but the count and the two sets.
+     */
     private static final class FamilyWatch extends JobChangeAdapter implements BuildWatch
     {
         private final IJobManager manager;
         private final List<Object> families;
-        private final AtomicLong events = new AtomicLong();
-        /** The jobs whose latest finished run ended canceled or with an error. */
-        private final Set<Job> failed = ConcurrentHashMap.newKeySet();
-        /** The jobs seen scheduled, woken, put to sleep or started whose end has not been notified yet. */
-        private final Set<Job> unfinished = ConcurrentHashMap.newKeySet();
+        /** Guarded by the watch: how many state changes of watched jobs were notified. */
+        private long events;
+        /** Guarded by the watch: the jobs whose latest finished run ended canceled or with an error. */
+        private final Set<Job> failed = new HashSet<>();
+        /**
+         * Guarded by the watch: the jobs in the queue at the opening, or seen scheduled, woken, put to sleep or
+         * started since, whose end has not been notified yet.
+         */
+        private final Set<Job> unfinished = new HashSet<>();
+        /**
+         * Guarded by the watch: while it is being opened, the jobs whose end was notified since it started to
+         * listen; {@code null} once {@link #trackQueued} is through.
+         */
+        private Set<Job> endedWhileOpening = new HashSet<>();
 
         FamilyWatch(IJobManager manager, List<Object> families)
         {
@@ -339,22 +430,37 @@ public final class BuildUtils
             this.families = families;
         }
 
-        @Override
-        public long events()
+        /**
+         * Tracks the builds that are already in the queue: nothing was notified of them to this watch, yet their
+         * end is still to come, and until it is notified their outcome is unknown. A build found in the queue whose
+         * end was notified before it got here (it ended in between) is left out - it is finished - unless it was
+         * scheduled again, and then the notification of that has tracked it or will.
+         */
+        void trackQueued()
         {
-            return events.get();
+            List<Job> queued = new ArrayList<>();
+            for (Object family : families)
+            {
+                // Asked outside the lock: the job manager takes its own.
+                queued.addAll(Arrays.asList(manager.find(family)));
+            }
+            synchronized (this)
+            {
+                for (Job job : queued)
+                {
+                    if (!endedWhileOpening.contains(job))
+                    {
+                        unfinished.add(job);
+                    }
+                }
+                endedWhileOpening = null;
+            }
         }
 
         @Override
-        public boolean buildFailed()
+        public synchronized Snapshot snapshot()
         {
-            return !failed.isEmpty();
-        }
-
-        @Override
-        public boolean buildUnfinished()
-        {
-            return !unfinished.isEmpty();
+            return new Snapshot(events, !unfinished.isEmpty(), !failed.isEmpty());
         }
 
         @Override
@@ -396,36 +502,50 @@ public final class BuildUtils
         @Override
         public void done(IJobChangeEvent event)
         {
-            if (!watched(event.getJob()))
+            Job job = event.getJob();
+            if (!watched(job))
             {
                 return;
             }
-            // The outcome first, the count after: a reader that still finds the count unchanged and then asks for a
-            // failed build cannot miss this one.
             IStatus result = event.getResult();
-            if (result != null && (result.getSeverity() == IStatus.CANCEL || result.matches(IStatus.ERROR)))
+            boolean unsuccessful =
+                result != null && (result.getSeverity() == IStatus.CANCEL || result.matches(IStatus.ERROR));
+            synchronized (this)
             {
-                failed.add(event.getJob());
+                // Counted, its outcome recorded and no longer unfinished in one step: see watchWorkspaceBuild.
+                events++;
+                if (unsuccessful)
+                {
+                    failed.add(job);
+                }
+                else
+                {
+                    failed.remove(job);
+                }
+                unfinished.remove(job);
+                if (endedWhileOpening != null)
+                {
+                    endedWhileOpening.add(job);
+                }
             }
-            else
-            {
-                failed.remove(event.getJob());
-            }
-            // Count before clearing the unfinished mark: a reader that asks for an unfinished build FIRST and then
-            // compares the count sees this completion in one of the two (see Observation for the reader's order).
-            events.incrementAndGet();
-            unfinished.remove(event.getJob());
         }
 
         private void note(IJobChangeEvent event)
         {
-            if (watched(event.getJob()))
+            Job job = event.getJob();
+            if (!watched(job))
             {
-                unfinished.add(event.getJob());
-                events.incrementAndGet();
+                return;
+            }
+            synchronized (this)
+            {
+                // Counted and unfinished in one step: see watchWorkspaceBuild.
+                events++;
+                unfinished.add(job);
             }
         }
 
+        /** Asked outside the lock: {@code belongsTo} is the job's own code. */
         private boolean watched(Job job)
         {
             for (Object family : families)
@@ -710,16 +830,65 @@ public final class BuildUtils
      */
     public static boolean awaitDerivedData(IProject project, long timeoutMs)
     {
+        return awaitDerivedDataState(project, timeoutMs) == DerivedDataState.COMPUTED;
+    }
+
+    /**
+     * How a bounded wait for ALL of a project's derived data ended ({@link #awaitDerivedDataState}). Three states,
+     * not a boolean, for the reason given on {@link DiskExportState}: "it did not finish in time" and "it could not
+     * be waited for at all" must not collapse onto one value - the first may finish if waited for longer, the
+     * second cannot.
+     */
+    public enum DerivedDataState
+    {
+        /** All the project's derived data completed within the deadline. */
+        COMPUTED,
+        /** The deadline passed first: the derived data is still being computed. */
+        PENDING,
+        /**
+         * The wait could not be made or did not answer: the project or a derived-data service is unavailable, the
+         * platform call threw, or the waiting thread was interrupted. NOT a timeout.
+         */
+        UNOBSERVABLE
+    }
+
+    /**
+     * {@link #awaitDerivedData(IProject, long)} with the reason kept apart: a wait that timed out is
+     * {@link DerivedDataState#PENDING}, one that could not be made is {@link DerivedDataState#UNOBSERVABLE}. Never
+     * throws.
+     *
+     * @param project the project
+     * @param timeoutMs timeout in milliseconds
+     * @return how the wait ended; never {@code null}
+     */
+    public static DerivedDataState awaitDerivedDataState(IProject project, long timeoutMs)
+    {
+        return derivedDataStateOf(project == null ? "?" : project.getName(), //$NON-NLS-1$
+            () -> resolveDerivedDataManager(project), timeoutMs);
+    }
+
+    /**
+     * {@link #awaitDerivedDataState} over any derived-data source; package-visible so a test can drive every
+     * outcome without a live EDT.
+     *
+     * @param projectName the project's name, for the log
+     * @param derivedData the project's derived-data manager, or {@code null} when it is unavailable
+     * @param timeoutMs timeout in milliseconds
+     * @return how the wait ended; never {@code null}
+     */
+    static DerivedDataState derivedDataStateOf(String projectName, Supplier<IDerivedDataManager> derivedData,
+        long timeoutMs)
+    {
         if (Thread.currentThread().isInterrupted())
         {
-            return false;
+            return DerivedDataState.UNOBSERVABLE;
         }
         try
         {
-            IDerivedDataManager ddManager = resolveDerivedDataManager(project);
+            IDerivedDataManager ddManager = derivedData.get();
             if (ddManager == null)
             {
-                return false;
+                return DerivedDataState.UNOBSERVABLE;
             }
 
             // Wait for ALL derived data. Callers of this method depend on that: the cascade
@@ -727,28 +896,28 @@ public final class BuildUtils
             // "Revalidation completed" on the strength of it. Waiting only for the model would let
             // both claim something that has not happened. The model-only probe lives in
             // ProjectStateChecker.isModelDataComputed, bounded and non-blocking, for the write gate.
-            Activator.logInfo("Waiting for derived data computations for: " + project.getName()); //$NON-NLS-1$
+            Activator.logInfo("Waiting for derived data computations for: " + projectName); //$NON-NLS-1$
             boolean completed = ddManager.waitAllComputations(timeoutMs);
-            
+
             if (completed)
             {
-                Activator.logInfo("Derived data computations completed for: " + project.getName()); //$NON-NLS-1$
+                Activator.logInfo("Derived data computations completed for: " + projectName); //$NON-NLS-1$
             }
             else
             {
-                Activator.logInfo("Derived data wait timed out for: " + project.getName()); //$NON-NLS-1$
+                Activator.logInfo("Derived data wait timed out for: " + projectName); //$NON-NLS-1$
             }
-            return completed;
+            return completed ? DerivedDataState.COMPUTED : DerivedDataState.PENDING;
         }
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            return false;
+            return DerivedDataState.UNOBSERVABLE;
         }
         catch (Exception e)
         {
             Activator.logError("Error waiting for derived data", e); //$NON-NLS-1$
-            return false;
+            return DerivedDataState.UNOBSERVABLE;
         }
     }
 
