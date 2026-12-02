@@ -594,7 +594,9 @@ public class ProjectMarkerDiffTest
         Report report = observation.report(1_000L, 10_000L);
         assertEquals(Reason.VALIDATION_PENDING, report.reason());
         assertEquals(1, report.newMarkerCount());
-        assertEquals(1_000L, timeoutOf(env, "awaitBuild", 0)); //$NON-NLS-1$
+        // The remainder is measured against one deadline taken before the call, so a scheduling delay may trim it.
+        long buildWait = timeoutOf(env, "awaitBuild", 0); //$NON-NLS-1$
+        assertTrue(env.timeouts.toString(), buildWait > 0 && buildWait <= 1_000L);
         assertEquals(WrittenObjectMarkers.MIN_READ_MS, timeoutOf(env, "readProject", 1)); //$NON-NLS-1$
         assertEquals(WrittenObjectMarkers.MIN_READ_MS, timeoutOf(env, "describe", 0)); //$NON-NLS-1$
         assertTrue(ProjectMarkerDiff.sentence(report).contains("had not finished within 10s")); //$NON-NLS-1$
