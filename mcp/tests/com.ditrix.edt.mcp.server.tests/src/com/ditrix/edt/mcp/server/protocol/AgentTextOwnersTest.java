@@ -65,7 +65,8 @@ public class AgentTextOwnersTest
         // What a tool says of its own operation - it did not start or finish, nothing was done, retrying is safe, retry
         // the same call - in its own words beside McpConstants.EDT_DID_NOT_START, OPERATION_DID_NOT_FINISH,
         // NOTHING_RAN_RETRY_IS_SAFE and RETRY_SAME_CALL.
-        excluded(MASTER, "did not start within ", "tools/base/AbstractMetadataWriteTool.java", "utils/ApplicationSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        excluded(MASTER, "did not start within ", "tools/base/AbstractMetadataWriteTool.java", "utils/ApplicationSupport.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "tools/impl/SetExtensionBaseProjectTool.java"), //$NON-NLS-1$
         excluded(MASTER, "did not finish within ", "tools/base/AbstractMetadataWriteTool.java", //$NON-NLS-1$ //$NON-NLS-2$
             "utils/ApplicationSupport.java", "tools/impl/CompareConfigurationsTool.java", //$NON-NLS-1$ //$NON-NLS-2$
             "tools/impl/DeleteInfobaseTool.java", "tools/impl/DeleteMetadataTool.java", //$NON-NLS-1$ //$NON-NLS-2$
@@ -77,7 +78,7 @@ public class AgentTextOwnersTest
         excluded(MASTER, "Could not start ", "tools/impl/AskWorkmateTool.java", "tools/impl/CompareConfigurationsTool.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "tools/impl/ExportConfigurationToFileTool.java", "tools/impl/ImportProjectFromFileTool.java", //$NON-NLS-1$ //$NON-NLS-2$
             "tools/impl/RenameMetadataObjectTool.java", "tools/impl/RunYaxunitTestsTool.java", //$NON-NLS-1$ //$NON-NLS-2$
-            "tools/impl/UpdateDatabaseTool.java"), //$NON-NLS-1$
+            "tools/impl/SetExtensionBaseProjectTool.java", "tools/impl/UpdateDatabaseTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "but project creation did not finish within the wait window.", "tools/impl/CreateProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "Nothing was exported; retrying is safe.", "tools/impl/ExportConfigurationToFileTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "; retrying is safe.", "tools/impl/ExportConfigurationToFileTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
@@ -86,6 +87,8 @@ public class AgentTextOwnersTest
         excluded(MASTER, "The clone could not start: ", "tools/impl/GitTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "Session termination did not start: ", "tools/impl/InfobaseSessionsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "EDT did not finish computing the change points", "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "EDT did not start changing the base project of '", "tools/impl/SetExtensionBaseProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "' did not start (", "tools/impl/SetExtensionBaseProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "EDT did not finish read-back verification", "tools/impl/SetInfobaseCredentialsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "Query validation did not finish in time", "tools/impl/ValidateQueryTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "Query validation could not start: ", "tools/impl/ValidateQueryTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
