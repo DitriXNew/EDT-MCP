@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.eclipse.core.resources.IFile;
@@ -70,6 +71,9 @@ public class SetExtensionBaseProjectTool implements IMcpTool
 
     /** Budget of the restart that follows, shared by every wait of one call (as {@code clean_project}). */
     static final long RESTART_BUDGET_MS = 3L * 60 * 1000;
+
+    /** How long no restart job may appear before the restart counts as over (a follow-up one is scheduled late). */
+    static final long RESTART_QUIET_MS = 1_500L;
 
     /** Deadline of one application listing. */
     static final long APPLICATIONS_TIMEOUT_MS = 10_000L;
@@ -173,6 +177,22 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         }
     }
 
+    /**
+     * The reservation of the update admission: held when both {@code runningJob} and {@code heldBy} are null.
+     * {@code release} may be null.
+     */
+    record UpdateGate(String runningJob, String heldBy, Runnable release) implements AutoCloseable
+    {
+        @Override
+        public void close()
+        {
+            if (release != null)
+            {
+                release.run();
+            }
+        }
+    }
+
     /** How a bounded {@code setParent} call ended. */
     record JobOutcome(BoundedJob.Outcome outcome, String failure)
     {
@@ -188,7 +208,10 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         /** Waits for STOPPED then STARTED of the extension's context within the time left. */
         boolean awaitRestart(long timeoutMs);
 
-        /** Waits until no EDT restart job is pending (a second restart caused by the manifest delta). */
+        /**
+         * Waits until no restart job of the extension has been pending for a quiet period (a second restart caused
+         * by the manifest delta may be scheduled shortly after the first one ends).
+         */
         boolean awaitRestartJobs(long timeoutMs);
 
         boolean hasFailed();
@@ -228,6 +251,17 @@ public class SetExtensionBaseProjectTool implements IMcpTool
 
         /** The id of a live update_database job on any of the projects, or null. */
         String runningUpdateJob(Collection<String> projects);
+
+        /**
+         * Reserves the update_database admission of the projects until the gate is closed, atomically with the
+         * check for a live update job (a snapshot is not enough: an update admitted right after it would publish
+         * while the base changes). The default only snapshots; production reserves for real.
+         */
+        default UpdateGate reserveUpdates(Collection<String> projects, String holder)
+        {
+            String job = runningUpdateJob(projects);
+            return new UpdateGate(job, null, null);
+        }
 
         /** Refusal when the extension has unsaved editor changes (or this could not be checked), else null. */
         String unsavedRefusal(String extension);
@@ -367,19 +401,11 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         refusal = platform.notReadyRefusal(extension, base);
         if (refusal == null)
         {
-            Set<String> involved = new LinkedHashSet<>();
-            involved.add(extension);
-            involved.add(base);
             String previous = runtime != null ? runtime : declared;
-            if (previous != null)
-            {
-                involved.add(previous);
-            }
-            String job = platform.runningUpdateJob(involved);
+            String job = platform.runningUpdateJob(involvedProjects(extension, base, previous));
             if (job != null)
             {
-                refusal = "update_database job '" + job + "' is running for '" + extension + "' or its base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + "project; a base change restarts the extension under it. Wait for it (get_job_status) and retry."; //$NON-NLS-1$
+                refusal = runningJobRefusal(job, extension);
             }
         }
         if (refusal == null)
@@ -391,6 +417,25 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             return new Checked(refuse(refusal), null);
         }
         return new Checked(null, new State(runtime, declared, false, warnings));
+    }
+
+    private static String runningJobRefusal(String job, String extension)
+    {
+        return "update_database job '" + job + "' is running for '" + extension + "' or its base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "project; a base change restarts the extension under it. Wait for it (get_job_status) and retry."; //$NON-NLS-1$
+    }
+
+    /** The projects an update_database call may be keyed by: the extension, the new base and the old base. */
+    private static Set<String> involvedProjects(String extension, String base, String previous)
+    {
+        Set<String> involved = new LinkedHashSet<>();
+        involved.add(extension);
+        involved.add(base);
+        if (previous != null)
+        {
+            involved.add(previous);
+        }
+        return involved;
     }
 
     // -------------------------------------------------------------- answers
@@ -611,24 +656,50 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         String previous = state.previousBase();
         AppsView before = platform.applications(extension, true);
         long deadline = System.nanoTime() + request.restartBudgetMs() * 1_000_000L;
+        // Once setParent has completed the manifest change is known; an exception after that is not "unknown".
+        boolean applied = false;
         try (Restart restart = platform.prepareRestart(extension))
         {
             if (restart == null)
             {
                 return refuse("EDT project services are unavailable; retry once EDT has started."); //$NON-NLS-1$
             }
-            byte[] manifestBefore = platform.manifestBytes(extension);
-            JobOutcome job = platform.setParent(extension, base, SET_PARENT_TIMEOUT_MS);
-            String notApplied = interpretSetParent(job, extension, base, state, platform);
-            if (notApplied != null)
+            byte[] manifestBefore;
+            // The reservation spans the check for a live update job, setParent and a compensation: an
+            // update_database admitted in between would publish while the base changes.
+            try (UpdateGate gate = platform.reserveUpdates(involvedProjects(extension, base, previous),
+                NAME + " for '" + extension + "'")) //$NON-NLS-1$ //$NON-NLS-2$
             {
-                return notApplied;
+                if (gate.runningJob() != null)
+                {
+                    return refuse(runningJobRefusal(gate.runningJob(), extension));
+                }
+                if (gate.heldBy() != null)
+                {
+                    return refuse("Another base change (" + gate.heldBy() + ") is in progress for '" + extension //$NON-NLS-1$ //$NON-NLS-2$
+                        + "' or its base project; retry after it ends."); //$NON-NLS-1$
+                }
+                manifestBefore = platform.manifestBytes(extension);
+                JobOutcome job = platform.setParent(extension, base, SET_PARENT_TIMEOUT_MS);
+                String notApplied = interpretSetParent(job, extension, base, state, platform);
+                if (notApplied != null)
+                {
+                    return notApplied;
+                }
+                applied = true;
             }
             return afterChange(request, state, before, previous, restart, deadline, platform, manifestBefore);
         }
         catch (RuntimeException e)
         {
             Activator.logError("Error in " + NAME, e); //$NON-NLS-1$
+            if (applied)
+            {
+                return ToolResult.errorAfterMutation("The base project of '" + extension + "' was changed to '" //$NON-NLS-1$ //$NON-NLS-2$
+                    + base + "', but a later step failed unexpectedly: " + PlatformFailures.describe(e) //$NON-NLS-1$
+                    + ". Check list_projects and get_project_errors for '" + extension //$NON-NLS-1$
+                    + "'; do not call " + NAME + " again until it is ready.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            }
             return ToolResult.errorWithUnknownMutationOutcome("The base project change of '" + extension //$NON-NLS-1$
                 + "' failed unexpectedly: " + PlatformFailures.describe(e) + ". The change may still have been " //$NON-NLS-1$ //$NON-NLS-2$
                 + "applied; check list_projects and DT-INF/PROJECT.PMF before calling again.").toJson(); //$NON-NLS-1$
@@ -685,6 +756,17 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         JobOutcome back = platform.setParent(extension, old, SET_PARENT_TIMEOUT_MS);
         if (back.succeeded())
         {
+            // A completed call is not proof: it can be a no-op on one representation. Read both back.
+            String runtimeBack = platform.runtimeBase(extension);
+            String declaredBack = platform.declaredBase(extension);
+            if (!old.equals(runtimeBack) || !old.equals(declaredBack))
+            {
+                return ToolResult.errorWithUnknownMutationOutcome("EDT failed while changing the base project of '" //$NON-NLS-1$
+                    + extension + "' to '" + base + "' (" + job.failure() + ") and restoring '" + old //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + "' could not be verified: DT-INF/PROJECT.PMF declares '" //$NON-NLS-1$
+                    + (declaredBack == null ? "none" : declaredBack) + "', EDT resolves '" //$NON-NLS-1$ //$NON-NLS-2$
+                    + (runtimeBack == null ? "none" : runtimeBack) + "'." + advice).toJson(); //$NON-NLS-1$
+            }
             return ToolResult.errorAfterMutation("EDT failed while changing the base project of '" + extension //$NON-NLS-1$
                 + "' to '" + base + "' (" + job.failure() + "); the base was restored to '" + old //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + "' and the project restarts. Wait for list_projects to show '" + extension //$NON-NLS-1$
@@ -724,7 +806,10 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             return readBackError(extension, base, declared, platform.runtimeBase(extension));
         }
         String runtime = platform.runtimeBase(extension);
-        if (settled && !base.equals(runtime))
+        // Nothing is restarting any more (no restart job, context started) yet EDT still resolves another base:
+        // no restart is left to apply the manifest, so this is a disagreement, not a pending restart.
+        boolean idle = jobsDone && started;
+        if ((settled || idle) && !base.equals(runtime))
         {
             return readBackError(extension, base, declared, runtime);
         }
@@ -761,7 +846,12 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         }
         byte[] manifestAfter = platform.manifestBytes(extension);
         // Only a real difference is worth a warning: moving back to the original base leaves the file as it was.
-        if (manifestBefore == null || manifestAfter == null || !Arrays.equals(manifestBefore, manifestAfter))
+        if (manifestBefore == null || manifestAfter == null)
+        {
+            warnings.add("Could not verify whether DT-INF/PROJECT.PMF of '" + extension + "' changed on disk (it " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "could not be read); check the extension's version-control status."); //$NON-NLS-1$
+        }
+        else if (!Arrays.equals(manifestBefore, manifestAfter))
         {
             warnings.add("DT-INF/PROJECT.PMF of '" + extension + "' changed on disk; commit or revert it with the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + "extension."); //$NON-NLS-1$
@@ -894,6 +984,13 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         }
 
         @Override
+        public UpdateGate reserveUpdates(Collection<String> projects, String holder)
+        {
+            ApplicationUpdateJobs.Reservation reservation = ApplicationUpdateJobs.shared().reserve(projects, holder);
+            return new UpdateGate(reservation.runningJobId(), reservation.heldBy(), reservation::close);
+        }
+
+        @Override
         public String unsavedRefusal(String extension)
         {
             if (HostKind.current() != HostKind.WINDOWED)
@@ -998,7 +1095,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             {
                 return null;
             }
-            RestartJobFailureSignal signal = new RestartJobFailureSignal();
+            RestartJobFailureSignal signal = RestartJobFailureSignal.forProject(extension);
             ProjectRestartWaiter waiter = LifecycleWaiter.prepareForRestart(v8.getDtProject());
             if (waiter == null)
             {
@@ -1010,13 +1107,14 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                 @Override
                 public boolean awaitRestart(long timeoutMs)
                 {
-                    return waiter.await(timeoutMs, signal);
+                    // One clock: the caller's remaining time becomes an absolute deadline here.
+                    return waiter.awaitUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs), signal);
                 }
 
                 @Override
                 public boolean awaitRestartJobs(long timeoutMs)
                 {
-                    return LifecycleWaiter.waitForRestartJobs(signal, timeoutMs);
+                    return LifecycleWaiter.waitForRestartQuiescence(signal, timeoutMs, RESTART_QUIET_MS);
                 }
 
                 @Override

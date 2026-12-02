@@ -18,6 +18,7 @@ import com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.JobOutco
 import com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.Platform;
 import com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.Request;
 import com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.Restart;
+import com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.UpdateGate;
 import com.ditrix.edt.mcp.server.utils.AdoptedBasePairs;
 import com.ditrix.edt.mcp.server.utils.AdoptedBasePairs.AdoptedRef;
 import com.ditrix.edt.mcp.server.utils.AdoptedBasePairs.Snapshot;
@@ -183,7 +184,7 @@ public class SetExtensionBaseProjectToolTest
     {
         for (com.google.gson.JsonElement w : o.getAsJsonArray("warnings"))
         {
-            if (w.getAsString().contains("PROJECT.PMF") && w.getAsString().contains("changed on disk"))
+            if (w.getAsString().contains("PROJECT.PMF") && w.getAsString().contains("changed on disk;"))
             {
                 return true;
             }
@@ -208,7 +209,15 @@ public class SetExtensionBaseProjectToolTest
         // a file that cannot be read cannot be proven unchanged
         f = new Fake();
         f.manifestAfter = null;
-        assertTrue(warnsAboutManifest(json(call(f, true))));
+        JsonObject unreadable = json(call(f, true));
+        assertFalse(unreadable.toString(), warnsAboutManifest(unreadable));
+        assertTrue(unreadable.toString(), unreadable.toString().contains("Could not verify whether DT-INF/PROJECT.PMF"));
+
+        f = new Fake();
+        f.manifestBefore = null;
+        unreadable = json(call(f, true));
+        assertFalse(unreadable.toString(), warnsAboutManifest(unreadable));
+        assertTrue(unreadable.toString(), unreadable.toString().contains("Could not verify whether"));
     }
 
     @Test
@@ -507,6 +516,162 @@ public class SetExtensionBaseProjectToolTest
         assertTrue(o.get("success").getAsBoolean());
         assertEquals("changed", o.get("action").getAsString());
         assertTrue(o.getAsJsonObject("adopted").has("unavailable"));
+    }
+
+    /** A fake whose snapshot sees no update job, but whose reservation (taken right before setParent) does. */
+    private static class RacyFake extends Fake
+    {
+        String gateJob;
+        String gateHeldBy;
+        Collection<String> gateProjects;
+        String gateHolder;
+        boolean gateClosed;
+        boolean gateOpenAtSetParent;
+        boolean gateOpenAtCompensation;
+
+        @Override
+        public UpdateGate reserveUpdates(Collection<String> projects, String holder)
+        {
+            gateProjects = projects;
+            gateHolder = holder;
+            log.add("reserve");
+            if (gateJob != null || gateHeldBy != null)
+            {
+                return new UpdateGate(gateJob, gateHeldBy, () -> gateClosed = true);
+            }
+            return new UpdateGate(null, null, () -> {
+                gateClosed = true;
+                log.add("release");
+            });
+        }
+
+        @Override
+        public JobOutcome setParent(String e, String b, long t)
+        {
+            if (setParentCalls == 0)
+            {
+                gateOpenAtSetParent = !gateClosed && log.contains("reserve");
+            }
+            else
+            {
+                gateOpenAtCompensation = !gateClosed;
+            }
+            return super.setParent(e, b, t);
+        }
+    }
+
+    @Test
+    public void updateAdmittedAfterTheSnapshotIsRefusedByTheReservation()
+    {
+        RacyFake f = new RacyFake();
+        f.gateJob = "job-7";
+        String result = call(f, true);
+        assertRefused(result, f.setParentCalls, "job-7", "Nothing was changed");
+        assertEquals(Set.of(EXT, NEW, OLD), Set.copyOf(f.gateProjects));
+        assertTrue(f.closed);
+
+        f = new RacyFake();
+        f.gateHeldBy = "set_extension_base_project for 'Other'";
+        assertRefused(call(f, true), f.setParentCalls, "Another base change", "Other");
+    }
+
+    @Test
+    public void reservationSpansSetParentAndCompensationAndIsReleased()
+    {
+        RacyFake f = new RacyFake();
+        assertTrue(json(call(f, true)).get("success").getAsBoolean());
+        assertTrue(f.gateOpenAtSetParent);
+        assertTrue(f.gateClosed);
+        assertTrue(f.gateHolder, f.gateHolder.contains(EXT));
+        assertTrue(f.log.indexOf("release") > f.log.indexOf("setParent"));
+
+        f = new RacyFake();
+        f.first = new JobOutcome(BoundedJob.Outcome.COMPLETED, "disk full");
+        f.applyOnFirst = false;
+        f.halfApply = true;
+        call(f, true);
+        assertEquals(2, f.setParentCalls);
+        assertTrue("the reservation must still be held while the old base is restored", f.gateOpenAtCompensation);
+        assertTrue(f.gateClosed);
+    }
+
+    @Test
+    public void compensationIsNotReportedAsRestoredWhenTheReadBackDisagrees()
+    {
+        // the second call completes as a no-op: EDT still resolves the old base, the manifest keeps the new one
+        Fake f = new Fake()
+        {
+            @Override
+            public JobOutcome setParent(String e, String b, long t)
+            {
+                JobOutcome outcome = super.setParent(e, b, t);
+                if (setParentCalls == 2)
+                {
+                    declared = NEW;
+                    runtime = OLD;
+                }
+                return outcome;
+            }
+        };
+        f.first = new JobOutcome(BoundedJob.Outcome.COMPLETED, "disk full");
+        f.applyOnFirst = false;
+        f.halfApply = true;
+        String result = call(f, true);
+        JsonObject o = json(result);
+        assertTrue(result, o.get("mutationOutcomeUnknown").getAsBoolean());
+        assertFalse(result, result.contains("was restored"));
+        assertTrue(result, result.contains("could not be verified"));
+    }
+
+    @Test
+    public void idleRuntimeThatStillResolvesTheOldBaseIsAnErrorNotPending()
+    {
+        // no STOPPED/STARTED seen, no restart job left, context started, but EDT still resolves the old base
+        Fake f = new Fake()
+        {
+            @Override
+            public String runtimeBase(String e)
+            {
+                return log.contains("setParent") ? OLD : super.runtimeBase(e);
+            }
+        };
+        f.awaitRestartResult = false;
+        String result = call(f, true);
+        JsonObject o = json(result);
+        assertFalse(result, o.get("success").getAsBoolean());
+        assertTrue(result, o.get("mutationCommitted").getAsBoolean());
+        assertFalse(result, result.contains("still restarting"));
+    }
+
+    @Test
+    public void exceptionAfterTheChangeIsACommittedErrorNotUnknown()
+    {
+        Fake f = new Fake()
+        {
+            @Override
+            public boolean awaitDerivedData(String e, long t)
+            {
+                throw new IllegalStateException("model gone");
+            }
+        };
+        String result = call(f, true);
+        JsonObject o = json(result);
+        assertFalse(result, o.get("success").getAsBoolean());
+        assertTrue(result, o.get("mutationCommitted").getAsBoolean());
+        assertNull(result, o.get("mutationOutcomeUnknown"));
+        assertTrue(result, result.contains("model gone"));
+
+        // an exception before setParent completed stays unknown
+        f = new Fake()
+        {
+            @Override
+            public JobOutcome setParent(String e, String b, long t)
+            {
+                throw new IllegalStateException("scheduler broke");
+            }
+        };
+        o = json(call(f, true));
+        assertTrue(o.get("mutationOutcomeUnknown").getAsBoolean());
     }
 
     @Test
