@@ -83,7 +83,7 @@ changes the rename or its outcome.
 - `markersIncomplete: true` means the list is not confirmed complete (`validationPending`,
   `validationUnobservable`, `readFailed`, `autoBuildDisabled`, `checksDisabled`, or `uiThread`): re-check with
   `get_project_errors`. Never read "no `newMarkerCount`" as "no new markers".
-- `awaitMarkers=false` skips the wait and the read (`markersSkipped: true`); preview ignores it. The wait adds up
+- `awaitMarkers=false` skips the wait, the read (`markersSkipped: true`) and the handlers note below; preview ignores it. The wait adds up
   to about 10 s to a confirm; the rename's `timeout` does not cover it.
 
 ## Handlers named after the old name

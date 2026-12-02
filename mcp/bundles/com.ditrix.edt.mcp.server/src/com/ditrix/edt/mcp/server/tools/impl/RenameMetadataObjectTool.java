@@ -437,7 +437,8 @@ public class RenameMetadataObjectTool implements IMcpTool
                 "true = apply the rename; default false = preview only.") //$NON-NLS-1$
             .booleanProperty(KEY_AWAIT_MARKERS,
                 "Confirm only: wait for EDT's validation and report the markers that appeared in the " //$NON-NLS-1$
-                + "project since the rename began (default true); false returns at once.") //$NON-NLS-1$
+                + "project since the rename began, plus the note on handlers of a renamed form element " //$NON-NLS-1$
+                + "(default true); false returns at once and skips both.") //$NON-NLS-1$
             .stringProperty("disableIndices", //$NON-NLS-1$
                 "Comma-separated preview '#' indices of OPTIONAL change points to skip, e.g. '2,3,5'. " //$NON-NLS-1$
                 + "Entries that cannot be an index at all - not whole numbers, or negative - are " //$NON-NLS-1$
@@ -678,8 +679,9 @@ public class RenameMetadataObjectTool implements IMcpTool
         String answer = result;
         try
         {
-            String note = boundedHandlerNote(projectName, objectFqn, newName, uiThread,
-                WrittenObjectMarkers.VALIDATION_BUDGET_MS);
+            // awaitMarkers=false promises an immediate answer: no handler lookup either.
+            String note = awaitMarkers ? boundedHandlerNote(projectName, objectFqn, newName, uiThread,
+                WrittenObjectMarkers.VALIDATION_BUDGET_MS) : null;
             if (note != null && !note.isEmpty())
             {
                 answer = answer.stripTrailing() + "\n\n" + note + "\n"; //$NON-NLS-1$ //$NON-NLS-2$

@@ -1039,6 +1039,32 @@ public class RenameMetadataObjectToolTest
     }
 
     @Test
+    public void testHandlerNoteIsNotRunWhenAwaitMarkersIsFalse()
+    {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        MarkerPlatform platform = new MarkerPlatform();
+        RenameMetadataObjectTool tool = toolWith(platform, (p, f, n) -> {
+            calls.incrementAndGet();
+            return "Handlers named after the old name: x"; //$NON-NLS-1$
+        });
+        String answer = tool.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", false, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.unobserved());
+        assertEquals(0, calls.get());
+        assertFalse(answer, answer.contains("Handlers named")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("markersSkipped: true")); //$NON-NLS-1$
+        // The control: with awaitMarkers=true the same note is looked up.
+        tool.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, true, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.unobserved());
+        RenameMetadataObjectTool worker = toolWith(platform, (p, f, n) -> {
+            calls.incrementAndGet();
+            return "note"; //$NON-NLS-1$
+        });
+        worker.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.unobserved());
+        assertEquals(1, calls.get());
+    }
+
+    @Test
     public void testHandlerNoteIsSkippedOnTheUiThread()
     {
         java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
