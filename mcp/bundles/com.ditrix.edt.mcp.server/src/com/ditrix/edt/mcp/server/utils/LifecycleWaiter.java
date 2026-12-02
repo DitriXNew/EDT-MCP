@@ -160,6 +160,61 @@ public final class LifecycleWaiter
             () -> false, "EDT restart jobs", timeoutMs, REPROBE_MS); //$NON-NLS-1$
     }
 
+    /**
+     * Waits until no restart job has been pending for {@code quietMs} in a row, within {@code timeoutMs}. A restart
+     * caused by a manifest delta can be scheduled a moment AFTER the first one ended, so "nothing pending right
+     * now" is not enough; a job that appears restarts the quiet period.
+     *
+     * @return true when the quiet period elapsed, false on timeout or interruption
+     */
+    public static boolean waitForRestartQuiescence(RestartJobFailureSignal failureSignal, long timeoutMs,
+        long quietMs)
+    {
+        return awaitQuiescence(failureSignal::hasPendingRestartJobs, timeoutMs, quietMs,
+            Math.min(REPROBE_MS, Math.max(1L, quietMs / 3)));
+    }
+
+    /** {@link #waitForRestartQuiescence} with the pending probe given; package-visible for tests. */
+    static boolean awaitQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs, long pollMs)
+    {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
+        long quietNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(0L, quietMs));
+        long quietSince = -1L;
+        try
+        {
+            while (true)
+            {
+                long now = System.nanoTime();
+                if (probe(pending, "EDT restart jobs")) //$NON-NLS-1$
+                {
+                    quietSince = -1L;
+                }
+                else
+                {
+                    if (quietSince < 0)
+                    {
+                        quietSince = now;
+                    }
+                    if (now - quietSince >= quietNanos)
+                    {
+                        return true;
+                    }
+                }
+                if (deadline - now <= 0)
+                {
+                    Activator.logInfo("Timeout waiting for the EDT restart jobs to stay idle"); //$NON-NLS-1$
+                    return false;
+                }
+                Thread.sleep(Math.max(1L, Math.min(pollMs, TimeUnit.NANOSECONDS.toMillis(deadline - now) + 1)));
+            }
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     /** One bounded, periodically re-probed wait for started, released, and restart states. */
     private static boolean awaitState(CountDownLatch event, BooleanSupplier alreadyThere,
         BooleanSupplier abort, String projectName, long timeoutMs, long reprobeMs)
@@ -386,6 +441,35 @@ public final class LifecycleWaiter
             {
                 cleanup();
             }
+        }
+
+        /**
+         * As {@link #await(long, RestartJobFailureSignal)}, but bounded by an absolute {@link System#nanoTime()}
+         * deadline instead of a timeout counted from the registration, so a caller that already spent part of its
+         * allowance (the change itself) is not charged for that time twice.
+         */
+        public boolean awaitUntil(long deadlineNanos, RestartJobFailureSignal failureSignal)
+        {
+            try
+            {
+                BooleanSupplier failed = () -> failureSignal != null && failureSignal.hasFailed();
+                if (!awaitState(stoppedLatch, () -> false, failed, projectName, remainingMs(deadlineNanos),
+                    REPROBE_MS))
+                {
+                    return false;
+                }
+                return awaitState(startedLatch, () -> false, failed, projectName, remainingMs(deadlineNanos),
+                    REPROBE_MS);
+            }
+            finally
+            {
+                cleanup();
+            }
+        }
+
+        private static long remainingMs(long deadlineNanos)
+        {
+            return Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
         }
 
         /**

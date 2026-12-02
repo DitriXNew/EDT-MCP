@@ -92,4 +92,21 @@ public class RestartJobFailureSignalTest
         assertTrue(RestartJobFailureSignal.isRestartJob(mock(ProjectRestartJob.class)));
         assertFalse(RestartJobFailureSignal.isRestartJob(job(Status.OK_STATUS)));
     }
+
+    @Test
+    public void testRestartJobScopeFollowsTheProjectsOfTheJob()
+    {
+        ProjectRestartJob mine = mock(ProjectRestartJob.class);
+        Job other = job(Status.OK_STATUS);
+        java.util.function.Function<Job, java.util.Collection<String>> projects =
+            j -> j == mine ? java.util.List.of("Ext", "Dep") : java.util.List.of("Elsewhere");
+        assertTrue(RestartJobFailureSignal.isRestartJobOf(mine, "Ext", projects));
+        assertFalse(RestartJobFailureSignal.isRestartJobOf(mine, "Unrelated", projects));
+        // not a restart job at all
+        assertFalse(RestartJobFailureSignal.isRestartJobOf(other, "Ext", projects));
+        // unreadable projects are counted: a restart is waited for, never skipped
+        assertTrue(RestartJobFailureSignal.isRestartJobOf(mine, "Ext", j -> null));
+        // a mock never ran the constructor, so its map is unset and unreadable
+        assertNull(RestartJobFailureSignal.restartJobProjects(mine));
+    }
 }

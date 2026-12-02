@@ -39,6 +39,64 @@ public class RestartJobFailureSignal implements AutoCloseable
         this(Job.getJobManager(), RestartJobFailureSignal::isRestartJob);
     }
 
+    /**
+     * A signal over the restart jobs that restart {@code projectName}: another project's restart (failed or
+     * long-running) must not decide this call's outcome. A job whose projects cannot be read is counted (the
+     * safe side: a restart is waited for, never skipped).
+     */
+    public static RestartJobFailureSignal forProject(String projectName)
+    {
+        return new RestartJobFailureSignal(Job.getJobManager(), job -> isRestartJobOf(job, projectName,
+            RestartJobFailureSignal::restartJobProjects));
+    }
+
+    /** The restart-job classification narrowed to one project; {@code projectsOf} null result = unknown. */
+    static boolean isRestartJobOf(Job job, String projectName,
+        java.util.function.Function<Job, java.util.Collection<String>> projectsOf)
+    {
+        if (!isRestartJob(job))
+        {
+            return false;
+        }
+        java.util.Collection<String> projects = projectsOf.apply(job);
+        return projects == null || projects.contains(projectName);
+    }
+
+    /**
+     * The names of the projects a {@link ProjectRestartJob} restarts (its protected {@code projects} map, read
+     * reflectively because EDT has no accessor), or null when they cannot be read.
+     */
+    static java.util.Collection<String> restartJobProjects(Job job)
+    {
+        try
+        {
+            java.lang.reflect.Field field = ProjectRestartJob.class.getDeclaredField("projects"); //$NON-NLS-1$
+            field.setAccessible(true);
+            Object value = field.get(job);
+            if (!(value instanceof java.util.Map))
+            {
+                return null;
+            }
+            java.util.List<String> names = new java.util.ArrayList<>();
+            for (Object key : ((java.util.Map<?, ?>)value).keySet())
+            {
+                if (key instanceof com._1c.g5.v8.dt.core.platform.IDtProject)
+                {
+                    names.add(((com._1c.g5.v8.dt.core.platform.IDtProject)key).getName());
+                }
+                else
+                {
+                    return null;
+                }
+            }
+            return names;
+        }
+        catch (ReflectiveOperationException | RuntimeException e)
+        {
+            return null;
+        }
+    }
+
     /** Injectable classification avoids localized job names and permits real headless marker jobs. */
     public RestartJobFailureSignal(IJobManager manager, Predicate<Job> isRestartJob)
     {
