@@ -271,9 +271,12 @@ public class SetExtensionBaseProjectToolTest
         }
     }
 
+    /** A restart budget no run of a fake comes near: a stalled machine must not turn "completed" into "pending". */
+    private static final long BUDGET_MS = 60_000L;
+
     private static String call(Fake f, boolean confirm)
     {
-        return SetExtensionBaseProjectTool.run(new Request(EXT, NEW, confirm, 1000), f);
+        return SetExtensionBaseProjectTool.run(new Request(EXT, NEW, confirm, BUDGET_MS), f);
     }
 
     private static JsonObject json(String s)
@@ -1542,7 +1545,8 @@ public class SetExtensionBaseProjectToolTest
         f = new Fake();
         assertEquals("completed", json(call(f, true)).get("restart").getAsString());
         assertEquals(1, f.derivedTimeouts.size());
-        assertTrue(f.derivedTimeouts.toString(), f.derivedTimeouts.get(0) > 0 && f.derivedTimeouts.get(0) <= 1000);
+        assertTrue(f.derivedTimeouts.toString(),
+            f.derivedTimeouts.get(0) > 0 && f.derivedTimeouts.get(0) <= BUDGET_MS);
     }
 
     @Test
@@ -1590,6 +1594,8 @@ public class SetExtensionBaseProjectToolTest
             }
         };
         f.lateReleases = new ArrayList<>();
+        // the budget is wide enough to reach the derived-data wait on a loaded machine; the wait then outlasts it
+        long budgetMs = 1_500L;
         f.duringWait = step -> {
             if ("derived".equals(step))
             {
@@ -1597,10 +1603,11 @@ public class SetExtensionBaseProjectToolTest
                 f.started = false;
                 f.restartPending = true;
                 f.jobsQuiet = false;
-                sleep(80L);
+                sleep(budgetMs + 100L);
             }
         };
-        String result = SetExtensionBaseProjectTool.run(new Request(EXT, NEW, true, 40), f);
+        String result = SetExtensionBaseProjectTool.run(new Request(EXT, NEW, true, budgetMs), f);
+        assertEquals("the derived-data wait was reached with time left", 1, f.derivedTimeouts.size());
         JsonObject o = json(result);
         assertTrue("a restart in flight is not a disagreement about the base: " + result,
             o.get("success").getAsBoolean());
@@ -1769,6 +1776,57 @@ public class SetExtensionBaseProjectToolTest
         assertPlainError(call(before, true));
         assertTrue(before.lateReleases.isEmpty());
         assertTrue(before.gateClosed);
+    }
+
+    @Test
+    public void aHoldThatCannotBeHandedOverIsGivenBackNotLost()
+    {
+        // every path that hands a hold to the background wait: the late end of a job, a call out of time, a
+        // failed step - when the hand-over itself fails the projects must not stay reserved for good
+        class Broken extends RacyFake
+        {
+            @Override
+            public void releaseAfterRestart(String e, Collection<String> bases, Runnable release)
+            {
+                log.add("lateRelease");
+                throw new IllegalStateException("no job manager");
+            }
+        }
+        Broken late = new Broken();
+        late.first = JobOutcome.running(BoundedJob.Outcome.TIMED_OUT);
+        call(late, true);
+        assertFalse(late.gateClosed);
+        late.unfinished.get(0).run();
+        assertTrue(late.log.contains("lateRelease"));
+        assertTrue(late.gateClosed);
+
+        Broken outOfTime = new Broken();
+        outOfTime.awaitRestartResult = false;
+        outOfTime.jobsQuiet = false;
+        JsonObject o = json(call(outOfTime, true));
+        assertEquals("the answer is not spoiled by it", "pending", o.get("restart").getAsString());
+        assertTrue(outOfTime.log.contains("lateRelease"));
+        assertTrue(outOfTime.gateClosed);
+
+        Broken failedStep = new Broken()
+        {
+            @Override
+            public boolean awaitDerivedData(String e, long t)
+            {
+                throw new IllegalStateException("model gone");
+            }
+        };
+        String result = call(failedStep, true);
+        assertCommittedNotUnknown(result);
+        assertTrue(result, result.contains("model gone"));
+        assertTrue(failedStep.gateClosed);
+
+        Broken compensated = halfChanged(new Broken());
+        compensated.jobsQuiet = false;
+        compensated.restartPending = true;
+        assertCommittedNotUnknown(SetExtensionBaseProjectTool.run(new Request(EXT, NEW, true, 0), compensated));
+        assertTrue(compensated.log.contains("lateRelease"));
+        assertTrue(compensated.gateClosed);
     }
 
     @Test

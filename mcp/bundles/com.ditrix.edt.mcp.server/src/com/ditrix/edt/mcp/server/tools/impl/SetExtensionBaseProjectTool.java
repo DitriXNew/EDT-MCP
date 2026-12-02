@@ -1055,7 +1055,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                     {
                         // EDT was asked for the change and this call will not wait for the restart any more: the
                         // projects are given back only when that restart is over.
-                        platform.releaseAfterRestart(extension, bases, gate.retain());
+                        handOver(platform, extension, bases, gate.retain());
                     }
                     throw e;
                 }
@@ -1106,7 +1106,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         Runnable ended = () -> {
             if (detached.get())
             {
-                platform.releaseAfterRestart(extension, bases, release);
+                handOver(platform, extension, bases, release);
             }
             else
             {
@@ -1146,6 +1146,23 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             }
         }
         return call.failed() ? CallEnd.FAILED : CallEnd.DONE;
+    }
+
+    /**
+     * Hands a hold on the reservation to the wait for a restart nobody else waits for. A hold that cannot be
+     * handed over is given back at once: it must not be lost, which would keep the projects until EDT restarts.
+     */
+    private static void handOver(Platform platform, String extension, Collection<String> bases, Runnable release)
+    {
+        try
+        {
+            platform.releaseAfterRestart(extension, bases, release);
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logWarning(NAME + ": could not wait for the restart of '" + extension + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
+            release.run();
+        }
     }
 
     /** Why the manager was never called, for a message. */
@@ -1303,7 +1320,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         else
         {
             // Out of time with the restart still ahead: the projects are kept until it is over.
-            platform.releaseAfterRestart(extension, wait.bases(), wait.gate().retain());
+            handOver(platform, extension, wait.bases(), wait.gate().retain());
             restart = " EDT is still restarting '" + extension + "': wait until list_projects shows it ready."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         return ToolResult.errorAfterMutation(message + restart).toJson();
@@ -1394,7 +1411,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         {
             // Out of time with a restart still ahead: whatever is answered below, the projects are kept until
             // that restart is over.
-            platform.releaseAfterRestart(extension, wait.bases(), wait.gate().retain());
+            handOver(platform, extension, wait.bases(), wait.gate().retain());
         }
         BaseReading declared = platform.declaredBase(extension);
         boolean settled = restarted && jobsDone && started && derived;
