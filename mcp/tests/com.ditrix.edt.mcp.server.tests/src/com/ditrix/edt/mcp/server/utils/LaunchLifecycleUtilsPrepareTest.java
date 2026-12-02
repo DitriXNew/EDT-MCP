@@ -285,6 +285,92 @@ public class LaunchLifecycleUtilsPrepareTest
         verify(runtimeLaunch, atLeastOnce()).terminate();
     }
 
+    /** What a base project change of {@code project} would be told right now: the publication in flight, or null. */
+    private static String publishingNow(String project)
+    {
+        try (PublicationAdmission.Reservation probe =
+            PublicationAdmission.shared().reserve(List.of(project), "probe"))
+        {
+            return probe.acquired() ? null : probe.publishing();
+        }
+    }
+
+    @Test
+    public void testChainIsRefusedWhileABaseProjectChangeHoldsTheProjectBeforeAnythingIsTerminated()
+        throws Exception
+    {
+        // The chain ends in a database update, so it must not start under a base project change: refused
+        // before a single live launch is looked at, let alone terminated.
+        ILaunchConfiguration runtimeCfg = mockRuntimeConfig(
+            "MyApp.RuntimeClient", PROJECT_NAME, RUNTIME_APP_ID);
+        ILaunch runtimeLaunch = mock(ILaunch.class);
+        when(runtimeLaunch.getLaunchConfiguration()).thenReturn(runtimeCfg);
+        wireSelfTerminating(runtimeLaunch);
+        ILaunchManager launchManager = mock(ILaunchManager.class);
+        when(launchManager.getLaunches()).thenReturn(new ILaunch[] { runtimeLaunch });
+        IApplicationManager appManager = mockUpToDateAppManager();
+
+        try (PublicationAdmission.Reservation change = PublicationAdmission.shared()
+            .reserve(List.of("SomeExtension", PROJECT_NAME), "set_extension_base_project for 'SomeExtension'"))
+        {
+            assertTrue(change.acquired());
+            PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+                launchManager, mockOpenProject(), RUNTIME_APP_ID, appManager, 2, null);
+
+            assertFalse("the chain must be refused under a base project change", result.isOk());
+            assertTrue(result.getError(), result.getError().contains("base project change is in progress"));
+            assertTrue(result.getError(),
+                result.getError().contains("set_extension_base_project for 'SomeExtension'"));
+            assertTrue(result.getError(), result.getError().contains("Nothing was terminated"));
+            assertEquals(0, result.getTerminatedCount());
+        }
+        verify(runtimeLaunch, never()).terminate();
+        verify(launchManager, never()).getLaunches();
+        verify(appManager, never()).getUpdateState(any());
+        assertFalse("the refusal gives the infobase lock back",
+            LaunchLifecycleUtils.lockFor(PROJECT_NAME, RUNTIME_APP_ID).isHeldByCurrentThread());
+        assertEquals("a refused chain holds nothing", null, publishingNow(PROJECT_NAME));
+
+        // the change is over: the same chain runs
+        PreLaunchResult after = LaunchLifecycleUtils.prepareForFreshLaunch(
+            launchManager, mockOpenProject(), RUNTIME_APP_ID, appManager, 2, null);
+        assertTrue("auto-chain must succeed: " + after.getError(), after.isOk());
+    }
+
+    @Test
+    public void testChainHoldsItsAdmissionFromItsFirstStepUntilItReturns() throws Exception
+    {
+        // A base project change must be refused for as long as the chain runs: from before its first side
+        // effect (the terminate pass) to the end of the database update.
+        String[] atTerminate = new String[1];
+        String[] atUpdateState = new String[1];
+        ILaunchManager launchManager = mock(ILaunchManager.class);
+        when(launchManager.getLaunches()).thenAnswer(invocation -> {
+            if (atTerminate[0] == null)
+            {
+                atTerminate[0] = String.valueOf(publishingNow(PROJECT_NAME));
+            }
+            return new ILaunch[0];
+        });
+        IApplication app = mock(IApplication.class);
+        IApplicationManager appManager = mock(IApplicationManager.class);
+        when(appManager.getApplication(any(IProject.class), eq(RUNTIME_APP_ID))).thenReturn(Optional.of(app));
+        when(appManager.getUpdateState(app)).thenAnswer(invocation -> {
+            atUpdateState[0] = String.valueOf(publishingNow(PROJECT_NAME));
+            return ApplicationUpdateState.UPDATED;
+        });
+
+        PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+            launchManager, mockOpenProject(), RUNTIME_APP_ID, appManager, 2, null);
+
+        assertTrue("auto-chain must succeed: " + result.getError(), result.isOk());
+        assertTrue("admitted before the terminate pass: " + atTerminate[0],
+            atTerminate[0] != null && atTerminate[0].contains(RUNTIME_APP_ID));
+        assertTrue("still admitted when the update state is read: " + atUpdateState[0],
+            atUpdateState[0] != null && atUpdateState[0].contains(RUNTIME_APP_ID));
+        assertEquals("released when the chain has returned", null, publishingNow(PROJECT_NAME));
+    }
+
     @Test
     public void testUnknownUpdateScopeFailsFastBeforeTerminating() throws Exception
     {

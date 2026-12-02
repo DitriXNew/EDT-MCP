@@ -402,6 +402,62 @@ public class BuildUtilsWorkspaceBuildTest
     }
 
     @Test
+    public void testADerivedDataWaitWithNoTimeLeftNeverReachesThePlatform() throws Exception
+    {
+        // EDT's DerivedDataManager.waitCompletion reads a timeout that is not positive as "no limit" and waits on
+        // Object.wait() until the last computation ends: the caller whose time ran out would never come back.
+        IDerivedDataManager derivedData = mock(IDerivedDataManager.class);
+        when(derivedData.waitAllComputations(org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
+        assertEquals(BuildUtils.DerivedDataState.PENDING, BuildUtils.derivedDataStateOf("P", () -> derivedData, 0L)); //$NON-NLS-1$
+        assertEquals(BuildUtils.DerivedDataState.PENDING, BuildUtils.derivedDataStateOf("P", () -> derivedData, -1L)); //$NON-NLS-1$
+        assertEquals(BuildUtils.DerivedDataState.PENDING,
+            BuildUtils.derivedDataStateWithin("NoTimeLeft", () -> derivedData, 0L)); //$NON-NLS-1$
+        assertEquals(BuildUtils.DerivedDataState.PENDING, BuildUtils.awaitDerivedDataWithin(null, -5L));
+        org.mockito.Mockito.verifyZeroInteractions(derivedData);
+        assertEquals(BuildUtils.DerivedDataState.COMPUTED, BuildUtils.derivedDataStateOf("P", () -> derivedData, 1L)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheBoundedDerivedDataWaitComesBackAtItsDeadlineWhateverThePlatformDoes() throws Exception
+    {
+        // the platform wait ignores its timeout (its first leg waits with none): the caller is back anyway
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        IDerivedDataManager stuck = mock(IDerivedDataManager.class);
+        when(stuck.waitAllComputations(org.mockito.ArgumentMatchers.anyLong())).thenAnswer(call -> {
+            entered.countDown();
+            release.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            return true;
+        });
+        try
+        {
+            long start = System.nanoTime();
+            assertEquals(BuildUtils.DerivedDataState.PENDING,
+                BuildUtils.derivedDataStateWithin("StuckDerivedData", () -> stuck, 2_000L)); //$NON-NLS-1$
+            long waitedMs = (System.nanoTime() - start) / 1_000_000L;
+            assertTrue("back at the deadline, waited " + waitedMs, waitedMs < 10_000L); //$NON-NLS-1$
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            // the platform wait of that project is still out: a second one is not started behind it
+            IDerivedDataManager second = mock(IDerivedDataManager.class);
+            assertEquals(BuildUtils.DerivedDataState.PENDING,
+                BuildUtils.derivedDataStateWithin("StuckDerivedData", () -> second, 2_000L)); //$NON-NLS-1$
+            org.mockito.Mockito.verifyZeroInteractions(second);
+        }
+        finally
+        {
+            release.countDown();
+        }
+
+        // a wait that comes back in time gives its own answer, and what could not be asked is not "pending"
+        IDerivedDataManager quick = mock(IDerivedDataManager.class);
+        when(quick.waitAllComputations(org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
+        assertEquals(BuildUtils.DerivedDataState.COMPUTED,
+            BuildUtils.derivedDataStateWithin("QuickDerivedData", () -> quick, 5_000L)); //$NON-NLS-1$
+        assertEquals(BuildUtils.DerivedDataState.UNOBSERVABLE,
+            BuildUtils.derivedDataStateWithin("NoDerivedData", () -> null, 5_000L)); //$NON-NLS-1$
+    }
+
+    @Test
     public void testADerivedDataWaitKeepsADeadlineApartFromAWaitThatCouldNotBeMade() throws Exception
     {
         // Codex 4749840532: the wait answered a boolean, so a manager that is not there and a platform call that

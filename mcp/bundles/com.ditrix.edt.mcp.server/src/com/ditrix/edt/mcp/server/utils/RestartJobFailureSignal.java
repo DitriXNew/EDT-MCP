@@ -6,13 +6,18 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 import org.eclipse.core.runtime.IStatus;
@@ -22,6 +27,8 @@ import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 
 import com._1c.g5.v8.dt.core.lifecycle.ProjectRestartJob;
+import com._1c.g5.v8.dt.core.platform.IDtProject;
+import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com.ditrix.edt.mcp.server.Activator;
 
 /** Observes the first non-OK EDT restart completion while a clean is in flight. */
@@ -37,6 +44,124 @@ public class RestartJobFailureSignal implements AutoCloseable
     public RestartJobFailureSignal()
     {
         this(Job.getJobManager(), RestartJobFailureSignal::isRestartJob);
+    }
+
+    /**
+     * A signal over the restart jobs that restart {@code projectName}: another project's restart (failed or
+     * long-running) must not decide this call's outcome.
+     *
+     * <p>EDT restarts a project not only by a job that lists it. {@code WorkspaceOrchestrator.cleanRestartProjects}
+     * stops and starts, with every project of the job, the contexts that depend on it
+     * ({@code IDtProjectManager.getDependentProjects}), so a job that lists only a base restarts its extensions as
+     * well. A job therefore counts when it lists the project itself, a project the project is registered as a
+     * dependent of right now, or one of {@code bases} - the bases the caller knows the project to be moving
+     * between: EDT registers a dependency when the context is initialized, so during a change of the base the
+     * registration lags the manifest and either base can be the one whose restart takes the project along.
+     *
+     * <p>A job whose projects, or a project whose dependents, cannot be read is counted (the safe side: a restart
+     * is waited for and its failure reported, never skipped).
+     *
+     * @param projectName the project whose restarts are watched
+     * @param bases the names of the projects it depends on, before and after a change of its base (may be empty)
+     */
+    public static RestartJobFailureSignal forProject(String projectName, Collection<String> bases)
+    {
+        Collection<String> related = bases == null ? List.of() : List.copyOf(bases);
+        return new RestartJobFailureSignal(Job.getJobManager(), job -> restarts(job, projectName, related,
+            RestartJobFailureSignal::restartJobRoots, RestartJobFailureSignal::dependentsOf));
+    }
+
+    /**
+     * Whether {@code job} is a restart job that restarts {@code projectName} (see {@link #forProject}).
+     *
+     * @param rootsOf the projects the job lists; null = unreadable
+     * @param dependentsOf the names of the projects EDT restarts together with a listed one; null = unreadable
+     */
+    static boolean restarts(Job job, String projectName, Collection<String> bases,
+        Function<Job, Collection<IDtProject>> rootsOf, Function<IDtProject, Collection<String>> dependentsOf)
+    {
+        if (!isRestartJob(job))
+        {
+            return false;
+        }
+        Collection<IDtProject> roots = rootsOf.apply(job);
+        if (roots == null)
+        {
+            return true;
+        }
+        for (IDtProject root : roots)
+        {
+            String name = root == null ? null : root.getName();
+            if (projectName.equals(name) || bases.contains(name))
+            {
+                return true;
+            }
+            Collection<String> dependents = root == null ? null : dependentsOf.apply(root);
+            if (dependents == null || dependents.contains(projectName))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The projects a {@link ProjectRestartJob} was asked to restart (its protected {@code projects} map, read
+     * reflectively because EDT has no accessor), or null when they cannot be read.
+     */
+    static Collection<IDtProject> restartJobRoots(Job job)
+    {
+        try
+        {
+            java.lang.reflect.Field field = ProjectRestartJob.class.getDeclaredField("projects"); //$NON-NLS-1$
+            field.setAccessible(true);
+            Object value = field.get(job);
+            if (!(value instanceof Map))
+            {
+                return null;
+            }
+            List<IDtProject> roots = new ArrayList<>();
+            for (Object key : ((Map<?, ?>)value).keySet())
+            {
+                if (!(key instanceof IDtProject))
+                {
+                    return null;
+                }
+                roots.add((IDtProject)key);
+            }
+            return roots;
+        }
+        catch (ReflectiveOperationException | RuntimeException e)
+        {
+            return null;
+        }
+    }
+
+    /**
+     * The names of the projects EDT restarts together with {@code root}: the ones registered as depending on it,
+     * asked the way {@code WorkspaceOrchestrator} asks; null when they cannot be read.
+     */
+    static Collection<String> dependentsOf(IDtProject root)
+    {
+        try
+        {
+            Activator activator = Activator.getDefault();
+            IDtProjectManager manager = activator == null ? null : activator.getDtProjectManager();
+            if (manager == null)
+            {
+                return null;
+            }
+            List<String> names = new ArrayList<>();
+            for (IDtProject dependent : manager.getDependentProjects(root))
+            {
+                names.add(dependent.getName());
+            }
+            return names;
+        }
+        catch (RuntimeException e)
+        {
+            return null;
+        }
     }
 
     /** Injectable classification avoids localized job names and permits real headless marker jobs. */

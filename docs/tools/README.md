@@ -4,7 +4,7 @@ This reference provides generated descriptions, parameters and guides; [tool ove
 
 One page per tool: what it does, every parameter, and how it works. Generated from the live server by `docs/generate_tool_docs.py` (re-run to refresh; the source of truth is each tool's Java).
 
-**113 tools.**
+**114 tools.**
 
 ## Core
 
@@ -179,6 +179,7 @@ One page per tool: what it does, every parameter, and how it works. Generated fr
 | [`resync_to_disk`](resync_to_disk.md) | Write the in-memory model back out to the on-disk src/ files and report model-to-disk desync; fixes 'object file does not exist' failures and dangling Config… |
 | [`revalidate_objects`](revalidate_objects.md) | Revalidate a project or a named list of objects, picking up .mdo edits made outside EDT. Targeted, lightweight alternative to clean_project - no full rebuild… |
 | [`set_branch_infobase`](set_branch_infobase.md) | Associate an existing infobase with a Git branch of an EDT project. Parameters and examples: get_tool_guide('set_branch_infobase'). |
+| [`set_extension_base_project`](set_extension_base_project.md) | Change the base configuration project of an existing extension project, as EDT's project editor does: EDT rewrites DT-INF/PROJECT.PMF and restarts the extens… |
 | [`set_infobase_credentials`](set_infobase_credentials.md) | STORE infobase credentials (user/password) in EDT settings so update_database and launch can authenticate. The secret PERSISTS beyond this call, and addressi… |
 | [`standalone_server`](standalone_server.md) | Report, stop or start the EDT standalone server (ibsrv) of a wst-server application. DESTRUCTIVE for stop/restart: it ends every session and client of that s… |
 | [`switch_git_branch`](switch_git_branch.md) | Change the active version of an EDT project through Git branch checkout. Parameters and examples: get_tool_guide('switch_git_branch'). |

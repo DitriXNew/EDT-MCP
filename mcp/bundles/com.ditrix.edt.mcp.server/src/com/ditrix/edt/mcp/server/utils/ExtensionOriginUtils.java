@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
@@ -17,6 +18,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.CoreException;
 
+import com._1c.g5.v8.dt.core.library.LibraryUtils;
 import com._1c.g5.v8.dt.core.platform.IDependentProject;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
@@ -25,6 +27,7 @@ import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.core.platform.ProjectManifest;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
+import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.Activator;
 
 /**
@@ -311,16 +314,56 @@ public final class ExtensionOriginUtils
      */
     public static DeclaredBaseProject readDeclaredBaseProject(IProject project)
     {
+        return readDeclaredBase(project).state();
+    }
+
+    /** What {@link #readDeclaredBase(IProject)} read: the answer and, when a base is declared, its name. */
+    public record DeclaredBase(DeclaredBaseProject state, String name)
+    {
+        static final DeclaredBase UNREADABLE = new DeclaredBase(DeclaredBaseProject.UNREADABLE, null);
+    }
+
+    /**
+     * {@link #readDeclaredBaseProject(IProject)} together with the declared name, from the same guarded read: a
+     * caller that compares the name must not take a manifest it could not read for one that declares no base,
+     * which is what {@link #declaredBaseProjectName(IProject)} (a name for a message) answers for both.
+     *
+     * @param project the workspace project (may be {@code null})
+     * @return the state and, for {@link DeclaredBaseProject#DECLARED}, the trimmed name; never {@code null}
+     */
+    public static DeclaredBase readDeclaredBase(IProject project)
+    {
+        return readDeclaredBase(project, ExtensionOriginUtils::classifyManifest);
+    }
+
+    /**
+     * {@link #readDeclaredBase(IProject)} by EDT's own rules of what a valid manifest is
+     * ({@link #classifyManifestAsEdt(Map)}), for a caller that compares the declaration with what EDT resolved
+     * from the same file: a manifest EDT loads must not be "unreadable" to it. The read is guarded the same way
+     * (the modification stamp, two parses that agree), so a manifest that is missing, does not parse or is being
+     * rewritten is still {@link DeclaredBaseProject#UNREADABLE}, never "declares none".
+     *
+     * @param project the workspace project (may be {@code null})
+     * @return the state and, for {@link DeclaredBaseProject#DECLARED}, the trimmed name; never {@code null}
+     */
+    public static DeclaredBase readDeclaredBaseAsEdt(IProject project)
+    {
+        return readDeclaredBase(project, ExtensionOriginUtils::classifyManifestAsEdt);
+    }
+
+    private static DeclaredBase readDeclaredBase(IProject project,
+        Function<Map<String, String>, DeclaredBaseProject> classifier)
+    {
         if (project == null)
         {
-            return DeclaredBaseProject.UNREADABLE;
+            return DeclaredBase.UNREADABLE;
         }
         try
         {
             IFile manifestFile = project.getFile(ProjectManifest.DT_PROJECT_MANIFEST);
             if (manifestFile == null || !manifestFile.exists())
             {
-                return DeclaredBaseProject.UNREADABLE;
+                return DeclaredBase.UNREADABLE;
             }
             // A manifest being rewritten (save, refresh, git checkout) can be read back truncated,
             // and a truncation that lands past the mandatory headers but before Base-Project parses
@@ -330,12 +373,12 @@ public final class ExtensionOriginUtils
             long stampBefore = manifestFile.getModificationStamp();
             if (stampBefore == IResource.NULL_STAMP)
             {
-                return DeclaredBaseProject.UNREADABLE;
+                return DeclaredBase.UNREADABLE;
             }
             Map<String, String> headers = parseManifest(manifestFile);
             if (manifestFile.getModificationStamp() != stampBefore)
             {
-                return DeclaredBaseProject.UNREADABLE;
+                return DeclaredBase.UNREADABLE;
             }
             // The workspace stamp only moves for a workspace-mediated write. A rewrite performed
             // OUTSIDE Eclipse (a checkout, an external editor) is invisible to it until a refresh,
@@ -346,9 +389,11 @@ public final class ExtensionOriginUtils
             // additionally requires the project to have SETTLED before it acts on NONE.
             if (headers == null || !headers.equals(parseManifest(manifestFile)))
             {
-                return DeclaredBaseProject.UNREADABLE;
+                return DeclaredBase.UNREADABLE;
             }
-            return classifyManifest(headers);
+            DeclaredBaseProject state = classifier.apply(headers);
+            return new DeclaredBase(state,
+                state == DeclaredBaseProject.DECLARED ? declaredBaseProjectName(headers) : null);
         }
         catch (Exception e)
         {
@@ -357,7 +402,7 @@ public final class ExtensionOriginUtils
             // cheerful default - UNREADABLE is what callers treat as "not proven".
             Activator.logError("Error reading project manifest for: " //$NON-NLS-1$
                 + project.getName(), e);
-            return DeclaredBaseProject.UNREADABLE;
+            return DeclaredBase.UNREADABLE;
         }
     }
 
@@ -381,6 +426,83 @@ public final class ExtensionOriginUtils
         }
         return isBlank(headers.get(ProjectManifest.BASE_PROJECT))
             ? DeclaredBaseProject.NONE : DeclaredBaseProject.DECLARED;
+    }
+
+    /**
+     * Classifies already-parsed {@code DT-INF/PROJECT.PMF} headers the way EDT reads them.
+     * <p>
+     * EDT (2026.2, {@code ProjectManifestFactory.loadManifest}) starts from a manifest model filled with
+     * defaults and overrides it from the headers that are present ({@code V8ProjectManifestModel.parse},
+     * {@code DependentProjectManifestModel.parse}): no header is mandatory, not {@code Manifest-Version} (never
+     * read, only written) and not {@code Runtime-Version} (absent = the default runtime). What EDT does refuse
+     * is a version header that is present and malformed - {@code Runtime-Version}, {@code Product-Version},
+     * {@code Store-Version} - a {@code Library-Dependency} that is not blank and that EDT's own parser refuses
+     * ({@code ExtensionProjectManifestModel.parse}), and a file that does not parse. {@code Base-Project} is
+     * "none" when absent or empty. These are all the headers the manifest model of an extension reads. The
+     * project being loaded in EDT does not replace the check: EDT keeps the model it parsed while the file is
+     * rewritten outside it.
+     *
+     * @param headers the parsed manifest headers (may be {@code null})
+     * @return {@link DeclaredBaseProject#UNREADABLE} for a manifest EDT would not load, otherwise whether a
+     *     {@code Base-Project} is declared
+     */
+    public static DeclaredBaseProject classifyManifestAsEdt(Map<String, String> headers)
+    {
+        if (headers == null || !isVersionEdtAccepts(headers.get(ProjectManifest.RUNTIME_VERSION), true)
+            || !isVersionEdtAccepts(headers.get(ProjectManifest.PRODUCT_VERSION), false)
+            || !isVersionEdtAccepts(headers.get(ProjectManifest.STORE_VERSION), false)
+            || !libraryDependenciesParseAsInEdt(headers.get(ProjectManifest.LIBRARY_DEPENDENCY)))
+        {
+            return DeclaredBaseProject.UNREADABLE;
+        }
+        return isBlank(headers.get(ProjectManifest.BASE_PROJECT))
+            ? DeclaredBaseProject.NONE : DeclaredBaseProject.DECLARED;
+    }
+
+    /**
+     * Absent or blank dependencies are none (EDT asks {@code String.isBlank}); anything else has to pass EDT's
+     * own parser, the one its manifest model calls.
+     */
+    private static boolean libraryDependenciesParseAsInEdt(String value)
+    {
+        if (value == null || value.isBlank())
+        {
+            return true;
+        }
+        try
+        {
+            LibraryUtils.parseLibraryDependencies(value);
+            return true;
+        }
+        catch (RuntimeException e)
+        {
+            return false;
+        }
+    }
+
+    /** An absent version header keeps EDT's default; one that is present has to parse, as EDT parses it. */
+    private static boolean isVersionEdtAccepts(String value, boolean runtime)
+    {
+        if (value == null)
+        {
+            return true;
+        }
+        try
+        {
+            if (runtime)
+            {
+                Version.parseVersion(value);
+            }
+            else
+            {
+                org.osgi.framework.Version.parseVersion(value);
+            }
+            return true;
+        }
+        catch (RuntimeException e)
+        {
+            return false;
+        }
     }
 
     /**

@@ -33,6 +33,7 @@ public final class HostToolCapabilities
         define("export_configuration_to_file", Capability.HEADLESS, "Core prepare/dump uses an empty ExecutionContext; no mandatory shell handoff");
         define("delete_project", Capability.HEADLESS, "EDT 2026.2.2 real headless host previewed and confirmed deletion of a disposable project; its directory was removed");
         define("create_project", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");
+        define("set_extension_base_project", Capability.HEADLESS, "Core project-manager path; unsaved-editor check applies only to a windowed host");
         define("get_problem_summary", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");
         define("apply_quick_fix", Capability.HEADLESS_DEGRADED, "EDT 2026.2.2 real headless host applied the native md-object-duplicate-uuid fix and rewrote .mdo bytes; interactive BSL fixes require their native UI context");
         define("get_project_errors", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");

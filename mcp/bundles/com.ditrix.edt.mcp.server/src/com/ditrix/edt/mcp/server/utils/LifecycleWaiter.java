@@ -77,6 +77,26 @@ public final class LifecycleWaiter
     }
     
     /**
+     * {@link #prepareForRestart(IDtProject)} by the project's name, for a caller that has to start watching while
+     * EDT does not return the project (it is unregistered from the moment its context stops until it is
+     * initialized again, which is exactly when a restart is under way).
+     *
+     * @param projectName the name of the project to wait for
+     * @return ProjectRestartWaiter instance or null if services not available
+     */
+    public static ProjectRestartWaiter prepareForRestart(String projectName)
+    {
+        Activator activator = Activator.getDefault();
+        IServicesOrchestrator orchestrator = activator == null ? null : activator.getServicesOrchestrator();
+        if (projectName == null || orchestrator == null)
+        {
+            Activator.logInfo("IServicesOrchestrator not available, skipping lifecycle wait"); //$NON-NLS-1$
+            return null;
+        }
+        return new ProjectRestartWaiter(orchestrator, projectName);
+    }
+
+    /**
      * Waits for project context to reach STARTED state - or reports at once that it already has.
      * <p>
      * A project manager's {@code create()} starts the new project's context synchronously, so by the time a
@@ -158,6 +178,76 @@ public final class LifecycleWaiter
     {
         return awaitState(new CountDownLatch(1), () -> !failureSignal.hasPendingRestartJobs(),
             () -> false, "EDT restart jobs", timeoutMs, REPROBE_MS); //$NON-NLS-1$
+    }
+
+    /**
+     * Waits until {@code pending} has answered "nothing" for {@code quietMs} in a row, within {@code timeoutMs}. A
+     * restart can be asked for a moment AFTER the previous one ended, so "nothing pending right now" is not enough;
+     * anything pending restarts the quiet period. A probe that raises has not shown that nothing is pending, so it
+     * counts as pending.
+     *
+     * <p>The probe is asked at least three times per quiet period and at least once a second.
+     *
+     * @return true when the quiet period elapsed, false on timeout or interruption
+     */
+    public static boolean waitForQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs)
+    {
+        return awaitQuiescence(pending, timeoutMs, quietMs, Math.min(REPROBE_MS, Math.max(1L, quietMs / 3)));
+    }
+
+    /** {@link #waitForQuiescence} with the poll interval given; package-visible for tests. */
+    static boolean awaitQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs, long pollMs)
+    {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
+        long quietNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(0L, quietMs));
+        long quietSince = -1L;
+        try
+        {
+            while (true)
+            {
+                long now = System.nanoTime();
+                if (pendingOrUnknown(pending))
+                {
+                    quietSince = -1L;
+                }
+                else
+                {
+                    if (quietSince < 0)
+                    {
+                        quietSince = now;
+                    }
+                    if (now - quietSince >= quietNanos)
+                    {
+                        return true;
+                    }
+                }
+                if (deadline - now <= 0)
+                {
+                    Activator.logInfo("Timeout waiting for the EDT restart jobs to stay idle"); //$NON-NLS-1$
+                    return false;
+                }
+                Thread.sleep(Math.max(1L, Math.min(pollMs, TimeUnit.NANOSECONDS.toMillis(deadline - now) + 1)));
+            }
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /** Whether something is pending; a probe that raises has proved nothing, which is not "nothing pending". */
+    private static boolean pendingOrUnknown(BooleanSupplier pending)
+    {
+        try
+        {
+            return pending.getAsBoolean();
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logInfo("Could not probe for pending restarts (" + e + "); counted as pending"); //$NON-NLS-1$ //$NON-NLS-2$
+            return true;
+        }
     }
 
     /** One bounded, periodically re-probed wait for started, released, and restart states. */
@@ -312,6 +402,8 @@ public final class LifecycleWaiter
         private final CountDownLatch startedLatch = new CountDownLatch(1);
         private final IServiceContextLifecycleListener listener;
         private final long registrationTime;
+        /** Every lifecycle event of the project seen since the listener was registered. */
+        private final java.util.concurrent.atomic.AtomicLong lifecycleEvents = new java.util.concurrent.atomic.AtomicLong();
         /** Guards {@link #cleanup()} so abandoning a wait cannot double-remove the listener. */
         private final AtomicBoolean cleaned = new AtomicBoolean(false);
         
@@ -336,6 +428,7 @@ public final class LifecycleWaiter
                         if (contextProject != null && projectName.equals(contextProject.getName()))
                         {
                             Activator.logInfo("Lifecycle event for " + projectName + ": " + state); //$NON-NLS-1$ //$NON-NLS-2$
+                            lifecycleEvents.incrementAndGet();
                             
                             if (state == ServiceState.STOPPED)
                             {
@@ -386,6 +479,40 @@ public final class LifecycleWaiter
             {
                 cleanup();
             }
+        }
+
+        /**
+         * As {@link #await(long, RestartJobFailureSignal)}, but bounded by an absolute {@link System#nanoTime()}
+         * deadline instead of a timeout counted from the registration, so a caller that already spent part of its
+         * allowance (the change itself) is not charged for that time twice.
+         *
+         * <p>Unlike {@code await}, this does NOT remove the listener: a caller that goes on watching the project
+         * ({@link #lifecycleEvents()}) after its first restart calls {@link #cleanup()} itself when it is done.
+         */
+        public boolean awaitUntil(long deadlineNanos, RestartJobFailureSignal failureSignal)
+        {
+            BooleanSupplier failed = () -> failureSignal != null && failureSignal.hasFailed();
+            if (!awaitState(stoppedLatch, () -> false, failed, projectName, remainingMs(deadlineNanos), REPROBE_MS))
+            {
+                return false;
+            }
+            return awaitState(startedLatch, () -> false, failed, projectName, remainingMs(deadlineNanos),
+                REPROBE_MS);
+        }
+
+        /**
+         * How many lifecycle events of the project (any state) were seen since the listener was registered, until
+         * {@link #cleanup()}. Two equal readings mean its context neither stopped nor started in between: whatever
+         * was observed between them belongs to one generation of the context.
+         */
+        public long lifecycleEvents()
+        {
+            return lifecycleEvents.get();
+        }
+
+        private static long remainingMs(long deadlineNanos)
+        {
+            return Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
         }
 
         /**

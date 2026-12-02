@@ -335,6 +335,26 @@ public final class StandaloneServerStateRecovery
         java.util.function.Consumer<ILaunch> onLaunched) throws CoreException
     {
         Target target = resolveTarget(config);
+        // EDT's launch delegate updates the infobase itself before it starts the client, so every launch is a
+        // publication: admitted here, around the only call of the delegate, and held until that call returns.
+        // Keyed by the name the configuration states, so it holds whether or not the project resolves.
+        try (PublicationAdmission.Publication publication = PublicationAdmission.shared().admitReading(
+            () -> PublicationScope.ofName(target.projectName), "the launch of '" + config.getName() + "'")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            if (!publication.admitted())
+            {
+                throw new CoreException(new Status(IStatus.ERROR, Activator.PLUGIN_ID,
+                    PublicationAdmission.refusal(publication.reservedBy(), target.projectName)
+                        + " Nothing was launched.")); //$NON-NLS-1$
+            }
+            return launchAdmitted(config, mode, monitor, abandonedMessage, onLaunched, target);
+        }
+    }
+
+    private static ILaunch launchAdmitted(ILaunchConfiguration config, String mode,
+        IProgressMonitor monitor, Supplier<String> abandonedMessage,
+        java.util.function.Consumer<ILaunch> onLaunched, Target target) throws CoreException
+    {
         beginOperation();
         try
         {
@@ -523,10 +543,36 @@ public final class StandaloneServerStateRecovery
      * guard let through ends with {@link AttemptGuard#attemptFinished()} - before the recovery stop,
      * the retry check and the restoration of a stopped server, none of which is that attempt.
      *
+     * <p>This is the only caller of {@code IApplicationManager.update} (and of its headless substitute), so it
+     * is also where the update takes its {@link PublicationAdmission}: refused with an
+     * {@link AttemptRefusedException} while a base project change holds the project or the project that owns
+     * the application, and otherwise held - by the thread that runs the platform call, whatever bound its
+     * caller waits with - until the update, its recovery stop and its retry have all returned.
+     *
      * @param guard the pre-attempt check, or {@code null} for none
      * @return the update state EDT reported
      */
     public static ApplicationUpdateState updateWithRecovery(IApplicationManager manager, // NOSONAR every argument is EDT's own update signature plus what the recovery needs
+        IProject project, IApplication application, String applicationId,
+        ApplicationUpdateType updateType, ExecutionContext context, IProgressMonitor monitor,
+        AttemptGuard guard)
+    {
+        try (PublicationAdmission.Publication publication = PublicationAdmission.shared().admitReading(
+            () -> PublicationScope.of(project, application),
+            "the database update of application '" + applicationId + "'")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            if (!publication.admitted())
+            {
+                // Before the pre-flight: a refused target must not have its server stopped or restarted.
+                throw new AttemptRefusedException(PublicationAdmission.refusal(publication.reservedBy(),
+                    project == null ? null : project.getName()) + " Nothing was updated."); //$NON-NLS-1$
+            }
+            return updateAdmitted(manager, project, application, applicationId, updateType, context, monitor,
+                guard);
+        }
+    }
+
+    private static ApplicationUpdateState updateAdmitted(IApplicationManager manager, // NOSONAR every argument is EDT's own update signature plus what the recovery needs
         IProject project, IApplication application, String applicationId,
         ApplicationUpdateType updateType, ExecutionContext context, IProgressMonitor monitor,
         AttemptGuard guard)
@@ -3527,12 +3573,15 @@ public final class StandaloneServerStateRecovery
     {
         /** The launch's project, or {@code null} when it is unknown or not open. */
         final IProject project;
+        /** The project name the configuration states, or {@code null} when it could not be read. */
+        final String projectName;
         /** The delegate-resolved application id, or {@code null} when it could not be read. */
         final String applicationId;
 
-        Target(IProject project, String applicationId)
+        Target(IProject project, String projectName, String applicationId)
         {
             this.project = project;
+            this.projectName = projectName;
             this.applicationId = applicationId;
         }
     }
@@ -3548,18 +3597,20 @@ public final class StandaloneServerStateRecovery
      */
     private static Target resolveTarget(ILaunchConfiguration config)
     {
+        String projectName = null;
         try
         {
-            String projectName = config.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, ""); //$NON-NLS-1$
+            projectName = config.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, ""); //$NON-NLS-1$
             String applicationId =
                 LaunchLifecycleUtils.resolveDelegateApplicationId(config, projectName);
             ProjectContext ctx = ProjectContext.of(projectName);
-            return new Target(ctx.isOpen() ? ctx.project() : null, applicationId);
+            return new Target(ctx.isOpen() ? ctx.project() : null, projectName, applicationId);
         }
         catch (Exception e) // NOSONAR an unreadable config costs the pre-flight and the recovery, never the launch
         {
             Activator.logError("Standalone server: cannot read the launch configuration", e); //$NON-NLS-1$
-            return new Target(null, null);
+            // The name read so far still keys the launch's admission against a base project change.
+            return new Target(null, projectName, null);
         }
     }
 

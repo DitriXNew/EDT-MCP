@@ -324,6 +324,36 @@ public class UpdateDatabaseTool implements IMcpTool
                 : target.recheckWithoutRead(state);
         }
 
+        /**
+         * The projects an update that continues with {@code effective} publishes for, whoever owns the
+         * application: that project, the project the caller named, and the base routing pinned. An update of a
+         * dependent project goes through its base even when the extension has applications of its own, so the
+         * base belongs here in both cases - a base change of another extension of the same base reserves it and
+         * has to find this update, and this update has to find that reservation.
+         */
+        java.util.Set<String> involvedProjects(String effective)
+        {
+            java.util.Set<String> projects = new java.util.LinkedHashSet<>();
+            projects.add(effective);
+            addIfNamed(projects, requestedProject);
+            addIfNamed(projects, baseProject);
+            if (target != null)
+            {
+                addIfNamed(projects, target.requestedProject());
+                addIfNamed(projects, target.routedBase());
+                addIfNamed(projects, target.inheritedFromProject());
+            }
+            return projects;
+        }
+
+        private static void addIfNamed(java.util.Set<String> projects, String name)
+        {
+            if (name != null)
+            {
+                projects.add(name);
+            }
+        }
+
         void set(String requestedProject, String baseProject)
         {
             this.requestedProject = requestedProject;
@@ -823,7 +853,7 @@ public class UpdateDatabaseTool implements IMcpTool
             return startUpdateJob(projectName, applicationId, waitSeconds,
                 () -> redirect.annotate(updateDatabase(targetProject, targetApplication, fullUpdate, true,
                     terminateRunningClients, checkInfobaseSessions, ignoreBranchBinding,
-                    externalChanges, portPolicy, redirect)));
+                    externalChanges, portPolicy, redirect)), redirect.involvedProjects(projectName));
         }
         return updateDatabase(projectName, applicationId, fullUpdate, false,
             terminateRunningClients, checkInfobaseSessions, ignoreBranchBinding, externalChanges,
@@ -833,9 +863,22 @@ public class UpdateDatabaseTool implements IMcpTool
     String startUpdateJob(String projectName, String applicationId, int waitSeconds,
         java.util.function.Supplier<String> work)
     {
+        return startUpdateJob(projectName, applicationId, waitSeconds, work, java.util.List.of(projectName));
+    }
+
+    String startUpdateJob(String projectName, String applicationId, int waitSeconds,
+        java.util.function.Supplier<String> work, java.util.Collection<String> effectiveProjects)
+    {
         try
         {
-            ApplicationUpdateJobs.Submission submission = updates.start(projectName, applicationId, work);
+            ApplicationUpdateJobs.Submission submission =
+                updates.start(projectName, applicationId, work, effectiveProjects);
+            if (submission.reservedBy() != null)
+            {
+                return ToolResult.error("A base project change is in progress (" + submission.reservedBy() //$NON-NLS-1$
+                    + ") for '" + projectName + "' or its base project; no update was started. Retry " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "update_database after it ends (list_projects shows the extension ready).").toJson(); //$NON-NLS-1$
+            }
             if (!submission.admitted())
             {
                 return ToolResult.error("Application '" + applicationId + "' already has a running " //$NON-NLS-1$ //$NON-NLS-2$

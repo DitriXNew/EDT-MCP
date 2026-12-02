@@ -724,15 +724,29 @@ public final class LaunchLifecycleUtils
     /** Launch refuses a busy infobase promptly instead of waiting behind a potentially hours-long load. */
     public static final long LAUNCH_LOCK_TIMEOUT_MS = 1_000L;
 
-    /** One calling thread's admission through preparation or the launch delegate, never client lifetime. */
+    /**
+     * One calling thread's admission through preparation or the launch delegate, never client lifetime.
+     *
+     * <p>It holds two things until it is closed: the infobase lock, and a {@link PublicationAdmission} - a
+     * launch updates the infobase on the way (the preflight, or EDT's delegate inside the launch Job), so a
+     * base project change of the launched project or of its base is refused for as long as the operation
+     * lives, and the operation is refused while such a change holds them.
+     */
     public static final class LaunchOperation implements AutoCloseable
     {
         private final LaunchLock lock;
+        private final PublicationAdmission.Publication publication;
         private final String error;
 
         private LaunchOperation(LaunchLock lock, String error)
         {
+            this(lock, null, error);
+        }
+
+        private LaunchOperation(LaunchLock lock, PublicationAdmission.Publication publication, String error)
+        {
             this.lock = lock;
+            this.publication = publication;
             this.error = error;
         }
 
@@ -741,11 +755,21 @@ public final class LaunchLifecycleUtils
         @Override
         public void close()
         {
-            if (lock != null) { lock.unlock(); }
+            try
+            {
+                if (publication != null) { publication.close(); }
+            }
+            finally
+            {
+                if (lock != null) { lock.unlock(); }
+            }
         }
     }
 
-    /** Acquires the canonical infobase lock and names any background update blocking this launch. */
+    /**
+     * Acquires the canonical infobase lock and names any background update blocking this launch; then takes
+     * the launch's admission against a base project change, refusing while one is in progress.
+     */
     public static LaunchOperation tryLaunchOperation(String projectName, String applicationId)
     {
         if (projectName == null || projectName.isBlank() || applicationId == null || applicationId.isBlank())
@@ -770,7 +794,18 @@ public final class LaunchLifecycleUtils
             lock.unlock();
             return new LaunchOperation(null, update);
         }
-        return new LaunchOperation(lock, null);
+        // Counted, so the re-entrant acquisition of a dispatch nested in its caller's operation is admitted too:
+        // no base change can have reserved the project while the outer admission is held.
+        PublicationAdmission.Publication publication = PublicationAdmission.shared().admitReading(
+            () -> PublicationScope.ofName(projectName), "a launch of application '" + applicationId //$NON-NLS-1$
+                + "' in project '" + projectName + "'"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (!publication.admitted())
+        {
+            lock.unlock();
+            return new LaunchOperation(null, PublicationAdmission.refusal(publication.reservedBy(), projectName)
+                + " Nothing was launched."); //$NON-NLS-1$
+        }
+        return new LaunchOperation(lock, publication, null);
     }
 
     /**
@@ -3072,8 +3107,21 @@ public final class LaunchLifecycleUtils
                     + " Nothing was terminated, recomputed or updated; retry once that operation " //$NON-NLS-1$
                     + "finishes."); //$NON-NLS-1$
         }
+        // The chain ends in a database update, so it is admitted against a base project change before its
+        // first side effect and stays admitted until it returns; the update itself is admitted once more
+        // where the platform call is made.
+        PublicationAdmission.Publication publication = null;
         try
         {
+            publication = PublicationAdmission.shared().admitReading(() -> PublicationScope.of(project),
+                "the pre-launch preparation of application '" + applicationId + "' in project '" //$NON-NLS-1$ //$NON-NLS-2$
+                    + project.getName() + "'"); //$NON-NLS-1$
+            if (!publication.admitted())
+            {
+                return new PreLaunchResult(false, 0,
+                    PublicationAdmission.refusal(publication.reservedBy(), project.getName())
+                        + " Nothing was terminated, recomputed or updated."); //$NON-NLS-1$
+            }
             // Prune terminated entries so a stale registration cannot
             // permanently block future auto-chains.
             OWNED_LAUNCHES.removeIf(ILaunch::isTerminated);
@@ -3098,7 +3146,17 @@ public final class LaunchLifecycleUtils
         }
         finally
         {
-            lock.unlock();
+            try
+            {
+                if (publication != null)
+                {
+                    publication.close();
+                }
+            }
+            finally
+            {
+                lock.unlock();
+            }
         }
     }
 

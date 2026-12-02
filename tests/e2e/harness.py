@@ -880,6 +880,9 @@ MODEL_MUTATION_TOOLS = frozenset({
     # Their entry points now mark an exception after invoke() as outcome-unknown, but source
     # scanning still cannot discover their membership; the ratchet pins their names explicitly.
     "generate_translation_strings", "translate_configuration",
+    # Rewrites the extension's DT-INF/PROJECT.PMF and restarts it; the fixture extension is the
+    # target. A preview writes nothing (action "preview" is recognised by the harness).
+    "set_extension_base_project",
 }) | DEEP_MUTATION_TOOLS
 
 # Confirmed outcomes from this subset can dirty the committed fixture's in-memory model and

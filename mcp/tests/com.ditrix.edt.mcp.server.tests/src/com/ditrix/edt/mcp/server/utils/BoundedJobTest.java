@@ -516,6 +516,24 @@ public class BoundedJobTest
         }
     }
 
+    /**
+     * The cap of a deferred cleanup is a timer; when the timer itself cannot be made the guard is released at
+     * once instead of being leaked. A timer without a name is refused by the JDK in its constructor, before
+     * anything is scheduled.
+     */
+    @Test
+    public void deferredCleanupWhoseCapCannotBeArmedReleasesAtOnce()
+    {
+        AtomicInteger cleanups = new AtomicInteger();
+        BoundedJob.DeferredCleanup cleanup = new BoundedJob.DeferredCleanup(cleanups::incrementAndGet, 60_000L, null);
+        cleanup.afterBoundedWait(false);
+        assertEquals(1, cleanups.get());
+        // and it stays released once
+        cleanup.jobFinished();
+        cleanup.afterBoundedWait(true);
+        assertEquals(1, cleanups.get());
+    }
+
     private static final class CountingCompletionListener extends BoundedJob.CompletionListener
     {
         private final AtomicInteger doneCalls = new AtomicInteger();
