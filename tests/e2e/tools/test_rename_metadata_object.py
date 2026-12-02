@@ -1383,25 +1383,29 @@ def _project_errors_text(module_path=None):
 
 
 @e2e_test(tool="rename_metadata_object", kind="write-metadata")
-def test_confirm_reports_the_marker_left_by_a_skipped_reference():
+def test_confirm_reports_the_marker_the_renamed_object_gets():
+    # Why not "skip a reference and expect the marker on the old name": measured on a live EDT, a
+    # BSL module that merely references the renamed object (even one EDT itself rewrote) is NOT
+    # re-validated after a rename - the marker shows up only once something re-validates it
+    # (revalidate_objects, clean_project) - so no wait could see it. EDT does validate the renamed
+    # object itself at once: "Ref" is a standard attribute name, so the renamed attribute is invalid.
     _settle_before_rename()  # executes a real rename - see the helper
-    _rows, reference_index, content_hash = _cascade_preview_and_reference_index()
-    r = rename_call({
-        "projectName": PROJECT, "objectFqn": "CommonModule.CascadeEn", "newName": "Reckoner",
-        "confirm": True, "disableIndices": str(reference_index), "expectedHash": content_hash,
-    })
-    assert_ok(r, "execute the rename leaving the reference to the old name")
+    before = _project_errors_text()
+    r = rename_call({"projectName": PROJECT, "objectFqn": "Catalog.Catalog.Attribute.Attribute",
+                     "newName": "Ref", "confirm": True})
+    assert_ok(r, "rename the attribute to a reserved standard-attribute name")
     assert_contains(r.text, "action: executed", "the rename applied")
-    _require_complete(r.text, "skipped reference")
+    _require_complete(r.text, "reserved attribute name")
     count = int(_fm_get(r.text, "newMarkerCount"))
-    assert count >= 1, "the reference left on the old name must give a new marker:\n" + r.text[:1200]
+    assert count >= 1, "the renamed attribute must give a new marker:\n" + r.text[:1200]
     assert_contains(r.text, "## Validation", "the answer carries the validation section")
-    rows = [row for row in _new_marker_rows(r.text)
-            if row["location"] == "CommonModules/CascadeUser/Module.bsl"]
-    assert rows, "a new marker must be located in CascadeUser:\n" + r.text[:1600]
-    # Anti-cheat: the marker really stands in EDT, not only in the report.
-    errors = _project_errors_text("CommonModules/CascadeUser/Module.bsl")
-    assert_not_contains(errors, "# No Errors Found", "get_project_errors must confirm the reported marker")
+    rows = [row for row in _new_marker_rows(r.text) if row["location"].startswith("Catalog.Catalog")]
+    assert rows, "a new marker must be located on the renamed attribute's catalog:\n" + r.text[:1600]
+    assert_contains(rows[0]["message"], "Ref", "the marker names the reserved attribute name")
+    # Anti-cheat: the marker really stands in EDT, not only in the report, and was not there before.
+    errors = _project_errors_text()
+    assert_contains(errors, rows[0]["message"][:40], "get_project_errors must confirm the reported marker")
+    assert_not_contains(before, rows[0]["message"][:40], "the marker must be new, not a pre-existing one")
 
 
 @e2e_test(tool="rename_metadata_object", kind="write-metadata")
