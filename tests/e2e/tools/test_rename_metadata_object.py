@@ -1421,16 +1421,20 @@ def test_confirm_old_markers_of_a_renamed_module_are_not_new():
     assert_contains(r.text, "action: executed", "the rename applied")
     _require_complete(r.text, "renamed module with old markers")
     # EDT does not carry a renamed module's markers to its new path until the module is revalidated (seen on the
-    # stand, 2026-12-02: get_project_errors on the new path is empty right after the rename), so the guard below
-    # holds whenever EDT does report them there; the positive reader check is parked (.devtool card).
+    # stand, 2026-12-02: get_project_errors on the new path is empty right after the rename): they stay on the OLD
+    # path meanwhile. The diff therefore compares both snapshots on the path after the rename, so the module's old
+    # markers must not be reported as new wherever EDT keeps them at the moment, and a row never shows the old
+    # path. The positive reader check is parked (.devtool card).
     new_path = "CommonModules/ErrorMoved/Module.bsl"
     count = int(_fm_get(r.text, "newMarkerCount"))
     rows = _new_marker_rows(r.text)
     assert len(rows) == min(count, 20), \
         "the table lists the new markers (capped at 20): %d vs %d" % (len(rows), count)
     for row in rows:
+        assert row["location"] != old_path, \
+            "a new-marker row shows the module path after the rename, never the old one: %r" % (row,)
         if row["location"] == new_path:
-            # The same marker (same message) that Error had is the OLD marker under the new folder name.
+            # The same marker (same message) that Error had is the OLD marker, whichever path EDT has it on.
             assert row["message"] not in before, \
                 "a marker the module already had before the rename must not be reported as new: %r" % (row,)
 

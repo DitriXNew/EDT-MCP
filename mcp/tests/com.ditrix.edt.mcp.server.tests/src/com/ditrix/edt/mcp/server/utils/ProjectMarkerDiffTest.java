@@ -233,6 +233,70 @@ public class ProjectMarkerDiffTest
         assertEquals(0, report.newMarkerCount());
     }
 
+    private static final String OLD_MODULE = "CommonModules/Error/Module.bsl"; //$NON-NLS-1$
+    private static final String NEW_MODULE = "CommonModules/ErrorMoved/Module.bsl"; //$NON-NLS-1$
+
+    @Test
+    public void testMarkerStillOnTheOldPathAfterTheRenameIsNotNew()
+    {
+        // EDT keeps a renamed module's existing markers on the OLD module path until it revalidates the module.
+        Report report = run(new Scripted(), Arrays.asList(bsl(OLD_MODULE, "u", "m"), bsl(OLD_MODULE, "u2", "n")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            Arrays.asList(bsl(OLD_MODULE, "u", "m"), bsl(OLD_MODULE, "u2", "n"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertFalse(report.incomplete());
+        assertEquals(0, report.newMarkerCount());
+    }
+
+    @Test
+    public void testNewMarkerOnTheOldOrTheNewPathIsNewAndShownOnTheNewPath()
+    {
+        List<Entry> before = Arrays.asList(bsl(OLD_MODULE, "u", "m")); //$NON-NLS-1$ //$NON-NLS-2$
+        Report onOld = run(new Scripted(), before,
+            Arrays.asList(bsl(OLD_MODULE, "u", "m"), bsl(OLD_MODULE, "u3", "fresh"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals(1, onOld.newMarkerCount());
+        assertEquals("fresh", onOld.newMarkers.get(0).message); //$NON-NLS-1$
+        assertEquals(NEW_MODULE, onOld.newMarkers.get(0).modulePath);
+        assertTrue(ProjectMarkerDiff.markdown(onOld).contains(NEW_MODULE));
+        assertFalse(ProjectMarkerDiff.markdown(onOld).contains(OLD_MODULE));
+
+        Report onNew = run(new Scripted(), before,
+            Arrays.asList(bsl(OLD_MODULE, "u", "m"), bsl(NEW_MODULE, "u3", "fresh"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals(1, onNew.newMarkerCount());
+        assertEquals("fresh", onNew.newMarkers.get(0).message); //$NON-NLS-1$
+        assertEquals(NEW_MODULE, onNew.newMarkers.get(0).modulePath);
+    }
+
+    @Test
+    public void testOldAndNewPathsMixedInTheClosingSnapshotCancelByMultiplicity()
+    {
+        // Two equal markers before; after, one already moved to the new path and one still on the old: neither is
+        // new. A third equal one is (multiplicity), and so is the same marker in a module the rename did not move.
+        List<Entry> before = Arrays.asList(bsl(OLD_MODULE, "u", "m"), bsl(OLD_MODULE, "u", "m"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            bsl("CommonModules/Other/Module.bsl", "u", "m"), object("u9", "o")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        Report same = run(new Scripted(), before, Arrays.asList(bsl(NEW_MODULE, "u", "m"), bsl(OLD_MODULE, "u", "m"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            bsl("CommonModules/Other/Module.bsl", "u", "m"), object("u9", "o"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        assertFalse(same.incomplete());
+        assertEquals(0, same.newMarkerCount());
+
+        Report more = run(new Scripted(), before, Arrays.asList(bsl(NEW_MODULE, "u", "m"), bsl(OLD_MODULE, "u", "m"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            bsl(OLD_MODULE, "u", "m"), bsl("CommonModules/Other/Module.bsl", "u", "m"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            bsl("CommonModules/Other/Module.bsl", "u", "m"), object("u9", "o"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        assertEquals(2, more.newMarkerCount());
+    }
+
+    @Test
+    public void testRealRenameMapCancelsMarkersLeftOnTheOldModulePath()
+    {
+        Scripted env = new Scripted();
+        env.reads.add(Arrays.asList(bsl("Catalogs/Catalog/Forms/Old/Module.bsl", "u", "m"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        env.reads.add(Arrays.asList(bsl("Catalogs/Catalog/Forms/Old/Module.bsl", "u", "m"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            bsl("Catalogs/Catalog/Forms/Renamed/Module.bsl", "u2", "n"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Observation observation = Observation.of(env);
+        observation.takeBaseline(PROJECT, RenamedModulePaths.forRename("Catalog.Catalog.Form.Old", "Renamed")); //$NON-NLS-1$ //$NON-NLS-2$
+        Report report = observation.report(10_000L);
+        assertEquals(1, report.newMarkerCount());
+        assertEquals("n", report.newMarkers.get(0).message); //$NON-NLS-1$
+    }
+
     @Test
     public void testPathKeyIgnoresCase()
     {

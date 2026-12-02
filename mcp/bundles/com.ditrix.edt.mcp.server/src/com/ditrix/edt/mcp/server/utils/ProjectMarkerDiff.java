@@ -28,10 +28,12 @@ import com.ditrix.edt.mcp.server.utils.ModuleMarkers.Reason;
  * that could not be observed, or a call on the SWT thread give an INCOMPLETE report with the reason, never a
  * silent "0 new".
  * <p>
- * The key of the comparison is the module path (of a BSL marker; the path of the BASELINE is translated to the
- * names after the change through the supplied function), the short check UID and the message, as a multiset: a
+ * The key of the comparison is the module path (of a BSL marker; the paths of BOTH snapshots are translated to the
+ * names after the change through the supplied function, because EDT keeps a renamed module's existing markers on
+ * the OLD path until it revalidates the module), the short check UID and the message, as a multiset: a
  * marker of the "before" snapshot cancels one marker of the same key "after". A message that names a renamed
- * object therefore reads as a fixed marker plus a new one. Every wait and read happens outside any transaction and
+ * object therefore reads as a fixed marker plus a new one. The rows of the report carry the path after the change,
+ * where the module now is. Every wait and read happens outside any transaction and
  * lock, on the worker thread; the SWT thread observes nothing ({@link Report#uiThread}).
  */
 public final class ProjectMarkerDiff
@@ -126,6 +128,11 @@ public final class ProjectMarkerDiff
         private List<Entry> baseline;
         /** Why {@link #baseline} is unknown; meaningful only when it is {@code null}. */
         private Reason baselineFailure = Reason.READ_FAILED;
+        /**
+         * Translates a module path before the change to the path after it; applied to every snapshot that is
+         * compared, the closing one included.
+         */
+        private UnaryOperator<String> pathMap = UnaryOperator.identity();
 
         private Observation(ModuleMarkers.Environment env)
         {
@@ -186,7 +193,9 @@ public final class ProjectMarkerDiff
          *
          * @param projectName the project
          * @param baselinePathMap translates a module path of the markers before the change to the path after it
-         *        (an identity when no module moves)
+         *        (an identity when no module moves, and for a path that is already the one after the change); it
+         *        is applied to the closing snapshot too, whose markers of a renamed module may still be on the
+         *        old path
          */
         public void takeBaseline(String projectName, UnaryOperator<String> baselinePathMap)
         {
@@ -196,6 +205,7 @@ public final class ProjectMarkerDiff
             }
             this.projectName = projectName;
             baseline = null;
+            pathMap = baselinePathMap == null ? UnaryOperator.identity() : baselinePathMap;
             // First of all: a build that fails or runs during the rename is on record only for a watch that was
             // already listening when it did; the closing read is judged against this watch.
             close();
@@ -209,14 +219,7 @@ public final class ProjectMarkerDiff
             }
             try
             {
-                List<Entry> read = env.readProject(projectName, false, ModuleMarkers.PROJECT_READ_MS);
-                List<Entry> translated = new ArrayList<>(read.size());
-                for (Entry entry : read)
-                {
-                    String path = entry.modulePath;
-                    translated.add(path == null ? entry : entry.withModulePath(baselinePathMap.apply(path)));
-                }
-                baseline = translated;
+                baseline = canonical(env.readProject(projectName, false, ModuleMarkers.PROJECT_READ_MS));
             }
             catch (WrittenObjectMarkers.ReadTimedOut e)
             {
@@ -229,6 +232,24 @@ public final class ProjectMarkerDiff
                 baselineFailure = Reason.READ_FAILED;
                 Activator.logWarning("Could not read the markers of " + projectName + " before the change: " + e); //$NON-NLS-1$ //$NON-NLS-2$
             }
+        }
+
+        /**
+         * The entries with their module paths as they are after the change. Both sides of the diff go through it:
+         * the baseline (read before the change, all on old paths) and the closing snapshot (EDT leaves a renamed
+         * module's existing markers on the old path until it revalidates the module, so that snapshot may hold
+         * old paths, new ones, or both). An entry whose path does not change is kept as it is.
+         */
+        private List<Entry> canonical(List<Entry> entries)
+        {
+            List<Entry> translated = new ArrayList<>(entries.size());
+            for (Entry entry : entries)
+            {
+                String path = entry.modulePath;
+                String mapped = path == null ? null : pathMap.apply(path);
+                translated.add(path == null || path.equals(mapped) ? entry : entry.withModulePath(mapped));
+            }
+            return translated;
         }
 
         /** @return whether the markers before the change are known */
@@ -369,7 +390,9 @@ public final class ProjectMarkerDiff
             List<Entry> added = null;
             if (baseline != null && after != null)
             {
-                added = describeShown(sorted(ModuleMarkers.newEntries(baseline, after)));
+                // The closing snapshot on the same paths as the baseline: a marker EDT still keeps on the renamed
+                // module's old path is the baseline's marker, not a new one. The rows show the path after the change.
+                added = describeShown(sorted(ModuleMarkers.newEntries(baseline, canonical(after))));
             }
             Activator.logInfo("Project validation of " + projectName + ": " //$NON-NLS-1$ //$NON-NLS-2$
                 + (reason == null ? "complete" : reason.wire()) //$NON-NLS-1$

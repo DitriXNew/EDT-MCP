@@ -79,6 +79,21 @@ public class RenamedModulePathsTest
     }
 
     @Test
+    public void testPathAfterTheRenameIsKept()
+    {
+        // The map is applied to the closing snapshot too, where a module may already be on its new path.
+        UnaryOperator<String> map = RenamedModulePaths.forRename("Catalog.Old", "New"); //$NON-NLS-1$ //$NON-NLS-2$
+        String moved = map.apply("Catalogs/Old/Forms/F/Module.bsl"); //$NON-NLS-1$
+        assertEquals(moved, map.apply(moved));
+        UnaryOperator<String> form = RenamedModulePaths.forRename("Catalog.C.Form.Old", "New"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Catalogs/C/Forms/New/Module.bsl", form.apply("Catalogs/C/Forms/New/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
+        // A rename that changes only the case: the new path matches the old prefix and maps to itself.
+        UnaryOperator<String> caseOnly = RenamedModulePaths.forRename("Catalog.Old", "OLD"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Catalogs/OLD/ObjectModule.bsl", caseOnly.apply("Catalogs/Old/ObjectModule.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Catalogs/OLD/ObjectModule.bsl", caseOnly.apply("Catalogs/OLD/ObjectModule.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
     public void testNeighbourWithSamePrefixUntouched()
     {
         String path = "Catalogs/OldX/ObjectModule.bsl"; //$NON-NLS-1$
