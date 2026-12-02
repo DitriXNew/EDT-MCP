@@ -1169,6 +1169,12 @@ public final class ApplicationSupport
             this.lastSelected = id;
         }
 
+        /** @return the project name the caller passed, as pinned at routing */
+        public String requestedProject()
+        {
+            return requestedProject;
+        }
+
         /** @return whether the requested project was a dependent (extension / external-objects) project */
         public boolean dependent()
         {

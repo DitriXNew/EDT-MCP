@@ -324,16 +324,34 @@ public class UpdateDatabaseTool implements IMcpTool
                 : target.recheckWithoutRead(state);
         }
 
-        /** The projects an update of {@code requested} is keyed by: itself and, once routed, its base. */
-        java.util.Set<String> involvedProjects(String requested)
+        /**
+         * The projects an update that continues with {@code effective} publishes for, whoever owns the
+         * application: that project, the project the caller named, and the base routing pinned. An update of a
+         * dependent project goes through its base even when the extension has applications of its own, so the
+         * base belongs here in both cases - a base change of another extension of the same base reserves it and
+         * has to find this update, and this update has to find that reservation.
+         */
+        java.util.Set<String> involvedProjects(String effective)
         {
             java.util.Set<String> projects = new java.util.LinkedHashSet<>();
-            projects.add(requested);
-            if (baseProject != null)
+            projects.add(effective);
+            addIfNamed(projects, requestedProject);
+            addIfNamed(projects, baseProject);
+            if (target != null)
             {
-                projects.add(baseProject);
+                addIfNamed(projects, target.requestedProject());
+                addIfNamed(projects, target.routedBase());
+                addIfNamed(projects, target.inheritedFromProject());
             }
             return projects;
+        }
+
+        private static void addIfNamed(java.util.Set<String> projects, String name)
+        {
+            if (name != null)
+            {
+                projects.add(name);
+            }
         }
 
         void set(String requestedProject, String baseProject)

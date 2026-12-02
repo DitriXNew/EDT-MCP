@@ -220,6 +220,97 @@ public class UpdateDatabaseToolTest
         }
     }
 
+    /**
+     * The scope an update job is recorded with comes from routing, not from the test: an extension with
+     * applications of its own is still updated through its base, so a base change of ANOTHER extension of that
+     * base (which reserves the base) and this update must exclude each other.
+     */
+    @Test
+    public void anUpdateOfAnExtensionWithItsOwnApplicationsIsKeyedByItsBaseToo() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        List<IApplication> ownApplications = List.of(mock(IApplication.class));
+        when(manager.getApplications(extension)).thenReturn(ownApplications);
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+        UpdateDatabaseTool.Route route = UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
+            name -> READY, p -> ownerOf(manager, p, dependents), redirect);
+        assertNull(route.errorJson);
+        assertEquals("the extension owns the application, so the call is not redirected", //$NON-NLS-1$
+            "Trade.Helper", route.projectName); //$NON-NLS-1$
+        assertNull(redirect.requestedProject());
+
+        java.util.Set<String> scope = redirect.involvedProjects(route.projectName);
+        assertEquals(java.util.Set.of("Trade.Helper", "Trade"), scope); //$NON-NLS-1$ //$NON-NLS-2$
+
+        try (BackgroundJobs jobs = new BackgroundJobs(8, 2))
+        {
+            ApplicationUpdateJobs updates = new ApplicationUpdateJobs(jobs);
+            UpdateDatabaseTool tool = new UpdateDatabaseTool(jobs, updates);
+            // another extension of the same base is being moved: its change holds the base
+            try (ApplicationUpdateJobs.Reservation reservation = updates.reserve(
+                java.util.List.of("Trade.Other", "Trade", "Retail"), "set_extension_base_project for 'Trade.Other'")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            {
+                assertTrue(reservation.acquired());
+                String refused = tool.startUpdateJob(route.projectName, "app", 0, () -> { //$NON-NLS-1$
+                    throw new AssertionError("The update ran while its base was reserved for a base change"); //$NON-NLS-1$
+                }, scope);
+                assertFalse(refused, JsonParser.parseString(refused).getAsJsonObject().get("success").getAsBoolean()); //$NON-NLS-1$
+                assertTrue(refused, refused.contains("base project change is in progress")); //$NON-NLS-1$
+            }
+            // the other direction: while the update runs, the base cannot be reserved
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            try
+            {
+                tool.startUpdateJob(route.projectName, "app", 0, () -> { //$NON-NLS-1$
+                    entered.countDown();
+                    awaitJobRelease(release);
+                    return "{\"success\":true}"; //$NON-NLS-1$
+                }, scope);
+                assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                try (ApplicationUpdateJobs.Reservation reservation = updates.reserve(
+                    java.util.List.of("Trade.Other", "Trade", "Retail"), "set_extension_base_project for 'Trade.Other'")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                {
+                    assertFalse("a base change must not start under an update that goes through the base", //$NON-NLS-1$
+                        reservation.acquired());
+                    assertNotNull(reservation.runningJobId());
+                }
+            }
+            finally
+            {
+                release.countDown();
+            }
+        }
+    }
+
+    /** A redirected update keeps the project the caller named in its scope, next to the base it continues with. */
+    @Test
+    public void aRedirectedUpdateIsKeyedByTheExtensionItWasAskedFor() throws Exception
+    {
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IProject trade = namedProject("Trade"); //$NON-NLS-1$
+        IProject extension = namedProject("Trade.Helper"); //$NON-NLS-1$
+        IApplication application = mock(IApplication.class);
+        when(manager.getApplications(extension)).thenReturn(List.of());
+        when(manager.getApplications(trade)).thenReturn(List.of(application));
+        FakeDependentProjects dependents = new FakeDependentProjects().dependent(extension, trade);
+        UpdateDatabaseTool.Redirect redirect = new UpdateDatabaseTool.Redirect();
+        UpdateDatabaseTool.Route route = UpdateDatabaseTool.route("Trade.Helper", extension, dependents, //$NON-NLS-1$
+            name -> READY, p -> ownerOf(manager, p, dependents), redirect);
+        assertEquals("Trade", route.projectName); //$NON-NLS-1$
+
+        assertEquals(java.util.Set.of("Trade.Helper", "Trade"), redirect.involvedProjects(route.projectName)); //$NON-NLS-1$ //$NON-NLS-2$
+
+        // a configuration project has no base: itself only
+        UpdateDatabaseTool.Redirect plain = new UpdateDatabaseTool.Redirect();
+        UpdateDatabaseTool.Route byBase = UpdateDatabaseTool.route("Trade", trade, dependents, name -> READY, //$NON-NLS-1$
+            p -> ownerOf(manager, p, dependents), plain);
+        assertEquals(java.util.Set.of("Trade"), plain.involvedProjects(byBase.projectName)); //$NON-NLS-1$
+    }
+
     private static String appendAccessSettingsDialogFailureForJobTest()
     {
         return UpdateDatabaseTool.appendAccessSettingsDialogFailure(
