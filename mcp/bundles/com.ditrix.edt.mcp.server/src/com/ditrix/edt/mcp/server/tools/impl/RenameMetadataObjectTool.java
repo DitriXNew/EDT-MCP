@@ -30,6 +30,11 @@ import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
+import com.ditrix.edt.mcp.server.utils.FormHandlerHints;
+import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
+import com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff;
+import com.ditrix.edt.mcp.server.utils.RenamedModulePaths;
+import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
 import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -91,6 +96,7 @@ public class RenameMetadataObjectTool implements IMcpTool
 
     /** Input param: new programmatic Name for the object. */
     private static final String KEY_NEW_NAME = "newName"; //$NON-NLS-1$
+    private static final String KEY_AWAIT_MARKERS = "awaitMarkers"; //$NON-NLS-1$
 
     /** Input key: bound on the cascade itself, in seconds. */
     static final String KEY_TIMEOUT = "timeout"; //$NON-NLS-1$
@@ -141,6 +147,19 @@ public class RenameMetadataObjectTool implements IMcpTool
     private static final Map<String, PreviewSubmission> SUBMISSION_JOBS = new ConcurrentHashMap<>();
 
     private final BackgroundJobs jobs;
+
+    /** The platform calls of the marker report that follows a confirm. */
+    private final ModuleMarkers.Environment markerEnvironment;
+
+    /** Names the handlers of a renamed form element that still carry the old name; empty for none. */
+    private final HandlerNote handlerNote;
+
+    /** Seam for the "Handlers named after the old name" section. */
+    @FunctionalInterface
+    interface HandlerNote
+    {
+        String of(String projectName, String objectFqn, String newName);
+    }
 
     /**
      * One rename preview's place among the {@value #MAX_RUNNING_PREVIEWS}, and its attach entry.
@@ -365,8 +384,17 @@ public class RenameMetadataObjectTool implements IMcpTool
     /** Isolated registry seam for headless job lifecycle tests. */
     RenameMetadataObjectTool(CascadeSettler cascadeSettler, BackgroundJobs jobs)
     {
+        this(cascadeSettler, jobs, ModuleMarkers.PLATFORM, FormHandlerHints::forFormMember);
+    }
+
+    /** Seams for the report that follows a confirm: the marker platform and the handler note. */
+    RenameMetadataObjectTool(CascadeSettler cascadeSettler, BackgroundJobs jobs,
+        ModuleMarkers.Environment markerEnvironment, HandlerNote handlerNote)
+    {
         this.cascadeSettler = cascadeSettler;
         this.jobs = jobs;
+        this.markerEnvironment = markerEnvironment;
+        this.handlerNote = handlerNote;
     }
 
     @Override
@@ -407,6 +435,9 @@ public class RenameMetadataObjectTool implements IMcpTool
                 "form element addressed by objectFqn).", true) //$NON-NLS-1$
             .booleanProperty("confirm", //$NON-NLS-1$
                 "true = apply the rename; default false = preview only.") //$NON-NLS-1$
+            .booleanProperty(KEY_AWAIT_MARKERS,
+                "Confirm only: wait for EDT's validation and report the markers that appeared in the " //$NON-NLS-1$
+                + "project since the rename began (default true); false returns at once.") //$NON-NLS-1$
             .stringProperty("disableIndices", //$NON-NLS-1$
                 "Comma-separated preview '#' indices of OPTIONAL change points to skip, e.g. '2,3,5'. " //$NON-NLS-1$
                 + "Entries that cannot be an index at all - not whole numbers, or negative - are " //$NON-NLS-1$
@@ -461,6 +492,7 @@ public class RenameMetadataObjectTool implements IMcpTool
         String objectFqn = JsonUtils.extractStringArgument(params, KEY_OBJECT_FQN);
         String newName = JsonUtils.extractStringArgument(params, KEY_NEW_NAME);
         boolean confirm = JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$
+        boolean awaitMarkers = JsonUtils.extractBooleanArgument(params, KEY_AWAIT_MARKERS, true);
         String disableIndicesStr = JsonUtils.extractStringArgument(params, "disableIndices"); //$NON-NLS-1$
         String expectedHash = JsonUtils.extractStringArgument(params, "expectedHash"); //$NON-NLS-1$
         final int maxResults = Math.max(0, JsonUtils.extractIntArgument(params, "maxResults", 20)); //$NON-NLS-1$
@@ -598,7 +630,105 @@ public class RenameMetadataObjectTool implements IMcpTool
         {
             return ToolResult.error(building).toJson();
         }
-        return runRenameBounded(objectFqn, newName, true, timeoutMs, action);
+        // The markers before the rename: right after the settle, on this worker thread, outside the UI thread
+        // and any transaction. A report only - it never changes the rename or its outcome (#1067 part C).
+        boolean uiThread = onUiThread();
+        ProjectMarkerDiff.Observation markers = awaitMarkers && !uiThread
+            ? ProjectMarkerDiff.Observation.of(markerEnvironment) : ProjectMarkerDiff.Observation.unobserved();
+        try
+        {
+            markers.takeBaseline(projectName, RenamedModulePaths.forRename(objectFqn, newName));
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logWarning("Could not take the marker baseline of the rename: " + e); //$NON-NLS-1$
+        }
+        String result = runRenameBounded(objectFqn, newName, true, timeoutMs, action);
+        return appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers);
+    }
+
+    /** Whether the calling thread is the SWT thread (the in-process bridge runs on its caller's thread). */
+    private static boolean onUiThread()
+    {
+        return Display.getCurrent() != null;
+    }
+
+    /** What an executed rename's Markdown starts with. */
+    private static final String EXECUTED_PREFIX = "---\naction: executed\n"; //$NON-NLS-1$
+
+    /**
+     * Appends what follows a rename that APPLIED: the handlers of a renamed form element that still carry the old
+     * name, and the markers the rename added. After the bounded rename returned, so the waiting spends none of its
+     * timeout; any failure of the report leaves the rename's answer as it is.
+     */
+    String appendConfirmReports(String result, String projectName, String objectFqn, String newName,
+        boolean awaitMarkers, boolean uiThread, ProjectMarkerDiff.Observation markers)
+    {
+        if (result == null || !result.startsWith(EXECUTED_PREFIX))
+        {
+            return result;
+        }
+        String answer = result;
+        try
+        {
+            String note = handlerNote.of(projectName, objectFqn, newName);
+            if (note != null && !note.isEmpty())
+            {
+                answer = answer.stripTrailing() + "\n\n" + note + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logWarning("Could not list the handlers of the renamed form element: " + e); //$NON-NLS-1$
+        }
+        try
+        {
+            ProjectMarkerDiff.Report report;
+            if (!awaitMarkers)
+            {
+                report = ProjectMarkerDiff.Report.skipped(projectName);
+            }
+            else if (uiThread)
+            {
+                report = ProjectMarkerDiff.Report.uiThread(projectName);
+            }
+            else
+            {
+                report = markers.report(WrittenObjectMarkers.VALIDATION_BUDGET_MS);
+            }
+            answer = withMarkerReport(answer, report);
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logWarning("Could not build the marker report of the rename: " + e); //$NON-NLS-1$
+        }
+        return answer;
+    }
+
+    /**
+     * Adds the marker facts to an executed rename's answer: the frontmatter keys before its closing fence and the
+     * {@code ## Validation} section at the end. Anything that is not an executed report (a JSON error, a payload
+     * whose frontmatter is not recognised) gets only the section, or nothing.
+     *
+     * @param result the rename's answer
+     * @param report the marker report
+     * @return the answer with the report
+     */
+    static String withMarkerReport(String result, ProjectMarkerDiff.Report report)
+    {
+        if (result == null || !result.startsWith(EXECUTED_PREFIX))
+        {
+            return result;
+        }
+        String body = "\n\n## Validation\n\n" + ProjectMarkerDiff.markdown(report) + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        int close = result.indexOf("\n---\n", 3); //$NON-NLS-1$
+        if (close < 0)
+        {
+            return result.stripTrailing() + body;
+        }
+        String front = result.substring(0, close + 1);
+        String rest = result.substring(close + 1);
+        return front + ProjectMarkerDiff.frontMatterLines(report) + rest.stripTrailing() + body;
     }
 
     /** The rename service call itself, with the monitor its preview passes poll. */
