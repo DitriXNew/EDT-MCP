@@ -292,19 +292,11 @@ public final class ProjectMarkerDiff
             while (passes < MAX_PASSES)
             {
                 passes++;
-                boolean waited = autoBuildOff || unobservable;
-                if (!waited)
-                {
-                    Boolean stopped = awaitValidation(deadlineAtMs);
-                    if (stopped != null)
-                    {
-                        // true = pending (budget), false = could not be observed.
-                        pending |= stopped.booleanValue();
-                        unobservable |= !stopped.booleanValue();
-                    }
-                }
-                // The mark: a build that starts, ends or fails from here to the end of the read makes it stale.
-                BuildUtils.BuildWatch.Snapshot mark = autoBuildOff || unobservable ? null : watchNow();
+                // The same closing pass as ModuleMarkers.closingPass: wait, mark, probe, read, probe, one snapshot.
+                Boolean stopped = autoBuildOff || unobservable ? null : awaitValidation(deadlineAtMs);
+                BuildUtils.BuildWatch.Snapshot mark =
+                    autoBuildOff || unobservable || stopped != null ? null : watchNow();
+                BuildUtils.Validation before = mark == null ? BuildUtils.Validation.UNKNOWN : probe();
                 try
                 {
                     after = env.readProject(projectName, true, ModuleMarkers.PROJECT_READ_MS);
@@ -323,25 +315,40 @@ public final class ProjectMarkerDiff
                     Activator.logWarning("Could not read the markers of " + projectName + " after the change: " + e); //$NON-NLS-1$ //$NON-NLS-2$
                     break;
                 }
-                if (autoBuildOff || unobservable || pending)
+                if (autoBuildOff || unobservable)
                 {
                     break;
                 }
-                BuildUtils.Validation state = probe();
+                if (stopped != null)
+                {
+                    // A wait that ended early: true = the budget ran out, false = it could not be made. A failed
+                    // build on record (or no watch to say) turns the budget exit into "unobservable": more time
+                    // would not have made the list complete.
+                    pending |= stopped.booleanValue();
+                    unobservable |= !stopped.booleanValue();
+                    BuildUtils.BuildWatch.Snapshot last = watchNow();
+                    if (last == null || last.failed() && !last.unfinished())
+                    {
+                        unobservable = true;
+                    }
+                    break;
+                }
+                BuildUtils.Validation state = before == BuildUtils.Validation.VALIDATED ? probe() : before;
                 BuildUtils.BuildWatch.Snapshot now = watchNow();
-                if (mark == null || now == null || state == BuildUtils.Validation.UNKNOWN
-                    || mark.failed() || now.failed())
+                if (mark == null || now == null || before == BuildUtils.Validation.UNKNOWN
+                    || state == BuildUtils.Validation.UNKNOWN || mark.failed() || now.failed())
                 {
                     // No watch, an unreadable probe, or a build that ended canceled or with an error since the
                     // rename began (what it should have validated was not): the markers cannot be proven current.
                     unobservable = true;
                     break;
                 }
-                if (state == BuildUtils.Validation.VALIDATED && !now.unfinished() && now.events() == mark.events())
+                if (before == BuildUtils.Validation.VALIDATED && state == BuildUtils.Validation.VALIDATED
+                    && !now.unfinished() && now.events() == mark.events())
                 {
                     break;
                 }
-                // PENDING: something moved while reading; another pass while the budget lasts.
+                // PENDING or a build moved around the read: another pass while the budget lasts.
                 if (passes == MAX_PASSES || deadlineAtMs - nowMs() < MIN_USEFUL_WAIT_MS)
                 {
                     pending = true;

@@ -49,6 +49,9 @@ public class ProjectMarkerDiffTest
         boolean autoBuilding = true;
         RuntimeException autoBuildingFailure;
         BuildUtils.Validation validation = BuildUtils.Validation.VALIDATED;
+        /** When not empty: what successive probes answer (the last one repeats); overrides {@link #validation}. */
+        final List<BuildUtils.Validation> validations = new ArrayList<>();
+        int probeCount;
         BuildUtils.BuildWait build = BuildUtils.BuildWait.DRAINED;
         BuildUtils.DerivedDataState derived = BuildUtils.DerivedDataState.COMPUTED;
         boolean checksDisabled;
@@ -80,6 +83,10 @@ public class ProjectMarkerDiffTest
         public BuildUtils.Validation validation(String projectName)
         {
             calls.add("probe"); //$NON-NLS-1$
+            if (!validations.isEmpty())
+            {
+                return validations.get(Math.min(probeCount++, validations.size() - 1));
+            }
             return validation;
         }
 
@@ -327,6 +334,60 @@ public class ProjectMarkerDiffTest
         assertFalse(report.incomplete());
         assertEquals(3, env.readCount);
         assertEquals(1, report.newMarkerCount());
+    }
+
+    @Test
+    public void testValidationUnfinishedAtTheReadIsNotCompleteEvenWhenItFinishesBeforeTheClosingProbe()
+    {
+        Scripted env = new Scripted();
+        // The build ended between the wait and the mark, derived validation is still running at the read and ends
+        // before the closing probe: the watch is quiet, so only the probe BEFORE the read can tell the read is stale.
+        env.validations.add(BuildUtils.Validation.PENDING);
+        env.validations.add(BuildUtils.Validation.VALIDATED);
+        env.reads.add(Collections.<Entry> emptyList());
+        env.reads.add(Arrays.asList(object("stale", "m"))); //$NON-NLS-1$ //$NON-NLS-2$
+        env.reads.add(Collections.<Entry> emptyList());
+        Observation observation = Observation.of(env);
+        observation.takeBaseline(PROJECT, p -> p);
+        Report report = observation.report(10_000L);
+        // The stale read is not the answer: another pass read the validated list.
+        assertEquals(3, env.readCount);
+        assertEquals(0, report.newMarkerCount());
+
+        Scripted never = new Scripted();
+        never.validations.add(BuildUtils.Validation.PENDING);
+        never.validations.add(BuildUtils.Validation.VALIDATED);
+        never.validations.add(BuildUtils.Validation.PENDING);
+        never.validations.add(BuildUtils.Validation.VALIDATED);
+        never.validations.add(BuildUtils.Validation.PENDING);
+        never.validations.add(BuildUtils.Validation.VALIDATED);
+        Report stale = run(never, Collections.<Entry> emptyList(), Arrays.asList(object("stale", "m"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(stale.incomplete());
+        assertEquals(Reason.VALIDATION_PENDING, stale.reason());
+    }
+
+    @Test
+    public void testFailedBuildWithTimeoutIsUnobservableNotPending()
+    {
+        Scripted derived = new Scripted();
+        derived.derived = BuildUtils.DerivedDataState.PENDING;
+        derived.snapshots.clear();
+        derived.snapshots.add(new BuildUtils.BuildWatch.Snapshot(2L, false, true));
+        assertEquals(Reason.VALIDATION_UNOBSERVABLE,
+            run(derived, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
+
+        Scripted build = new Scripted();
+        build.build = BuildUtils.BuildWait.TIMED_OUT;
+        build.snapshots.clear();
+        build.snapshots.add(new BuildUtils.BuildWatch.Snapshot(2L, false, true));
+        assertEquals(Reason.VALIDATION_UNOBSERVABLE,
+            run(build, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
+
+        Scripted noWatch = new Scripted();
+        noWatch.derived = BuildUtils.DerivedDataState.PENDING;
+        noWatch.watchFailure = new IllegalStateException("no watch"); //$NON-NLS-1$
+        assertEquals(Reason.VALIDATION_UNOBSERVABLE,
+            run(noWatch, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
     }
 
     @Test
