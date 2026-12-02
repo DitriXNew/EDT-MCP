@@ -11,13 +11,16 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
+import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
+import com._1c.g5.v8.dt.validation.marker.Marker;
 import com._1c.g5.v8.dt.validation.marker.MarkerFilter;
 import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
 import com.ditrix.edt.mcp.server.Activator;
@@ -74,6 +77,12 @@ public final class ModuleMarkers
     /** The least a bounded marker read gets, so a spent budget still reads the snapshot. */
     private static final long MIN_READ_MS = WrittenObjectMarkers.MIN_READ_MS;
 
+    /**
+     * The least a bounded read of ALL the project's markers gets (the whole-project scope of
+     * {@link ProjectMarkerDiff}); a spent budget still reads the snapshot.
+     */
+    static final long PROJECT_READ_MS = 5_000L;
+
     /** Why the list is incomplete. Declaration order is the precedence when several apply. */
     public enum Reason
     {
@@ -113,6 +122,15 @@ public final class ModuleMarkers
         final String checkUid;
         final String message;
         final Integer line;
+        /**
+         * The src/-relative BSL module path of a whole-project reading ({@link Environment#readProject}); part of
+         * {@link #key()} (case-insensitively). {@code null} for a single-module reading, so its keys are unchanged.
+         */
+        final String modulePath;
+        /** Where the marker is, filled by {@link Environment#describe}; empty when not described. */
+        final String location;
+        /** The platform marker, only to describe the rows that are shown; never part of {@link #key()}. */
+        final Object handle;
 
         /**
          * @param severity the severity, may be {@code null}
@@ -134,6 +152,27 @@ public final class ModuleMarkers
          */
         public Entry(MarkerSeverity severity, String checkId, String checkUid, String message, Integer line)
         {
+            this(severity, checkId, checkUid, message, line, null, null, null);
+        }
+
+        /**
+         * A marker of a whole-project reading.
+         *
+         * @param severity the severity, may be {@code null}
+         * @param checkId the symbolic check id (display), else the short UID; may be {@code null}
+         * @param checkUid the marker's short check UID (comparison identity); {@code null} when unknown
+         * @param message the marker message; {@code null} reads as empty
+         * @param line the 1-based line, or {@code null}
+         * @param modulePath the src/-relative BSL module path, {@code null} for a marker of a metadata object
+         * @param location the object presentation, {@code null} when not described
+         * @param handle the platform marker, {@code null} when not kept
+         */
+        public Entry(MarkerSeverity severity, String checkId, String checkUid, String message, Integer line,
+            String modulePath, String location, Object handle)
+        {
+            this.modulePath = modulePath;
+            this.location = location == null ? "" : location; //$NON-NLS-1$
+            this.handle = handle;
             this.severity = severity;
             this.checkId = checkId == null ? "" : checkId; //$NON-NLS-1$
             this.checkUid = checkUid == null ? "" : checkUid; //$NON-NLS-1$
@@ -147,7 +186,20 @@ public final class ModuleMarkers
          */
         String key()
         {
-            return (checkUid.isEmpty() ? checkId : checkUid) + '\u0000' + message;
+            String base = (checkUid.isEmpty() ? checkId : checkUid) + '\u0000' + message;
+            return modulePath == null ? base : modulePath.toLowerCase(Locale.ROOT) + '\u0001' + base;
+        }
+
+        /** @return a copy with the module path replaced (the baseline of a rename, translated to the new names) */
+        Entry withModulePath(String newModulePath)
+        {
+            return new Entry(severity, checkId, checkUid, message, line, newModulePath, location, handle);
+        }
+
+        /** @return a copy described by {@code where} */
+        Entry withLocation(String where)
+        {
+            return new Entry(severity, checkId, checkUid, message, line, modulePath, where, handle);
         }
     }
 
@@ -218,6 +270,35 @@ public final class ModuleMarkers
 
         /** @return whether the check framework is disabled globally */
         boolean checksDisabled();
+
+        /**
+         * Reads ALL the project's markers, bounded: a complete pass without a module filter, outside any
+         * transaction. A BSL marker carries its module path, a marker of a metadata object has none.
+         *
+         * @param projectName the project
+         * @param keepHandles whether the entries keep the platform marker so {@link #describe} can name them
+         * @param timeoutMs the deadline
+         * @return the markers; never {@code null}
+         * @throws WrittenObjectMarkers.ReadTimedOut when the deadline elapsed or a previous read is still out
+         */
+        default List<Entry> readProject(String projectName, boolean keepHandles, long timeoutMs)
+        {
+            throw new UnsupportedOperationException("whole-project marker reading"); //$NON-NLS-1$
+        }
+
+        /**
+         * Names where the given markers are (the object presentation), in a BM read transaction. Best effort: it is
+         * a caption, not data.
+         *
+         * @param projectName the project
+         * @param entries the entries of {@link #readProject} to describe
+         * @param timeoutMs the deadline
+         * @return the same entries, described; the input when nothing could be described
+         */
+        default List<Entry> describe(String projectName, List<Entry> entries, long timeoutMs)
+        {
+            return entries;
+        }
     }
 
     /** What a module write reports about the module's markers. */
@@ -1066,10 +1147,22 @@ public final class ModuleMarkers
 
     private static String whyIncomplete(Report report)
     {
-        switch (report.reason)
+        return whyIncomplete(report.reason, report.budgetMs);
+    }
+
+    /**
+     * Why a validation report is incomplete, as the tail of "EDT validation of ... ".
+     *
+     * @param reason the reason
+     * @param budgetMs the wait budget
+     * @return the phrase
+     */
+    static String whyIncomplete(Reason reason, long budgetMs)
+    {
+        switch (reason)
         {
         case VALIDATION_PENDING:
-            return "had not finished within " + Math.max(1L, report.budgetMs / 1000) + "s"; //$NON-NLS-1$ //$NON-NLS-2$
+            return "had not finished within " + Math.max(1L, budgetMs / 1000) + "s"; //$NON-NLS-1$ //$NON-NLS-2$
         case VALIDATION_UNOBSERVABLE:
             return "could not be observed"; //$NON-NLS-1$
         case AUTO_BUILD_DISABLED:
@@ -1262,6 +1355,71 @@ public final class ModuleMarkers
         public boolean checksDisabled()
         {
             return WrittenObjectMarkers.PLATFORM.checksDisabled();
+        }
+
+        @Override
+        public List<Entry> readProject(String projectName, boolean keepHandles, long timeoutMs)
+        {
+            return WrittenObjectMarkers.bounded(projectName, "Reading the markers of the project", timeoutMs, //$NON-NLS-1$
+                () -> readProjectNow(projectName, keepHandles), BuildUtils::beginModuleMarkerRead);
+        }
+
+        private List<Entry> readProjectNow(String projectName, boolean keepHandles)
+        {
+            ProjectContext context = ProjectContext.of(projectName);
+            IMarkerManager markerManager = Activator.getDefault().getMarkerManager();
+            if (!context.exists() || markerManager == null)
+            {
+                throw new IllegalStateException("marker manager or project unavailable"); //$NON-NLS-1$
+            }
+            List<Entry> entries = new ArrayList<>();
+            // One complete pass, no module filter: outside a transaction, the object presentation is not read.
+            markerManager.markers(MarkerFilter.createProjectFilter(context.project())).forEach(marker -> {
+                MarkerRows.Row row = MarkerRows.buildIfMatches(marker, null, null, Collections.<String> emptySet(),
+                    Collections.<String> emptySet(), Activator.getDefault().getCheckRepository(), null, new int[1],
+                    new int[1], false, false, MarkerRows.Row::new);
+                if (row != null)
+                {
+                    String checkId = row.checkId != null && !row.checkId.isEmpty() ? row.checkId : row.checkCode;
+                    entries.add(new Entry(marker.getSeverity(), checkId, row.checkCode, row.message, row.line,
+                        row.modulePath, null, keepHandles ? marker : null));
+                }
+            });
+            return entries;
+        }
+
+        @Override
+        public List<Entry> describe(String projectName, List<Entry> entries, long timeoutMs)
+        {
+            return WrittenObjectMarkers.bounded(projectName, "Describing the markers of the project", timeoutMs, //$NON-NLS-1$
+                () -> describeNow(projectName, entries), BuildUtils::beginModuleMarkerRead);
+        }
+
+        private List<Entry> describeNow(String projectName, List<Entry> entries)
+        {
+            BmModelResolver.Resolution resolution = BmModelResolver.resolve(ProjectContext.of(projectName).project());
+            if (!resolution.isAvailable())
+            {
+                throw new IllegalStateException("no BM model for project " + projectName); //$NON-NLS-1$
+            }
+            IBmModel model = resolution.getModel();
+            return BmTransactions.read(model, "DescribeProjectMarkers", (tx, pm) -> { //$NON-NLS-1$
+                List<Entry> described = new ArrayList<>();
+                for (Entry entry : entries)
+                {
+                    if (!(entry.handle instanceof Marker) || entry.modulePath != null)
+                    {
+                        described.add(entry);
+                        continue;
+                    }
+                    MarkerRows.Row row = MarkerRows.buildIfMatches((Marker) entry.handle, null, null,
+                        Collections.<String> emptySet(), Activator.getDefault().getCheckRepository(),
+                        Activator.getDefault().getFixRepository(), new int[1], new int[1], false,
+                        MarkerRows.Row::new);
+                    described.add(row == null ? entry : entry.withLocation(row.objectPresentation));
+                }
+                return described;
+            });
         }
     };
 }

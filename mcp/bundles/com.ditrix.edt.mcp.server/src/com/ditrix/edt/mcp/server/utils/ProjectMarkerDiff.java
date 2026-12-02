@@ -1,0 +1,529 @@
+/**
+ * MCP Server for EDT
+ * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+
+package com.ditrix.edt.mcp.server.utils;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.function.UnaryOperator;
+
+import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.utils.ModuleMarkers.Entry;
+import com.ditrix.edt.mcp.server.utils.ModuleMarkers.Reason;
+
+/**
+ * The EDT validation markers a cascading change (a rename, #1067 part C) added to a WHOLE PROJECT: the markers
+ * the project has after the change that it did not have before it.
+ * <p>
+ * It is a report and nothing else: it never changes the model or the outcome of the call. The attribution is
+ * deliberately loose - "before" is one snapshot taken right after the call's own pre-flight settle, "after" is one
+ * snapshot taken once EDT's validation of the project is confirmed finished (or the budget is spent) - so a marker
+ * a parallel edit adds in between is reported as new too, and the report says so. What it guarantees is the
+ * honesty of the list: a snapshot that could not be read, a validation that was not confirmed finished, a build
+ * that could not be observed, or a call on the SWT thread give an INCOMPLETE report with the reason, never a
+ * silent "0 new".
+ * <p>
+ * The key of the comparison is the module path (of a BSL marker; the path of the BASELINE is translated to the
+ * names after the change through the supplied function), the short check UID and the message, as a multiset: a
+ * marker of the "before" snapshot cancels one marker of the same key "after". A message that names a renamed
+ * object therefore reads as a fixed marker plus a new one. Every wait and read happens outside any transaction and
+ * lock, on the worker thread; the SWT thread observes nothing ({@link Report#uiThread}).
+ */
+public final class ProjectMarkerDiff
+{
+    /** At most this many rows in the table, most severe first. */
+    public static final int MAX_ROWS = ModuleMarkers.MAX_ROWS;
+
+    /** Closing passes at most: each one waits for the validation again after the markers moved. */
+    private static final int MAX_PASSES = 3;
+
+    /** Below this a slice of the budget cannot observe a validation; not started. */
+    private static final long MIN_USEFUL_WAIT_MS = 1_000L;
+
+    /** What a rename (or another cascading change) reports about the project's markers. */
+    public static final class Report
+    {
+        final String projectName;
+        final Reason reason;
+        /** {@code null} when the markers before the change, or after it, were not available. */
+        final List<Entry> newMarkers;
+        final long budgetMs;
+        /** The caller asked not to wait for or read the markers. */
+        final boolean skipped;
+        /** The markers were not read at all (skipped, or the call came on the SWT thread). */
+        final boolean unread;
+
+        private Report(String projectName, Reason reason, List<Entry> newMarkers, long budgetMs, boolean skipped,
+            boolean unread)
+        {
+            this.projectName = projectName;
+            this.reason = reason;
+            this.newMarkers = newMarkers;
+            this.budgetMs = budgetMs;
+            this.skipped = skipped;
+            this.unread = unread;
+        }
+
+        /**
+         * @param projectName the project
+         * @return the report of a call with {@code awaitMarkers=false}: nothing was waited for or read
+         */
+        public static Report skipped(String projectName)
+        {
+            return new Report(projectName, null, null, 0L, true, true);
+        }
+
+        /**
+         * @param projectName the project
+         * @return the report of a call that came on the SWT thread: waiting there could stall EDT, so nothing was
+         *         waited for or read
+         */
+        public static Report uiThread(String projectName)
+        {
+            return new Report(projectName, Reason.UI_THREAD, null, 0L, false, true);
+        }
+
+        /** @return whether the list is not confirmed complete */
+        public boolean incomplete()
+        {
+            return reason != null;
+        }
+
+        /** @return the reason, or {@code null} when complete */
+        public Reason reason()
+        {
+            return reason;
+        }
+
+        /** @return whether the markers were deliberately not read ({@code awaitMarkers=false}) */
+        public boolean isSkipped()
+        {
+            return skipped;
+        }
+
+        /** @return the number of markers the change added, or -1 when it is not known */
+        public int newMarkerCount()
+        {
+            return newMarkers == null ? -1 : newMarkers.size();
+        }
+    }
+
+    /**
+     * One observation of a project around a cascading change: the snapshot before, then (after the change) the
+     * wait and the snapshot after. Not thread-safe; one call, one worker thread.
+     */
+    public static final class Observation
+    {
+        private final ModuleMarkers.Environment env;
+        private String projectName;
+        private List<Entry> baseline;
+        /** Why {@link #baseline} is unknown; meaningful only when it is {@code null}. */
+        private Reason baselineFailure = Reason.READ_FAILED;
+
+        private Observation(ModuleMarkers.Environment env)
+        {
+            this.env = env;
+        }
+
+        /** @return an observation that observes nothing (the call is not observed: SWT thread, skipped, preview) */
+        public static Observation unobserved()
+        {
+            return new Observation(null);
+        }
+
+        /**
+         * @param env the platform calls
+         * @return an observation over the environment
+         */
+        public static Observation of(ModuleMarkers.Environment env)
+        {
+            return new Observation(env);
+        }
+
+        /**
+         * Reads the project's markers before the change. Call it once the call's own settle has returned, on the
+         * worker thread, outside the modify rule and any transaction. A failure leaves the baseline unknown (the
+         * report is then incomplete), it never throws.
+         *
+         * @param projectName the project
+         * @param baselinePathMap translates a module path of the markers before the change to the path after it
+         *        (an identity when no module moves)
+         */
+        public void takeBaseline(String projectName, UnaryOperator<String> baselinePathMap)
+        {
+            if (env == null)
+            {
+                return;
+            }
+            this.projectName = projectName;
+            baseline = null;
+            try
+            {
+                List<Entry> read = env.readProject(projectName, false, ModuleMarkers.PROJECT_READ_MS);
+                List<Entry> translated = new ArrayList<>(read.size());
+                for (Entry entry : read)
+                {
+                    String path = entry.modulePath;
+                    translated.add(path == null ? entry : entry.withModulePath(baselinePathMap.apply(path)));
+                }
+                baseline = translated;
+            }
+            catch (WrittenObjectMarkers.ReadTimedOut e)
+            {
+                baselineFailure = Reason.VALIDATION_PENDING;
+                Activator.logInfo("Markers of " + projectName + " before the change not read in time: " //$NON-NLS-1$ //$NON-NLS-2$
+                    + e.getMessage());
+            }
+            catch (RuntimeException e)
+            {
+                baselineFailure = Reason.READ_FAILED;
+                Activator.logWarning("Could not read the markers of " + projectName + " before the change: " + e); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+
+        /** @return whether the markers before the change are known */
+        public boolean hasBaseline()
+        {
+            return baseline != null;
+        }
+
+        /**
+         * Waits for the validation of the project, reads its markers and diffs them against the baseline. Never
+         * throws: any failure is an incomplete report.
+         *
+         * @param budgetMs how long to wait for the validation
+         * @return the report
+         */
+        public Report report(long budgetMs)
+        {
+            if (env == null)
+            {
+                return Report.uiThread(projectName);
+            }
+            if (projectName == null)
+            {
+                // The baseline was never taken: nothing to compare with.
+                return new Report(null, Reason.READ_FAILED, null, budgetMs, false, false);
+            }
+            try
+            {
+                return collect(budgetMs);
+            }
+            catch (RuntimeException e)
+            {
+                Activator.logWarning("Could not build the marker report of " + projectName + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                return new Report(projectName, Reason.READ_FAILED, null, budgetMs, false, false);
+            }
+        }
+
+        private Report collect(long budgetMs)
+        {
+            long deadlineAtMs = nowMs() + budgetMs;
+            boolean autoBuildOff = false;
+            boolean unobservable = false;
+            boolean pending = baseline == null && baselineFailure == Reason.VALIDATION_PENDING;
+            boolean readFailed = baseline == null && baselineFailure == Reason.READ_FAILED;
+            try
+            {
+                autoBuildOff = !env.autoBuilding();
+            }
+            catch (RuntimeException e)
+            {
+                // Fail closed: an unreadable setting is neither "on" nor "off".
+                unobservable = true;
+                Activator.logWarning("Could not read the auto-build setting: " + e); //$NON-NLS-1$
+            }
+            List<Entry> after = null;
+            int passes = 0;
+            while (passes < MAX_PASSES)
+            {
+                passes++;
+                boolean waited = autoBuildOff || unobservable;
+                if (!waited)
+                {
+                    Boolean stopped = awaitValidation(deadlineAtMs);
+                    if (stopped != null)
+                    {
+                        // true = pending (budget), false = could not be observed.
+                        pending |= stopped.booleanValue();
+                        unobservable |= !stopped.booleanValue();
+                    }
+                }
+                try
+                {
+                    after = env.readProject(projectName, true, ModuleMarkers.PROJECT_READ_MS);
+                }
+                catch (WrittenObjectMarkers.ReadTimedOut e)
+                {
+                    pending = true;
+                    after = null;
+                    Activator.logInfo("Markers of " + projectName + " not read in time: " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+                    break;
+                }
+                catch (RuntimeException e)
+                {
+                    readFailed = true;
+                    after = null;
+                    Activator.logWarning("Could not read the markers of " + projectName + " after the change: " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                    break;
+                }
+                if (autoBuildOff || unobservable || pending)
+                {
+                    break;
+                }
+                BuildUtils.Validation state = probe();
+                if (state == BuildUtils.Validation.VALIDATED)
+                {
+                    break;
+                }
+                if (state == BuildUtils.Validation.UNKNOWN)
+                {
+                    unobservable = true;
+                    break;
+                }
+                // PENDING: something moved while reading; another pass while the budget lasts.
+                if (passes == MAX_PASSES || deadlineAtMs - nowMs() < MIN_USEFUL_WAIT_MS)
+                {
+                    pending = true;
+                    break;
+                }
+            }
+            boolean checksDisabled = false;
+            try
+            {
+                checksDisabled = env.checksDisabled();
+            }
+            catch (RuntimeException e)
+            {
+                unobservable = true;
+                Activator.logWarning("Could not read whether project checks are disabled: " + e); //$NON-NLS-1$
+            }
+            Reason reason = ModuleMarkers.reasonOf(readFailed, autoBuildOff, unobservable, pending, checksDisabled);
+            List<Entry> added = null;
+            if (baseline != null && after != null)
+            {
+                added = describeShown(sorted(ModuleMarkers.newEntries(baseline, after)));
+            }
+            Activator.logInfo("Project validation of " + projectName + ": " //$NON-NLS-1$ //$NON-NLS-2$
+                + (reason == null ? "complete" : reason.wire()) //$NON-NLS-1$
+                + (added == null ? ", new markers unknown" : ", " + added.size() + " new marker(s)") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + " (budget " + budgetMs + "ms)"); //$NON-NLS-1$ //$NON-NLS-2$
+            return new Report(projectName, reason, added, budgetMs, false, false);
+        }
+
+        /**
+         * @return {@code null} when the build and the derived data are done, {@code TRUE} when the budget ended
+         *         first, {@code FALSE} when the wait could not be made
+         */
+        private Boolean awaitValidation(long deadlineAtMs)
+        {
+            try
+            {
+                BuildUtils.BuildWait built = env.awaitBuild(Math.max(0L, deadlineAtMs - nowMs()));
+                if (built == BuildUtils.BuildWait.TIMED_OUT)
+                {
+                    return Boolean.TRUE;
+                }
+                if (built != BuildUtils.BuildWait.DRAINED)
+                {
+                    return Boolean.FALSE;
+                }
+                long remainingMs = deadlineAtMs - nowMs();
+                if (remainingMs < MIN_USEFUL_WAIT_MS)
+                {
+                    return Boolean.TRUE;
+                }
+                BuildUtils.DerivedDataState computed = env.awaitDerivedData(projectName, remainingMs);
+                if (computed == BuildUtils.DerivedDataState.COMPUTED)
+                {
+                    return null;
+                }
+                return computed == BuildUtils.DerivedDataState.PENDING ? Boolean.TRUE : Boolean.FALSE;
+            }
+            catch (RuntimeException e)
+            {
+                Activator.logWarning("Could not wait for the validation of " + projectName + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                return Boolean.FALSE;
+            }
+        }
+
+        private BuildUtils.Validation probe()
+        {
+            try
+            {
+                BuildUtils.Validation state = env.validation(projectName);
+                return state == null ? BuildUtils.Validation.UNKNOWN : state;
+            }
+            catch (RuntimeException e)
+            {
+                Activator.logWarning("Could not probe the validation of " + projectName + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                return BuildUtils.Validation.UNKNOWN;
+            }
+        }
+
+        /** Names where the shown rows are; a failure leaves them unnamed (a caption, not data). */
+        private List<Entry> describeShown(List<Entry> sortedEntries)
+        {
+            int shown = Math.min(MAX_ROWS, sortedEntries.size());
+            List<Entry> head = new ArrayList<>(sortedEntries.subList(0, shown));
+            boolean needsName = false;
+            for (Entry entry : head)
+            {
+                needsName |= entry.modulePath == null && entry.handle != null;
+            }
+            if (needsName)
+            {
+                try
+                {
+                    List<Entry> described = env.describe(projectName, head, ModuleMarkers.PROJECT_READ_MS);
+                    if (described != null && described.size() == shown)
+                    {
+                        head = described;
+                    }
+                }
+                catch (RuntimeException e)
+                {
+                    Activator.logInfo("Markers of " + projectName + " not described: " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+            }
+            List<Entry> all = new ArrayList<>(sortedEntries);
+            for (int i = 0; i < shown; i++)
+            {
+                all.set(i, head.get(i));
+            }
+            return all;
+        }
+    }
+
+    private ProjectMarkerDiff()
+    {
+        // Utility class
+    }
+
+    private static final Comparator<Entry> ENTRY_ORDER = Comparator
+        .comparingInt((Entry e) -> e.severity == null ? Integer.MAX_VALUE : e.severity.ordinal())
+        .thenComparing(e -> e.modulePath == null ? "" : e.modulePath) //$NON-NLS-1$
+        .thenComparingInt(e -> e.line == null ? Integer.MAX_VALUE : e.line.intValue())
+        .thenComparing(e -> e.checkId)
+        .thenComparing(e -> e.message);
+
+    private static List<Entry> sorted(List<Entry> entries)
+    {
+        List<Entry> copy = new ArrayList<>(entries);
+        copy.sort(ENTRY_ORDER);
+        return copy;
+    }
+
+    private static long nowMs()
+    {
+        return System.nanoTime() / 1_000_000L;
+    }
+
+    /**
+     * The sentence the agent reads.
+     *
+     * @param report the report
+     * @return the sentence, ending with a period
+     */
+    public static String sentence(Report report)
+    {
+        String project = report.projectName;
+        String recheck = "get_project_errors projectName=" + project; //$NON-NLS-1$
+        if (report.skipped)
+        {
+            return "Markers of project " + project + " after the rename were not read (awaitMarkers=false); " //$NON-NLS-1$ //$NON-NLS-2$
+                + "check them with " + recheck + '.'; //$NON-NLS-1$
+        }
+        if (report.unread)
+        {
+            return "Markers of project " + project + " after the rename were not read: the call came on the EDT " //$NON-NLS-1$ //$NON-NLS-2$
+                + "UI thread, where waiting for validation could stall EDT; do not treat the project as clean - " //$NON-NLS-1$
+                + "check it with " + recheck + '.'; //$NON-NLS-1$
+        }
+        String counts = report.newMarkers == null
+            ? "new markers unknown: the markers before the rename or after it could not be read" //$NON-NLS-1$
+            : report.newMarkers.size() + " new marker(s) in project " + project; //$NON-NLS-1$
+        String scope = " New markers are the ones that appeared in the project since the rename began; they may " //$NON-NLS-1$
+            + "include markers of parallel edits."; //$NON-NLS-1$
+        if (!report.incomplete())
+        {
+            return "EDT validation after the rename finished: " + counts + '.' + scope; //$NON-NLS-1$
+        }
+        return "EDT validation after the rename " + ModuleMarkers.whyIncomplete(report.reason, report.budgetMs) //$NON-NLS-1$
+            + ", so the new-marker list may be stale or incomplete - do not treat it as clean; re-check with " //$NON-NLS-1$
+            + recheck + ". Seen so far: " + counts + '.' + scope; //$NON-NLS-1$
+    }
+
+    /**
+     * The frontmatter lines of a report, without the {@code ---} fences: {@code markersIncomplete},
+     * {@code markersIncompleteReason} (when incomplete) and {@code newMarkerCount} (when known); for a skipped
+     * report only {@code markersSkipped: true}. Each line ends with a newline.
+     *
+     * @param report the report
+     * @return the lines
+     */
+    public static String frontMatterLines(Report report)
+    {
+        FrontMatter frontMatter = FrontMatter.create();
+        if (report.skipped)
+        {
+            frontMatter.put(ModuleMarkers.KEY_SKIPPED, true);
+        }
+        else
+        {
+            frontMatter.put(WrittenObjectMarkers.KEY_INCOMPLETE, report.incomplete());
+            if (report.incomplete())
+            {
+                frontMatter.put(WrittenObjectMarkers.KEY_REASON, report.reason.wire());
+            }
+            if (report.newMarkers != null)
+            {
+                frontMatter.put(ModuleMarkers.KEY_NEW_COUNT, report.newMarkers.size());
+            }
+        }
+        String block = frontMatter.build();
+        // "---\n" ... "---\n"
+        return block.substring(4, block.length() - 4);
+    }
+
+    /**
+     * The report as Markdown for the response body: the sentence, then the {@code New markers} table, most
+     * severe first, capped at {@link #MAX_ROWS}.
+     *
+     * @param report the report
+     * @return the section, without a leading or trailing blank line
+     */
+    public static String markdown(Report report)
+    {
+        StringBuilder md = new StringBuilder(sentence(report));
+        List<Entry> entries = report.unread || report.newMarkers == null ? Collections.<Entry> emptyList()
+            : report.newMarkers;
+        if (entries.isEmpty())
+        {
+            return md.toString();
+        }
+        md.append("\n\n**New markers (").append(entries.size()).append(")**"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (entries.size() > MAX_ROWS)
+        {
+            md.append(" - showing ").append(MAX_ROWS).append(", most severe first"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        md.append("\n\n").append(MarkdownUtils.tableHeader("Severity", "Check", "Location", "Line", "Message")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        int shown = 0;
+        for (Entry entry : entries)
+        {
+            if (shown++ == MAX_ROWS)
+            {
+                break;
+            }
+            md.append(MarkdownUtils.tableRow(entry.severity == null ? "" : entry.severity.name(), //$NON-NLS-1$
+                entry.checkId, entry.modulePath != null ? entry.modulePath : entry.location,
+                entry.line == null ? "" : entry.line.toString(), entry.message)); //$NON-NLS-1$
+        }
+        return md.toString().stripTrailing();
+    }
+}

@@ -1,0 +1,350 @@
+/**
+ * MCP Server for EDT - Tests
+ * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+
+package com.ditrix.edt.mcp.server.utils;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+import org.junit.Test;
+
+import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
+import com.ditrix.edt.mcp.server.utils.ModuleMarkers.Entry;
+import com.ditrix.edt.mcp.server.utils.ModuleMarkers.Reason;
+import com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation;
+import com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Report;
+
+/**
+ * Tests the whole-project marker diff of a rename ({@link ProjectMarkerDiff}): the multiset diff with the module
+ * paths of the baseline translated, every incomplete branch and the published text. The platform is a scripted
+ * {@link ModuleMarkers.Environment}.
+ */
+public class ProjectMarkerDiffTest
+{
+    private static final String PROJECT = "TestConfiguration"; //$NON-NLS-1$
+
+    private static Entry bsl(String path, String uid, String message)
+    {
+        return new Entry(MarkerSeverity.MINOR, uid, uid, message, Integer.valueOf(3), path, null, null);
+    }
+
+    private static Entry object(String uid, String message)
+    {
+        return new Entry(MarkerSeverity.MAJOR, uid, uid, message, null, null, null, "handle"); //$NON-NLS-1$
+    }
+
+    /** A scripted platform. */
+    private static final class Scripted implements ModuleMarkers.Environment
+    {
+        boolean autoBuilding = true;
+        RuntimeException autoBuildingFailure;
+        BuildUtils.Validation validation = BuildUtils.Validation.VALIDATED;
+        BuildUtils.BuildWait build = BuildUtils.BuildWait.DRAINED;
+        BuildUtils.DerivedDataState derived = BuildUtils.DerivedDataState.COMPUTED;
+        boolean checksDisabled;
+        /** What successive project reads answer; the last one repeats. A RuntimeException element is thrown. */
+        final List<Object> reads = new ArrayList<>();
+        int readCount;
+        final List<String> calls = new ArrayList<>();
+        RuntimeException describeFailure;
+
+        @Override
+        public boolean autoBuilding()
+        {
+            calls.add("autoBuilding"); //$NON-NLS-1$
+            if (autoBuildingFailure != null)
+            {
+                throw autoBuildingFailure;
+            }
+            return autoBuilding;
+        }
+
+        @Override
+        public BuildUtils.Validation validation(String projectName)
+        {
+            calls.add("probe"); //$NON-NLS-1$
+            return validation;
+        }
+
+        @Override
+        public BuildUtils.BuildWatch watchBuilds()
+        {
+            throw new AssertionError("project scope opens no watch"); //$NON-NLS-1$
+        }
+
+        @Override
+        public BuildUtils.BuildWait awaitBuild(long timeoutMs)
+        {
+            calls.add("awaitBuild"); //$NON-NLS-1$
+            return build;
+        }
+
+        @Override
+        public BuildUtils.DerivedDataState awaitDerivedData(String projectName, long timeoutMs)
+        {
+            calls.add("derivedData"); //$NON-NLS-1$
+            return derived;
+        }
+
+        @Override
+        public List<Entry> read(String projectName, String modulePath, long timeoutMs)
+        {
+            throw new AssertionError("project scope reads the whole project"); //$NON-NLS-1$
+        }
+
+        @Override
+        public boolean checksDisabled()
+        {
+            return checksDisabled;
+        }
+
+        @SuppressWarnings("unchecked")
+        @Override
+        public List<Entry> readProject(String projectName, boolean keepHandles, long timeoutMs)
+        {
+            calls.add("readProject"); //$NON-NLS-1$
+            Object next = reads.get(Math.min(readCount++, reads.size() - 1));
+            if (next instanceof RuntimeException)
+            {
+                throw (RuntimeException) next;
+            }
+            return (List<Entry>) next;
+        }
+
+        @Override
+        public List<Entry> describe(String projectName, List<Entry> entries, long timeoutMs)
+        {
+            calls.add("describe"); //$NON-NLS-1$
+            if (describeFailure != null)
+            {
+                throw describeFailure;
+            }
+            List<Entry> described = new ArrayList<>();
+            for (Entry entry : entries)
+            {
+                described.add(entry.withLocation("Catalog.X.Form.F.Form")); //$NON-NLS-1$
+            }
+            return described;
+        }
+    }
+
+    private static Report run(Scripted env, List<Entry> before, List<Entry> after)
+    {
+        env.reads.add(before);
+        env.reads.add(after);
+        Observation observation = Observation.of(env);
+        observation.takeBaseline(PROJECT, path -> path.replace("Error/", "ErrorMoved/")); //$NON-NLS-1$ //$NON-NLS-2$
+        return observation.report(10_000L);
+    }
+
+    @Test
+    public void testDiffByModulePathUidAndMessage()
+    {
+        Entry kept = bsl("CommonModules/A/Module.bsl", "u1", "m"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Entry moved = bsl("CommonModules/B/Module.bsl", "u1", "m"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Report report = run(new Scripted(), Arrays.asList(kept),
+            Arrays.asList(kept, moved, bsl("CommonModules/A/Module.bsl", "u1", "m"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertFalse(report.incomplete());
+        // the same marker in ANOTHER module and a second one in the same module (multiplicity) are new
+        assertEquals(2, report.newMarkerCount());
+    }
+
+    @Test
+    public void testObjectMarkerBeforeAndAfterIsNotNew()
+    {
+        Report report = run(new Scripted(), Arrays.asList(object("u", "m")), //$NON-NLS-1$ //$NON-NLS-2$
+            Arrays.asList(object("u", "m"), object("u2", "n"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals(1, report.newMarkerCount());
+        assertEquals("Catalog.X.Form.F.Form", report.newMarkers.get(0).location); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testBaselinePathsAreTranslated()
+    {
+        Report report = run(new Scripted(), Arrays.asList(bsl("CommonModules/Error/Module.bsl", "u", "m")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Arrays.asList(bsl("CommonModules/ErrorMoved/Module.bsl", "u", "m"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertFalse(report.incomplete());
+        assertEquals(0, report.newMarkerCount());
+    }
+
+    @Test
+    public void testPathKeyIgnoresCase()
+    {
+        Report report = run(new Scripted(), Arrays.asList(bsl("commonmodules/a/module.bsl", "u", "m")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Arrays.asList(bsl("CommonModules/A/Module.bsl", "u", "m"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(0, report.newMarkerCount());
+    }
+
+    @Test
+    public void testBaselineReadFailureIsIncomplete()
+    {
+        Scripted env = new Scripted();
+        env.reads.add(new IllegalStateException("boom")); //$NON-NLS-1$
+        env.reads.add(Collections.<Entry> emptyList());
+        Observation observation = Observation.of(env);
+        observation.takeBaseline(PROJECT, p -> p);
+        Report report = observation.report(10_000L);
+        assertTrue(report.incomplete());
+        assertEquals(Reason.READ_FAILED, report.reason());
+        assertNull(report.newMarkers);
+        assertEquals(-1, report.newMarkerCount());
+    }
+
+    @Test
+    public void testBaselineTimeoutIsPending()
+    {
+        Scripted env = new Scripted();
+        env.reads.add(new WrittenObjectMarkers.ReadTimedOut("slow")); //$NON-NLS-1$
+        env.reads.add(Collections.<Entry> emptyList());
+        Observation observation = Observation.of(env);
+        observation.takeBaseline(PROJECT, p -> p);
+        assertEquals(Reason.VALIDATION_PENDING, observation.report(10_000L).reason());
+    }
+
+    @Test
+    public void testNoBaselineTakenIsIncomplete()
+    {
+        Scripted env = new Scripted();
+        env.reads.add(Collections.<Entry> emptyList());
+        Report report = Observation.of(env).report(1_000L);
+        assertEquals(Reason.READ_FAILED, report.reason());
+    }
+
+    @Test
+    public void testAfterReadFailures()
+    {
+        Scripted failing = new Scripted();
+        failing.reads.add(Collections.<Entry> emptyList());
+        failing.reads.add(new IllegalStateException("boom")); //$NON-NLS-1$
+        Observation observation = Observation.of(failing);
+        observation.takeBaseline(PROJECT, p -> p);
+        Report failed = observation.report(10_000L);
+        assertEquals(Reason.READ_FAILED, failed.reason());
+        assertNull(failed.newMarkers);
+
+        Scripted slow = new Scripted();
+        slow.reads.add(Collections.<Entry> emptyList());
+        slow.reads.add(new WrittenObjectMarkers.ReadTimedOut("slow")); //$NON-NLS-1$
+        observation = Observation.of(slow);
+        observation.takeBaseline(PROJECT, p -> p);
+        assertEquals(Reason.VALIDATION_PENDING, observation.report(10_000L).reason());
+    }
+
+    @Test
+    public void testIncompleteBranches()
+    {
+        Scripted off = new Scripted();
+        off.autoBuilding = false;
+        assertEquals(Reason.AUTO_BUILD_DISABLED, run(off, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
+        assertFalse(off.calls.contains("awaitBuild")); //$NON-NLS-1$
+
+        Scripted unreadable = new Scripted();
+        unreadable.autoBuildingFailure = new IllegalStateException("x"); //$NON-NLS-1$
+        assertEquals(Reason.VALIDATION_UNOBSERVABLE,
+            run(unreadable, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
+
+        Scripted timedOut = new Scripted();
+        timedOut.build = BuildUtils.BuildWait.TIMED_OUT;
+        assertEquals(Reason.VALIDATION_PENDING,
+            run(timedOut, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
+
+        Scripted failedBuild = new Scripted();
+        failedBuild.build = BuildUtils.BuildWait.FAILED;
+        assertEquals(Reason.VALIDATION_UNOBSERVABLE,
+            run(failedBuild, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
+
+        Scripted derivedPending = new Scripted();
+        derivedPending.derived = BuildUtils.DerivedDataState.PENDING;
+        assertEquals(Reason.VALIDATION_PENDING,
+            run(derivedPending, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
+
+        Scripted unknownProbe = new Scripted();
+        unknownProbe.validation = BuildUtils.Validation.UNKNOWN;
+        assertEquals(Reason.VALIDATION_UNOBSERVABLE,
+            run(unknownProbe, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
+
+        Scripted stillPending = new Scripted();
+        stillPending.validation = BuildUtils.Validation.PENDING;
+        assertEquals(Reason.VALIDATION_PENDING,
+            run(stillPending, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
+
+        Scripted disabled = new Scripted();
+        disabled.checksDisabled = true;
+        assertEquals(Reason.CHECKS_DISABLED,
+            run(disabled, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
+    }
+
+    @Test
+    public void testDescribeFailureDoesNotMakeReportIncomplete()
+    {
+        Scripted env = new Scripted();
+        env.describeFailure = new IllegalStateException("no model"); //$NON-NLS-1$
+        Report report = run(env, Collections.<Entry> emptyList(), Arrays.asList(object("u", "m"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(report.incomplete());
+        assertEquals(1, report.newMarkerCount());
+        assertEquals("", report.newMarkers.get(0).location); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testSkippedAndUiThreadReports()
+    {
+        Report skipped = Report.skipped(PROJECT);
+        assertEquals("markersSkipped: true\n", ProjectMarkerDiff.frontMatterLines(skipped)); //$NON-NLS-1$
+        assertTrue(ProjectMarkerDiff.sentence(skipped).contains("awaitMarkers=false")); //$NON-NLS-1$
+        Report ui = Report.uiThread(PROJECT);
+        assertEquals("markersIncomplete: true\nmarkersIncompleteReason: uiThread\n", //$NON-NLS-1$
+            ProjectMarkerDiff.frontMatterLines(ui));
+        assertTrue(ProjectMarkerDiff.sentence(ui).contains("UI thread")); //$NON-NLS-1$
+        assertFalse(ProjectMarkerDiff.markdown(ui).contains("New markers (")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testFrontMatterOfCompleteReport()
+    {
+        Report report = run(new Scripted(), Collections.<Entry> emptyList(), Arrays.asList(object("u", "m"))); //$NON-NLS-1$ //$NON-NLS-2$
+        String lines = ProjectMarkerDiff.frontMatterLines(report);
+        assertEquals("markersIncomplete: false\nnewMarkerCount: 1\n", lines); //$NON-NLS-1$
+        assertFalse(lines.contains("markerCount: ")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testFrontMatterOfUnknownBaselineHasNoCount()
+    {
+        Scripted env = new Scripted();
+        env.reads.add(new IllegalStateException("x")); //$NON-NLS-1$
+        env.reads.add(Collections.<Entry> emptyList());
+        Observation observation = Observation.of(env);
+        observation.takeBaseline(PROJECT, p -> p);
+        String lines = ProjectMarkerDiff.frontMatterLines(observation.report(10_000L));
+        assertFalse(lines.contains("newMarkerCount")); //$NON-NLS-1$
+        assertTrue(lines.contains("markersIncompleteReason: readFailed")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testMarkdownEscapesCellsAndCapsRows()
+    {
+        List<Entry> after = new ArrayList<>();
+        after.add(bsl("A/Module.bsl", "u0", "a|b\nc")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (int i = 1; i < 25; i++)
+        {
+            after.add(bsl("A/Module.bsl", "u" + i, "m" + i)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        Report report = run(new Scripted(), Collections.<Entry> emptyList(), after);
+        String md = ProjectMarkerDiff.markdown(report);
+        assertTrue(md.contains("**New markers (25)** - showing 20")); //$NON-NLS-1$
+        assertTrue(md.contains("| Severity | Check | Location | Line | Message |")); //$NON-NLS-1$
+        assertTrue(md.contains("a\\|b")); //$NON-NLS-1$
+        assertFalse(md.contains("a|b\n")); //$NON-NLS-1$
+        assertTrue(md.contains("parallel edits")); //$NON-NLS-1$
+    }
+}
