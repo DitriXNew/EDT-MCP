@@ -137,23 +137,51 @@ public class ExtensionOriginUtilsTest
             ExtensionOriginUtils.readDeclaredBase(null).state());
     }
 
-    /** The manifests the EDT-rule reader is compared on: what EDT loads, what it refuses, with and without a base. */
-    private static final String[] EDT_RULE_MANIFESTS = {
-        "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nBase-Project: Base\n", //$NON-NLS-1$
-        "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n", //$NON-NLS-1$
-        "Manifest-Version: 1.0\nBase-Project: Base\n", //$NON-NLS-1$
-        "Runtime-Version: 8.3.27\nBase-Project: Base\n", //$NON-NLS-1$
-        "Base-Project: Base\n", //$NON-NLS-1$
-        "Manifest-Version: 1.0\n", //$NON-NLS-1$
-        "", //$NON-NLS-1$
-        "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nBase-Project: \n", //$NON-NLS-1$
-        "Manifest-Version: 1.0\nRuntime-Version: not a version\nBase-Project: Base\n", //$NON-NLS-1$
-        "Manifest-Version: 1.0\nRuntime-Version: \nBase-Project: Base\n", //$NON-NLS-1$
-        "Manifest-Version: 1.0\nProduct-Version: x.y\nBase-Project: Base\n", //$NON-NLS-1$
-        "Manifest-Version: 1.0\nStore-Version: x.y\nBase-Project: Base\n", //$NON-NLS-1$
-        "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nProduct-Version: 2026.2.0\nStore-Version: 1.0.0\n" //$NON-NLS-1$
-            + "Base-Project: Base\n", //$NON-NLS-1$
-        "Manifest-Version: 1.0\nthis line is no header\n", //$NON-NLS-1$
+    private static final String REFUSED = "<refused>"; //$NON-NLS-1$
+    private static final String NO_BASE = "<none>"; //$NON-NLS-1$
+    private static final String FULL = "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n"; //$NON-NLS-1$
+    private static final String LIBRARY = "Library-Dependency: "; //$NON-NLS-1$
+    private static final String ONE_LIBRARY = "Lib;Vendor;version=\"[1.0,2.0]\""; //$NON-NLS-1$
+
+    /**
+     * Manifests of an extension project and what EDT 2026.2 reads from each: the declared base, {@link #NO_BASE}
+     * or {@link #REFUSED}. The expectation is written out, so the reader is asserted against it on its own
+     * ({@link #theEdtRuleReaderReadsEveryManifestAsExpected}) and EDT's model is asserted against the same
+     * values ({@link #edtsOwnManifestModelReadsEveryManifestAsExpected}): the two agree, and neither test can
+     * pass by the other one not running.
+     */
+    private static final String[][] EDT_RULE_MANIFESTS = {
+        {FULL + "Base-Project: Base\n", "Base"}, //$NON-NLS-1$ //$NON-NLS-2$
+        {FULL, NO_BASE},
+        {"Manifest-Version: 1.0\nBase-Project: Base\n", "Base"}, //$NON-NLS-1$ //$NON-NLS-2$
+        {"Runtime-Version: 8.3.27\nBase-Project: Base\n", "Base"}, //$NON-NLS-1$ //$NON-NLS-2$
+        {"Base-Project: Base\n", "Base"}, //$NON-NLS-1$ //$NON-NLS-2$
+        {"Manifest-Version: 1.0\n", NO_BASE}, //$NON-NLS-1$
+        {"", NO_BASE}, //$NON-NLS-1$
+        {FULL + "Base-Project: \n", NO_BASE}, //$NON-NLS-1$
+        // version headers: absent is the default, present has to parse
+        {"Manifest-Version: 1.0\nRuntime-Version: not a version\nBase-Project: Base\n", REFUSED}, //$NON-NLS-1$
+        // an empty runtime version is one EDT parses
+        {"Manifest-Version: 1.0\nRuntime-Version: \nBase-Project: Base\n", "Base"}, //$NON-NLS-1$ //$NON-NLS-2$
+        {"Manifest-Version: 1.0\nProduct-Version: x.y\nBase-Project: Base\n", REFUSED}, //$NON-NLS-1$
+        {"Manifest-Version: 1.0\nStore-Version: x.y\nBase-Project: Base\n", REFUSED}, //$NON-NLS-1$
+        {FULL + "Product-Version: 2026.2.0\nStore-Version: 1.0.0\nBase-Project: Base\n", "Base"}, //$NON-NLS-1$ //$NON-NLS-2$
+        {"Manifest-Version: 1.0\nthis line is no header\n", REFUSED}, //$NON-NLS-1$
+        // library dependencies: blank is none, anything else has to pass EDT's parser
+        {FULL + LIBRARY + ONE_LIBRARY + "\nBase-Project: Base\n", "Base"}, //$NON-NLS-1$ //$NON-NLS-2$
+        {FULL + LIBRARY + ONE_LIBRARY + ";extension\nBase-Project: Base\n", "Base"}, //$NON-NLS-1$ //$NON-NLS-2$
+        {FULL + LIBRARY + ONE_LIBRARY + ", Other;Vendor;version=\"[,]\";extension\n", NO_BASE}, //$NON-NLS-1$
+        {FULL + LIBRARY + "\nBase-Project: Base\n", "Base"}, //$NON-NLS-1$ //$NON-NLS-2$
+        {FULL + LIBRARY + "broken\n", REFUSED}, //$NON-NLS-1$
+        {FULL + LIBRARY + "broken\nBase-Project: Base\n", REFUSED}, //$NON-NLS-1$
+        {LIBRARY + "broken\n", REFUSED}, //$NON-NLS-1$
+        {FULL + LIBRARY + "Lib;Vendor\nBase-Project: Base\n", REFUSED}, //$NON-NLS-1$
+        {FULL + LIBRARY + "Lib;Vendor;version=\"[2.0,1.0]\"\nBase-Project: Base\n", REFUSED}, //$NON-NLS-1$
+        {FULL + LIBRARY + "Lib;Vendor;version=\"[1.x,2.0]\"\nBase-Project: Base\n", REFUSED}, //$NON-NLS-1$
+        {FULL + LIBRARY + ONE_LIBRARY + ", broken\nBase-Project: Base\n", REFUSED}, //$NON-NLS-1$
+        {FULL + LIBRARY + ONE_LIBRARY + ";plugin\nBase-Project: Base\n", REFUSED}, //$NON-NLS-1$
+        // the other kinds' header is not read by an extension's model
+        {FULL + "Require-Configuration: not;a;requirement\nBase-Project: Base\n", "Base"}, //$NON-NLS-1$ //$NON-NLS-2$
     };
 
     /**
@@ -192,26 +220,51 @@ public class ExtensionOriginUtilsTest
             projectWithManifest("Manifest-Version: 1.0\nBase-Project: Base\n")).state()); //$NON-NLS-1$
     }
 
+    /** The EDT-rule reader on every manifest of the table: plain assertions, nothing of EDT's internals. */
+    @Test
+    public void theEdtRuleReaderReadsEveryManifestAsExpected() throws Exception
+    {
+        for (String[] manifest : EDT_RULE_MANIFESTS)
+        {
+            ExtensionOriginUtils.DeclaredBase read =
+                ExtensionOriginUtils.readDeclaredBaseAsEdt(projectWithManifest(manifest[0]));
+            String actual = read.state() == ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE ? REFUSED
+                : read.state() == ExtensionOriginUtils.DeclaredBaseProject.NONE ? NO_BASE : read.name();
+            assertEquals(describe(manifest[0]), manifest[1], actual);
+        }
+        // the reported case: a dependency EDT refuses and no base is not "no base"
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE, ExtensionOriginUtils.classifyManifestAsEdt(
+            java.util.Map.of(ProjectManifest.LIBRARY_DEPENDENCY, "broken"))); //$NON-NLS-1$
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.NONE, ExtensionOriginUtils.classifyManifestAsEdt(
+            java.util.Map.of(ProjectManifest.LIBRARY_DEPENDENCY, " \t"))); //$NON-NLS-1$
+    }
+
     /**
-     * The EDT-rule reader against EDT's own manifest model of an extension project
-     * ({@code ExtensionProjectManifestModel.readAndParse}, the body of {@code ProjectManifestFactory.loadManifest}):
-     * unreadable exactly when EDT refuses the manifest, and the same base otherwise. The model is internal to
-     * EDT's core bundle, so it is loaded through that bundle and called reflectively.
+     * EDT's own manifest model of an extension project ({@code ExtensionProjectManifestModel.readAndParse}, the
+     * body of {@code ProjectManifestFactory.loadManifest}) on the same table: it refuses exactly the manifests
+     * the table says, and reads the same base otherwise. With the test above this is the proof that the reader
+     * and EDT agree.
+     *
+     * <p>The model is internal to EDT's core bundle (its package is not exported), so it is loaded through that
+     * bundle's own class loader - which serves every class of the bundle, exported or not - and called
+     * reflectively; outside OSGi the class path serves it. A model that cannot be loaded fails the test: it is
+     * never skipped.
      */
     @Test
-    public void theEdtRuleReaderAgreesWithEdtsOwnManifestModel() throws Exception
+    public void edtsOwnManifestModelReadsEveryManifestAsExpected() throws Exception
     {
-        for (String text : EDT_RULE_MANIFESTS)
+        for (String[] manifest : EDT_RULE_MANIFESTS)
         {
-            String expected = nativeDeclaredBase(text);
-            ExtensionOriginUtils.DeclaredBase read = ExtensionOriginUtils.readDeclaredBaseAsEdt(projectWithManifest(text));
-            String actual = read.state() == ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE ? "<refused>" //$NON-NLS-1$
-                : read.state() == ExtensionOriginUtils.DeclaredBaseProject.NONE ? "<none>" : read.name(); //$NON-NLS-1$
-            assertEquals("manifest: " + text.replace("\n", "\\n"), expected, actual); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertEquals(describe(manifest[0]), manifest[1], nativeDeclaredBase(manifest[0]));
         }
     }
 
-    /** What EDT's own model reads: the base, {@code <none>}, or {@code <refused>} when it raises. */
+    private static String describe(String manifest)
+    {
+        return "manifest: " + manifest.replace("\n", "\\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /** What EDT's own model reads: the base, {@link #NO_BASE}, or {@link #REFUSED} when it refuses the manifest. */
     private static String nativeDeclaredBase(String text) throws Exception
     {
         String name = "com._1c.g5.v8.dt.internal.core.platform.manifest.ExtensionProjectManifestModel"; //$NON-NLS-1$
@@ -230,10 +283,16 @@ public class ExtensionOriginUtilsTest
         }
         catch (java.lang.reflect.InvocationTargetException e)
         {
-            return "<refused>"; //$NON-NLS-1$
+            // A refusal is an exception of the parsing; an Error (a class that does not link, say) is a broken
+            // test set-up and must not read as one.
+            if (e.getCause() instanceof RuntimeException || e.getCause() instanceof java.io.IOException)
+            {
+                return REFUSED;
+            }
+            throw e;
         }
         Object base = type.getMethod("getBaseProject").invoke(model); //$NON-NLS-1$
-        return base == null ? "<none>" : base.toString().trim(); //$NON-NLS-1$
+        return base == null ? NO_BASE : base.toString().trim();
     }
 
     /**

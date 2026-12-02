@@ -18,6 +18,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.CoreException;
 
+import com._1c.g5.v8.dt.core.library.LibraryUtils;
 import com._1c.g5.v8.dt.core.platform.IDependentProject;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
@@ -435,9 +436,11 @@ public final class ExtensionOriginUtils
      * {@code DependentProjectManifestModel.parse}): no header is mandatory, not {@code Manifest-Version} (never
      * read, only written) and not {@code Runtime-Version} (absent = the default runtime). What EDT does refuse
      * is a version header that is present and malformed - {@code Runtime-Version}, {@code Product-Version},
-     * {@code Store-Version} - and a file that does not parse. {@code Base-Project} is "none" when absent or
-     * empty. ({@code Library-Dependency} is not checked here: a project whose dependencies EDT cannot parse is
-     * not loaded at all.)
+     * {@code Store-Version} - a {@code Library-Dependency} that is not blank and that EDT's own parser refuses
+     * ({@code ExtensionProjectManifestModel.parse}), and a file that does not parse. {@code Base-Project} is
+     * "none" when absent or empty. These are all the headers the manifest model of an extension reads. The
+     * project being loaded in EDT does not replace the check: EDT keeps the model it parsed while the file is
+     * rewritten outside it.
      *
      * @param headers the parsed manifest headers (may be {@code null})
      * @return {@link DeclaredBaseProject#UNREADABLE} for a manifest EDT would not load, otherwise whether a
@@ -447,12 +450,34 @@ public final class ExtensionOriginUtils
     {
         if (headers == null || !isVersionEdtAccepts(headers.get(ProjectManifest.RUNTIME_VERSION), true)
             || !isVersionEdtAccepts(headers.get(ProjectManifest.PRODUCT_VERSION), false)
-            || !isVersionEdtAccepts(headers.get(ProjectManifest.STORE_VERSION), false))
+            || !isVersionEdtAccepts(headers.get(ProjectManifest.STORE_VERSION), false)
+            || !libraryDependenciesParseAsInEdt(headers.get(ProjectManifest.LIBRARY_DEPENDENCY)))
         {
             return DeclaredBaseProject.UNREADABLE;
         }
         return isBlank(headers.get(ProjectManifest.BASE_PROJECT))
             ? DeclaredBaseProject.NONE : DeclaredBaseProject.DECLARED;
+    }
+
+    /**
+     * Absent or blank dependencies are none (EDT asks {@code String.isBlank}); anything else has to pass EDT's
+     * own parser, the one its manifest model calls.
+     */
+    private static boolean libraryDependenciesParseAsInEdt(String value)
+    {
+        if (value == null || value.isBlank())
+        {
+            return true;
+        }
+        try
+        {
+            LibraryUtils.parseLibraryDependencies(value);
+            return true;
+        }
+        catch (RuntimeException e)
+        {
+            return false;
+        }
     }
 
     /** An absent version header keeps EDT's default; one that is present has to parse, as EDT parses it. */
