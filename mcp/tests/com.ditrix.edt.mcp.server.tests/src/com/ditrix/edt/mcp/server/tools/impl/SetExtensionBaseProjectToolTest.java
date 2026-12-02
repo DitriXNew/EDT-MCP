@@ -1708,6 +1708,117 @@ public class SetExtensionBaseProjectToolTest
     }
 
     @Test
+    public void aFailedRestartWithAnotherStillAheadKeepsTheProjectsWhateverIsAnswered()
+    {
+        // one restart job failed and EDT still holds a request for the same projects when the time is up: the
+        // failure is answered, and the projects are kept until that restart is over
+        RacyFake f = new RacyFake();
+        f.lateReleases = new ArrayList<>();
+        f.restartFailed = true;
+        f.jobsQuiet = false;
+        f.restartPending = true;
+        String result = SetExtensionBaseProjectTool.run(new Request(EXT, NEW, true, 0), f);
+        assertCommittedNotUnknown(result);
+        assertTrue(result, result.contains("restart exploded") && result.contains("clean_project"));
+        assertEquals(1, f.lateReleases.size());
+        assertFalse("another restart is still ahead", f.gateClosed);
+        f.lateReleases.get(0).run();
+        assertTrue(f.gateClosed);
+
+        // the same when the request comes in behind a quiet period, with time left: a failure ends the call's
+        // waiting, not the reservation
+        RacyFake behind = new RacyFake();
+        behind.lateReleases = new ArrayList<>();
+        behind.restartFailed = true;
+        behind.restartPending = true;
+        result = call(behind, true);
+        assertCommittedNotUnknown(result);
+        assertTrue(result, result.contains("restart exploded"));
+        assertEquals(1, behind.lateReleases.size());
+        assertFalse(behind.gateClosed);
+
+        // the compensation, the same
+        RacyFake restored = halfChanged(new RacyFake());
+        restored.lateReleases = new ArrayList<>();
+        restored.restartFailed = true;
+        restored.jobsQuiet = false;
+        restored.restartPending = true;
+        result = SetExtensionBaseProjectTool.run(new Request(EXT, NEW, true, 0), restored);
+        assertCommittedNotUnknown(result);
+        assertTrue(result, result.contains("restart exploded") && result.contains("restored to '" + OLD + "'"));
+        assertEquals(1, restored.lateReleases.size());
+        assertFalse(restored.gateClosed);
+        restored.lateReleases.get(0).run();
+        assertTrue(restored.gateClosed);
+
+        // a failed restart with nothing ahead keeps nothing
+        RacyFake over = new RacyFake();
+        over.lateReleases = new ArrayList<>();
+        over.restartFailed = true;
+        assertCommittedNotUnknown(call(over, true));
+        assertTrue(over.lateReleases.isEmpty());
+        assertTrue(over.gateClosed);
+        RacyFake restoredAndOver = halfChanged(new RacyFake());
+        restoredAndOver.lateReleases = new ArrayList<>();
+        restoredAndOver.restartFailed = true;
+        assertCommittedNotUnknown(call(restoredAndOver, true));
+        assertTrue(restoredAndOver.lateReleases.isEmpty());
+        assertTrue(restoredAndOver.gateClosed);
+    }
+
+    @Test
+    public void aManagerCallThatRaisedAndChangedNothingKeepsTheProjectsForARestartSeenAhead()
+    {
+        // the manager was entered and raised; both readings are what they were, so the answer is a plain error -
+        // but a restart is in EDT's queue, and a publication must not be let in before it
+        RacyFake f = new RacyFake();
+        f.lateReleases = new ArrayList<>();
+        f.first = JobOutcome.failed("disk full");
+        f.applyOnFirst = false;
+        f.restartPending = true;
+        assertPlainError(call(f, true));
+        assertEquals(1, f.lateReleases.size());
+        assertFalse(f.gateClosed);
+        f.lateReleases.get(0).run();
+        assertTrue(f.gateClosed);
+
+        // nothing ahead: the reservation ends with the call
+        RacyFake quiet = new RacyFake();
+        quiet.lateReleases = new ArrayList<>();
+        quiet.first = JobOutcome.failed("disk full");
+        quiet.applyOnFirst = false;
+        assertPlainError(call(quiet, true));
+        assertTrue(quiet.lateReleases.isEmpty());
+        assertTrue(quiet.gateClosed);
+    }
+
+    @Test
+    public void aCallHandsItsReservationOverAtMostOnce()
+    {
+        // out of time with the restart ahead, and then a later step fails: one background wait, not two
+        RacyFake f = new RacyFake()
+        {
+            @Override
+            public BaseReading declaredBase(String e)
+            {
+                if (log.contains("awaitJobs"))
+                {
+                    throw new IllegalStateException("workspace locked");
+                }
+                return super.declaredBase(e);
+            }
+        };
+        f.lateReleases = new ArrayList<>();
+        f.awaitRestartResult = false;
+        f.jobsQuiet = false;
+        assertCommittedNotUnknown(call(f, true));
+        assertEquals(1, f.lateReleases.size());
+        assertFalse(f.gateClosed);
+        f.lateReleases.get(0).run();
+        assertTrue(f.gateClosed);
+    }
+
+    @Test
     public void aSetParentThatEndsAfterItsCallKeepsTheProjectsUntilItsRestartIsOver()
     {
         // the wait for setParent timed out and the call answered "unknown"; when the job ends at last it has
@@ -1939,6 +2050,69 @@ public class SetExtensionBaseProjectToolTest
         assertTrue("the cancel ends the wait, not the budget", (System.nanoTime() - start) / 1_000_000L < 30_000L);
         assertEquals("an interrupted quiet wait ends the waiting instead of being repeated", 1, quietWaits.get());
         assertTrue(f.closed);
+    }
+
+    @Test
+    public void aBackgroundWaitTheJobManagerNeverRunsGivesTheHoldBackAtItsDeadline() throws Exception
+    {
+        // the job manager accepts the job and does not run it (it is suspended): neither the job nor its
+        // terminal notification will give the hold back, so the budget has to be enforced without them
+        Fake f = new Fake();
+        java.util.concurrent.CountDownLatch released = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger releases = new java.util.concurrent.atomic.AtomicInteger();
+        org.eclipse.core.runtime.jobs.Job[] queued = new org.eclipse.core.runtime.jobs.Job[1];
+        long budgetMs = 1_500L;
+        long start = System.nanoTime();
+        SetExtensionBaseProjectTool.releaseAfterRestart(f, EXT, List.of(OLD), budgetMs, () -> {
+            releases.incrementAndGet();
+            released.countDown();
+        }, job -> queued[0] = job);
+        assertEquals("kept while the budget lasts", 0, releases.get());
+        await(released);
+        long waitedMs = (System.nanoTime() - start) / 1_000_000L;
+        assertTrue("not before the budget is spent: " + waitedMs, waitedMs >= budgetMs - 50L);
+        assertFalse("the job never ran", f.log.contains("prepare"));
+
+        // the job runs at last: it has nothing left to wait for, and the hold is not given back twice
+        queued[0].schedule();
+        queued[0].join();
+        assertFalse(f.log.contains("prepare"));
+        assertEquals(1, releases.get());
+    }
+
+    @Test
+    public void theBackgroundWaitOutlastsARestartThatFailedWhileAnotherIsAhead() throws Exception
+    {
+        // a restart job fails and EDT holds one more request for the same projects: the wait has nothing to
+        // answer, so the failure does not end it - only the restarts being over does
+        java.util.concurrent.atomic.AtomicInteger quietWaits = new java.util.concurrent.atomic.AtomicInteger();
+        Fake f = new Fake()
+        {
+            @Override
+            public Restart prepareRestart(String e, Collection<String> bases)
+            {
+                Restart watch = super.prepareRestart(e, bases);
+                return new Restart()
+                {
+                    public boolean awaitRestart(long t) { return watch.awaitRestart(t); }
+                    public boolean awaitRestartJobs(long t)
+                    {
+                        quietWaits.incrementAndGet();
+                        return true;
+                    }
+                    public boolean restartPending() { return quietWaits.get() < 3; }
+                    public long lifecycleEvents() { return 0; }
+                    public boolean hasFailed() { return true; }
+                    public String failure() { return "restart exploded"; }
+                    public void close() { watch.close(); }
+                };
+            }
+        };
+        java.util.concurrent.CountDownLatch released = new java.util.concurrent.CountDownLatch(1);
+        SetExtensionBaseProjectTool.releaseAfterRestart(f, EXT, List.of(OLD), 60_000L, released::countDown,
+            org.eclipse.core.runtime.jobs.Job::schedule);
+        await(released);
+        assertEquals("waited until nothing was ahead any more", 3, quietWaits.get());
     }
 
     // ------------------------------------------------- the production setParent job
