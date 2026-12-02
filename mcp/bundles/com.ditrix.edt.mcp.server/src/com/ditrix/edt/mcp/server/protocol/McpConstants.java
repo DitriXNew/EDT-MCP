@@ -93,7 +93,11 @@ public final class McpConstants
     /** The stdio bridge cannot serve a request without an attached EDT, or lost EDT while it was outstanding. */
     public static final int ERROR_NOT_ATTACHED = -32002;
 
-    /** A client has as many requests outstanding as it may have. */
+    /**
+     * A client has as many requests outstanding as it may have: a request that is not a {@code tools/call} refused
+     * so, before anything of it ran. A {@code tools/call} refused so is answered with a tool result instead
+     * ({@code JsonRpcResponse.toolRefusal}).
+     */
     public static final int ERROR_TOO_MANY_REQUESTS = -32000;
     
     // HTTP Headers
@@ -169,6 +173,9 @@ public final class McpConstants
     /** A frame that is not JSON ({@link #ERROR_PARSE}). */
     public static final String REFUSAL_INVALID_JSON = "Invalid JSON"; //$NON-NLS-1$
 
+    /** The message an HTTP method an endpoint does not serve is answered with ({@code 405}). */
+    public static final String REFUSAL_METHOD_NOT_ALLOWED = "Method not allowed"; //$NON-NLS-1$
+
     /** A message that is not a JSON-RPC 2.0 message naming a method ({@link #ERROR_INVALID_REQUEST}). */
     public static final String REFUSAL_INVALID_REQUEST = "Invalid JSON-RPC request"; //$NON-NLS-1$
 
@@ -181,6 +188,153 @@ public final class McpConstants
     /** A request before the connection completed its handshake. */
     public static final String REFUSAL_NOT_INITIALIZED = "Initialize this MCP connection first"; //$NON-NLS-1$
 
+    /** A request without the session header, on an HTTP transport that issues sessions. */
+    public static final String REFUSAL_MISSING_SESSION =
+        "Missing " + HEADER_SESSION_ID + " header - call initialize first and send back the id it returns."; //$NON-NLS-1$ //$NON-NLS-2$
+
+    /** A request naming a session that is not, or no longer, open: a format of the session id. */
+    public static final String REFUSAL_UNKNOWN_SESSION = "Unknown or expired session '%s' - call initialize again."; //$NON-NLS-1$
+
+    /** A request body over the transport's limit: a format of that limit in bytes. */
+    public static final String REFUSAL_BODY_TOO_LARGE = "Request body exceeds the %d-byte limit"; //$NON-NLS-1$
+
+    /** A new session past the registry's limit ({@link #ERROR_INTERNAL}): a format of that limit. */
+    public static final String REFUSAL_SESSION_LIMIT = "Session limit reached (%d); close idle sessions with DELETE /mcp and retry."; //$NON-NLS-1$
+
+    /** A {@code tools/call} without a tool name ({@link #ERROR_INVALID_PARAMS}). */
+    public static final String REFUSAL_NO_TOOL_NAME = "Invalid params.name: provide a non-blank tool name from tools/list."; //$NON-NLS-1$
+
+    /** A {@code tools/call} of a tool this server does not have ({@link #ERROR_METHOD_NOT_FOUND}): a format of its name. */
+    public static final String REFUSAL_TOOL_NOT_FOUND = "Tool not found: %s"; //$NON-NLS-1$
+
+    /** A request that repeats the id of another of the client's outstanding requests ({@link #ERROR_INVALID_REQUEST}). */
+    public static final String REFUSAL_DUPLICATE_ID = "Duplicate outstanding request id"; //$NON-NLS-1$
+
+    /** A request past the most a client of the stdio bridge may have outstanding; what that means for a call follows. */
+    public static final String REFUSAL_TOO_MANY_OUTSTANDING = "Too many outstanding EDT requests."; //$NON-NLS-1$
+
+    /** A request other than a tool call while the stdio bridge has no EDT attached ({@link #ERROR_NOT_ATTACHED}). */
+    public static final String REFUSAL_NOT_ATTACHED = "EDT is not attached. Call a tool to start or attach EDT."; //$NON-NLS-1$
+
+    /** What an error says when whoever raised it gave no message. */
+    public static final String UNKNOWN_ERROR = "Unknown error"; //$NON-NLS-1$
+
+    // What a call is told about its operation: the same words on every transport and, through McpWire, from the
+    // proxy. Each variant is built from a core above it, so no second wording of one fact exists. Compile-time
+    // constants (the stdio bridge gets them inlined), and without a ';' (MirroredSourcesTest reads up to the first).
+    /** The operation provably did not begin; alone where repeating the same call meets the same answer. */
+    public static final String NOTHING_RAN = "Nothing ran."; //$NON-NLS-1$
+
+    /** {@link #NOTHING_RAN}, where repeating the same call can succeed. */
+    public static final String NOTHING_RAN_RETRY_IS_SAFE = NOTHING_RAN + " Retrying is safe, even for a tool that writes."; //$NON-NLS-1$
+
+    /** That the outcome of a request that was sent is not known: the head every variant of it opens with. */
+    public static final String OUTCOME_IS_UNKNOWN = "Its outcome is unknown"; //$NON-NLS-1$
+
+    /**
+     * {@link #OUTCOME_IS_UNKNOWN}, said to a request other than a tool call: it runs no tool, so nothing of a tool
+     * that writes or of the history of calls follows ({@link AgentTexts#outcomeUnknown}).
+     */
+    public static final String OUTCOME_UNKNOWN_NO_TOOL = OUTCOME_IS_UNKNOWN + "."; //$NON-NLS-1$
+
+    /**
+     * The operation may have begun and its end is not known - said after a sentence that says what happened. It
+     * may still run after the answer on every transport: losing the connection to EDT does not stop it.
+     */
+    public static final String OUTCOME_UNKNOWN = OUTCOME_IS_UNKNOWN + ": it may still be running, may have finished " //$NON-NLS-1$
+        + "or may have failed, and a write may already have committed. " //$NON-NLS-1$
+        + "Before repeating a tool that writes, verify the state of the project it works on."; //$NON-NLS-1$
+
+    /** The tool that lists the calls an EDT ran and how they ended. */
+    public static final String TOOL_GET_MCP_HISTORY = "get_mcp_history"; //$NON-NLS-1$
+
+    /** Where to look after {@link #OUTCOME_UNKNOWN}; the proxy adds which EDT to ask. */
+    public static final String SEE_HISTORY = TOOL_GET_MCP_HISTORY + " shows this call and how it ended if history recorded it."; //$NON-NLS-1$
+
+    /** {@link #OUTCOME_UNKNOWN} and where to look. */
+    public static final String OUTCOME_UNKNOWN_SEE_HISTORY = OUTCOME_UNKNOWN + " " + SEE_HISTORY; //$NON-NLS-1$
+
+    /**
+     * What a call is told when its operation failed after it began - the tool threw, or its answer could not be built:
+     * it may have changed something, so nothing here invites a blind retry. The failure's own message may follow.
+     */
+    public static final String EXECUTION_FAILED = "EDT tool execution failed. " + OUTCOME_UNKNOWN_SEE_HISTORY; //$NON-NLS-1$
+
+    /**
+     * Why a call whose operation may still run is answered now: the tail of the sentence that says what happened,
+     * before {@link #OUTCOME_UNKNOWN}.
+     */
+    public static final String ENDS_THE_WAIT = ", so this response ends the wait."; //$NON-NLS-1$
+
+    /**
+     * When to repeat a call that did not run: the one wording of it, a sentence's head. When follows:
+     * {@link #RETRY_SAME_CALL_IN}, {@link #RETRY_SAME_CALL_LATER}, {@link #ASK_USER_THEN_RETRY}, or words of the site.
+     */
+    public static final String RETRY_SAME_CALL = "Retry the same call"; //$NON-NLS-1$
+
+    /** {@link #RETRY_SAME_CALL} after a wait that is known: a format of it in seconds. */
+    public static final String RETRY_SAME_CALL_IN = RETRY_SAME_CALL + " in about %d seconds."; //$NON-NLS-1$
+
+    /** {@link #RETRY_SAME_CALL} after a wait that is not known: what holds the call up ends by itself. */
+    public static final String RETRY_SAME_CALL_LATER = RETRY_SAME_CALL + " in a little while."; //$NON-NLS-1$
+
+    /** {@link #RETRY_SAME_CALL} once the user has done something: a format of what to ask the user to do. */
+    public static final String ASK_USER_THEN_RETRY = "Ask the user to %s. " + RETRY_SAME_CALL + " once that is done."; //$NON-NLS-1$ //$NON-NLS-2$
+
+    /** The stdio bridge is attaching to a live EDT: the fact, before when to retry and what that means for the call. */
+    public static final String EDT_CONNECTING = "EDT is connecting."; //$NON-NLS-1$
+
+    /** A draining headless EDT admits no new operation: the fact, before what it means for the call. */
+    public static final String HOST_SHUTTING_DOWN = "Headless EDT is shutting down."; //$NON-NLS-1$
+
+    /**
+     * EDT's MCP server is stopping its listener - in the windowed IDE as much as in a headless EDT, so not
+     * {@link #HOST_SHUTTING_DOWN}: what a request it can no longer serve is told.
+     */
+    public static final String SERVER_STOPPING = "EDT's MCP server is stopping."; //$NON-NLS-1$
+
+    /**
+     * {@link #SERVER_STOPPING}, said of a call it ended: why {@link #EDT_DID_NOT_START} the call's operation, or the
+     * head of {@link #SERVER_STOPPED_WHILE_RUNNING}.
+     */
+    public static final String SERVER_STOPPED = "EDT's MCP server stopped"; //$NON-NLS-1$
+
+    /**
+     * {@link #SERVER_STOPPED} while the call's operation ran: a format of the tool's name, the sentence that says so;
+     * {@link #OUTCOME_UNKNOWN} follows.
+     */
+    public static final String SERVER_STOPPED_WHILE_RUNNING = SERVER_STOPPED + " while the EDT operation '%s' was running" //$NON-NLS-1$
+        + ENDS_THE_WAIT;
+
+    /**
+     * EDT did not begin a call's operation: a format of which call and why. What that means for the call follows -
+     * {@link #NOTHING_RAN_RETRY_IS_SAFE} - and, where slots were taken, what holds them.
+     */
+    public static final String EDT_DID_NOT_START = "EDT did not start %s: %s."; //$NON-NLS-1$
+
+    /**
+     * A call's deadline passed before its operation ended: a format of the tool's name and the deadline in s, a
+     * sentence's head; {@link #ENDS_THE_WAIT} and {@link #OUTCOME_UNKNOWN} follow.
+     */
+    public static final String OPERATION_DID_NOT_FINISH = "The EDT operation '%s' did not finish within %d s"; //$NON-NLS-1$
+
+    /** The stdio bridge lost its connection to EDT: a sentence's head, followed by when, or by its end. */
+    public static final String EDT_DISCONNECTED = "EDT disconnected"; //$NON-NLS-1$
+
+    /**
+     * What a call of the stdio bridge is told while the connection it would use has dropped and no attach has ended
+     * since: repeating the call attaches again, so it is worth repeating, not only safe.
+     */
+    public static final String DISCONNECTED = EDT_DISCONNECTED + ". " + RETRY_SAME_CALL + " to reconnect. " //$NON-NLS-1$ //$NON-NLS-2$
+        + NOTHING_RAN_RETRY_IS_SAFE;
+
+    /**
+     * What a request the stdio bridge sent to EDT is told when the connection drops before EDT answers it: it is never
+     * sent again. What that means for its outcome follows ({@link AgentTexts#outcomeUnknown}).
+     */
+    public static final String DISCONNECTED_NOT_REPLAYED = EDT_DISCONNECTED
+        + " during the request, and the bridge has not replayed it."; //$NON-NLS-1$
+
     /** URI scheme prefix for a per-tool how-to guide resource ({@code guide://<toolName>}) */
     public static final String GUIDE_URI_SCHEME = "guide://"; //$NON-NLS-1$
 
@@ -189,6 +343,41 @@ public final class McpConstants
      * the protocol layer can reference it without depending on {@code tools.impl}.
      */
     public static final String TOOL_GET_TOOL_GUIDE = "get_tool_guide"; //$NON-NLS-1$
+
+    /** Name of the server-status tool: the protocol layer sends it no notice of a modal dialog (see above). */
+    public static final String TOOL_GET_SERVER_STATUS = "get_server_status"; //$NON-NLS-1$
+
+    /** Name of the tool that answers EDT's modal dialogs: the protocol layer sends it no notice of one (see above). */
+    public static final String TOOL_EDT_DIALOG = "edt_dialog"; //$NON-NLS-1$
+
+    /** The largest frame of the IPC connection and the stdio bridge, in mebibytes: the unit it is stated in. */
+    private static final int FRAME_LIMIT_MIB = 16;
+
+    /** The largest frame of the IPC connection and the stdio bridge, in bytes, its newline not counted. */
+    public static final int FRAME_LIMIT_BYTES = FRAME_LIMIT_MIB * 1024 * 1024;
+
+    /** {@link #FRAME_LIMIT_BYTES} as it is written for people. */
+    public static final String FRAME_LIMIT = FRAME_LIMIT_MIB + " MiB"; //$NON-NLS-1$
+
+    /** The one wording of the frame-limit fact; what exceeds the limit is said before it. */
+    private static final String EXCEEDS_FRAME_LIMIT = "exceeds the " + FRAME_LIMIT + " frame limit"; //$NON-NLS-1$ //$NON-NLS-2$
+
+    /** What reading or writing a frame past {@link #FRAME_LIMIT_BYTES} fails with, on either side of a connection. */
+    public static final String FRAME_EXCEEDS_FRAME_LIMIT = "The frame " + EXCEEDS_FRAME_LIMIT + "."; //$NON-NLS-1$ //$NON-NLS-2$
+
+    /**
+     * The fact a request of the stdio bridge is told when the answer it would get does not fit a frame
+     * ({@link #ERROR_INTERNAL}); the bridge follows it with what became of the request. A compile-time constant, like
+     * the refusals above.
+     */
+    public static final String ANSWER_EXCEEDS_FRAME_LIMIT = "The answer to this request " + EXCEEDS_FRAME_LIMIT + "."; //$NON-NLS-1$ //$NON-NLS-2$
+
+    /** What a tool call that is too large to send to EDT under the stdio bridge's own request id is told. */
+    public static final String NOT_SENT_TOO_LARGE = "The bridge could not send this call to EDT: with the bridge's own " //$NON-NLS-1$
+        + "request id its frame " + EXCEEDS_FRAME_LIMIT + ". " + NOTHING_RAN + " Send less data in one call."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    /** The longest {@code reason} of a client's cancellation that is passed on to EDT. */
+    public static final int MAX_RELAYED_REASON_CHARS = 1024;
 
     private McpConstants()
     {

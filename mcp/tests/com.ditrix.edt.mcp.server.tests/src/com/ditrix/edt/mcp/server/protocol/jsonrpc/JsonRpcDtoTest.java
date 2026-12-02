@@ -16,6 +16,7 @@ import org.junit.Test;
 import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.WireIds;
 
 /**
  * Tests for JSON-RPC DTOs: {@link JsonRpcRequest}, {@link JsonRpcResponse}.
@@ -175,21 +176,84 @@ public class JsonRpcDtoTest
         }
     }
 
+    /** The longest numeric id Gson reads as a number; one character more and it is read as a string. */
+    private static final int LONGEST = WireIds.LONGEST_READABLE_NUMBER;
+
     @Test
-    public void aNumericIdOfAThousandAndTwentyFourDigitsIsReadAndEchoedAsAString()
+    public void aNumericIdTooLongForGsonToReadIsRefusedUnderANullId()
     {
-        // Gson reads a number token inside its 1024-character buffer; a literal that fills it is not read as a
-        // number, and the lenient reader takes it as an unquoted string. Pinned as it is today: such an id is
-        // keyed and echoed as a string, on every transport alike.
-        String digits = "1".repeat(1024);
-        JsonRpcRequest request = JsonRpcRequest.fromJson(TestFrames.ping(digits));
-        assertTrue(request.isValid());
-        assertTrue(request.idToken().getAsJsonPrimitive().isString());
-        assertEquals("s:" + digits, com.ditrix.edt.mcp.server.protocol.WireIds.key(request.idToken()));
-        assertEquals(TestFrames.result(TestFrames.quoted(digits), "{}"),
-            JsonRpcResponse.resultEnvelope(request.idToken(), new com.google.gson.JsonObject()));
-        assertTrue("a shorter literal stays a number", JsonRpcRequest.fromJson(
-            TestFrames.ping("1".repeat(64))).idToken().getAsJsonPrimitive().isNumber());
+        // Gson reads a number token inside its 1024-character buffer, and gives up on one whose integer digits wrap
+        // a long around to 0 before the last of them (2^64 and one more digit); the lenient reader takes such a
+        // literal for an unquoted string, which cannot be told from the quoted string of the same digits. Such an id
+        // names no request: the message is refused under a null id, as one whose id cannot be determined, and so is
+        // the quoted string of that form.
+        String refusal = JsonRpcResponse.errorEnvelope(null, McpConstants.ERROR_INVALID_REQUEST,
+            McpConstants.REFUSAL_INVALID_REQUEST);
+        for (String id : new String[] { "1".repeat(LONGEST + 1), "-" + "1".repeat(LONGEST), "1." + "0".repeat(LONGEST - 1),
+            "184467440737095516160", TestFrames.quoted("1".repeat(LONGEST + 1)), TestFrames.quoted("184467440737095516160") })
+        {
+            String message = TestFrames.ping(id);
+            assertNull(id.length() + " characters", JsonRpcRequest.readValid(message));
+            assertFalse(JsonRpcRequest.fromJson(message).isValid());
+            assertEquals(id.length() + " characters", refusal, JsonRpcRequest.refusal(message));
+        }
+        // One character less, or 2^64 itself, is a number like any other: Gson read it, and the id is echoed exactly.
+        for (String id : new String[] { "1".repeat(LONGEST), "-" + "1".repeat(LONGEST - 1), "1." + "0".repeat(LONGEST - 2),
+            "18446744073709551616" })
+        {
+            JsonRpcRequest request = JsonRpcRequest.readValid(TestFrames.ping(id));
+            assertNotNull(id.length() + " characters", request);
+            assertTrue(request.idToken().getAsJsonPrimitive().isNumber());
+            assertEquals(TestFrames.result(id, "{}"),
+                JsonRpcResponse.resultEnvelope(request.idToken(), new com.google.gson.JsonObject()));
+        }
+    }
+
+    /**
+     * Differential, through the reader of every transport: a numeric id is refused exactly when that reader did not
+     * read it as a number - the rule is checked against the parser, not against itself.
+     */
+    @Test
+    public void aNumericIdIsRefusedExactlyWhenTheRequestReaderCouldNotReadIt()
+    {
+        int refused = 0;
+        for (String id : new String[] { "1".repeat(LONGEST), "1".repeat(LONGEST + 1), "-" + "1".repeat(LONGEST - 1),
+            "-" + "1".repeat(LONGEST), "1." + "0".repeat(LONGEST - 2), "1." + "0".repeat(LONGEST - 1), "1e" + "1".repeat(LONGEST - 2),
+            "1E+" + "1".repeat(LONGEST - 2), "18446744073709551616", "184467440737095516160" })
+        {
+            JsonRpcRequest request = JsonRpcRequest.fromJson(TestFrames.ping(id));
+            boolean readAsAString = request.idToken().getAsJsonPrimitive().isString();
+            assertEquals(id.length() + " characters, read as a " + (readAsAString ? "string" : "number"),
+                readAsAString, !request.isValid());
+            refused += readAsAString ? 1 : 0;
+        }
+        assertEquals("the ids on both sides of each bound", 5, refused);
+    }
+
+    /**
+     * A result is written two ways: the DTO the shared Gson serializes ({@link JsonRpcResponse#success}), and the
+     * text {@link JsonRpcResponse#resultEnvelope} assembles. For every id a result can answer - the id of a request,
+     * as the reader hands it over - both write the same bytes. They differ only without an id: the DTO leaves the
+     * member out, the envelope writes it as null; no result answers a message without an id, which is refused
+     * before it is dispatched.
+     */
+    @Test
+    public void bothWritersOfAResultWriteTheIdOfARequestAlike()
+    {
+        ToolCallResult result = ToolCallResult.refusal("a'b<c>&d");
+        String text = "{\"content\":[{\"type\":\"text\",\"text\":\"a'b<c>&d\"}],\"isError\":true}";
+        for (String id : new String[] { "7", "9007199254740993", "1.250", "-0", "1e400", "\"abc\"",
+            "\"a'b=c<d>&e\"", "\"\\u2028\"" })
+        {
+            Object requestId = JsonRpcRequest.fromJson(TestFrames.ping(id)).getId();
+            String expected = TestFrames.result(id, text);
+            assertEquals(id, expected, GsonProvider.toJson(JsonRpcResponse.success(requestId, result)));
+            assertEquals(id, expected, JsonRpcResponse.resultEnvelope(requestId, GsonProvider.get().toJsonTree(result)));
+        }
+        assertEquals("without an id the DTO leaves the member out", "{\"jsonrpc\":\"2.0\",\"result\":" + text + "}",
+            GsonProvider.toJson(JsonRpcResponse.success(null, result)));
+        assertEquals("and the envelope writes it as null", TestFrames.result("null", text),
+            JsonRpcResponse.resultEnvelope(null, GsonProvider.get().toJsonTree(result)));
     }
 
     @Test

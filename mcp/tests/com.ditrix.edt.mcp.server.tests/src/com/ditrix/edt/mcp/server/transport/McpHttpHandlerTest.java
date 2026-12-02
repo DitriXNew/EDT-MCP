@@ -15,6 +15,7 @@ import com.ditrix.edt.mcp.server.ToolAnswers;
 import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.protocol.McpSessionRegistry;
 import com.ditrix.edt.mcp.server.transport.McpHttpHandler.Route;
 
 /**
@@ -80,6 +81,58 @@ public class McpHttpHandlerTest
         }
     }
 
+    @Test
+    public void aToolCallRepeatingTheIdOfOneStillUnderWayNeverStartsAndTheFirstStaysCancellable() throws Exception
+    {
+        var running = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var executions = new java.util.concurrent.atomic.AtomicInteger();
+        var tool = new com.ditrix.edt.mcp.server.tools.IMcpTool() {
+            public String getName() { return "test_held"; }
+            public String getDescription() { return "Test held"; }
+            public String getInputSchema() { return StdioTestSupport.NO_PROPERTIES; }
+            public String execute(java.util.Map<String, String> params) {
+                executions.incrementAndGet();
+                running.countDown();
+                try { release.await(MockedExchange.WAIT_S, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                return "held";
+            }
+        };
+        com.ditrix.edt.mcp.server.tools.McpToolRegistry.getInstance().replaceAll(java.util.List.of(tool));
+        var history = com.ditrix.edt.mcp.server.history.McpCallHistory.getInstance();
+        history.clear();
+        history.setRecordingEnabled(true);
+        McpHttpHandler route = MockedExchange.route(new com.ditrix.edt.mcp.server.McpServer(), handler);
+        String session = route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+        MockedExchange first = MockedExchange.post(route, "/mcp", session, TestFrames.call("7", "test_held")).start();
+        try
+        {
+            assertTrue("the first call runs", running.await(MockedExchange.WAIT_S, java.util.concurrent.TimeUnit.SECONDS));
+
+            // Not registered over the call that holds the id, and not started: refused as the bridge and the proxy
+            // refuse it.
+            MockedExchange repeated = MockedExchange.post(route, "/mcp", session, TestFrames.call("7", "test_held"))
+                .answer();
+            assertEquals("the repeated call never ran: " + repeated.body(), 1, executions.get());
+            assertEquals(200, repeated.status());
+            assertEquals(com.google.gson.JsonParser.parseString(TestFrames.error("7",
+                McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_DUPLICATE_ID)), repeated.json());
+
+            MockedExchange.post(route, "/mcp", session, TestFrames.cancellation("7")).answer();
+            first.awaitAnswer();
+            assertEquals("the cancellation ended the call that holds the id: an empty 202", 202, first.status());
+            assertEquals("", first.body());
+            assertEquals("one history row under the id, the holder's: the refused request never became a call", 1,
+                history.snapshot().stream().filter(row -> "test_held".equals(row.getToolName())).count());
+        }
+        finally
+        {
+            release.countDown();
+            first.join();
+        }
+    }
+
     private static com.google.gson.JsonObject callRoute(McpHttpHandler route, String path) throws Exception
     {
         var post = MockedExchange.post(route, path, route.getSessions().create(
@@ -137,5 +190,104 @@ public class McpHttpHandlerTest
 
         assertTrue(body.contains("\"" + McpConstants.METHOD_INITIALIZE + "\""));
         assertEquals(Route.OTHER, Route.of(handler.parse(body)));
+    }
+
+    @Test
+    public void anInitializePastTheSessionLimitIsRefusedWithItsCodeInTheOwnersWords() throws Exception
+    {
+        McpHttpHandler route = MockedExchange.route(new com.ditrix.edt.mcp.server.McpServer(), handler);
+        for (int i = 0; i < McpSessionRegistry.MAX_SESSIONS; i++)
+        {
+            route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+        }
+        // initialize needs no session: the header is not read.
+        var error = MockedExchange.post(route, "/mcp", "none", TestFrames.initialize("1")).answer().json()
+            .getAsJsonObject("error");
+        assertEquals(error.toString(), McpConstants.ERROR_INTERNAL, error.get("code").getAsInt());
+        assertEquals(String.format(java.util.Locale.ROOT, McpConstants.REFUSAL_SESSION_LIMIT, McpSessionRegistry.MAX_SESSIONS),
+            error.get("message").getAsString());
+    }
+
+    @Test
+    public void aStreamOpenedWithoutAStreamPoolIsToldTheServerIsStopping() throws Exception
+    {
+        // A server that is not running has no stream pool, as one that stopped has none.
+        assertStreamRefused(new com.ditrix.edt.mcp.server.McpServer(), McpConstants.SERVER_STOPPING);
+    }
+
+    @Test
+    public void aStreamWhosePoolStopsAsItIsHandedOverIsToldTheServerIsStopping() throws Exception
+    {
+        java.util.concurrent.ExecutorService stopping = new java.util.concurrent.ThreadPoolExecutor(0, 1, 0,
+            java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.SynchronousQueue<>())
+        {
+            @Override
+            public void execute(Runnable task)
+            {
+                shutdown();
+                super.execute(task);
+            }
+        };
+        assertStreamRefused(serverWith(stopping), McpConstants.SERVER_STOPPING);
+    }
+
+    @Test
+    public void aStreamRefusedByAFullPoolIsNotToldTheServerIsStopping() throws Exception
+    {
+        java.util.concurrent.ThreadPoolExecutor full = new java.util.concurrent.ThreadPoolExecutor(0, 1, 0,
+            java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.SynchronousQueue<>());
+        java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
+        try
+        {
+            full.execute(() -> {
+                try
+                {
+                    held.await();
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            String refusal = assertStreamRefused(serverWith(full), null);
+            org.junit.Assert.assertNotEquals(McpConstants.SERVER_STOPPING, refusal);
+        }
+        finally
+        {
+            held.countDown();
+            full.shutdown();
+        }
+    }
+
+    private static com.ditrix.edt.mcp.server.McpServer serverWith(java.util.concurrent.ExecutorService streams)
+    {
+        return new com.ditrix.edt.mcp.server.McpServer()
+        {
+            @Override
+            public java.util.concurrent.ExecutorService getSseExecutor()
+            {
+                return streams;
+            }
+        };
+    }
+
+    /**
+     * Opens an SSE stream on {@code server} and asserts it is refused with a 503.
+     *
+     * @param expected the refusal's text, or {@code null} for any
+     * @return the refusal's text
+     */
+    private String assertStreamRefused(com.ditrix.edt.mcp.server.McpServer server, String expected) throws Exception
+    {
+        McpHttpHandler route = MockedExchange.route(server, handler);
+        MockedExchange stream = MockedExchange.get(route,
+            route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT)).answer();
+        assertEquals(stream.body(), 503, stream.status());
+        String refusal = stream.json().get("error").getAsString(); //$NON-NLS-1$
+        if (expected != null)
+        {
+            assertEquals(expected, refusal);
+        }
+        return refusal;
     }
 }

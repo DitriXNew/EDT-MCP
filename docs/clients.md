@@ -104,7 +104,8 @@ A destructive operation on windowed EDT may wait for the user's confirmation for
 wait** — 45 s by default, set in **Window > Preferences > MCP Server > General** next to the consent
 level — so its refusal reaches the client in time. When a human needs longer, raise the client's
 timeout together with the wait rather than the wait alone. A call the client gave up on still runs
-to its end in EDT: before repeating it, check its outcome with `get_mcp_history` (`tool` filter).
+to its end in EDT, so its outcome is unknown to the client: see [below](#nothing-ran-or-the-outcome-is-unknown)
+before repeating it (`get_mcp_history` finds it by its `tool`).
 When the client reports the give-up with `notifications/cancelled` (Claude Code does on a timeout and
 on Esc), the server ends that call at once without a JSON-RPC response - over HTTP its POST gets an
 empty `202` - and lists it as interrupted in `get_mcp_history`; the EDT operation itself runs to its end
@@ -116,7 +117,17 @@ refused as an invalid request (`-32600`) on every transport. A cancellation name
 id exactly as the client wrote it, and every answer echoes that id unchanged: an integer that fits in 64
 bits is compared by value (`100`, `100.0` and `1e2` are one id; `9007199254740992` and `9007199254740993`
 are two), any other number by its spelling (`1.25` and `1.250` are two ids), a string as that string.
-(One exception: a numeric id of 1024 characters or more is read, and echoed, as a string.)
+A numeric id the JSON reader takes for a string - one of more than 1023 characters, or one of more than 20
+digits whose leading digits are a multiple of 2^64, such as `184467440737095516160` - is refused as an
+invalid request (`-32600`, under the id `null`), and so is a string id of the same form: the two could not be
+told apart.
+A request that repeats the id of another of the client's requests still under way is refused as an invalid
+request too (`-32600`, `Duplicate outstanding request id`) - over stdio any request, over HTTP and the proxy a
+`tools/call` of the same session - and never starts. The check comes before any refusal for load, except when two
+requests with one id arrive together: then the second may meet a load refusal instead. The request that holds the id
+goes on, and a cancellation of that id still reaches it. Once the transport that answers it has decided that answer,
+the id is free again there; through the proxy, an EDT may still hold it after the proxy answered by itself (outcome
+unknown) and refuses a reuse with `-32600` until that EDT decides.
 This holds over HTTP, stdio and the Multi-EDT proxy, which forwards the cancellation to the EDT that
 runs the call, under that client's own session there (not to an EDT that issues no sessions: there it
 could reach another client's call). Over HTTP and the proxy a cancellation may also
@@ -141,8 +152,8 @@ most 8 tool calls at once over HTTP - any tool but the few with slots of their o
 arrival order, and start as slots free; a cancellation or closing the session ends a waiting call before it
 starts, and so does stopping the MCP server - which answers each of its calls: "not started" for one that
 waited, "outcome unknown" for one whose operation was running. A call that gets no slot within 30 s, or finds 42 calls already waiting, is
-answered with a tool error result that says it was not started - so retrying is safe, even for a tool that
-writes - and lists what EDT is busy with. A call keeps its slot until its EDT operation returns and its
+answered with a tool error result that says it was not started and [nothing ran](#nothing-ran-or-the-outcome-is-unknown),
+and lists what EDT is busy with. A call keeps its slot until its EDT operation returns and its
 result is written - a cancelled one too, until the operation returns. A background job the operation
 started keeps the slot as well, until the job ends: a tool that stopped waiting for its job and reported a
 timeout (`clean_project`, for one) still occupies one of the 8 while that job runs.
@@ -153,28 +164,49 @@ them, so they answer even when all 8 are held; the "not started" answer names th
 list, and it is how the Multi-EDT proxy sees the projects of an EDT whose 8 slots are all busy and routes
 a call to it.
 Over HTTP at most 104 tool calls have an answer outstanding at once - the running, the waiting, and those whose
-"not started" or empty `202` is on its way; one past that is answered "not started" directly. If EDT
-cannot deliver an answer at all (every delivery thread held by clients that do not read), it closes that
-connection without a response instead of writing it from a thread that serves other requests.
-The proxy answers a cancellation and `ping` at once too; its other requests, `tools/list` included,
-share its [budget of backend requests](../proxy/README.md). A tool call past that budget is answered with a
-tool error result that says the call was not sent, so retrying is safe.
-The proxy waits 600 s for a forwarded call by default, so EDT's own 570 s answer arrives first; when a call
-the proxy has sent gets no answer at all - or an EDT with an older plugin ends it without a result when
-its MCP server stops - its error says the outcome is unknown and names the EDT and the `workspacePath` to pass to
-`get_mcp_history`: check the project state before repeating a write. Closing the proxy session (`DELETE /mcp`) closes that client's
-sessions on every EDT at once, which also ends its calls still waiting there for a slot.
-While an EDT does not answer the proxy's project listing (it is busy or starting), the proxy refuses a call
-that names only a project instead of guessing which EDT holds it: pass `workspacePath`, or retry shortly;
-its `list_projects` names that EDT in `warnings` instead of leaving it out silently. The same holds, without
-"retry shortly", for an EDT whose project list is incomplete for good - cut by the output size cap, or served by
-a plugin too old to list its projects for routing: the error says which EDT and why, and `router_status` shows
-the reason for each (`projectsUnknownReasons`).
+"not started" or empty `202` is on its way; one past that is answered "not started" directly. There is a
+delivery thread for each of those 104, so a client that does not read holds up no other
+client's answer. If EDT cannot create a thread for an answer, it closes that connection without a response
+instead of writing it from a thread that serves other requests. Over stdio what ends a call off its worker -
+a cancellation, a UI signal - is delivered in turn on a thread of that connection, and none is dropped: while
+128 of them wait for a client that does not read, that connection starts no new call.
+The proxy answers a cancellation and `ping` at once too. Its own rules are stated once, in its README: the
+[budgets, and the answer to a call past one, and what closing a session ends](../proxy/README.md#other-mcp-methods),
+[its `--timeout` against EDT's own deadline for an answer](../proxy/README.md#configuration), the answer to a call
+[that fails before or after it was sent](../proxy/README.md#zero-backend-behaviour), and the calls it refuses
+[while the projects of an EDT are unknown](../proxy/README.md#routing-rules-for-toolscall).
 Over HTTP (and so through the proxy) a call still running after 570 s gets an error result that says its
-outcome is unknown; a call over stdio has no such deadline and no slot limit. Verify the state
-of the project before repeating a tool that writes. `get_mcp_history` shows the call and a summary of how
-it ended only if history recorded it.
+outcome is unknown; a call over stdio has no such deadline and no slot limit, but the bridge keeps at most
+128 requests of a client outstanding and refuses one more: a tool call with a tool error result that says
+[nothing ran](#nothing-ran-or-the-outcome-is-unknown), any other request with a JSON-RPC error
+(`McpConstants.ERROR_TOO_MANY_REQUESTS`). A cancelled call stops counting against that limit at once, while EDT
+may still run it. Over stdio an answer that
+does not fit the bridge's frame limit (`McpConstants.FRAME_LIMIT`) is replaced under the request's id - for a
+tool call by a tool error result, or by a JSON-RPC error (`McpConstants.ERROR_INTERNAL`) when that result does not
+fit, for any other request by that error; by that error under `"id":null` when the id leaves no room for it - by
+one that says so (`McpConstants.ANSWER_EXCEEDS_FRAME_LIMIT`) and what became of the request: nothing ran if
+it never reached EDT, the outcome is unknown if it did; a tool call too large to send to EDT is answered that
+nothing ran (`McpConstants.NOT_SENT_TOO_LARGE`). The bridge leaves a request unanswered, and says so on
+stderr, only when the answer cannot reach the client: its channel failed, or, while the bridge closes, it took
+no frame for 2 s (`StdioBootstrap.CLIENT_STALL_MS`). A request EDT has when the connection to it drops is not sent again: its answer says
+so (`McpConstants.DISCONNECTED_NOT_REPLAYED`) and that the outcome is unknown.
 See [destructive-operation consent](security.md#destructive-operation-consent).
+
+### Nothing ran, or the outcome is unknown
+
+Where an answer says one of these, in words `McpConstants` owns (the proxy's `McpWire` keeps them equal,
+under `MirroredSourcesTest`), it means:
+
+- **Nothing ran** (`McpConstants.NOTHING_RAN`): the call never started. Where the answer adds that retrying is safe
+  (`McpConstants.NOTHING_RAN_RETRY_IS_SAFE`), the same call can be repeated, even for a tool that writes.
+- **The outcome is unknown** (`McpConstants.OUTCOME_UNKNOWN_SEE_HISTORY`): the operation may still be running, may
+  have finished or may have failed, and a write may already have committed. Verify the state of the project before
+  repeating a tool that writes. `get_mcp_history` shows the call and how it ended only if history recorded it;
+  through the proxy, pass it the `workspacePath` the error names - or, when the proxy does not know that EDT's
+  workspace yet, the one `router_status` shows for it once that EDT reports it.
+- A request other than a tool call runs no tool: where its outcome is unknown - over the stdio bridge and through the
+  proxy - its answer says what happened and then only that (`McpConstants.OUTCOME_UNKNOWN_NO_TOOL`), nothing of a
+  tool that writes or of `get_mcp_history`.
 
 ## Multi-EDT Proxy
 

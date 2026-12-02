@@ -179,9 +179,92 @@ public class IpcConnectionTest extends StdioTestSupport
             assertEquals(type + ": one refusal, one wire format",
                 JsonParser.parseString(byProtocol).getAsJsonObject().get("result"),
                 JsonParser.parseString(byTransport).getAsJsonObject().get("result"));
+            assertEquals(type + ": nothing ran - the one form of a call ended without its tool's result",
+                McpProtocolHandler.shuttingDownResponse(4L), byTransport);
             assertEquals("the tool never ran", 1, fixture.executed.getCount());
             fixture.finishTool.countDown();
         }
+    }
+
+    /**
+     * An outcome a connection delivers off its reader - a UI signal here - is written however many wait for a client
+     * that does not read: more than the connection holds its reader for, and more than the server's delivery queue.
+     */
+    @Test public void everyOutcomeWaitingForAClientThatDoesNotReadIsWrittenOnceItReads() throws Exception
+    {
+        var server = new McpServer();
+        var connection = new IpcConnection(server, new McpProtocolHandler(), frame -> { });
+        try
+        {
+            CountDownLatch writing = new CountDownLatch(1), reads = new CountDownLatch(1);
+            List<String> written = new CopyOnWriteArrayList<>();
+            int calls = IpcConnection.UNDELIVERED_OUTCOMES + 1;
+            for (int id = 0; id < calls; id++)
+            {
+                boolean first = id == 0;
+                var call = new ActiveToolCall(response -> {
+                    if (first)
+                    {
+                        // The client stops reading at its first answer.
+                        writing.countDown();
+                        Hooked.holdUntil(reads);
+                    }
+                    written.add(response);
+                }, "tool", (long)id, null); //$NON-NLS-1$
+                call.deliveredOn(connection::deliverOutcome);
+                assertTrue(server.interruptToolCall(call,
+                    new com.ditrix.edt.mcp.server.UserSignal(com.ditrix.edt.mcp.server.UserSignal.SignalType.BACKGROUND, "Return"))); //$NON-NLS-1$
+                if (first)
+                {
+                    assertTrue("the first answer is being written", writing.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
+                }
+            }
+            reads.countDown();
+            Poller.waitUntil("every outcome written", () -> written.size() == calls); //$NON-NLS-1$
+        }
+        finally { connection.close(); }
+    }
+
+    /**
+     * The reader starts no tool call while {@link IpcConnection#UNDELIVERED_OUTCOMES} outcomes wait for a client that
+     * does not read, and goes on once they are written: the back-pressure that keeps those outcomes bounded.
+     */
+    @Test public void theReaderHoldsANewCallWhileTheConnectionsOutcomesWaitForTheClient() throws Exception
+    {
+        var server = new McpServer();
+        List<String> frames = new CopyOnWriteArrayList<>();
+        var connection = new IpcConnection(server, new McpProtocolHandler(), frames::add);
+        try
+        {
+            connection.accept(TestFrames.initialize("1")); connection.accept(TestFrames.initialized()); //$NON-NLS-1$
+            CountDownLatch writing = new CountDownLatch(1), reads = new CountDownLatch(1);
+            for (int id = 0; id < IpcConnection.UNDELIVERED_OUTCOMES; id++)
+            {
+                boolean first = id == 0;
+                var call = new ActiveToolCall(response -> {
+                    if (first) { writing.countDown(); Hooked.holdUntil(reads); }
+                }, "tool", (long)id, null); //$NON-NLS-1$
+                call.deliveredOn(connection::deliverOutcome);
+                assertTrue(server.interruptToolCall(call,
+                    new com.ditrix.edt.mcp.server.UserSignal(com.ditrix.edt.mcp.server.UserSignal.SignalType.BACKGROUND, "Return"))); //$NON-NLS-1$
+                if (first) { assertTrue(writing.await(5, TimeUnit.SECONDS)); }
+            }
+            int before = frames.size();
+            AtomicReference<Throwable> failed = new AtomicReference<>();
+            Thread reader = new Thread(() -> {
+                try { connection.accept(TestFrames.call("9", "no_such_tool")); } //$NON-NLS-1$ //$NON-NLS-2$
+                catch (Throwable e) { failed.set(e); }
+            }, "test-ipc-reader"); //$NON-NLS-1$
+            reader.start();
+            Poller.waitUntil("the reader holds the call", () -> reader.getState() == Thread.State.WAITING); //$NON-NLS-1$
+            assertEquals("the held call is not answered yet", before, frames.size()); //$NON-NLS-1$
+            reads.countDown();
+            // The reader goes on once the outcomes are written.
+            GatedDispatcher.awaitEnded(List.of(reader));
+            assertNull(failed.get());
+            Poller.waitUntil("the call is answered", () -> frames.size() > before); //$NON-NLS-1$
+        }
+        finally { connection.close(); }
     }
 
     @Test public void closingAConnectionForgetsItsCancellationMarks() throws Exception
@@ -214,7 +297,7 @@ public class IpcConnectionTest extends StdioTestSupport
             history.clear(); history.setRecordingEnabled(true);
             tools.replaceAll(List.of(tool("slow", "{\"type\":\"object\"}", IMcpTool.ResponseType.JSON, arguments -> {
                 running.countDown();
-                try { release.await(GatedDispatcher.RELEASE_TIMEOUT_S, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                com.ditrix.edt.mcp.server.Poller.quietly(release, TimeUnit.SECONDS.toMillis(GatedDispatcher.RELEASE_TIMEOUT_S));
                 return "{\"value\":\"ran\"}";
             })));
             connection.set(new IpcConnection(server, new McpProtocolHandler(), frames::add));
@@ -283,12 +366,7 @@ public class IpcConnectionTest extends StdioTestSupport
             lifetime.requestShutdown(drained::countDown);
             connection.accept(TestFrames.call("2", "test_shutdown"));
             assertEquals(2, frames.size());
-            var reply = JsonParser.parseString(frames.get(1)).getAsJsonObject();
-            assertEquals(2, reply.get("id").getAsInt());
-            assertTrue(reply.toString(), reply.has("result"));
-            var result = reply.getAsJsonObject("result");
-            assertTrue(result.get("isError").getAsBoolean());
-            assertTrue(result.toString(), result.toString().contains("reconnect and retry a read"));
+            assertEquals(McpProtocolHandler.shuttingDownResponse(2L), frames.get(1));
             running.close();
             assertEquals(0, drained.getCount());
         }
@@ -400,7 +478,9 @@ public class IpcConnectionTest extends StdioTestSupport
             assertEquals(11, ar.get("id").getAsInt()); assertEquals(21, br.get("id").getAsInt());
             assertFalse(ar.getAsJsonObject("result").has("structuredContent"));
             assertTrue(br.getAsJsonObject("result").has("structuredContent"));
-            first.toolsChanged(); assertEquals(3, a.size()); assertEquals(2, b.size());
+            // The notice is written on the connection's own delivery thread.
+            first.toolsChanged(); Poller.waitUntil("the first client is told", () -> a.size() == 3);
+            assertEquals(3, a.size()); assertEquals(2, b.size());
             assertEquals(McpConstants.METHOD_TOOLS_LIST_CHANGED, JsonParser.parseString(a.get(2)).getAsJsonObject().get("method").getAsString());
         }
     }
@@ -491,8 +571,7 @@ public class IpcConnectionTest extends StdioTestSupport
         {
             if (thread != null)
             {
-                thread.join(5000);
-                assertFalse("test thread must exit: " + thread.getName(), thread.isAlive());
+                GatedDispatcher.awaitEnded(List.of(thread));
             }
         }
 
@@ -533,26 +612,30 @@ public class IpcConnectionTest extends StdioTestSupport
             assertEquals("A request with an id must not stop the host", 0, shutdowns.get());
             awaitFrames(frames, 2);
             assertEquals("An id is answered rather than left waiting", 2, frames.size());
-            assertEquals("The answer is an error, because the method is a notification",
-                TestFrames.error("7", McpConstants.ERROR_INVALID_REQUEST,
-                    McpConstants.METHOD_HOST_SHUTDOWN + " is a notification; send it without an id."), frames.get(1));
-            connection.accept(SHUTDOWN);
+            assertEquals("A notifications/ method with an id is a request for a method that does not exist",
+                TestFrames.methodNotFound("7"), frames.get(1));
+            connection.accept("{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"" + McpConstants.METHOD_HOST_SHUTDOWN + "\"}");
             awaitFrames(frames, 3);
-            assertEquals("The decision is the first thing the host sends", 3, frames.size());
+            assertEquals("An explicit null id does not stop the host either", 0, shutdowns.get());
+            assertEquals("and the receipt says it keeps running",
+                TestFrames.notification(McpConstants.METHOD_HOST_SHUTDOWN_REFUSED), frames.get(2));
+            connection.accept(SHUTDOWN);
+            awaitFrames(frames, 4);
+            assertEquals("The decision is the first thing the host sends", 4, frames.size());
             assertEquals(McpConstants.METHOD_HOST_SHUTDOWN_ACCEPTED,
-                JsonParser.parseString(frames.get(2)).getAsJsonObject().get("method").getAsString());
+                JsonParser.parseString(frames.get(3)).getAsJsonObject().get("method").getAsString());
             assertEquals(1, shutdowns.get());
             // A repeat while the host is already stopping must not start a second cycle; it is
             // still answered as accepted, because the process really is going down.
             connection.accept(SHUTDOWN);
-            awaitFrames(frames, 4);
+            awaitFrames(frames, 5);
             assertEquals("A repeat is not a second closing cycle", 1, shutdowns.get());
             assertEquals(McpConstants.METHOD_HOST_SHUTDOWN_ACCEPTED,
-                JsonParser.parseString(frames.get(3)).getAsJsonObject().get("method").getAsString());
+                JsonParser.parseString(frames.get(4)).getAsJsonObject().get("method").getAsString());
             receipt.get().accept(true);
-            awaitFrames(frames, 5);
-            assertEquals(5, frames.size());
-            var message = JsonParser.parseString(frames.get(4)).getAsJsonObject();
+            awaitFrames(frames, 6);
+            assertEquals(6, frames.size());
+            var message = JsonParser.parseString(frames.get(5)).getAsJsonObject();
             assertFalse(message.has("id"));
             assertEquals(McpConstants.METHOD_HOST_SHUTDOWN_COMPLETE, message.get("method").getAsString());
             assertTrue(message.getAsJsonObject("params").get("success").getAsBoolean());
@@ -600,9 +683,8 @@ public class IpcConnectionTest extends StdioTestSupport
                 // on its own, not because the client was released.
                 assertTrue("a blocked receipt must detach the peer", Poller.sees(() -> detach.get() != 0, 15_000));
                 assertEquals("a blocked receipt must detach the peer once", 1, detach.get());
-                shutdownThread.join(5000);
-                assertFalse("the shutdown must return while the client is still stuck",
-                    shutdownThread.isAlive());
+                // The shutdown returns while the client is still stuck.
+                GatedDispatcher.awaitEnded(List.of(shutdownThread));
             }
             finally { release.countDown(); shutdownThread.join(5000); }
         }

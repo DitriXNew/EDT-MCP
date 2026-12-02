@@ -47,6 +47,7 @@ import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
 
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
@@ -87,7 +88,7 @@ public class SymbolInfoService
     public record Outcome(String text, String error, boolean canFallback)
     {
         static Outcome value(String text) { return new Outcome(meaningfulOrNull(text), null, false); }
-        static Outcome failure(String message) { return new Outcome(null, message == null ? "Unknown error" : message, false); }
+        static Outcome failure(String message) { return new Outcome(null, message == null ? McpConstants.UNKNOWN_ERROR : message, false); }
         static Outcome unavailable(String message) { return new Outcome(null, message, true); }
     }
 

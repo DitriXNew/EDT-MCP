@@ -652,10 +652,11 @@ public class BootstrapPackagingTest extends StdioTestSupport
             // the shared result builder, and a cancellation is recognised by a name that lives in a class the
             // jar does not carry - it must have been compiled in, not looked up.
             Class<?> bridge = Class.forName("com.ditrix.edt.mcp.server.ipc.StdioBootstrap", true, loader);
-            Class<?> json = Class.forName("com.google.gson.JsonElement", true, loader);
             Object noId = Class.forName("com.google.gson.JsonNull", true, loader).getField("INSTANCE").get(null);
-            String refused = (String)bridge.getMethod("toolError", json, String.class).invoke(null, noId, "refused");
-            assertTrue(refused, refused.contains("\"isError\":true") && refused.contains("refused"));
+            String refused = (String)Class.forName("com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse", true, loader)
+                .getMethod("toolRefusal", Object.class, String.class).invoke(null, noId, "refused");
+            assertEquals("{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"refused\"}],"
+                + "\"isError\":true}}", refused);
             Class<?> registries = Class.forName("com.ditrix.edt.mcp.server.ipc.StdioBootstrap$RegistryProvider", true, loader);
             Class<?> starter = Class.forName("com.ditrix.edt.mcp.server.ipc.StartupCoordinator$Starter", true, loader);
             java.lang.reflect.InvocationHandler unused = (proxy, method, arguments) -> {

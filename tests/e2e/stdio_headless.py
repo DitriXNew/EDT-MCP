@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from stdio_client import StdioClient, discover
-from harness import Result
+from harness import Result, declared, project_ready_timeout
 from read_host_contracts import MOVED_TOOLS, run_contracts, run_runtime_preconditions
 from headless_development_contracts import (READ_TOOLS, WRITE_TOOLS, run_metadata_writes, seed_and_read_modules,
                                            run_designer_writes, run_additional_reads,
@@ -16,8 +16,14 @@ from headless_development_contracts import (READ_TOOLS, WRITE_TOOLS, run_metadat
                                            run_adoption, run_auxiliary_writes, run_registration_writes,
                                            failure_details)
 
+# A headless host boots EDT and imports its projects before it is ready; its local default stays as it was.
+HEADLESS_READY_DEFAULT_S = 1200
+
 
 APPLICATION = "com.ditrix.edt.mcp.server.stdioHost"
+# The opening sentence of StartupCoordinator.CONNECTING, EDT's answer while the bridge still attaches (that it opens
+# with this is checked by runner_tests/test_stdio_headless.py ConnectingTextTest).
+CONNECTING = declared("protocol/McpConstants.java", "EDT_CONNECTING")
 
 
 def launch_command(java, install, workspace):
@@ -77,7 +83,7 @@ def run_command_stop(java, install, root):
         host = subprocess.Popen(launch_command(java, install, workspace), env=environment,
                                 stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
         try:
-            deadline = time.monotonic() + int(os.environ.get("E2E_PROJECT_READY_TIMEOUT", "1200"))
+            deadline = time.monotonic() + project_ready_timeout(HEADLESS_READY_DEFAULT_S)
             while True:
                 if host.poll() is not None:
                     raise AssertionError("Command-stop host exited before IPC; inspect " + str(log))
@@ -140,7 +146,7 @@ def main():
                                 stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
         client = None
         try:
-            deadline = time.monotonic() + int(os.environ.get("E2E_PROJECT_READY_TIMEOUT", "1200"))
+            deadline = time.monotonic() + project_ready_timeout(HEADLESS_READY_DEFAULT_S)
             while True:
                 if host.poll() is not None:
                     raise AssertionError("Headless host exited before IPC readiness; inspect " + str(log))
@@ -162,14 +168,9 @@ def main():
                 result = response.get("result", {})
                 if "error" not in response and not result.get("isError"):
                     break
-                payload = result.get("structuredContent")
-                if not isinstance(payload, dict):
-                    try:
-                        payload = json.loads(result["content"][0]["text"])
-                    except (KeyError, IndexError, TypeError, ValueError):
-                        payload = {}
-                message = payload.get("error", "") if isinstance(payload, dict) else ""
-                if not message.startswith("EDT is connecting."):
+                # A call the bridge cannot pass on yet is refused in the form every transport uses for a call
+                # that ended without its result: the message is the text of an isError result.
+                if not Result(response).text.startswith(CONNECTING):
                     raise AssertionError("Headless status failed: " + json.dumps(response))
                 if host.poll() is not None or time.monotonic() >= deadline:
                     raise AssertionError("Headless host did not finish connecting; inspect " + str(log))

@@ -155,6 +155,18 @@ final class MockedExchange
         return new MockedExchange(route, "DELETE", "/mcp", sessionId, ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
+    /**
+     * A GET of {@code /mcp} on {@code sessionId}: the client opening its SSE stream.
+     *
+     * @param route the route
+     * @param sessionId the session the stream is for
+     * @return the exchange, not started
+     */
+    static MockedExchange get(McpHttpHandler route, String sessionId)
+    {
+        return new MockedExchange(route, "GET", "/mcp", sessionId, ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
     /** Starts the request thread. */
     MockedExchange start()
     {

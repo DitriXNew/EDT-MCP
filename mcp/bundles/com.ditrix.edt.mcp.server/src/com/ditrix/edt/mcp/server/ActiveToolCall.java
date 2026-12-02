@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server;
 
 import java.io.IOException;
+import java.util.Locale;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -14,12 +15,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.ditrix.edt.mcp.server.history.McpCallHistory.CallCapture;
-import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
-import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolCallResult;
-import com.ditrix.edt.mcp.server.transport.ToolAdmission;
+import com.ditrix.edt.mcp.server.transport.ToolLane;
 import com.ditrix.edt.mcp.server.transport.ToolCallResponder;
 import com.ditrix.edt.mcp.server.utils.Log;
+import com.ditrix.edt.mcp.server.utils.Runnables;
 
 /**
  * One tool call as the transport sees it: the single decision of how it ends, and the delivery of
@@ -56,14 +57,15 @@ public class ActiveToolCall
         /**
          * The transport endpoint went away - before the call could start, or while it ran - and ended it the
          * endpoint's way: a stopping HTTP listener answers with a tool error result saying whether the operation had
-         * begun ({@link ActiveToolCall#selectAborted}); a closing IPC connection sends nothing: nobody is left to tell.
+         * begun ({@link ActiveToolCall#selectAborted}); a closing IPC connection sends nothing: nobody is left to tell
+         * ({@link ActiveToolCall#selectAbortedSilently}).
          */
         ABORTED(true),
-        /** The worker could not be started; an internal error is sent. */
-        FAILED_HANDOFF(false),
         /**
-         * The call never got an execution permit - it waited too long, or the wait queue was full; a tool error
-         * result says it was not started, so retrying is safe.
+         * The call's operation never began - it waited too long for an execution permit, the wait queue was full,
+         * or its worker could not be started; a tool error result says it was not started, so retrying is safe. A
+         * request that repeated the id of a call still under way never became a call: the JSON-RPC error that refuses
+         * it is sent instead ({@link ActiveToolCall#selectRefusedRequest}).
          */
         NOT_STARTED(false);
 
@@ -86,17 +88,6 @@ public class ActiveToolCall
 
     private record Selection(Outcome outcome, String response) { }
 
-    /** What a call whose operation never began is told: nothing ran, so a retry is safe. */
-    public static final String NOTHING_RAN = "Nothing ran, so retrying is safe, even for a tool that writes."; //$NON-NLS-1$
-
-    /**
-     * What a call is told when its operation may have begun and its end is not known: the one wording of what an
-     * unknown outcome means for the agent, after a sentence that says what happened.
-     */
-    public static final String OUTCOME_UNKNOWN = "Its outcome is unknown: it may still be running, may have finished " //$NON-NLS-1$
-        + "or may have failed. Before repeating a tool that writes, verify the state of the project it works on. " //$NON-NLS-1$
-        + "get_mcp_history shows this call and how it ended if history recorded it."; //$NON-NLS-1$
-
     private final ToolCallResponder responder;
     private final String toolName;
     private final Object requestId;
@@ -118,10 +109,12 @@ public class ActiveToolCall
     private volatile Runnable executionEnded;
     /** Makes {@link #beginExecution} and the choice of the answer in {@link #selectAborted} one order. */
     private final Object beginLock = new Object();
+    /** Where an outcome selected off the call's worker is delivered; {@code null} for the server's pool. */
+    private volatile Executor ownDelivery;
     /** Whether {@link #beginExecution} was called; guarded by {@link #beginLock}. */
     private boolean begun;
     /** The execution slots the call takes; {@code null} for a call of a transport that takes none. */
-    private volatile ToolAdmission admission;
+    private volatile ToolLane admission;
 
     /**
      * Actions that wait for a moment in the call's life and run once it has come - or at once, when it already
@@ -193,13 +186,13 @@ public class ActiveToolCall
      *
      * @param slots the slots, or {@code null} for a transport whose calls take none
      */
-    public void admittedBy(ToolAdmission slots)
+    public void admittedBy(ToolLane slots)
     {
         admission = slots;
     }
 
     /** @return the execution slots the call takes, or {@code null} for a call of a transport that takes none */
-    public ToolAdmission getAdmission()
+    public ToolLane getAdmission()
     {
         return admission;
     }
@@ -272,7 +265,7 @@ public class ActiveToolCall
 
     private Runnable releaseOnce()
     {
-        return once(() -> {
+        return Runnables.once(() -> {
             if (running.decrementAndGet() == 0)
             {
                 Runnable ended = executionEnded;
@@ -285,49 +278,28 @@ public class ActiveToolCall
     }
 
     /**
-     * Makes an action run at most once, whoever calls it and however often: what gives something back - a
-     * lease, a hold - is reached from more than one path.
+     * Names the executor that delivers an outcome selected off the call's worker, for a transport whose calls
+     * hold no place among the server's deferred exchanges and so must not take a thread of its pool. Set before
+     * the call is published, once.
      *
-     * @param action the action
-     * @return the same action, guarded
+     * @param delivery the executor
      */
-    public static Runnable once(Runnable action)
+    public void deliveredOn(Executor delivery)
     {
-        AtomicBoolean done = new AtomicBoolean();
-        return () -> {
-            if (done.compareAndSet(false, true))
-            {
-                action.run();
-            }
-        };
+        this.ownDelivery = delivery;
     }
 
-    /**
-     * Gives two things back in turn: the second even when giving back the first fails, so a lease that fails to
-     * close does not keep what is given back after it.
-     *
-     * @param first gives back the first
-     * @param then gives back the second
-     * @return both, in that order
-     */
-    public static Runnable inOrder(Runnable first, Runnable then)
+    /** @return the executor named by {@link #deliveredOn(Executor)}, or {@code null} for the server's pool */
+    public Executor deliveredOn()
     {
-        return () -> {
-            try
-            {
-                first.run();
-            }
-            finally
-            {
-                then.run();
-            }
-        };
+        return ownDelivery;
     }
 
     /**
      * Selects how this call ends, if nothing was selected yet, records the call's one history row and runs
      * what was registered with {@link #whenSelected}. Performs no I/O: the caller that wins delivers with
-     * {@link #deliver}.
+     * {@link #deliver}. Called directly only for an outcome no {@code select...} method names: the worker's
+     * {@link Outcome#RESULT} and a cancellation ({@code McpServer.endCancelled}).
      *
      * @param selected the outcome
      * @param response what the outcome sends, or {@code null} to send nothing
@@ -335,13 +307,34 @@ public class ActiveToolCall
      */
     public boolean select(Outcome selected, String response)
     {
+        return select(selected, response, true);
+    }
+
+    /**
+     * Selects {@link Outcome#NOT_STARTED} for a request refused before it became a call - one that repeats the id of
+     * a call still under way - with the JSON-RPC error that answers it, and records no history row: the row under that
+     * id is the one of the call that holds it.
+     *
+     * @param error the JSON-RPC error message
+     * @return true if this selection won
+     */
+    public boolean selectRefusedRequest(String error)
+    {
+        return selection.get() == null && select(Outcome.NOT_STARTED, error, false);
+    }
+
+    private boolean select(Outcome selected, String response, boolean recorded)
+    {
         if (!selection.compareAndSet(null, new Selection(selected, response)))
         {
             return false;
         }
         try
         {
-            recordResponse(response, selected.isInterrupted());
+            if (recorded)
+            {
+                recordResponse(response, selected.isInterrupted());
+            }
         }
         catch (RuntimeException | Error e) // NOSONAR the selection has won: its caller must still learn it and deliver
         {
@@ -390,11 +383,20 @@ public class ActiveToolCall
         synchronized (beginLock)
         {
             return selection.get() == null && select(Outcome.ABORTED, begun
-                ? outcomeUnknown(String.format("EDT's MCP server stopped while the EDT operation '%s' was running, " //$NON-NLS-1$
-                    + "so this response ends the wait.", toolName)) //$NON-NLS-1$
-                : buildErrorResult(String.format("EDT's MCP server stopped before the EDT operation '%s' started. %s", //$NON-NLS-1$
-                    toolName, NOTHING_RAN)));
+                ? outcomeUnknown(String.format(Locale.ROOT, McpConstants.SERVER_STOPPED_WHILE_RUNNING, toolName))
+                : buildErrorResult(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, toolName,
+                    McpConstants.SERVER_STOPPED) + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE)); //$NON-NLS-1$
         }
+    }
+
+    /**
+     * Selects {@link Outcome#ABORTED} without a response, for an endpoint that went away with nobody left to tell.
+     *
+     * @return true if this selection won
+     */
+    public boolean selectAbortedSilently()
+    {
+        return selection.get() == null && select(Outcome.ABORTED, null);
     }
 
     /**
@@ -613,20 +615,20 @@ public class ActiveToolCall
     private String buildSignalResponse(UserSignal signal)
     {
         String messageText = String.format(
-            "USER SIGNAL: %s%n%nSignal Type: %s%nTool: %s%nElapsed: %ds%n%nNote: The EDT operation may still be running in background.", //$NON-NLS-1$
+            "USER SIGNAL: %s%n%nSignal Type: %s%nTool: %s%nElapsed: %ds%n%n%s", //$NON-NLS-1$
             signal.getMessage(),
             signal.getType().name(),
             toolName,
-            getElapsedSeconds()
+            getElapsedSeconds(),
+            McpConstants.OUTCOME_UNKNOWN_SEE_HISTORY
         );
         return buildErrorResult(messageText);
     }
 
     private String buildTimeoutResponse(long seconds)
     {
-        return outcomeUnknown(String.format(
-            "The EDT operation '%s' did not finish within %d s, so this response ends the wait.", //$NON-NLS-1$
-            toolName, seconds));
+        return outcomeUnknown(String.format(Locale.ROOT, McpConstants.OPERATION_DID_NOT_FINISH, toolName, seconds)
+            + McpConstants.ENDS_THE_WAIT);
     }
 
     /**
@@ -635,7 +637,7 @@ public class ActiveToolCall
      */
     private String outcomeUnknown(String what)
     {
-        return buildErrorResult(what + " " + OUTCOME_UNKNOWN); //$NON-NLS-1$
+        return buildErrorResult(what + " " + McpConstants.OUTCOME_UNKNOWN_SEE_HISTORY); //$NON-NLS-1$
     }
 
     /**
@@ -651,11 +653,11 @@ public class ActiveToolCall
     }
 
     /**
-     * A tool error result carrying {@code messageText}: the outcome of a call that is ended without its tool's
-     * result (a signal, a deadline, a refusal to start, a stop). {@link ToolCallResult#refusal} says why it is an error.
+     * The outcome of a call ended without its tool's result - a signal, a deadline, a refusal to start, a stop - in
+     * the one form of it on every transport, {@link JsonRpcResponse#toolRefusal}.
      */
     private String buildErrorResult(String messageText)
     {
-        return GsonProvider.toJson(JsonRpcResponse.success(requestId, ToolCallResult.refusal(messageText)));
+        return JsonRpcResponse.toolRefusal(requestId, messageText);
     }
 }

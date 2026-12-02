@@ -11,9 +11,10 @@ import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
-import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.google.gson.JsonArray;
@@ -110,30 +111,24 @@ public class EdtMcpBridge implements IEdtMcpBridge, BiFunction<String, String, S
         }
         catch (JsonSyntaxException e)
         {
-            return JsonUtils.buildJsonRpcError(McpConstants.ERROR_INVALID_PARAMS,
+            return JsonRpcResponse.errorEnvelope(BRIDGE_REQUEST_ID, McpConstants.ERROR_INVALID_PARAMS,
                 "Invalid argsJson: expected a JSON object with tool arguments. " //$NON-NLS-1$
-                    + "Fix the JSON syntax and retry callTool.", BRIDGE_REQUEST_ID); //$NON-NLS-1$
+                    + "Fix the JSON syntax and retry callTool."); //$NON-NLS-1$
         }
 
         if (!arguments.isJsonObject())
         {
-            return JsonUtils.buildJsonRpcError(McpConstants.ERROR_INVALID_PARAMS,
+            return JsonRpcResponse.errorEnvelope(BRIDGE_REQUEST_ID, McpConstants.ERROR_INVALID_PARAMS,
                 "Invalid argsJson: expected a JSON object with tool arguments, but got " //$NON-NLS-1$
-                    + jsonKind(arguments) + ". Pass an object such as {} and retry callTool.", //$NON-NLS-1$ //$NON-NLS-2$
-                BRIDGE_REQUEST_ID);
+                    + jsonKind(arguments) + ". Pass an object such as {} and retry callTool."); //$NON-NLS-1$ //$NON-NLS-2$
         }
 
         JsonObject params = new JsonObject();
-        params.addProperty("name", toolName); //$NON-NLS-1$
-        params.add("arguments", arguments); //$NON-NLS-1$
+        params.addProperty(McpKeys.NAME, toolName);
+        params.add(McpKeys.ARGUMENTS, arguments);
 
-        JsonObject request = new JsonObject();
-        request.addProperty("jsonrpc", McpConstants.JSONRPC_VERSION); //$NON-NLS-1$
-        request.addProperty("id", BRIDGE_REQUEST_ID); //$NON-NLS-1$
-        request.addProperty("method", McpConstants.METHOD_TOOLS_CALL); //$NON-NLS-1$
-        request.add("params", params); //$NON-NLS-1$
-
-        return protocolHandler.processRequest(GsonProvider.toJson(request));
+        return protocolHandler.processRequest(
+            JsonRpcResponse.request(BRIDGE_REQUEST_ID, McpConstants.METHOD_TOOLS_CALL, params));
     }
 
     /**

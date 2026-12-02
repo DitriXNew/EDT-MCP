@@ -6,21 +6,12 @@
 package com.ditrix.edt.mcp.server.transport;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
-import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -84,42 +75,27 @@ public class HttpTransportBodyLimitTest
     @Test
     public void anOversizedDeclaredBodyIsRefusedReadablyAndTheConnectionStaysUsable() throws Exception
     {
-        byte[] body = new byte[OVERSIZED];
-        assertRefusedAndStillUsable("Content-Length: " + body.length + "\r\n", body);
+        assertRefusedAndStillUsable("Content-Length: " + OVERSIZED, new byte[OVERSIZED]);
     }
 
     @Test
     public void anOversizedChunkedBodyIsRefusedReadablyAndTheConnectionStaysUsable() throws Exception
     {
-        ByteArrayOutputStream chunked = new ByteArrayOutputStream();
-        byte[] chunk = new byte[64 * 1024];
-        int chunks = OVERSIZED / chunk.length;
-        for (int i = 0; i < chunks; i++)
-        {
-            chunked.write((Integer.toHexString(chunk.length) + "\r\n").getBytes(StandardCharsets.US_ASCII));
-            chunked.write(chunk);
-            chunked.write("\r\n".getBytes(StandardCharsets.US_ASCII));
-        }
-        chunked.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
-        assertRefusedAndStillUsable("Transfer-Encoding: chunked\r\n", chunked.toByteArray());
+        assertRefusedAndStillUsable("Transfer-Encoding: chunked", RawConnection.chunked(OVERSIZED));
     }
 
     @Test
     public void aBodyBeyondTheDrainBoundIsRefusedWithoutBeingReadToItsEnd() throws Exception
     {
-        drainMaxBytes = 64 * 1024;
-        try (Socket socket = connect())
+        int bound = 64 * 1024;
+        drainMaxBytes = bound;
+        try (RawConnection connection = new RawConnection(server.getAddress().getPort()))
         {
-            OutputStream out = socket.getOutputStream();
             // Five megabytes are announced, and only as much as the server reads off is ever sent: the answer
             // must not wait for the rest.
-            out.write(oversizedHead());
-            out.write(new byte[64 * 1024]);
-            out.flush();
-            Response refused = Response.read(socket.getInputStream());
-            assertEquals(413, refused.status);
-            assertEquals("the rest was not read: the client must not reuse the connection", "close",
-                refused.headers.get("connection"));
+            connection.send(head("Content-Length: " + OVERSIZED));
+            connection.send(new byte[bound]);
+            RawConnection.assertRefusedAndClosing(connection.read());
         }
     }
 
@@ -127,124 +103,30 @@ public class HttpTransportBodyLimitTest
     public void aBodyThatKeepsComingPastTheDrainTimeIsRefusedWithoutWaitingForItsEnd() throws Exception
     {
         drainMaxMillis = 300;
-        try (Socket socket = connect())
+        try (RawConnection connection = new RawConnection(server.getAddress().getPort()))
         {
-            OutputStream out = socket.getOutputStream();
-            out.write(oversizedHead());
-            out.flush();
-            Thread trickle = new Thread(() -> {
-                try
-                {
-                    for (int i = 0; i < 200; i++)
-                    {
-                        out.write(0);
-                        out.flush();
-                        Thread.sleep(25);
-                    }
-                }
-                catch (IOException | InterruptedException e)
-                {
-                    // the server gave the connection up, as it should
-                }
-            }, "slow-body");
-            trickle.setDaemon(true);
-            trickle.start();
-            long asked = System.nanoTime();
-            Response refused = Response.read(socket.getInputStream());
-            long waitedMs = (System.nanoTime() - asked) / 1_000_000L;
-            assertEquals(413, refused.status);
-            assertEquals("close", refused.headers.get("connection"));
-            assertTrue("answered at the time bound, not at the end of the five-second trickle: " + waitedMs, waitedMs < 3000);
-            trickle.interrupt();
+            connection.send(head("Content-Length: " + OVERSIZED));
+            // The whole body would take more than seven seconds at this pace.
+            long sent = connection.trickle(OVERSIZED, 16 * 1024, 20);
+            assertTrue("answered while the body was still coming, after " + sent + " bytes", sent < OVERSIZED);
+            RawConnection.assertRefusedAndClosing(connection.read());
         }
     }
 
     private void assertRefusedAndStillUsable(String bodyHeader, byte[] body) throws Exception
     {
-        try (Socket socket = connect())
+        try (RawConnection connection = new RawConnection(server.getAddress().getPort()))
         {
-            OutputStream out = socket.getOutputStream();
-            InputStream in = socket.getInputStream();
-            Response refused;
-            Response next;
-            try
-            {
-                out.write(("POST / HTTP/1.1\r\nHost: test\r\n" + bodyHeader + "\r\n").getBytes(StandardCharsets.US_ASCII));
-                out.write(body);
-                out.flush();
-                refused = Response.read(in);
-                // The whole body was taken off the wire, so the next request on this connection is served.
-                out.write("POST / HTTP/1.1\r\nHost: test\r\nContent-Length: 2\r\n\r\n{}".getBytes(StandardCharsets.US_ASCII));
-                out.flush();
-                next = Response.read(in);
-            }
-            catch (IOException e)
-            {
-                fail("the connection broke while an oversized body was refused: " + e);
-                return;
-            }
-            assertEquals(413, refused.status);
-            assertEquals("too large", refused.body);
-            assertNull("a body read off to its end leaves the connection open", refused.headers.get("connection"));
-            assertEquals(200, next.status);
-            assertEquals("read 2", next.body);
+            RawConnection.Response[] answers = connection.assertRefusedAndStillUsable(head(bodyHeader), body,
+                head("Content-Length: 2"), "{}".getBytes(StandardCharsets.US_ASCII));
+            assertEquals("too large", answers[0].body());
+            assertEquals("read 2", answers[1].body());
         }
     }
 
-    /** A raw connection to the listener, whose reads give up after 15 s. */
-    private Socket connect() throws IOException
+    /** The head of a request whose body the given header describes. */
+    private static byte[] head(String bodyHeader)
     {
-        Socket socket = new Socket(InetAddress.getLoopbackAddress(), server.getAddress().getPort());
-        socket.setSoTimeout(15_000);
-        return socket;
-    }
-
-    /** The head of a request that announces a body of {@link #OVERSIZED} bytes. */
-    private static byte[] oversizedHead()
-    {
-        return ("POST / HTTP/1.1\r\nHost: test\r\nContent-Length: " + OVERSIZED + "\r\n\r\n")
-            .getBytes(StandardCharsets.US_ASCII);
-    }
-
-    /** One HTTP/1.1 response with a declared length, read off a raw socket. */
-    static final class Response
-    {
-        int status;
-        final Map<String, String> headers = new LinkedHashMap<>();
-        String body;
-
-        static Response read(InputStream in) throws IOException
-        {
-            Response response = new Response();
-            String statusLine = line(in);
-            assertTrue("a status line, not " + statusLine, statusLine.startsWith("HTTP/1.1 "));
-            response.status = Integer.parseInt(statusLine.substring(9, 12));
-            for (String header = line(in); !header.isEmpty(); header = line(in))
-            {
-                int colon = header.indexOf(':');
-                response.headers.put(header.substring(0, colon).trim().toLowerCase(Locale.ROOT),
-                    header.substring(colon + 1).trim());
-            }
-            int length = Integer.parseInt(response.headers.getOrDefault("content-length", "0"));
-            response.body = new String(in.readNBytes(length), StandardCharsets.UTF_8);
-            return response;
-        }
-
-        private static String line(InputStream in) throws IOException
-        {
-            ByteArrayOutputStream line = new ByteArrayOutputStream();
-            for (int next = in.read(); next != '\n'; next = in.read())
-            {
-                if (next < 0)
-                {
-                    throw new IOException("the connection ended in the middle of a response");
-                }
-                if (next != '\r')
-                {
-                    line.write(next);
-                }
-            }
-            return line.toString(StandardCharsets.US_ASCII);
-        }
+        return ("POST / HTTP/1.1\r\nHost: test\r\n" + bodyHeader + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII);
     }
 }

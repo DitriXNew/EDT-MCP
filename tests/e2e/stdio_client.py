@@ -9,6 +9,12 @@ import subprocess
 import threading
 import time
 
+from harness import PROTOCOL_VERSION, declared, rpc_message, _initialize_params
+
+
+# The largest frame, its newline not counted: McpConstants.FRAME_LIMIT_BYTES.
+FRAME_LIMIT_BYTES = declared("protocol/McpConstants.java", "FRAME_LIMIT_BYTES")
+
 
 def user_directory():
     if os.name == "nt":
@@ -84,7 +90,7 @@ class StdioClient:
     def _read(self):
         try:
             for raw in self.process.stdout:
-                if not raw.endswith(b"\n") or len(raw) > 16 * 1024 * 1024:
+                if not raw.endswith(b"\n") or len(raw) > FRAME_LIMIT_BYTES + len(b"\n"):
                     raise ValueError()
                 frame = json.loads(raw.decode("utf-8", errors="strict"))
                 if not isinstance(frame, dict) or frame.get("jsonrpc") != "2.0":
@@ -112,11 +118,8 @@ class StdioClient:
                 self.condition.notify_all()
 
     def send(self, method, params=None, identity=None):
-        frame = {"jsonrpc": "2.0", "method": method}
-        if params is not None:
-            frame["params"] = params
+        frame = rpc_message(method, request_id=identity) if params is None else rpc_message(method, params, identity)
         if identity is not None:
-            frame["id"] = identity
             with self.condition:
                 if identity in self.pending:
                     raise AssertionError("Duplicate outstanding client request id")
@@ -143,9 +146,8 @@ class StdioClient:
             return self.responses.pop(identity)
 
     def initialize(self, capabilities=None):
-        response = self.request("initialize", {"protocolVersion": "2025-11-25",
-            "capabilities": capabilities or {}, "clientInfo": {"name": "stdio-e2e", "version": "1"}})
-        if response.get("result", {}).get("protocolVersion") != "2025-11-25":
+        response = self.request("initialize", _initialize_params("stdio-e2e", capabilities))
+        if response.get("result", {}).get("protocolVersion") != PROTOCOL_VERSION:
             raise AssertionError("Bootstrap initialize failed")
         self.send("notifications/initialized")
         return response

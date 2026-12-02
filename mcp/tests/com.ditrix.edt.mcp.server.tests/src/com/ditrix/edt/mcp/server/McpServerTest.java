@@ -50,7 +50,7 @@ public class McpServerTest
         McpServer server = new McpServer();
         String history = com.ditrix.edt.mcp.server.tools.impl.GetMcpHistoryTool.NAME;
         assertTrue("an answer that sends the agent to " + history + " must not send it into the queue that refused it",
-            server.admissionFor(history) != server.admissionFor(null));
+            server.laneFor(history) != server.laneFor(null));
         assertTrue(McpServer.CONTROL_TOOLS.contains(history));
     }
 

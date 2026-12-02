@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.protocol.jsonrpc;
 import java.util.Map;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.WireIds;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -27,6 +28,9 @@ public class JsonRpcRequest
 {
     /** The {@code params} member of {@code notifications/cancelled} that names the request to cancel. */
     public static final String PARAM_REQUEST_ID = "requestId"; //$NON-NLS-1$
+
+    /** The {@code params} member of {@code notifications/cancelled} that says why, when it says. */
+    public static final String PARAM_REASON = "reason"; //$NON-NLS-1$
 
     private String jsonrpc;
     private Object id;
@@ -53,8 +57,8 @@ public class JsonRpcRequest
 
     /**
      * Whether this is a JSON-RPC 2.0 message that names a method: the version is the JSON string
-     * {@code "2.0"}, the method is a JSON string, and the id, when there is one, is a string, a number or
-     * {@code null}. The one test of it for every transport.
+     * {@code "2.0"}, the method is a JSON string, and the id, when there is one, is {@code null} or names a
+     * request ({@link WireIds#key}). The one test of it for every transport.
      *
      * @return true for a message that can be dispatched
      */
@@ -63,10 +67,13 @@ public class JsonRpcRequest
         return McpConstants.JSONRPC_VERSION.equals(jsonrpc) && method != null && hasAnswerableId();
     }
 
-    /** Whether the id, when there is one, is a string, a number or {@code null}: the only ids an answer can carry. */
+    /**
+     * Whether the id, when there is one, is {@code null} or names a request: the only ids an answer can carry. A
+     * string, a number - but not a numeric literal too long for the reader to tell from a string.
+     */
     private boolean hasAnswerableId()
     {
-        return idToken.isJsonNull() || idToken.isJsonPrimitive() && !idToken.getAsJsonPrimitive().isBoolean();
+        return idToken.isJsonNull() || WireIds.key(idToken) != null;
     }
 
     /**
@@ -123,7 +130,7 @@ public class JsonRpcRequest
                 id = header.idToken();
             }
         }
-        return JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_INVALID_REQUEST);
+        return JsonRpcResponse.invalidRequest(id);
     }
 
     /**
@@ -148,7 +155,7 @@ public class JsonRpcRequest
             return id != null ? JsonRpcResponse.methodNotFound(idToken) : null;
         }
         return id == null
-            ? JsonRpcResponse.errorEnvelope(null, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_INVALID_REQUEST)
+            ? JsonRpcResponse.invalidRequest(null)
             : null;
     }
 

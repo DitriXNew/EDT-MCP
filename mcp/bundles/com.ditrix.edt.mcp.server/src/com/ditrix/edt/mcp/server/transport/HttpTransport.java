@@ -64,10 +64,44 @@ public final class HttpTransport
 
     static final long DRAIN_MAX_MILLIS = 5_000L;
 
-    /** {@link #readBody(HttpExchange)} with the bounds of the drain given; package-visible for tests. */
-    static String readBody(HttpExchange exchange, long drainMaxBytes, long drainMaxMillis) throws IOException
+    // <mirrored region: request body read>
+    /**
+     * Reads a body of at most {@link #MAX_BODY_BYTES}, never holding more than that plus one byte. It is the bounded
+     * read of {@link #readBody(HttpExchange, long, long)}; which other bodies its module reads with it,
+     * {@link #MAX_BODY_BYTES} says. Being inside this region, it is the same text in the plugin and in the proxy.
+     *
+     * @param in the body
+     * @return the whole body as UTF-8 text, or {@code null} when it is larger than the cap
+     */
+    static String readBounded(InputStream in) throws IOException
     {
-        InputStream in = exchange.getRequestBody();
+        byte[] bytes = in.readNBytes(MAX_BODY_BYTES + 1);
+        return bytes.length > MAX_BODY_BYTES ? null : new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Reads a request body of at most {@link #MAX_BODY_BYTES}, never holding more than that plus one byte. A declared
+     * {@code Content-Length} over the cap is refused without reading the body; an absent or understated one (chunked
+     * transfer) is caught by the bounded read itself. Either way the rest of a refused body is read off and dropped
+     * within the two bounds given ({@link #discardRefusedBody}) before this returns. A body read whole is closed; a
+     * refused one is not - closing the container's stream reads on for the rest of it, and the refusal has to be
+     * written first: closing the exchange closes it.
+     * <p>
+     * This region is kept identical in the plugin's {@code HttpTransport} and the proxy's
+     * {@code McpProxyHandler}, two builds that share no code; the proxy's {@code MirroredSourcesTest} compares
+     * them.
+     *
+     * @param exchange the exchange whose request body is read
+     * @param drainMaxBytes how much of a refused body is read off at most
+     * @param drainMaxMillis for how long at most
+     * @return the decoded UTF-8 body, or {@code null} when it exceeds {@link #MAX_BODY_BYTES}: the caller must answer
+     *         {@code 413} and must not read the exchange further
+     * @throws java.io.IOException if the client connection is lost while reading
+     */
+    static String readBody(com.sun.net.httpserver.HttpExchange exchange, long drainMaxBytes, long drainMaxMillis)
+        throws java.io.IOException
+    {
+        java.io.InputStream in = exchange.getRequestBody();
         String contentLength = exchange.getRequestHeaders().getFirst("Content-Length"); //$NON-NLS-1$
         if (contentLength != null)
         {
@@ -84,17 +118,16 @@ public final class HttpTransport
                 // Fall through to the bounded read, which enforces the cap regardless.
             }
         }
-        byte[] bytes = in.readNBytes(MAX_BODY_BYTES + 1);
-        if (bytes.length > MAX_BODY_BYTES)
+        String body = readBounded(in);
+        if (body == null)
         {
             discardRefusedBody(exchange, in, drainMaxBytes, drainMaxMillis);
             return null;
         }
         in.close();
-        return new String(bytes, StandardCharsets.UTF_8);
+        return body;
     }
 
-    // <mirrored region: refused-body drain>
     /**
      * Reads off and drops what is left of a request body that is being refused, within two bounds. A body is
      * refused at the cap while its client goes on sending it: closing the exchange then resets the connection
@@ -105,10 +138,6 @@ public final class HttpTransport
      * <p>
      * The time bound is checked between reads, so it ends a body that keeps arriving slowly; a sender that
      * stops altogether holds this thread inside the read, exactly as a stalled body under the cap does.
-     * <p>
-     * This region is kept identical in the plugin's {@code HttpTransport} and the proxy's
-     * {@code McpProxyHandler}, two builds that share no code; the proxy's {@code MirroredSourcesTest} compares
-     * them.
      *
      * @param exchange the exchange whose request is refused
      * @param in its request body

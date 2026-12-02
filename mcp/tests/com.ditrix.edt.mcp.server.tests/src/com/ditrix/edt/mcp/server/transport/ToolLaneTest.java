@@ -17,17 +17,17 @@ import org.junit.Test;
 import com.ditrix.edt.mcp.server.ActiveToolCall;
 
 /** The permits and their wait queue, without a transport. */
-public class ToolAdmissionTest
+public class ToolLaneTest
 {
     private final List<String> launched = new ArrayList<>();
 
     @Test
     public void aFreedPermitGoesToTheFirstWaitingCall()
     {
-        ToolAdmission admission = new ToolAdmission(1, 5);
-        assertEquals(ToolAdmission.Admit.RUN, admission.admit(waiting("a", "s")));
-        assertEquals(ToolAdmission.Admit.QUEUED, admission.admit(waiting("b", "s")));
-        assertEquals(ToolAdmission.Admit.QUEUED, admission.admit(waiting("c", "s")));
+        ToolLane admission = new ToolLane(1, 5);
+        assertEquals(ToolLane.Admit.RUN, admission.admit(waiting("a", "s")));
+        assertEquals(ToolLane.Admit.QUEUED, admission.admit(waiting("b", "s")));
+        assertEquals(ToolLane.Admit.QUEUED, admission.admit(waiting("c", "s")));
         admission.release();
         assertEquals(List.of("b"), launched);
         admission.release();
@@ -39,21 +39,21 @@ public class ToolAdmissionTest
     @Test
     public void aFullQueueRefuses()
     {
-        ToolAdmission admission = new ToolAdmission(1, 1);
+        ToolLane admission = new ToolLane(1, 1);
         admission.admit(waiting("a", "s"));
-        assertEquals(ToolAdmission.Admit.QUEUED, admission.admit(waiting("b", "s")));
-        assertEquals(ToolAdmission.Admit.FULL, admission.admit(waiting("c", "s")));
+        assertEquals(ToolLane.Admit.QUEUED, admission.admit(waiting("b", "s")));
+        assertEquals(ToolLane.Admit.FULL, admission.admit(waiting("c", "s")));
     }
 
     @Test
     public void aSessionsWaitingCallsLeaveTheQueueInOneStepAndNeverStart()
     {
-        ToolAdmission admission = new ToolAdmission(1, 5);
+        ToolLane admission = new ToolLane(1, 5);
         admission.admit(waiting("running", "x"));
-        ToolAdmission.Waiting first = waiting("x-1", "x");
+        ToolLane.Waiting first = waiting("x-1", "x");
         admission.admit(first);
         admission.admit(waiting("y-1", "y"));
-        ToolAdmission.Waiting second = waiting("x-2", "x");
+        ToolLane.Waiting second = waiting("x-2", "x");
         admission.admit(second);
 
         assertEquals("the session's calls, in arrival order", List.of(first.call(), second.call()),
@@ -64,8 +64,8 @@ public class ToolAdmissionTest
         assertEquals("only the other session's call starts", List.of("y-1"), launched);
     }
 
-    private ToolAdmission.Waiting waiting(String name, String session)
+    private ToolLane.Waiting waiting(String name, String session)
     {
-        return new ToolAdmission.Waiting(mock(ActiveToolCall.class), session, () -> launched.add(name));
+        return new ToolLane.Waiting(mock(ActiveToolCall.class), session, () -> launched.add(name));
     }
 }

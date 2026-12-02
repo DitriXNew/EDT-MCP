@@ -14,6 +14,7 @@ import com.ditrix.edt.mcp.server.ToolAnswers;
 import com.ditrix.edt.mcp.server.GatedDispatcher;
 import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.ipc.*;
 import com.ditrix.edt.mcp.server.tools.*;
 import com.google.gson.*;
@@ -195,7 +196,7 @@ public class StdioRelayTest extends StdioTestSupport
     @Test public void aRequestIdAlreadyOutstandingIsRefusedWhetherItsCallIsParkedOrSent() throws Exception
     {
         var started = new CountDownLatch(1); var release = new CountDownLatch(1);
-        String duplicate = TestFrames.error("5", McpConstants.ERROR_INVALID_REQUEST, "Duplicate outstanding request id");
+        String duplicate = TestFrames.error("5", McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_DUPLICATE_ID);
         tools.replaceAll(List.of(slowFirstRead(started, release)));
         try (var parked = new ParkedForTheAttach(catalog(), null))
         {
@@ -218,22 +219,29 @@ public class StdioRelayTest extends StdioTestSupport
         finally { release.countDown(); }
     }
 
+    /** The bridge's answer to a tool call past the bound of a client's outstanding requests: an error result that nothing ran. */
+    private static String tooManyOutstanding(int id)
+    {
+        return JsonRpcResponse.toolRefusal(id, McpConstants.REFUSAL_TOO_MANY_OUTSTANDING + " "
+            + McpConstants.NOTHING_RAN_RETRY_IS_SAFE);
+    }
+
     @Test public void theOutstandingBoundCountsTheCallsParkedForTheAttach() throws Exception
     {
         tools.replaceAll(List.of(tool("read", OBJECT, IMcpTool.ResponseType.JSON, arguments -> "{\"text\":\"read-done\"}")));
         try (var parked = new ParkedForTheAttach(catalog(), null))
         {
             var output = parked.output; var bootstrap = parked.bootstrap;
-            // 128 calls wait for the attach: the bound of this client's outstanding requests.
-            for (int id = 2; id <= 129; id++) { bootstrap.accept(TestFrames.call(String.valueOf(id), "read")); }
+            // As many calls as the bound of this client's outstanding requests wait for the attach.
+            int past = 2 + StdioBootstrap.MAX_OUTSTANDING;
+            for (int id = 2; id < past; id++) { bootstrap.accept(TestFrames.call(String.valueOf(id), "read")); }
             assertTrue("the first call must begin the attach", parked.attaching.await(5, TimeUnit.SECONDS));
-            bootstrap.accept(TestFrames.call("130", "read"));
-            assertEquals(List.of(TestFrames.error("130", McpConstants.ERROR_TOO_MANY_REQUESTS,
-                "Too many outstanding EDT requests")),
-                frames(output).stream().filter(frame -> answers(frame, 130)).toList());
+            bootstrap.accept(TestFrames.call(String.valueOf(past), "read"));
+            assertEquals("a call refused for the bound is told nothing ran, as HTTP and the proxy tell one they have no room for",
+                List.of(tooManyOutstanding(past)), frames(output).stream().filter(frame -> answers(frame, past)).toList());
             parked.attach.countDown();
-            assertTrue("every parked call is sent and answered", com.ditrix.edt.mcp.server.Poller.sees(
-                () -> frames(output).stream().filter(frame -> frame.contains("read-done")).count() == 128, 10000));
+            assertTrue("every parked call is sent and answered", com.ditrix.edt.mcp.server.Poller.sees(() -> frames(output)
+                .stream().filter(frame -> frame.contains("read-done")).count() == StdioBootstrap.MAX_OUTSTANDING, com.ditrix.edt.mcp.server.Poller.PATIENCE_MS));
         }
     }
 
@@ -246,13 +254,50 @@ public class StdioRelayTest extends StdioTestSupport
             var output = parked.output; var bootstrap = parked.bootstrap;
             bootstrap.accept(write(2));
             assertTrue("the call must begin the attach", parked.attaching.await(5, TimeUnit.SECONDS));
-            assertRefusal(output, 2, "EDT is connecting. Retry the same call in about 2 seconds. No tool ran.");
+            assertRefusal(output, 2, StartupCoordinator.CONNECTING);
             parked.attach.countDown();
             bootstrap.accept(write(3));
             awaitOutput(output, "\"id\":3,");
             assertEquals("a call refused while it waited must never run", List.of("3"), executed);
             assertEquals("and is answered once", 1, frames(output).stream().filter(frame -> answers(frame, 2)).count());
         }
+    }
+
+    @Test public void noCallStaysParkedOnceTheAttachPublishesItsConnection() throws Exception
+    {
+        CountDownLatch ran = new CountDownLatch(1);
+        tools.replaceAll(List.of(tool("read", OBJECT, IMcpTool.ResponseType.JSON,
+            arguments -> { ran.countDown(); return "{\"text\":\"read-done\"}"; })));
+        var registry = registry();
+        CountDownLatch attaching = new CountDownLatch(1), attach = new CountDownLatch(1);
+        CountDownLatch announcing = new CountDownLatch(1), announce = new CountDownLatch(1);
+        // The client's stdout holds the attach at its tools/list_changed: past the publication, before the attach ends.
+        var output = heldAt(McpConstants.METHOD_TOOLS_LIST_CHANGED, announcing, announce);
+        CountDownLatch timerHeld = new CountDownLatch(1), timerFree = new CountDownLatch(1);
+        try (var listener = new IpcListener(registry, "test");
+             var bootstrap = new StdioBootstrap(held(registry, attaching, attach),
+                 () -> { fail("A warm host must not start EDT"); return null; }, output, catalog()))
+        {
+            // The attach timer is held for the test: the call's own wait cannot end it, so what is parked once the
+            // connection is published was left there by the attach.
+            ((java.util.concurrent.ScheduledExecutorService)field(bootstrap, "attachTimeouts")).execute(() -> {
+                timerHeld.countDown();
+                com.ditrix.edt.mcp.server.Poller.quietly(timerFree);
+            });
+            assertTrue("the test holds the timer", timerHeld.await(5, TimeUnit.SECONDS));
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call("2", "read"));
+            assertTrue("the call must begin the attach", attaching.await(5, TimeUnit.SECONDS));
+            attach.countDown();
+            assertTrue("the attach publishes its connection", announcing.await(5, TimeUnit.SECONDS));
+            var waiting = (java.util.Deque<?>)field(bootstrap, "waiting");
+            synchronized (waiting) { assertTrue("no call stays parked once a connection is published", waiting.isEmpty()); }
+            assertTrue("the call reached EDT before the attach ended", ran.await(5, TimeUnit.SECONDS));
+            announce.countDown(); timerFree.countDown();
+            awaitOutput(output, "read-done");
+            assertEquals(1, frames(output).stream().filter(frame -> answers(frame, 2)).count());
+        }
+        finally { attach.countDown(); announce.countDown(); timerFree.countDown(); }
     }
 
     private static final String WRITE = "test_write";
@@ -279,7 +324,7 @@ public class StdioRelayTest extends StdioTestSupport
         return tool("read", OBJECT, IMcpTool.ResponseType.JSON, arguments -> {
             if (calls.getAndIncrement() > 0) { return "{\"text\":\"read-done\"}"; }
             started.countDown();
-            try { release.await(GatedDispatcher.RELEASE_TIMEOUT_S, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            com.ditrix.edt.mcp.server.Poller.quietly(release, TimeUnit.SECONDS.toMillis(GatedDispatcher.RELEASE_TIMEOUT_S));
             return "{\"text\":\"slow-done\"}";
         });
     }
@@ -353,7 +398,7 @@ public class StdioRelayTest extends StdioTestSupport
         CountDownLatch reconnect = new CountDownLatch(1); AtomicInteger attempts = new AtomicInteger();
         IMcpTool tool = tool(WRITE, OBJECT, IMcpTool.ResponseType.MARKDOWN, arguments -> {
             writes.incrementAndGet(); entered.countDown();
-            try { release.await(GatedDispatcher.RELEASE_TIMEOUT_S, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            com.ditrix.edt.mcp.server.Poller.quietly(release, TimeUnit.SECONDS.toMillis(GatedDispatcher.RELEASE_TIMEOUT_S));
             return "committed";
         });
         var registry = registry();
@@ -375,24 +420,20 @@ public class StdioRelayTest extends StdioTestSupport
                 bootstrap.accept(TestFrames.call("2", WRITE));
                 awaitOutput(output, McpConstants.METHOD_TOOLS_LIST_CHANGED);
                 assertTrue("The first warm call must execute without a retry", entered.await(3, TimeUnit.SECONDS));
-                assertFalse(output.toString(StandardCharsets.UTF_8).contains("EDT is connecting"));
+                assertFalse(output.toString(StandardCharsets.UTF_8).contains(StartupCoordinator.CONNECTING));
                 listener.close();
-                awaitOutput(output, "Outcome is unknown");
-                assertRefusal(output, 2, "EDT disconnected during the request. Outcome is unknown; a write may have committed. "
-                    + "Read back the state before deciding whether to retry. The bootstrap has not replayed the call.");
+                assertRefusal(output, 2, DROPPED_CALL);
                 var metadata = Files.createDirectories(registry.workspace().resolve(".metadata"));
                 try (var channel = FileChannel.open(metadata.resolve(".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                      var lock = channel.lock())
                 {
                     bootstrap.accept(TestFrames.call("3", WRITE));
-                    assertRefusal(output, 3, "EDT disconnected. Retry a read to reconnect. This call has not executed.");
+                    assertRefusal(output, 3, McpConstants.DISCONNECTED);
                     reconnect.countDown(); bootstrap.accept(TestFrames.call("4", WRITE));
-                    assertRefusal(output, 4, "This workspace is already open, but its EDT MCP IPC listener is unavailable. "
-                        + "Ask the user to inspect Window > Preferences > MCP Server. This call has not executed.");
+                    assertRefusal(output, 4, StartupCoordinator.OCCUPIED);
                 }
                 release.countDown();
                 assertEquals(1, writes.get()); assertEquals("Attach does not start a second EDT", 0, starts.get());
-                assertTrue(output.toString(StandardCharsets.UTF_8).contains("has not replayed"));
             }
         }
         finally { reconnect.countDown(); release.countDown(); }
@@ -447,66 +488,558 @@ public class StdioRelayTest extends StdioTestSupport
         // Within the frame limit as the client sent it; past it only once the bridge's longer id replaces the 7.
         String call = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"pad\":\"";
         String end = "\"}}}";
-        assertAnAttachedBridgeOutlives(call + "a".repeat(JsonFrames.MAX_BYTES - call.length() - end.length()) + end,
-            StdioBootstrap.toolError(new JsonPrimitive(7), "The bridge could not send this call to EDT: with the bridge's "
-                + "own request id its frame exceeds 16 MiB. It was not sent. No tool ran. Send less data in one call."));
+        assertAnAttachedBridgeOutlives(call + "a".repeat(McpConstants.FRAME_LIMIT_BYTES - call.length() - end.length()) + end,
+            com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.toolRefusal(new JsonPrimitive(7), McpConstants.NOT_SENT_TOO_LARGE));
         String other = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"resources/list\",\"params\":{\"pad\":\"";
         end = "\"}}";
-        assertAnAttachedBridgeOutlives(other + "a".repeat(JsonFrames.MAX_BYTES - other.length() - end.length()) + end,
+        assertAnAttachedBridgeOutlives(other + "a".repeat(McpConstants.FRAME_LIMIT_BYTES - other.length() - end.length()) + end,
             TestFrames.error("7", McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_INVALID_REQUEST));
     }
 
-    @Test public void anAnswerTooLargeOnceItCarriesTheClientsIdDoesNotDisconnectTheBridge() throws Throwable
+    @Test public void anAnswerTooLargeOnceItCarriesTheClientsIdDoesNotDisconnectTheBridge() throws Exception
     {
         // The request fits a frame; EDT's answer fits under the bridge's short id, but not under this long one, and
-        // neither does the error that would replace it: the request stays unanswered, and the bridge says so.
-        String call = "{\"jsonrpc\":\"2.0\",\"id\":\"";
-        String end = "\",\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{}}}";
-        assertSaysItStaysUnanswered(() -> assertAnAttachedBridgeOutlives(
-            call + "i".repeat(JsonFrames.MAX_BYTES - call.length() - end.length()) + end, null));
+        // neither does any error under it: the frame-limit error goes under a null id, and says the call reached EDT.
+        assertAnAttachedBridgeOutlives(TestFrames.call(TestFrames.quoted(
+            idFilling(TestFrames.call(TestFrames.quoted(""), "read"))), "read"), frameLimitError("null", SENT));
     }
 
-    @Test public void aRequestThatCanBeNeitherSentNorRefusedUnderItsIdLeavesTheBridgeStanding() throws Throwable
+    @Test public void aRequestThatCanBeNeitherSentNorRefusedUnderItsIdLeavesTheBridgeStanding() throws Exception
     {
         // A raw control character takes one byte; written again, it is escaped into six. The id and the arguments
-        // fit a frame as the client sent them; neither the call under the bridge's id nor its refusal under the
+        // fit a frame as the client sent them; neither the call under the bridge's id nor any answer under the
         // client's id fits one once written again.
-        String id = TestFrames.quoted("\u0001".repeat(JsonFrames.MAX_BYTES / 5));
+        String id = TestFrames.quoted("\u0001".repeat(McpConstants.FRAME_LIMIT_BYTES / 5));
         String call = TestFrames.call(id, "read", "{\"pad\":" + id + "}");
-        assertTrue(call.getBytes(StandardCharsets.UTF_8).length < JsonFrames.MAX_BYTES);
-        assertSaysItStaysUnanswered(() -> assertAnAttachedBridgeOutlives(call, null));
+        assertTrue(call.getBytes(StandardCharsets.UTF_8).length < McpConstants.FRAME_LIMIT_BYTES);
+        assertAnAttachedBridgeOutlives(call, frameLimitError("null", NOT_SENT));
     }
 
-    /** Runs {@code body}, which leaves one request unanswered, and checks what the bridge wrote to stderr meanwhile. */
-    private static void assertSaysItStaysUnanswered(org.junit.function.ThrowingRunnable body) throws Throwable
+    @Test public void aPingWhoseAnswerCannotCarryItsIdIsAnsweredUnderANullIdAndTheBridgeStays() throws Exception
     {
-        PrintStream stderr = System.err;
-        ByteArrayOutputStream said = new ByteArrayOutputStream();
-        System.setErr(new PrintStream(said, true, StandardCharsets.UTF_8));
-        try { body.run(); }
-        finally { System.setErr(stderr); }
-        String line = said.toString(StandardCharsets.UTF_8);
-        assertTrue("the bridge says why a request stays unanswered: " + line, line.contains(
-            "EDT MCP bridge: a request stays unanswered: its id alone is too large for a frame, so not even an error "
-                + "can be sent under it."));
-        assertTrue("in one line, without the id: " + line.length(), line.length() < 500);
+        // Answered by the bridge itself, attached or not: the answer under the id, written again, outgrows a frame.
+        String ping = TestFrames.ping(TestFrames.quoted("\u0001".repeat(McpConstants.FRAME_LIMIT_BYTES / 5)));
+        assertTrue(ping.getBytes(StandardCharsets.UTF_8).length < McpConstants.FRAME_LIMIT_BYTES);
+        assertAnAttachedBridgeOutlives(ping, frameLimitError("null", NOT_SENT));
+    }
+
+    @Test public void aColdToolListTooLargeForItsIdIsAnsweredByTheFrameLimitErrorAndTheBridgeStays() throws Exception
+    {
+        // A catalog whose list outweighs the frame-limit error: under this id that error fits a frame, the list not.
+        JsonObject catalog = catalog("read" + "d".repeat(200));
+        String id = idFilling(frameLimitError(TestFrames.quoted(""), NOT_SENT));
+        assertTrue(TestFrames.toolsList(TestFrames.quoted(id)).length() < McpConstants.FRAME_LIMIT_BYTES);
+        var output = new ByteArrayOutputStream();
+        try (var bootstrap = new StdioBootstrap(registry(), () -> { fail("A tool list does not start EDT"); return null; },
+            output, catalog))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.toolsList(TestFrames.quoted(id)));
+            bootstrap.accept(TestFrames.ping("9"));
+            List<String> frames = frames(output);
+            assertEquals(3, frames.size());
+            assertEquals(frameLimitError(TestFrames.quoted(id), NOT_SENT), frames.get(1));
+            assertEquals(TestFrames.result("9", "{}"), frames.get(2));
+        }
+    }
+
+    @Test public void aColdRefusalTooLargeForTheClientsIdKeepsTheIdUntilTheIdItselfLeavesNoRoom() throws Exception
+    {
+        // Under the first id the frame-limit refusal fits a frame and the refusal itself does not; under the second,
+        // the longest the frame-limit error fits under, that refusal does not; under the third, one byte longer, not
+        // even that error does, nor under the fourth, the longest one the call itself fits with. A result cannot go
+        // under a null id: the refusal form gives way to the error under the id, and only an id that leaves no room
+        // for that error loses it.
+        String fits = idFilling(frameLimitRefusal("", NOT_SENT));
+        String errorFits = idFilling(frameLimitError(TestFrames.quoted(""), NOT_SENT));
+        String longest = idFilling(TestFrames.call(TestFrames.quoted(""), "read"));
+        assertTrue(JsonRpcResponse.toolRefusal(new JsonPrimitive(fits), StartupCoordinator.OPEN_WORKSPACE)
+            .getBytes(StandardCharsets.UTF_8).length > McpConstants.FRAME_LIMIT_BYTES);
+        assertTrue(errorFits.length() > fits.length());
+        assertTrue(longest.length() > errorFits.length() + 1);
+        assertAColdRefusalIs(fits, frameLimitRefusal(fits, NOT_SENT));
+        assertAColdRefusalIs(errorFits, frameLimitError(TestFrames.quoted(errorFits), NOT_SENT));
+        assertAColdRefusalIs(errorFits + "i", frameLimitError("null", NOT_SENT));
+        assertAColdRefusalIs(longest, frameLimitError("null", NOT_SENT));
+    }
+
+    /** Sends a call under this id to a bridge that cannot start EDT, and checks the answer the client gets. */
+    private void assertAColdRefusalIs(String id, String answer) throws Exception
+    {
+        var starter = new StartupCoordinator.Starter() {
+            public StartupCoordinator.Started start() { fail("Unsupported startup must not run"); return null; }
+            public boolean supportsStartup() { return false; }
+        };
+        var output = new ByteArrayOutputStream();
+        try (var bootstrap = new StdioBootstrap(registry(), starter, output, catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call(TestFrames.quoted(id), "read"));
+            // Parked calls are settled in arrival order under one monitor: once 3 is answered, the call before it was.
+            bootstrap.accept(TestFrames.call("3", "read"));
+            assertRefusal(output, 3, StartupCoordinator.OPEN_WORKSPACE);
+            List<String> frames = frames(output);
+            assertEquals("the initialize, the long call and 3 are each answered", 3, frames.size());
+            assertEquals(answer, frames.get(1));
+        }
+    }
+
+    @Test public void aDisconnectAnswerTooLargeForTheClientsIdIsTheFrameLimitRefusal() throws Exception
+    {
+        String id = idFilling(frameLimitRefusal("", SENT));
+        String answer = frameLimitRefusal(id, SENT);
+        try (var attached = new AttachedWithASlowCall())
+        {
+            attached.startSlowCall(TestFrames.quoted(id));
+            attached.listener.close();
+            com.ditrix.edt.mcp.server.Poller.waitUntil("the call EDT dropped is answered",
+                () -> frames(attached.output).contains(answer));
+            assertEquals(1, frames(attached.output).stream().filter(answer::equals).count());
+        }
+    }
+
+    @Test public void aDisconnectAnswerTheClientIsSlowToTakeDoesNotHoldUpTheNextCall() throws Exception
+    {
+        CountDownLatch answering = new CountDownLatch(1), take = new CountDownLatch(1);
+        // The client's stdout stalls on the answer to the call EDT dropped, so the bridge is still writing it.
+        var output = heldAt("\"id\":\"slow\"", answering, take);
+        CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1);
+        tools.replaceAll(List.of(slowFirstRead(started, release)));
+        var registry = registry();
+        var refuses = new StartupCoordinator.Starter() {
+            public StartupCoordinator.Started start() { fail("Unsupported startup must not run"); return null; }
+            public boolean supportsStartup() { return false; }
+        };
+        try (var listener = new IpcListener(registry, "test");
+             var bootstrap = new StdioBootstrap(registry, refuses, output, catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call(TestFrames.quoted("slow"), "read"));
+            assertTrue("the tool must start", started.await(5, TimeUnit.SECONDS));
+            listener.close();
+            assertTrue("the bridge answers the call EDT dropped", answering.await(5, TimeUnit.SECONDS));
+            // The next call asks for an attach while that answer is still being written; it is refused in the end, and
+            // that refusal too waits for the client - on the thread that writes such answers, not on the reader.
+            Thread next = new Thread(() -> {
+                try { bootstrap.accept(TestFrames.call("3", "read")); } catch (IOException e) { throw new UncheckedIOException(e); }
+            }, "stdio-test-next");
+            next.setDaemon(true); next.start();
+            assertTrue("a client slow to take one answer does not hold up the bridge's next request",
+                com.ditrix.edt.mcp.server.Poller.sees(() -> next.getState() == Thread.State.TERMINATED, 5000));
+            take.countDown();
+        }
+        finally { take.countDown(); release.countDown(); }
+    }
+
+    /** The longest string id that still lets this message - written here with the empty id - fit a frame. */
+    private static String idFilling(String withEmptyId)
+    {
+        return "i".repeat(McpConstants.FRAME_LIMIT_BYTES - withEmptyId.getBytes(StandardCharsets.UTF_8).length);
+    }
+
+    /** What a request that never reached EDT is told, when nothing else fits a frame. */
+    private static final String NOT_SENT = McpConstants.NOTHING_RAN;
+
+    /** What a tool call sent to EDT is told, when nothing else fits a frame. */
+    private static final String SENT = McpConstants.OUTCOME_UNKNOWN_SEE_HISTORY;
+
+    /** What a request of another method sent to EDT is told, when nothing else fits a frame: it runs no tool. */
+    private static final String SENT_NO_TOOL = McpConstants.OUTCOME_UNKNOWN_NO_TOOL;
+
+    /** What a tool call EDT had when the connection to it dropped is told. */
+    private static final String DROPPED_CALL = McpConstants.DISCONNECTED_NOT_REPLAYED + " " + SENT;
+
+    /** What a request of another method EDT had when the connection to it dropped is told. */
+    private static final String DROPPED_REQUEST = McpConstants.DISCONNECTED_NOT_REPLAYED + " " + SENT_NO_TOOL;
+
+    /**
+     * The answer a request gets when the one it would get does not fit a frame, under the id as written here.
+     *
+     * @param outcome {@link #NOT_SENT}, {@link #SENT} or {@link #SENT_NO_TOOL}
+     */
+    private static String frameLimitError(String idLiteral, String outcome)
+    {
+        return TestFrames.error(idLiteral, McpConstants.ERROR_INTERNAL, StdioBootstrap.answerTooLarge(outcome));
+    }
+
+    /**
+     * The answer a tool call gets when the refusal it would get does not fit a frame, under the string id given: the
+     * one refusal form, saying so.
+     *
+     * @param outcome {@link #NOT_SENT} or {@link #SENT}
+     */
+    private static String frameLimitRefusal(String id, String outcome)
+    {
+        return JsonRpcResponse.toolRefusal(new JsonPrimitive(id), StdioBootstrap.answerTooLarge(outcome));
+    }
+
+    /**
+     * What the test's {@link FakeEdt} does past the handshake: it answers the bridge's {@code initialize} and puts every
+     * frame the bridge writes after it on {@code received}, in order.
+     */
+    private static FakeEdt.Peer recording(BlockingQueue<String> received)
+    {
+        return socket -> {
+            socket.write(TestFrames.result(JsonParser.parseString(socket.read()).getAsJsonObject().get("id").toString(), "{}"));
+            for (String frame = socket.read(); frame != null; frame = socket.read()) { received.add(frame); }
+        };
+    }
+
+    /** @return the next frame the bridge wrote to a {@link #recording} EDT */
+    private static String next(BlockingQueue<String> received) throws InterruptedException
+    {
+        String frame = received.poll(5, TimeUnit.SECONDS);
+        assertNotNull("EDT is sent the next frame", frame);
+        return frame;
+    }
+
+    /** @return the bridge's own id of the request in this frame it wrote to EDT */
+    private static String keyOf(String frame) { return JsonParser.parseString(frame).getAsJsonObject().get("id").getAsString(); }
+
+    /** A {@link #recording} EDT this test JVM plays, published in this registry. */
+    private FakeEdt recordingEdt(EndpointRegistry registry, BlockingQueue<String> received) throws IOException
+    {
+        return new FakeEdt(registry, endpoint(registry, "fake", ProcessHandle.current().pid()), recording(received));
+    }
+
+    @Test public void aRequestOtherThanACallThatEdtDroppedIsAnsweredWithTheNotAttachedCode() throws Exception
+    {
+        var registry = registry(); BlockingQueue<String> edt = new LinkedBlockingQueue<>();
+        // An EDT that takes the client's requests and hangs up once it holds one that is not a call, unanswered.
+        FakeEdt.Peer dropsTheRequest = socket -> {
+            socket.write(TestFrames.result(JsonParser.parseString(socket.read()).getAsJsonObject().get("id").toString(), "{}"));
+            for (String frame = socket.read(); frame != null; frame = socket.read())
+            {
+                edt.add(frame);
+                if (frame.contains(McpConstants.METHOD_RESOURCES_LIST)) { return; }
+            }
+        };
+        var output = new ByteArrayOutputStream();
+        try (var fake = new FakeEdt(registry, endpoint(registry, "fake", ProcessHandle.current().pid()), dropsTheRequest);
+             var bootstrap = new StdioBootstrap(registry, () -> { fail("A live endpoint must not start EDT"); return null; },
+                 output, catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call("2", "read"));
+            assertEquals(TestFrames.initialized(), next(edt));
+            next(edt);
+            bootstrap.accept(TestFrames.request("3", McpConstants.METHOD_RESOURCES_LIST));
+            assertRefusal(output, 2, DROPPED_CALL);
+            com.ditrix.edt.mcp.server.Poller.waitUntil("the answer to 3", () -> frames(output).stream().anyMatch(frame -> answers(frame, 3)));
+            // It runs no tool: nothing of a tool that writes, nor of a history of calls.
+            assertEquals(TestFrames.error("3", McpConstants.ERROR_NOT_ATTACHED, DROPPED_REQUEST),
+                frames(output).stream().filter(frame -> answers(frame, 3)).findFirst().orElseThrow());
+        }
+    }
+
+    @Test public void aCallWhoseConnectionDroppedBeforeItWasWrittenIsToldNothingRan() throws Exception
+    {
+        var registry = registry(); BlockingQueue<String> edt = new LinkedBlockingQueue<>();
+        CountDownLatch hangUp = new CountDownLatch(1), holding = new CountDownLatch(1), letGo = new CountDownLatch(1);
+        // An EDT that takes the client's first call and hangs up when the test says so, the call unanswered.
+        FakeEdt.Peer hangsUp = socket -> {
+            socket.write(TestFrames.result(JsonParser.parseString(socket.read()).getAsJsonObject().get("id").toString(), "{}"));
+            for (String frame = socket.read(); frame != null; frame = socket.read())
+            {
+                edt.add(frame);
+                if (frame.contains(McpConstants.METHOD_TOOLS_CALL)) { com.ditrix.edt.mcp.server.Poller.quietly(hangUp); return; }
+            }
+        };
+        var output = new ByteArrayOutputStream();
+        try (var fake = new FakeEdt(registry, endpoint(registry, "fake", ProcessHandle.current().pid()), hangsUp);
+             var bootstrap = new StdioBootstrap(registry, () -> { fail("A live endpoint must not start EDT"); return null; },
+                 output, catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call("2", "read"));
+            assertEquals(TestFrames.initialized(), next(edt));
+            next(edt);
+            var connection = (java.util.concurrent.atomic.AtomicReference<?>)field(bootstrap, "connection");
+            assertNotNull("the call reached EDT on a published connection", connection.get());
+            // The monitor that decides where a request goes is held: the next call has read the connection and waits
+            // to send on it.
+            var waiting = field(bootstrap, "waiting");
+            Thread holder = new Thread(() -> {
+                synchronized (waiting) { holding.countDown(); com.ditrix.edt.mcp.server.Poller.quietly(letGo); }
+            }, "stdio-test-monitor");
+            holder.setDaemon(true); holder.start();
+            assertTrue(holding.await(5, TimeUnit.SECONDS));
+            Thread third = new Thread(() -> {
+                try { bootstrap.accept(TestFrames.call("3", "read")); } catch (IOException e) { throw new UncheckedIOException(e); }
+            }, "stdio-test-third");
+            third.setDaemon(true); third.start();
+            assertTrue("the next call waits to send on the connection it read",
+                com.ditrix.edt.mcp.server.Poller.sees(() -> third.getState() == Thread.State.BLOCKED
+                    && Arrays.stream(third.getStackTrace()).anyMatch(frame -> frame.getMethodName().equals("forwardInOrder")), 5000));
+            // EDT drops the connection meanwhile: the call it holds was sent, and its outcome is unknown.
+            hangUp.countDown();
+            assertRefusal(output, 2, DROPPED_CALL);
+            com.ditrix.edt.mcp.server.Poller.waitUntil("the connection is dropped", () -> connection.get() == null);
+            letGo.countDown();
+            // The next call was never written to EDT: nothing of it ran.
+            assertRefusal(output, 3, McpConstants.DISCONNECTED);
+            assertNull("EDT was sent nothing more", edt.poll());
+        }
+        finally { hangUp.countDown(); letGo.countDown(); }
+    }
+
+    @Test public void aCancellationReachesEdtAsItsRequestAndAShortReasonOnly() throws Exception
+    {
+        String longest = "r".repeat(McpConstants.MAX_RELAYED_REASON_CHARS);
+        var registry = registry(); BlockingQueue<String> edt = new LinkedBlockingQueue<>();
+        try (var fake = recordingEdt(registry, edt);
+             var bootstrap = new StdioBootstrap(registry, () -> { fail("A live endpoint must not start EDT"); return null; },
+                 new ByteArrayOutputStream(), catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call("2", "read")); bootstrap.accept(TestFrames.call("3", "read"));
+            assertEquals(TestFrames.initialized(), next(edt));
+            String two = keyOf(next(edt));
+            String three = keyOf(next(edt));
+            // Nothing else of the client's message: neither a reason past the bound nor any other member.
+            bootstrap.accept(TestFrames.notification(McpConstants.METHOD_CANCELLED,
+                "{\"requestId\":2,\"reason\":\"" + longest + "r\",\"extra\":{\"a\":1}}"));
+            assertEquals(TestFrames.notification(McpConstants.METHOD_CANCELLED, "{\"requestId\":\"" + two + "\"}"), next(edt));
+            bootstrap.accept(TestFrames.notification(McpConstants.METHOD_CANCELLED,
+                "{\"requestId\":3,\"reason\":\"" + longest + "\",\"extra\":1}"));
+            assertEquals(TestFrames.notification(McpConstants.METHOD_CANCELLED,
+                "{\"requestId\":\"" + three + "\",\"reason\":\"" + longest + "\"}"), next(edt));
+        }
+    }
+
+    @Test public void aCancellationReachesEdtWhileTheClientIsSlowToTakeAnAnswerTheAttachGave() throws Exception
+    {
+        // Within the frame limit as the client sent it; past it once the bridge's longer id replaces "big": the attach
+        // refuses it as it sends the calls parked for it.
+        String head = "{\"jsonrpc\":\"2.0\",\"id\":\"big\",\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"pad\":\"";
+        String end = "\"}}}";
+        String big = head + "a".repeat(McpConstants.FRAME_LIMIT_BYTES - head.length() - end.length()) + end;
+        CountDownLatch answering = new CountDownLatch(1), take = new CountDownLatch(1);
+        var output = heldAt("\"id\":\"big\"", answering, take);
+        var registry = registry(); BlockingQueue<String> edt = new LinkedBlockingQueue<>();
+        CountDownLatch attaching = new CountDownLatch(1), attach = new CountDownLatch(1);
+        try (var fake = recordingEdt(registry, edt);
+             var bootstrap = new StdioBootstrap(held(registry, attaching, attach),
+                 () -> { fail("A live endpoint must not start EDT"); return null; }, output, catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call("2", "read")); bootstrap.accept(big);
+            assertTrue("the first call must begin the attach", attaching.await(5, TimeUnit.SECONDS));
+            attach.countDown();
+            assertTrue("the attach refuses the call it cannot send", answering.await(5, TimeUnit.SECONDS));
+            assertEquals(TestFrames.initialized(), next(edt));
+            String two = keyOf(next(edt));
+            // The client has not taken that refusal yet; the reader reads on, and the cancellation of the call EDT has
+            // reaches EDT meanwhile. Read on a thread of its own: a reader held up would hold up the test.
+            Thread reader = new Thread(() -> {
+                try { bootstrap.accept(TestFrames.cancellation("2")); } catch (IOException e) { throw new UncheckedIOException(e); }
+            }, "stdio-test-reader");
+            reader.setDaemon(true); reader.start();
+            assertEquals(TestFrames.notification(McpConstants.METHOD_CANCELLED, "{\"requestId\":\"" + two + "\"}"), next(edt));
+            take.countDown();
+            String refusal = com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.toolRefusal(new JsonPrimitive("big"), McpConstants.NOT_SENT_TOO_LARGE);
+            com.ditrix.edt.mcp.server.Poller.waitUntil("the client takes the refusal", () -> frames(output).contains(refusal));
+            assertFalse("a cancelled request is never answered", frames(output).stream().anyMatch(frame -> answers(frame, 2)));
+        }
+        finally { attach.countDown(); take.countDown(); }
+    }
+
+    @Test public void theAttachTimerGoesOnWhileTheClientIsSlowToTakeTheAnswerItGave() throws Exception
+    {
+        CountDownLatch answering = new CountDownLatch(1), take = new CountDownLatch(1);
+        var output = heldAt("\"id\":2,", answering, take);
+        CountDownLatch attaching = new CountDownLatch(1), attach = new CountDownLatch(1);
+        try (var bootstrap = new StdioBootstrap(held(registry(), attaching, attach),
+            () -> { fail("A warm host must not start EDT"); return null; }, output, catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call("2", "read"));
+            assertTrue("the call must begin the attach", attaching.await(5, TimeUnit.SECONDS));
+            // The attach never ends here: past its wait the timer refuses the call, and the client does not take that
+            // answer yet. Waited for well past the attach wait.
+            assertTrue("the timer refuses the call that waited too long", answering.await(10, TimeUnit.SECONDS));
+            CountDownLatch ticked = new CountDownLatch(1);
+            ((java.util.concurrent.ScheduledExecutorService)field(bootstrap, "attachTimeouts")).execute(ticked::countDown);
+            assertTrue("the timer is free for the other deadlines", ticked.await(5, TimeUnit.SECONDS));
+            take.countDown();
+            assertRefusal(output, 2, StartupCoordinator.CONNECTING);
+        }
+        finally { attach.countDown(); take.countDown(); }
+    }
+
+    @Test public void closingTheBridgeWritesTheAnswersItHandedOverFirst() throws Exception
+    {
+        CountDownLatch answering = new CountDownLatch(1), take = new CountDownLatch(1);
+        var output = heldAt("\"id\":2,", answering, take);
+        var refuses = new StartupCoordinator.Starter() {
+            public StartupCoordinator.Started start() { fail("Unsupported startup must not run"); return null; }
+            public boolean supportsStartup() { return false; }
+        };
+        var bootstrap = new StdioBootstrap(registry(), refuses, output, catalog());
+        try
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            // The refusal of 2 is handed over and held at the client; the refusal of 3 is handed over behind it.
+            bootstrap.accept(TestFrames.call("2", "read"));
+            assertTrue("the refusal of 2 is being written", answering.await(5, TimeUnit.SECONDS));
+            bootstrap.accept(TestFrames.call("3", "read"));
+            var waiting = (java.util.Deque<?>)field(bootstrap, "waiting");
+            com.ditrix.edt.mcp.server.Poller.waitUntil("3 is settled", () -> { synchronized (waiting) { return waiting.isEmpty(); } });
+            // What the client has when close() returns is all it gets: the process ends then.
+            var atClose = new java.util.concurrent.atomic.AtomicReference<byte[]>();
+            Thread closer = new Thread(() -> { bootstrap.close(); atClose.set(output.toByteArray()); }, "stdio-test-close");
+            closer.setDaemon(true); closer.start();
+            assertTrue("close() waits, or is done", com.ditrix.edt.mcp.server.Poller.sees(
+                () -> closer.getState() != Thread.State.NEW && closer.getState() != Thread.State.RUNNABLE, 5000));
+            take.countDown();
+            closer.join(com.ditrix.edt.mcp.server.Poller.PATIENCE_MS);
+            assertNotNull("close() returned", atClose.get());
+            var taken = new ByteArrayOutputStream(); taken.writeBytes(atClose.get());
+            assertEquals("every answer handed over before close() reaches the client before it returns",
+                List.of(com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.toolRefusal(new JsonPrimitive(2), StartupCoordinator.OPEN_WORKSPACE),
+                    com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.toolRefusal(new JsonPrimitive(3), StartupCoordinator.OPEN_WORKSPACE)),
+                frames(taken).stream().filter(frame -> answers(frame, 2) || answers(frame, 3)).toList());
+        }
+        finally { take.countDown(); bootstrap.close(); }
+    }
+
+    @Test public void aClientThatDoesNotReadItsAnswersHoldsUpItsOwnReaderOnceItsOutstandingAnswersAreOwed() throws Exception
+    {
+        CountDownLatch answering = new CountDownLatch(1), take = new CountDownLatch(1);
+        // The client never takes the refusal of 2, and with it nothing after it.
+        var output = heldAt("\"id\":2,", answering, take);
+        var refuses = new StartupCoordinator.Starter() {
+            public StartupCoordinator.Started start() { fail("Unsupported startup must not run"); return null; }
+            public boolean supportsStartup() { return false; }
+        };
+        var current = new AtomicInteger();
+        try (var bootstrap = new StdioBootstrap(registry(), refuses, output, catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call("2", "read"));
+            assertTrue("the refusal of 2 is being written", answering.await(5, TimeUnit.SECONDS));
+            // The client goes on sending cold calls: each is refused at once, and its refusal waits for the client.
+            // The next is sent once the refusal of the last left the parked calls, so the parked calls alone never
+            // reach the bound: only the answers owed to the client can.
+            var waiting = (java.util.Deque<?>)field(bootstrap, "waiting");
+            int last = 2 + 2 * StdioBootstrap.MAX_OUTSTANDING;
+            Thread reader = new Thread(() -> {
+                try
+                {
+                    for (int id = 3; id <= last; id++)
+                    {
+                        current.set(id);
+                        bootstrap.accept(TestFrames.call(String.valueOf(id), "read"));
+                        com.ditrix.edt.mcp.server.Poller.waitUntil("the call is settled",
+                            () -> { synchronized (waiting) { return waiting.isEmpty(); } });
+                    }
+                }
+                catch (IOException e) { throw new UncheckedIOException(e); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            }, "stdio-test-reader");
+            reader.setDaemon(true); reader.start();
+            assertTrue("the reader is held at the client once the answers it owes reach the bound, or ran through",
+                com.ditrix.edt.mcp.server.Poller.sees(() -> !reader.isAlive() || writing(reader), com.ditrix.edt.mcp.server.Poller.PATIENCE_MS));
+            assertTrue("a client that does not read is held up at its own reader, not given an answer queue without end",
+                reader.isAlive());
+            assertEquals("held up at the first call past the answers owed", 2 + StdioBootstrap.MAX_OUTSTANDING, current.get());
+            take.countDown();
+            reader.join(com.ditrix.edt.mcp.server.Poller.PATIENCE_MS);
+            assertFalse("the reader goes on once the client reads", reader.isAlive());
+            assertEquals("the call that held up the reader is refused for the bound",
+                List.of(tooManyOutstanding(2 + StdioBootstrap.MAX_OUTSTANDING)), frames(output).stream()
+                    .filter(frame -> answers(frame, 2 + StdioBootstrap.MAX_OUTSTANDING)).toList());
+        }
+        finally { take.countDown(); }
+    }
+
+    @Test public void anAttachThatCannotBeginIsAnsweredWithTheStatusAndTheReaderGoesOn() throws Exception
+    {
+        var output = new ByteArrayOutputStream();
+        try (var bootstrap = new StdioBootstrap(registry(), () -> { fail("No EDT is started in this test"); return null; },
+            output, catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            // The attach pool takes no attach: the call waits for none, and the reader does not fail.
+            ((java.util.concurrent.ExecutorService)field(bootstrap, "worker")).shutdown();
+            bootstrap.accept(TestFrames.call("2", "read"));
+            assertRefusal(output, 2, StartupCoordinator.CONNECTING);
+            bootstrap.accept(TestFrames.ping("3"));
+            awaitOutput(output, "\"id\":3,");
+        }
+    }
+
+    /** Whether a thread waits to write a frame to the client: another thread is writing one the client does not take. */
+    private static boolean writing(Thread thread)
+    {
+        return thread.getState() == Thread.State.BLOCKED && Arrays.stream(thread.getStackTrace())
+            .anyMatch(frame -> frame.getClassName().equals(JsonFrames.Writer.class.getName()));
+    }
+
+    @Test public void aClientSlowToTakeTheToolListChangeDoesNotHoldUpTheNextAttach() throws Exception
+    {
+        CountDownLatch announcing = new CountDownLatch(1), announce = new CountDownLatch(1);
+        // The client does not take the tools/list_changed of the first attach.
+        var output = heldAt(McpConstants.METHOD_TOOLS_LIST_CHANGED, announcing, announce);
+        var registry = registry(); BlockingQueue<String> edt = new LinkedBlockingQueue<>();
+        var opens = new AtomicInteger();
+        var fake = recordingEdt(registry, edt);
+        try (var bootstrap = new StdioBootstrap(() -> { opens.incrementAndGet(); return registry; },
+            () -> { fail("A live endpoint must not start EDT"); return null; }, output, catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call("2", "read"));
+            assertTrue("the attach publishes its connection", announcing.await(5, TimeUnit.SECONDS));
+            assertEquals(TestFrames.initialized(), next(edt));
+            assertTrue("EDT is sent the call", next(edt).contains("tools/call"));
+            // EDT goes away while the client still does not read: the next call asks for a new attach, and gets one.
+            fake.close();
+            var connection = (java.util.concurrent.atomic.AtomicReference<?>)field(bootstrap, "connection");
+            com.ditrix.edt.mcp.server.Poller.waitUntil("the connection is dropped", () -> connection.get() == null);
+            bootstrap.accept(TestFrames.call("3", "read"));
+            assertTrue("the next call begins an attach of its own",
+                com.ditrix.edt.mcp.server.Poller.sees(() -> opens.get() == 2, 5000));
+            announce.countDown();
+        }
+        finally { announce.countDown(); fake.close(); }
+    }
+
+    /**
+     * The client's stdout, which holds the thread that writes the frame containing {@code marker} until {@code take}:
+     * {@code reached} says it is held. Not synchronized: the gate must not hold the stream's monitor, which
+     * {@code frames(output)} takes.
+     */
+    private static ByteArrayOutputStream heldAt(String marker, CountDownLatch reached, CountDownLatch take)
+    {
+        return new ByteArrayOutputStream() {
+            @Override public void write(byte[] b, int off, int len)
+            {
+                if (new String(b, off, len, StandardCharsets.UTF_8).contains(marker))
+                {
+                    reached.countDown();
+                    com.ditrix.edt.mcp.server.Poller.quietly(take);
+                }
+                super.write(b, off, len);
+            }
+        };
     }
 
     @Test public void anAnswerTooLargeForTheClientsIdIsReplacedByAnErrorUnderThatId() throws Exception
     {
-        String passedOn = "EDT answered this request, but its answer exceeds the 16 MiB frame limit once it carries "
-            + "this request's id, so it was not passed on.";
+        // EDT's answer cannot be passed on: each request is told what any request of its kind that reached EDT is
+        // told then - a tool list runs no tool.
+        String passedOn = StdioBootstrap.answerTooLarge(SENT);
         // EDT's answers are larger than the error that replaces them: a long result, a long tool list.
         String big = "big" + "g".repeat(2000);
         IMcpTool bigTool = tool(big, OBJECT, IMcpTool.ResponseType.JSON,
             arguments -> "{\"text\":\"" + "x".repeat(10000) + "\"}");
-        String id = "i".repeat(JsonFrames.MAX_BYTES - 3000);
-        assertAnAttachedBridgeOutlives(TestFrames.call(TestFrames.quoted(id), big), StdioBootstrap.toolError(
-            new JsonPrimitive(id), passedOn + " Outcome is unknown; a write may have committed. "
-                + "Read back the state before deciding whether to retry."), bigTool);
-        id = "i".repeat(JsonFrames.MAX_BYTES - 1000);
+        String id = "i".repeat(McpConstants.FRAME_LIMIT_BYTES - 3000);
+        assertAnAttachedBridgeOutlives(TestFrames.call(TestFrames.quoted(id), big),
+            com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.toolRefusal(new JsonPrimitive(id), passedOn), bigTool);
+        id = "i".repeat(McpConstants.FRAME_LIMIT_BYTES - 1000);
         assertAnAttachedBridgeOutlives(TestFrames.toolsList(TestFrames.quoted(id)),
-            TestFrames.error(TestFrames.quoted(id), McpConstants.ERROR_INTERNAL, passedOn), bigTool);
+            TestFrames.error(TestFrames.quoted(id), McpConstants.ERROR_INTERNAL, StdioBootstrap.answerTooLarge(SENT_NO_TOOL)),
+            bigTool);
     }
 
     @Test public void aNotificationWithARawCarriageReturnIsRelayedAndTheBridgeStays() throws Exception
@@ -519,8 +1052,8 @@ public class StdioRelayTest extends StdioTestSupport
         // A raw U+2028 takes three bytes; written again, it is escaped into six: within the limit as the client sent
         // it, past it as the bridge would relay it.
         String notification = TestFrames.notification("notifications/x",
-            "{\"a\":\"" + " ".repeat(JsonFrames.MAX_BYTES / 5) + "\"}");
-        assertTrue(notification.getBytes(StandardCharsets.UTF_8).length < JsonFrames.MAX_BYTES);
+            "{\"a\":\"" + " ".repeat(McpConstants.FRAME_LIMIT_BYTES / 5) + "\"}");
+        assertTrue(notification.getBytes(StandardCharsets.UTF_8).length < McpConstants.FRAME_LIMIT_BYTES);
         assertAnAttachedBridgeOutlives(notification, null);
     }
 
@@ -539,7 +1072,10 @@ public class StdioRelayTest extends StdioTestSupport
             var output = attached.output; var bootstrap = attached.bootstrap;
             attached.startSlowCall("2");
             bootstrap.accept(offender);
-            // EDT answers in arrival order: once this request is answered, whatever EDT said to the offender was read.
+            // A tool call is answered when its tool ends, on a worker, so an expected answer is awaited itself. EDT
+            // answers what it does not run on a worker in arrival order: once this request is answered, whatever
+            // EDT said to such an offender was read.
+            if (answer != null) { awaitOutput(output, answer.substring(Math.max(0, answer.length() - 200))); }
             bootstrap.accept(TestFrames.toolsList("8"));
             awaitOutput(output, "\"id\":8,");
             attached.release.countDown();
@@ -588,7 +1124,7 @@ public class StdioRelayTest extends StdioTestSupport
                     synchronized (bootstrap)
                     {
                         holding.countDown();
-                        try { letGo.await(10, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                        com.ditrix.edt.mcp.server.Poller.quietly(letGo);
                     }
                 }, "stdio-test-monitor");
                 holder.setDaemon(true); holder.start();

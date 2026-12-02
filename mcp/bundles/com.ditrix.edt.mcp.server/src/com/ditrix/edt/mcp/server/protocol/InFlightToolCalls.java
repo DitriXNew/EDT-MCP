@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.ditrix.edt.mcp.server.ActiveToolCall;
-import com.ditrix.edt.mcp.server.transport.ToolAdmission;
+import com.ditrix.edt.mcp.server.transport.ToolLane;
 
 /**
  * The {@code tools/call} invocations whose tool is executing right now, whatever transport they
@@ -64,7 +64,7 @@ public final class InFlightToolCalls
      *            (stdio and IPC, the in-process bridge)
      */
     public record Snapshot(String tool, String projectName, long startedAtMs, long elapsedMs,
-        boolean responseSent, ToolAdmission admission)
+        boolean responseSent, ToolLane admission)
     {
     }
 

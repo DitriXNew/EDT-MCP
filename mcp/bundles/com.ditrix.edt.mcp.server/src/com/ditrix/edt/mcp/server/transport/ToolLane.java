@@ -26,7 +26,7 @@ import com.ditrix.edt.mcp.server.ActiveToolCall;
  * One that has ended while it waited still gets the permit when its turn comes: its launch sees the outcome,
  * does not start the operation and gives the permit on.
  */
-public final class ToolAdmission
+public final class ToolLane
 {
     /** How a call was admitted. */
     public enum Admit
@@ -62,7 +62,7 @@ public final class ToolAdmission
      * @param permits how many operations run at once
      * @param queueLimit how many calls may wait for a permit
      */
-    public ToolAdmission(int permits, int queueLimit)
+    public ToolLane(int permits, int queueLimit)
     {
         this(permits, queueLimit, "execution slots"); //$NON-NLS-1$
     }
@@ -72,7 +72,7 @@ public final class ToolAdmission
      * @param queueLimit how many calls may wait for a permit
      * @param slots what the permits are called in the answer to a call that did not get one
      */
-    public ToolAdmission(int permits, int queueLimit, String slots)
+    public ToolLane(int permits, int queueLimit, String slots)
     {
         this.permits = permits;
         this.queueLimit = queueLimit;

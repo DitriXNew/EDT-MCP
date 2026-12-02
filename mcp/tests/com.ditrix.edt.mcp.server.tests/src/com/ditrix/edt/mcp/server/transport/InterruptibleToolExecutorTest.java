@@ -11,7 +11,6 @@ import static org.mockito.Mockito.*;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -21,7 +20,6 @@ import org.junit.Test;
 import com.ditrix.edt.mcp.server.GatedDispatcher;
 import com.ditrix.edt.mcp.server.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.McpServer;
-import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.Poller;
 import com.ditrix.edt.mcp.server.TestFrames;
@@ -199,7 +197,7 @@ public class InterruptibleToolExecutorTest
             assertEquals("the operation must never start", 0, call.protocol.entered.get());
             assertTrue(call.protocol.workers.isEmpty());
             assertTrue("its execution permit is back",
-                call.server.admissionFor("update_database").availablePermits() == McpServer.TOOL_EXECUTION_PERMITS);
+                call.server.laneFor("update_database").availablePermits() == McpServer.EXECUTION_SLOTS);
         }
     }
 
@@ -227,7 +225,8 @@ public class InterruptibleToolExecutorTest
             assertTrue(call.server.interruptToolCall(new UserSignal(SignalType.CANCEL, "Stop waiting")));
             call.awaitRequest();
             assertFalse(call.completed());
-            assertTrue(call.post.body().contains("may still be running"));
+            com.ditrix.edt.mcp.server.ToolAnswers.assertOutcomeUnknown(com.ditrix.edt.mcp.server.ToolAnswers.textOf(
+                com.google.gson.JsonParser.parseString(call.post.body()).getAsJsonObject().getAsJsonObject("result")));
             call.release();
             call.awaitOperation();
             assertTrue(call.completed());
@@ -241,7 +240,7 @@ public class InterruptibleToolExecutorTest
             call.exchange.getRequestHeaders().add("Accept", "text/event-stream");
             call.start(); call.release(); call.awaitRequest();
             assertEquals("text/event-stream", call.exchange.getResponseHeaders().getFirst("Content-Type"));
-            assertEquals("event: message\nid: 1\ndata: " + RESULT + "\n\n", call.post.body());
+            assertEquals(ToolCallResponder.Http.sseEvent(1, RESULT), call.post.body());
             verify(call.exchange).sendResponseHeaders(eq(200), anyLong());
         }
     }
@@ -279,20 +278,14 @@ public class InterruptibleToolExecutorTest
                 }
             };
             HeadlessLifetime lifetime = new HeadlessLifetime(java.time.Duration.ZERO, () -> { });
-            List<String> answers = new CopyOnWriteArrayList<>();
-            List<Thread> answeredOn = new CopyOnWriteArrayList<>();
             com.ditrix.edt.mcp.server.RecordingResponder responder = new com.ditrix.edt.mcp.server.RecordingResponder();
             InterruptibleToolExecutor.Start start = new InterruptibleToolExecutor.Start(responder, BODY,
                 JsonRpcRequest.fromJson(BODY), System.nanoTime(), null, "s", null, null, new TrackedCalls(call -> { }),
-                0, server.admissionFor("update_database"), McpServer.TOOL_QUEUE_WAIT_MS, () -> true);
+                0, server.laneFor("update_database"), McpServer.TOOL_QUEUE_WAIT_MS, () -> true);
             boolean tookOver;
             try
             {
-                tookOver = new InterruptibleToolExecutor(server, new GatedDispatcher()).handOff(start, lifetime,
-                    response -> {
-                        answers.add(response);
-                        answeredOn.add(Thread.currentThread());
-                    });
+                tookOver = new InterruptibleToolExecutor(server, new GatedDispatcher()).handOff(start, lifetime);
                 assertFalse("a VirtualMachineError is rethrown: " + failure, failure instanceof Error);
             }
             catch (OutOfMemoryError rethrown)
@@ -301,10 +294,12 @@ public class InterruptibleToolExecutorTest
                 tookOver = false;
             }
             assertFalse(failure.toString(), tookOver);
-            assertEquals(failure.toString(), List.of(TestFrames.error("7", McpConstants.ERROR_INTERNAL,
-                InterruptibleToolExecutor.NOT_RUN)), answers);
-            assertEquals("on the request's own thread", List.of(Thread.currentThread()), answeredOn);
-            assertEquals("the call never owned its responder", List.of(), responder.actions);
+            assertEquals("answered in the transport's normal framing, and not closed: the transport still owns it",
+                List.of(com.ditrix.edt.mcp.server.RecordingResponder.SEND), responder.actions);
+            com.ditrix.edt.mcp.server.ToolAnswers.assertNotRun(responder.lastResponse);
+            assertEquals("under its id", 7, com.google.gson.JsonParser.parseString(responder.lastResponse)
+                .getAsJsonObject().get("id").getAsInt());
+            assertEquals("on the request's own thread", List.of(Thread.currentThread()), responder.threads);
             CountDownLatch drained = new CountDownLatch(1);
             lifetime.requestShutdown(drained::countDown);
             assertEquals("both leases are back: nothing holds the drain", 0, drained.getCount());

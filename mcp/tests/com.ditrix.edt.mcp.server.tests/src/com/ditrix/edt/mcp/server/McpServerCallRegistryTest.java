@@ -8,6 +8,8 @@ package com.ditrix.edt.mcp.server;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static com.ditrix.edt.mcp.server.transport.CancellationSlots.Registration.CANCELLED;
+import static com.ditrix.edt.mcp.server.transport.CancellationSlots.Registration.REGISTERED;
 
 import org.junit.Test;
 
@@ -34,9 +36,10 @@ public class McpServerCallRegistryTest
         McpServer server = new McpServer();
         assertFalse("nothing to cancel yet", server.cancelToolCall("s", 7));
         ActiveToolCall call = call(7);
-        assertFalse("a call cancelled before it arrived must not start", server.registerToolCall("s", call));
+        assertEquals("a call cancelled before it arrived must not start", CANCELLED, server.registerToolCall("s", call));
         assertFalse("registration must not select an outcome itself", call.hasResponded());
-        assertTrue("the mark is consumed: the same id may be used again", server.registerToolCall("s", call(7)));
+        assertEquals("the mark is consumed: the same id may be used again", REGISTERED,
+            server.registerToolCall("s", call(7)));
     }
 
     @Test
@@ -44,10 +47,30 @@ public class McpServerCallRegistryTest
     {
         McpServer server = new McpServer();
         ActiveToolCall call = call("a");
-        assertTrue(server.registerToolCall("s", call));
+        assertEquals(REGISTERED, server.registerToolCall("s", call));
         assertTrue(server.cancelToolCall("s", "a"));
         assertEquals(Outcome.CANCELLED, call.getOutcome());
         assertFalse("a repeated cancellation changes nothing", server.cancelToolCall("s", "a"));
+    }
+
+    @Test
+    public void aCallWhoseOutcomeIsSelectedNoLongerHoldsItsId()
+    {
+        McpServer server = new McpServer();
+        ActiveToolCall answered = call("r");
+        assertEquals(REGISTERED, server.registerToolCall("s", answered));
+        assertEquals("under way: its id is held", CancellationSlots.Registration.DUPLICATE,
+            server.registerToolCall("s", call("r")));
+        assertTrue(answered.select(Outcome.RESULT, "{}"));
+
+        // Its outcome is being written, and its client may read it before the delivery unregisters the call.
+        ActiveToolCall next = call("r");
+        assertEquals("a request reusing the id once the outcome is selected is a new call", REGISTERED,
+            server.registerToolCall("s", next));
+        server.unregisterToolCall("s", answered);
+        assertTrue("unregistering the answered call leaves the new one, which a cancellation reaches",
+            server.cancelToolCall("s", "r"));
+        assertEquals(Outcome.CANCELLED, next.getOutcome());
     }
 
     @Test
@@ -55,7 +78,7 @@ public class McpServerCallRegistryTest
     {
         McpServer server = new McpServer();
         ActiveToolCall call = call(1);
-        assertTrue(server.registerToolCall("s", call));
+        assertEquals(REGISTERED, server.registerToolCall("s", call));
         assertFalse(server.cancelToolCall("other", 1));
         assertFalse(call.hasResponded());
     }
@@ -71,9 +94,9 @@ public class McpServerCallRegistryTest
         String huge = "x".repeat(WireIds.MAX_MARK_ID_CHARS + 1);
         server.cancelToolCall("s", huge);
         assertEquals("no mark keeps an id longer than that", 1, server.cancellationMarkCount());
-        assertTrue(server.registerToolCall("s", call(huge)));
+        assertEquals(REGISTERED, server.registerToolCall("s", call(huge)));
         ActiveToolCall registered = call("y".repeat(WireIds.MAX_MARK_ID_CHARS + 1));
-        assertTrue(server.registerToolCall("s", registered));
+        assertEquals(REGISTERED, server.registerToolCall("s", registered));
         assertTrue("a registered call is still reached",
             server.cancelToolCall("s", "y".repeat(WireIds.MAX_MARK_ID_CHARS + 1)));
         assertTrue(registered.hasResponded());
@@ -87,9 +110,10 @@ public class McpServerCallRegistryTest
         server.clock = () -> now[0];
         server.cancelToolCall("s", 5);
         now[0] += CancellationSlots.MARK_TTL_MS + 1;
-        assertTrue("an expired cancellation must not refuse a later call", server.registerToolCall("s", call(5)));
+        assertEquals("an expired cancellation must not refuse a later call", REGISTERED,
+            server.registerToolCall("s", call(5)));
         server.cancelToolCall("s", 6);
         now[0] += CancellationSlots.MARK_TTL_MS - 1;
-        assertFalse("a live one still does", server.registerToolCall("s", call(6)));
+        assertEquals("a live one still does", CANCELLED, server.registerToolCall("s", call(6)));
     }
 }

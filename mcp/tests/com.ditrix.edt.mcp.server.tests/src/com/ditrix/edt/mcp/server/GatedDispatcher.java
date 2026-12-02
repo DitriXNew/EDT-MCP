@@ -189,16 +189,16 @@ public final class GatedDispatcher extends McpProtocolHandler
     }
 
     /**
-     * Waits for each thread to end, and fails the test for one that does not within 5 s.
+     * Waits for each thread to end, and fails the test for one that does not within {@link Poller#PATIENCE_MS}.
      *
      * @param threads the threads
      */
-    static void awaitEnded(Iterable<Thread> threads) throws InterruptedException
+    public static void awaitEnded(Iterable<Thread> threads) throws InterruptedException
     {
         for (Thread thread : threads)
         {
-            thread.join(5000);
-            assertFalse("worker " + thread.getName() + " did not end", thread.isAlive());
+            thread.join(Poller.PATIENCE_MS);
+            assertFalse("thread " + thread.getName() + " did not end", thread.isAlive());
         }
     }
 }

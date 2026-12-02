@@ -6,15 +6,22 @@
 package com.ditrix.edt.mcp.server.transport;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.ActiveToolCall;
 import com.ditrix.edt.mcp.server.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.McpServer;
+import com.ditrix.edt.mcp.server.ipc.Handshake;
+import com.ditrix.edt.mcp.server.ipc.StdioBootstrap;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
@@ -32,6 +39,40 @@ public final class IpcConnection implements AutoCloseable
     /** Closes the peer; used when a bounded send cannot make room. */
     private final Runnable detach;
     private final InterruptibleToolExecutor executor;
+    /**
+     * Delivers what is selected off a call's worker - a cancellation, a UI signal, a handoff that failed - and the
+     * notice that the tool list changed, on a thread of this connection, in turn. Its calls take no place among the
+     * server's deferred exchanges, so they must not take a thread of its pool either; and the notice is not written by
+     * whoever announced the change ({@link ToolsChangedListeners}). So a client that cancels a stream of calls, or does
+     * not read what is written to it, holds up this thread and its own reader, and no other connection.
+     * <p>
+     * Its queue takes every outcome handed to it, so none is dropped: each belongs to a call of this connection, which
+     * has one outcome. So the queue holds at most one task for each call this connection started and has not delivered
+     * yet, and one notice ({@link #toolsChanged}). The reader starts no call while {@link #UNDELIVERED_OUTCOMES}
+     * outcomes wait ({@link #awaitDeliveryRoom});
+     * that gate stands only before a {@code tools/call}. A cancellation passes it, but adds no task of its own: it
+     * selects the one outcome of a call already started, which a UI signal or a handoff that failed would select
+     * otherwise. The operations already started are bounded by nothing - an IPC call takes no lane. The stdio bridge
+     * keeps no more than {@link StdioBootstrap#MAX_OUTSTANDING} requests outstanding, but a request it relayed a
+     * cancellation for stops counting there while its operation runs on here: each call a client cancels once its
+     * operation began leaves that operation running and frees a place for another call. A client other than the
+     * bridge, which holds the connection's secret, is bounded only by the calls it sends. Only
+     * {@link #deliverOutcome} and {@link #toolsChanged} hand tasks to it.
+     */
+    private final ExecutorService deliveries = DaemonThreads.pool(1, new LinkedBlockingQueue<>(),
+        McpServer.IDLE_DELIVERY_THREAD_S, DaemonThreads.numbered("MCP-IPC-Delivery")); //$NON-NLS-1$
+    /**
+     * How many outcomes of this connection may wait for {@link #deliveries} before its reader holds the next tool
+     * call: the most requests the stdio bridge keeps outstanding. A client that reads its answers takes them as they
+     * are written; one that sends call after call without reading them holds up its own reading, as the bridge does.
+     */
+    public static final int UNDELIVERED_OUTCOMES = StdioBootstrap.MAX_OUTSTANDING;
+    /** Whether a notice of {@link #toolsChanged} is handed to {@link #deliveries} and not yet being written. */
+    private final AtomicBoolean toolsChangedWaiting = new AtomicBoolean();
+    /** Guards {@link #undelivered}; the reader waits on it for room. */
+    private final Object deliveryRoom = new Object();
+    /** Outcomes handed to {@link #deliveries} whose delivery has not ended yet; guarded by {@link #deliveryRoom}. */
+    private int undelivered;
     private final Boolean plainTextMode;
     /** How long a client gets to take the shutdown receipt before its socket is closed. */
     private static final long RECEIPT_TIMEOUT_MILLIS = 5000;
@@ -48,11 +89,10 @@ public final class IpcConnection implements AutoCloseable
      * went away is told nothing - nobody is left to tell - so it is delivered here, which writes nothing.
      */
     private final TrackedCalls calls = new TrackedCalls(
-        call -> ActiveToolCall.handOver(call.select(ActiveToolCall.Outcome.ABORTED, null), call, ActiveToolCall::deliver));
+        call -> ActiveToolCall.handOver(call.selectAbortedSilently(), call, ActiveToolCall::deliver));
     private volatile boolean closed;
     private ClientCapabilities capabilities = ClientCapabilities.ABSENT;
-    private volatile boolean initialized;
-    private boolean initializeReceived;
+    private final Handshake handshake = new Handshake();
 
     public IpcConnection(McpServer server, McpProtocolHandler dispatcher, Consumer<String> sink)
     { this(server, dispatcher, sink, null); }
@@ -76,7 +116,8 @@ public final class IpcConnection implements AutoCloseable
         this.server = server;
         this.lifetime = lifetime;
         this.dispatcher = dispatcher; this.sink = sink; this.detach = detach;
-        this.executor = new InterruptibleToolExecutor(server, dispatcher);
+        this.executor = new InterruptibleToolExecutor(server, dispatcher, InterruptibleToolExecutor.DEFAULT_WORKER_THREADS,
+            this::deliverOutcome);
         this.plainTextMode = plainTextMode;
     }
 
@@ -86,48 +127,39 @@ public final class IpcConnection implements AutoCloseable
         long start = System.nanoTime();
         JsonRpcRequest request = JsonRpcRequest.readValid(frame);
         if (request == null) { send(JsonRpcRequest.refusal(frame)); return; }
-        // In every state of the connection. A host shutdown keeps the answer of its own below. From here a message
-        // without an id is a notification.
-        String refused = McpConstants.METHOD_HOST_SHUTDOWN.equals(request.getMethod()) ? null
-            : request.answerBeforeDispatch();
+        // In every state of the connection, a host shutdown with an id too: a notifications/ method with an id is a
+        // request for a method that does not exist. From here a message without an id is a notification.
+        String refused = request.answerBeforeDispatch();
         if (refused != null) { send(refused); return; }
-        var id = request.idToken();
+        Handshake.Admission admission = handshake.admit(request);
+        if (!admission.passes())
+        {
+            if (admission.answer() != null) { send(admission.answer()); }
+            return;
+        }
         if (McpConstants.METHOD_INITIALIZE.equals(request.getMethod()))
         {
-            if (initializeReceived)
-            { send(JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_ALREADY_INITIALIZED)); return; }
             capabilities = McpProtocolHandler.parseClientCapabilities(request).withPlainTextMode(plainTextMode);
-            initializeReceived = true;
-        }
-        else if (McpConstants.METHOD_INITIALIZED.equals(request.getMethod()))
-        { initialized = initializeReceived; return; }
-        else if (!initialized && !McpConstants.METHOD_PING.equals(request.getMethod()))
-        {
-            if (!request.isNotification()) { send(JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_NOT_INITIALIZED)); }
-            return;
         }
         else if (McpConstants.METHOD_HOST_SHUTDOWN.equals(request.getMethod()))
         {
             // The connection's handshake secret plus this gate are the whole authorization. The
             // answer is immediate: "accepted" means this host is going down and the caller must
             // wait for the exit, "refused" means it keeps running and must NOT be killed.
-            // Stricter than isNotification() on purpose: an explicit "id": null does not start a shutdown either.
-            if (!request.hasIdMember()) {
-                // Answer before starting: the accepted receipt must reach the client before the
-                // host begins closing, and the refused one tells it the process keeps running.
-                boolean accepted = server.hostShutdownArmed();
-                sendBounded(receipt(accepted ? McpConstants.METHOD_HOST_SHUTDOWN_ACCEPTED
-                    : McpConstants.METHOD_HOST_SHUTDOWN_REFUSED, null));
-                server.requestHostShutdown(success -> sendBounded(receipt(
-                    McpConstants.METHOD_HOST_SHUTDOWN_COMPLETE, success)));
-            }
-            else
+            // Stricter than isNotification() on purpose: an explicit "id": null does not start a shutdown, and the
+            // receipt says so - the host keeps running.
+            if (request.hasIdMember())
             {
-                // A request with an id expects a response, and an unanswered id leaves the
-                // client waiting forever. Answer it, without starting anything.
-                send(JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INVALID_REQUEST,
-                    McpConstants.METHOD_HOST_SHUTDOWN + " is a notification; send it without an id."));
+                sendBounded(receipt(McpConstants.METHOD_HOST_SHUTDOWN_REFUSED, null));
+                return;
             }
+            // Answer before starting: the accepted receipt must reach the client before the
+            // host begins closing, and the refused one tells it the process keeps running.
+            boolean accepted = server.hostShutdownArmed();
+            sendBounded(receipt(accepted ? McpConstants.METHOD_HOST_SHUTDOWN_ACCEPTED
+                : McpConstants.METHOD_HOST_SHUTDOWN_REFUSED, null));
+            server.requestHostShutdown(success -> sendBounded(receipt(
+                McpConstants.METHOD_HOST_SHUTDOWN_COMPLETE, success)));
             return;
         }
         // Only a notification cancels: one with an id was answered above as the unknown method it is.
@@ -143,7 +175,11 @@ public final class IpcConnection implements AutoCloseable
             return;
         }
         if (McpConstants.METHOD_TOOLS_CALL.equals(request.getMethod()))
-        { startToolCall(frame, request, start); return; }
+        {
+            awaitDeliveryRoom();
+            startToolCall(frame, request, start);
+            return;
+        }
         // The dispatcher answers nothing but a notification with null.
         String response = dispatcher.processRequest(frame, request, start, capabilities);
         if (response != null) { send(response); }
@@ -158,11 +194,62 @@ public final class IpcConnection implements AutoCloseable
         // Admitted once for both owners: the worker can outlive the response waiter. A connection that is
         // closing refuses the call inside the start, and it never runs.
         executor.handOff(new InterruptibleToolExecutor.Start(responder, frame, request, start, capabilities,
-            this, null, null, calls, 0, null, 0, () -> true), lifetime, this::send);
+            this, null, null, calls, 0, null, 0, () -> true), lifetime);
     }
 
     private void send(String response)
     { synchronized (sink) { if (!closed) { sink.accept(response); } } }
+
+    /**
+     * The delivery executor of this connection's calls ({@link ActiveToolCall#deliveredOn}): hands the delivery to
+     * {@link #deliveries} and counts it among {@link #undelivered} until it has run. Throws only what
+     * {@link #deliveries} throws - after {@link #close}, when nobody is left to tell.
+     *
+     * @param delivery the delivery of one outcome
+     */
+    void deliverOutcome(Runnable delivery)
+    {
+        synchronized (deliveryRoom) { undelivered++; }
+        try
+        {
+            deliveries.execute(() -> {
+                try { delivery.run(); }
+                finally { delivered(); }
+            });
+        }
+        catch (RuntimeException | Error e)
+        {
+            delivered();
+            throw e;
+        }
+    }
+
+    private void delivered()
+    {
+        synchronized (deliveryRoom) { undelivered--; deliveryRoom.notifyAll(); }
+    }
+
+    /**
+     * Holds the reader while {@link #UNDELIVERED_OUTCOMES} outcomes wait to be written, until one is delivered or
+     * the connection closes. The back-pressure of the outcomes this connection delivers off its reader.
+     *
+     * @throws InterruptedIOException when the reader is interrupted while it waits
+     */
+    private void awaitDeliveryRoom() throws InterruptedIOException
+    {
+        synchronized (deliveryRoom)
+        {
+            while (!closed && undelivered >= UNDELIVERED_OUTCOMES)
+            {
+                try { deliveryRoom.wait(); }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                    throw new InterruptedIOException("Interrupted while outcomes of this connection wait to be written"); //$NON-NLS-1$
+                }
+            }
+        }
+    }
 
     /**
      * Sends the shutdown receipt without letting a client that stopped reading hold the shutdown
@@ -197,9 +284,28 @@ public final class IpcConnection implements AutoCloseable
         finally { writer.shutdownNow(); }
     }
 
+    /**
+     * Tells this client that the tool list changed, without waiting for it: the notice is written by
+     * {@link #deliveries}, in turn with this connection's outcomes. A notice handed over and not yet being written
+     * says what a later change would, so a change made meanwhile hands over none: no more than one waits. A write the
+     * socket refuses closes this connection, as a call's answer does. Nothing is said before the handshake ends.
+     */
     public void toolsChanged()
     {
-        if (initialized) { send(JsonRpcResponse.notification(McpConstants.METHOD_TOOLS_LIST_CHANGED, null)); }
+        if (closed || !handshake.initialized() || !toolsChangedWaiting.compareAndSet(false, true)) { return; }
+        try
+        {
+            deliveries.execute(() -> {
+                toolsChangedWaiting.set(false);
+                try { send(JsonRpcResponse.notification(McpConstants.METHOD_TOOLS_LIST_CHANGED, null)); }
+                catch (RuntimeException e) { close(); }
+            });
+        }
+        catch (RejectedExecutionException e)
+        {
+            // Closed meanwhile: nobody is left to tell.
+            toolsChangedWaiting.set(false);
+        }
     }
 
     @Override public void close()
@@ -209,5 +315,8 @@ public final class IpcConnection implements AutoCloseable
         calls.close();
         // No frame of this connection can arrive any more, so its cancellation marks can name nothing.
         server.forgetCancellations(this);
+        // What is queued still runs, and writes nothing to a closed connection; what comes later is ended unanswered.
+        deliveries.shutdown();
+        synchronized (deliveryRoom) { deliveryRoom.notifyAll(); }
     }
 }

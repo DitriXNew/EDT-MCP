@@ -49,6 +49,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.Runnables;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ReferencedTopObjects;
@@ -1316,7 +1317,7 @@ public class RenameMetadataObjectTool implements IMcpTool
         RenameProgress progress = new RenameProgress();
         AtomicReference<String> resultRef = new AtomicReference<>();
 
-        Runnable ended = workEnded == null ? null : onceOnly(workEnded);
+        Runnable ended = workEnded == null ? null : Runnables.once(workEnded);
         BoundedJob.Result result = null;
         try
         {
@@ -1381,24 +1382,6 @@ public class RenameMetadataObjectTool implements IMcpTool
         }
         String answer = resultRef.get();
         return markCompletedMutationError(answer, confirm, progress.getPhase());
-    }
-
-    /**
-     * Wraps the place release so the done notification and a conclusive outcome, which can both
-     * arrive, release it exactly once.
-     *
-     * @param release the place release itself
-     * @return the release to run any number of times, acting on the first call only
-     */
-    static Runnable onceOnly(Runnable release)
-    {
-        AtomicBoolean done = new AtomicBoolean();
-        return () -> {
-            if (done.compareAndSet(false, true))
-            {
-                release.run();
-            }
-        };
     }
 
     /**

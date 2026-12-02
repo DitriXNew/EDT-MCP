@@ -20,12 +20,9 @@ import json
 import uuid
 
 from harness import (
-    MCP_URL, PROTOCOL_VERSION, SESSION_HEADER, answered_while_every_slot_is_held, assert_no_diff, assert_ok, call,
-    close_raw_session, e2e_test, open_raw_session, raw_request, raw_tool_call, rpc_message, _fail,
+    INVALID_REQUEST, MCP_URL, PROTOCOL_VERSION, SESSION_HEADER, answered_while_every_slot_is_held, assert_no_diff,
+    assert_ok, call, close_raw_session, e2e_test, open_raw_session, raw_request, raw_tool_call, rpc_message, _fail,
 )
-
-# JSON-RPC: the answer to a message that is not a valid request.
-INVALID_REQUEST = -32600
 
 
 CLIENT_NAME = "e2e-transport-session"
@@ -229,7 +226,7 @@ def test_a_tool_call_without_an_id_is_refused_and_starts_nothing():
     rows = [rec for rec in (history.structured or {}).get("records") or []
             if marker in (rec.get("requestJson") or "")]
     ran = [rec for rec in rows
-           if rec.get("status") != "error" or "-32600" not in (rec.get("responseJson") or "")]
+           if rec.get("status") != "error" or str(INVALID_REQUEST) not in (rec.get("responseJson") or "")]
     if len(rows) != 1 or ran:
         _fail("a tools/call without an id must be recorded once, as the refusal it got, and must not run: %r" % rows)
     assert_no_diff("a refused call must not mutate the project")

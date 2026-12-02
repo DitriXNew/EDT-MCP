@@ -14,6 +14,8 @@ import com.google.gson.Gson;
 public final class IpcHandshake
 {
     private static final Gson JSON = new Gson();
+    /** EDT's answer to a hello it accepts: the one frame of it, which the client compares byte for byte. */
+    public static final String ACCEPTED = "{\"accepted\":true}";
     private IpcHandshake() { }
     public static String hello(EndpointRegistry.Endpoint endpoint) { return JSON.toJson(endpoint); }
     public static String hello(EndpointRegistry.Endpoint endpoint, Boolean plainTextMode)
@@ -53,6 +55,6 @@ public final class IpcHandshake
     {
         if (endpoint.ipcVersion() != EndpointRegistry.IPC_VERSION) { throw new IOException("Incompatible EDT IPC version"); }
         socket.write(hello(endpoint, plainTextMode));
-        if (!"{\"accepted\":true}".equals(socket.read())) { throw new IOException("EDT IPC handshake refused"); }
+        if (!ACCEPTED.equals(socket.read())) { throw new IOException("EDT IPC handshake refused"); }
     }
 }

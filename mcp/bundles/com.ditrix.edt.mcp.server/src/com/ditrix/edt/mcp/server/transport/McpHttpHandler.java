@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.transport;
 
 import java.io.IOException;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
@@ -20,6 +21,7 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.McpSessionRegistry;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.utils.EdtVersion;
 import com.sun.net.httpserver.HttpExchange;
@@ -52,6 +54,12 @@ import com.sun.net.httpserver.HttpHandler;
  */
 public class McpHttpHandler implements HttpHandler
 {
+    /** What a request from an origin this endpoint does not serve is refused with: 403. */
+    static final String REFUSAL_INVALID_ORIGIN = "Invalid Origin"; //$NON-NLS-1$
+
+    /** What a stream is refused with while every stream thread is taken: 503. */
+    static final String REFUSAL_STREAMS_TAKEN = "Server overloaded"; //$NON-NLS-1$
+
     /**
      * The path a POST body takes through this transport, decided by the PARSED method.
      * <p>
@@ -173,8 +181,8 @@ public class McpHttpHandler implements HttpHandler
         {
             try
             {
-                HttpTransport.sendResponse(exchange, 401, JsonUtils.buildJsonRpcError(
-                    McpConstants.ERROR_INVALID_REQUEST, "Unauthorized", null)); //$NON-NLS-1$
+                HttpTransport.sendResponse(exchange, 401, JsonRpcResponse.errorEnvelope(
+                    null, McpConstants.ERROR_INVALID_REQUEST, "Unauthorized")); //$NON-NLS-1$
             }
             catch (IOException ignored)
             {
@@ -206,8 +214,7 @@ public class McpHttpHandler implements HttpHandler
             {
                 String origin = exchange.getRequestHeaders().getFirst("Origin"); //$NON-NLS-1$
                 Activator.logInfo("Invalid Origin header rejected: " + origin); //$NON-NLS-1$
-                HttpTransport.sendResponse(exchange, 403, JsonUtils.buildJsonRpcError(
-                    McpConstants.ERROR_INVALID_REQUEST, "Invalid Origin", null)); //$NON-NLS-1$
+                refuseOrigin(exchange);
                 return;
             }
 
@@ -242,7 +249,7 @@ public class McpHttpHandler implements HttpHandler
             }
             else
             {
-                HttpTransport.sendResponse(exchange, 405, JsonUtils.buildSimpleError("Method not allowed")); //$NON-NLS-1$
+                HttpTransport.sendResponse(exchange, 405, JsonUtils.buildSimpleError(McpConstants.REFUSAL_METHOD_NOT_ALLOWED));
             }
         }
         catch (IOException e)
@@ -255,8 +262,8 @@ public class McpHttpHandler implements HttpHandler
             Activator.logError("Unexpected error handling MCP request", e); //$NON-NLS-1$
             try
             {
-                HttpTransport.sendResponse(exchange, 500, JsonUtils.buildJsonRpcError(
-                    McpConstants.ERROR_INTERNAL, "Internal server error", null)); //$NON-NLS-1$
+                HttpTransport.sendResponse(exchange, 500, JsonRpcResponse.errorEnvelope(
+                    null, McpConstants.ERROR_INTERNAL, "Internal server error")); //$NON-NLS-1$
             }
             catch (IOException ioe)
             {
@@ -290,19 +297,7 @@ public class McpHttpHandler implements HttpHandler
         ExecutorService sse = server.getSseExecutor();
         if (sse == null || sse.isShutdown())
         {
-            try
-            {
-                HttpTransport.sendResponse(exchange, 503,
-                    JsonUtils.buildSimpleError("Server is shutting down")); //$NON-NLS-1$
-            }
-            catch (IOException e)
-            {
-                // ignore
-            }
-            finally
-            {
-                exchange.close();
-            }
+            refuseStream(exchange, McpConstants.SERVER_STOPPING);
             return;
         }
 
@@ -314,9 +309,7 @@ public class McpHttpHandler implements HttpHandler
                     // Validate Origin and add CORS headers
                     if (!HttpTransport.addCorsHeaders(exchange))
                     {
-                        HttpTransport.sendResponse(exchange, 403,
-                            JsonUtils.buildJsonRpcError(
-                                McpConstants.ERROR_INVALID_REQUEST, "Invalid Origin", null)); //$NON-NLS-1$
+                        refuseOrigin(exchange);
                         return;
                     }
                     handleSseStream(exchange);
@@ -344,20 +337,32 @@ public class McpHttpHandler implements HttpHandler
         }
         catch (RejectedExecutionException e)
         {
-            // SSE pool shutting down
-            try
-            {
-                HttpTransport.sendResponse(exchange, 503,
-                    JsonUtils.buildSimpleError("Server overloaded")); //$NON-NLS-1$
-            }
-            catch (IOException ioe)
-            {
-                // ignore
-            }
-            finally
-            {
-                exchange.close();
-            }
+            // Every stream thread is taken - or the pool was shut down since the check above.
+            refuseStream(exchange, sse.isShutdown() ? McpConstants.SERVER_STOPPING : REFUSAL_STREAMS_TAKEN);
+        }
+    }
+
+    /** Answers a request from an origin this endpoint does not serve: 403, the one refusal of both its paths. */
+    private static void refuseOrigin(HttpExchange exchange) throws IOException
+    {
+        HttpTransport.sendResponse(exchange, 403,
+            JsonRpcResponse.errorEnvelope(null, McpConstants.ERROR_INVALID_REQUEST, REFUSAL_INVALID_ORIGIN));
+    }
+
+    /** Answers a stream that cannot be opened with a 503 carrying {@code reason}, and closes its exchange. */
+    private static void refuseStream(HttpExchange exchange, String reason)
+    {
+        try
+        {
+            HttpTransport.sendResponse(exchange, 503, JsonUtils.buildSimpleError(reason));
+        }
+        catch (IOException e)
+        {
+            // the client is gone
+        }
+        finally
+        {
+            exchange.close();
         }
     }
 
@@ -385,9 +390,9 @@ public class McpHttpHandler implements HttpHandler
         {
             Activator.logInfo("Request body over the " + HttpTransport.MAX_BODY_BYTES //$NON-NLS-1$
                 + "-byte limit rejected with 413"); //$NON-NLS-1$
-            HttpTransport.sendResponse(exchange, 413, JsonUtils.buildJsonRpcError(
-                McpConstants.ERROR_INVALID_REQUEST, "Request body exceeds the " //$NON-NLS-1$
-                    + HttpTransport.MAX_BODY_BYTES + "-byte limit", null)); //$NON-NLS-1$
+            HttpTransport.sendResponse(exchange, 413, JsonRpcResponse.errorEnvelope(
+                null, McpConstants.ERROR_INVALID_REQUEST,
+                String.format(Locale.ROOT, McpConstants.REFUSAL_BODY_TOO_LARGE, HttpTransport.MAX_BODY_BYTES)));
             return false;
         }
 
@@ -465,8 +470,8 @@ public class McpHttpHandler implements HttpHandler
         catch (Exception e)
         {
             Activator.logError("MCP request processing error", e); //$NON-NLS-1$
-            response = JsonUtils.buildJsonRpcError(
-                McpConstants.ERROR_INTERNAL, e.getMessage(), null);
+            response = JsonRpcResponse.errorEnvelope(
+                null, McpConstants.ERROR_INTERNAL, e.getMessage());
         }
 
         if (isInitialize && !JsonUtils.isErrorResponse(response))
@@ -481,10 +486,8 @@ public class McpHttpHandler implements HttpHandler
             issuedSessionId = sessions.create(McpProtocolHandler.parseClientCapabilities(request));
             if (issuedSessionId == null)
             {
-                response = JsonUtils.buildJsonRpcError(McpConstants.ERROR_INTERNAL,
-                    "Session limit reached (" + McpSessionRegistry.MAX_SESSIONS //$NON-NLS-1$
-                        + "); close idle sessions with DELETE /mcp and retry.", //$NON-NLS-1$
-                    request.getId());
+                response = JsonRpcResponse.errorEnvelope(request.getId(), McpConstants.ERROR_INTERNAL,
+                    String.format(Locale.ROOT, McpConstants.REFUSAL_SESSION_LIMIT, McpSessionRegistry.MAX_SESSIONS));
             }
         }
 
@@ -516,7 +519,7 @@ public class McpHttpHandler implements HttpHandler
      * <ol>
      * <li>A headless host that is draining admits nothing: the shutdown result.</li>
      * <li>Otherwise the call is handed over: it takes an execution permit, or waits for one in their queue
-     * and is answered "not started" when it cannot get one (see {@link ToolAdmission}). From then on the
+     * and is answered "not started" when it cannot get one (see {@link ToolLane}). From then on the
      * call owns the exchange and closes it.</li>
      * </ol>
      *
@@ -531,9 +534,9 @@ public class McpHttpHandler implements HttpHandler
         if (!interruptibleExecutor.handOff(new InterruptibleToolExecutor.Start(
             responder(exchange), requestBody, request, startNanos,
             sessionCapabilities, sessionId, null, null, toolCalls, deferredResponseDeadlineMs,
-            server.admissionFor(request.getToolName()), server.getToolQueueWaitMs(),
+            server.laneFor(request.getToolName()), server.getToolQueueWaitMs(),
             () -> sessions.isValid(sessionId)),
-            HeadlessLifetime.current(), response -> responder(exchange).send(response)))
+            HeadlessLifetime.current()))
         {
             return false;
         }
@@ -575,16 +578,15 @@ public class McpHttpHandler implements HttpHandler
         Object requestId = request.getId();
         if (sessionId == null || sessionId.isBlank())
         {
-            HttpTransport.sendResponse(exchange, 400, JsonUtils.buildJsonRpcError(
-                McpConstants.ERROR_INVALID_REQUEST, "Missing " + McpConstants.HEADER_SESSION_ID //$NON-NLS-1$
-                    + " header - call initialize first and send back the id it returns.", requestId)); //$NON-NLS-1$
+            HttpTransport.sendResponse(exchange, 400, JsonRpcResponse.errorEnvelope(
+                requestId, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_MISSING_SESSION));
             return false;
         }
         if (capabilities == null)
         {
-            HttpTransport.sendResponse(exchange, 404, JsonUtils.buildJsonRpcError(
-                McpConstants.ERROR_INVALID_REQUEST, "Unknown or expired session '" + sessionId //$NON-NLS-1$
-                    + "' - call initialize again.", requestId)); //$NON-NLS-1$
+            HttpTransport.sendResponse(exchange, 404, JsonRpcResponse.errorEnvelope(
+                requestId, McpConstants.ERROR_INVALID_REQUEST,
+                String.format(Locale.ROOT, McpConstants.REFUSAL_UNKNOWN_SESSION, sessionId)));
             return false;
         }
         return true;

@@ -3,16 +3,35 @@
 package com.ditrix.edt.mcp.server;
 
 import java.time.Duration;
-import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.utils.DaemonThreads;
 
 /** Connection admission, tool leases and idle expiry share one lock. */
 public final class HeadlessLifetime implements AutoCloseable
 {
     public interface Timer { AutoCloseable schedule(Runnable task, long delayNanos); }
-    public interface Lease extends AutoCloseable { @Override void close(); }
+    public interface Lease extends AutoCloseable
+    {
+        @Override void close();
+
+        /**
+         * Gives a lease back, if there is one: a host without a lifetime - the windowed IDE - hands out none.
+         *
+         * @param lease the lease, or {@code null}
+         */
+        static void release(Lease lease)
+        {
+            if (lease != null)
+            {
+                lease.close();
+            }
+        }
+    }
 
     /** The two independent owners of an admitted IPC call. */
     public record ToolRequest(Lease execution, Lease delivery) { }
@@ -37,9 +56,8 @@ public final class HeadlessLifetime implements AutoCloseable
         if (idle.isNegative()) { throw new IllegalArgumentException("Idle duration must be nonnegative"); }
         idleNanos = idle.toNanos();
         this.shutdown = shutdown;
-        scheduler = timer == null ? Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread thread = new Thread(r, "edt-mcp-headless-idle"); thread.setDaemon(true); return thread;
-        }) : null;
+        scheduler = timer == null
+            ? DaemonThreads.timer(DaemonThreads.named("edt-mcp-headless-idle"), DaemonThreads.IDLE_THREAD_SECONDS) : null;
         this.timer = timer != null ? timer : (task, delay) -> {
             ScheduledFuture<?> future = scheduler.schedule(task, delay, TimeUnit.NANOSECONDS);
             return () -> future.cancel(false);
@@ -52,6 +70,32 @@ public final class HeadlessLifetime implements AutoCloseable
     {
         Activator activator = Activator.getDefault();
         return activator == null ? null : activator.getHeadlessLifetime();
+    }
+
+    /**
+     * The {@link #nestedTool} lease of the work an admitted call starts, from the lifetime there is: the one way such
+     * work asks for it.
+     *
+     * @return the lease, or {@code null} where there is no headless lifetime (see {@link #current()})
+     * @throws RejectedExecutionException with {@link McpConstants#HOST_SHUTTING_DOWN} when the drain admits nothing
+     */
+    public static Lease nestedToolOrRefuse()
+    {
+        return nestedToolOrRefuse(current());
+    }
+
+    /**
+     * {@link #nestedToolOrRefuse()} of a given lifetime.
+     *
+     * @param lifetime the lifetime, or {@code null} for none
+     * @return the lease, or {@code null} for no lifetime
+     * @throws RejectedExecutionException with {@link McpConstants#HOST_SHUTTING_DOWN} when the drain admits nothing
+     */
+    public static Lease nestedToolOrRefuse(HeadlessLifetime lifetime)
+    {
+        Lease lease = lifetime == null ? null : lifetime.nestedTool();
+        if (lifetime != null && lease == null) { throw new RejectedExecutionException(McpConstants.HOST_SHUTTING_DOWN); }
+        return lease;
     }
 
     /** Whether shutdown has stopped admitting new operations. */

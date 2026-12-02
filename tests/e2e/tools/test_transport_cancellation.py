@@ -173,7 +173,7 @@ def test_a_call_beyond_every_slot_waits_and_then_runs():
 
 @e2e_test(tool="_transport_cancellation", kind="read")
 def test_list_projects_answers_while_every_slot_is_busy():
-    """list_projects has slots of its own (McpServer.LIST_PROJECTS_PERMITS): with all EXECUTION_SLOTS busy it
+    """list_projects has slots of its own (McpServer.LIST_PROJECTS_SLOTS): with all EXECUTION_SLOTS busy it
     is answered at once, not after a holder ends. That is what lets the Multi-EDT proxy see the projects of
     a busy EDT and route a call to it."""
     answered_while_every_slot_is_held("list_projects", CLIENT_NAME)

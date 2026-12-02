@@ -108,8 +108,22 @@ public class McpProtocolDialogNoticeTest
     {
         JsonObject error = JsonParser.parseString(call("notice_probe", "", NOTICE, true)).getAsJsonObject()
             .getAsJsonObject("error");
-        assertEquals("tool exploded\n" + NOTICE, error.get("message").getAsString());
+        assertEquals(EXPLODED + "\n" + NOTICE, error.get("message").getAsString());
         assertEquals(-32603, error.get("code").getAsInt());
+    }
+
+    /** What a call whose tool threw "tool exploded" is told: the one answer to a failure after dispatch. */
+    private static final String EXPLODED = McpConstants.EXECUTION_FAILED + " Cause: tool exploded";
+
+    @Test
+    public void aToolThatThrowsIsToldItsOutcomeIsUnknownAsEveryFailureAfterTheOperationBegan()
+    {
+        // The tool began and then threw: it may have changed something, so the answer must not read as a plain error.
+        JsonObject error = JsonParser.parseString(call("notice_probe", "", null, true)).getAsJsonObject()
+            .getAsJsonObject("error");
+        assertEquals(McpConstants.ERROR_INTERNAL, error.get("code").getAsInt());
+        assertEquals(EXPLODED, error.get("message").getAsString());
+        com.ditrix.edt.mcp.server.ToolAnswers.assertOutcomeUnknown(error.get("message").getAsString());
     }
 
     @Test
@@ -182,7 +196,7 @@ public class McpProtocolDialogNoticeTest
     {
         String response = McpProtocolHandler.appendDialogNotice(
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603}}", NOTICE);
-        assertEquals("Tool call failed\n" + NOTICE, JsonParser.parseString(response).getAsJsonObject()
+        assertEquals(McpConstants.UNKNOWN_ERROR + "\n" + NOTICE, JsonParser.parseString(response).getAsJsonObject()
             .getAsJsonObject("error").get("message").getAsString());
     }
 }

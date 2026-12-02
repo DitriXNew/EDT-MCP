@@ -49,6 +49,15 @@ public final class OutputSizeGuard
             + "'modulePath' or 'fqn', a tighter line range, or request fewer " //$NON-NLS-1$
             + "objects/sections so the response stays under the size cap."; //$NON-NLS-1$
 
+    /**
+     * The notice a cut text ends with: a format of the budget and of the full size in characters, and of what the
+     * agent can do for the whole of it. The Multi-EDT proxy ends a text it cuts with the same notice, declared alike;
+     * its MirroredSourcesTest compares the two.
+     */
+    public static final String TRUNCATION_NOTICE = "\n\n---\n[OUTPUT TRUNCATED] This result exceeded the maximum output " //$NON-NLS-1$
+        + "size of %d characters (full size was %d characters); it was cut to fit. " //$NON-NLS-1$
+        + "Narrow the result and call again: %s"; //$NON-NLS-1$
+
     private OutputSizeGuard()
     {
         // Utility class - no instantiation
@@ -136,10 +145,6 @@ public final class OutputSizeGuard
 
     private static String buildTruncationNotice(int originalLength, int budget, String narrowingAdvice)
     {
-        return "\n\n---\n" //$NON-NLS-1$
-            + "[OUTPUT TRUNCATED] This result exceeded the maximum output size of " //$NON-NLS-1$
-            + budget + " characters (full size was " + originalLength //$NON-NLS-1$
-            + " characters); it was cut to fit. Narrow the result and call again: " //$NON-NLS-1$
-            + narrowingAdvice;
+        return String.format(java.util.Locale.ROOT, TRUNCATION_NOTICE, budget, originalLength, narrowingAdvice);
     }
 }

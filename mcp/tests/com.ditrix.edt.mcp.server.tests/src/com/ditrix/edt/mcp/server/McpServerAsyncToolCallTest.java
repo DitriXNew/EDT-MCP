@@ -10,7 +10,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
-import static com.ditrix.edt.mcp.server.McpServer.TOOL_EXECUTION_PERMITS;
+import static com.ditrix.edt.mcp.server.McpServer.EXECUTION_SLOTS;
 import static com.ditrix.edt.mcp.server.McpServer.TOOL_QUEUE_LIMIT;
 import static com.ditrix.edt.mcp.server.Hooked.await;
 import static com.ditrix.edt.mcp.server.Poller.waitUntil;
@@ -36,7 +36,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import org.junit.After;
-import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -49,7 +48,10 @@ import com.ditrix.edt.mcp.server.protocol.WireIds;
 import com.ditrix.edt.mcp.server.tools.impl.CancelJobTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetServerStatusTool;
 import com.ditrix.edt.mcp.server.tools.impl.ListProjectsTool;
-import com.ditrix.edt.mcp.server.transport.ToolAdmission;
+import com.ditrix.edt.mcp.server.transport.CancellationSlots;
+import com.ditrix.edt.mcp.server.transport.InterruptibleToolExecutor;
+import com.ditrix.edt.mcp.server.transport.ToolCallResponder;
+import com.ditrix.edt.mcp.server.transport.ToolLane;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -119,7 +121,7 @@ public class McpServerAsyncToolCallTest
         CompletableFuture<HttpResponse<String>> list = null;
         CompletableFuture<HttpResponse<String>> realCancel = null;
         long started = System.nanoTime();
-        for (int i = TOOL_EXECUTION_PERMITS + 1; i <= TOOL_EXECUTION_PERMITS + TOOL_QUEUE_LIMIT; i++)
+        for (int i = EXECUTION_SLOTS + 1; i <= EXECUTION_SLOTS + TOOL_QUEUE_LIMIT; i++)
         {
             burst.add(post(server, toolCall("a-" + i), session, false));
             if (i % 6 == 0)
@@ -146,49 +148,49 @@ public class McpServerAsyncToolCallTest
             Duration.ofNanos(System.nanoTime() - started).compareTo(PROMPT.multipliedBy(2)) < 0);
 
         // All 42 wait: none got a 503, none reached the tool.
-        waitUntil("the queue is full", () -> server.admissionFor(PROBE_TOOL).queued() == TOOL_QUEUE_LIMIT);
+        waitUntil("the queue is full", () -> server.laneFor(PROBE_TOOL).queued() == TOOL_QUEUE_LIMIT);
         for (CompletableFuture<HttpResponse<String>> waiting : burst)
         {
             assertFalse("a queued call waits", waiting.isDone());
         }
         // The 51st finds the queue full: a tool result, at once, that says it was not started.
-        String overflowId = "a-" + (TOOL_EXECUTION_PERMITS + TOOL_QUEUE_LIMIT + 1);
+        String overflowId = "a-" + (EXECUTION_SLOTS + TOOL_QUEUE_LIMIT + 1);
         HttpResponse<String> overflow = post(server, toolCall(overflowId), session, false).get(PROMPT.toMillis(),
             TimeUnit.MILLISECONDS);
         assertNotStarted(overflow, overflowId, "already waiting");
-        assertEquals("a refused or queued call never reaches the tool", TOOL_EXECUTION_PERMITS, probe.entered.get());
+        assertEquals("a refused or queued call never reaches the tool", EXECUTION_SLOTS, probe.entered.get());
         assertEmpty202(held.get(0).get(5, TimeUnit.SECONDS));
-        for (int i = 1; i < TOOL_EXECUTION_PERMITS; i++)
+        for (int i = 1; i < EXECUTION_SLOTS; i++)
         {
             assertFalse("the other latched calls still run", held.get(i).isDone());
         }
 
         // As the operations return, the queued calls take their permits and run.
         probe.releaseAll();
-        for (int i = 1; i < TOOL_EXECUTION_PERMITS; i++)
+        for (int i = 1; i < EXECUTION_SLOTS; i++)
         {
             assertResult(held.get(i).get(5, TimeUnit.SECONDS), "a-" + (i + 1), false);
         }
         for (int i = 0; i < burst.size(); i++)
         {
-            assertResult(burst.get(i).get(10, TimeUnit.SECONDS), "a-" + (i + TOOL_EXECUTION_PERMITS + 1), false);
+            assertResult(burst.get(i).get(10, TimeUnit.SECONDS), "a-" + (i + EXECUTION_SLOTS + 1), false);
         }
-        assertEquals(TOOL_EXECUTION_PERMITS + TOOL_QUEUE_LIMIT, probe.entered.get());
+        assertEquals(EXECUTION_SLOTS + TOOL_QUEUE_LIMIT, probe.entered.get());
         assertFalse("the call refused at the full queue never ran", probe.order.contains(overflowId));
-        waitUntil("permits recover", () -> server.admissionFor(PROBE_TOOL).availablePermits() == TOOL_EXECUTION_PERMITS);
-        assertEquals(0, server.admissionFor(PROBE_TOOL).queued());
+        waitUntil("permits recover", () -> server.laneFor(PROBE_TOOL).availablePermits() == EXECUTION_SLOTS);
+        assertEquals(0, server.laneFor(PROBE_TOOL).queued());
     }
 
     @Test
     public void ordinaryCallsBeyondTheirSlotsWaitInOrderAndOnePastTheirQueueIsNotStarted() throws Exception
     {
-        assertALaneOfItsOwn(PROBE_TOOL, TOOL_EXECUTION_PERMITS, TOOL_QUEUE_LIMIT, "already waiting");
+        assertALaneOfItsOwn(PROBE_TOOL, EXECUTION_SLOTS, TOOL_QUEUE_LIMIT, "already waiting");
     }
 
     @Test
     public void aWaitingOrdinaryCallIsEndedByCancellationDeleteAndStopAndNeverStarts() throws Exception
     {
-        assertAWaitingCallOfALaneIsEndedByCancellationDeleteAndStop(PROBE_TOOL, TOOL_EXECUTION_PERMITS);
+        assertAWaitingCallOfALaneIsEndedByCancellationDeleteAndStop(PROBE_TOOL, EXECUTION_SLOTS);
     }
 
     @Test
@@ -200,26 +202,26 @@ public class McpServerAsyncToolCallTest
         McpServer racing = hooked;
         hooked.deliversInline = true;
         hooked.afterRegistration = (owner, call, registered) -> {
-            if (registered && afterSlots("e-").equals(String.valueOf(call.getRequestId())))
+            if (registered == CancellationSlots.Registration.REGISTERED && afterSlots("e-").equals(String.valueOf(call.getRequestId())))
             {
                 racing.cancelToolCall(owner, call.getRequestId());
             }
         };
         String racingSession = hooked.session;
         fillSlots(racing, racingSession, "e-");
-        int timers = racing.scheduledTimers(); // the 570 s deadlines of the 8 running calls
+        int timers = racing.scheduledTimers(); // the deadlines of the EXECUTION_SLOTS running calls
 
         assertEmpty202(post(racing, toolCall(afterSlots("e-")), racingSession, false).get(2, TimeUnit.SECONDS));
         // The empty 202 went out from inside the registration; look once the request's thread is past the admission.
         awaitRequestsHandled(racing);
-        assertEquals("no dead call keeps a place in the queue", 0, racing.admissionFor(PROBE_TOOL).queued());
+        assertEquals("no dead call keeps a place in the queue", 0, racing.laneFor(PROBE_TOOL).queued());
         assertEquals("nor a 30 s wait timer that would keep the call and its request body", timers,
             racing.scheduledTimers());
-        assertEquals("nor does the endpoint keep tracking it: only the 8 running calls", TOOL_EXECUTION_PERMITS,
+        assertEquals("nor does the endpoint keep tracking it: only the running calls", EXECUTION_SLOTS,
             racing.getDeferredHttpCalls().size());
 
         probe.releaseAll();
-        waitUntil("permits recover", () -> racing.admissionFor(PROBE_TOOL).availablePermits() == TOOL_EXECUTION_PERMITS);
+        waitUntil("permits recover", () -> racing.laneFor(PROBE_TOOL).availablePermits() == EXECUTION_SLOTS);
         assertFalse(probe.order.contains(afterSlots("e-")));
     }
 
@@ -234,15 +236,15 @@ public class McpServerAsyncToolCallTest
         hooked.deliversInline = true;
         hooked.atQueueWait = () -> racing.cancelToolCall(racingSession, afterSlots("f-"));
         fillSlots(racing, racingSession, "f-");
-        int timers = racing.scheduledTimers(); // the 570 s deadlines of the 8 running calls
+        int timers = racing.scheduledTimers(); // the deadlines of the EXECUTION_SLOTS running calls
 
         assertEmpty202(post(racing, toolCall(afterSlots("f-")), racingSession, false).get(2, TimeUnit.SECONDS));
         awaitRequestsHandled(racing);
-        assertEquals(0, racing.admissionFor(PROBE_TOOL).queued());
+        assertEquals(0, racing.laneFor(PROBE_TOOL).queued());
         assertEquals("the wait timer of the ended call is gone", timers, racing.scheduledTimers());
 
         probe.releaseAll();
-        waitUntil("permits recover", () -> racing.admissionFor(PROBE_TOOL).availablePermits() == TOOL_EXECUTION_PERMITS);
+        waitUntil("permits recover", () -> racing.laneFor(PROBE_TOOL).availablePermits() == EXECUTION_SLOTS);
         assertFalse(probe.order.contains(afterSlots("f-")));
     }
 
@@ -256,14 +258,14 @@ public class McpServerAsyncToolCallTest
         String racingSession = hooked.session;
         hooked.atQueueWait = () -> {
             probe.gate("h-1").release(1);
-            awaitQuietly(() -> probe.entered.get() == TOOL_EXECUTION_PERMITS + 1);
+            awaitQuietly(() -> probe.entered.get() == EXECUTION_SLOTS + 1);
         };
         probe.gate("h-1");
         List<CompletableFuture<HttpResponse<String>>> held = fillSlots(racing, racingSession, "h-");
-        int timers = racing.scheduledTimers(); // the 570 s deadlines of the 8 running calls
+        int timers = racing.scheduledTimers(); // the deadlines of the EXECUTION_SLOTS running calls
 
         CompletableFuture<HttpResponse<String>> ninth = post(racing, toolCall(afterSlots("h-")), racingSession, false);
-        waitUntil("the 9th call was launched", () -> probe.entered.get() == TOOL_EXECUTION_PERMITS + 1);
+        waitUntil("the 9th call was launched", () -> probe.entered.get() == EXECUTION_SLOTS + 1);
         assertResult(held.get(0).get(5, TimeUnit.SECONDS), "h-1", false);
         // One deadline went with the first call and one came with the 9th; its wait timer must be gone.
         waitUntil("no timer is left for the launched call", () -> racing.scheduledTimers() == timers);
@@ -287,9 +289,9 @@ public class McpServerAsyncToolCallTest
         HttpResponse<String> response = post(noWaitTimer, toolCall(afterSlots("j-")), noTimerSession, false).get(5, TimeUnit.SECONDS);
         assertNotStarted(response, afterSlots("j-"), "its wait for one could not be timed");
         assertFalse(response.body(), response.body().contains("waited"));
-        assertEquals(0, noWaitTimer.admissionFor(PROBE_TOOL).queued());
+        assertEquals(0, noWaitTimer.laneFor(PROBE_TOOL).queued());
         waitUntil("its deadline went with its outcome", () -> noWaitTimer.scheduledTimers() == timers);
-        assertEquals(TOOL_EXECUTION_PERMITS, probe.entered.get());
+        assertEquals(EXECUTION_SLOTS, probe.entered.get());
     }
 
     @Test
@@ -302,8 +304,7 @@ public class McpServerAsyncToolCallTest
         assertEquals(1, probe.entered.get());
         // A failure after the dispatch must not invite repeating a write.
         ToolAnswers.assertOutcomeUnknown(answer.body());
-        assertTrue(answer.body(), answer.body().contains(
-            com.ditrix.edt.mcp.server.transport.InterruptibleToolExecutor.EXECUTION_FAILED));
+        assertTrue(answer.body(), answer.body().contains(McpConstants.EXECUTION_FAILED));
     }
 
     @Test
@@ -368,7 +369,7 @@ public class McpServerAsyncToolCallTest
         assertEquals("it is not handed over as a tool call: no slot, no queue, no deferred exchange", 0, handedOver.get());
         assertTrue("refused as the invalid request it is: " + answer.body(), answer.body().contains(String.valueOf(McpConstants.ERROR_INVALID_REQUEST)));
         assertEquals("the tool never ran", 0, probe.entered.get());
-        assertEquals(TOOL_EXECUTION_PERMITS, counting.admissionFor(PROBE_TOOL).availablePermits());
+        assertEquals(EXECUTION_SLOTS, counting.laneFor(PROBE_TOOL).availablePermits());
     }
 
     @Test
@@ -376,7 +377,7 @@ public class McpServerAsyncToolCallTest
     {
         fillSlots(server, session, "m-");
         CompletableFuture<HttpResponse<String>> waiting = post(server, toolCall(afterSlots("m-")), session, false);
-        waitUntil("the next call waits", () -> server.admissionFor(PROBE_TOOL).queued() == 1);
+        waitUntil("the next call waits", () -> server.laneFor(PROBE_TOOL).queued() == 1);
 
         // The plain-text endpoint keeps its own sessions: this id is not one of them, so it closes nothing.
         HttpRequest foreign = HttpRequest.newBuilder(
@@ -384,7 +385,7 @@ public class McpServerAsyncToolCallTest
             .header(McpConstants.HEADER_SESSION_ID, session).DELETE().build();
         assertEquals(200, client.send(foreign, HttpResponse.BodyHandlers.ofString()).statusCode());
         assertFalse("a DELETE that closed no session ends no call",
-            Poller.sees(() -> server.admissionFor(PROBE_TOOL).queued() != 1 || waiting.isDone(), 300));
+            Poller.sees(() -> server.laneFor(PROBE_TOOL).queued() != 1 || waiting.isDone(), 300));
 
         assertEquals(200, send(server, "DELETE", null, session).get(5, TimeUnit.SECONDS).statusCode());
         assertEmpty202(waiting.get(5, TimeUnit.SECONDS));
@@ -403,7 +404,7 @@ public class McpServerAsyncToolCallTest
         assertEquals(200, send(failing, "DELETE", null, failingSession).get(5, TimeUnit.SECONDS).statusCode());
         hooked.sweepFails.set(true);
         hooked.proceed.countDown();
-        waitUntil("the call was handed over", () -> ninth.isDone() || failing.admissionFor(PROBE_TOOL).queued() == 1);
+        waitUntil("the call was handed over", () -> ninth.isDone() || failing.laneFor(PROBE_TOOL).queued() == 1);
 
         // The call owns its exchange now: what fails on the handler's thread afterwards is not answered on it.
         assertFalse("the handler wrote on an exchange it had handed over",
@@ -445,30 +446,21 @@ public class McpServerAsyncToolCallTest
         {
             reserved++;
         }
-        List<org.eclipse.core.runtime.IStatus> logged = new java.util.concurrent.CopyOnWriteArrayList<>();
-        org.eclipse.core.runtime.ILogListener listener = (status, plugin) -> {
-            // Every request is logged as received; what a second write on the exchange would log is anything else.
-            if (Activator.PLUGIN_ID.equals(status.getPlugin()) && !status.getMessage().startsWith("MCP request received"))
-            {
-                logged.add(status);
-            }
-        };
-        org.eclipse.core.runtime.Platform.addLogListener(listener);
-        try
+        // Every request is logged as received; what a second write on the exchange would log is anything else.
+        try (PluginLog logged = PluginLog.of(status -> !status.getMessage().startsWith("MCP request received")))
         {
             assertEquals(McpServer.DEFERRED_EXCHANGE_LIMIT, reserved);
             HttpResponse<String> answer = post(server, toolCall("b-1"), session, false).get(5, TimeUnit.SECONDS);
-            assertNotStarted(answer, "b-1", "EDT is still answering too many earlier tool calls");
+            assertNotStarted(answer, "b-1", InterruptibleToolExecutor.TOO_MANY_EARLIER_CALLS);
             awaitRequestsHandled(server);
             assertEquals("the tool never ran", 0, probe.entered.get());
             assertEquals("answered by its own request: nothing was left to be delivered later", 0,
                 server.freeDeferredExchanges());
             assertEquals(0, server.registeredCallCount());
-            assertEquals("the handler did not write to the exchange the call answered on: " + logged, List.of(), logged);
+            assertEquals("the handler did not write to the exchange the call answered on", List.of(), logged.records());
         }
         finally
         {
-            org.eclipse.core.runtime.Platform.removeLogListener(listener);
             for (int i = 0; i < reserved; i++)
             {
                 server.releaseDeferredExchange();
@@ -479,6 +471,36 @@ public class McpServerAsyncToolCallTest
             "p-1");
     }
 
+    @Test
+    public void aCallRepeatingTheIdOfOneUnderWayIsRefusedAsSuchPastTheBoundOnDeferredExchangesToo() throws Exception
+    {
+        CompletableFuture<HttpResponse<String>> first = post(server, toolCall("d-1"), session, false);
+        waitUntil("the first call runs", () -> probe.entered.get() == 1);
+        int reserved = 0;
+        while (server.reserveDeferredExchange())
+        {
+            reserved++;
+        }
+        try
+        {
+            HttpResponse<String> repeated = post(server, toolCall("d-1"), session, false).get(5, TimeUnit.SECONDS);
+            assertEquals(repeated.body(), 200, repeated.statusCode());
+            assertEquals("a request JSON-RPC does not allow, whatever room is left",
+                JsonParser.parseString(TestFrames.error(TestFrames.quoted("d-1"), McpConstants.ERROR_INVALID_REQUEST,
+                    McpConstants.REFUSAL_DUPLICATE_ID)), JsonParser.parseString(repeated.body()));
+            assertEquals("the refused request never ran", 1, probe.entered.get());
+        }
+        finally
+        {
+            for (int i = 0; i < reserved; i++)
+            {
+                server.releaseDeferredExchange();
+            }
+        }
+        probe.release.release();
+        assertResult(first.get(5, TimeUnit.SECONDS), "d-1", false);
+    }
+
     // ---------------------------------------------------------------- list_projects and the control tools have slots of their own
 
     @Test
@@ -486,7 +508,7 @@ public class McpServerAsyncToolCallTest
     {
         fillSlots(server, session, "n-");
         CompletableFuture<HttpResponse<String>> ordinary = post(server, toolCall(afterSlots("n-")), session, false);
-        waitUntil("an ordinary call waits for a slot", () -> server.admissionFor(PROBE_TOOL).queued() == 1);
+        waitUntil("an ordinary call waits for a slot", () -> server.laneFor(PROBE_TOOL).queued() == 1);
 
         // The Multi-EDT proxy asks a busy EDT for its projects to route to it at all, and an agent needs the tools
         // that inspect or end stuck work when every slot is stuck: none of them may wait in the queue of the
@@ -498,26 +520,26 @@ public class McpServerAsyncToolCallTest
         {
             String id = "own-" + tool;
             CompletableFuture<HttpResponse<String>> answer = post(server, callOf(tool, id), session, false);
-            assertTrue(tool + " must be answered while the 8 operations still run", Poller.sees(answer::isDone, 3000));
+            assertTrue(tool + " must be answered while the operations still hold every execution slot", Poller.sees(answer::isDone, 3000));
             assertResult(answer.get(), id, false);
         }
         assertFalse("the ordinary call still waits", ordinary.isDone());
-        assertEquals(1, server.admissionFor(PROBE_TOOL).queued());
-        assertEquals("they took none of the execution slots", TOOL_EXECUTION_PERMITS + ownSlots.size(),
+        assertEquals(1, server.laneFor(PROBE_TOOL).queued());
+        assertEquals("they took none of the execution slots", EXECUTION_SLOTS + ownSlots.size(),
             probe.entered.get());
     }
 
     @Test
     public void listProjectsCallsBeyondTheirSlotsWaitInOrderAndOnePastTheirQueueIsNotStarted() throws Exception
     {
-        assertALaneOfItsOwn(ListProjectsTool.NAME, McpServer.LIST_PROJECTS_PERMITS, McpServer.LIST_PROJECTS_QUEUE_LIMIT,
+        assertALaneOfItsOwn(ListProjectsTool.NAME, McpServer.LIST_PROJECTS_SLOTS, McpServer.LIST_PROJECTS_QUEUE_LIMIT,
             "slots for list_projects are taken");
     }
 
     @Test
     public void controlCallsBeyondTheirSlotsWaitInOrderAndOnePastTheirQueueIsNotStarted() throws Exception
     {
-        assertALaneOfItsOwn(GetServerStatusTool.NAME, McpServer.CONTROL_PERMITS, McpServer.CONTROL_QUEUE_LIMIT,
+        assertALaneOfItsOwn(GetServerStatusTool.NAME, McpServer.CONTROL_SLOTS, McpServer.CONTROL_QUEUE_LIMIT,
             "control slots are taken");
     }
 
@@ -525,13 +547,13 @@ public class McpServerAsyncToolCallTest
     public void aWaitingListProjectsCallIsEndedByCancellationDeleteAndStopAndNeverStarts() throws Exception
     {
         assertAWaitingCallOfALaneIsEndedByCancellationDeleteAndStop(ListProjectsTool.NAME,
-            McpServer.LIST_PROJECTS_PERMITS);
+            McpServer.LIST_PROJECTS_SLOTS);
     }
 
     @Test
     public void aWaitingControlCallIsEndedByCancellationDeleteAndStopAndNeverStarts() throws Exception
     {
-        assertAWaitingCallOfALaneIsEndedByCancellationDeleteAndStop(CancelJobTool.NAME, McpServer.CONTROL_PERMITS);
+        assertAWaitingCallOfALaneIsEndedByCancellationDeleteAndStop(CancelJobTool.NAME, McpServer.CONTROL_SLOTS);
     }
 
     /**
@@ -543,7 +565,7 @@ public class McpServerAsyncToolCallTest
      */
     private void assertALaneOfItsOwn(String tool, int permits, int queueLimit, String why) throws Exception
     {
-        var lane = server.admissionFor(tool);
+        var lane = server.laneFor(tool);
         Semaphore gate = probe.gate("lane-");
         List<CompletableFuture<HttpResponse<String>>> calls = fillSlots(server, session, tool, permits, "lane-run-");
         List<String> expected = new ArrayList<>();
@@ -556,10 +578,10 @@ public class McpServerAsyncToolCallTest
         }
         assertNotStarted(post(server, callOf(tool, "lane-past"), session, false).get(5, TimeUnit.SECONDS),
             "lane-past", why);
-        if (lane != server.admissionFor(PROBE_TOOL))
+        if (lane != server.laneFor(PROBE_TOOL))
         {
-            assertEquals("the lane's queue never touched the execution slots", TOOL_EXECUTION_PERMITS,
-                server.admissionFor(PROBE_TOOL).availablePermits());
+            assertEquals("the lane's queue never touched the execution slots", EXECUTION_SLOTS,
+                server.laneFor(PROBE_TOOL).availablePermits());
 
             // An ordinary call is not held up by a full lane.
             probe.gate("o-").release(1);
@@ -598,7 +620,7 @@ public class McpServerAsyncToolCallTest
     /** A call waiting in a lane of its own is ended by a cancellation, a DELETE and the server's stop, and never starts. */
     private void assertAWaitingCallOfALaneIsEndedByCancellationDeleteAndStop(String tool, int permits) throws Exception
     {
-        var lane = server.admissionFor(tool);
+        var lane = server.laneFor(tool);
         probe.gate("lane-");
         fillSlots(server, session, tool, permits, "lane-run-");
 
@@ -625,7 +647,7 @@ public class McpServerAsyncToolCallTest
         assertEquals("none of the waiting calls started", permits, probe.entered.get());
         probe.gate("lane-").release(10);
         waitUntil("the lane's permits are back", () -> lane.availablePermits() == permits);
-        assertEquals(TOOL_EXECUTION_PERMITS, server.admissionFor(PROBE_TOOL).availablePermits());
+        assertEquals(EXECUTION_SLOTS, server.laneFor(PROBE_TOOL).availablePermits());
         assertEquals(permits, probe.entered.get());
     }
 
@@ -668,13 +690,13 @@ public class McpServerAsyncToolCallTest
         assertEquals(200, send(held, "DELETE", null, heldSession).get(5, TimeUnit.SECONDS).statusCode());
         hooked.proceed.countDown();
         waitUntil("the 9th call got past its registration",
-            () -> ninth.isDone() || held.admissionFor(PROBE_TOOL).queued() == 1);
+            () -> ninth.isDone() || held.laneFor(PROBE_TOOL).queued() == 1);
 
         probe.gate("k-1").release(1);
-        waitUntil("a permit freed", () -> probe.entered.get() == TOOL_EXECUTION_PERMITS + 1 || held.admissionFor(PROBE_TOOL).availablePermits() == 1);
-        assertEquals("a call of a closed session that only waits must never start", TOOL_EXECUTION_PERMITS, probe.entered.get());
+        waitUntil("a permit freed", () -> probe.entered.get() == EXECUTION_SLOTS + 1 || held.laneFor(PROBE_TOOL).availablePermits() == 1);
+        assertEquals("a call of a closed session that only waits must never start", EXECUTION_SLOTS, probe.entered.get());
         assertEmpty202(ninth.get(5, TimeUnit.SECONDS));
-        assertEquals(0, held.admissionFor(PROBE_TOOL).queued());
+        assertEquals(0, held.laneFor(PROBE_TOOL).queued());
     }
 
     @Test
@@ -682,13 +704,13 @@ public class McpServerAsyncToolCallTest
     {
         Hooked hooked = hookedServer(afterSlots("m-"));
         McpServer held = hooked;
-        ToolAdmission permits = held.admissionFor(PROBE_TOOL);
+        ToolLane permits = held.laneFor(PROBE_TOOL);
         probe.gate("m-1");
         fillSlots(held, hooked.session, "m-");
         // A permit frees while the 9th is in the queue and before its handler gets to sweep the closed session.
         hooked.atQueueWait = () -> {
             probe.gate("m-1").release(1);
-            awaitQuietly(() -> probe.entered.get() == TOOL_EXECUTION_PERMITS + 1 || permits.availablePermits() == 1);
+            awaitQuietly(() -> probe.entered.get() == EXECUTION_SLOTS + 1 || permits.availablePermits() == 1);
         };
 
         // The 9th passed its session lookup; the session is closed before the call reaches the queue.
@@ -696,8 +718,8 @@ public class McpServerAsyncToolCallTest
         await(hooked.atRegistration);
         assertEquals(200, send(held, "DELETE", null, hooked.session).get(5, TimeUnit.SECONDS).statusCode());
         hooked.proceed.countDown();
-        waitUntil("the 9th was answered or started", () -> ninth.isDone() || probe.entered.get() == TOOL_EXECUTION_PERMITS + 1);
-        assertEquals("a call of a session closed before it queued must never start", TOOL_EXECUTION_PERMITS,
+        waitUntil("the 9th was answered or started", () -> ninth.isDone() || probe.entered.get() == EXECUTION_SLOTS + 1);
+        assertEquals("a call of a session closed before it queued must never start", EXECUTION_SLOTS,
             probe.entered.get());
         assertEmpty202(ninth.get(5, TimeUnit.SECONDS));
         waitUntil("the permit it was handed went on", () -> permits.availablePermits() == 1);
@@ -715,12 +737,12 @@ public class McpServerAsyncToolCallTest
 
         HttpResponse<String> response = post(quick, toolCall(afterSlots("t-")), quickSession, true).get(5, TimeUnit.SECONDS);
         assertNotStarted(response, afterSlots("t-"), "waited");
-        assertEquals("it left the queue", 0, quick.admissionFor(PROBE_TOOL).queued());
+        assertEquals("it left the queue", 0, quick.laneFor(PROBE_TOOL).queued());
 
         probe.releaseAll();
-        waitUntil("permits recover", () -> quick.admissionFor(PROBE_TOOL).availablePermits() == TOOL_EXECUTION_PERMITS);
+        waitUntil("permits recover", () -> quick.laneFor(PROBE_TOOL).availablePermits() == EXECUTION_SLOTS);
         assertFalse("a call that was not started never runs", probe.order.contains(afterSlots("t-")));
-        assertEquals(TOOL_EXECUTION_PERMITS, probe.entered.get());
+        assertEquals(EXECUTION_SLOTS, probe.entered.get());
     }
 
     @Test
@@ -731,21 +753,21 @@ public class McpServerAsyncToolCallTest
         String other = initialize(server);
         CompletableFuture<HttpResponse<String>> ofOther = post(server, toolCall(afterSlots("d-")), other, false);
         CompletableFuture<HttpResponse<String>> ofThis = post(server, toolCall("d-this"), session, false);
-        waitUntil("both queued", () -> server.admissionFor(PROBE_TOOL).queued() == 2);
+        waitUntil("both queued", () -> server.laneFor(PROBE_TOOL).queued() == 2);
 
         // DELETE ends only the waiting calls of its own session.
         assertEquals(200, send(server, "DELETE", null, other).get(2, TimeUnit.SECONDS).statusCode());
         assertEmpty202(ofOther.get(2, TimeUnit.SECONDS));
         assertFalse(ofThis.isDone());
-        assertEquals(1, server.admissionFor(PROBE_TOOL).queued());
+        assertEquals(1, server.laneFor(PROBE_TOOL).queued());
 
         // Stopping the listener ends the rest.
         server.stop();
         assertStoppedBeforeItStarted(ofThis, "d-this");
-        waitUntil("the queue is empty", () -> server.admissionFor(PROBE_TOOL).queued() == 0);
+        waitUntil("the queue is empty", () -> server.laneFor(PROBE_TOOL).queued() == 0);
 
         probe.releaseAll();
-        waitUntil("permits recover", () -> server.admissionFor(PROBE_TOOL).availablePermits() == TOOL_EXECUTION_PERMITS);
+        waitUntil("permits recover", () -> server.laneFor(PROBE_TOOL).availablePermits() == EXECUTION_SLOTS);
         assertFalse(probe.order.contains(afterSlots("d-")) || probe.order.contains("d-this"));
         CountDownLatch drained = new CountDownLatch(1);
         lifetime.requestShutdown(drained::countDown);
@@ -756,7 +778,7 @@ public class McpServerAsyncToolCallTest
     public void aCancelledCallKeepsItsPermitUntilTheOperationReturns() throws Exception
     {
         List<CompletableFuture<HttpResponse<String>>> held = fillSlots(server, session, "b-");
-        for (int i = 1; i <= TOOL_EXECUTION_PERMITS; i++)
+        for (int i = 1; i <= EXECUTION_SLOTS; i++)
         {
             assertEmpty202(post(server, cancellation("b-" + i), session, false).get(2, TimeUnit.SECONDS));
         }
@@ -764,17 +786,17 @@ public class McpServerAsyncToolCallTest
         {
             assertEmpty202(call.get(5, TimeUnit.SECONDS));
         }
-        assertEquals("8 counts operations, not waiters", 0, server.admissionFor(PROBE_TOOL).availablePermits());
+        assertEquals("8 counts operations, not waiters", 0, server.laneFor(PROBE_TOOL).availablePermits());
         CompletableFuture<HttpResponse<String>> ninth = post(server, toolCall(afterSlots("b-")), session, false);
-        waitUntil("the 9th waits for a permit", () -> server.admissionFor(PROBE_TOOL).queued() == 1);
+        waitUntil("the 9th waits for a permit", () -> server.laneFor(PROBE_TOOL).queued() == 1);
         assertFalse("it does not start while the cancelled operations still run",
-            Poller.sees(() -> probe.entered.get() != TOOL_EXECUTION_PERMITS, 200));
+            Poller.sees(() -> probe.entered.get() != EXECUTION_SLOTS, 200));
 
-        probe.release.release(TOOL_EXECUTION_PERMITS + 1);
+        probe.release.release(EXECUTION_SLOTS + 1);
         assertResult(ninth.get(5, TimeUnit.SECONDS), afterSlots("b-"), false);
         waitUntil("permits return with the operations",
-            () -> server.admissionFor(PROBE_TOOL).availablePermits() == TOOL_EXECUTION_PERMITS);
-        for (int i = 1; i <= TOOL_EXECUTION_PERMITS; i++)
+            () -> server.laneFor(PROBE_TOOL).availablePermits() == EXECUTION_SLOTS);
+        for (int i = 1; i <= EXECUTION_SLOTS; i++)
         {
             String id = "b-" + i;
             assertTrue(onlyRow(id).isInterrupted());
@@ -878,7 +900,7 @@ public class McpServerAsyncToolCallTest
             // The worker of this round must have taken its release and returned before the next round
             // releases again: the semaphore is not fair, and a later worker could take this one's permit.
             waitUntil("worker of " + id + " returned",
-                () -> server.admissionFor(PROBE_TOOL).availablePermits() == TOOL_EXECUTION_PERMITS);
+                () -> server.laneFor(PROBE_TOOL).availablePermits() == EXECUTION_SLOTS);
         }
     }
 
@@ -917,7 +939,7 @@ public class McpServerAsyncToolCallTest
                 assertFalse(onlyRow(id).isInterrupted());
             }
             waitUntil("worker of " + id + " returned",
-                () -> server.admissionFor(PROBE_TOOL).availablePermits() == TOOL_EXECUTION_PERMITS);
+                () -> server.laneFor(PROBE_TOOL).availablePermits() == EXECUTION_SLOTS);
         }
     }
 
@@ -929,7 +951,7 @@ public class McpServerAsyncToolCallTest
         assertEmpty202(post(server, cancellation("d-1"), session, false).get(2, TimeUnit.SECONDS));
         assertEmpty202(post(server, toolCall("d-1"), session, false).get(5, TimeUnit.SECONDS));
         assertEquals("the operation must never start", 0, probe.entered.get());
-        assertEquals(TOOL_EXECUTION_PERMITS, server.admissionFor(PROBE_TOOL).availablePermits());
+        assertEquals(EXECUTION_SLOTS, server.laneFor(PROBE_TOOL).availablePermits());
         McpCallRecord row = onlyRow("d-1");
         assertTrue(row.isInterrupted());
         assertNull("it never ran, so it has no background outcome", row.getBackgroundOutcome());
@@ -979,7 +1001,7 @@ public class McpServerAsyncToolCallTest
         probe.release.release(1);
         waitUntil("the signalled operation returned", () -> probe.finished.get() == 1);
         waitUntil("its permit is back",
-            () -> server.admissionFor(PROBE_TOOL).availablePermits() == TOOL_EXECUTION_PERMITS);
+            () -> server.laneFor(PROBE_TOOL).availablePermits() == EXECUTION_SLOTS);
 
         probe.failWith.set(new IllegalStateException("probe failure"));
         probe.release.release(1);
@@ -1071,7 +1093,7 @@ public class McpServerAsyncToolCallTest
         stopper.join(5000);
         assertStoppedBeforeItStarted(call, "g-stop-race");
         assertEquals("a refused handoff never runs", 0, probe.entered.get());
-        waitUntil("permit back", () -> hooked.admissionFor(PROBE_TOOL).availablePermits() == TOOL_EXECUTION_PERMITS);
+        waitUntil("permit back", () -> hooked.laneFor(PROBE_TOOL).availablePermits() == EXECUTION_SLOTS);
         assertTrue(hooked.getDeferredHttpCalls().isEmpty());
     }
 
@@ -1089,18 +1111,18 @@ public class McpServerAsyncToolCallTest
         }
         assertTrue(server.getDeferredHttpCalls().isEmpty());
         assertTrue("the row of an answered stop is still interrupted", onlyRow("g-3-1").isInterrupted());
-        assertTrue("and holds the answer that was delivered: " + onlyRow("g-3-1").getResponseJson(),
-            onlyRow("g-3-1").getResponseJson().contains(ActiveToolCall.OUTCOME_UNKNOWN));
+        // and holds the answer that was delivered
+        ToolAnswers.assertStoppedWhileItRan(onlyRow("g-3-1").getResponseJson());
 
         // The three old operations stay latched across the restart: only 5 new ones fit.
         server.start(0, probe);
         String fresh = initialize(server);
-        int fit = TOOL_EXECUTION_PERMITS - old.size();
+        int fit = EXECUTION_SLOTS - old.size();
         List<CompletableFuture<HttpResponse<String>>> fresh5 = fillSlots(server, fresh, PROBE_TOOL, fit, "g-new-");
         CompletableFuture<HttpResponse<String>> sixth = post(server, toolCall(GatedDispatcher.afterSlots("g-new-", fit)),
             fresh, false);
         waitUntil("the restarted listener counts the old operations: the 6th waits",
-            () -> server.admissionFor(PROBE_TOOL).queued() == 1);
+            () -> server.laneFor(PROBE_TOOL).queued() == 1);
         CountDownLatch drained = new CountDownLatch(1);
         lifetime.requestShutdown(drained::countDown);
         // The new listener's calls finish first (the 6th runs on the permit the first of them frees): only the
@@ -1111,11 +1133,11 @@ public class McpServerAsyncToolCallTest
             assertEquals(200, fresh5.get(i).get(5, TimeUnit.SECONDS).statusCode());
         }
         assertEquals(200, sixth.get(5, TimeUnit.SECONDS).statusCode());
-        waitUntil("the five new permits back", () -> server.admissionFor(PROBE_TOOL).availablePermits() == fit);
+        waitUntil("the five new permits back", () -> server.laneFor(PROBE_TOOL).availablePermits() == fit);
         assertFalse("the stopped listener's operations still hold their execution leases",
             drained.await(300, TimeUnit.MILLISECONDS));
         oldGate.release(old.size());
-        waitUntil("permits back", () -> server.admissionFor(PROBE_TOOL).availablePermits() == TOOL_EXECUTION_PERMITS);
+        waitUntil("permits back", () -> server.laneFor(PROBE_TOOL).availablePermits() == EXECUTION_SLOTS);
         assertTrue("every lease of the stopped and the new listener came back", drained.await(5, TimeUnit.SECONDS));
     }
 
@@ -1144,7 +1166,7 @@ public class McpServerAsyncToolCallTest
                 drained.await(300, TimeUnit.MILLISECONDS));
             HttpResponse<String> refused = post(gated, toolCall("f-2"), gatedSession, false).get(5, TimeUnit.SECONDS);
             assertEquals(200, refused.statusCode());
-            assertTrue(refused.body(), refused.body().contains("shutting down"));
+            assertTrue(refused.body(), refused.body().contains(McpConstants.HOST_SHUTTING_DOWN));
             assertEquals(1, probe.entered.get());
         }
         finally
@@ -1153,7 +1175,7 @@ public class McpServerAsyncToolCallTest
         }
         assertSignal(call.get(5, TimeUnit.SECONDS), "f-1");
         assertTrue("the drain completes once the delivery lease is back", drained.await(5, TimeUnit.SECONDS));
-        assertEquals(TOOL_EXECUTION_PERMITS, gated.admissionFor(PROBE_TOOL).availablePermits());
+        assertEquals(EXECUTION_SLOTS, gated.laneFor(PROBE_TOOL).availablePermits());
     }
 
     @Test
@@ -1191,17 +1213,19 @@ public class McpServerAsyncToolCallTest
         JsonObject envelope = JsonParser.parseString(response.body()).getAsJsonObject();
         assertEquals("g-2", envelope.get("id").getAsString());
         assertTrue(envelope.getAsJsonObject("result").get("isError").getAsBoolean());
-        assertTrue(response.body(), response.body().contains("did not finish within"));
-        assertTrue(response.body(), response.body().contains("get_mcp_history"));
-        assertEquals("the operation still runs", TOOL_EXECUTION_PERMITS - 1,
-            quick.admissionFor(PROBE_TOOL).availablePermits());
+        String timedOut = toolErrorText(response, "g-2");
+        ToolAnswers.assertOutcomeUnknown(timedOut);
+        assertTrue(timedOut, timedOut.startsWith(String.format(java.util.Locale.ROOT, McpConstants.OPERATION_DID_NOT_FINISH, PROBE_TOOL,
+            TimeUnit.MILLISECONDS.toSeconds(quick.deferredResponseDeadlineMs))));
+        assertEquals("the operation still runs", EXECUTION_SLOTS - 1,
+            quick.laneFor(PROBE_TOOL).availablePermits());
         waitUntil("the deadline response was delivered", () -> quick.getDeferredHttpCalls().isEmpty());
         CountDownLatch drained = new CountDownLatch(1);
         lifetime.requestShutdown(drained::countDown);
         assertFalse("the operation still holds its execution lease", drained.await(300, TimeUnit.MILLISECONDS));
         probe.release.release(1);
         assertTrue("the drain completes when the operation returns", drained.await(5, TimeUnit.SECONDS));
-        waitUntil("permit back", () -> quick.admissionFor(PROBE_TOOL).availablePermits() == TOOL_EXECUTION_PERMITS);
+        waitUntil("permit back", () -> quick.laneFor(PROBE_TOOL).availablePermits() == EXECUTION_SLOTS);
         assertTrue(onlyRow("g-2").isInterrupted());
         waitUntil("the late result on the same row", () -> onlyRow("g-2").getBackgroundOutcome() != null);
         assertEquals("success", onlyRow("g-2").getBackgroundOutcome().getStatus());
@@ -1220,7 +1244,7 @@ public class McpServerAsyncToolCallTest
         assertEquals(1, attempts.get());
         JsonObject envelope = JsonParser.parseString(response.body()).getAsJsonObject();
         assertEquals("g-5", envelope.get("id").getAsString());
-        assertEquals(McpConstants.ERROR_INTERNAL, envelope.getAsJsonObject("error").get("code").getAsInt());
+        ToolAnswers.assertNotRun(response.body());
         assertEquals("without a deadline the operation must not start", 0, probe.entered.get());
         assertRecovered(noTimer, lifetime, "g-5");
     }
@@ -1258,7 +1282,7 @@ public class McpServerAsyncToolCallTest
         assertTrue(onlyRow("s-published").isInterrupted());
         assertEquals("success", onlyRow("s-published").getBackgroundOutcome().getStatus());
         waitUntil("permit back",
-            () -> signalled.admissionFor(PROBE_TOOL).availablePermits() == TOOL_EXECUTION_PERMITS);
+            () -> signalled.laneFor(PROBE_TOOL).availablePermits() == EXECUTION_SLOTS);
     }
 
     @Test
@@ -1290,39 +1314,6 @@ public class McpServerAsyncToolCallTest
         assertThrowingWorker(new AssertionError("tool broke for the test"), "g-7");
     }
 
-    // ---------------------------------------------------------------- the JDK close path
-
-    @Test
-    public void aCancelledExchangeDoesNotHoldUpTheListenerStop() throws Exception
-    {
-        // The control: an ordinary exchange on this JVM. Where even it makes stop(1) wait (JDK 17 does, always),
-        // stop timing cannot tell the two close paths apart, and only the wire assertions below apply.
-        long control = stopTimeAfterAnOrdinaryExchange();
-        CompletableFuture<HttpResponse<String>> call = post(server, toolCall("h-1"), session, false);
-        waitUntil("started", () -> probe.entered.get() == 1);
-        assertEmpty202(post(server, cancellation("h-1"), session, false).get(2, TimeUnit.SECONDS));
-        assertEmpty202(call.get(5, TimeUnit.SECONDS));
-        long started = System.nanoTime();
-        server.stop();
-        long elapsed = Duration.ofNanos(System.nanoTime() - started).toMillis();
-        Assume.assumeTrue("stop(1) waits " + control + " ms even after an ordinary exchange on this JVM", control < 800);
-        // HttpServer.stop(1) waits up to a second for exchanges it still counts as open.
-        assertTrue("stop waited " + elapsed + " ms (ordinary: " + control + " ms): the cancelled exchange is still "
-            + "counted as open", elapsed < 800);
-    }
-
-    private long stopTimeAfterAnOrdinaryExchange() throws Exception
-    {
-        GatedDispatcher ordinary = new GatedDispatcher();
-        McpServer control = start(new McpServer(), ordinary);
-        String controlSession = initialize(control);
-        ordinary.release.release(1);
-        assertEquals(200, post(control, toolCall("h-0"), controlSession, false).get(5, TimeUnit.SECONDS).statusCode());
-        long started = System.nanoTime();
-        control.stop();
-        return Duration.ofNanos(System.nanoTime() - started).toMillis();
-    }
-
     // ---------------------------------------------------------------- shared assertions
 
     private void assertFailedHandoff(java.util.concurrent.ThreadFactory threads, String id) throws Exception
@@ -1335,8 +1326,8 @@ public class McpServerAsyncToolCallTest
         HttpResponse<String> response = post(broken, toolCall(id), brokenSession, false).get(5, TimeUnit.SECONDS);
         assertEquals(200, response.statusCode());
         JsonObject envelope = JsonParser.parseString(response.body()).getAsJsonObject();
-        assertEquals("the error answers its request", id, envelope.get("id").getAsString());
-        assertEquals(McpConstants.ERROR_INTERNAL, envelope.getAsJsonObject("error").get("code").getAsInt());
+        assertEquals("the answer answers its request", id, envelope.get("id").getAsString());
+        ToolAnswers.assertNotRun(response.body());
         assertEquals(0, probe.entered.get());
         assertRecovered(broken, lifetime, id);
     }
@@ -1357,7 +1348,7 @@ public class McpServerAsyncToolCallTest
     /** Permit, call registry and both leases are back, and the call has exactly one history row. */
     private void assertRecovered(McpServer target, HeadlessLifetime lifetime, String id) throws Exception
     {
-        waitUntil("permit back", () -> target.admissionFor(PROBE_TOOL).availablePermits() == TOOL_EXECUTION_PERMITS);
+        waitUntil("permit back", () -> target.laneFor(PROBE_TOOL).availablePermits() == EXECUTION_SLOTS);
         waitUntil("call no longer deferred", () -> target.getDeferredHttpCalls().isEmpty());
         waitUntil("call no longer registered for cancellation", () -> target.registeredCallCount() == 0);
         probe.awaitWorkersGone();
@@ -1367,6 +1358,13 @@ public class McpServerAsyncToolCallTest
         onlyRow(id);
     }
 
+    /**
+     * A complete empty {@code 202}. The JDK's server completes a response only as it ends the exchange - with no
+     * body ({@link com.ditrix.edt.mcp.server.transport.HttpTransport#sendEmpty202}) at once, with a chunked one at
+     * its close - so an exchange answered so is no longer counted as open, and {@code HttpServer.stop} does not
+     * wait for it. An exchange closed without a response, which the JDK keeps counting, fails here instead: its
+     * client gets no response at all.
+     */
     private static void assertEmpty202(HttpResponse<String> response)
     {
         assertEquals("expected an empty 202, got: " + response.body(), 202, response.statusCode());
@@ -1404,7 +1402,7 @@ public class McpServerAsyncToolCallTest
         assertTrue(text, text.contains("EDT is busy with"));
         // What to do depends on the lane: McpServerCallLifecycleTest pins each.
         assertTrue("it says what to do: " + text,
-            text.contains("Retry in a little while") || text.contains("retry shortly"));
+            text.contains(McpConstants.RETRY_SAME_CALL_LATER));
     }
 
     /** HTTP 200 with a tool error result that answers the call {@code id}; returns the text the agent reads. */
@@ -1436,8 +1434,12 @@ public class McpServerAsyncToolCallTest
         if (sse)
         {
             assertEquals("text/event-stream", response.headers().firstValue("Content-Type").orElse(null));
-            assertTrue(body, body.startsWith("event: message\nid: "));
-            body = body.substring(body.indexOf("data: ") + "data: ".length()).trim();
+            // One message event, framed by the one SSE writer: its id and data are read back and the frame rebuilt.
+            String[] lines = body.split("\n", 4);
+            long eventId = Long.parseLong(lines[1].substring(lines[1].indexOf(' ') + 1));
+            String data = lines[2].substring(lines[2].indexOf(' ') + 1);
+            assertEquals(ToolCallResponder.Http.sseEvent(eventId, data), body);
+            body = data;
         }
         else
         {
@@ -1505,7 +1507,7 @@ public class McpServerAsyncToolCallTest
     private List<CompletableFuture<HttpResponse<String>>> fillSlots(McpServer target, String sessionId, String prefix)
         throws InterruptedException
     {
-        return fillSlots(target, sessionId, PROBE_TOOL, TOOL_EXECUTION_PERMITS, prefix);
+        return fillSlots(target, sessionId, PROBE_TOOL, EXECUTION_SLOTS, prefix);
     }
 
     /** Takes every slot of the lane of {@code tool}: see {@link GatedDispatcher#fillSlots}. */
@@ -1518,7 +1520,7 @@ public class McpServerAsyncToolCallTest
     /** The id of the call after those {@link #fillSlots} started under {@code prefix} on the execution slots. */
     private static String afterSlots(String prefix)
     {
-        return GatedDispatcher.afterSlots(prefix, TOOL_EXECUTION_PERMITS);
+        return GatedDispatcher.afterSlots(prefix, EXECUTION_SLOTS);
     }
 
     private String initialize(McpServer target) throws Exception

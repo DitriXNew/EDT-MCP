@@ -48,7 +48,7 @@ public final class BootstrapBuild
             }
             add(jar, "bootstrap-catalog.json", catalog.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             // The bridge's classes outside ipc/, each with everything it needs: none may reach OSGi or Eclipse.
-            for (String name : List.of("protocol/ToolResult", "protocol/GsonProvider", "protocol/WireIds",
+            for (String name : List.of("protocol/ToolResult", "protocol/GsonProvider", "protocol/WireIds", "protocol/AgentTexts",
                 "protocol/McpKeys", "protocol/jsonrpc/ToolCallResult", "protocol/jsonrpc/ToolCallResult$ContentItem",
                 "protocol/jsonrpc/ToolCallResult$ResourceInfo", "utils/OutputSizeGuard",
                 "protocol/jsonrpc/JsonRpcResponse", "protocol/jsonrpc/JsonRpcRequest", "protocol/jsonrpc/JsonRpcRequestAdapter",

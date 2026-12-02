@@ -27,6 +27,154 @@ import urllib.request
 import urllib.error
 import uuid
 
+# The plugin's sources: the e2e reads the server's numbers and texts from them (declared) instead of keeping copies.
+SERVER_SOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "mcp",
+                              "bundles", "com.ditrix.edt.mcp.server", "src", "com", "ditrix", "edt", "mcp", "server")
+
+_JAVA_TOKENS = re.compile(r'\s+|//[^\n]*|/\*.*?\*/|"((?:[^"\\\n]|\\.)*)"|([0-9][0-9_]*)[lL]?|([A-Za-z_][\w.]*)|(.)',
+                          re.S)
+_JAVA_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "0": "\0", "s": " "}
+
+
+def declared(path, name):
+    """The value of the static final constant `name` that SERVER_SOURCES/`path` declares: an int, a long or a String,
+    written as a literal or built from literals and other constants (`NAME`, `Type.NAME`) with + - * / and
+    String.format. A missing file or declaration, or a form this does not evaluate, raises AssertionError: the e2e must
+    not go on with a stale number or text."""
+    return _java_constant(os.path.normpath(os.path.join(SERVER_SOURCES, path)), name, ())
+
+
+def _java_constant(file, name, seen):
+    if (file, name) in seen:
+        raise AssertionError("%s: %s is defined in terms of itself" % (file, name))
+    try:
+        with open(file, encoding="utf-8") as stream:
+            source = stream.read()
+    except OSError as error:
+        raise AssertionError("cannot read %s: %s" % (file, error)) from None
+    match = re.search(r"\bstatic\s+final\s+[\w.<>\[\]]+\s+" + re.escape(name)
+                      + r'\s*=\s*((?:"(?:[^"\\\n]|\\.)*"|//[^\n]*|[^;"])*);', source)
+    if match is None:
+        raise AssertionError("%s declares no constant %s" % (file, name))
+    tokens = []
+    for token in _JAVA_TOKENS.finditer(match.group(1)):
+        text, number, word, other = token.groups()
+        if text is not None:
+            tokens.append(("text", re.sub(r"\\(u+[0-9a-fA-F]{4}|.)", _java_escape, text)))
+        elif number is not None:
+            tokens.append(("number", int(number.replace("_", ""))))
+        elif word is not None:
+            tokens.append(("word", word))
+        elif other is not None:
+            tokens.append(("op", other))
+    reader = _JavaExpression(file, source, name, tokens, seen + ((file, name),))
+    value = reader.sum()
+    if reader.at < len(tokens):
+        reader.unsupported()
+    return value
+
+
+def _java_escape(escape):
+    sequence = escape.group(1)
+    if sequence[0] == "u":
+        return chr(int(sequence.lstrip("u"), 16))
+    return _JAVA_ESCAPES.get(sequence, sequence)
+
+
+class _JavaExpression:
+    """Evaluates the initializer of one constant, with the precedence and the left-to-right + that Java has."""
+
+    def __init__(self, file, source, name, tokens, seen):
+        self.file, self.source, self.name, self.tokens, self.seen, self.at = file, source, name, tokens, seen, 0
+
+    def unsupported(self):
+        raise AssertionError("%s: the initializer of %s is not a form declared() evaluates: %r"
+                             % (self.file, self.name, self.tokens))
+
+    def peek(self, op):
+        return self.at < len(self.tokens) and self.tokens[self.at] == ("op", op)
+
+    def take(self, op):
+        if not self.peek(op):
+            self.unsupported()
+        self.at += 1
+
+    def sum(self):
+        value = self.product()
+        while self.peek("+") or self.peek("-"):
+            plus = self.peek("+")
+            self.at += 1
+            right = self.product()
+            if plus and (isinstance(value, str) or isinstance(right, str)):
+                value = str(value) + str(right)
+            elif isinstance(value, int) and isinstance(right, int):
+                value = value + right if plus else value - right
+            else:
+                self.unsupported()
+        return value
+
+    def product(self):
+        value = self.operand()
+        while self.peek("*") or self.peek("/"):
+            times = self.peek("*")
+            self.at += 1
+            right = self.operand()
+            if not (isinstance(value, int) and isinstance(right, int)) or (not times and right == 0):
+                self.unsupported()
+            # Java's integer division truncates toward zero.
+            value = value * right if times else (abs(value) // abs(right)) * (1 if (value < 0) == (right < 0) else -1)
+        return value
+
+    def operand(self):
+        if self.at >= len(self.tokens):
+            self.unsupported()
+        kind, value = self.tokens[self.at]
+        self.at += 1
+        if kind in ("text", "number"):
+            return value
+        if (kind, value) == ("op", "-"):
+            right = self.operand()
+            if not isinstance(right, int):
+                self.unsupported()
+            return -right
+        if (kind, value) == ("op", "("):
+            value = self.sum()
+            self.take(")")
+            return value
+        if (kind, value) == ("word", "String.format"):
+            return self.format()
+        if kind != "word" or value.count(".") > 1:
+            self.unsupported()
+        owner, _, constant = value.rpartition(".")
+        return _java_constant(self.type_file(owner) if owner else self.file, constant, self.seen)
+
+    def format(self):
+        self.take("(")
+        if self.at < len(self.tokens) and self.tokens[self.at] == ("word", "Locale.ROOT"):
+            self.at += 1
+            self.take(",")
+        template = self.sum()
+        values = []
+        while self.peek(","):
+            self.at += 1
+            values.append(self.sum())
+        self.take(")")
+        if not isinstance(template, str) or re.search(r"%(?![sd%n])", template):
+            self.unsupported()
+        try:
+            return template.replace("%n", "\n") % tuple(values)
+        except (TypeError, ValueError):
+            self.unsupported()
+
+    def type_file(self, owner):
+        """The source of the type `owner` names: one the file imports from the plugin, else one of its package."""
+        imported = re.search(r"^import\s+com\.ditrix\.edt\.mcp\.server\.((?:\w+\.)*)" + re.escape(owner) + r"\s*;",
+                             self.source, re.M)
+        if imported:
+            return os.path.join(SERVER_SOURCES, *imported.group(1).split(".")[:-1], owner + ".java")
+        return os.path.join(os.path.dirname(self.file), owner + ".java")
+
+
 def cleanup_cluster_registration_probe(name, server, reference, registration_id=None):
     """Remove only an exact synthetic probe from the launcher file, even if EDT cannot see it.
 
@@ -145,6 +293,13 @@ HEALTH_URL = "http://%s:%s/health" % (MCP_HOST, MCP_PORT)
 # MCP_CALL_TIMEOUT.
 CALL_TIMEOUT = float(os.environ.get("MCP_CALL_TIMEOUT", "180"))
 
+
+def project_ready_timeout(default=180):
+    """How long a project - or a headless host - may take to become ready, in s: E2E_PROJECT_READY_TIMEOUT, read at
+    each call. 180 suits a warm local workspace; a headless host boots EDT and imports its projects first, so its
+    driver passes a longer default. A cold runner indexes for minutes and sets the variable higher."""
+    return int(os.environ.get("E2E_PROJECT_READY_TIMEOUT", str(default)))
+
 # Budget (seconds) for reset_model to out-wait the derived-data recompute a write-metadata
 # test schedules. A rename of a REFERENCED object (e.g. a common module) keeps the project
 # BUILDING for a long time while EDT revalidates its dependents; clean_project is REFUSED
@@ -155,7 +310,7 @@ CALL_TIMEOUT = float(os.environ.get("MCP_CALL_TIMEOUT", "180"))
 # mid-drain). The per-test --test-timeout must exceed it. Override with E2E_MODEL_SETTLE_TIMEOUT.
 MODEL_SETTLE_TIMEOUT = int(os.environ.get(
     "E2E_MODEL_SETTLE_TIMEOUT",
-    str(max(int(os.environ.get("E2E_PROJECT_READY_TIMEOUT", "180")), 300))))
+    str(max(project_ready_timeout(), 300))))
 
 # reset_model's POST-CONDITION probe: objects the committed fixture always has and no test
 # may leave renamed or deleted (a rename test that targets one must be reverted by the same
@@ -295,9 +450,13 @@ _RESET_CYCLE_CEILING = _SETTLE_CEILING + _LOGICAL_CALL_CEILING
 MODEL_RESET_BUDGET = int(os.environ.get(
     "E2E_MODEL_RESET_BUDGET", str(MODEL_CLEAN_ATTEMPTS * _RESET_CYCLE_CEILING)))
 
-# MCP protocol version this client speaks (sent as the MCP-Protocol-Version header,
-# per the 2025-11-25 Streamable HTTP transport spec).
-PROTOCOL_VERSION = os.environ.get("MCP_PROTOCOL_VERSION", "2025-11-25")
+# The MCP protocol version the server speaks: McpConstants.PROTOCOL_VERSION.
+SERVER_PROTOCOL_VERSION = declared("protocol/McpConstants.java", "PROTOCOL_VERSION")
+# The MCP protocol version this client speaks (sent as the MCP-Protocol-Version header, per the Streamable HTTP
+# transport spec): the server's, unless MCP_PROTOCOL_VERSION names another.
+PROTOCOL_VERSION = os.environ.get("MCP_PROTOCOL_VERSION", SERVER_PROTOCOL_VERSION)
+# The JSON-RPC error of a message that is not a valid request: McpConstants.ERROR_INVALID_REQUEST.
+INVALID_REQUEST = declared("protocol/McpConstants.java", "ERROR_INVALID_REQUEST")
 
 _REQUEST_ID = 0
 # Captured from the server's InitializeResult response (Mcp-Session-Id header). The server
@@ -306,7 +465,9 @@ _REQUEST_ID = 0
 # every call below would be refused.
 _SESSION_ID = None
 
-SESSION_HEADER = "Mcp-Session-Id"
+# The headers of a session and of the protocol version: McpConstants.HEADER_SESSION_ID, HEADER_PROTOCOL_VERSION.
+SESSION_HEADER = declared("protocol/McpConstants.java", "HEADER_SESSION_ID")
+PROTOCOL_VERSION_HEADER = declared("protocol/McpConstants.java", "HEADER_PROTOCOL_VERSION")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -444,7 +605,7 @@ def _request_headers(session=None, origin=None):
     headers = {
         "Content-Type": "application/json; charset=utf-8",
         "Accept": "application/json, text/event-stream",
-        "MCP-Protocol-Version": PROTOCOL_VERSION,
+        PROTOCOL_VERSION_HEADER: PROTOCOL_VERSION,
     }
     if session:
         headers[SESSION_HEADER] = session
@@ -1602,14 +1763,15 @@ def quietly(action):
         pass
 
 
-# How many tool operations the server runs at once: McpServer.TOOL_EXECUTION_PERMITS.
-EXECUTION_SLOTS = 8
+# How many tool operations the server runs at once: McpServer.EXECUTION_SLOTS.
+EXECUTION_SLOTS = declared("McpServer.java", "EXECUTION_SLOTS")
 # How long each holder of every_slot_held() keeps its slot, in s.
 SLOT_HOLD_SECONDS = 6
 # How long a call waits for a slot before it is answered "not started": McpServer.TOOL_QUEUE_WAIT_MS, in s.
-QUEUE_WAIT_SECONDS = 30
-# What the answer of a call that was not started says.
-NOT_STARTED = "did not start"
+QUEUE_WAIT_SECONDS = declared("McpServer.java", "TOOL_QUEUE_WAIT_MS") // 1000
+# What every answer of a call whose operation never began says - not started, not run, stopped before it started,
+# shutting down: McpConstants.NOTHING_RAN.
+NOT_STARTED = declared("protocol/McpConstants.java", "NOTHING_RAN")
 # How far from a holder's SLOT_HOLD_SECONDS a call counts as having waited for it, or not, in s.
 SLOT_WAIT_MARGIN_SECONDS = 2.5
 # How long every_slot_held() may take to get all its holders running, in s. A test counts a call that took more
@@ -1889,7 +2051,7 @@ def wait_for_project_ready(timeout=None, failure_details=None, progress=None, ig
     fully-indexed workspace. Names in `ignore_projects` do not participate in this wait.
     """
     if timeout is None:
-        timeout = int(os.environ.get("E2E_PROJECT_READY_TIMEOUT", "180"))
+        timeout = project_ready_timeout()
     start = time.time()
     deadline = start + timeout
     # Seed last_log with `start` (not 0) so a SHORT wait stays silent: this function is

@@ -8,8 +8,10 @@ package com.ditrix.edt.mcp.server;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.transport.InterruptibleToolExecutor;
 import com.google.gson.JsonObject;
 
 /**
@@ -19,7 +21,7 @@ import com.google.gson.JsonObject;
 public final class ToolAnswers
 {
     /** The response deadline of a deferred call, in the seconds a timeout answer names. */
-    public static final long DEADLINE_S = McpServer.DEFERRED_RESPONSE_DEADLINE_MS / 1000;
+    public static final long DEADLINE_S = TimeUnit.MILLISECONDS.toSeconds(McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
 
     private ToolAnswers()
     {
@@ -42,30 +44,48 @@ public final class ToolAnswers
      */
     public static void assertNotStarted(String text)
     {
-        assertTrue(text, text.contains("did not start")); //$NON-NLS-1$
-        assertTrue(text, text.contains(ActiveToolCall.NOTHING_RAN));
+        String head = McpConstants.EDT_DID_NOT_START;
+        assertTrue(text, text.contains(head.substring(0, head.indexOf('%'))));
+        assertTrue(text, text.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
     }
 
     /**
-     * The server stopped before the call's operation began: it says so, and that retrying is safe.
+     * The call's operation could not be started: a tool error result, as every other call that did not start is
+     * answered, and not a JSON-RPC error.
+     *
+     * @param response the whole JSON-RPC answer
+     */
+    public static void assertNotRun(String response)
+    {
+        JsonObject message = com.google.gson.JsonParser.parseString(response).getAsJsonObject();
+        assertFalse("a tool result, not a JSON-RPC error: " + response, message.has("error")); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject result = message.getAsJsonObject("result"); //$NON-NLS-1$
+        assertTrue(response, result.get("isError").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(response, textOf(result).equals(InterruptibleToolExecutor.NOT_RUN));
+        assertTrue(response, textOf(result).contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
+    }
+
+    /**
+     * The server stopped before the call's operation began: EDT did not start it, the stop is why, and retrying is safe.
      *
      * @param text the text of the answer
      */
     public static void assertStoppedBeforeItStarted(String text)
     {
-        assertTrue(text, text.contains("stopped before")); //$NON-NLS-1$
-        assertTrue(text, text.contains(ActiveToolCall.NOTHING_RAN));
+        assertNotStarted(text);
+        assertTrue(text, text.contains(": " + McpConstants.SERVER_STOPPED + ". " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
     }
 
     /**
-     * The call's operation had begun when the call ended: its outcome is unknown, and nothing invites a blind retry.
+     * The call's operation had begun when the call ended: its outcome is unknown, and nothing invites a blind retry -
+     * {@link AgentTextWordings#invitesARetry}, the rule the proxy's {@code McpTestClient.assertOutcomeUnknown} applies too.
      *
      * @param text the text of the answer
      */
     public static void assertOutcomeUnknown(String text)
     {
-        assertTrue(text, text.contains(ActiveToolCall.OUTCOME_UNKNOWN));
-        assertFalse("nothing invites a blind retry: " + text, text.toLowerCase(Locale.ROOT).contains("retry")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(text, text.contains(McpConstants.OUTCOME_UNKNOWN_SEE_HISTORY));
+        assertFalse("nothing invites a blind retry: " + text, AgentTextWordings.invitesARetry(text)); //$NON-NLS-1$
     }
 
     /**
@@ -75,7 +95,7 @@ public final class ToolAnswers
      */
     public static void assertStoppedWhileItRan(String text)
     {
-        assertTrue(text, text.contains("stopped while")); //$NON-NLS-1$
+        assertTrue(text, text.contains(McpConstants.SERVER_STOPPED + " while"));
         assertOutcomeUnknown(text);
     }
 }

@@ -12,6 +12,7 @@ import com.ditrix.edt.mcp.server.tools.HostToolCapabilities;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -423,7 +424,7 @@ public class McpProtocolHandler
                 }
                 catch (GuidedWorkflows.RequestError e)
                 {
-                    return buildErrorResponse(e.code(), e.getMessage(), requestId);
+                    return JsonRpcResponse.errorEnvelope(requestId, e.code(), e.getMessage());
                 }
             }
 
@@ -458,7 +459,7 @@ public class McpProtocolHandler
         catch (Exception e)
         {
             Activator.logError("Error processing MCP request", e); //$NON-NLS-1$
-            return buildErrorResponse(McpConstants.ERROR_INTERNAL, e.getMessage(), requestId);
+            return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INTERNAL, e.getMessage());
         }
     }
     
@@ -494,22 +495,20 @@ public class McpProtocolHandler
         String toolName = request != null ? request.getToolName() : null;
         if (toolName == null || toolName.isBlank())
         {
-            return buildErrorResponse(McpConstants.ERROR_INVALID_PARAMS,
-                "Invalid params.name: provide a non-blank tool name from tools/list.", requestId); //$NON-NLS-1$
+            return JsonRpcResponse.noToolName(requestId);
         }
         
         // Find tool by name
         IMcpTool tool = toolRegistry.getTool(toolName);
         if (tool == null)
         {
-            return buildErrorResponse(McpConstants.ERROR_METHOD_NOT_FOUND, "Tool not found: " + toolName, requestId); //$NON-NLS-1$
+            return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_METHOD_NOT_FOUND,
+                String.format(Locale.ROOT, McpConstants.REFUSAL_TOOL_NOT_FOUND, toolName));
         }
 
         if (!HostToolCapabilities.availableOnCurrentHost(tool.getName()))
         {
-            String payload = ToolResult.error(HostToolCapabilities.refusal(tool.getName())).toJson();
-            return buildToolCallResponse(tool, payload, null, capabilities.plainTextModeOr(isPlainTextMode()),
-                requestId, extractToolParams(request), capabilities);
+            return JsonRpcResponse.toolRefusal(requestId, HostToolCapabilities.refusal(tool.getName()));
         }
 
         // Check if tool is enabled. The refusal is flagged isError: nothing ran, so a success
@@ -519,9 +518,10 @@ public class McpProtocolHandler
         if (HostKind.current() != HostKind.HEADLESS && !toolRegistry.isToolEnabled(toolName))
         {
             String msg = "Tool '" + toolName + "' is disabled by the user. " //$NON-NLS-1$ //$NON-NLS-2$
-                + "If this functionality is needed, ask the user to enable it: " //$NON-NLS-1$
-                + "EDT Preferences \u2192 MCP Server \u2192 Tools tab \u2192 check '" + toolName + "'."; //$NON-NLS-1$ //$NON-NLS-2$
-            return GsonProvider.toJson(JsonRpcResponse.success(requestId, ToolCallResult.refusal(msg)));
+                + AgentTexts.askUserThenRetry("enable it if this functionality is " //$NON-NLS-1$
+                    + "needed: EDT Preferences \u2192 MCP Server \u2192 Tools tab \u2192 check '" + toolName + "'") //$NON-NLS-1$ //$NON-NLS-2$
+                + " " + McpConstants.NOTHING_RAN; //$NON-NLS-1$
+            return JsonRpcResponse.toolRefusal(requestId, msg);
         }
         
         // A value a tool's reader would silently drop or replace is refused before anything runs.
@@ -547,30 +547,36 @@ public class McpProtocolHandler
         try
         {
             result = executeToolTimed(tool, params, server, call, projectNameArgument(request), execution);
+
+            // PII redaction (#242): the single wire-serialization choke point.
+            // A no-op unless redaction is enabled AND the tool is flagged returnsInfobaseData -
+            // returns the same reference otherwise, so output stays byte-identical.
+            result = PiiRedactor.redactIfEnabled(tool, params, result);
+
+            // Check if user sent a signal during execution
+            UserSignal signal = null;
+            if (server != null)
+            {
+                signal = call != null ? call.consumeUserSignal() : null;
+            }
+
+            // Check if plain text mode is enabled (Cursor compatibility).
+            boolean plainTextMode = capabilities.plainTextModeOr(isPlainTextMode());
+
+            // Return response based on tool's declared response type
+            return buildToolCallResponse(tool, result, signal, plainTextMode, requestId, params, capabilities);
         }
         catch (NotAdmittedException e)
         {
             // The same refusal a transport gives at its own admission, through the same delivery.
-            return shuttingDownResponse(requestId, tool.getName(), capabilities);
+            return shuttingDownResponse(requestId);
         }
-
-        // PII redaction (#242): the single wire-serialization choke point.
-        // A no-op unless redaction is enabled AND the tool is flagged returnsInfobaseData -
-        // returns the same reference otherwise, so output stays byte-identical.
-        result = PiiRedactor.redactIfEnabled(tool, params, result);
-
-        // Check if user sent a signal during execution
-        UserSignal signal = null;
-        if (server != null)
+        catch (RuntimeException e)
         {
-            signal = call != null ? call.consumeUserSignal() : null;
+            // The operation may have begun: answered and logged as every failure after dispatch is, never as a plain error.
+            Log.quietly("Tool execution failed: " + tool.getName(), e); //$NON-NLS-1$
+            return JsonRpcResponse.executionFailed(requestId, e);
         }
-        
-        // Check if plain text mode is enabled (Cursor compatibility).
-        boolean plainTextMode = capabilities.plainTextModeOr(isPlainTextMode());
-
-        // Return response based on tool's declared response type
-        return buildToolCallResponse(tool, result, signal, plainTextMode, requestId, params, capabilities);
     }
 
     /**
@@ -877,7 +883,8 @@ public class McpProtocolHandler
     }
 
     /** What a tool call is told when the headless host is draining and admits no new operation. */
-    private static final String SHUTTING_DOWN = "Headless EDT is shutting down; reconnect and retry a read."; //$NON-NLS-1$
+    private static final String SHUTTING_DOWN =
+        McpConstants.HOST_SHUTTING_DOWN + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE; //$NON-NLS-1$
 
     /** Ends {@link #executeToolTimed} for a call the draining host did not admit: its tool never ran. */
     private static final class NotAdmittedException extends RuntimeException
@@ -891,20 +898,16 @@ public class McpProtocolHandler
     }
 
     /**
-     * The answer to a {@code tools/call} a draining headless host does not admit. A transport that refuses the
-     * call at its own admission answers with this; a call refused inside the dispatch gets the same payload
-     * through the same delivery, so the client reads one refusal whichever layer made it.
+     * The answer to a {@code tools/call} a draining headless host does not admit: nothing ran, so it is the one
+     * form of a call ended without its tool's result ({@link JsonRpcResponse#toolRefusal}). A transport that
+     * refuses the call at its own admission answers with this, and so does a call refused inside the dispatch.
      *
      * @param requestId the request id to echo
-     * @param toolName the tool the call named, or {@code null}
-     * @param capabilities the capabilities of the client, or {@code null} for the server-scoped ones
      * @return the JSON-RPC response
      */
-    public String shuttingDownResponse(Object requestId, String toolName, ClientCapabilities capabilities)
+    public static String shuttingDownResponse(Object requestId)
     {
-        ClientCapabilities client = capabilities != null ? capabilities : clientCapabilities.get();
-        return deliverJson(ToolResult.error(SHUTTING_DOWN).toJson(), toolName,
-            client.plainTextModeOr(isPlainTextMode()), requestId, client);
+        return JsonRpcResponse.toolRefusal(requestId, SHUTTING_DOWN);
     }
 
     /**
@@ -1413,18 +1416,18 @@ public class McpProtocolHandler
         String uri = request != null ? request.getStringParam("uri") : null; //$NON-NLS-1$
         if (uri == null || !uri.startsWith(McpConstants.GUIDE_URI_SCHEME))
         {
-            return buildErrorResponse(McpConstants.ERROR_INVALID_PARAMS,
+            return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
                 "Unsupported resource uri: " + uri //$NON-NLS-1$
-                    + ". Expected a guide://<toolName> uri (see resources/list).", requestId); //$NON-NLS-1$
+                    + ". Expected a guide://<toolName> uri (see resources/list)."); //$NON-NLS-1$
         }
 
         String toolName = uri.substring(McpConstants.GUIDE_URI_SCHEME.length());
         IMcpTool tool = toolRegistry.getTool(toolName);
         if (tool == null)
         {
-            return buildErrorResponse(McpConstants.ERROR_INVALID_PARAMS,
+            return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
                 "Unknown guide resource: " + uri //$NON-NLS-1$
-                    + ". Call resources/list (or tools/list) for valid names.", requestId); //$NON-NLS-1$
+                    + ". Call resources/list (or tools/list) for valid names."); //$NON-NLS-1$
         }
 
         JsonObject content = new JsonObject();
@@ -1608,8 +1611,8 @@ public class McpProtocolHandler
         return com.ditrix.edt.mcp.server.HostKind.current() == com.ditrix.edt.mcp.server.HostKind.WINDOWED
             && request != null && request.isValid() && request.answerBeforeDispatch() == null
             && McpConstants.METHOD_TOOLS_CALL.equals(request.getMethod())
-            && !"get_server_status".equals(request.getToolName())
-            && !"edt_dialog".equals(request.getToolName());
+            && !McpConstants.TOOL_GET_SERVER_STATUS.equals(request.getToolName())
+            && !McpConstants.TOOL_EDT_DIALOG.equals(request.getToolName());
     }
 
     static String appendDialogNotice(String response, String notice)
@@ -1624,16 +1627,16 @@ public class McpProtocolHandler
             JsonObject text = new JsonObject();
             text.addProperty("type", "text");
             text.addProperty("text", notice);
-            if (envelope.has("result"))
+            if (envelope.has(McpKeys.RESULT))
             {
-                envelope.getAsJsonObject("result").getAsJsonArray("content").add(text);
+                envelope.getAsJsonObject(McpKeys.RESULT).getAsJsonArray("content").add(text);
             }
-            else if (envelope.has("error"))
+            else if (envelope.has(McpKeys.ERROR))
             {
-                JsonObject error = envelope.getAsJsonObject("error");
-                String message = error.has("message") && !error.get("message").isJsonNull()
-                    ? error.get("message").getAsString() : "Tool call failed";
-                error.addProperty("message", message + "\n" + notice);
+                JsonObject error = envelope.getAsJsonObject(McpKeys.ERROR);
+                String message = error.has(McpKeys.MESSAGE) && !error.get(McpKeys.MESSAGE).isJsonNull()
+                    ? error.get(McpKeys.MESSAGE).getAsString() : McpConstants.UNKNOWN_ERROR;
+                error.addProperty(McpKeys.MESSAGE, message + "\n" + notice);
             }
             else
             {
@@ -1652,14 +1655,5 @@ public class McpProtocolHandler
     private boolean isJsonErrorPayload(String result)
     {
         return ToolResult.isErrorPayload(result);
-    }
-    
-    /**
-     * Builds error response.
-     */
-    private String buildErrorResponse(int code, String message, Object requestId)
-    {
-        // A null id - the request could not be read, or is not one - is written as "id":null there.
-        return JsonRpcResponse.errorEnvelope(requestId, code, message);
     }
 }

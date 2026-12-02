@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
-import com.ditrix.edt.mcp.server.ActiveToolCall;
 import com.ditrix.edt.mcp.server.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.HostKind;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
@@ -47,23 +46,23 @@ public final class McpJobs
      * own thread, a listener of a job's end - belongs to no call and keeps no permit.
      *
      * @param job the job to schedule (never {@code null})
+     * @throws java.util.concurrent.RejectedExecutionException when the headless host is draining and admits no
+     *     more work ({@link HeadlessLifetime#nestedToolOrRefuse()}); the job is not scheduled
      */
     public static void schedule(Job job)
     {
         if (HostKind.current() == HostKind.WINDOWED)
         { markNoErrorDialog(job); }
-        var lifetime = HeadlessLifetime.current();
         // This is the follow-up of a tool call that is already running, not a new request: it must
         // be admitted even after the drain begins, or the operation fails halfway through.
-        var lease = lifetime == null ? null : lifetime.nestedTool();
-        if (lifetime != null && lease == null) { throw new IllegalStateException("Headless EDT is shutting down"); }
+        var lease = HeadlessLifetime.nestedToolOrRefuse();
         // The job is work of the tool call that schedules it. That call's operation counts as running - its
         // execution permit stays taken - until the job has ended, also when the tool stops waiting for it.
         var call = ExecutingToolCall.current();
         Runnable endOfWork = call == null ? null : call.retainExecution();
         if (lease == null && endOfWork == null) { job.schedule(); return; }
         // A lease that fails to close - its drained step throws - must not keep the call's permit.
-        Runnable finished = ActiveToolCall.once(ActiveToolCall.inOrder(() -> { if (lease != null) { lease.close(); } },
+        Runnable finished = Runnables.once(Runnables.inOrder(() -> HeadlessLifetime.Lease.release(lease),
             () -> { if (endOfWork != null) { endOfWork.run(); } }));
         var taken = new java.util.concurrent.atomic.AtomicBoolean();
         var listener = new JobChangeAdapter() {

@@ -127,6 +127,19 @@ public class HeadlessLifetimeTest
         }
     }
 
+    @Test public void followUpWorkIsRefusedInTheOneWordingOnceTheDrainAdmitsNothing() {
+        // Every place that starts work of an admitted call asks for its lease the same way, and is refused the same way.
+        assertNull("no headless lifetime: nothing to lease", HeadlessLifetime.nestedToolOrRefuse(null));
+        Clock clock = new Clock();
+        try (var lifetime = new HeadlessLifetime(IDLE, clock, () -> fail("Idle fired during shutdown"))) {
+            try (var nested = HeadlessLifetime.nestedToolOrRefuse(lifetime)) { assertNotNull(nested); }
+            lifetime.requestShutdown(() -> { });
+            var refused = assertThrows(java.util.concurrent.RejectedExecutionException.class,
+                () -> HeadlessLifetime.nestedToolOrRefuse(lifetime));
+            assertEquals(com.ditrix.edt.mcp.server.protocol.McpConstants.HOST_SHUTTING_DOWN, refused.getMessage());
+        }
+    }
+
     @Test public void aNestedLeaseWithoutShutdownIsAnOrdinaryLease() {
         Clock clock = new Clock();
         try (var lifetime = new HeadlessLifetime(IDLE, clock, () -> fail("Idle fired"))) {

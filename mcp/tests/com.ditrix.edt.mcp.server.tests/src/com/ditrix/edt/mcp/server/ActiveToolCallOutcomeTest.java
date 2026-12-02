@@ -112,7 +112,8 @@ public class ActiveToolCallOutcomeTest
         assertTrue(call.selectTimeout(ToolAnswers.DEADLINE_S));
         call.deliver();
         String text = transport.lastResponse;
-        assertTrue(text, text.contains("did not finish within " + ToolAnswers.DEADLINE_S + " s"));
+        assertTrue(text, text.contains(String.format(java.util.Locale.ROOT, com.ditrix.edt.mcp.server.protocol.McpConstants.OPERATION_DID_NOT_FINISH, "write_module_source",
+            ToolAnswers.DEADLINE_S)));
         // That text tells the agent to check the project before a write is repeated, and offers history only as far
         // as it was recorded.
         ToolAnswers.assertOutcomeUnknown(text);
@@ -325,7 +326,7 @@ public class ActiveToolCallOutcomeTest
             @Override public void send(String response)
             {
                 writing.countDown();
-                try { release.await(10, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                Poller.quietly(release);
             }
         }, "probe", 1, null);
         Thread writer = new Thread(() -> {

@@ -1,0 +1,242 @@
+/**
+ * MCP Server for EDT - Tests
+ * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+package com.ditrix.edt.mcp.server.protocol;
+
+import static org.junit.Assert.assertEquals;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.AgentTextWordings;
+
+/**
+ * The plugin's texts about whether a call ran are written in {@link McpConstants} alone ({@link AgentTextWordings}).
+ * What else may hold such a word is named phrase by phrase, each with its reason ({@link #EXCLUDED}); only a tool's
+ * own advice to fix its input or to ask the user ({@link #TOOL_WORDS}) is left to the tools as a whole.
+ */
+public class AgentTextOwnersTest
+{
+    private static final String OWNER = "protocol/McpConstants.java"; //$NON-NLS-1$
+
+    /** The sources of the tools and of their helpers: {@link #TOOL_WORDS} are their own domain. */
+    private static final List<String> TOOL_SOURCES = List.of("tools/", "utils/"); //$NON-NLS-1$ //$NON-NLS-2$
+
+    /** The transport's own helpers that live under {@link #TOOL_SOURCES}: they get no {@link #TOOL_WORDS}. */
+    private static final Set<String> TRANSPORT_HELPERS = Set.of("utils/DaemonThreads.java", "utils/Runnables.java", //$NON-NLS-1$ //$NON-NLS-2$
+        "utils/Log.java", "utils/McpJobs.java", "utils/ExecutingToolCall.java", "utils/OutputSizeGuard.java"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+
+    /**
+     * Words a tool's own text uses for its own advice - fix the input, then retry; a step only the user can take. No
+     * word of a call's fate is among them: whether the call ran, and when to repeat it, is said by the owner.
+     */
+    private static final Set<String> TOOL_WORDS = Set.of("then retry", "and retry", "ask the user"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    private static final String MASTER = "master tool text, not taken"; //$NON-NLS-1$
+    private static final String OWN = "a process, job or message of the tool's own, not the call"; //$NON-NLS-1$
+    private static final String NOT_AN_ANSWER = "a log line or a parameter's description, not an answer"; //$NON-NLS-1$
+    private static final String INPUT = "the in-process callTool API's advice to fix its own input, before anything is called"; //$NON-NLS-1$
+
+    /** A phrase, as written in the string literals of these sources, that holds such a word for this reason. */
+    private record Excluded(String reason, String phrase, List<String> sources) { }
+
+    private static Excluded excluded(String reason, String phrase, String... sources)
+    {
+        return new Excluded(reason, phrase, List.of(sources));
+    }
+
+    /**
+     * Every phrase outside the owner that holds such a word; one that a source it names no longer holds fails the guard
+     * too.
+     */
+    private static final List<Excluded> EXCLUDED = List.of(
+        // What a tool says of its own operation - it did not start or finish, nothing was done, retrying is safe, retry
+        // the same call - in its own words beside McpConstants.EDT_DID_NOT_START, OPERATION_DID_NOT_FINISH,
+        // NOTHING_RAN_RETRY_IS_SAFE and RETRY_SAME_CALL.
+        excluded(MASTER, "did not start within ", "tools/base/AbstractMetadataWriteTool.java", "utils/ApplicationSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        excluded(MASTER, "did not finish within ", "tools/base/AbstractMetadataWriteTool.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "utils/ApplicationSupport.java", "tools/impl/CompareConfigurationsTool.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/impl/DeleteInfobaseTool.java", "tools/impl/DeleteMetadataTool.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/impl/ExportConfigurationToFileTool.java", "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "so it read nothing and changed nothing; retrying is safe", "utils/ApplicationSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "did not START within ", "tools/impl/CleanProjectTool.java", "tools/impl/DeleteMetadataTool.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$
+        excluded(MASTER, "Clean build did not finish within ", "tools/impl/CleanProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "Could not start ", "tools/impl/AskWorkmateTool.java", "tools/impl/CompareConfigurationsTool.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "tools/impl/ExportConfigurationToFileTool.java", "tools/impl/ImportProjectFromFileTool.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/impl/RenameMetadataObjectTool.java", "tools/impl/RunYaxunitTestsTool.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/impl/UpdateDatabaseTool.java"), //$NON-NLS-1$
+        excluded(MASTER, "but project creation did not finish within the wait window.", "tools/impl/CreateProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "Nothing was exported; retrying is safe.", "tools/impl/ExportConfigurationToFileTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "; retrying is safe.", "tools/impl/ExportConfigurationToFileTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "The dump did not finish within ", "tools/impl/ExportConfigurationToFileTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "retry the same call once the project is ready.", "tools/impl/GetMetadataDetailsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "The clone could not start: ", "tools/impl/GitTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "Session termination did not start: ", "tools/impl/InfobaseSessionsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "EDT did not finish computing the change points", "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "EDT did not finish read-back verification", "tools/impl/SetInfobaseCredentialsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "Query validation did not finish in time", "tools/impl/ValidateQueryTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "Query validation could not start: ", "tools/impl/ValidateQueryTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "Background job could not start because the registry is stopping.", "utils/BackgroundJobs.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "The unattended database update did not start.", "utils/HeadlessInfobaseUpdate.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "clean_project on the project and retry the same call", "utils/RoleRightsWriter.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "the project, then retry the same call.", "utils/RoleRightsWriter.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        // What became of a process, job, step or message of a tool's own, not of the call that asked for it.
+        excluded(OWN, "was stopped before it", "tools/impl/CompareConfigurationsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, " did not finish within ", "tools/impl/CreateInfobaseTool.java", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        excluded(OWN, "could not start standalone-server bundle", "tools/impl/CreateInfobaseTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "could not start platform-services.core bundle", "tools/impl/CreateInfobaseTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "standalone server could not start because its network ports", //$NON-NLS-1$
+            "tools/impl/ExportConfigurationToFileTool.java", "utils/LaunchUpdateDialogAutoConfirmer.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "the form did not finish rendering", "tools/impl/GetFormScreenshotTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "stopping it did not finish", "tools/impl/LaunchTool.java", "utils/StandaloneServerStateRecovery.java"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        excluded(OWN, "' did not finish (", "tools/impl/StandaloneServerTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "This decision was NOT sent by this call", "tools/impl/MergeRulesTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "cancellation handler could not start", "utils/BackgroundJobs.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "did not start a second one", "utils/BackgroundJobs.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "EDT UI did not finish open_editor", "utils/BoundedUiCall.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "Launch Services could not start the hidden 1C app", "utils/clientwindow/MacIsolatedClient.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "when it has reported that it could not start.", "utils/compare/ComparisonFailures.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "refresh after the checkout did not finish", "utils/git/GitCheckoutSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "an earlier save did not finish in time", "utils/ModuleMarkers.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "restoration start did not finish", "utils/StandaloneServerStateRecovery.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "could not start the standalone-server bundle", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, " did not start within ", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "starting it did not finish within ", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "so it was not sent", "utils/WorkmateGateway.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(NOT_AN_ANSWER, "(disconnected, server keeps running)", "tools/impl/TerminateLaunchTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(NOT_AN_ANSWER, "auto-chain disconnected stale Attach launch", "utils/LaunchLifecycleUtils.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(NOT_AN_ANSWER, "The workspace build did not finish within ", "utils/BuildUtils.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(NOT_AN_ANSWER, "Failed to send error response, client disconnected", "transport/McpHttpHandler.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(INPUT, " and retry callTool.", "bridge/EdtMcpBridge.java")); //$NON-NLS-1$ //$NON-NLS-2$
+
+    @Test
+    public void noProductionSourceButTheOwnerWordsWhetherACallRan() throws IOException
+    {
+        Path root = com.ditrix.edt.mcp.server.SourceTree.root();
+        Path sources = root.resolve("mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server"); //$NON-NLS-1$
+        Map<String, Set<String>> toolWords = toolWords(sources);
+        Sifted sifted = sift(AgentTextWordings.outsideTheOwner(sources, OWNER, Set.of(), toolWords), EXCLUDED, toolWords);
+        assertEquals("take these texts from " + OWNER, List.of(), sifted.found()); //$NON-NLS-1$
+        assertEquals("no text of these sources holds these phrases any more: drop them", List.of(), sifted.unused()); //$NON-NLS-1$
+    }
+
+    /**
+     * What a table of {@link Excluded} phrases leaves of the guard's findings.
+     *
+     * @param found the findings no phrase of the table accounts for
+     * @param unused each phrase of the table, with a source it names, that no text of that source holds
+     */
+    private record Sifted(List<String> found, List<String> unused) { }
+
+    /**
+     * Takes the phrases of the table out of the findings, each only from the sources it names.
+     *
+     * @param findings the findings, each as "path: literal"
+     * @param table the phrases, each with its sources
+     * @param toolWords per path, the wordings its own texts may hold
+     * @return what is left
+     */
+    private static Sifted sift(List<String> findings, List<Excluded> table, Map<String, Set<String>> toolWords)
+    {
+        // The longer of two phrases one holds goes first, so the shorter one is not taken for it.
+        List<Excluded> longestFirst = table.stream()
+            .sorted(Comparator.comparingInt((Excluded excluded) -> excluded.phrase().length()).reversed()).toList();
+        Set<String> used = new HashSet<>();
+        List<String> found = new ArrayList<>();
+        for (String finding : findings)
+        {
+            int split = finding.indexOf(": \""); //$NON-NLS-1$
+            String source = finding.substring(0, split);
+            String rest = finding.substring(split + 3, finding.length() - 1);
+            for (Excluded excluded : longestFirst)
+            {
+                if (excluded.sources().contains(source) && rest.contains(excluded.phrase()))
+                {
+                    rest = rest.replace(excluded.phrase(), " "); //$NON-NLS-1$
+                    used.add(source + ": " + excluded.phrase()); //$NON-NLS-1$
+                }
+            }
+            if (AgentTextWordings.holdsAWording(rest, toolWords.getOrDefault(source, Set.of())))
+            {
+                found.add(finding);
+            }
+        }
+        return new Sifted(found, table.stream()
+            .flatMap(excluded -> excluded.sources().stream().map(source -> source + ": " + excluded.phrase())) //$NON-NLS-1$
+            .filter(pair -> !used.contains(pair)).toList());
+    }
+
+    /** {@link #TOOL_WORDS} for every source under {@link #TOOL_SOURCES} but the {@link #TRANSPORT_HELPERS}. */
+    private static Map<String, Set<String>> toolWords(Path sources) throws IOException
+    {
+        for (String helper : TRANSPORT_HELPERS)
+        {
+            if (!Files.isRegularFile(sources.resolve(helper)))
+            {
+                throw new IllegalStateException("no such transport helper: " + helper); //$NON-NLS-1$
+            }
+        }
+        Map<String, Set<String>> allowed = new HashMap<>();
+        try (var files = Files.walk(sources))
+        {
+            for (Path file : files.filter(Files::isRegularFile).toList())
+            {
+                String name = sources.relativize(file).toString().replace('\\', '/');
+                if (TOOL_SOURCES.stream().anyMatch(name::startsWith) && !TRANSPORT_HELPERS.contains(name))
+                {
+                    allowed.put(name, TOOL_WORDS);
+                }
+            }
+        }
+        return allowed;
+    }
+
+    @Test
+    public void aWordingSplitOverLiteralsIsFoundAndCommentsAndCharactersAreNot()
+    {
+        String source = "// nothing ran\nString a = \"Not\" + \" sent\" + x; char q = '\"'; String b = \"fine\";"; //$NON-NLS-1$
+        assertEquals(List.of("A.java: \"Not sent\""), AgentTextWordings.wordings("A.java", source, Set.of())); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void aRetryInAnyCaseInvitesTheCallAgain()
+    {
+        assertEquals(List.of(true, true, true, false), List.of(AgentTextWordings.invitesARetry(McpConstants.RETRY_SAME_CALL_LATER),
+            AgentTextWordings.invitesARetry(McpConstants.NOTHING_RAN_RETRY_IS_SAFE), AgentTextWordings.invitesARetry("then retry"), //$NON-NLS-1$
+            AgentTextWordings.invitesARetry(McpConstants.OUTCOME_UNKNOWN_SEE_HISTORY)));
+    }
+
+    @Test
+    public void aToolsOwnAdviceHidesNoOwnerWordingThatRunsOnFromIt()
+    {
+        // "then retry" and "and retry" are a tool's own; the owner's "retry the same call" starts inside them.
+        String then = "Fix the input, then retry the same call."; //$NON-NLS-1$
+        String and = "Fix the input and retry the tool call."; //$NON-NLS-1$
+        assertEquals(List.of("A.java: \"" + then + "\""), //$NON-NLS-1$ //$NON-NLS-2$
+            AgentTextWordings.wordings("A.java", "String a = \"" + then + "\";", TOOL_WORDS)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        List<String> findings = List.of("A.java: \"" + then + "\"", "A.java: \"" + and + "\""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals(findings, sift(findings, List.of(), Map.of("A.java", TOOL_WORDS)).found()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aPhraseNoTextOfOneOfItsSourcesHoldsFailsTheGuardForThatSource()
+    {
+        Excluded phrase = excluded(MASTER, "did not finish within ", "A.java", "B.java"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Sifted sifted = sift(List.of("A.java: \"It did not finish within 5 s.\""), List.of(phrase), Map.of()); //$NON-NLS-1$
+        assertEquals(List.of(), sifted.found());
+        assertEquals(List.of("B.java: did not finish within "), sifted.unused()); //$NON-NLS-1$
+    }
+}

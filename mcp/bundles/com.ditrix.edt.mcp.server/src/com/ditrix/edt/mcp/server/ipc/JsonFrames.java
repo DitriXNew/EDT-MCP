@@ -15,12 +15,12 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 
 /** Newline-delimited UTF-8. Socket reads and writes deliberately do not use Channels streams:
  * those streams share a blocking lock and can deadlock a full-duplex connection. */
 public final class JsonFrames
 {
-    public static final int MAX_BYTES = 16 * 1024 * 1024;
     private JsonFrames() { }
 
     public static String read(InputStream input) throws IOException
@@ -30,7 +30,7 @@ public final class JsonFrames
         while ((next = input.read()) != -1)
         {
             if (next == '\n') { return decode(bytes.toByteArray()); }
-            if (bytes.size() >= MAX_BYTES) { throw new IOException("Frame exceeds 16 MiB"); }
+            if (bytes.size() >= McpConstants.FRAME_LIMIT_BYTES) { throw new IOException(McpConstants.FRAME_EXCEEDS_FRAME_LIMIT); }
             bytes.write(next);
         }
         if (bytes.size() != 0) { throw new EOFException("Truncated JSON-RPC frame"); }
@@ -76,7 +76,7 @@ public final class JsonFrames
     {
         if (json.indexOf('\n') >= 0 || json.indexOf('\r') >= 0) { throw new IOException("Noncompact frame"); }
         byte[] bytes = (json + "\n").getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > MAX_BYTES + 1) { throw new IOException("Frame exceeds 16 MiB"); }
+        if (bytes.length > McpConstants.FRAME_LIMIT_BYTES + 1) { throw new IOException(McpConstants.FRAME_EXCEEDS_FRAME_LIMIT); }
         return bytes;
     }
 
@@ -106,7 +106,7 @@ public final class JsonFrames
                 {
                     byte next = buffer.get();
                     if (next == '\n') { return decode(bytes.toByteArray()); }
-                    if (bytes.size() >= MAX_BYTES) { throw new IOException("Frame exceeds 16 MiB"); }
+                    if (bytes.size() >= McpConstants.FRAME_LIMIT_BYTES) { throw new IOException(McpConstants.FRAME_EXCEEDS_FRAME_LIMIT); }
                     bytes.write(next);
                 }
             }

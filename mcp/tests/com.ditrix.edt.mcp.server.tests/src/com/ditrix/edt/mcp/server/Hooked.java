@@ -7,11 +7,12 @@ package com.ditrix.edt.mcp.server;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.LongPredicate;
 import java.util.function.Predicate;
+
+import com.ditrix.edt.mcp.server.transport.CancellationSlots;
 
 /**
  * A server whose steps the test holds or changes: the registration of a call (the window between the transport
@@ -25,7 +26,7 @@ public class Hooked extends McpServer
     @FunctionalInterface
     public interface RegistrationHook
     {
-        void registered(Object owner, ActiveToolCall call, boolean registered);
+        void registered(Object owner, ActiveToolCall call, CancellationSlots.Registration registration);
     }
 
     /** Counted down when a registration that {@link #registrationWaits} begins to wait. */
@@ -51,7 +52,7 @@ public class Hooked extends McpServer
     /** The HTTP session the test opened on this server, if it opened one. */
     public String session;
 
-    @Override public boolean registerToolCall(Object owner, ActiveToolCall call)
+    @Override public CancellationSlots.Registration registerToolCall(Object owner, ActiveToolCall call)
     {
         beforeRegistration.accept(call);
         if (registrationWaits.test(call))
@@ -59,9 +60,9 @@ public class Hooked extends McpServer
             atRegistration.countDown();
             await(proceed);
         }
-        boolean registered = super.registerToolCall(owner, call);
-        afterRegistration.registered(owner, call, registered);
-        return registered;
+        CancellationSlots.Registration registration = super.registerToolCall(owner, call);
+        afterRegistration.registered(owner, call, registration);
+        return registration;
     }
 
     @Override public void endQueuedCallsOf(Object closed)
@@ -114,23 +115,28 @@ public class Hooked extends McpServer
     }
 
     /**
-     * Waits for a latch the test opens, on a thread that cannot throw a checked exception.
+     * Waits for a latch the test opens, on a thread that cannot throw a checked exception, and fails when it is not
+     * opened within {@link Poller#PATIENCE_MS}.
      *
      * @param latch the latch
      */
-    static void await(CountDownLatch latch)
+    public static void await(CountDownLatch latch)
     {
-        try
+        if (!Poller.quietly(latch))
         {
-            if (!latch.await(10, TimeUnit.SECONDS))
-            {
-                throw new AssertionError("latch not released");
-            }
+            throw new AssertionError("latch not released");
         }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-            throw new AssertionError(e);
-        }
+    }
+
+    /**
+     * Holds a client's write until the test releases it: a client that does not read. It holds for longer than any
+     * wait of the test, so whatever the test waits for meanwhile happens while the client still does not read; the
+     * bound only ends the hold of a test that fails before it releases.
+     *
+     * @param release the latch the test opens when the client reads again
+     */
+    public static void holdUntil(CountDownLatch release)
+    {
+        Poller.quietly(release, 2 * Poller.PATIENCE_MS);
     }
 }

@@ -9,7 +9,6 @@ import java.util.function.Function;
 import org.junit.*;
 import org.junit.rules.TemporaryFolder;
 import com.ditrix.edt.mcp.server.SavedToolsAndHistory;
-import com.ditrix.edt.mcp.server.ToolAnswers;
 import com.ditrix.edt.mcp.server.ipc.*;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
@@ -34,7 +33,7 @@ abstract class StdioTestSupport
     protected EndpointRegistry.Endpoint endpoint(EndpointRegistry registry, String generation, long pid)
     {
         return new EndpointRegistry.Endpoint(registry.workspace().toString(), generation, pid,
-            ProcessHandle.current().info().startInstant().orElseThrow().toString(), "1.0.0", 1,
+            ProcessHandle.current().info().startInstant().orElseThrow().toString(), "1.0.0", EndpointRegistry.IPC_VERSION,
             registry.directory().resolve("socket").toString(), "private-secret");
     }
 
@@ -52,12 +51,8 @@ abstract class StdioTestSupport
         for (String frame : frames(output))
         {
             if (!answers(frame, id)) { continue; }
-            var response = JsonParser.parseString(frame).getAsJsonObject();
-            var result = response.getAsJsonObject("result");
-            assertTrue(result.get("isError").getAsBoolean());
-            var payload = JsonParser.parseString(ToolAnswers.textOf(result)).getAsJsonObject();
-            assertFalse(payload.get("success").getAsBoolean());
-            assertEquals(text, payload.get("error").getAsString()); return;
+            // The one form of a tool call ended without its result, as every transport writes it.
+            assertEquals(com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.toolRefusal(id, text), frame); return;
         }
         fail("Missing response for " + id);
     }

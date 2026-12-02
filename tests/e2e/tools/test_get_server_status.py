@@ -14,7 +14,7 @@ It returns a fixed snapshot of the running server:
   runningJobs [ {jobId, tool, startedAtMs, elapsedMs} ] (#993: what is running now).
 
 Stable, code-anchored expectations (from the real impl, verified against source):
-  - protocolVersion == McpConstants.PROTOCOL_VERSION == "2025-11-25"
+  - protocolVersion == McpConstants.PROTOCOL_VERSION (harness.SERVER_PROTOCOL_VERSION)
   - running == true  (we are talking to a LIVE server on :8765, so server!=null
     and server.isRunning() must be true; a broken tool that hardcodes the
     headless `false` branch would fail here)
@@ -51,9 +51,9 @@ from harness import (
     call, assert_ok, assert_no_diff, e2e_test, wait_until, PROJECT,
 )
 
-# Code-anchored constant from McpConstants.PROTOCOL_VERSION; if the server spoke a
-# different protocol version than it reports here, that is a real contract break.
-EXPECTED_PROTOCOL_VERSION = "2025-11-25"
+# McpConstants.PROTOCOL_VERSION; if the server spoke a different protocol version than it reports
+# here, that is a real contract break.
+EXPECTED_PROTOCOL_VERSION = harness.SERVER_PROTOCOL_VERSION
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -277,8 +277,8 @@ def test_lists_a_running_call_of_another_request_and_drops_it_once_answered():
     if not isinstance(last.get("runningJobs"), list):
         raise AssertionError("runningJobs must always be present as an array: %r" % (last,))
 
-    # The reply may arrive as an SSE frame (the request accepts text/event-stream): parse it like the harness.
-    answered = harness.Result(harness._parse_response(outcome["response"].text))
+    # The reply may arrive as an SSE frame (the request accepts text/event-stream): RawResponse.body reads either.
+    answered = harness.Result(outcome["response"].body)
     assert_ok(answered, "the slow call itself must succeed with its timeout status")
     if (answered.structured or {}).get("reason") != "timeout":
         raise AssertionError("the slow call must answer reason=timeout: %r" % (answered.structured,))
