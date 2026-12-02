@@ -97,6 +97,9 @@ changes the rename or its outcome.
   message (the module paths of the renamed object, form or command are translated to the new names). A marker
   whose message names the old name reads as one fixed marker plus one new one. Markers that a parallel edit
   adds meanwhile are included too.
+- Modules that only REFERENCE the renamed object are not re-validated by EDT after a rename: their markers (for
+  example an undefined variable for a skipped reference) appear only after `revalidate_objects`, so the New
+  markers table does not show them.
 - `markersIncomplete: true` means the list is not confirmed complete (`validationPending`,
   `validationUnobservable`, `readFailed`, `autoBuildDisabled`, `checksDisabled`, or `uiThread`): re-check with
   `get_project_errors`. Never read "no `newMarkerCount`" as "no new markers".
