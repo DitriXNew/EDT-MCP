@@ -892,6 +892,13 @@ public final class BuildUtils
         {
             return DerivedDataState.UNOBSERVABLE;
         }
+        if (timeoutMs <= 0)
+        {
+            // EDT reads a timeout that is not positive as "no limit" (DerivedDataManager.waitCompletion then
+            // waits on Object.wait() until the last computation ends): a caller whose time has run out must get
+            // "not finished" back, not an unbounded wait.
+            return DerivedDataState.PENDING;
+        }
         try
         {
             IDerivedDataManager ddManager = derivedData.get();
@@ -928,6 +935,81 @@ public final class BuildUtils
             Activator.logError("Error waiting for derived data", e); //$NON-NLS-1$
             return DerivedDataState.UNOBSERVABLE;
         }
+    }
+
+    /**
+     * {@link #awaitDerivedDataState} with the deadline enforced on the CALLER. The platform's own timeout is not a
+     * bound: its wait first drains the accumulated contexts on an {@code Object.wait()} that takes no timeout at
+     * all, and only then starts counting the given time for the computations (see {@link #waitForDiskExport}). So
+     * the platform wait runs in a {@link BoundedJob}; the caller is back at the deadline whatever the platform does,
+     * and answers {@link DerivedDataState#PENDING} then.
+     *
+     * <p>The platform wait cannot be stopped, so at most one is outstanding per project - the slot of
+     * {@link #beginValidationWait}, shared with the other waits for the same derived data: while an earlier one has
+     * not come back the derived data is still being computed, and the answer is {@link DerivedDataState#PENDING} at
+     * once.
+     *
+     * @param project the project
+     * @param timeoutMs the hard deadline in milliseconds; not positive = no time left, answered
+     *     {@link DerivedDataState#PENDING} without asking the platform
+     * @return how the wait ended; never {@code null}
+     */
+    public static DerivedDataState awaitDerivedDataWithin(IProject project, long timeoutMs)
+    {
+        return derivedDataStateWithin(project == null ? "?" : project.getName(), //$NON-NLS-1$
+            () -> resolveDerivedDataManager(project), timeoutMs);
+    }
+
+    /** {@link #awaitDerivedDataWithin} over any derived-data source; package-visible for tests. */
+    static DerivedDataState derivedDataStateWithin(String projectName, Supplier<IDerivedDataManager> derivedData,
+        long timeoutMs)
+    {
+        if (timeoutMs <= 0)
+        {
+            return DerivedDataState.PENDING;
+        }
+        AtomicBoolean returned = beginValidationWait(projectName, timeoutMs);
+        if (returned == null)
+        {
+            // An earlier wait for the project has not come back: EDT is still computing what it waits for.
+            return DerivedDataState.PENDING;
+        }
+        DerivedDataState[] answered = new DerivedDataState[1];
+        BoundedJob.Result result = BoundedJob.run("Waiting for the derived data of " + projectName, timeoutMs, //$NON-NLS-1$
+            monitor -> {
+                try
+                {
+                    answered[0] = derivedDataStateOf(projectName, derivedData, timeoutMs);
+                }
+                finally
+                {
+                    returned.set(true);
+                }
+            });
+        if (result.getOutcome() == BoundedJob.Outcome.TIMED_OUT_BEFORE_START)
+        {
+            // Never ran and never will: nothing outstanding, reopen at once (see waitForDiskExport).
+            returned.set(true);
+        }
+        return derivedDataStateAfter(result, answered[0]);
+    }
+
+    /**
+     * Maps a bounded derived-data wait to its state: the answer of a wait that came back; a wait that raised or
+     * was never made is {@link DerivedDataState#UNOBSERVABLE}; one the deadline cut off is
+     * {@link DerivedDataState#PENDING}.
+     */
+    static DerivedDataState derivedDataStateAfter(BoundedJob.Result result, DerivedDataState answered)
+    {
+        if (result.getOutcome() == BoundedJob.Outcome.COMPLETED && result.getFailure() == null)
+        {
+            return answered == null ? DerivedDataState.UNOBSERVABLE : answered;
+        }
+        if (result.getFailure() != null || result.getOutcome() == BoundedJob.Outcome.NOT_RUN)
+        {
+            return DerivedDataState.UNOBSERVABLE;
+        }
+        return DerivedDataState.PENDING;
     }
 
     /**

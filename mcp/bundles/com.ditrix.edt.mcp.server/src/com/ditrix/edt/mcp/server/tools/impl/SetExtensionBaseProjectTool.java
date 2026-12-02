@@ -14,13 +14,19 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Path;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
+import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 
 import com._1c.g5.v8.dt.core.platform.IConfigurationProject;
 import com._1c.g5.v8.dt.core.platform.IDependentProject;
@@ -41,14 +47,12 @@ import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
-import com.ditrix.edt.mcp.server.utils.LifecycleWaiter;
-import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
 import com.ditrix.edt.mcp.server.utils.McpJobs;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
+import com.ditrix.edt.mcp.server.utils.ProjectRestartBarrier;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
-import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
 import com.ditrix.edt.mcp.server.utils.UnsavedModelContexts;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.e1c.g5.dt.applications.IApplication;
@@ -71,8 +75,16 @@ import com.e1c.g5.dt.applications.IApplication;
  * timed out, was interrupted or has not run yet can still change the base, so it keeps its hold until EDT
  * reports it done. There is deliberately no time cap on that: releasing early would let a publication meet a
  * late change, the very thing the reservation exists to prevent, while holding on only refuses publications
- * and base changes of these projects until the job ends (restarting EDT ends a job that never does). Not
- * covered: a restart still pending when the restart budget runs out, which the answer reports as pending.
+ * and base changes of these projects until the job ends (restarting EDT ends a job that never does). A job that
+ * ends after its call has returned hands its hold to a background wait for the restart it asked for, so the
+ * projects are not given back between the two either. Not covered: a restart still pending when the restart
+ * budget runs out, which the answer reports as pending.
+ *
+ * <p><b>When the restart counts as over</b> ({@code settle}): nothing is about to restart the extension - no
+ * request in EDT's restart queue, no restart job, of the extension or of a base that takes it along
+ * ({@link ProjectRestartBarrier}) - for a quiet period, its context is started and its derived data is computed,
+ * and all of that was seen without the context stopping or starting in between. Every wait runs under one
+ * absolute deadline; none is entered with no time left.
  *
  * <p><b>How a failure is labelled</b> follows from what is known about EDT's own {@code setParent}
  * ({@link SetParentCall}), and from nothing else - not from where an exception was caught, not from how the wait
@@ -101,7 +113,17 @@ public class SetExtensionBaseProjectTool implements IMcpTool
     /** Budget of the restart that follows, shared by every wait of one call (as {@code clean_project}). */
     static final long RESTART_BUDGET_MS = 3L * 60 * 1000;
 
-    /** How long no restart job may appear before the restart counts as over (a follow-up one is scheduled late). */
+    /**
+     * How long nothing may be about to restart the extension before its restart counts as over.
+     *
+     * <p>What EDT is known to be doing needs no such allowance: a restart request waiting in EDT's queue (for its
+     * two-second watchdog, or because restarts are blocked) and a restart job are both observed for as long as
+     * they exist ({@link ProjectRestartBarrier}). The quiet period covers only what cannot be observed - a request
+     * that an event of the restart that has just ended is still about to make (EDT asks for a second restart when
+     * the manifest delta is processed). Nothing in EDT tells that such an event is in flight, so this is a settle
+     * time and not a proof: a request that comes later than this is still caught while the call waits for the
+     * derived data (the stability pass of {@code settle}), but not after the answer was given.
+     */
     static final long RESTART_QUIET_MS = 1_500L;
 
     /** Deadline of one application listing. */
@@ -356,8 +378,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             RETURNED
         }
 
-        private final java.util.concurrent.atomic.AtomicReference<Stage> stage =
-            new java.util.concurrent.atomic.AtomicReference<>(Stage.NOT_ENTERED);
+        private final AtomicReference<Stage> stage = new AtomicReference<>(Stage.NOT_ENTERED);
         private volatile boolean failed;
         private volatile String failure;
         private volatile BoundedJob.Outcome wait;
@@ -434,7 +455,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
     @FunctionalInterface
     interface ManagerCall
     {
-        void invoke(org.eclipse.core.runtime.IProgressMonitor monitor) throws Exception; // NOSONAR platform code
+        void invoke(IProgressMonitor monitor) throws Exception; // NOSONAR platform code
     }
 
     /** What a {@code setParent} job does before it may call the manager; a failure here changed nothing. */
@@ -451,10 +472,20 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         boolean awaitRestart(long timeoutMs);
 
         /**
-         * Waits until no restart job of the extension has been pending for a quiet period (a second restart caused
-         * by the manifest delta may be scheduled shortly after the first one ends).
+         * Waits until nothing has been about to restart the extension for a quiet period: no restart request in
+         * EDT's queue and no restart job, of the extension or of a base that restarts it with its dependents (a
+         * second restart caused by the manifest delta is asked for shortly after the first one ends).
          */
         boolean awaitRestartJobs(long timeoutMs);
+
+        /** Whether something is about to restart the extension right now (a queued request or a restart job). */
+        boolean restartPending();
+
+        /**
+         * How many lifecycle events of the extension's context were seen so far. Two equal readings mean it
+         * neither stopped nor started in between.
+         */
+        long lifecycleEvents();
 
         boolean hasFailed();
 
@@ -514,8 +545,24 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         /** The applications of the project; with {@code inheriting}, those of its base when it has none. */
         AppsView applications(String project, boolean inheriting);
 
-        /** Registers the failure signal and restart waiter BEFORE the change; null when EDT cannot provide them. */
-        Restart prepareRestart(String extension);
+        /**
+         * Starts watching everything that can restart the extension, BEFORE the change; null when EDT cannot
+         * provide it.
+         *
+         * @param bases the projects the extension depends on before and after the change: a restart of a base
+         *     restarts the extension with it
+         */
+        Restart prepareRestart(String extension, Collection<String> bases);
+
+        /**
+         * Gives a hold on the reservation back once the restart a {@code setParent} job asked for is over, for
+         * a job that ended after its call had returned - nobody is waiting for that restart then. Must not block.
+         * The default gives it back at once.
+         */
+        default void releaseAfterRestart(String extension, Collection<String> bases, Runnable release)
+        {
+            release.run();
+        }
 
         /**
          * Runs {@code setParent(extension, base)} in a bounded job and stops waiting after {@code timeoutMs}.
@@ -532,6 +579,12 @@ public class SetExtensionBaseProjectTool implements IMcpTool
 
         boolean isStarted(String extension);
 
+        /**
+         * Waits for the derived data of the extension, for at most {@code timeoutMs} whatever EDT does. Called
+         * only with time left.
+         *
+         * @return true when it was computed in time
+         */
         boolean awaitDerivedData(String extension, long timeoutMs);
     }
 
@@ -949,7 +1002,9 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         AppsView before = platform.applications(extension, true);
         long deadline = System.nanoTime() + request.restartBudgetMs() * 1_000_000L;
         SetParentCall call = new SetParentCall();
-        try (Restart restart = platform.prepareRestart(extension))
+        Set<String> bases = involvedProjects(extension, base, previous);
+        bases.remove(extension);
+        try (Restart restart = platform.prepareRestart(extension, bases))
         {
             if (restart == null)
             {
@@ -970,20 +1025,33 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                     return refuse(refusal);
                 }
                 byte[] manifestBefore = platform.manifestBytes(extension);
-                switch (callSetParent(platform, extension, base, gate, call))
+                RestartWait wait = new RestartWait(restart, deadline, bases, gate);
+                try
                 {
-                case NOT_ENTERED:
-                    return ToolResult.error("EDT did not start changing the base project of '" + extension + "': " //$NON-NLS-1$ //$NON-NLS-2$
-                        + whyNotEntered(call) + ". Nothing was changed; retry.").toJson(); //$NON-NLS-1$
-                case RUNNING:
-                    return unknownOutcome(extension, "EDT has not finished changing the base project of '" //$NON-NLS-1$
-                        + extension + "' (" + call.waitOutcome() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
-                case FAILED:
-                    return compensate(call, extension, base, state, platform, gate);
-                case DONE:
-                default:
-                    return afterChange(request, state, before, previous, restart, deadline, platform,
-                        manifestBefore);
+                    switch (callSetParent(platform, extension, base, bases, gate, call))
+                    {
+                    case NOT_ENTERED:
+                        return ToolResult.error("EDT did not start changing the base project of '" + extension //$NON-NLS-1$
+                            + "': " + whyNotEntered(call) + ". Nothing was changed; retry.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+                    case RUNNING:
+                        return unknownOutcome(extension, "EDT has not finished changing the base project of '" //$NON-NLS-1$
+                            + extension + "' (" + call.waitOutcome() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+                    case FAILED:
+                        return compensate(call, extension, base, state, platform, wait);
+                    case DONE:
+                    default:
+                        return afterChange(request, state, before, previous, wait, platform, manifestBefore);
+                    }
+                }
+                catch (RuntimeException e)
+                {
+                    if (call.hasReturned())
+                    {
+                        // EDT was asked for the change and this call will not wait for the restart any more: the
+                        // projects are given back only when that restart is over.
+                        platform.releaseAfterRestart(extension, bases, gate.retain());
+                    }
+                    throw e;
                 }
             }
         }
@@ -1018,13 +1086,27 @@ public class SetExtensionBaseProjectTool implements IMcpTool
 
     /**
      * Runs one {@code setParent} under one more hold of the gate and reads how far it got from {@code call}.
-     * The job gives the hold back when it can change nothing any more; a call that was revoked before the
-     * manager was entered never can, so its hold is given back here whatever the platform did.
+     *
+     * <p>The job gives the hold back when it can change nothing any more. A call that was revoked before the
+     * manager was entered never can, so its hold is given back here whatever the platform did. A job that ends
+     * after this call has stopped waiting for it has, by then, asked EDT for a restart that nobody is waiting
+     * for: its hold goes to {@link Platform#releaseAfterRestart} instead of being given back at once.
      */
-    private static CallEnd callSetParent(Platform platform, String extension, String base, UpdateGate gate,
-        SetParentCall call)
+    private static CallEnd callSetParent(Platform platform, String extension, String base, Collection<String> bases,
+        UpdateGate gate, SetParentCall call)
     {
-        Runnable ended = gate.retain();
+        Runnable release = gate.retain();
+        AtomicBoolean detached = new AtomicBoolean();
+        Runnable ended = () -> {
+            if (detached.get())
+            {
+                platform.releaseAfterRestart(extension, bases, release);
+            }
+            else
+            {
+                release.run();
+            }
+        };
         try
         {
             platform.setParent(extension, base, SET_PARENT_TIMEOUT_MS, call, ended);
@@ -1033,19 +1115,29 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         {
             if (call.revoke())
             {
-                ended.run();
+                release.run();
+            }
+            else
+            {
+                detached.set(!call.hasReturned());
             }
             throw e;
         }
         if (call.revoke())
         {
-            ended.run();
+            release.run();
             return CallEnd.NOT_ENTERED;
         }
         if (!call.hasReturned())
         {
-            // The job keeps its hold on the reservation until it ends, so nothing publishes under a late change.
-            return CallEnd.RUNNING;
+            // The job keeps its hold until it ends, so nothing publishes under a late change. The flag is set
+            // BEFORE the manager call is looked at once more: the job gives its hold back only after the manager
+            // has returned, so a job that has not returned here will find the flag set when it does.
+            detached.set(true);
+            if (!call.hasReturned())
+            {
+                return CallEnd.RUNNING;
+            }
         }
         return call.failed() ? CallEnd.FAILED : CallEnd.DONE;
     }
@@ -1123,9 +1215,14 @@ public class SetExtensionBaseProjectTool implements IMcpTool
     /**
      * The manager raised: a plain error when the manifest and the runtime base were both read back and both are
      * what they were; otherwise the old base is restored and every answer is a committed one.
+     *
+     * <p>A committed answer is given only after the restart the two calls may have asked for is over (or the
+     * restart budget is spent): the reservation ends with this call, and a publication admitted in the two
+     * seconds before EDT starts that restart would run under it. The one exception is a restoring call whose
+     * manager has not returned - its job keeps the reservation, and gives it back after its own restart.
      */
     private static String compensate(SetParentCall call, String extension, String base, State state,
-        Platform platform, UpdateGate gate)
+        Platform platform, RestartWait wait)
     {
         BaseReading runtimeNow = platform.runtimeBase(extension);
         BaseReading declaredNow = platform.declaredBase(extension);
@@ -1143,12 +1240,12 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         String advice = " Close and reopen '" + extension + "' in EDT, then check DT-INF/PROJECT.PMF."; //$NON-NLS-1$ //$NON-NLS-2$
         if (old == null || platform.baseRefusal(old) != null)
         {
-            return ToolResult.errorAfterMutation(failed + left + ": DT-INF/PROJECT.PMF declares " //$NON-NLS-1$
+            return committedAfterRestart(failed + left + ": DT-INF/PROJECT.PMF declares " //$NON-NLS-1$
                 + quoted(declaredNow) + ", EDT resolves " + quoted(runtimeNow) //$NON-NLS-1$
-                + "; the old base is not available to restore." + advice).toJson(); //$NON-NLS-1$
+                + "; the old base is not available to restore." + advice, extension, platform, wait); //$NON-NLS-1$
         }
         SetParentCall back = new SetParentCall();
-        switch (callSetParent(platform, extension, old, gate, back))
+        switch (callSetParent(platform, extension, old, wait.bases(), wait.gate(), back))
         {
         case DONE:
             // A returned call is not proof: it can be a no-op on one representation. Read both back.
@@ -1156,19 +1253,19 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             BaseReading declaredBack = platform.declaredBase(extension);
             if (!runtimeBack.is(old) || !declaredBack.is(old))
             {
-                return ToolResult.errorAfterMutation(failed + " and restoring '" + old //$NON-NLS-1$
+                return committedAfterRestart(failed + " and restoring '" + old //$NON-NLS-1$
                     + "' could not be verified: DT-INF/PROJECT.PMF declares " + quoted(declaredBack) //$NON-NLS-1$
-                    + ", EDT resolves " + quoted(runtimeBack) + "." + advice).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+                    + ", EDT resolves " + quoted(runtimeBack) + "." + advice, extension, platform, wait); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            return ToolResult.errorAfterMutation(failed + "; the base was restored to '" + old //$NON-NLS-1$
-                + "' and the project restarts. Wait for list_projects to show '" + extension //$NON-NLS-1$
-                + "' ready, then check it.").toJson(); //$NON-NLS-1$
+            return committedAfterRestart(failed + "; the base was restored to '" + old //$NON-NLS-1$
+                + "'. Check '" + extension + "' with list_projects and get_project_errors.", extension, //$NON-NLS-1$ //$NON-NLS-2$
+                platform, wait);
         case FAILED:
-            return ToolResult.errorAfterMutation(failed + " and restoring '" + old + "' failed as well (" //$NON-NLS-1$ //$NON-NLS-2$
-                + back.failure() + ")." + advice).toJson(); //$NON-NLS-1$
+            return committedAfterRestart(failed + " and restoring '" + old + "' failed as well (" //$NON-NLS-1$ //$NON-NLS-2$
+                + back.failure() + ")." + advice, extension, platform, wait); //$NON-NLS-1$
         case NOT_ENTERED:
-            return ToolResult.errorAfterMutation(failed + left + "; restoring '" + old //$NON-NLS-1$
-                + "' did not start (" + whyNotEntered(back) + ")." + advice).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            return committedAfterRestart(failed + left + "; restoring '" + old //$NON-NLS-1$
+                + "' did not start (" + whyNotEntered(back) + ")." + advice, extension, platform, wait); //$NON-NLS-1$ //$NON-NLS-2$
         case RUNNING:
         default:
             // The restoring job keeps its hold on the reservation until it ends, like the change itself would.
@@ -1176,6 +1273,83 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                 + "' has not ended (" + back.waitOutcome() + ") and may still apply. Do not call " //$NON-NLS-1$
                 + NAME + " again until list_projects shows '" + extension + "' ready; then check " //$NON-NLS-1$ //$NON-NLS-2$
                 + "DT-INF/PROJECT.PMF.").toJson(); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * A committed answer of the compensation, given once nothing is about to restart the extension any more and
+     * its context is started - under the reservation, within what is left of the restart budget.
+     */
+    private static String committedAfterRestart(String message, String extension, Platform platform,
+        RestartWait wait)
+    {
+        Settled settled = settle(wait.restart(), extension, wait.deadline(), platform, false);
+        String restart;
+        if (wait.restart().hasFailed())
+        {
+            restart = " EDT's restart of the project failed as well (" + wait.restart().failure() //$NON-NLS-1$
+                + "); run clean_project on '" + extension + "'."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        else if (settled.quiet() && settled.started())
+        {
+            restart = ""; //$NON-NLS-1$
+        }
+        else
+        {
+            // Out of time with the restart still ahead: the projects are kept until it is over.
+            platform.releaseAfterRestart(extension, wait.bases(), wait.gate().retain());
+            restart = " EDT is still restarting '" + extension + "': wait until list_projects shows it ready."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return ToolResult.errorAfterMutation(message + restart).toJson();
+    }
+
+    /** What the waits after a {@code setParent} share: the watch, one deadline and the reservation they run under. */
+    private record RestartWait(Restart restart, long deadline, Collection<String> bases, UpdateGate gate)
+    {
+    }
+
+    /** What {@link #settle} saw, all of it in one generation of the extension's context. */
+    private record Settled(boolean quiet, boolean started, boolean derived)
+    {
+    }
+
+    /**
+     * Waits, under one deadline, until nothing is about to restart the extension, its context is started and
+     * (when asked for) its derived data is computed - and until all of that was seen in ONE generation of the
+     * context.
+     *
+     * <p>The three are looked at one after another, and the last can take minutes: a restart that begins while
+     * the derived data is awaited makes "nothing pending" and "started" stale, and EDT answers a derived-data
+     * wait "done" for a context that is going away. So each pass notes the count of lifecycle events first and
+     * is believed only if, at its end, the count is the same and nothing is pending again; otherwise the pass is
+     * repeated while time is left. A pass that saw the context move reports nothing as seen.
+     *
+     * <p>No wait is entered without time left. EDT in particular reads a derived-data timeout that is not
+     * positive as "no limit".
+     */
+    private static Settled settle(Restart restart, String extension, long deadline, Platform platform,
+        boolean withDerivedData)
+    {
+        while (true)
+        {
+            long generation = restart.lifecycleEvents();
+            boolean quiet = restart.awaitRestartJobs(remainingMs(deadline));
+            boolean started = platform.isStarted(extension);
+            boolean derived = false;
+            if (quiet && started && withDerivedData)
+            {
+                long left = remainingMs(deadline);
+                derived = left > 0 && platform.awaitDerivedData(extension, left);
+            }
+            boolean sameGeneration = restart.lifecycleEvents() == generation && !restart.restartPending();
+            if (sameGeneration)
+            {
+                return new Settled(quiet, started, derived);
+            }
+            if (restart.hasFailed() || remainingMs(deadline) <= 0)
+            {
+                return new Settled(false, false, false);
+            }
         }
     }
 
@@ -1190,20 +1364,29 @@ public class SetExtensionBaseProjectTool implements IMcpTool
     }
 
     private static String afterChange(Request request, State state, AppsView before, String previous,
-        Restart restart, long deadline, Platform platform, byte[] manifestBefore)
+        RestartWait wait, Platform platform, byte[] manifestBefore)
     {
         String extension = request.projectName();
         String base = request.baseProjectName();
-        boolean restarted = restart.awaitRestart(remainingMs(deadline));
-        // A manifest delta can schedule one more restart; drain it within the same allowance.
-        boolean jobsDone = restart.awaitRestartJobs(remainingMs(deadline));
-        boolean started = platform.isStarted(extension);
-        boolean derived = started && platform.awaitDerivedData(extension, remainingMs(deadline));
+        Restart restart = wait.restart();
+        boolean restarted = restart.awaitRestart(remainingMs(wait.deadline()));
+        // A manifest delta can ask for one more restart; everything that follows is waited for within the same
+        // allowance and has to hold for one generation of the context.
+        Settled seen = settle(restart, extension, wait.deadline(), platform, true);
+        boolean jobsDone = seen.quiet();
+        boolean started = seen.started();
+        boolean derived = seen.derived();
         if (restart.hasFailed())
         {
             return ToolResult.errorAfterMutation("The base project of '" + extension + "' was changed to '" + base //$NON-NLS-1$ //$NON-NLS-2$
                 + "', but EDT's restart of the project failed: " + restart.failure() + ". Run clean_project on '" //$NON-NLS-1$ //$NON-NLS-2$
                 + extension + "' and check list_projects.").toJson(); //$NON-NLS-1$
+        }
+        if (!(jobsDone && started))
+        {
+            // Out of time with a restart still ahead: whatever is answered below, the projects are kept until
+            // that restart is over.
+            platform.releaseAfterRestart(extension, wait.bases(), wait.gate().retain());
         }
         BaseReading declared = platform.declaredBase(extension);
         boolean settled = restarted && jobsDone && started && derived;
@@ -1317,7 +1500,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
 
     /** The body of the job: the preparation, then the manager call with its evidence right around it. */
     private static void enterManager(SetParentPreparation preparation, SetParentCall call,
-        org.eclipse.core.runtime.IProgressMonitor monitor)
+        IProgressMonitor monitor)
     {
         ManagerCall manager;
         try
@@ -1350,6 +1533,71 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         }
     }
 
+    /**
+     * Gives {@code release} back once nothing is about to restart the extension any more and its context is
+     * started, or {@code budgetMs} has passed - in a background job, because the caller must not block (it is
+     * the notification that a {@code setParent} job has ended, or a call that is out of time).
+     *
+     * <p>The watch is a new one: the restart request is already in EDT's queue when a {@code setParent} has
+     * returned, and the queue is what the watch asks first. {@code release} runs exactly once whatever happens
+     * to the job - also when it cannot be scheduled or is cancelled before it ran.
+     *
+     * @param scheduler what hands the job to the job manager
+     */
+    static void releaseAfterRestart(Platform platform, String extension, Collection<String> bases, long budgetMs,
+        Runnable release, BoundedJob.IJobScheduler scheduler)
+    {
+        AtomicBoolean released = new AtomicBoolean();
+        Runnable once = () -> {
+            if (released.compareAndSet(false, true))
+            {
+                release.run();
+            }
+        };
+        Job drain = new Job(NAME + ": wait for the restart of " + extension) //$NON-NLS-1$
+        {
+            @Override
+            protected IStatus run(IProgressMonitor monitor)
+            {
+                try (Restart restart = platform.prepareRestart(extension, bases))
+                {
+                    if (restart != null)
+                    {
+                        settle(restart, extension, System.nanoTime() + budgetMs * 1_000_000L, platform, false);
+                    }
+                }
+                catch (RuntimeException e)
+                {
+                    Activator.logWarning(NAME + ": could not wait for the restart of '" + extension + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+                finally
+                {
+                    once.run();
+                }
+                return Status.OK_STATUS;
+            }
+        };
+        drain.setSystem(true);
+        drain.addJobChangeListener(new JobChangeAdapter()
+        {
+            @Override
+            public void done(IJobChangeEvent event)
+            {
+                once.run();
+            }
+        });
+        try
+        {
+            scheduler.schedule(drain);
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logWarning(NAME + ": could not schedule the wait for the restart of '" + extension //$NON-NLS-1$
+                + "': " + e); //$NON-NLS-1$
+            once.run();
+        }
+    }
+
     /** The gate of a reservation: a hold that releases it, or the reasons it was refused with. */
     static UpdateGate gateOf(ApplicationUpdateJobs.Reservation reservation)
     {
@@ -1368,7 +1616,8 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             Activator activator = Activator.getDefault();
             if (activator == null || activator.getExtensionProjectManager() == null
                 || activator.getV8ProjectManager() == null || activator.getDtProjectManager() == null
-                || activator.getWorkspaceOrchestrator() == null || activator.getServicesOrchestrator() == null)
+                || activator.getWorkspaceOrchestrator() == null || activator.getServicesOrchestrator() == null
+                || activator.getDtProjectLifecycleBootstrap() == null)
             {
                 return "EDT project services are unavailable; retry once EDT has started."; //$NON-NLS-1$
             }
@@ -1418,8 +1667,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             {
                 return baseNotFoundMessage(base);
             }
-            java.util.concurrent.atomic.AtomicReference<IProject> resolved =
-                new java.util.concurrent.atomic.AtomicReference<>();
+            AtomicReference<IProject> resolved = new AtomicReference<>();
             String refusal = ProjectImportValidation.validateConfigurationBase(base, "extension", resolved); //$NON-NLS-1$
             if (refusal != null)
             {
@@ -1608,18 +1856,12 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         }
 
         @Override
-        public Restart prepareRestart(String extension)
+        public Restart prepareRestart(String extension, Collection<String> bases)
         {
-            IV8Project v8 = ExtensionOriginUtils.resolveV8Project(ProjectContext.of(extension).project());
-            if (v8 == null || v8.getDtProject() == null)
+            ProjectRestartBarrier barrier =
+                ProjectRestartBarrier.prepare(ProjectContext.of(extension).project(), bases);
+            if (barrier == null)
             {
-                return null;
-            }
-            RestartJobFailureSignal signal = RestartJobFailureSignal.forProject(extension);
-            ProjectRestartWaiter waiter = LifecycleWaiter.prepareForRestart(v8.getDtProject());
-            if (waiter == null)
-            {
-                signal.close();
                 return null;
             }
             return new Restart()
@@ -1627,35 +1869,52 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                 @Override
                 public boolean awaitRestart(long timeoutMs)
                 {
-                    // One clock: the caller's remaining time becomes an absolute deadline here.
-                    return waiter.awaitUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs), signal);
+                    return barrier.awaitRestart(timeoutMs);
                 }
 
                 @Override
                 public boolean awaitRestartJobs(long timeoutMs)
                 {
-                    return LifecycleWaiter.waitForRestartQuiescence(signal, timeoutMs, RESTART_QUIET_MS);
+                    return barrier.awaitQuiet(timeoutMs, RESTART_QUIET_MS);
+                }
+
+                @Override
+                public boolean restartPending()
+                {
+                    return barrier.restartPending();
+                }
+
+                @Override
+                public long lifecycleEvents()
+                {
+                    return barrier.lifecycleEvents();
                 }
 
                 @Override
                 public boolean hasFailed()
                 {
-                    return signal.hasFailed();
+                    return barrier.hasFailed();
                 }
 
                 @Override
                 public String failure()
                 {
-                    return signal.getFailure();
+                    return barrier.failure();
                 }
 
                 @Override
                 public void close()
                 {
-                    waiter.cleanup();
-                    signal.close();
+                    barrier.close();
                 }
             };
+        }
+
+        @Override
+        public void releaseAfterRestart(String extension, Collection<String> bases, Runnable release)
+        {
+            SetExtensionBaseProjectTool.releaseAfterRestart(this, extension, bases, RESTART_BUDGET_MS, release,
+                McpJobs::schedule);
         }
 
         @Override
@@ -1701,7 +1960,9 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         @Override
         public boolean awaitDerivedData(String extension, long timeoutMs)
         {
-            return BuildUtils.awaitDerivedData(ProjectContext.of(extension).project(), timeoutMs);
+            // Bounded on this side: EDT's own timeout is not a limit (and one that is not positive is none).
+            return BuildUtils.awaitDerivedDataWithin(ProjectContext.of(extension).project(),
+                timeoutMs) == BuildUtils.DerivedDataState.COMPUTED;
         }
     }
 }

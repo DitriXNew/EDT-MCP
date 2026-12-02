@@ -161,20 +161,21 @@ public final class LifecycleWaiter
     }
 
     /**
-     * Waits until no restart job has been pending for {@code quietMs} in a row, within {@code timeoutMs}. A restart
-     * caused by a manifest delta can be scheduled a moment AFTER the first one ended, so "nothing pending right
-     * now" is not enough; a job that appears restarts the quiet period.
+     * Waits until {@code pending} has answered "nothing" for {@code quietMs} in a row, within {@code timeoutMs}. A
+     * restart can be asked for a moment AFTER the previous one ended, so "nothing pending right now" is not enough;
+     * anything pending restarts the quiet period. A probe that raises has not shown that nothing is pending, so it
+     * counts as pending.
+     *
+     * <p>The probe is asked at least three times per quiet period and at least once a second.
      *
      * @return true when the quiet period elapsed, false on timeout or interruption
      */
-    public static boolean waitForRestartQuiescence(RestartJobFailureSignal failureSignal, long timeoutMs,
-        long quietMs)
+    public static boolean waitForQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs)
     {
-        return awaitQuiescence(failureSignal::hasPendingRestartJobs, timeoutMs, quietMs,
-            Math.min(REPROBE_MS, Math.max(1L, quietMs / 3)));
+        return awaitQuiescence(pending, timeoutMs, quietMs, Math.min(REPROBE_MS, Math.max(1L, quietMs / 3)));
     }
 
-    /** {@link #waitForRestartQuiescence} with the pending probe given; package-visible for tests. */
+    /** {@link #waitForQuiescence} with the poll interval given; package-visible for tests. */
     static boolean awaitQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs, long pollMs)
     {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
@@ -185,7 +186,7 @@ public final class LifecycleWaiter
             while (true)
             {
                 long now = System.nanoTime();
-                if (probe(pending, "EDT restart jobs")) //$NON-NLS-1$
+                if (pendingOrUnknown(pending))
                 {
                     quietSince = -1L;
                 }
@@ -212,6 +213,20 @@ public final class LifecycleWaiter
         {
             Thread.currentThread().interrupt();
             return false;
+        }
+    }
+
+    /** Whether something is pending; a probe that raises has proved nothing, which is not "nothing pending". */
+    private static boolean pendingOrUnknown(BooleanSupplier pending)
+    {
+        try
+        {
+            return pending.getAsBoolean();
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logInfo("Could not probe for pending restarts (" + e + "); counted as pending"); //$NON-NLS-1$ //$NON-NLS-2$
+            return true;
         }
     }
 
@@ -367,6 +382,8 @@ public final class LifecycleWaiter
         private final CountDownLatch startedLatch = new CountDownLatch(1);
         private final IServiceContextLifecycleListener listener;
         private final long registrationTime;
+        /** Every lifecycle event of the project seen since the listener was registered. */
+        private final java.util.concurrent.atomic.AtomicLong lifecycleEvents = new java.util.concurrent.atomic.AtomicLong();
         /** Guards {@link #cleanup()} so abandoning a wait cannot double-remove the listener. */
         private final AtomicBoolean cleaned = new AtomicBoolean(false);
         
@@ -391,6 +408,7 @@ public final class LifecycleWaiter
                         if (contextProject != null && projectName.equals(contextProject.getName()))
                         {
                             Activator.logInfo("Lifecycle event for " + projectName + ": " + state); //$NON-NLS-1$ //$NON-NLS-2$
+                            lifecycleEvents.incrementAndGet();
                             
                             if (state == ServiceState.STOPPED)
                             {
@@ -447,24 +465,29 @@ public final class LifecycleWaiter
          * As {@link #await(long, RestartJobFailureSignal)}, but bounded by an absolute {@link System#nanoTime()}
          * deadline instead of a timeout counted from the registration, so a caller that already spent part of its
          * allowance (the change itself) is not charged for that time twice.
+         *
+         * <p>Unlike {@code await}, this does NOT remove the listener: a caller that goes on watching the project
+         * ({@link #lifecycleEvents()}) after its first restart calls {@link #cleanup()} itself when it is done.
          */
         public boolean awaitUntil(long deadlineNanos, RestartJobFailureSignal failureSignal)
         {
-            try
+            BooleanSupplier failed = () -> failureSignal != null && failureSignal.hasFailed();
+            if (!awaitState(stoppedLatch, () -> false, failed, projectName, remainingMs(deadlineNanos), REPROBE_MS))
             {
-                BooleanSupplier failed = () -> failureSignal != null && failureSignal.hasFailed();
-                if (!awaitState(stoppedLatch, () -> false, failed, projectName, remainingMs(deadlineNanos),
-                    REPROBE_MS))
-                {
-                    return false;
-                }
-                return awaitState(startedLatch, () -> false, failed, projectName, remainingMs(deadlineNanos),
-                    REPROBE_MS);
+                return false;
             }
-            finally
-            {
-                cleanup();
-            }
+            return awaitState(startedLatch, () -> false, failed, projectName, remainingMs(deadlineNanos),
+                REPROBE_MS);
+        }
+
+        /**
+         * How many lifecycle events of the project (any state) were seen since the listener was registered, until
+         * {@link #cleanup()}. Two equal readings mean its context neither stopped nor started in between: whatever
+         * was observed between them belongs to one generation of the context.
+         */
+        public long lifecycleEvents()
+        {
+            return lifecycleEvents.get();
         }
 
         private static long remainingMs(long deadlineNanos)

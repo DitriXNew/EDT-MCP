@@ -48,4 +48,41 @@ public class LifecycleWaiterQuiescenceTest
     {
         assertFalse(LifecycleWaiter.awaitQuiescence(() -> true, 0, 50, 10));
     }
+
+    @Test
+    public void aProbeThatRaisesIsNotQuiet()
+    {
+        // what could not be asked has not been shown idle: it must not let the quiet period pass
+        AtomicInteger probes = new AtomicInteger();
+        assertFalse(LifecycleWaiter.awaitQuiescence(() -> {
+            probes.incrementAndGet();
+            throw new IllegalStateException("service gone");
+        }, 120, 30, 10));
+        assertTrue(probes.get() > 1);
+
+        // and one that recovers starts its quiet period from the first good answer
+        long start = System.nanoTime();
+        assertTrue(LifecycleWaiter.awaitQuiescence(() -> {
+            if ((System.nanoTime() - start) / 1_000_000L < 100)
+            {
+                throw new IllegalStateException("service not ready");
+            }
+            return false;
+        }, 5_000, 100, 10));
+        assertTrue((System.nanoTime() - start) / 1_000_000L >= 190);
+    }
+
+    @Test
+    public void thePublicWaitProbesOftenEnoughToSeeAShortRequest()
+    {
+        // three probes per quiet period at least: something pending for longer than a third of it is seen
+        long start = System.nanoTime();
+        AtomicInteger probes = new AtomicInteger();
+        assertTrue(LifecycleWaiter.waitForQuiescence(() -> {
+            probes.incrementAndGet();
+            return false;
+        }, 5_000, 150));
+        assertTrue("probed " + probes.get() + " times", probes.get() >= 3);
+        assertTrue((System.nanoTime() - start) / 1_000_000L >= 140);
+    }
 }

@@ -13,7 +13,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
@@ -1004,15 +1003,7 @@ public final class ModuleMarkers
      */
     static BuildUtils.DerivedDataState derivedDataState(BoundedJob.Result result, BuildUtils.DerivedDataState answered)
     {
-        if (result.getOutcome() == BoundedJob.Outcome.COMPLETED && result.getFailure() == null)
-        {
-            return answered == null ? BuildUtils.DerivedDataState.UNOBSERVABLE : answered;
-        }
-        if (result.getFailure() != null || result.getOutcome() == BoundedJob.Outcome.NOT_RUN)
-        {
-            return BuildUtils.DerivedDataState.UNOBSERVABLE;
-        }
-        return BuildUtils.DerivedDataState.PENDING;
+        return BuildUtils.derivedDataStateAfter(result, answered);
     }
 
     private static long nowMs()
@@ -1198,30 +1189,9 @@ public final class ModuleMarkers
             {
                 return BuildUtils.DerivedDataState.UNOBSERVABLE;
             }
-            // The same single-slot discipline as the per-object wait: one outstanding wait per project.
-            AtomicBoolean returned = BuildUtils.beginValidationWait(projectName, timeoutMs);
-            if (returned == null)
-            {
-                // An earlier wait for the project has not come back: EDT is still computing what it waits for.
-                return BuildUtils.DerivedDataState.PENDING;
-            }
-            BuildUtils.DerivedDataState[] answered = new BuildUtils.DerivedDataState[1];
-            BoundedJob.Result result = BoundedJob.run("Waiting for derived data after a module write in " //$NON-NLS-1$
-                + projectName, timeoutMs, monitor -> {
-                    try
-                    {
-                        answered[0] = BuildUtils.awaitDerivedDataState(context.project(), timeoutMs);
-                    }
-                    finally
-                    {
-                        returned.set(true);
-                    }
-                });
-            if (result.getOutcome() == BoundedJob.Outcome.TIMED_OUT_BEFORE_START)
-            {
-                returned.set(true);
-            }
-            return derivedDataState(result, answered[0]);
+            // The bounded wait with the same single-slot discipline as the per-object wait: one outstanding
+            // wait per project.
+            return BuildUtils.awaitDerivedDataWithin(context.project(), timeoutMs);
         }
 
         @Override

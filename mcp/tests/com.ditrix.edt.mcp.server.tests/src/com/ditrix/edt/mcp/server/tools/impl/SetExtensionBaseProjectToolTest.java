@@ -105,6 +105,20 @@ public class SetExtensionBaseProjectToolTest
         boolean restartFailed;
         boolean started = true;
         boolean closed;
+        /** What the quiet wait answers: nothing has been about to restart the extension for the quiet period. */
+        boolean jobsQuiet = true;
+        boolean derivedDone = true;
+        /** What the restart watch reports between the waits. */
+        boolean restartPending;
+        long lifecycleEvents;
+        /** The time every derived-data wait was given. */
+        final List<Long> derivedTimeouts = new ArrayList<>();
+        /** The bases the restart watch was asked to cover. */
+        Collection<String> watchedBases;
+        /** Runs at the start of each wait, named as it is logged; a test moves the fake's state from here. */
+        java.util.function.Consumer<String> duringWait = step -> { };
+        /** Set = a hold handed to the background wait for a restart is kept here instead of given back at once. */
+        List<Runnable> lateReleases;
         byte[] manifestBefore = "Base-Project: OldBase".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         byte[] manifestAfter = "Base-Project: NewBase".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         Collection<String> jobProjects;
@@ -148,21 +162,47 @@ public class SetExtensionBaseProjectToolTest
             return log.contains("setParent") ? after : (project.equals(NEW) ? after : before);
         }
 
-        public Restart prepareRestart(String e)
+        public Restart prepareRestart(String e, Collection<String> bases)
         {
             log.add("prepare");
+            watchedBases = bases;
             if (prepareFails)
             {
                 return null;
             }
             return new Restart()
             {
-                public boolean awaitRestart(long t) { log.add("awaitRestart"); return awaitRestartResult; }
-                public boolean awaitRestartJobs(long t) { log.add("awaitJobs"); return true; }
+                public boolean awaitRestart(long t)
+                {
+                    log.add("awaitRestart");
+                    duringWait.accept("awaitRestart");
+                    return awaitRestartResult;
+                }
+                public boolean awaitRestartJobs(long t)
+                {
+                    log.add("awaitJobs");
+                    duringWait.accept("awaitJobs");
+                    return jobsQuiet;
+                }
+                public boolean restartPending() { return restartPending; }
+                public long lifecycleEvents() { return lifecycleEvents; }
                 public boolean hasFailed() { return restartFailed; }
                 public String failure() { return "restart exploded"; }
                 public void close() { closed = true; }
             };
+        }
+
+        public void releaseAfterRestart(String e, Collection<String> bases, Runnable release)
+        {
+            log.add("lateRelease");
+            if (lateReleases == null)
+            {
+                release.run();
+            }
+            else
+            {
+                lateReleases.add(release);
+            }
         }
 
         public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
@@ -222,7 +262,13 @@ public class SetExtensionBaseProjectToolTest
         }
 
         public boolean isStarted(String e) { return started; }
-        public boolean awaitDerivedData(String e, long t) { log.add("derived"); return true; }
+        public boolean awaitDerivedData(String e, long t)
+        {
+            log.add("derived");
+            derivedTimeouts.add(t);
+            duringWait.accept("derived");
+            return derivedDone;
+        }
     }
 
     private static String call(Fake f, boolean confirm)
@@ -823,7 +869,7 @@ public class SetExtensionBaseProjectToolTest
         f = new Fake()
         {
             @Override
-            public Restart prepareRestart(String e)
+            public Restart prepareRestart(String e, Collection<String> bases)
             {
                 throw new IllegalStateException("no orchestrator");
             }
@@ -1432,6 +1478,355 @@ public class SetExtensionBaseProjectToolTest
         assertTrue(json(call(new Fake(), true)).get("success").getAsBoolean());
         assertEquals("the registry of calls in flight must not grow with the names it was asked about", before,
             SetExtensionBaseProjectTool.inFlightCount());
+    }
+
+    // ------------------------------------------------------------ the restart wait
+
+    private static void sleep(long ms)
+    {
+        try
+        {
+            Thread.sleep(ms);
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
+    }
+
+    private static long count(Fake f, String step)
+    {
+        return f.log.stream().filter(step::equals).count();
+    }
+
+    @Test
+    public void theRestartWatchCoversBothBases()
+    {
+        Fake f = new Fake();
+        assertTrue(json(call(f, true)).get("success").getAsBoolean());
+        assertEquals("a restart of either base takes the extension along", Set.of(OLD, NEW),
+            Set.copyOf(f.watchedBases));
+    }
+
+    @Test
+    public void theDerivedDataWaitIsNeverEnteredWithoutTimeLeft()
+    {
+        // EDT reads a derived-data timeout that is not positive as "no limit": a call whose restart waits have
+        // used the budget up would hang in it, with the reservation held.
+        Fake f = new Fake()
+        {
+            @Override
+            public boolean awaitDerivedData(String e, long t)
+            {
+                if (t <= 0)
+                {
+                    throw new AssertionError("EDT waits without a limit for a timeout of " + t);
+                }
+                return super.awaitDerivedData(e, t);
+            }
+        };
+        f.duringWait = step -> {
+            if ("awaitJobs".equals(step))
+            {
+                sleep(80L);
+            }
+        };
+        String result = SetExtensionBaseProjectTool.run(new Request(EXT, NEW, true, 40), f);
+        JsonObject o = json(result);
+        assertTrue(result, o.get("success").getAsBoolean());
+        assertEquals("the derived data was not seen computed", "pending", o.get("restart").getAsString());
+        assertTrue("not asked at all with nothing left: " + f.derivedTimeouts, f.derivedTimeouts.isEmpty());
+
+        // with time left the wait is given what is left, never more than the budget
+        f = new Fake();
+        assertEquals("completed", json(call(f, true)).get("restart").getAsString());
+        assertEquals(1, f.derivedTimeouts.size());
+        assertTrue(f.derivedTimeouts.toString(), f.derivedTimeouts.get(0) > 0 && f.derivedTimeouts.get(0) <= 1000);
+    }
+
+    @Test
+    public void aRestartThatBeginsWhileTheDerivedDataIsAwaitedIsWaitedOutToo()
+    {
+        // The context stops and starts again during the (long) derived-data wait: what was seen before it - no
+        // restart pending, context started - is stale, and so is a "computed" EDT gives for a context going away.
+        Fake f = new Fake();
+        f.duringWait = step -> {
+            if ("derived".equals(step) && f.derivedTimeouts.size() == 1)
+            {
+                f.lifecycleEvents += 2;
+            }
+        };
+        String result = call(f, true);
+        JsonObject o = json(result);
+        assertTrue(result, o.get("success").getAsBoolean());
+        assertEquals("completed", o.get("restart").getAsString());
+        assertEquals("everything is looked at again for the new generation: " + f.log, 2, count(f, "awaitJobs"));
+        assertEquals(2, count(f, "derived"));
+
+        // a restart asked for at the very end of a pass (nothing stopped yet) repeats the pass as well
+        Fake asked = new Fake();
+        asked.duringWait = step -> {
+            if ("derived".equals(step))
+            {
+                asked.restartPending = asked.derivedTimeouts.size() == 1;
+            }
+        };
+        assertEquals("completed", json(call(asked, true)).get("restart").getAsString());
+        assertEquals(asked.log.toString(), 2, count(asked, "awaitJobs"));
+    }
+
+    @Test
+    public void aRestartStillRunningWhenTheTimeIsUpIsNeverReportedCompleted()
+    {
+        // the second restart begins during the derived-data wait and outlasts the budget; EDT has answered
+        // "computed" and still resolves the old base, because the context it asked is going away
+        RacyFake f = new RacyFake()
+        {
+            @Override
+            public BaseReading runtimeBase(String e)
+            {
+                return log.contains("derived") ? BaseReading.of(OLD) : super.runtimeBase(e);
+            }
+        };
+        f.lateReleases = new ArrayList<>();
+        f.duringWait = step -> {
+            if ("derived".equals(step))
+            {
+                f.lifecycleEvents++;
+                f.started = false;
+                f.restartPending = true;
+                f.jobsQuiet = false;
+                sleep(80L);
+            }
+        };
+        String result = SetExtensionBaseProjectTool.run(new Request(EXT, NEW, true, 40), f);
+        JsonObject o = json(result);
+        assertTrue("a restart in flight is not a disagreement about the base: " + result,
+            o.get("success").getAsBoolean());
+        assertEquals("pending", o.get("restart").getAsString());
+        // the call is out of time with the restart still ahead: the projects stay reserved until it is over
+        assertEquals(1, f.lateReleases.size());
+        assertFalse(f.gateClosed);
+        f.lateReleases.get(0).run();
+        assertTrue(f.gateClosed);
+    }
+
+    @Test
+    public void aPendingAnswerWithNoRestartAheadKeepsNothing()
+    {
+        // nothing is about to restart the extension and its context is started; only the derived data is late
+        RacyFake f = new RacyFake();
+        f.lateReleases = new ArrayList<>();
+        f.derivedDone = false;
+        JsonObject o = json(call(f, true));
+        assertEquals("pending", o.get("restart").getAsString());
+        assertTrue(f.lateReleases.isEmpty());
+        assertTrue(f.gateClosed);
+
+        // the restart did not finish in time: the projects are kept for it
+        f = new RacyFake();
+        f.lateReleases = new ArrayList<>();
+        f.awaitRestartResult = false;
+        f.jobsQuiet = false;
+        o = json(call(f, true));
+        assertEquals("pending", o.get("restart").getAsString());
+        assertEquals(1, f.lateReleases.size());
+        assertFalse(f.gateClosed);
+    }
+
+    @Test
+    public void theCompensationWaitsForItsRestartUnderTheReservation()
+    {
+        // restoring the old base saves the manifest again and EDT restarts the extension about two seconds
+        // later: the reservation must not end in between
+        boolean[] gateOpenAtTheDrain = new boolean[1];
+        RacyFake f = halfChanged(new RacyFake());
+        f.duringWait = step -> {
+            if ("awaitJobs".equals(step))
+            {
+                gateOpenAtTheDrain[0] = !f.gateClosed;
+            }
+        };
+        String result = call(f, true);
+        assertCommittedNotUnknown(result);
+        assertTrue(result, result.contains("restored to '" + OLD + "'"));
+        assertFalse(result, result.contains("still restarting"));
+        int restore = f.log.lastIndexOf("setParent");
+        int drain = f.log.lastIndexOf("awaitJobs");
+        assertTrue(f.log.toString(), restore >= 0 && drain > restore && f.log.indexOf("release") > drain);
+        assertTrue("the wait for the restart runs under the reservation", gateOpenAtTheDrain[0]);
+        assertFalse("the derived data is not what the reservation waits for here", f.log.contains("derived"));
+
+        // every committed exit of the compensation that leaves no running job waits the same way
+        RacyFake unavailable = halfChanged(new RacyFake());
+        unavailable.oldBaseRefusal = "closed";
+        assertCommittedNotUnknown(call(unavailable, true));
+        assertTrue(unavailable.log.toString(), unavailable.log.indexOf("release") > unavailable.log.indexOf("awaitJobs")
+            && unavailable.log.contains("awaitJobs"));
+
+        RacyFake failedAgain = halfChanged(new RacyFake());
+        failedAgain.second = JobOutcome.failed("again");
+        assertCommittedNotUnknown(call(failedAgain, true));
+        assertTrue(failedAgain.log.toString(), failedAgain.log.contains("awaitJobs")
+            && failedAgain.log.indexOf("release") > failedAgain.log.lastIndexOf("awaitJobs"));
+
+        RacyFake neverStarted = halfChanged(new RacyFake());
+        neverStarted.second = JobOutcome.notEntered(BoundedJob.Outcome.NOT_RUN, null);
+        assertCommittedNotUnknown(call(neverStarted, true));
+        assertTrue(neverStarted.log.toString(), neverStarted.log.contains("awaitJobs"));
+
+        // a failed restart is said, with the way out
+        RacyFake restartFailed = halfChanged(new RacyFake());
+        restartFailed.restartFailed = true;
+        result = call(restartFailed, true);
+        assertCommittedNotUnknown(result);
+        assertTrue(result, result.contains("restart exploded") && result.contains("clean_project"));
+    }
+
+    @Test
+    public void aCompensationThatRunsOutOfTimeKeepsTheProjectsUntilTheRestartIsOver()
+    {
+        RacyFake f = halfChanged(new RacyFake());
+        f.lateReleases = new ArrayList<>();
+        f.jobsQuiet = false;
+        f.restartPending = true;
+        String result = SetExtensionBaseProjectTool.run(new Request(EXT, NEW, true, 0), f);
+        assertCommittedNotUnknown(result);
+        assertTrue(result, result.contains("still restarting"));
+        assertEquals(1, f.lateReleases.size());
+        assertFalse("the restart is still ahead", f.gateClosed);
+        f.lateReleases.get(0).run();
+        assertTrue(f.gateClosed);
+    }
+
+    @Test
+    public void aSetParentThatEndsAfterItsCallKeepsTheProjectsUntilItsRestartIsOver()
+    {
+        // the wait for setParent timed out and the call answered "unknown"; when the job ends at last it has
+        // asked EDT for a restart that no call waits for
+        RacyFake f = new RacyFake();
+        f.lateReleases = new ArrayList<>();
+        f.first = JobOutcome.running(BoundedJob.Outcome.TIMED_OUT);
+        String result = call(f, true);
+        assertTrue(result, json(result).get("mutationOutcomeUnknown").getAsBoolean());
+        assertFalse(f.gateClosed);
+        assertTrue("nothing is handed over while the job runs", f.lateReleases.isEmpty());
+        // EDT reports the job done
+        f.unfinished.get(0).run();
+        assertEquals(1, f.lateReleases.size());
+        assertFalse("the restart the job asked for is still ahead", f.gateClosed);
+        f.lateReleases.get(0).run();
+        assertTrue(f.gateClosed);
+
+        // the restoring job of a compensation, the same
+        RacyFake restoring = halfChanged(new RacyFake());
+        restoring.lateReleases = new ArrayList<>();
+        restoring.second = JobOutcome.running(BoundedJob.Outcome.TIMED_OUT);
+        assertCommittedNotUnknown(call(restoring, true));
+        restoring.unfinished.get(0).run();
+        assertEquals(1, restoring.lateReleases.size());
+        assertFalse(restoring.gateClosed);
+        restoring.lateReleases.get(0).run();
+        assertTrue(restoring.gateClosed);
+
+        // a job that ends within its call is waited for by the call itself: nothing is handed over
+        RacyFake inTime = new RacyFake();
+        inTime.lateReleases = new ArrayList<>();
+        assertTrue(json(call(inTime, true)).get("success").getAsBoolean());
+        assertTrue(inTime.lateReleases.isEmpty());
+        assertTrue(inTime.gateClosed);
+    }
+
+    @Test
+    public void aStepThatFailsAfterTheChangeKeepsTheProjectsUntilTheRestartIsOver()
+    {
+        RacyFake f = new RacyFake()
+        {
+            @Override
+            public boolean awaitDerivedData(String e, long t)
+            {
+                throw new IllegalStateException("model gone");
+            }
+        };
+        f.lateReleases = new ArrayList<>();
+        assertCommittedNotUnknown(call(f, true));
+        assertEquals("the call no longer waits for the restart it caused", 1, f.lateReleases.size());
+        assertFalse(f.gateClosed);
+        f.lateReleases.get(0).run();
+        assertTrue(f.gateClosed);
+
+        // a failure before EDT was asked for anything hands nothing over
+        RacyFake before = new RacyFake()
+        {
+            @Override
+            public byte[] manifestBytes(String e)
+            {
+                throw new IllegalStateException("disk gone");
+            }
+        };
+        before.lateReleases = new ArrayList<>();
+        assertPlainError(call(before, true));
+        assertTrue(before.lateReleases.isEmpty());
+        assertTrue(before.gateClosed);
+    }
+
+    @Test
+    public void theBackgroundWaitGivesTheHoldBackOnlyAfterTheRestartAndAlwaysOnce() throws Exception
+    {
+        // waits for the restart on a watch of its own, then gives the hold back
+        Fake f = new Fake();
+        java.util.concurrent.CountDownLatch released = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger releases = new java.util.concurrent.atomic.AtomicInteger();
+        boolean[] releasedBeforeTheWait = new boolean[1];
+        f.duringWait = step -> releasedBeforeTheWait[0] |= releases.get() > 0;
+        SetExtensionBaseProjectTool.releaseAfterRestart(f, EXT, List.of(OLD, NEW), 1000L, () -> {
+            releases.incrementAndGet();
+            released.countDown();
+        }, org.eclipse.core.runtime.jobs.Job::schedule);
+        await(released);
+        assertTrue(f.log.toString(), f.log.contains("prepare") && f.log.contains("awaitJobs"));
+        assertFalse("the hold must outlast the wait", releasedBeforeTheWait[0]);
+        assertFalse("the reservation does not wait for derived data", f.log.contains("derived"));
+        assertEquals(Set.of(OLD, NEW), Set.copyOf(f.watchedBases));
+        assertTrue("the watch is closed", f.closed);
+
+        // no watch, a watch that cannot be made, a job that cannot be scheduled, a job cancelled in the queue:
+        // the hold comes back in every case, once
+        Fake noWatch = new Fake();
+        noWatch.prepareFails = true;
+        Fake brokenWatch = new Fake()
+        {
+            @Override
+            public Restart prepareRestart(String e, Collection<String> bases)
+            {
+                throw new IllegalStateException("no orchestrator");
+            }
+        };
+        for (Fake platform : List.of(noWatch, brokenWatch))
+        {
+            java.util.concurrent.CountDownLatch back = new java.util.concurrent.CountDownLatch(1);
+            SetExtensionBaseProjectTool.releaseAfterRestart(platform, EXT, List.of(OLD), 1000L, back::countDown,
+                org.eclipse.core.runtime.jobs.Job::schedule);
+            await(back);
+        }
+        java.util.concurrent.atomic.AtomicInteger unscheduled = new java.util.concurrent.atomic.AtomicInteger();
+        SetExtensionBaseProjectTool.releaseAfterRestart(new Fake(), EXT, List.of(OLD), 1000L,
+            unscheduled::incrementAndGet, job -> {
+                throw new IllegalStateException("Headless EDT is shutting down");
+            });
+        assertEquals(1, unscheduled.get());
+        java.util.concurrent.atomic.AtomicInteger cancelled = new java.util.concurrent.atomic.AtomicInteger();
+        Fake neverRun = new Fake();
+        SetExtensionBaseProjectTool.releaseAfterRestart(neverRun, EXT, List.of(OLD), 1000L,
+            cancelled::incrementAndGet, job -> {
+                job.schedule(60_000L);
+                job.cancel();
+            });
+        assertEquals(1, cancelled.get());
+        assertFalse(neverRun.log.contains("prepare"));
+        Thread.sleep(50L);
+        assertEquals("never twice", 1, releases.get());
     }
 
     // ------------------------------------------------- the production setParent job
