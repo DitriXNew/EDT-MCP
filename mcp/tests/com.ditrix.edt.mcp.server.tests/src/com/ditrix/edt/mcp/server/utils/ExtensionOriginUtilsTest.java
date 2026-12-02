@@ -137,6 +137,105 @@ public class ExtensionOriginUtilsTest
             ExtensionOriginUtils.readDeclaredBase(null).state());
     }
 
+    /** The manifests the EDT-rule reader is compared on: what EDT loads, what it refuses, with and without a base. */
+    private static final String[] EDT_RULE_MANIFESTS = {
+        "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nBase-Project: Base\n", //$NON-NLS-1$
+        "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n", //$NON-NLS-1$
+        "Manifest-Version: 1.0\nBase-Project: Base\n", //$NON-NLS-1$
+        "Runtime-Version: 8.3.27\nBase-Project: Base\n", //$NON-NLS-1$
+        "Base-Project: Base\n", //$NON-NLS-1$
+        "Manifest-Version: 1.0\n", //$NON-NLS-1$
+        "", //$NON-NLS-1$
+        "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nBase-Project: \n", //$NON-NLS-1$
+        "Manifest-Version: 1.0\nRuntime-Version: not a version\nBase-Project: Base\n", //$NON-NLS-1$
+        "Manifest-Version: 1.0\nRuntime-Version: \nBase-Project: Base\n", //$NON-NLS-1$
+        "Manifest-Version: 1.0\nProduct-Version: x.y\nBase-Project: Base\n", //$NON-NLS-1$
+        "Manifest-Version: 1.0\nStore-Version: x.y\nBase-Project: Base\n", //$NON-NLS-1$
+        "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nProduct-Version: 2026.2.0\nStore-Version: 1.0.0\n" //$NON-NLS-1$
+            + "Base-Project: Base\n", //$NON-NLS-1$
+        "Manifest-Version: 1.0\nthis line is no header\n", //$NON-NLS-1$
+    };
+
+    /**
+     * The tool that compares the declared base with the one EDT resolved reads the manifest by EDT's rules: no
+     * header is mandatory (EDT fills a default model and overrides it from what is present), a version header
+     * that is present has to parse. A manifest EDT loads is never "unreadable" to it.
+     */
+    @Test
+    public void theEdtRuleReaderAcceptsWhatEdtAccepts() throws Exception
+    {
+        // the reported case: no Runtime-Version, a base declared
+        ExtensionOriginUtils.DeclaredBase noRuntime = ExtensionOriginUtils.readDeclaredBaseAsEdt(
+            projectWithManifest("Manifest-Version: 1.0\nBase-Project:  Base \n")); //$NON-NLS-1$
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.DECLARED, noRuntime.state());
+        assertEquals("Base", noRuntime.name()); //$NON-NLS-1$
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.NONE,
+            ExtensionOriginUtils.readDeclaredBaseAsEdt(projectWithManifest("Manifest-Version: 1.0\n")).state()); //$NON-NLS-1$
+        // what EDT refuses is unavailable, not "no base"
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE, ExtensionOriginUtils.readDeclaredBaseAsEdt(
+            projectWithManifest("Runtime-Version: not a version\nBase-Project: Base\n")).state()); //$NON-NLS-1$
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE,
+            ExtensionOriginUtils.readDeclaredBaseAsEdt(null).state());
+        // the read stays guarded: a manifest that moves under it proves nothing
+        IProject moving = projectWithManifest("Manifest-Version: 1.0\nBase-Project: Base\n"); //$NON-NLS-1$
+        IFile manifest = moving.getFile(ProjectManifest.DT_PROJECT_MANIFEST);
+        when(manifest.getModificationStamp()).thenReturn(1L, 2L);
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE,
+            ExtensionOriginUtils.readDeclaredBaseAsEdt(moving).state());
+        IProject missing = projectWithManifest(""); //$NON-NLS-1$
+        IFile absent = missing.getFile(ProjectManifest.DT_PROJECT_MANIFEST);
+        when(absent.exists()).thenReturn(false);
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE,
+            ExtensionOriginUtils.readDeclaredBaseAsEdt(missing).state());
+        // the strict reader of the other callers is unchanged
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE, ExtensionOriginUtils.readDeclaredBase(
+            projectWithManifest("Manifest-Version: 1.0\nBase-Project: Base\n")).state()); //$NON-NLS-1$
+    }
+
+    /**
+     * The EDT-rule reader against EDT's own manifest model of an extension project
+     * ({@code ExtensionProjectManifestModel.readAndParse}, the body of {@code ProjectManifestFactory.loadManifest}):
+     * unreadable exactly when EDT refuses the manifest, and the same base otherwise. The model is internal to
+     * EDT's core bundle, so it is loaded through that bundle and called reflectively.
+     */
+    @Test
+    public void theEdtRuleReaderAgreesWithEdtsOwnManifestModel() throws Exception
+    {
+        for (String text : EDT_RULE_MANIFESTS)
+        {
+            String expected = nativeDeclaredBase(text);
+            ExtensionOriginUtils.DeclaredBase read = ExtensionOriginUtils.readDeclaredBaseAsEdt(projectWithManifest(text));
+            String actual = read.state() == ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE ? "<refused>" //$NON-NLS-1$
+                : read.state() == ExtensionOriginUtils.DeclaredBaseProject.NONE ? "<none>" : read.name(); //$NON-NLS-1$
+            assertEquals("manifest: " + text.replace("\n", "\\n"), expected, actual); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+    }
+
+    /** What EDT's own model reads: the base, {@code <none>}, or {@code <refused>} when it raises. */
+    private static String nativeDeclaredBase(String text) throws Exception
+    {
+        String name = "com._1c.g5.v8.dt.internal.core.platform.manifest.ExtensionProjectManifestModel"; //$NON-NLS-1$
+        org.osgi.framework.Bundle core = org.osgi.framework.FrameworkUtil.getBundle(ProjectManifest.class);
+        Class<?> type = core != null ? core.loadClass(name) : Class.forName(name);
+        java.lang.reflect.Constructor<?> constructor = type.getConstructor(
+            com._1c.g5.v8.dt.platform.version.Version.class, org.osgi.framework.Version.class,
+            org.osgi.framework.Version.class, String.class);
+        // the defaults loadManifest starts from: some runtime, product and store version, no base
+        Object model = constructor.newInstance(com._1c.g5.v8.dt.platform.version.Version.parseVersion("8.3.27"), //$NON-NLS-1$
+            org.osgi.framework.Version.parseVersion("1.0.0"), org.osgi.framework.Version.parseVersion("1.0.0"), null); //$NON-NLS-1$ //$NON-NLS-2$
+        try
+        {
+            type.getMethod("readAndParse", java.io.InputStream.class).invoke(model, //$NON-NLS-1$
+                new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));
+        }
+        catch (java.lang.reflect.InvocationTargetException e)
+        {
+            return "<refused>"; //$NON-NLS-1$
+        }
+        Object base = type.getMethod("getBaseProject").invoke(model); //$NON-NLS-1$
+        return base == null ? "<none>" : base.toString().trim(); //$NON-NLS-1$
+    }
+
     /**
      * A manifest rewritten during a save, refresh or git checkout can be read back truncated. A
      * truncation that lands past the mandatory headers but before Base-Project parses CLEANLY into a

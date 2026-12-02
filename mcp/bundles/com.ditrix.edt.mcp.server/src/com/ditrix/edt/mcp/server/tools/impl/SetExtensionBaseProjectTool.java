@@ -1821,7 +1821,8 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             ExtensionOriginUtils.DeclaredBase read;
             try
             {
-                read = ExtensionOriginUtils.readDeclaredBase(ProjectContext.of(extension).project());
+                // By EDT's own rules of a valid manifest: what EDT loaded must not be "unreadable" here.
+                read = ExtensionOriginUtils.readDeclaredBaseAsEdt(ProjectContext.of(extension).project());
             }
             catch (RuntimeException e)
             {
@@ -1835,7 +1836,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                 return BaseReading.of(null);
             case UNREADABLE:
             default:
-                return BaseReading.unavailable("the manifest is missing, incomplete or being rewritten"); //$NON-NLS-1$
+                return BaseReading.unavailable("the manifest is missing, malformed or being rewritten"); //$NON-NLS-1$
             }
         }
 

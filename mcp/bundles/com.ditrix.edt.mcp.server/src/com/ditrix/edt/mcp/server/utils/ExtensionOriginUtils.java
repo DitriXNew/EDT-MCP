@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
@@ -25,6 +26,7 @@ import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.core.platform.ProjectManifest;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
+import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.Activator;
 
 /**
@@ -330,6 +332,27 @@ public final class ExtensionOriginUtils
      */
     public static DeclaredBase readDeclaredBase(IProject project)
     {
+        return readDeclaredBase(project, ExtensionOriginUtils::classifyManifest);
+    }
+
+    /**
+     * {@link #readDeclaredBase(IProject)} by EDT's own rules of what a valid manifest is
+     * ({@link #classifyManifestAsEdt(Map)}), for a caller that compares the declaration with what EDT resolved
+     * from the same file: a manifest EDT loads must not be "unreadable" to it. The read is guarded the same way
+     * (the modification stamp, two parses that agree), so a manifest that is missing, does not parse or is being
+     * rewritten is still {@link DeclaredBaseProject#UNREADABLE}, never "declares none".
+     *
+     * @param project the workspace project (may be {@code null})
+     * @return the state and, for {@link DeclaredBaseProject#DECLARED}, the trimmed name; never {@code null}
+     */
+    public static DeclaredBase readDeclaredBaseAsEdt(IProject project)
+    {
+        return readDeclaredBase(project, ExtensionOriginUtils::classifyManifestAsEdt);
+    }
+
+    private static DeclaredBase readDeclaredBase(IProject project,
+        Function<Map<String, String>, DeclaredBaseProject> classifier)
+    {
         if (project == null)
         {
             return DeclaredBase.UNREADABLE;
@@ -367,7 +390,7 @@ public final class ExtensionOriginUtils
             {
                 return DeclaredBase.UNREADABLE;
             }
-            DeclaredBaseProject state = classifyManifest(headers);
+            DeclaredBaseProject state = classifier.apply(headers);
             return new DeclaredBase(state,
                 state == DeclaredBaseProject.DECLARED ? declaredBaseProjectName(headers) : null);
         }
@@ -402,6 +425,59 @@ public final class ExtensionOriginUtils
         }
         return isBlank(headers.get(ProjectManifest.BASE_PROJECT))
             ? DeclaredBaseProject.NONE : DeclaredBaseProject.DECLARED;
+    }
+
+    /**
+     * Classifies already-parsed {@code DT-INF/PROJECT.PMF} headers the way EDT reads them.
+     * <p>
+     * EDT (2026.2, {@code ProjectManifestFactory.loadManifest}) starts from a manifest model filled with
+     * defaults and overrides it from the headers that are present ({@code V8ProjectManifestModel.parse},
+     * {@code DependentProjectManifestModel.parse}): no header is mandatory, not {@code Manifest-Version} (never
+     * read, only written) and not {@code Runtime-Version} (absent = the default runtime). What EDT does refuse
+     * is a version header that is present and malformed - {@code Runtime-Version}, {@code Product-Version},
+     * {@code Store-Version} - and a file that does not parse. {@code Base-Project} is "none" when absent or
+     * empty. ({@code Library-Dependency} is not checked here: a project whose dependencies EDT cannot parse is
+     * not loaded at all.)
+     *
+     * @param headers the parsed manifest headers (may be {@code null})
+     * @return {@link DeclaredBaseProject#UNREADABLE} for a manifest EDT would not load, otherwise whether a
+     *     {@code Base-Project} is declared
+     */
+    public static DeclaredBaseProject classifyManifestAsEdt(Map<String, String> headers)
+    {
+        if (headers == null || !isVersionEdtAccepts(headers.get(ProjectManifest.RUNTIME_VERSION), true)
+            || !isVersionEdtAccepts(headers.get(ProjectManifest.PRODUCT_VERSION), false)
+            || !isVersionEdtAccepts(headers.get(ProjectManifest.STORE_VERSION), false))
+        {
+            return DeclaredBaseProject.UNREADABLE;
+        }
+        return isBlank(headers.get(ProjectManifest.BASE_PROJECT))
+            ? DeclaredBaseProject.NONE : DeclaredBaseProject.DECLARED;
+    }
+
+    /** An absent version header keeps EDT's default; one that is present has to parse, as EDT parses it. */
+    private static boolean isVersionEdtAccepts(String value, boolean runtime)
+    {
+        if (value == null)
+        {
+            return true;
+        }
+        try
+        {
+            if (runtime)
+            {
+                Version.parseVersion(value);
+            }
+            else
+            {
+                org.osgi.framework.Version.parseVersion(value);
+            }
+            return true;
+        }
+        catch (RuntimeException e)
+        {
+            return false;
+        }
     }
 
     /**

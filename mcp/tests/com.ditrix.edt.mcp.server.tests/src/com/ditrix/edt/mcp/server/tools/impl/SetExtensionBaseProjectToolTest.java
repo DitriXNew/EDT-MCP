@@ -772,7 +772,7 @@ public class SetExtensionBaseProjectToolTest
             assertPlainError(result);
 
             f = new Fake();
-            f.declaredUnreadable = "the manifest is missing, incomplete or being rewritten";
+            f.declaredUnreadable = "the manifest is missing, malformed or being rewritten";
             f.declared = null;
             f.runtime = null;
             result = call(f, confirm);
