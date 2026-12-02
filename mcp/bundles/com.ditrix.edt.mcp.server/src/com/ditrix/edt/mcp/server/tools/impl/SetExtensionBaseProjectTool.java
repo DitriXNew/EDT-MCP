@@ -1038,7 +1038,8 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                     return refuse(refusal);
                 }
                 byte[] manifestBefore = platform.manifestBytes(extension);
-                RestartWait wait = new RestartWait(restart, deadline, bases, gate, new AtomicBoolean());
+                RestartWait wait = new RestartWait(restart, deadline, bases, gate,
+                    new AtomicReference<>(Custody.WITH_THE_CALL));
                 try
                 {
                     switch (callSetParent(platform, extension, base, bases, gate, call))
@@ -1047,6 +1048,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                         return ToolResult.error("EDT did not start changing the base project of '" + extension //$NON-NLS-1$
                             + "': " + whyNotEntered(call) + ". Nothing was changed; retry.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
                     case RUNNING:
+                        wait.leftWithTheJob();
                         return unknownOutcome(extension, "EDT has not finished changing the base project of '" //$NON-NLS-1$
                             + extension + "' (" + call.waitOutcome() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
                     case FAILED:
@@ -1056,15 +1058,17 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                         return afterChange(request, state, before, previous, wait, platform, manifestBefore);
                     }
                 }
-                catch (RuntimeException e)
+                finally
                 {
-                    if (call.hasReturned())
+                    // Driven by what is known, not by how the call ends: whatever is leaving here - an answer, an
+                    // exception or an Error (EDT's manager can raise a LinkageError after it queued the restart)
+                    // - a manager call that has ended and a restart nobody has answered for yet mean that EDT
+                    // was asked for the change and this call will not wait for the restart any more. The projects
+                    // are then given back only when that restart is over.
+                    if (call.hasReturned() && wait.undecided())
                     {
-                        // EDT was asked for the change and this call will not wait for the restart any more: the
-                        // projects are given back only when that restart is over.
                         keepUntilRestartIsOver(platform, extension, wait);
                     }
-                    throw e;
                 }
             }
         }
@@ -1120,21 +1124,28 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                 release.run();
             }
         };
+        boolean waited = false;
         try
         {
             platform.setParent(extension, base, SET_PARENT_TIMEOUT_MS, call, ended);
+            waited = true;
         }
-        catch (RuntimeException e)
+        finally
         {
-            if (call.revoke())
+            // Whatever was raised, an Error included (BoundedJob rethrows the Error of a job on this thread): the
+            // hold of a job that never can enter the manager is given back, and one whose manager call is still
+            // running goes to the restart wait when that job ends.
+            if (!waited)
             {
-                release.run();
+                if (call.revoke())
+                {
+                    release.run();
+                }
+                else
+                {
+                    detached.set(!call.hasReturned());
+                }
             }
-            else
-            {
-                detached.set(!call.hasReturned());
-            }
-            throw e;
         }
         if (call.revoke())
         {
@@ -1161,14 +1172,23 @@ public class SetExtensionBaseProjectTool implements IMcpTool
      */
     private static void handOver(Platform platform, String extension, Collection<String> bases, Runnable release)
     {
+        boolean handed = false;
         try
         {
             platform.releaseAfterRestart(extension, bases, release);
+            handed = true;
         }
         catch (RuntimeException e)
         {
             Activator.logWarning(NAME + ": could not wait for the restart of '" + extension + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
-            release.run();
+        }
+        finally
+        {
+            // also for an Error, which goes on to the caller: the hold comes back first
+            if (!handed)
+            {
+                release.run();
+            }
         }
     }
 
@@ -1264,6 +1284,10 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                 // The manager was entered: a restart seen ahead now is waited out before a publication is let in.
                 keepUntilRestartIsOver(platform, extension, wait);
             }
+            else
+            {
+                wait.nothingAhead();
+            }
             return ToolResult.error("EDT could not change the base project of '" + extension + "' to '" + base //$NON-NLS-1$ //$NON-NLS-2$
                 + "': " + call.failure() + ". The base project is unchanged.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
@@ -1304,6 +1328,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         case RUNNING:
         default:
             // The restoring job keeps its hold on the reservation until it ends, like the change itself would.
+            wait.leftWithTheJob();
             return ToolResult.errorAfterMutation(failed + left + "; restoring '" + old //$NON-NLS-1$
                 + "' has not ended (" + back.waitOutcome() + ") and may still apply. Do not call " //$NON-NLS-1$
                 + NAME + " again until list_projects shows '" + extension + "' ready; then check " //$NON-NLS-1$ //$NON-NLS-2$
@@ -1339,10 +1364,49 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         return ToolResult.errorAfterMutation(message + restart).toJson();
     }
 
-    /** What the waits after a {@code setParent} share: the watch, one deadline and the reservation they run under. */
-    private record RestartWait(Restart restart, long deadline, Collection<String> bases, UpdateGate gate,
-        AtomicBoolean kept)
+    /** Who answers for the restart a {@code setParent} may have asked EDT for, once the manager call has ended. */
+    private enum Custody
     {
+        /** Nobody yet: the call has not seen the restart over and has not handed its reservation over. */
+        WITH_THE_CALL,
+        /** A {@code setParent} job that has not ended: it keeps its own hold and hands it over when it ends. */
+        WITH_THE_JOB,
+        /** The background wait: one hold of the reservation was handed to it. */
+        HANDED_OVER,
+        /** Nobody needs to: the restart was seen over, or none was seen ahead of a call that changed nothing. */
+        OVER
+    }
+
+    /**
+     * What the waits after a {@code setParent} share: the watch, one deadline, the reservation they run under and
+     * who answers for the restart. A call that leaves while it is still {@link #undecided()} after its manager
+     * call ended hands the reservation over - {@code apply} does that in a {@code finally}, so no way out of the
+     * call (an answer, an exception, an Error) can skip it.
+     */
+    private record RestartWait(Restart restart, long deadline, Collection<String> bases, UpdateGate gate,
+        AtomicReference<Custody> custody)
+    {
+        boolean undecided()
+        {
+            return custody.get() == Custody.WITH_THE_CALL;
+        }
+
+        /** A job that has not ended keeps the projects; a hand-over that already happened stays one. */
+        void leftWithTheJob()
+        {
+            custody.compareAndSet(Custody.WITH_THE_CALL, Custody.WITH_THE_JOB);
+        }
+
+        void nothingAhead()
+        {
+            custody.compareAndSet(Custody.WITH_THE_CALL, Custody.OVER);
+        }
+
+        /** @return true for the one caller that has to hand the reservation over */
+        boolean handOverOnce()
+        {
+            return custody.getAndSet(Custody.HANDED_OVER) != Custody.HANDED_OVER;
+        }
     }
 
     /**
@@ -1353,7 +1417,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
      */
     private static void keepUntilRestartIsOver(Platform platform, String extension, RestartWait wait)
     {
-        if (wait.kept().compareAndSet(false, true))
+        if (wait.handOverOnce())
         {
             handOver(platform, extension, wait.bases(), wait.gate().retain());
         }
@@ -1366,7 +1430,11 @@ public class SetExtensionBaseProjectTool implements IMcpTool
      */
     private static void keepUnlessOver(Settled settled, Platform platform, String extension, RestartWait wait)
     {
-        if (!(settled.quiet() && settled.started()))
+        if (settled.quiet() && settled.started())
+        {
+            wait.nothingAhead();
+        }
+        else
         {
             keepUntilRestartIsOver(platform, extension, wait);
         }
@@ -1630,6 +1698,31 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         // Starts the timer before the job is handed over: from here on the hold comes back at the deadline at
         // the latest, whatever happens to the job.
         hold.afterBoundedWait(false);
+        boolean scheduled = false;
+        try
+        {
+            scheduleRestartWait(platform, extension, bases, deadline, hold, scheduler);
+            scheduled = true;
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logWarning(NAME + ": could not schedule the wait for the restart of '" + extension //$NON-NLS-1$
+                + "': " + e); //$NON-NLS-1$
+        }
+        finally
+        {
+            // Whatever kept the job from the scheduler, an Error included: nothing waits, the hold comes back.
+            if (!scheduled)
+            {
+                hold.jobFinished();
+            }
+        }
+    }
+
+    /** The job of {@link #releaseAfterRestart}: waits the restart out and ends in {@code hold}. */
+    private static void scheduleRestartWait(Platform platform, String extension, Collection<String> bases,
+        long deadline, BoundedJob.DeferredCleanup hold, BoundedJob.IJobScheduler scheduler)
+    {
         Job drain = new Job(NAME + ": wait for the restart of " + extension) //$NON-NLS-1$
         {
             private final Object ending = new Object();
@@ -1688,16 +1781,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                 hold.jobFinished();
             }
         });
-        try
-        {
-            scheduler.schedule(drain);
-        }
-        catch (RuntimeException e)
-        {
-            Activator.logWarning(NAME + ": could not schedule the wait for the restart of '" + extension //$NON-NLS-1$
-                + "': " + e); //$NON-NLS-1$
-            hold.jobFinished();
-        }
+        scheduler.schedule(drain);
     }
 
     private static void awaitRestartIsOver(Platform platform, String extension, Collection<String> bases,

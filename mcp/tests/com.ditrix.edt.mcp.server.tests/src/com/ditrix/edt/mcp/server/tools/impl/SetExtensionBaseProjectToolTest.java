@@ -4,6 +4,8 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
@@ -1938,6 +1940,282 @@ public class SetExtensionBaseProjectToolTest
         assertCommittedNotUnknown(SetExtensionBaseProjectTool.run(new Request(EXT, NEW, true, 0), compensated));
         assertTrue(compensated.log.contains("lateRelease"));
         assertTrue(compensated.gateClosed);
+    }
+
+    /** What EDT's manager can raise after it queued the restart: not an Exception, so no "catch" of one sees it. */
+    private static final LinkageError LINKAGE = new LinkageError("class version");
+
+    /** An Error leaves the call as it is: no answer is made of it. */
+    private static void assertRaisesTheError(Fake f)
+    {
+        assertSame(LINKAGE, assertThrows(LinkageError.class, () -> call(f, true)));
+        assertEquals("the extension is free for the next call", 0, SetExtensionBaseProjectTool.inFlightCount());
+    }
+
+    private static void assertKeptUntilTheOneHandOverIsOver(RacyFake f)
+    {
+        assertEquals("one hold goes to the restart wait", 1, f.lateReleases.size());
+        assertFalse("the restart is still ahead", f.gateClosed);
+        f.lateReleases.get(0).run();
+        assertTrue(f.gateClosed);
+    }
+
+    @Test
+    public void anErrorOutOfTheManagerAfterItQueuedTheRestartKeepsTheProjects() throws Exception
+    {
+        // the production job: the manager applies the change (and so has asked EDT for the restart), then raises
+        // an Error - BoundedJob rethrows it on the calling thread
+        JobFake f = new JobFake();
+        f.lateReleases = new ArrayList<>();
+        f.preparation = () -> monitor -> {
+            f.applies(NEW);
+            throw LINKAGE;
+        };
+        assertRaisesTheError(f);
+        await(f.jobEnded);
+        assertEquals(1, f.managerCalls.get());
+        assertKeptUntilTheOneHandOverIsOver(f);
+
+        // the same through the fake: the evidence says "returned", the Error is on the calling thread
+        RacyFake returned = new RacyFake()
+        {
+            @Override
+            public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
+            {
+                log.add("setParent");
+                call.enter();
+                call.returned(LINKAGE);
+                ended.run();
+                throw LINKAGE;
+            }
+        };
+        returned.lateReleases = new ArrayList<>();
+        assertRaisesTheError(returned);
+        assertKeptUntilTheOneHandOverIsOver(returned);
+
+        // raised while the manager call is still running: the job keeps its hold, and hands it over when it ends
+        RacyFake running = new RacyFake()
+        {
+            @Override
+            public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
+            {
+                log.add("setParent");
+                call.enter();
+                unfinished.add(ended);
+                throw LINKAGE;
+            }
+        };
+        running.lateReleases = new ArrayList<>();
+        assertRaisesTheError(running);
+        assertTrue("nothing is handed over while the job runs", running.lateReleases.isEmpty());
+        assertFalse(running.gateClosed);
+        running.unfinished.get(0).run();
+        assertKeptUntilTheOneHandOverIsOver(running);
+
+        // raised before the manager was entered: nothing was asked of EDT, the reservation ends with the call
+        RacyFake notEntered = new RacyFake()
+        {
+            @Override
+            public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
+            {
+                log.add("setParent");
+                throw LINKAGE;
+            }
+        };
+        notEntered.lateReleases = new ArrayList<>();
+        assertRaisesTheError(notEntered);
+        assertTrue(notEntered.lateReleases.isEmpty());
+        assertTrue(notEntered.gateClosed);
+    }
+
+    @Test
+    public void anErrorWhileTheCallWaitsForTheRestartKeepsTheProjects()
+    {
+        // in each wait after the change: the restart, the quiet period, the derived data
+        for (String step : List.of("awaitRestart", "awaitJobs", "derived"))
+        {
+            RacyFake f = new RacyFake();
+            f.lateReleases = new ArrayList<>();
+            f.duringWait = at -> {
+                if (at.equals(step))
+                {
+                    throw LINKAGE;
+                }
+            };
+            assertRaisesTheError(f);
+            assertEquals(step, 1, f.setParentCalls);
+            assertKeptUntilTheOneHandOverIsOver(f);
+        }
+
+        // out of time, the reservation already handed over, and then an Error: still one hand-over
+        RacyFake handedOver = new RacyFake()
+        {
+            @Override
+            public BaseReading declaredBase(String e)
+            {
+                if (log.contains("awaitJobs"))
+                {
+                    throw LINKAGE;
+                }
+                return super.declaredBase(e);
+            }
+        };
+        handedOver.lateReleases = new ArrayList<>();
+        handedOver.awaitRestartResult = false;
+        handedOver.jobsQuiet = false;
+        assertRaisesTheError(handedOver);
+        assertKeptUntilTheOneHandOverIsOver(handedOver);
+
+        // after the restart was seen over there is nothing to keep the projects for
+        RacyFake over = new RacyFake()
+        {
+            @Override
+            public BaseReading declaredBase(String e)
+            {
+                if (log.contains("derived"))
+                {
+                    throw LINKAGE;
+                }
+                return super.declaredBase(e);
+            }
+        };
+        over.lateReleases = new ArrayList<>();
+        assertRaisesTheError(over);
+        assertTrue(over.lateReleases.isEmpty());
+        assertTrue(over.gateClosed);
+    }
+
+    @Test
+    public void anErrorInTheCompensationKeepsTheProjects()
+    {
+        // reading back what the failed manager call left
+        RacyFake readBack = new RacyFake()
+        {
+            @Override
+            public BaseReading runtimeBase(String e)
+            {
+                if (log.contains("setParent"))
+                {
+                    throw LINKAGE;
+                }
+                return super.runtimeBase(e);
+            }
+        };
+        readBack.lateReleases = new ArrayList<>();
+        readBack.first = JobOutcome.failed("disk full");
+        assertRaisesTheError(readBack);
+        assertKeptUntilTheOneHandOverIsOver(readBack);
+
+        // the restoring manager call raises it
+        RacyFake restoring = halfChanged(new RacyFake()
+        {
+            @Override
+            public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
+            {
+                if (setParentCalls == 0)
+                {
+                    super.setParent(e, b, t, call, ended);
+                    return;
+                }
+                setParentCalls++;
+                log.add("setParent");
+                call.enter();
+                call.returned(LINKAGE);
+                ended.run();
+                throw LINKAGE;
+            }
+        });
+        restoring.lateReleases = new ArrayList<>();
+        assertRaisesTheError(restoring);
+        assertEquals(2, restoring.setParentCalls);
+        assertKeptUntilTheOneHandOverIsOver(restoring);
+
+        // raised while the restoring manager call is still running: the call hands over for the first restart,
+        // the restoring job for its own when it ends - the projects are free only after both
+        RacyFake stillRestoring = halfChanged(new RacyFake()
+        {
+            @Override
+            public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
+            {
+                if (setParentCalls == 0)
+                {
+                    super.setParent(e, b, t, call, ended);
+                    return;
+                }
+                setParentCalls++;
+                log.add("setParent");
+                call.enter();
+                unfinished.add(ended);
+                throw LINKAGE;
+            }
+        });
+        stillRestoring.lateReleases = new ArrayList<>();
+        assertRaisesTheError(stillRestoring);
+        assertEquals(1, stillRestoring.lateReleases.size());
+        stillRestoring.lateReleases.get(0).run();
+        assertFalse("the restoring job still holds the projects", stillRestoring.gateClosed);
+        stillRestoring.unfinished.get(0).run();
+        assertEquals(2, stillRestoring.lateReleases.size());
+        assertFalse(stillRestoring.gateClosed);
+        stillRestoring.lateReleases.get(1).run();
+        assertTrue(stillRestoring.gateClosed);
+
+        // the wait of the compensation for its restart
+        RacyFake waiting = halfChanged(new RacyFake());
+        waiting.lateReleases = new ArrayList<>();
+        waiting.duringWait = at -> {
+            throw LINKAGE;
+        };
+        assertRaisesTheError(waiting);
+        assertEquals(2, waiting.setParentCalls);
+        assertKeptUntilTheOneHandOverIsOver(waiting);
+    }
+
+    @Test
+    public void anErrorOutOfTheHandOverGivesTheHoldBack() throws Exception
+    {
+        // the platform's hand-over raises it: the hold comes back, the Error goes on
+        class Broken extends RacyFake
+        {
+            @Override
+            public void releaseAfterRestart(String e, Collection<String> bases, Runnable release)
+            {
+                log.add("lateRelease");
+                throw LINKAGE;
+            }
+        }
+        Broken late = new Broken();
+        late.first = JobOutcome.running(BoundedJob.Outcome.TIMED_OUT);
+        call(late, true);
+        assertFalse(late.gateClosed);
+        assertSame(LINKAGE, assertThrows(LinkageError.class, () -> late.unfinished.get(0).run()));
+        assertTrue(late.gateClosed);
+
+        Broken outOfTime = new Broken();
+        outOfTime.awaitRestartResult = false;
+        outOfTime.jobsQuiet = false;
+        assertRaisesTheError(outOfTime);
+        assertTrue(outOfTime.log.contains("lateRelease"));
+        assertTrue(outOfTime.gateClosed);
+
+        // the background wait itself: a scheduler that raises an Error leaves nothing waiting
+        java.util.concurrent.atomic.AtomicInteger releases = new java.util.concurrent.atomic.AtomicInteger();
+        assertSame(LINKAGE, assertThrows(LinkageError.class, () -> SetExtensionBaseProjectTool.releaseAfterRestart(
+            new Fake(), EXT, List.of(OLD, NEW), BUDGET_MS, releases::incrementAndGet, job -> {
+                throw LINKAGE;
+            })));
+        assertEquals(1, releases.get());
+
+        // and a wait that raises one inside its job still ends in the release
+        java.util.concurrent.CountDownLatch released = new java.util.concurrent.CountDownLatch(1);
+        Fake raising = new Fake();
+        raising.duringWait = at -> {
+            throw LINKAGE;
+        };
+        SetExtensionBaseProjectTool.releaseAfterRestart(raising, EXT, List.of(OLD, NEW), BUDGET_MS,
+            released::countDown, org.eclipse.core.runtime.jobs.Job::schedule);
+        await(released);
+        assertTrue("the watch is closed", raising.closed);
     }
 
     @Test

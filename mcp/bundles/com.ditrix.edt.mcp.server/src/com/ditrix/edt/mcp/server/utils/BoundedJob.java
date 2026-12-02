@@ -381,29 +381,42 @@ public final class BoundedJob
 
         private void scheduleDeadline()
         {
-            Timer timer = new Timer(timerName, true);
-            if (!deadline.compareAndSet(null, timer))
-            {
-                timer.cancel();
-                return;
-            }
+            boolean capInPlace = false;
             try
             {
-                timer.schedule(new TimerTask()
+                // The timer is made inside the guarded part: starting its thread can fail as well, with an Error
+                // (no native thread left), and the guard must not leak for that either.
+                Timer timer = new Timer(timerName, true);
+                if (deadline.compareAndSet(null, timer))
                 {
-                    @Override
-                    public void run()
+                    timer.schedule(new TimerTask()
                     {
-                        cleanOnce();
-                    }
-                }, capMs);
+                        @Override
+                        public void run()
+                        {
+                            cleanOnce();
+                        }
+                    }, capMs);
+                }
+                else
+                {
+                    timer.cancel();
+                }
+                capInPlace = true;
             }
-            catch (RuntimeException e)
+            catch (RuntimeException e) // NOSONAR nothing to report: the guard is released below
             {
-                // If the cap itself is unavailable, release now rather than leak a guard forever.
-                cancelDeadline();
-                cleanOnce();
-                return;
+                capInPlace = false;
+            }
+            finally
+            {
+                // If the cap itself is unavailable, release now rather than leak a guard forever - whatever made
+                // it unavailable: an Error goes on to the caller, after the release.
+                if (!capInPlace)
+                {
+                    cancelDeadline();
+                    cleanOnce();
+                }
             }
             if (cleaned.get())
             {
