@@ -1362,7 +1362,7 @@ def _new_marker_rows(text):
 
 
 def _require_complete(text, what):
-    """The contract lets a report be incomplete (validation still pending): that is a skip, not a failure."""
+    """Only validationPending (EDT validation did not finish in the budget) may skip; anything else fails."""
     incomplete = _fm_get(text, "markersIncomplete")
     if incomplete is None:
         raise AssertionError("%s: the executed answer carries no markersIncomplete:\n%s" % (what, text[:800]))
@@ -1420,12 +1420,20 @@ def test_confirm_old_markers_of_a_renamed_module_are_not_new():
     assert_ok(r, "rename the module that already carries markers")
     assert_contains(r.text, "action: executed", "the rename applied")
     _require_complete(r.text, "renamed module with old markers")
-    moved = [row for row in _new_marker_rows(r.text)
-             if row["location"] == "CommonModules/ErrorMoved/Module.bsl"]
-    for row in moved:
-        # The same marker (same message) that Error had is the OLD marker under the new folder name.
-        assert row["message"] not in before, \
-            "a marker the module already had before the rename must not be reported as new: %r" % (row,)
+    # The old markers must really have followed the module to its new path: checked independently of the report,
+    # so an empty report cannot pass this test by omitting every BSL marker.
+    new_path = "CommonModules/ErrorMoved/Module.bsl"
+    after = _project_errors_text(new_path)
+    assert_not_contains(after, "# No Errors Found", "the module's old markers stand at its new path")
+    count = int(_fm_get(r.text, "newMarkerCount"))
+    rows = _new_marker_rows(r.text)
+    assert len(rows) == min(count, 20), \
+        "the table lists the new markers (capped at 20): %d vs %d" % (len(rows), count)
+    for row in rows:
+        if row["location"] == new_path:
+            # The same marker (same message) that Error had is the OLD marker under the new folder name.
+            assert row["message"] not in before, \
+                "a marker the module already had before the rename must not be reported as new: %r" % (row,)
 
 
 @e2e_test(tool="rename_metadata_object", kind="write-metadata")

@@ -1039,6 +1039,54 @@ public class RenameMetadataObjectToolTest
     }
 
     @Test
+    public void testHandlerNoteIsSkippedOnTheUiThread()
+    {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        RenameMetadataObjectTool tool = toolWith(new MarkerPlatform(), (p, f, n) -> {
+            calls.incrementAndGet();
+            return "note"; //$NON-NLS-1$
+        });
+        assertEquals(null, tool.boundedHandlerNote("Demo", "CommonModule.A", "B", true, 5_000L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(0, calls.get());
+    }
+
+    @Test
+    public void testHandlerNoteIsReturnedFromAWorker()
+    {
+        RenameMetadataObjectTool tool = toolWith(new MarkerPlatform(), (p, f, n) -> "note"); //$NON-NLS-1$
+        assertEquals("note", tool.boundedHandlerNote("Demo", "CommonModule.A", "B", false, 5_000L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    @Test
+    public void testStalledHandlerNoteDoesNotHoldBackTheCompletedRename() throws Exception
+    {
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        MarkerPlatform platform = new MarkerPlatform();
+        platform.reads.add(new ArrayList<>());
+        RenameMetadataObjectTool tool = toolWith(platform, (p, f, n) -> {
+            try
+            {
+                release.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            return "## Handlers named after the old name\n\nx"; //$NON-NLS-1$
+        });
+        try
+        {
+            long start = System.nanoTime();
+            assertEquals(null, tool.boundedHandlerNote("Demo", "CommonModule.A", "B", false, 300L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertTrue("bounded", (System.nanoTime() - start) / 1_000_000L < 10_000L); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+        }
+    }
+
+    @Test
     public void testConfirmReportsLeavesFailedRenamesAlone()
     {
         MarkerPlatform platform = new MarkerPlatform();

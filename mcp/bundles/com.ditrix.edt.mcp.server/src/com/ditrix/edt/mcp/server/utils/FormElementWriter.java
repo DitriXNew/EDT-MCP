@@ -6087,7 +6087,7 @@ public final class FormElementWriter
     }
 
     /**
-     * The event handlers bound to a form element, read-only: for a form command its single Action, for every
+     * The event handlers bound to a form element, read-only: for a form command the procedures of its Action (a single handler or an extension's handlers list), for every
      * other element the handlers of its own list and of its ext-info's. Call on the tx-bound form model.
      *
      * @param element the form item or command, may be {@code null}
@@ -6103,12 +6103,13 @@ public final class FormElementWriter
         }
         if (ECLASS_FORM_COMMAND.equals(element.eClass().getName()))
         {
-            EObject action = singleReference(element, FEATURE_ACTION);
-            EObject handler = action != null ? singleReference(action, FEATURE_HANDLER) : null;
-            String procedure = handler != null ? stringFeature(handler, FEATURE_NAME) : null;
-            if (procedure != null && !procedure.isEmpty())
+            // Both action shapes: a single handler, or an extension's handlers list.
+            for (String procedure : FormStructureReader.actionHandlerNames(element))
             {
-                bound.add(new String[] { COMMAND_ACTION_EVENT, procedure });
+                if (procedure != null && !procedure.isEmpty())
+                {
+                    bound.add(new String[] { COMMAND_ACTION_EVENT, procedure });
+                }
             }
             return bound;
         }

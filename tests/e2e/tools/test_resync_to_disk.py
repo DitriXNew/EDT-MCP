@@ -97,6 +97,7 @@ from harness import (
     assert_no_marker_fields,
     e2e_test,
     E2ESkip,
+    project_error_rows,
     read_disk,
     poll_project_error_check,
     reset_model,
@@ -524,8 +525,33 @@ def _seed_ghost_handler_and_wait():
     wait_for_project_ready()
     call("revalidate_objects", {"projectName": PROJECT, "objects": [_MARKER_FORM]})
     if not poll_project_error_check(_MARKER_FORM, _HANDLER_CHECK, timeout=120):
-        raise E2ESkip("check %s raised no marker on %s within 120s on this stand"
-                      % (_HANDLER_CHECK, _MARKER_FORM))
+        # The seed is deterministic (a handler bound to a missing procedure): no marker is a failure of EDT or
+        # of the seed, not a reason to skip.
+        raise AssertionError("check %s raised no marker on %s within 120s after a deterministic seed"
+                             % (_HANDLER_CHECK, _MARKER_FORM))
+
+
+def _resave_until_complete(objects, ctx):
+    """Re-save `objects` and return (structured, marker rows) of a COMPLETE marker report.
+
+    Only validationPending (EDT did not finish validating within the budget) is retried and, when it keeps
+    coming, skipped; every other incomplete reason (objectUnresolved, readFailed, checksDisabled,
+    validationUnobservable) is a failure of the tool."""
+    sc = None
+    incomplete = True
+    rows = []
+    for _ in range(3):
+        r = call("resync_to_disk", {"projectName": PROJECT, "objects": objects, "overwriteDiskEdits": True})
+        assert_ok(r, "re-save %r" % (objects,))
+        sc = _success_envelope(r, ctx)
+        incomplete, rows = assert_marker_contract(sc, ctx)
+        if not incomplete:
+            return sc, rows
+        reason = sc.get("markersIncompleteReason")
+        if reason != "validationPending":
+            raise AssertionError("%s: unexpected incomplete marker report (%r): %r" % (ctx, reason, sc))
+        wait_for_project_ready()
+    raise E2ESkip("EDT did not confirm the validation within the budget: %r" % sc.get("markersIncompleteReason"))
 
 
 @e2e_test(tool="resync_to_disk", kind="write-metadata")
@@ -539,19 +565,7 @@ def test_resave_reports_the_markers_of_the_resaved_form():
     settle_or_fail("this re-save")
     _seed_ghost_handler_and_wait()
 
-    sc = None
-    for _ in range(3):
-        r = call("resync_to_disk", {"projectName": PROJECT, "objects": [_MARKER_FORM],
-                                    "overwriteDiskEdits": True})
-        assert_ok(r, "re-save the form with a seeded problem")
-        sc = _success_envelope(r, "form re-save with markers")
-        incomplete, rows = assert_marker_contract(sc, "form re-save with markers")
-        if not incomplete:
-            break
-        wait_for_project_ready()
-    if incomplete:
-        raise E2ESkip("EDT did not confirm the validation of the form within the budget: %r"
-                      % sc.get("markersIncompleteReason"))
+    sc, rows = _resave_until_complete([_MARKER_FORM], "form re-save with markers")
     hits = [row for row in rows if row.get("checkId") == _HANDLER_CHECK]
     if not hits:
         raise AssertionError("FALSE CLEAN: markersIncomplete:false without the %s marker EDT holds: %r"
@@ -565,18 +579,32 @@ def test_resave_reports_the_markers_of_the_resaved_form():
 @e2e_test(tool="resync_to_disk", kind="write-metadata")
 def test_resave_keeps_the_named_configuration_in_the_markers_slice():
     """Configuration named in objects is a target of the call, not the owner of a collection:
-    the call re-saves both objects and still answers with the marker members."""
+    the call re-saves both objects and answers with the marker members, INCLUDING the markers the
+    Configuration itself owns.
+
+    Mutation thinking: a marker resolution or read that drops Configuration leaves markers=[] (or only the
+    catalog's rows) and fails the Configuration-row check below. The Configuration marker is not seeded by
+    the test: no deterministic way to make EDT raise a root marker on this fixture is known (the fixture's
+    root has none, and the only root check seen - the extension's adopted-properties matching - needs the
+    extension project). When the project carries one independently (get_project_errors), it must appear;
+    when it carries none, the test says so instead of passing on an empty comparison."""
     settle_or_fail("this re-save")
-    r = call("resync_to_disk", {"projectName": PROJECT, "objects": ["Configuration", "Catalog.Catalog"],
-                                "overwriteDiskEdits": True})
-    assert_ok(r, "re-save the configuration together with a catalog")
-    sc = _success_envelope(r, "configuration re-save")
+    sc, rows = _resave_until_complete(["Configuration", "Catalog.Catalog"], "configuration re-save")
     if sc.get("objectsExported") != 2:
         raise AssertionError("both named objects must be re-saved: %r" % sc.get("objectsExported"))
-    _incomplete, rows = assert_marker_contract(sc, "configuration re-save")
     stray = [row for row in rows if row.get("object") not in ("Configuration", "Catalog.Catalog")]
     if stray:
         raise AssertionError("rows may only name the re-saved objects: %r" % stray)
+    owned = [row for row in project_error_rows("Configuration", loose=True) if row[2] == "Configuration"]
+    if not owned:
+        raise E2ESkip("the re-save's structure is verified, but no marker owned by Configuration exists on this "
+                      "fixture and none can be seeded deterministically: the Configuration marker row is not "
+                      "testable here")
+    mine = [row for row in rows if row.get("object") == "Configuration"
+            and row.get("checkId") in {o[0] for o in owned}]
+    if not mine:
+        raise AssertionError("the Configuration-owned marker %r (confirmed by get_project_errors) is missing "
+                             "from the re-save's markers: %r" % (owned[:3], rows))
 
 
 @e2e_test(tool="resync_to_disk", kind="action")

@@ -678,7 +678,8 @@ public class RenameMetadataObjectTool implements IMcpTool
         String answer = result;
         try
         {
-            String note = handlerNote.of(projectName, objectFqn, newName);
+            String note = boundedHandlerNote(projectName, objectFqn, newName, uiThread,
+                WrittenObjectMarkers.VALIDATION_BUDGET_MS);
             if (note != null && !note.isEmpty())
             {
                 answer = answer.stripTrailing() + "\n\n" + note + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
@@ -710,6 +711,31 @@ public class RenameMetadataObjectTool implements IMcpTool
             Activator.logWarning("Could not build the marker report of the rename: " + e); //$NON-NLS-1$
         }
         return answer;
+    }
+
+    /**
+     * The handler note under a deadline. Skipped on the SWT thread (the lookup opens a model read there);
+     * on a worker it runs as a bounded job, so a stalled read cannot hold back an already completed rename.
+     *
+     * @return the note, or {@code null} when it was skipped, did not finish in time or failed
+     */
+    String boundedHandlerNote(String projectName, String objectFqn, String newName, boolean uiThread,
+        long budgetMs)
+    {
+        if (uiThread)
+        {
+            return null;
+        }
+        AtomicReference<String> note = new AtomicReference<>();
+        BoundedJob.Result result = BoundedJob.run(NAME + ": handler note " + objectFqn, //$NON-NLS-1$
+            budgetMs, monitor -> note.set(handlerNote.of(projectName, objectFqn, newName)));
+        if (result.getOutcome() != BoundedJob.Outcome.COMPLETED || result.getFailure() != null)
+        {
+            Activator.logWarning("The handler note of the rename did not complete (" + result.getOutcome() //$NON-NLS-1$
+                + (result.getFailure() != null ? ": " + result.getFailure() : "") + "); the rename is reported without it"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            return null;
+        }
+        return note.get();
     }
 
     /**

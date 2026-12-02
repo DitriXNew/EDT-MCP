@@ -1173,7 +1173,11 @@ public final class FormStructureReader
         return String.join(", ", actionHandlerNames(command)); //$NON-NLS-1$
     }
 
-    private static List<String> actionHandlerNames(EObject command)
+    /**
+     * The procedure names a command's action is bound to: its single {@code handler}, else the names in a
+     * {@code handlers} list (an extension's interception action).
+     */
+    static List<String> actionHandlerNames(EObject command)
     {
         EObject action = getSingleReference(command, FEATURE_ACTION);
         if (action == null)
