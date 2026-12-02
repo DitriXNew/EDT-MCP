@@ -59,9 +59,17 @@ public final class ProjectMarkerDiff
         final boolean skipped;
         /** The markers were not read at all (skipped, or the call came on the SWT thread). */
         final boolean unread;
+        /** The report's share of the budget was spent before it began: nothing was waited for or read. */
+        final boolean notAwaited;
 
         private Report(String projectName, Reason reason, List<Entry> newMarkers, long budgetMs, boolean skipped,
             boolean unread)
+        {
+            this(projectName, reason, newMarkers, budgetMs, skipped, unread, false);
+        }
+
+        private Report(String projectName, Reason reason, List<Entry> newMarkers, long budgetMs, boolean skipped,
+            boolean unread, boolean notAwaited)
         {
             this.projectName = projectName;
             this.reason = reason;
@@ -69,6 +77,7 @@ public final class ProjectMarkerDiff
             this.budgetMs = budgetMs;
             this.skipped = skipped;
             this.unread = unread;
+            this.notAwaited = notAwaited;
         }
 
         /**
@@ -267,6 +276,23 @@ public final class ProjectMarkerDiff
          */
         public Report report(long budgetMs)
         {
+            return report(budgetMs, budgetMs);
+        }
+
+        /**
+         * The report of a caller whose steps share ONE deadline: this step gets only what the earlier ones left.
+         * Everything here - the validation wait and the bounded reads - ends by that deadline; a bounded read
+         * that starts with less than {@link WrittenObjectMarkers#MIN_READ_MS} left gets that floor (the closing
+         * read, and the naming of the shown rows), like the reads of {@link WrittenObjectMarkers#collect}. With
+         * less than a useful wait left nothing is started: the report is {@link Reason#VALIDATION_PENDING} with
+         * the new markers unknown.
+         *
+         * @param remainingMs what is left of the budget for this report, may be zero or negative
+         * @param budgetMs the whole budget, the one the sentence names
+         * @return the report
+         */
+        public Report report(long remainingMs, long budgetMs)
+        {
             if (env == null)
             {
                 return Report.uiThread(projectName);
@@ -278,7 +304,7 @@ public final class ProjectMarkerDiff
             }
             try
             {
-                return collect(budgetMs);
+                return collect(remainingMs, budgetMs);
             }
             catch (RuntimeException e)
             {
@@ -291,9 +317,16 @@ public final class ProjectMarkerDiff
             }
         }
 
-        private Report collect(long budgetMs)
+        private Report collect(long remainingMs, long budgetMs)
         {
-            long deadlineAtMs = nowMs() + budgetMs;
+            if (remainingMs < MIN_USEFUL_WAIT_MS)
+            {
+                // The earlier steps of the caller's deadline spent the budget: no wait and no read is started.
+                Activator.logInfo("Project validation of " + projectName + ": not awaited, " + remainingMs //$NON-NLS-1$ //$NON-NLS-2$
+                    + "ms left of the budget " + budgetMs + "ms"); //$NON-NLS-1$ //$NON-NLS-2$
+                return new Report(projectName, Reason.VALIDATION_PENDING, null, budgetMs, false, false, true);
+            }
+            long deadlineAtMs = nowMs() + remainingMs;
             boolean autoBuildOff = false;
             boolean unobservable = false;
             boolean pending = baseline == null && baselineFailure == Reason.VALIDATION_PENDING;
@@ -320,7 +353,7 @@ public final class ProjectMarkerDiff
                 BuildUtils.Validation before = mark == null ? BuildUtils.Validation.UNKNOWN : probe();
                 try
                 {
-                    after = env.readProject(projectName, true, ModuleMarkers.PROJECT_READ_MS);
+                    after = env.readProject(projectName, true, readTimeoutMs(deadlineAtMs));
                 }
                 catch (WrittenObjectMarkers.ReadTimedOut e)
                 {
@@ -392,13 +425,19 @@ public final class ProjectMarkerDiff
             {
                 // The closing snapshot on the same paths as the baseline: a marker EDT still keeps on the renamed
                 // module's old path is the baseline's marker, not a new one. The rows show the path after the change.
-                added = describeShown(sorted(ModuleMarkers.newEntries(baseline, canonical(after))));
+                added = describeShown(sorted(ModuleMarkers.newEntries(baseline, canonical(after))), deadlineAtMs);
             }
             Activator.logInfo("Project validation of " + projectName + ": " //$NON-NLS-1$ //$NON-NLS-2$
                 + (reason == null ? "complete" : reason.wire()) //$NON-NLS-1$
                 + (added == null ? ", new markers unknown" : ", " + added.size() + " new marker(s)") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + " (budget " + budgetMs + "ms)"); //$NON-NLS-1$ //$NON-NLS-2$
+                + " (budget " + budgetMs + "ms, " + remainingMs + "ms of it for this report)"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             return new Report(projectName, reason, added, budgetMs, false, false);
+        }
+
+        /** The deadline of one bounded read: what is left of the budget, but at least the floor of a read. */
+        private static long readTimeoutMs(long deadlineAtMs)
+        {
+            return WrittenObjectMarkers.readTimeoutMs(deadlineAtMs - nowMs());
         }
 
         /**
@@ -452,7 +491,7 @@ public final class ProjectMarkerDiff
         }
 
         /** Names where the shown rows are; a failure leaves them unnamed (a caption, not data). */
-        private List<Entry> describeShown(List<Entry> sortedEntries)
+        private List<Entry> describeShown(List<Entry> sortedEntries, long deadlineAtMs)
         {
             int shown = Math.min(MAX_ROWS, sortedEntries.size());
             List<Entry> head = new ArrayList<>(sortedEntries.subList(0, shown));
@@ -465,7 +504,7 @@ public final class ProjectMarkerDiff
             {
                 try
                 {
-                    List<Entry> described = env.describe(projectName, head, ModuleMarkers.PROJECT_READ_MS);
+                    List<Entry> described = env.describe(projectName, head, readTimeoutMs(deadlineAtMs));
                     if (described != null && described.size() == shown)
                     {
                         head = described;
@@ -528,6 +567,13 @@ public final class ProjectMarkerDiff
         {
             return "Markers of project " + project + " after the rename were not read: the call came on the EDT " //$NON-NLS-1$ //$NON-NLS-2$
                 + "UI thread, where waiting for validation could stall EDT; do not treat the project as clean - " //$NON-NLS-1$
+                + "check it with " + recheck + '.'; //$NON-NLS-1$
+        }
+        if (report.notAwaited)
+        {
+            return "EDT validation after the rename was not waited for: the " //$NON-NLS-1$
+                + Math.max(1L, report.budgetMs / 1000) + "s of the report were spent before it could start, so " //$NON-NLS-1$
+                + "the markers were not read and new markers are unknown - do not treat the project as clean; " //$NON-NLS-1$
                 + "check it with " + recheck + '.'; //$NON-NLS-1$
         }
         String counts = report.newMarkers == null

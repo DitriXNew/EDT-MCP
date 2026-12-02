@@ -79,8 +79,8 @@ public final class ModuleMarkers
     private static final long MIN_READ_MS = WrittenObjectMarkers.MIN_READ_MS;
 
     /**
-     * The least a bounded read of ALL the project's markers gets (the whole-project scope of
-     * {@link ProjectMarkerDiff}); a spent budget still reads the snapshot.
+     * The bound of the read of ALL the project's markers BEFORE a cascading change (the baseline of
+     * {@link ProjectMarkerDiff}). The reads after the change run under the report's own deadline instead.
      */
     static final long PROJECT_READ_MS = 5_000L;
 

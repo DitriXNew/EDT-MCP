@@ -672,16 +672,32 @@ public class RenameMetadataObjectTool implements IMcpTool
     String appendConfirmReports(String result, String projectName, String objectFqn, String newName,
         boolean awaitMarkers, boolean uiThread, ProjectMarkerDiff.Observation markers)
     {
+        return appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers,
+            WrittenObjectMarkers.VALIDATION_BUDGET_MS);
+    }
+
+    /**
+     * {@link #appendConfirmReports(String, String, String, String, boolean, boolean, ProjectMarkerDiff.Observation)}
+     * with the time everything after the rename may add. ONE deadline for the steps together: the handler note
+     * runs first and the marker report gets only what it left, so a stalled handler lookup cannot be followed by
+     * a second full wait.
+     *
+     * @param budgetMs the time the handler note and the marker report may add together
+     */
+    String appendConfirmReports(String result, String projectName, String objectFqn, String newName,
+        boolean awaitMarkers, boolean uiThread, ProjectMarkerDiff.Observation markers, long budgetMs)
+    {
         if (result == null || !result.startsWith(EXECUTED_PREFIX))
         {
             return result;
         }
+        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs);
         String answer = result;
         try
         {
             // awaitMarkers=false promises an immediate answer: no handler lookup either.
             String note = awaitMarkers ? boundedHandlerNote(projectName, objectFqn, newName, uiThread,
-                WrittenObjectMarkers.VALIDATION_BUDGET_MS) : null;
+                remainingMillis(deadlineNanos)) : null;
             if (note != null && !note.isEmpty())
             {
                 answer = answer.stripTrailing() + "\n\n" + note + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
@@ -704,7 +720,8 @@ public class RenameMetadataObjectTool implements IMcpTool
             }
             else
             {
-                report = markers.report(WrittenObjectMarkers.VALIDATION_BUDGET_MS);
+                // What the handler note left of the shared deadline; the sentence still names the whole budget.
+                report = markers.report(remainingMillis(deadlineNanos), budgetMs);
             }
             answer = withMarkerReport(answer, report);
         }
@@ -715,9 +732,16 @@ public class RenameMetadataObjectTool implements IMcpTool
         return answer;
     }
 
+    /** Milliseconds left before a {@code nanoTime} deadline, never below zero. */
+    private static long remainingMillis(long deadlineNanos)
+    {
+        return Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
+    }
+
     /**
      * The handler note under a deadline. Skipped on the SWT thread (the lookup opens a model read there);
      * on a worker it runs as a bounded job, so a stalled read cannot hold back an already completed rename.
+     * Not started when nothing is left of the budget.
      *
      * @return the note, or {@code null} when it was skipped, did not finish in time or failed
      */
@@ -726,6 +750,12 @@ public class RenameMetadataObjectTool implements IMcpTool
     {
         if (uiThread)
         {
+            return null;
+        }
+        if (budgetMs <= 0L)
+        {
+            Activator.logWarning("The handler note of the rename was not started: no time left for it; " //$NON-NLS-1$
+                + "the rename is reported without it"); //$NON-NLS-1$
             return null;
         }
         AtomicReference<String> note = new AtomicReference<>();

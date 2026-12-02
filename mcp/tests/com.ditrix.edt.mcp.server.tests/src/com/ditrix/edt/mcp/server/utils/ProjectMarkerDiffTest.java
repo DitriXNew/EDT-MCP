@@ -67,6 +67,10 @@ public class ProjectMarkerDiffTest
         int snapshotCount;
         int watchesOpened;
         int watchesClosed;
+        /** The deadline each bounded call was given, as "call=ms". */
+        final List<String> timeouts = new ArrayList<>();
+        /** How long {@link #awaitBuild} really takes. */
+        long buildTakesMs;
 
         @Override
         public boolean autoBuilding()
@@ -118,6 +122,18 @@ public class ProjectMarkerDiffTest
         public BuildUtils.BuildWait awaitBuild(long timeoutMs)
         {
             calls.add("awaitBuild"); //$NON-NLS-1$
+            timeouts.add("awaitBuild=" + timeoutMs); //$NON-NLS-1$
+            if (buildTakesMs > 0)
+            {
+                try
+                {
+                    Thread.sleep(buildTakesMs);
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+            }
             return build;
         }
 
@@ -125,6 +141,7 @@ public class ProjectMarkerDiffTest
         public BuildUtils.DerivedDataState awaitDerivedData(String projectName, long timeoutMs)
         {
             calls.add("derivedData"); //$NON-NLS-1$
+            timeouts.add("derivedData=" + timeoutMs); //$NON-NLS-1$
             return derived;
         }
 
@@ -145,6 +162,7 @@ public class ProjectMarkerDiffTest
         public List<Entry> readProject(String projectName, boolean keepHandles, long timeoutMs)
         {
             calls.add("readProject"); //$NON-NLS-1$
+            timeouts.add("readProject=" + timeoutMs); //$NON-NLS-1$
             Object next = reads.get(Math.min(readCount++, reads.size() - 1));
             if (next instanceof RuntimeException)
             {
@@ -157,6 +175,7 @@ public class ProjectMarkerDiffTest
         public List<Entry> describe(String projectName, List<Entry> entries, long timeoutMs)
         {
             calls.add("describe"); //$NON-NLS-1$
+            timeouts.add("describe=" + timeoutMs); //$NON-NLS-1$
             if (describeFailure != null)
             {
                 throw describeFailure;
@@ -521,6 +540,87 @@ public class ProjectMarkerDiffTest
         assertFalse(report.incomplete());
         assertEquals(1, report.newMarkerCount());
         assertEquals("", report.newMarkers.get(0).location); //$NON-NLS-1$
+    }
+
+    private static long timeoutOf(Scripted env, String call, int occurrence)
+    {
+        int seen = 0;
+        for (String timeout : env.timeouts)
+        {
+            if (timeout.startsWith(call + '=') && seen++ == occurrence)
+            {
+                return Long.parseLong(timeout.substring(call.length() + 1));
+            }
+        }
+        throw new AssertionError(call + " #" + occurrence + " not in " + env.timeouts); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testEveryStepOfTheReportGetsOnlyWhatIsLeftOfTheDeadline()
+    {
+        Scripted env = new Scripted();
+        env.reads.add(Collections.<Entry> emptyList());
+        env.reads.add(Arrays.asList(object("u", "m"))); //$NON-NLS-1$ //$NON-NLS-2$
+        Observation observation = Observation.of(env);
+        observation.takeBaseline(PROJECT, path -> path);
+        // The caller's budget is 10 s, 4 s of it are left for this report.
+        Report report = observation.report(4_000L, 10_000L);
+        assertFalse(report.incomplete());
+        assertEquals(1, report.newMarkerCount());
+        // The baseline read (before the change) keeps its own bound; everything after shares the remainder.
+        assertEquals(ModuleMarkers.PROJECT_READ_MS, timeoutOf(env, "readProject", 0)); //$NON-NLS-1$
+        for (String call : Arrays.asList("awaitBuild", "derivedData", "describe")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            long given = timeoutOf(env, call, 0);
+            assertTrue(env.timeouts.toString(), given > 0 && given <= 4_000L);
+        }
+        long closingRead = timeoutOf(env, "readProject", 1); //$NON-NLS-1$
+        assertTrue(env.timeouts.toString(), closingRead > 0 && closingRead <= 4_000L);
+        // The sentence names the whole budget, not the remainder.
+        assertEquals(10_000L, report.budgetMs);
+    }
+
+    @Test
+    public void testReadAfterASpentWaitGetsTheReadFloorNotAFreshBudget()
+    {
+        Scripted env = new Scripted();
+        env.reads.add(Collections.<Entry> emptyList());
+        env.reads.add(Arrays.asList(object("u", "m"))); //$NON-NLS-1$ //$NON-NLS-2$
+        env.build = BuildUtils.BuildWait.TIMED_OUT;
+        env.buildTakesMs = 1_100L;
+        Observation observation = Observation.of(env);
+        observation.takeBaseline(PROJECT, path -> path);
+        // 1 s left: the build wait takes all of it, so the closing read and the naming get only the floor.
+        Report report = observation.report(1_000L, 10_000L);
+        assertEquals(Reason.VALIDATION_PENDING, report.reason());
+        assertEquals(1, report.newMarkerCount());
+        assertEquals(1_000L, timeoutOf(env, "awaitBuild", 0)); //$NON-NLS-1$
+        assertEquals(WrittenObjectMarkers.MIN_READ_MS, timeoutOf(env, "readProject", 1)); //$NON-NLS-1$
+        assertEquals(WrittenObjectMarkers.MIN_READ_MS, timeoutOf(env, "describe", 0)); //$NON-NLS-1$
+        assertTrue(ProjectMarkerDiff.sentence(report).contains("had not finished within 10s")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testReportWithNothingLeftStartsNothingAndIsPending()
+    {
+        for (long left : new long[] { 0L, -5L, 999L })
+        {
+            Scripted env = new Scripted();
+            env.reads.add(Collections.<Entry> emptyList());
+            Observation observation = Observation.of(env);
+            observation.takeBaseline(PROJECT, path -> path);
+            env.calls.clear();
+            Report report = observation.report(left, 10_000L);
+            assertTrue(env.calls.toString(), env.calls.isEmpty());
+            assertEquals(Reason.VALIDATION_PENDING, report.reason());
+            assertEquals(-1, report.newMarkerCount());
+            assertEquals(1, env.watchesClosed);
+            String sentence = ProjectMarkerDiff.sentence(report);
+            assertTrue(sentence, sentence.contains("was not waited for")); //$NON-NLS-1$
+            assertTrue(sentence, sentence.contains("get_project_errors projectName=" + PROJECT)); //$NON-NLS-1$
+            String front = ProjectMarkerDiff.frontMatterLines(report);
+            assertEquals("markersIncomplete: true\nmarkersIncompleteReason: validationPending\n", front); //$NON-NLS-1$
+        }
     }
 
     @Test

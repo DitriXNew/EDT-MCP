@@ -842,6 +842,8 @@ public class RenameMetadataObjectToolTest
         final List<String> calls = new ArrayList<>();
         final List<List<com.ditrix.edt.mcp.server.utils.ModuleMarkers.Entry>> reads = new ArrayList<>();
         int readCount;
+        /** The deadline the build wait was given; -1 when it was not asked. */
+        long awaitBuildMs = -1L;
 
         @Override
         public boolean autoBuilding()
@@ -880,6 +882,7 @@ public class RenameMetadataObjectToolTest
         public com.ditrix.edt.mcp.server.utils.BuildUtils.BuildWait awaitBuild(long timeoutMs)
         {
             calls.add("awaitBuild"); //$NON-NLS-1$
+            awaitBuildMs = timeoutMs;
             return com.ditrix.edt.mcp.server.utils.BuildUtils.BuildWait.DRAINED;
         }
 
@@ -1110,6 +1113,87 @@ public class RenameMetadataObjectToolTest
         {
             release.countDown();
         }
+    }
+
+    @Test
+    public void testSlowHandlerNoteLeavesTheMarkerReportOnlyTheRestOfTheDeadline()
+    {
+        MarkerPlatform platform = new MarkerPlatform();
+        platform.reads.add(new ArrayList<>());
+        RenameMetadataObjectTool tool = toolWith(platform, (p, f, n) -> {
+            try
+            {
+                Thread.sleep(600L);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            return "## Handlers named after the old name\n\nx"; //$NON-NLS-1$
+        });
+        com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation observation =
+            com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.of(platform);
+        observation.takeBaseline("Demo", p -> p); //$NON-NLS-1$
+        String answer = tool.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            observation, 5_000L);
+        assertTrue(answer, answer.contains("## Handlers named")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("markersIncomplete: false")); //$NON-NLS-1$
+        // One deadline: the 600 ms of the handler lookup are gone from what the validation wait may take.
+        assertTrue("the wait got " + platform.awaitBuildMs, //$NON-NLS-1$
+            platform.awaitBuildMs > 0L && platform.awaitBuildMs <= 5_000L - 600L);
+    }
+
+    @Test
+    public void testHandlerNoteThatSpendsTheDeadlineLeavesNoSecondWaitForTheMarkers() throws Exception
+    {
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        MarkerPlatform platform = new MarkerPlatform();
+        platform.reads.add(new ArrayList<>());
+        RenameMetadataObjectTool tool = toolWith(platform, (p, f, n) -> {
+            try
+            {
+                release.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            return "## Handlers named after the old name\n\nx"; //$NON-NLS-1$
+        });
+        com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation observation =
+            com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.of(platform);
+        observation.takeBaseline("Demo", p -> p); //$NON-NLS-1$
+        platform.calls.clear();
+        try
+        {
+            long start = System.nanoTime();
+            String answer = tool.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                observation, 1_500L);
+            long tookMs = (System.nanoTime() - start) / 1_000_000L;
+            // The blocked lookup took the whole deadline: no wait and no read is started after it.
+            assertTrue(platform.calls.toString(), platform.calls.isEmpty());
+            assertFalse(answer, answer.contains("## Handlers named")); //$NON-NLS-1$
+            assertTrue(answer, answer.contains("markersIncomplete: true\nmarkersIncompleteReason: validationPending\n")); //$NON-NLS-1$
+            assertFalse(answer, answer.contains("newMarkerCount")); //$NON-NLS-1$
+            assertTrue(answer, answer.contains("was not waited for")); //$NON-NLS-1$
+            assertTrue("one deadline, not two: " + tookMs, tookMs < 2 * 1_500L); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+        }
+    }
+
+    @Test
+    public void testHandlerNoteIsNotStartedWithoutTimeLeft()
+    {
+        int[] lookups = new int[1];
+        RenameMetadataObjectTool tool = toolWith(new MarkerPlatform(), (p, f, n) -> {
+            lookups[0]++;
+            return "note"; //$NON-NLS-1$
+        });
+        assertEquals(null, tool.boundedHandlerNote("Demo", "CommonModule.A", "B", false, 0L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(0, lookups[0]);
     }
 
     @Test
