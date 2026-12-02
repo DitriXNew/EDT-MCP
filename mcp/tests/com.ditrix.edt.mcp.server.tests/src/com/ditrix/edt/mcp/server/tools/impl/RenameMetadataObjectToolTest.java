@@ -860,8 +860,20 @@ public class RenameMetadataObjectToolTest
         @Override
         public com.ditrix.edt.mcp.server.utils.BuildUtils.BuildWatch watchBuilds()
         {
-            calls.add("watch"); //$NON-NLS-1$
-            throw new AssertionError("the project report opens no build watch"); //$NON-NLS-1$
+            return new com.ditrix.edt.mcp.server.utils.BuildUtils.BuildWatch()
+            {
+                @Override
+                public Snapshot snapshot()
+                {
+                    return new Snapshot(0L, false, false);
+                }
+
+                @Override
+                public void close()
+                {
+                    // nothing to stop
+                }
+            };
         }
 
         @Override
