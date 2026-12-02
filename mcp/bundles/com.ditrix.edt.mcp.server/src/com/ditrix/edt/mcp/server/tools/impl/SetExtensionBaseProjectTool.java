@@ -421,6 +421,12 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             return stage.get() == Stage.REVOKED;
         }
 
+        /** Whether the call was given up before the manager was entered. */
+        boolean isRevoked()
+        {
+            return stage.get() == Stage.REVOKED;
+        }
+
         /** Whether the manager call has ended (returned or raised). */
         boolean hasReturned()
         {
@@ -1322,7 +1328,9 @@ public class SetExtensionBaseProjectTool implements IMcpTool
      * the derived data is awaited makes "nothing pending" and "started" stale, and EDT answers a derived-data
      * wait "done" for a context that is going away. So each pass notes the count of lifecycle events first and
      * is believed only if, at its end, the count is the same and nothing is pending again; otherwise the pass is
-     * repeated while time is left. A pass that saw the context move reports nothing as seen.
+     * repeated while time is left. A pass that saw the context move reports nothing as seen. A pass is repeated
+     * only after a quiet wait that succeeded - one that ran out of time, or was interrupted, ends the waiting -
+     * so the loop cannot spin.
      *
      * <p>No wait is entered without time left. EDT in particular reads a derived-data timeout that is not
      * positive as "no limit".
@@ -1346,7 +1354,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             {
                 return new Settled(quiet, started, derived);
             }
-            if (restart.hasFailed() || remainingMs(deadline) <= 0)
+            if (!quiet || restart.hasFailed() || remainingMs(deadline) <= 0)
             {
                 return new Settled(false, false, false);
             }
@@ -1502,6 +1510,11 @@ public class SetExtensionBaseProjectTool implements IMcpTool
     private static void enterManager(SetParentPreparation preparation, SetParentCall call,
         IProgressMonitor monitor)
     {
+        if (call.isRevoked())
+        {
+            // Given up before the job ran (it was held back, or caught by the deadline in the queue).
+            return;
+        }
         ManagerCall manager;
         try
         {
@@ -1540,7 +1553,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
      *
      * <p>The watch is a new one: the restart request is already in EDT's queue when a {@code setParent} has
      * returned, and the queue is what the watch asks first. {@code release} runs exactly once whatever happens
-     * to the job - also when it cannot be scheduled or is cancelled before it ran.
+     * to the job - also when it cannot be scheduled, or is cancelled before or while it runs.
      *
      * @param scheduler what hands the job to the job manager
      */
@@ -1573,8 +1586,22 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                 finally
                 {
                     once.run();
+                    // an interrupt of canceling() must not stay with the worker for its next job
+                    Thread.interrupted();
                 }
                 return Status.OK_STATUS;
+            }
+
+            @Override
+            protected void canceling()
+            {
+                // The waits poll with sleeps and end on an interrupt: a cancelled job (EDT is shutting down)
+                // gives the hold back at once instead of sitting out the budget.
+                Thread worker = getThread();
+                if (worker != null)
+                {
+                    worker.interrupt();
+                }
             }
         };
         drain.setSystem(true);

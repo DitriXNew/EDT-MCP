@@ -55,7 +55,9 @@ public final class ProjectRestartBarrier implements AutoCloseable
     }
 
     /**
-     * Starts watching {@code project}.
+     * Starts watching {@code project}. The project need not be registered with EDT at this moment: while its
+     * context restarts EDT does not return it, and that is when a watch may have to begin (the wait for a
+     * restart that a call did not see the end of).
      *
      * @param project the project whose restarts are watched
      * @param bases the names of the projects it depends on, before and after the change (may be empty)
@@ -70,30 +72,31 @@ public final class ProjectRestartBarrier implements AutoCloseable
         }
         IDtProjectManager manager = activator.getDtProjectManager();
         IDtProjectResourceLifecycleBootstrap bootstrap = activator.getDtProjectLifecycleBootstrap();
-        IDtProject dtProject = manager == null ? null : manager.getDtProject(project);
-        if (dtProject == null || bootstrap == null)
+        if (manager == null || bootstrap == null)
         {
             return null;
         }
+        String name = project.getName();
         Set<String> scope = new LinkedHashSet<>();
-        scope.add(project.getName());
+        scope.add(name);
         if (bases != null)
         {
             scope.addAll(bases);
         }
         // The queue is keyed by the IDtProject, compared by identity: the ones registered now are kept, because
-        // while a project restarts the manager does not return it.
+        // while a project restarts the manager does not return it. One that is not registered now is asked for
+        // again with every probe.
         List<IDtProject> registered = new ArrayList<>();
-        for (String name : scope)
+        for (String scoped : scope)
         {
-            IDtProject known = dtProjectOf(manager, name);
+            IDtProject known = dtProjectOf(manager, scoped);
             if (known != null)
             {
                 registered.add(known);
             }
         }
-        return assemble(() -> RestartJobFailureSignal.forProject(project.getName(), bases),
-            () -> LifecycleWaiter.prepareForRestart(dtProject),
+        return assemble(() -> RestartJobFailureSignal.forProject(name, bases),
+            () -> LifecycleWaiter.prepareForRestart(name),
             () -> anyQueued(bootstrap, manager, scope, registered));
     }
 
@@ -155,7 +158,7 @@ public final class ProjectRestartBarrier implements AutoCloseable
                 return true;
             }
         }
-        // A project registered again since (deleted and imported anew) is another IDtProject.
+        // A project that was not registered when the watch began, or was registered anew since.
         for (String name : scope)
         {
             IDtProject current = dtProjectOf(manager, name);

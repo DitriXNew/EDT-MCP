@@ -1829,6 +1829,60 @@ public class SetExtensionBaseProjectToolTest
         assertEquals("never twice", 1, releases.get());
     }
 
+    @Test
+    public void theBackgroundWaitEndsWhenItsJobIsCancelledAndAnInterruptedWaitDoesNotSpin() throws Exception
+    {
+        // a restart that stays pending: the wait would sit out its budget, sleeping between its probes
+        java.util.concurrent.CountDownLatch waiting = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger quietWaits = new java.util.concurrent.atomic.AtomicInteger();
+        Fake f = new Fake()
+        {
+            @Override
+            public Restart prepareRestart(String e, Collection<String> bases)
+            {
+                Restart watch = super.prepareRestart(e, bases);
+                return new Restart()
+                {
+                    public boolean awaitRestart(long t) { return watch.awaitRestart(t); }
+                    public boolean awaitRestartJobs(long t)
+                    {
+                        quietWaits.incrementAndGet();
+                        waiting.countDown();
+                        try
+                        {
+                            Thread.sleep(t);
+                        }
+                        catch (InterruptedException ex)
+                        {
+                            Thread.currentThread().interrupt();
+                        }
+                        return false;
+                    }
+                    public boolean restartPending() { return true; }
+                    public long lifecycleEvents() { return 0; }
+                    public boolean hasFailed() { return false; }
+                    public String failure() { return null; }
+                    public void close() { watch.close(); }
+                };
+            }
+        };
+        org.eclipse.core.runtime.jobs.Job[] drain = new org.eclipse.core.runtime.jobs.Job[1];
+        java.util.concurrent.CountDownLatch released = new java.util.concurrent.CountDownLatch(1);
+        long start = System.nanoTime();
+        SetExtensionBaseProjectTool.releaseAfterRestart(f, EXT, List.of(OLD), 60_000L, released::countDown, job -> {
+            drain[0] = job;
+            job.schedule();
+        });
+        await(waiting);
+        assertEquals("still waiting for the restart", 1L, released.getCount());
+        drain[0].cancel();
+        await(released);
+        drain[0].join();
+        assertTrue("the cancel ends the wait, not the budget", (System.nanoTime() - start) / 1_000_000L < 30_000L);
+        assertEquals("an interrupted quiet wait ends the waiting instead of being repeated", 1, quietWaits.get());
+        assertTrue(f.closed);
+    }
+
     // ------------------------------------------------- the production setParent job
 
     private static final long JOB_WAIT_MS = 10_000L;

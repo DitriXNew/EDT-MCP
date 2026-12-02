@@ -77,6 +77,26 @@ public final class LifecycleWaiter
     }
     
     /**
+     * {@link #prepareForRestart(IDtProject)} by the project's name, for a caller that has to start watching while
+     * EDT does not return the project (it is unregistered from the moment its context stops until it is
+     * initialized again, which is exactly when a restart is under way).
+     *
+     * @param projectName the name of the project to wait for
+     * @return ProjectRestartWaiter instance or null if services not available
+     */
+    public static ProjectRestartWaiter prepareForRestart(String projectName)
+    {
+        Activator activator = Activator.getDefault();
+        IServicesOrchestrator orchestrator = activator == null ? null : activator.getServicesOrchestrator();
+        if (projectName == null || orchestrator == null)
+        {
+            Activator.logInfo("IServicesOrchestrator not available, skipping lifecycle wait"); //$NON-NLS-1$
+            return null;
+        }
+        return new ProjectRestartWaiter(orchestrator, projectName);
+    }
+
+    /**
      * Waits for project context to reach STARTED state - or reports at once that it already has.
      * <p>
      * A project manager's {@code create()} starts the new project's context synchronously, so by the time a
