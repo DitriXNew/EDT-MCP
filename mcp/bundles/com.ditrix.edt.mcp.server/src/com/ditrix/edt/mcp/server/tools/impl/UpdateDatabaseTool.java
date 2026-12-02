@@ -324,6 +324,18 @@ public class UpdateDatabaseTool implements IMcpTool
                 : target.recheckWithoutRead(state);
         }
 
+        /** The projects an update of {@code requested} is keyed by: itself and, once routed, its base. */
+        java.util.Set<String> involvedProjects(String requested)
+        {
+            java.util.Set<String> projects = new java.util.LinkedHashSet<>();
+            projects.add(requested);
+            if (baseProject != null)
+            {
+                projects.add(baseProject);
+            }
+            return projects;
+        }
+
         void set(String requestedProject, String baseProject)
         {
             this.requestedProject = requestedProject;
@@ -823,7 +835,7 @@ public class UpdateDatabaseTool implements IMcpTool
             return startUpdateJob(projectName, applicationId, waitSeconds,
                 () -> redirect.annotate(updateDatabase(targetProject, targetApplication, fullUpdate, true,
                     terminateRunningClients, checkInfobaseSessions, ignoreBranchBinding,
-                    externalChanges, portPolicy, redirect)));
+                    externalChanges, portPolicy, redirect)), redirect.involvedProjects(projectName));
         }
         return updateDatabase(projectName, applicationId, fullUpdate, false,
             terminateRunningClients, checkInfobaseSessions, ignoreBranchBinding, externalChanges,
@@ -833,9 +845,22 @@ public class UpdateDatabaseTool implements IMcpTool
     String startUpdateJob(String projectName, String applicationId, int waitSeconds,
         java.util.function.Supplier<String> work)
     {
+        return startUpdateJob(projectName, applicationId, waitSeconds, work, java.util.List.of(projectName));
+    }
+
+    String startUpdateJob(String projectName, String applicationId, int waitSeconds,
+        java.util.function.Supplier<String> work, java.util.Collection<String> effectiveProjects)
+    {
         try
         {
-            ApplicationUpdateJobs.Submission submission = updates.start(projectName, applicationId, work);
+            ApplicationUpdateJobs.Submission submission =
+                updates.start(projectName, applicationId, work, effectiveProjects);
+            if (submission.reservedBy() != null)
+            {
+                return ToolResult.error("A base project change is in progress (" + submission.reservedBy() //$NON-NLS-1$
+                    + ") for '" + projectName + "' or its base project; no update was started. Retry " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "update_database after it ends (list_projects shows the extension ready).").toJson(); //$NON-NLS-1$
+            }
             if (!submission.admitted())
             {
                 return ToolResult.error("Application '" + applicationId + "' already has a running " //$NON-NLS-1$ //$NON-NLS-2$

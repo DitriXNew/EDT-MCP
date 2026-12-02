@@ -194,6 +194,32 @@ public class UpdateDatabaseToolTest
         }
     }
 
+    @Test
+    public void updateIsRefusedWhileABaseChangeReservesTheProject() throws Exception
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(8, 2))
+        {
+            ApplicationUpdateJobs updates = new ApplicationUpdateJobs(jobs);
+            UpdateDatabaseTool tool = new UpdateDatabaseTool(jobs, updates);
+            try (ApplicationUpdateJobs.Reservation reservation =
+                updates.reserve(java.util.List.of("Ext", "Base"), "set_extension_base_project for 'Ext'"))
+            {
+                assertTrue(reservation.acquired());
+                // keyed by the requested extension, effective project is the (reserved) base
+                String refused = tool.startUpdateJob("Other", "app", 0, () -> {
+                    throw new AssertionError("The update ran during a base change");
+                }, java.util.List.of("Other", "Base"));
+                JsonObject json = JsonParser.parseString(refused).getAsJsonObject();
+                assertFalse(json.get("success").getAsBoolean());
+                assertTrue(refused, refused.contains("base project change is in progress"));
+                assertTrue(refused, refused.contains("set_extension_base_project"));
+            }
+            String expected = "{\"success\":true,\"action\":\"updated\"}";
+            assertEquals(expected, tool.startUpdateJob("Other", "app", 5, () -> expected,
+                java.util.List.of("Other", "Base")));
+        }
+    }
+
     private static String appendAccessSettingsDialogFailureForJobTest()
     {
         return UpdateDatabaseTool.appendAccessSettingsDialogFailure(
