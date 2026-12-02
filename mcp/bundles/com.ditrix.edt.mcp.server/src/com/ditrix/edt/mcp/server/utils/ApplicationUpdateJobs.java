@@ -4,6 +4,7 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -13,18 +14,33 @@ import java.util.function.Supplier;
 
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 
-/** Admission and ownership of database updates, shared with launch preflight. */
+/**
+ * Admission and ownership of database updates, shared with launch preflight.
+ *
+ * <p>A change of an extension's base project and an update are kept apart in two layers. This class owns the
+ * jobs: a base change is refused while a live update job is keyed by one of its projects, and an update job is
+ * not admitted while a base change reserves one of its projects - both decided under this object's monitor,
+ * so neither can slip between the other's check and its record. {@link PublicationAdmission} owns everything
+ * else that publishes (the platform update itself, a launch): {@link #reserve} takes its reservation there, and
+ * every such path takes its admission there.
+ */
 public final class ApplicationUpdateJobs
 {
     private static ApplicationUpdateJobs shared;
     private final BackgroundJobs jobs;
-    private final Map<Target, String> running = new HashMap<>();
-    /** Projects whose update admission is held by a base change: project name to the holder's name. */
-    private final Map<String, String> reserved = new HashMap<>();
+    private final PublicationAdmission admission;
+    private final Map<Target, Running> running = new HashMap<>();
 
+    /** A registry with an admission of its own: for a test, which must not see another test's reservations. */
     public ApplicationUpdateJobs(BackgroundJobs jobs)
     {
+        this(jobs, new PublicationAdmission());
+    }
+
+    public ApplicationUpdateJobs(BackgroundJobs jobs, PublicationAdmission admission)
+    {
         this.jobs = jobs;
+        this.admission = admission;
     }
 
     public static synchronized ApplicationUpdateJobs shared()
@@ -32,7 +48,9 @@ public final class ApplicationUpdateJobs
         BackgroundJobs registry = BackgroundJobs.shared();
         if (shared == null || shared.jobs != registry)
         {
-            shared = new ApplicationUpdateJobs(registry);
+            // The job registry is replaced with the MCP server; the admission is not, so a reservation or a
+            // publication taken before the restart still counts.
+            shared = new ApplicationUpdateJobs(registry, PublicationAdmission.shared());
         }
         return shared;
     }
@@ -40,20 +58,25 @@ public final class ApplicationUpdateJobs
     public synchronized String runningJobId(String project, String applicationId)
     {
         Target target = new Target(project, applicationId);
-        String id = running.get(target);
-        JobSnapshot snapshot = id == null ? null : jobs.get(id);
-        if (snapshot != null && (snapshot.getStatus() == BackgroundJobs.Status.RUNNING
-            || snapshot.isClaimed()))
+        Running job = running.get(target);
+        if (job != null && isLive(job))
         {
-            return id;
+            return job.id();
         }
         running.remove(target);
         return null;
     }
 
+    private boolean isLive(Running job)
+    {
+        JobSnapshot snapshot = jobs.get(job.id());
+        return snapshot != null && (snapshot.getStatus() == BackgroundJobs.Status.RUNNING || snapshot.isClaimed());
+    }
+
     /**
-     * Returns the id of a live update job whose effective project is any of {@code projects}, or null.
-     * Jobs are keyed by the effective project (the base project when an extension inherits its applications).
+     * Returns the id of a live update job that involves any of {@code projects}, or null. A job involves the
+     * project it was asked for and every effective project given at its admission (the base project when an
+     * extension inherits its applications).
      */
     public synchronized String runningJobIdForAnyProject(Collection<String> projects)
     {
@@ -61,16 +84,15 @@ public final class ApplicationUpdateJobs
         {
             return null;
         }
-        for (Map.Entry<Target, String> entry : new java.util.ArrayList<>(running.entrySet()))
+        for (Map.Entry<Target, Running> entry : new ArrayList<>(running.entrySet()))
         {
-            if (!projects.contains(entry.getKey().project()))
+            if (Collections.disjoint(entry.getValue().projects(), projects))
             {
                 continue;
             }
-            JobSnapshot snapshot = jobs.get(entry.getValue());
-            if (snapshot != null && (snapshot.getStatus() == BackgroundJobs.Status.RUNNING || snapshot.isClaimed()))
+            if (isLive(entry.getValue()))
             {
-                return entry.getValue();
+                return entry.getValue().id();
             }
             running.remove(entry.getKey());
         }
@@ -78,12 +100,13 @@ public final class ApplicationUpdateJobs
     }
 
     /**
-     * Atomically reserves the update admission of {@code projects} for {@code holder}: no update job is admitted
-     * for any of them until the returned handle is closed. Refused (no reservation made) when a live update job
-     * runs for one of them, or another holder already reserves one of them.
+     * Atomically reserves {@code projects} for a base change by {@code holder}: until the returned handle is
+     * closed no update job is admitted for any of them and nothing else publishes for them. Refused (nothing is
+     * held) when a live update job involves one of them, when something is publishing for one of them, or when
+     * another holder already reserves one of them.
      *
-     * @param projects the effective projects an update may be keyed by (an extension, its old and new base)
-     * @param holder who reserves, named in the refusal an update_database call gets meanwhile
+     * @param projects the projects an update may be keyed by (an extension, its old and new base)
+     * @param holder who reserves, named in the refusal an update or a launch gets meanwhile
      */
     public synchronized Reservation reserve(Collection<String> projects, String holder)
     {
@@ -91,46 +114,15 @@ public final class ApplicationUpdateJobs
         String job = runningJobIdForAnyProject(wanted);
         if (job != null)
         {
-            return new Reservation(this, Set.of(), holder, job, null);
+            return new Reservation(job, null);
         }
-        for (String project : wanted)
-        {
-            String other = reserved.get(project);
-            if (other != null)
-            {
-                return new Reservation(this, Set.of(), holder, null, other);
-            }
-        }
-        for (String project : wanted)
-        {
-            reserved.put(project, holder);
-        }
-        return new Reservation(this, wanted, holder, null, null);
+        return new Reservation(null, admission.reserve(wanted, holder));
     }
 
-    private synchronized void release(Set<String> projects, String holder)
-    {
-        for (String project : projects)
-        {
-            reserved.remove(project, holder);
-        }
-    }
-
-    /** The holder reserving the admission for any of {@code projects}, or null. */
+    /** The holder reserving any of {@code projects} for a base change, or null. */
     public synchronized String reservedBy(Collection<String> projects)
     {
-        if (projects != null)
-        {
-            for (String project : projects)
-            {
-                String holder = reserved.get(project);
-                if (holder != null)
-                {
-                    return holder;
-                }
-            }
-        }
-        return null;
+        return admission.reservedBy(projects);
     }
 
     /** Returns the existing job on refusal, or the newly submitted job on admission. */
@@ -142,24 +134,22 @@ public final class ApplicationUpdateJobs
     /**
      * As {@link #start(String, String, Supplier)}, also refused while any of {@code effectiveProjects} (the
      * project the update really publishes from: the base of an extension that inherits its applications) is
-     * reserved by a base change.
+     * reserved by a base change. While the job lives, a base change of any of those projects is refused in turn.
      */
     public synchronized Submission start(String project, String applicationId, Supplier<String> work,
         Collection<String> effectiveProjects)
     {
-        List<String> keyed = new ArrayList<>(effectiveProjects == null ? List.of() : effectiveProjects);
+        Set<String> keyed = new LinkedHashSet<>(effectiveProjects == null ? List.of() : effectiveProjects);
         keyed.add(project);
+        keyed.remove(null);
         String holder = reservedBy(keyed);
         if (holder != null)
         {
             return new Submission(null, false, holder);
         }
-        running.entrySet().removeIf(entry -> {
-            JobSnapshot job = jobs.get(entry.getValue());
-            return job == null || (job.getStatus() != BackgroundJobs.Status.RUNNING && !job.isClaimed());
-        });
-        String existing = running.get(new Target(project, applicationId));
-        JobSnapshot previous = existing == null ? null : jobs.get(existing);
+        running.values().removeIf(job -> !isLive(job));
+        Running existing = running.get(new Target(project, applicationId));
+        JobSnapshot previous = existing == null ? null : jobs.get(existing.id());
         if (previous != null)
         {
             return new Submission(previous, false);
@@ -181,7 +171,8 @@ public final class ApplicationUpdateJobs
                         InfobaseAuthDialogSuppressor.markActivityEnd();
                     }
                 });
-        running.put(new Target(project, applicationId), started.getId());
+        // The job is recorded with every project it involves: a base change asks by those, not by the key.
+        running.put(new Target(project, applicationId), new Running(started.getId(), Set.copyOf(keyed)));
         return new Submission(started, true);
     }
 
@@ -197,30 +188,24 @@ public final class ApplicationUpdateJobs
     }
 
     /**
-     * The outcome of {@link #reserve}: held when {@link #acquired()}, else {@link #runningJobId()} or
-     * {@link #heldBy()} says why not. Closing a held reservation releases it; closing a refused one does nothing.
+     * The outcome of {@link #reserve}: held when {@link #acquired()}, else {@link #runningJobId()},
+     * {@link #publishing()} or {@link #heldBy()} says why not. Closing a held reservation releases it, once;
+     * closing a refused one does nothing.
      */
     public static final class Reservation implements AutoCloseable
     {
-        private final ApplicationUpdateJobs owner;
-        private final Set<String> projects;
-        private final String holder;
         private final String runningJobId;
-        private final String heldBy;
+        private final PublicationAdmission.Reservation held;
 
-        Reservation(ApplicationUpdateJobs owner, Set<String> projects, String holder, String runningJobId,
-            String heldBy)
+        Reservation(String runningJobId, PublicationAdmission.Reservation held)
         {
-            this.owner = owner;
-            this.projects = projects;
-            this.holder = holder;
             this.runningJobId = runningJobId;
-            this.heldBy = heldBy;
+            this.held = held;
         }
 
         public boolean acquired()
         {
-            return runningJobId == null && heldBy == null;
+            return runningJobId == null && held != null && held.acquired();
         }
 
         /** The live update job that prevented the reservation, or null. */
@@ -229,17 +214,30 @@ public final class ApplicationUpdateJobs
             return runningJobId;
         }
 
+        /** What is publishing (a platform update, a launch) and so prevented the reservation, or null. */
+        public String publishing()
+        {
+            return held == null ? null : held.publishing();
+        }
+
         /** The other holder that prevented the reservation, or null. */
         public String heldBy()
         {
-            return heldBy;
+            return held == null ? null : held.heldBy();
         }
 
         @Override
         public void close()
         {
-            owner.release(projects, holder);
+            if (held != null)
+            {
+                held.close();
+            }
         }
     }
+
+    /** A live job and every project it involves. */
+    private record Running(String id, Set<String> projects) { }
+
     private record Target(String project, String applicationId) { }
 }

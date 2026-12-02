@@ -9,6 +9,8 @@ import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.debug.core.DebugPlugin;
 
+import com.ditrix.edt.mcp.server.utils.PublicationAdmission;
+import com.ditrix.edt.mcp.server.utils.PublicationScope;
 import com.e1c.g5.dt.applications.ApplicationUpdateType;
 import com.e1c.g5.dt.applications.ExecutionContext;
 import com.e1c.g5.dt.applications.IApplication;
@@ -32,6 +34,32 @@ public final class EdtPreLaunchUpdate
     }
 
     static IStatus update(IProject project, IApplication application, String mode, ExecutionContext context,
+        IProgressMonitor monitor) throws Exception
+    {
+        return admitted(project, application, () -> request(project, application, mode, context, monitor));
+    }
+
+    /**
+     * Runs one update under its {@link PublicationAdmission}. This path publishes through EDT's own request, not
+     * through update_database's, so it takes the admission itself: refused while a base project change holds the
+     * project or the project that owns the application, otherwise held until EDT's update has returned.
+     */
+    static IStatus admitted(IProject project, IApplication application, UpdatePath path) throws Exception
+    {
+        String name = project == null ? null : project.getName();
+        try (PublicationAdmission.Publication publication = PublicationAdmission.shared().admitReading(
+            () -> PublicationScope.of(project, application), "the pre-launch update of project '" + name + "'"))
+        {
+            if (!publication.admitted())
+            {
+                throw new IllegalStateException(PublicationAdmission.refusal(publication.reservedBy(), name)
+                    + " The infobase was not updated and no client was started.");
+            }
+            return path.update();
+        }
+    }
+
+    private static IStatus request(IProject project, IApplication application, String mode, ExecutionContext context,
         IProgressMonitor monitor) throws Exception
     {
         var bundle = Platform.getBundle("com._1c.g5.v8.dt.launching.core");

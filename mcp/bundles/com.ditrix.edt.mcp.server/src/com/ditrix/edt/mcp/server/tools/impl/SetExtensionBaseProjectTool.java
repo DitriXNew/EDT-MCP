@@ -15,7 +15,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -40,6 +41,7 @@ import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
+import com.ditrix.edt.mcp.server.utils.McpJobs;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
@@ -58,6 +60,22 @@ import com.e1c.g5.dt.applications.IApplication;
  * by the same call with the old base, and EDT rewrites no extension file, so there is no destructive consent
  * gate. The core ({@link #run}) works against the {@link Platform} seam so every refusal and outcome is unit
  * tested without EDT.
+ *
+ * <p><b>The change and a publication never overlap.</b> A confirmed call reserves the extension, its old base
+ * and its new base ({@link UpdateGate}) atomically with the check that nothing publishes for them, and while
+ * it holds them nothing is admitted to publish: no {@code update_database} job, no platform update, no launch.
+ * The reservation is held through {@code setParent}, a compensating {@code setParent} and the wait for the
+ * restart, and beyond the call for as long as a {@code setParent} job it started has not ended - a job that
+ * timed out, was interrupted or has not run yet can still change the base, so it keeps its hold until EDT
+ * reports it done. There is deliberately no time cap on that: releasing early would let a publication meet a
+ * late change, the very thing the reservation exists to prevent, while holding on only refuses publications
+ * and base changes of these projects until the job ends (restarting EDT ends a job that never does). Not
+ * covered: a restart still pending when the restart budget runs out, which the answer reports as pending.
+ *
+ * <p><b>How a failure is labelled</b> follows from how far {@code setParent} got ({@code Progress}):
+ * not called - a plain error, nothing was changed; called but not ended - the outcome is unknown, the change
+ * may still apply; ended - never unknown again: a plain error only when the manifest and the runtime base were
+ * both read back equal to what they were, otherwise {@code mutationCommitted}, whatever fails afterwards.
  */
 public class SetExtensionBaseProjectTool implements IMcpTool
 {
@@ -85,7 +103,14 @@ public class SetExtensionBaseProjectTool implements IMcpTool
     private static final String PENDING = "pending"; //$NON-NLS-1$
     private static final String NOTHING_CHANGED = " Nothing was changed."; //$NON-NLS-1$
 
-    private static final Map<String, ReentrantLock> LOCKS = new ConcurrentHashMap<>();
+    /**
+     * The extensions a confirmed call is working on. Adding the name is the whole admission: atomic, one answer
+     * per name, nothing to wait on. The name is removed when the call ends, so the set is bounded by the calls
+     * in flight whatever names are passed (a name is not checked against the workspace before it is added).
+     * After the call the reservation, which always includes the extension, refuses a second change for as
+     * long as the first one can still run.
+     */
+    private static final Set<String> IN_FLIGHT = ConcurrentHashMap.newKeySet();
 
     @Override
     public String getName()
@@ -178,15 +203,90 @@ public class SetExtensionBaseProjectTool implements IMcpTool
     }
 
     /**
-     * The reservation of the update admission: held when both {@code runningJob} and {@code heldBy} are null.
-     * {@code release} may be null.
+     * The reservation that keeps publications away from the projects of one base change.
+     *
+     * <p>Refused when {@code runningJob}, {@code publishing} or {@code heldBy} is set; otherwise held. A held gate
+     * is released when its last hold is given back: the caller's own ({@link #close()}) and one for every
+     * {@code setParent} job started under it ({@link #retain()}), which the job gives back only when it has
+     * ended. So closing the gate does not end the reservation while such a job can still change the base.
      */
-    record UpdateGate(String runningJob, String heldBy, Runnable release) implements AutoCloseable
+    static final class UpdateGate implements AutoCloseable
     {
+        private final String runningJob;
+        private final String publishing;
+        private final String heldBy;
+        private final Runnable release;
+        private final AtomicInteger holds = new AtomicInteger(1);
+        private final AtomicBoolean closed = new AtomicBoolean();
+
+        private UpdateGate(String runningJob, String publishing, String heldBy, Runnable release)
+        {
+            this.runningJob = runningJob;
+            this.publishing = publishing;
+            this.heldBy = heldBy;
+            this.release = release;
+        }
+
+        /** A held gate; {@code release} (may be null) runs once, when the last hold is given back. */
+        static UpdateGate held(Runnable release)
+        {
+            return new UpdateGate(null, null, null, release);
+        }
+
+        /** A refused gate: exactly one of the reasons is expected to be set. Nothing is held. */
+        static UpdateGate refused(String runningJob, String publishing, String heldBy)
+        {
+            return new UpdateGate(runningJob, publishing, heldBy, null);
+        }
+
+        /** The live update_database job that prevented the reservation, or null. */
+        String runningJob()
+        {
+            return runningJob;
+        }
+
+        /** What is publishing (a platform update, a launch) and so prevented the reservation, or null. */
+        String publishing()
+        {
+            return publishing;
+        }
+
+        /** The other base change that prevented the reservation, or null. */
+        String heldBy()
+        {
+            return heldBy;
+        }
+
+        /**
+         * Takes one more hold for a {@code setParent} job about to start.
+         *
+         * @return what gives that hold back; running it more than once gives it back once
+         */
+        Runnable retain()
+        {
+            holds.incrementAndGet();
+            AtomicBoolean given = new AtomicBoolean();
+            return () -> {
+                if (given.compareAndSet(false, true))
+                {
+                    drop();
+                }
+            };
+        }
+
+        /** Gives the caller's own hold back, once. */
         @Override
         public void close()
         {
-            if (release != null)
+            if (closed.compareAndSet(false, true))
+            {
+                drop();
+            }
+        }
+
+        private void drop()
+        {
+            if (holds.decrementAndGet() == 0 && release != null)
             {
                 release.run();
             }
@@ -253,14 +353,14 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         String runningUpdateJob(Collection<String> projects);
 
         /**
-         * Reserves the update_database admission of the projects until the gate is closed, atomically with the
-         * check for a live update job (a snapshot is not enough: an update admitted right after it would publish
-         * while the base changes). The default only snapshots; production reserves for real.
+         * Reserves the projects against every publication until the gate is released, atomically with the check
+         * that nothing publishes for them now (a snapshot is not enough: an update admitted right after it would
+         * publish while the base changes). The default only snapshots; production reserves for real.
          */
         default UpdateGate reserveUpdates(Collection<String> projects, String holder)
         {
             String job = runningUpdateJob(projects);
-            return new UpdateGate(job, null, null);
+            return job == null ? UpdateGate.held(null) : UpdateGate.refused(job, null, null);
         }
 
         /** Refusal when the extension has unsaved editor changes (or this could not be checked), else null. */
@@ -275,8 +375,14 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         /** Registers the failure signal and restart waiter BEFORE the change; null when EDT cannot provide them. */
         Restart prepareRestart(String extension);
 
-        /** Runs {@code setParent(extension, base)} in a bounded job. */
-        JobOutcome setParent(String extension, String base, long timeoutMs);
+        /**
+         * Runs {@code setParent(extension, base)} in a bounded job.
+         *
+         * @param ended run exactly once, when the job has ended and can change nothing any more: before this
+         *     method returns when its wait proved that, otherwise later, when EDT reports the job done. It is
+         *     also run when the job could not be started at all.
+         */
+        JobOutcome setParent(String extension, String base, long timeoutMs, Runnable ended);
 
         boolean isStarted(String extension);
 
@@ -302,7 +408,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
 
     static String run(Request request, Platform platform)
     {
-        ReentrantLock lock = null;
+        boolean entered = false;
         try
         {
             String services = platform.servicesRefusal();
@@ -312,13 +418,12 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             }
             if (request.confirm())
             {
-                lock = LOCKS.computeIfAbsent(request.projectName(), key -> new ReentrantLock());
-                if (!lock.tryLock())
+                if (!IN_FLIGHT.add(request.projectName()))
                 {
-                    lock = null;
                     return refuse("Another " + NAME + " call is changing '" + request.projectName() //$NON-NLS-1$ //$NON-NLS-2$
                         + "'; retry after it ends."); //$NON-NLS-1$
                 }
+                entered = true;
             }
             Checked checked = check(request, platform);
             if (checked.refusal() != null)
@@ -344,11 +449,17 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         }
         finally
         {
-            if (lock != null)
+            if (entered)
             {
-                lock.unlock();
+                IN_FLIGHT.remove(request.projectName());
             }
         }
+    }
+
+    /** How many extensions have a confirmed call in flight; for tests of the registry's bound. */
+    static int inFlightCount()
+    {
+        return IN_FLIGHT.size();
     }
 
     /** The refusal for a base project that does not exist (the generic "Project not found" does not say which). */
@@ -649,6 +760,19 @@ public class SetExtensionBaseProjectTool implements IMcpTool
 
     // --------------------------------------------------------------- apply
 
+    /** How far {@code setParent} got; it decides how a failure is labelled (see the class comment). */
+    private enum Progress
+    {
+        /** {@code setParent} was not called: nothing was changed. */
+        NOT_CALLED,
+        /** {@code setParent} was called and is not known to have ended: the change may still apply. */
+        CALLED,
+        /** {@code setParent} ended with a failure: the base is unchanged only if a read-back proves it. */
+        FAILED,
+        /** {@code setParent} ended without a failure: the base was changed. */
+        APPLIED
+    }
+
     private static String apply(Request request, State state, Platform platform)
     {
         String extension = request.projectName();
@@ -656,62 +780,118 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         String previous = state.previousBase();
         AppsView before = platform.applications(extension, true);
         long deadline = System.nanoTime() + request.restartBudgetMs() * 1_000_000L;
-        // Once setParent has completed the manifest change is known; an exception after that is not "unknown".
-        boolean applied = false;
+        Progress progress = Progress.NOT_CALLED;
+        String failure = null;
         try (Restart restart = platform.prepareRestart(extension))
         {
             if (restart == null)
             {
                 return refuse("EDT project services are unavailable; retry once EDT has started."); //$NON-NLS-1$
             }
-            byte[] manifestBefore;
-            // The reservation spans the check for a live update job, setParent and a compensation: an
-            // update_database admitted in between would publish while the base changes.
+            // The reservation spans the check that nothing publishes, setParent, a compensation and the wait for
+            // the restart: a publication admitted in between would run while the base changes.
             try (UpdateGate gate = platform.reserveUpdates(involvedProjects(extension, base, previous),
                 NAME + " for '" + extension + "'")) //$NON-NLS-1$ //$NON-NLS-2$
             {
-                if (gate.runningJob() != null)
+                String refusal = gateRefusal(gate, extension);
+                if (refusal == null)
                 {
-                    return refuse(runningJobRefusal(gate.runningJob(), extension));
+                    refusal = baseMovedRefusal(state, extension, platform);
                 }
-                if (gate.heldBy() != null)
+                if (refusal != null)
                 {
-                    return refuse("Another base change (" + gate.heldBy() + ") is in progress for '" + extension //$NON-NLS-1$ //$NON-NLS-2$
-                        + "' or its base project; retry after it ends."); //$NON-NLS-1$
+                    return refuse(refusal);
                 }
-                manifestBefore = platform.manifestBytes(extension);
-                JobOutcome job = platform.setParent(extension, base, SET_PARENT_TIMEOUT_MS);
-                String notApplied = interpretSetParent(job, extension, base, state, platform);
+                byte[] manifestBefore = platform.manifestBytes(extension);
+                Runnable ended = gate.retain();
+                progress = Progress.CALLED;
+                JobOutcome job = platform.setParent(extension, base, SET_PARENT_TIMEOUT_MS, ended);
+                if (job.outcome() == BoundedJob.Outcome.COMPLETED)
+                {
+                    // Recorded before the outcome is interpreted or compensated: the call has ended, so nothing
+                    // that fails from here on is an unknown outcome.
+                    failure = job.failure();
+                    progress = failure == null ? Progress.APPLIED : Progress.FAILED;
+                }
+                String notApplied = interpretSetParent(job, extension, base, state, platform, gate);
                 if (notApplied != null)
                 {
                     return notApplied;
                 }
-                applied = true;
+                return afterChange(request, state, before, previous, restart, deadline, platform, manifestBefore);
             }
-            return afterChange(request, state, before, previous, restart, deadline, platform, manifestBefore);
         }
         catch (RuntimeException e)
         {
             Activator.logError("Error in " + NAME, e); //$NON-NLS-1$
-            if (applied)
+            String reason = PlatformFailures.describe(e);
+            switch (progress)
             {
+            case NOT_CALLED:
+                return refuse("Could not start the base project change of '" + extension + "': " + reason + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            case APPLIED:
                 return ToolResult.errorAfterMutation("The base project of '" + extension + "' was changed to '" //$NON-NLS-1$ //$NON-NLS-2$
-                    + base + "', but a later step failed unexpectedly: " + PlatformFailures.describe(e) //$NON-NLS-1$
+                    + base + "', but a later step failed unexpectedly: " + reason //$NON-NLS-1$
                     + ". Check list_projects and get_project_errors for '" + extension //$NON-NLS-1$
                     + "'; do not call " + NAME + " again until it is ready.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            case FAILED:
+                return ToolResult.errorAfterMutation("EDT failed while changing the base project of '" + extension //$NON-NLS-1$
+                    + "' to '" + base + "' (" + failure + "), and reading the result back or restoring the old " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "base failed unexpectedly: " + reason + ". Treat the base project as changed: check " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "list_projects and DT-INF/PROJECT.PMF of '" + extension + "' before calling again.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            case CALLED:
+            default:
+                return ToolResult.errorWithUnknownMutationOutcome("The base project change of '" + extension //$NON-NLS-1$
+                    + "' failed unexpectedly: " + reason + ". The change may still have been " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "applied; check list_projects and DT-INF/PROJECT.PMF before calling again.").toJson(); //$NON-NLS-1$
             }
-            return ToolResult.errorWithUnknownMutationOutcome("The base project change of '" + extension //$NON-NLS-1$
-                + "' failed unexpectedly: " + PlatformFailures.describe(e) + ". The change may still have been " //$NON-NLS-1$ //$NON-NLS-2$
-                + "applied; check list_projects and DT-INF/PROJECT.PMF before calling again.").toJson(); //$NON-NLS-1$
         }
+    }
+
+    /** Why the reservation was not given, or null when the gate is held. */
+    private static String gateRefusal(UpdateGate gate, String extension)
+    {
+        if (gate.runningJob() != null)
+        {
+            return runningJobRefusal(gate.runningJob(), extension);
+        }
+        if (gate.publishing() != null)
+        {
+            return "EDT is publishing for '" + extension + "' or its base project (" + gate.publishing() //$NON-NLS-1$ //$NON-NLS-2$
+                + "); a base change restarts the extension under it. Retry after it ends."; //$NON-NLS-1$
+        }
+        if (gate.heldBy() != null)
+        {
+            return "Another base change (" + gate.heldBy() + ") is in progress for '" + extension //$NON-NLS-1$ //$NON-NLS-2$
+                + "' or its base project; retry after it ends. A change that timed out keeps the projects " //$NON-NLS-1$
+                + "until EDT ends it; restart EDT if it never does."; //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /**
+     * The checks read the current base before the reservation, and the reservation was taken for that base. An
+     * earlier change of the same extension that timed out can have ended in between and moved it. Under the
+     * reservation no other change can run, so one more reading settles it: refused when the base is no longer
+     * what the checks saw, because the reservation would then not cover the base the extension really has.
+     */
+    private static String baseMovedRefusal(State state, String extension, Platform platform)
+    {
+        String runtimeNow = platform.runtimeBase(extension);
+        String declaredNow = platform.declaredBase(extension);
+        if (Objects.equals(runtimeNow, state.runtimeBase()) && Objects.equals(declaredNow, state.declaredBase()))
+        {
+            return null;
+        }
+        return "The base project of '" + extension + "' changed while this call was being prepared: " //$NON-NLS-1$ //$NON-NLS-2$
+            + "DT-INF/PROJECT.PMF declares '" + noneIfNull(declaredNow) + "', EDT resolves '" //$NON-NLS-1$ //$NON-NLS-2$
+            + noneIfNull(runtimeNow) + "'. Preview again, then retry."; //$NON-NLS-1$
     }
 
     /** The error JSON when {@code setParent} did not end cleanly, or null when it did. */
     private static String interpretSetParent(JobOutcome job, String extension, String base, State state,
-        Platform platform)
+        Platform platform, UpdateGate gate)
     {
-        String checkAdvice = "; check list_projects and DT-INF/PROJECT.PMF of '" + extension //$NON-NLS-1$
-            + "' before calling again."; //$NON-NLS-1$
         switch (job.outcome())
         {
         case COMPLETED:
@@ -719,7 +899,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             {
                 return null;
             }
-            return compensate(job, extension, base, state, platform);
+            return compensate(job, extension, base, state, platform, gate);
         case TIMED_OUT_BEFORE_START:
             return ToolResult.error("The base project change of '" + extension + "' did not start within " //$NON-NLS-1$ //$NON-NLS-2$
                 + SET_PARENT_TIMEOUT_MS / 1000 + " seconds (EDT's job scheduler is saturated), so nothing was " //$NON-NLS-1$
@@ -728,15 +908,21 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         case INTERRUPTED:
         case NOT_RUN:
         default:
+            // The job keeps its hold on the reservation until it ends, so nothing publishes under a late change.
             return ToolResult.errorWithUnknownMutationOutcome("The base project change of '" + extension //$NON-NLS-1$
-                + "' ended without a verified result (" + job.outcome() + "); the change may still apply" //$NON-NLS-1$ //$NON-NLS-2$
-                + checkAdvice).toJson();
+                + "' ended without a verified result (" + job.outcome() + "); the change may still apply. " //$NON-NLS-1$ //$NON-NLS-2$
+                + "Until EDT ends it, update_database, launches and other base changes of these projects are " //$NON-NLS-1$
+                + "refused. Check list_projects and DT-INF/PROJECT.PMF of '" + extension //$NON-NLS-1$
+                + "' before calling again.").toJson(); //$NON-NLS-1$
         }
     }
 
-    /** {@code setParent} raised: restore the old base unless nothing changed. */
+    /**
+     * {@code setParent} ended with a failure: a plain error when both the manifest and the runtime base still
+     * read as before, otherwise the old base is restored and every answer is a committed one.
+     */
     private static String compensate(JobOutcome job, String extension, String base, State state,
-        Platform platform)
+        Platform platform, UpdateGate gate)
     {
         String runtimeNow = platform.runtimeBase(extension);
         String declaredNow = platform.declaredBase(extension);
@@ -746,36 +932,54 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                 + "': " + job.failure() + ". The base project is unchanged.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
         String old = state.previousBase();
+        String failed = "EDT failed while changing the base project of '" + extension + "' to '" + base + "' (" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + job.failure() + ")"; //$NON-NLS-1$
         String advice = " Close and reopen '" + extension + "' in EDT, then check DT-INF/PROJECT.PMF."; //$NON-NLS-1$ //$NON-NLS-2$
         if (old == null || platform.baseRefusal(old) != null)
         {
-            return ToolResult.errorWithUnknownMutationOutcome("EDT failed while changing the base project of '" //$NON-NLS-1$
-                + extension + "' to '" + base + "' (" + job.failure() + ") and left it half-changed; the old base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + "is not available to restore." + advice).toJson(); //$NON-NLS-1$
+            return ToolResult.errorAfterMutation(failed + " and left it half-changed: DT-INF/PROJECT.PMF declares '" //$NON-NLS-1$
+                + noneIfNull(declaredNow) + "', EDT resolves '" + noneIfNull(runtimeNow) //$NON-NLS-1$
+                + "'; the old base is not available to restore." + advice).toJson(); //$NON-NLS-1$
         }
-        JobOutcome back = platform.setParent(extension, old, SET_PARENT_TIMEOUT_MS);
-        if (back.succeeded())
+        JobOutcome back = platform.setParent(extension, old, SET_PARENT_TIMEOUT_MS, gate.retain());
+        switch (back.outcome())
         {
+        case COMPLETED:
+            if (back.failure() != null)
+            {
+                return ToolResult.errorAfterMutation(failed + " and restoring '" + old + "' failed as well (" //$NON-NLS-1$ //$NON-NLS-2$
+                    + back.failure() + ")." + advice).toJson(); //$NON-NLS-1$
+            }
             // A completed call is not proof: it can be a no-op on one representation. Read both back.
             String runtimeBack = platform.runtimeBase(extension);
             String declaredBack = platform.declaredBase(extension);
             if (!old.equals(runtimeBack) || !old.equals(declaredBack))
             {
-                return ToolResult.errorWithUnknownMutationOutcome("EDT failed while changing the base project of '" //$NON-NLS-1$
-                    + extension + "' to '" + base + "' (" + job.failure() + ") and restoring '" + old //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + "' could not be verified: DT-INF/PROJECT.PMF declares '" //$NON-NLS-1$
-                    + (declaredBack == null ? "none" : declaredBack) + "', EDT resolves '" //$NON-NLS-1$ //$NON-NLS-2$
-                    + (runtimeBack == null ? "none" : runtimeBack) + "'." + advice).toJson(); //$NON-NLS-1$
+                return ToolResult.errorAfterMutation(failed + " and restoring '" + old //$NON-NLS-1$
+                    + "' could not be verified: DT-INF/PROJECT.PMF declares '" + noneIfNull(declaredBack) //$NON-NLS-1$
+                    + "', EDT resolves '" + noneIfNull(runtimeBack) + "'." + advice).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            return ToolResult.errorAfterMutation("EDT failed while changing the base project of '" + extension //$NON-NLS-1$
-                + "' to '" + base + "' (" + job.failure() + "); the base was restored to '" + old //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return ToolResult.errorAfterMutation(failed + "; the base was restored to '" + old //$NON-NLS-1$
                 + "' and the project restarts. Wait for list_projects to show '" + extension //$NON-NLS-1$
                 + "' ready, then check it.").toJson(); //$NON-NLS-1$
+        case TIMED_OUT_BEFORE_START:
+            return ToolResult.errorAfterMutation(failed + " and left it half-changed; restoring '" + old //$NON-NLS-1$
+                + "' did not start within " + SET_PARENT_TIMEOUT_MS / 1000 + " seconds." + advice).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        case TIMED_OUT:
+        case INTERRUPTED:
+        case NOT_RUN:
+        default:
+            // The restoring job keeps its hold on the reservation until it ends, like the change itself would.
+            return ToolResult.errorAfterMutation(failed + " and left it half-changed; restoring '" + old //$NON-NLS-1$
+                + "' ended without a verified result (" + back.outcome() + ") and may still apply. Do not call " //$NON-NLS-1$
+                + NAME + " again until list_projects shows '" + extension + "' ready; then check " //$NON-NLS-1$ //$NON-NLS-2$
+                + "DT-INF/PROJECT.PMF.").toJson(); //$NON-NLS-1$
         }
-        return ToolResult.errorWithUnknownMutationOutcome("EDT failed while changing the base project of '" //$NON-NLS-1$
-            + extension + "' to '" + base + "' (" + job.failure() + ") and restoring '" + old //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + "' failed as well (" + (back.failure() == null ? back.outcome() : back.failure()) + ")." + advice) //$NON-NLS-1$ //$NON-NLS-2$
-            .toJson();
+    }
+
+    private static String noneIfNull(String name)
+    {
+        return name == null ? "none" : name; //$NON-NLS-1$
     }
 
     private static long remainingMs(long deadlineNanos)
@@ -866,6 +1070,42 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             + "': requested '" + base + "', DT-INF/PROJECT.PMF declares '" + (declared == null ? "none" : declared) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "', EDT resolves '" + (runtime == null ? "none" : runtime) + "'. Check list_projects and " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "get_project_errors; call " + NAME + " again to retry or to restore the old base.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Runs the {@code setParent} work in a bounded job and gives {@code ended} back only when that job can
+     * change nothing any more.
+     *
+     * <p>{@link BoundedJob.Outcome#COMPLETED} proves the job is over, and so does an exception out of the
+     * bounded run (it is raised only for a job that ended or was never scheduled): {@code ended} runs before
+     * this method returns. After any other outcome the job may still run - it timed out or was interrupted
+     * while running, or a suspended job manager still holds it - so {@code ended} waits for the job's terminal
+     * notification, with no time cap (see the class comment for why).
+     *
+     * @param scheduler what hands the job to the job manager; a test holds the job back with it
+     */
+    static JobOutcome runSetParentJob(String jobName, long timeoutMs, BoundedJob.IBoundedWork work, Runnable ended,
+        BoundedJob.IJobScheduler scheduler)
+    {
+        BoundedJob.DeferredCleanup hold = BoundedJob.DeferredCleanup.untilJobFinished(ended);
+        BoundedJob.Result result = null;
+        try
+        {
+            result = BoundedJob.run(jobName, timeoutMs, work, hold::jobFinished, scheduler);
+        }
+        finally
+        {
+            hold.afterBoundedWait(BoundedJob.provablyEnded(result));
+        }
+        Throwable failure = result.getFailure();
+        return new JobOutcome(result.getOutcome(), failure == null ? null : PlatformFailures.describe(failure));
+    }
+
+    /** The gate of a reservation: a hold that releases it, or the reasons it was refused with. */
+    static UpdateGate gateOf(ApplicationUpdateJobs.Reservation reservation)
+    {
+        return reservation.acquired() ? UpdateGate.held(reservation::close)
+            : UpdateGate.refused(reservation.runningJobId(), reservation.publishing(), reservation.heldBy());
     }
 
     // ----------------------------------------------------------- production
@@ -986,8 +1226,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         @Override
         public UpdateGate reserveUpdates(Collection<String> projects, String holder)
         {
-            ApplicationUpdateJobs.Reservation reservation = ApplicationUpdateJobs.shared().reserve(projects, holder);
-            return new UpdateGate(reservation.runningJobId(), reservation.heldBy(), reservation::close);
+            return gateOf(ApplicationUpdateJobs.shared().reserve(projects, holder));
         }
 
         @Override
@@ -1139,9 +1378,9 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         }
 
         @Override
-        public JobOutcome setParent(String extension, String base, long timeoutMs)
+        public JobOutcome setParent(String extension, String base, long timeoutMs, Runnable ended)
         {
-            BoundedJob.Result result = BoundedJob.run(NAME + ": change the base project of " + extension, timeoutMs, //$NON-NLS-1$
+            return runSetParentJob(NAME + ": change the base project of " + extension, timeoutMs, //$NON-NLS-1$
                 monitor -> {
                     IV8Project ext = ExtensionOriginUtils.resolveV8Project(ProjectContext.of(extension).project());
                     IV8Project parent = ExtensionOriginUtils.resolveV8Project(ProjectContext.of(base).project());
@@ -1152,9 +1391,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                     }
                     Activator.getDefault().getExtensionProjectManager().setParent((IExtensionProject)ext,
                         (IConfigurationProject)parent, monitor);
-                });
-            Throwable failure = result.getFailure();
-            return new JobOutcome(result.getOutcome(), failure == null ? null : PlatformFailures.describe(failure));
+                }, ended, McpJobs::schedule);
         }
 
         @Override

@@ -133,6 +133,99 @@ public class ApplicationUpdateJobsTest
         }
     }
 
+    @Test
+    public void reservationSeesAJobByEveryProjectItInvolvesNotOnlyByItsKey() throws Exception
+    {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (BackgroundJobs jobs = new BackgroundJobs(8, 2))
+        {
+            ApplicationUpdateJobs updates = new ApplicationUpdateJobs(jobs);
+            // asked for another extension of the base; the update publishes from the base
+            var submission = updates.start("OtherExt", "app", () -> {
+                entered.countDown();
+                await(release);
+                return "done";
+            }, List.of("OtherExt", "Base"));
+            assertTrue(submission.admitted());
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            String id = submission.job().getId();
+
+            assertEquals(id, updates.runningJobIdForAnyProject(Set.of("Ext", "Base", "NewBase")));
+            assertEquals(id, updates.runningJobId("OtherExt", "app"));
+            try (var reservation = updates.reserve(List.of("Ext", "Base", "NewBase"), "holder"))
+            {
+                assertFalse("the job publishes from the base, so the base change must wait for it",
+                    reservation.acquired());
+                assertEquals(id, reservation.runningJobId());
+                assertNull(updates.reservedBy(List.of("Ext", "Base", "NewBase")));
+            }
+            // a base change that shares no project with the job is not held up
+            try (var unrelated = updates.reserve(List.of("Ext2", "Base2"), "holder"))
+            {
+                assertTrue(unrelated.acquired());
+            }
+            release.countDown();
+            assertNotNull(jobs.await(id, 5_000));
+            try (var reservation = updates.reserve(List.of("Ext", "Base", "NewBase"), "holder"))
+            {
+                assertTrue(reservation.acquired());
+            }
+        }
+    }
+
+    @Test
+    public void reservationIsRefusedWhileSomethingElsePublishes() throws Exception
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(8, 2))
+        {
+            PublicationAdmission admission = new PublicationAdmission();
+            ApplicationUpdateJobs updates = new ApplicationUpdateJobs(jobs, admission);
+            // a launch, or the platform update of a job this registry no longer lists
+            PublicationAdmission.Publication launch = admission.admit(List.of("Base"), "a launch of 'app'");
+            try (var reservation = updates.reserve(List.of("Ext", "Base", "NewBase"), "holder"))
+            {
+                assertFalse(reservation.acquired());
+                assertEquals("a launch of 'app'", reservation.publishing());
+                assertNull(reservation.runningJobId());
+                assertNull(reservation.heldBy());
+                assertNull(updates.reservedBy(List.of("Ext", "Base", "NewBase")));
+            }
+            launch.close();
+            try (var reservation = updates.reserve(List.of("Ext", "Base", "NewBase"), "holder"))
+            {
+                assertTrue(reservation.acquired());
+                // and the other way round: nothing is admitted to publish under the reservation
+                assertFalse(admission.admit(List.of("OtherExt", "Base"), "a launch").admitted());
+            }
+            assertTrue(admission.admit(List.of("OtherExt", "Base"), "a launch").admitted());
+        }
+    }
+
+    @Test
+    public void aReservationSurvivesTheReplacementOfTheJobRegistry() throws Exception
+    {
+        PublicationAdmission admission = new PublicationAdmission();
+        ApplicationUpdateJobs.Reservation reservation;
+        try (BackgroundJobs before = new BackgroundJobs(8, 1))
+        {
+            reservation = new ApplicationUpdateJobs(before, admission).reserve(List.of("Ext", "Base"), "holder");
+            assertTrue(reservation.acquired());
+        }
+        // the MCP server restarted: a new job registry, the same admission
+        try (BackgroundJobs after = new BackgroundJobs(8, 1))
+        {
+            ApplicationUpdateJobs updates = new ApplicationUpdateJobs(after, admission);
+            var blocked = updates.start("Base", "app", () -> "x");
+            assertFalse(blocked.admitted());
+            assertEquals("holder", blocked.reservedBy());
+            reservation.close();
+            var admitted = updates.start("Base", "app", () -> "ok");
+            assertTrue(admitted.admitted());
+            assertNotNull(after.await(admitted.job().getId(), 5_000));
+        }
+    }
+
     private static void await(CountDownLatch latch)
     {
         try
