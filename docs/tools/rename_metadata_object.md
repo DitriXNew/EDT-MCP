@@ -104,7 +104,8 @@ changes the rename or its outcome.
   `validationUnobservable`, `readFailed`, `autoBuildDisabled`, `checksDisabled`, or `uiThread`): re-check with
   `get_project_errors`. Never read "no `newMarkerCount`" as "no new markers".
 - `awaitMarkers=false` skips the wait, the read (`markersSkipped: true`) and the handlers note below; preview ignores it. The wait adds up
-  to about 10 s to a confirm; the rename's `timeout` does not cover it.
+  to about 10 s to a confirm, and the closing read after it up to about 4 s more (about 14 s at worst); the
+  rename's `timeout` does not cover it.
 
 ## Handlers named after the old name
 
