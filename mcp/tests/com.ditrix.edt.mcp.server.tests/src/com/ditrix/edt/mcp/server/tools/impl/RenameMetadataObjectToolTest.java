@@ -1106,7 +1106,7 @@ public class RenameMetadataObjectToolTest
         try
         {
             long start = System.nanoTime();
-            assertEquals(null, tool.boundedHandlerNote("Demo", "CommonModule.A", "B", false, 300L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertEquals(null, tool.boundedHandlerNote("Demo", "CommonModule.A", "B", false, 1_200L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             assertTrue("bounded", (System.nanoTime() - start) / 1_000_000L < 10_000L); //$NON-NLS-1$
         }
         finally
@@ -1192,8 +1192,14 @@ public class RenameMetadataObjectToolTest
             lookups[0]++;
             return "note"; //$NON-NLS-1$
         });
-        assertEquals(null, tool.boundedHandlerNote("Demo", "CommonModule.A", "B", false, 0L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        // Under a second cannot finish a bounded model read: the lookup would only outlive the answer.
+        for (long left : new long[] { 0L, 1L, 999L })
+        {
+            assertEquals(null, tool.boundedHandlerNote("Demo", "CommonModule.A", "B", false, left)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
         assertEquals(0, lookups[0]);
+        assertEquals("note", tool.boundedHandlerNote("Demo", "CommonModule.A", "B", false, 1_000L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals(1, lookups[0]);
     }
 
     @Test

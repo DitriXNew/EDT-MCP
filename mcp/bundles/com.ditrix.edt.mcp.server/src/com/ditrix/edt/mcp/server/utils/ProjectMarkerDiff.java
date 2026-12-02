@@ -44,8 +44,11 @@ public final class ProjectMarkerDiff
     /** Closing passes at most: each one waits for the validation again after the markers moved. */
     private static final int MAX_PASSES = 3;
 
-    /** Below this a slice of the budget cannot observe a validation; not started. */
-    private static final long MIN_USEFUL_WAIT_MS = 1_000L;
+    /**
+     * Below this a slice of the budget cannot observe a validation (nor finish a bounded model read); not
+     * started. Shared with the handler note of {@code rename_metadata_object}, which runs under the same deadline.
+     */
+    public static final long MIN_USEFUL_WAIT_MS = 1_000L;
 
     /** What a rename (or another cascading change) reports about the project's markers. */
     public static final class Report

@@ -741,7 +741,7 @@ public class RenameMetadataObjectTool implements IMcpTool
     /**
      * The handler note under a deadline. Skipped on the SWT thread (the lookup opens a model read there);
      * on a worker it runs as a bounded job, so a stalled read cannot hold back an already completed rename.
-     * Not started when nothing is left of the budget.
+     * Not started when less than a useful slice ({@link ProjectMarkerDiff#MIN_USEFUL_WAIT_MS}) is left of the budget.
      *
      * @return the note, or {@code null} when it was skipped, did not finish in time or failed
      */
@@ -752,9 +752,9 @@ public class RenameMetadataObjectTool implements IMcpTool
         {
             return null;
         }
-        if (budgetMs <= 0L)
+        if (budgetMs < ProjectMarkerDiff.MIN_USEFUL_WAIT_MS)
         {
-            Activator.logWarning("The handler note of the rename was not started: no time left for it; " //$NON-NLS-1$
+            Activator.logWarning("The handler note of the rename was not started: under a second left for it; " //$NON-NLS-1$
                 + "the rename is reported without it"); //$NON-NLS-1$
             return null;
         }
