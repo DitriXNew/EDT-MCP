@@ -92,9 +92,13 @@ from harness import (
     assert_ok,
     assert_error,
     assert_error_quality,
+    assert_marker_contract,
     assert_no_diff,
+    assert_no_marker_fields,
     e2e_test,
+    E2ESkip,
     read_disk,
+    poll_project_error_check,
     reset_model,
     settle_or_fail,
     wait_for_project_ready,
@@ -161,6 +165,7 @@ def test_resync_in_sync_fixture_is_a_noop_and_does_not_mutate():
     assert_ok(r, "resync_to_disk on the in-sync fixture")
 
     sc = _success_envelope(r, "in-sync resync")
+    assert_no_marker_fields(sc, "the default mode reports no markers")
     if sc.get("projectName") != PROJECT:
         raise AssertionError("envelope must echo the project %r: %r" % (PROJECT, sc.get("projectName")))
     # An in-sync fixture: nothing was missing on disk before or after.
@@ -217,6 +222,7 @@ def test_full_export_reexports_every_top_object():
     assert_ok(r, "resync_to_disk fullExport=true overwriteDiskEdits=true")
 
     sc = _success_envelope(r, "full-export resync")
+    assert_no_marker_fields(sc, "fullExport reports no markers")
     if sc.get("fullExport") is not True:
         raise AssertionError("envelope must echo fullExport=true: %r" % sc.get("fullExport"))
     exported = sc.get("objectsExported")
@@ -500,6 +506,77 @@ def test_resave_of_a_form_drops_a_value_edt_could_not_load():
                  "<windowOpeningMode>LockOwner</windowOpeningMode>"):
         if kept not in text:
             raise AssertionError("the re-save must keep what the model holds; %s is gone" % kept)
+
+
+# The fixture catalog's item form and a field of it, as test_get_project_errors seeds them.
+_MARKER_FORM = "Catalog.Catalog.Form.ItemForm"
+_GHOST_HANDLER = "E2eResyncGhostHandlerXyz"
+_HANDLER_CHECK = "form-legacy-check-event-handler"
+
+
+def _seed_ghost_handler_and_wait():
+    """Bind an OnChange handler to a procedure the form's module lacks and wait for EDT's marker."""
+    assert_ok(call("create_metadata", {
+        "projectName": PROJECT,
+        "fqn": "%s.Field.Code.Handler.OnChange" % _MARKER_FORM,
+        "properties": [{"name": "procedure", "value": _GHOST_HANDLER}],
+    }), "bind a handler to a missing procedure")
+    wait_for_project_ready()
+    call("revalidate_objects", {"projectName": PROJECT, "objects": [_MARKER_FORM]})
+    if not poll_project_error_check(_MARKER_FORM, _HANDLER_CHECK, timeout=120):
+        raise E2ESkip("check %s raised no marker on %s within 120s on this stand"
+                      % (_HANDLER_CHECK, _MARKER_FORM))
+
+
+@e2e_test(tool="resync_to_disk", kind="write-metadata")
+def test_resave_reports_the_markers_of_the_resaved_form():
+    """objects=[<form>] answers with the form's EDT markers: the seeded handler without a
+    procedure is reported on the content form, and the four marker members are well-formed.
+
+    Mutation thinking: a tool that never opted in carries no marker members at all; one that
+    answered markersIncomplete:false with an empty list while EDT holds the marker is a false
+    clean and fails the row check."""
+    settle_or_fail("this re-save")
+    _seed_ghost_handler_and_wait()
+
+    sc = None
+    for _ in range(3):
+        r = call("resync_to_disk", {"projectName": PROJECT, "objects": [_MARKER_FORM],
+                                    "overwriteDiskEdits": True})
+        assert_ok(r, "re-save the form with a seeded problem")
+        sc = _success_envelope(r, "form re-save with markers")
+        incomplete, rows = assert_marker_contract(sc, "form re-save with markers")
+        if not incomplete:
+            break
+        wait_for_project_ready()
+    if incomplete:
+        raise E2ESkip("EDT did not confirm the validation of the form within the budget: %r"
+                      % sc.get("markersIncompleteReason"))
+    hits = [row for row in rows if row.get("checkId") == _HANDLER_CHECK]
+    if not hits:
+        raise AssertionError("FALSE CLEAN: markersIncomplete:false without the %s marker EDT holds: %r"
+                             % (_HANDLER_CHECK, rows))
+    if not all(str(row.get("object")).startswith(_MARKER_FORM) for row in rows):
+        raise AssertionError("every row must belong to the re-saved form: %r" % rows)
+    if sc.get("markerCount", 0) < 1:
+        raise AssertionError("markerCount must count the reported marker: %r" % sc.get("markerCount"))
+
+
+@e2e_test(tool="resync_to_disk", kind="write-metadata")
+def test_resave_keeps_the_named_configuration_in_the_markers_slice():
+    """Configuration named in objects is a target of the call, not the owner of a collection:
+    the call re-saves both objects and still answers with the marker members."""
+    settle_or_fail("this re-save")
+    r = call("resync_to_disk", {"projectName": PROJECT, "objects": ["Configuration", "Catalog.Catalog"],
+                                "overwriteDiskEdits": True})
+    assert_ok(r, "re-save the configuration together with a catalog")
+    sc = _success_envelope(r, "configuration re-save")
+    if sc.get("objectsExported") != 2:
+        raise AssertionError("both named objects must be re-saved: %r" % sc.get("objectsExported"))
+    _incomplete, rows = assert_marker_contract(sc, "configuration re-save")
+    stray = [row for row in rows if row.get("object") not in ("Configuration", "Catalog.Catalog")]
+    if stray:
+        raise AssertionError("rows may only name the re-saved objects: %r" % stray)
 
 
 @e2e_test(tool="resync_to_disk", kind="action")

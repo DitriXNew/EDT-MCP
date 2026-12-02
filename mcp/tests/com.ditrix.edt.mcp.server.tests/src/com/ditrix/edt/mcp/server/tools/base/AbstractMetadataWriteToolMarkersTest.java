@@ -312,6 +312,36 @@ public class AbstractMetadataWriteToolMarkersTest
     }
 
     @Test
+    public void testDefaultSliceDropsTheOwningConfigurationOfSeveralObjects()
+    {
+        StubTool tool = new StubTool(DiskExportState.DRAINED, true);
+
+        assertEquals(Collections.singletonList("Catalog.X"), //$NON-NLS-1$
+            tool.writtenObjectSlice(params("Catalog.X"), Arrays.asList("Catalog.X", "Configuration"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(Collections.singletonList("Configuration"), //$NON-NLS-1$
+            tool.writtenObjectSlice(params("Catalog.X"), Collections.singletonList("Configuration"))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testASliceOverrideDecidesWhatIsReported()
+    {
+        StubTool tool = new StubTool(DiskExportState.DRAINED, true)
+        {
+            @Override
+            protected List<String> writtenObjectSlice(Map<String, String> params, List<String> exportedFqns)
+            {
+                return exportedFqns;
+            }
+        };
+
+        tool.awaitDiskExport(params("Catalog.X"), success(), //$NON-NLS-1$
+            exported(PROJECT, "Catalog.X", "Configuration")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals(Collections.singletonList(Arrays.asList("Catalog.X", "Configuration")), //$NON-NLS-1$ //$NON-NLS-2$
+            tool.markers.resolvedFqns);
+    }
+
+    @Test
     public void testTheScopeRecordsExportedTopObjectsPerProjectInOrder()
     {
         WriteScope scope = new WriteScope();
