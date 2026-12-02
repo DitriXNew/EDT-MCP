@@ -21,6 +21,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 
 import com._1c.g5.v8.bm.core.IBmObject;
+import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupport;
 import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupportProvider;
@@ -100,7 +101,8 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             .stringProperty(TARGET_PROJECT_NAME, "Another configuration or extension project to clone into; omit to "
                 + "clone inside projectName. No transfer; references missing there are refused")
             .stringProperty("fqn", "Top Catalog, Document, Report, DataProcessor, Constant, Enum, InformationRegister, "
-                + "ScheduledJob, non-global CommonModule, Role, CommonForm or ExchangePlan FQN. "
+                + "ScheduledJob, non-global CommonModule, Role, CommonForm, ExchangePlan, CommonTemplate, "
+                + "CommonCommand or FunctionalOption FQN. "
                 + "Only the TYPE token may be Russian/English; "
                 + "Name is a programmatic identifier, not a synonym", true)
             .stringProperty("newName", "Unused 1C identifier; omit for EDT's automatic free name")
@@ -284,15 +286,25 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                 + "'. Refresh/reopen the configuration and preview again.").toJson();
         }
         MetadataCloneEditors.requireClean(ctx.project);
+        // An extension's base configuration is read in the same transaction, by its namespace, like a
+        // cross-project clone does: a name taken there is a clash too.
+        IProject baseHandle = extensionProject
+            ? ((IExtensionProject)Activator.getDefault().getV8ProjectManager().getProject(ctx.project))
+                .getParentProject() : null;
+        BmModelResolver.Resolution baseResolution = baseHandle == null ? null : BmModelResolver.resolve(baseHandle);
+        String baseNamespace = baseResolution != null && baseResolution.isAvailable()
+            ? baseResolution.getModel().getEngine().getId() : null;
+        String baseName = baseHandle == null ? null : baseHandle.getName();
         MetadataClonePlan preview;
         try
         {
             preview = BmTransactions.read(model, NAME + ": preview", (tx, monitor) -> {
                 Configuration config = (Configuration)tx.getTopObjectByFqn("Configuration");
                 MdObject source = MetadataClonePlan.source(config, fqn);
-                checkDestination(config, source, newName);
+                Configuration base = baseOf(tx, extensionProject, baseNamespace, baseName, projectName);
+                checkDestination(config, source, newName, projectName, base, baseName);
                 return MetadataClonePlan.capture(ctx.project, model, config, source, newName, transfer, fs, true,
-                    extensionProject);
+                    extensionProject, base, baseName);
             });
         }
         catch (RuntimeException e)
@@ -337,9 +349,10 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                 () -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
                 Configuration config = (Configuration)tx.getTopObjectByFqn("Configuration");
                 MdObject source = MetadataClonePlan.source(config, fqn);
-                checkDestination(config, source, newName);
+                Configuration base = baseOf(tx, extensionProject, baseNamespace, baseName, projectName);
+                checkDestination(config, source, newName, projectName, base, baseName);
                 MetadataClonePlan current = MetadataClonePlan.capture(ctx.project, model, config, source,
-                    newName, transfer, fs, false, extensionProject);
+                    newName, transfer, fs, false, extensionProject, base, baseName);
                 if (!ContentHash.matches(current.fingerprint, expectedHash))
                 {
                     throw new IllegalArgumentException("Preview scope changed. Run clone_metadata_object without "
@@ -347,7 +360,10 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                 }
                 WriteScope.recordUndeterminable("native copy may write external files before failure", List.of(projectName));
                 started.set(true);
-                NativeMetadataClone copier = NativeMetadataClone.create(tx, model, config, source, newName,
+                // The name EDT would generate is computed by the same algorithm and passed explicitly: every check
+                // above ran on it, so the copier cannot pick another one.
+                String name = MetadataClonePlan.effectiveName(config, source, newName);
+                NativeMetadataClone copier = NativeMetadataClone.create(tx, model, config, source, name,
                     attached -> actualFqn.set(attached.eClass().getName() + "." + attached.getName()));
                 MdObject clone = (MdObject)copier.copy(source, config, MetadataClonePlan.collection(config, source));
                 if (!(clone instanceof IBmObject) || model.getEngine().getCurrentTransaction() != tx)
@@ -362,7 +378,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                     throw new IllegalStateException("Clone metadata file already exists for '" + created
                         + "'. Inspect the destination and choose an unused name.");
                 }
-                validateClone(source, clone, newName);
+                validateClone(source, clone, name);
                 Set<String> exports = new LinkedHashSet<>(copier.attachedTopFqns());
                 exports.add(created);
                 exports.addAll(MetadataClonePlan.collectTopFqns(MetadataClonePlan.graph(clone)));
@@ -416,16 +432,39 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
         }
     }
 
-    private static void checkDestination(Configuration config, MdObject source, String newName)
+    /**
+     * The base configuration of an extension project, read in {@code tx}; {@code null} outside an extension. A clone
+     * of any kind inside an extension needs it: the extension inherits the base's objects, so the clone's name is
+     * checked against them like a clone written into the extension from another project.
+     */
+    static Configuration baseOf(IBmTransaction tx, boolean extensionProject, String baseNamespace,
+        String baseName, String projectName)
     {
-        String target = source.eClass().getName() + "." + (newName == null ? source.getName() + "Clone" : newName);
+        if (!extensionProject)
+        {
+            return null;
+        }
+        if (baseNamespace == null)
+        {
+            throw new MetadataClonePlan.Refusal("Extension '" + projectName + "' has no loaded base configuration "
+                + "project, so the clone's name cannot be checked against the objects the extension inherits from "
+                + "it. Import or open the base project, wait for list_projects to report it ready, then preview "
+                + "again.");
+        }
+        return MetadataCloneDestination.source(tx, baseNamespace, baseName);
+    }
+
+    private static void checkDestination(Configuration config, MdObject source, String newName, String projectName,
+        Configuration base, String baseName)
+    {
+        String target = source.eClass().getName() + "." + MetadataClonePlan.effectiveName(config, source, newName);
         String refusal = VendorSupportGuard.refusalFor(config, MetadataScope.ofConfiguration(config),
             "Configuration", target, "modified to create a clone");
         if (refusal != null)
         {
             throw new IllegalArgumentException(refusal);
         }
-        MetadataClonePlan.checkName(config, source, newName);
+        MetadataClonePlan.checkName(config, source, newName, projectName, base, baseName);
     }
 
     /**
@@ -494,11 +533,16 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
         String targetNamespace = model.getEngine().getId();
         String baseNamespace = baseResolution == null ? null : baseResolution.getModel().getEngine().getId();
         String baseName = baseProject == null ? null : baseProject.getName();
+        com._1c.g5.v8.dt.core.platform.IV8Project sourceProject =
+            Activator.getDefault().getV8ProjectManager().getProject(source.project);
+        String sourceBaseNamespace = sourceBaseNamespace(sourceProject instanceof IExtensionProject
+            ? ((IExtensionProject)sourceProject).getParentProject() : null, target.project, targetNamespace,
+            baseProject, baseNamespace);
         IProject destinationHandle = target.project;
         CrossRead read = tx -> {
             Configuration sourceConfig = MetadataCloneDestination.source(tx, sourceNamespace, projectName);
             MetadataCloneDestination destination = MetadataCloneDestination.read(tx, targetName, targetNamespace,
-                extension, baseName, baseNamespace, sourceNamespace,
+                extension, baseName, baseNamespace, sourceNamespace, sourceBaseNamespace,
                 folder -> destinationHandle.getFolder(new org.eclipse.core.runtime.Path(folder)).exists());
             return new CrossState(sourceConfig, destination, MetadataClonePlan.source(sourceConfig, fqn));
         };
@@ -628,6 +672,26 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             return started.get() ? partial(actualFqn.get(), unwrapCauseMessage(e), applyWarning)
                 : ToolResult.error(unwrapCauseMessage(e)).toJson();
         }
+    }
+
+    /**
+     * The namespace of the base configuration of a source extension, known when that base is one of the projects of
+     * this clone: the destination itself, or the base of the destination extension. Only then does one extended
+     * configuration hold the source and the clone, and nothing else is asked about that base.
+     *
+     * @param sourceBase the base configuration project of the source extension, {@code null} for a source that is
+     *     not an extension or has no loaded base
+     * @param destinationBase the base configuration project of the destination extension, {@code null} otherwise
+     */
+    static String sourceBaseNamespace(IProject sourceBase, IProject destination, String destinationNamespace,
+        IProject destinationBase, String destinationBaseNamespace)
+    {
+        if (sourceBase == null)
+        {
+            return null;
+        }
+        return sourceBase.equals(destination) ? destinationNamespace
+            : sourceBase.equals(destinationBase) ? destinationBaseNamespace : null;
     }
 
     /** Reads the cross-project state in the transaction it is given. */

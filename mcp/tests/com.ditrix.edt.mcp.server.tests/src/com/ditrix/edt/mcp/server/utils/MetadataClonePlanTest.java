@@ -235,6 +235,299 @@ public class MetadataClonePlanTest
         }
     }
 
+    /** Issue #1057: EDT reports an option named like a session parameter; other kinds may share the name. */
+    @Test
+    public void aFunctionalOptionCannotRepeatASessionParameterName()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.dt.metadata.mdclass.SessionParameter parameter = MdClassFactory.eINSTANCE.createSessionParameter();
+        parameter.setName("Region");
+        config.getSessionParameters().add(parameter);
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        config.getFunctionalOptions().add(option);
+
+        try
+        {
+            MetadataClonePlan.checkName(config, option, "region");
+            fail("An option named like a session parameter is an EDT error");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            String message = expected.getMessage();
+            assertTrue(message, message.contains("FunctionalOption.region"));
+            assertTrue(message, message.contains("SessionParameter.region"));
+            assertTrue(message, message.contains("this project"));
+            assertTrue(message, message.contains("Choose another newName"));
+        }
+        String named = MetadataClonePlan.sessionParameterClash(config, null, option, "Region", "Main", null, false);
+        assertTrue(named, named.contains("project 'Main'"));
+        MetadataClonePlan.checkName(config, option, "Other");
+        MetadataClonePlan.checkName(config, option, null);
+        assertNull(MetadataClonePlan.sessionParameterClash(config, null, option, null, "Main", null, false));
+
+        com._1c.g5.v8.dt.metadata.mdclass.Constant constant = MdClassFactory.eINSTANCE.createConstant();
+        constant.setName("Premium");
+        config.getConstants().add(constant);
+        MetadataClonePlan.checkName(config, constant, "Region");
+    }
+
+    /** Codex review of #1090: a session parameter only the base configuration has is inherited by the extension. */
+    @Test
+    public void aFunctionalOptionCannotRepeatASessionParameterOfTheBaseConfigurationOfItsExtension()
+    {
+        Configuration extension = MdClassFactory.eINSTANCE.createConfiguration();
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.dt.metadata.mdclass.SessionParameter inherited = MdClassFactory.eINSTANCE.createSessionParameter();
+        inherited.setName("Region");
+        base.getSessionParameters().add(inherited);
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        extension.getFunctionalOptions().add(option);
+
+        try
+        {
+            MetadataClonePlan.checkName(extension, option, "Region", "Ext", base, "Main");
+            fail("The extension inherits SessionParameter.Region from its base");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            String message = expected.getMessage();
+            assertTrue(message, message.contains("SessionParameter.Region"));
+            assertTrue(message, message.contains("'Main', the base configuration of the extension 'Ext'"));
+        }
+        MetadataClonePlan.checkName(extension, option, "Other", "Ext", base, "Main");
+        // Without a base (a configuration project) the same name is not a clash.
+        MetadataClonePlan.checkName(extension, option, "Region", "Ext", null, null);
+        // The own or adopted parameter of the extension is still named by the extension.
+        com._1c.g5.v8.dt.metadata.mdclass.SessionParameter own = MdClassFactory.eINSTANCE.createSessionParameter();
+        own.setName("Own");
+        extension.getSessionParameters().add(own);
+        try
+        {
+            MetadataClonePlan.checkName(extension, option, "Own", "Ext", base, "Main");
+            fail("The extension's own session parameter is a clash too");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("project 'Ext'"));
+        }
+    }
+
+    /**
+     * Codex review of #1090 (round 2): a clone inside an extension gets an own object, and the extension inherits
+     * every base object, so a name the base uses for the kind is a clash there as it is for a clone written into
+     * the extension from another project. The rule is one for every kind, old and new.
+     */
+    @Test
+    public void aCloneInsideAnExtensionCannotRepeatAnUnadoptedBaseNameOfItsKind()
+    {
+        for (EClass kind : List.of(MdClassPackage.Literals.COMMON_TEMPLATE, MdClassPackage.Literals.COMMON_COMMAND,
+            MdClassPackage.Literals.FUNCTIONAL_OPTION, MdClassPackage.Literals.CATALOG))
+        {
+            String type = kind.getName();
+            Configuration extension = MdClassFactory.eINSTANCE.createConfiguration();
+            Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+            MdObject source = named(extension, kind, "ext_Own");
+            named(base, kind, "BaseOnly");
+
+            // An explicit name, compared case-insensitively like every other name.
+            String explicit = baseRefusal(extension, source, "baseonly", base);
+            assertTrue(explicit, explicit.startsWith(type + ".baseonly exists in 'Main', the base configuration of "
+                + "extension 'Ext', and the extension has not adopted it"));
+            assertTrue(explicit, explicit.contains("Choose another newName."));
+            assertTrue(explicit, explicit.contains("adopt_metadata_object"));
+
+            // The name EDT generates: ext_Own is taken by the source, so EDT would pick ext_Own1.
+            named(base, kind, "ext_Own1");
+            String generated = baseRefusal(extension, source, null, base);
+            assertTrue(generated, generated.startsWith(type + ".ext_Own1, the name EDT would pick for the clone, "
+                + "exists in 'Main', the base configuration of extension 'Ext'"));
+            assertTrue(generated, generated.contains("Pass a newName that is unused there."));
+
+            // A free name passes; so does the same name in a configuration project, which has no base.
+            MetadataClonePlan.checkName(extension, source, "ext_Free", "Ext", base, "Main");
+            MetadataClonePlan.checkName(extension, source, "BaseOnly", "Ext", null, null);
+            MetadataClonePlan.checkName(extension, source, null, "Ext", null, null);
+            MetadataClonePlan.checkName(extension, source, "BaseOnly");
+
+            // A base object the extension adopted is the extension's own collection's business: it is found there.
+            named(extension, kind, "BaseOnly");
+            try
+            {
+                MetadataClonePlan.checkName(extension, source, "BaseOnly", "Ext", base, "Main");
+                fail(type + ": an adopted name is taken in the extension itself");
+            }
+            catch (MetadataClonePlan.Refusal unexpected)
+            {
+                throw new AssertionError(type + ": the extension's own collection answers first", unexpected);
+            }
+            catch (IllegalArgumentException expected)
+            {
+                assertTrue(expected.getMessage(),
+                    expected.getMessage().contains("newName 'BaseOnly' is already taken"));
+            }
+        }
+    }
+
+    /** The base is asked about the clone's kind only: another kind may carry the same name there. */
+    @Test
+    public void aBaseObjectOfAnotherKindDoesNotTakeTheNameOfACloneInsideAnExtension()
+    {
+        Configuration extension = MdClassFactory.eINSTANCE.createConfiguration();
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        MdObject command = named(extension, MdClassPackage.Literals.COMMON_COMMAND, "ext_Open");
+        named(base, MdClassPackage.Literals.COMMON_TEMPLATE, "Print");
+        named(base, MdClassPackage.Literals.CATALOG, "ext_Open1");
+        MetadataClonePlan.checkName(extension, command, "Print", "Ext", base, "Main");
+        MetadataClonePlan.checkName(extension, command, null, "Ext", base, "Main");
+        assertNull(MetadataClonePlan.baseNameClash(base, command, "Print", "Ext", "Main", false, "Advice."));
+        assertNull(MetadataClonePlan.baseNameClash(null, command, "Print", "Ext", null, false, "Advice."));
+        // Unknown project names do not break the text.
+        named(base, MdClassPackage.Literals.COMMON_COMMAND, "Print");
+        String unnamed = MetadataClonePlan.baseNameClash(base, command, "Print", null, null, false, "Advice.");
+        assertTrue(unnamed, unnamed.startsWith("CommonCommand.Print exists in the base configuration of extension, "
+            + "and the extension has not adopted it"));
+        assertTrue(unnamed, unnamed.contains(" Advice. "));
+    }
+
+    /** The preview and the write path both go through capture: the base it is given reaches the name rule. */
+    @Test
+    public void captureInsideAnExtensionRefusesABaseNameOfTheKindBeforeAnythingElse() throws Exception
+    {
+        MetadataCloneFilesFixture fixture = new MetadataCloneFilesFixture();
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        named(base, MdClassPackage.Literals.CATALOG, "BaseOnly");
+        named(base, MdClassPackage.Literals.CATALOG, "Source1");
+        for (String newName : new String[] { "BaseOnly", null })
+        {
+            try
+            {
+                MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config, fixture.source, newName,
+                    List.of(), fixture.fs, false, true, base, "Main");
+                fail("The base configuration has a catalog of that name: " + newName);
+            }
+            catch (MetadataClonePlan.Refusal expected)
+            {
+                assertTrue(expected.getMessage(), expected.getMessage().contains(newName == null
+                    ? "Catalog.Source1, the name EDT would pick for the clone, exists in 'Main'"
+                    : "Catalog.BaseOnly exists in 'Main'"));
+            }
+        }
+        verifyZeroInteractions(fixture.fs);
+        assertNotNull("A name the base does not use passes", MetadataClonePlan.capture(fixture.project,
+            fixture.model, fixture.config, fixture.source, "Copy", List.of(), fixture.fs, false, true, base, "Main"));
+        assertNotNull("Without a base (a configuration project) the name is free", MetadataClonePlan.capture(
+            fixture.project, fixture.model, fixture.config, fixture.source, "BaseOnly", List.of(), fixture.fs, false));
+    }
+
+    private static String baseRefusal(Configuration extension, MdObject source, String newName, Configuration base)
+    {
+        try
+        {
+            MetadataClonePlan.checkName(extension, source, newName, "Ext", base, "Main");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            return expected.getMessage();
+        }
+        throw new AssertionError(source.eClass().getName() + ": a base name of the kind must be refused: " + newName);
+    }
+
+    /** A named object of {@code kind} in the collection of {@code config} that owns the kind. */
+    @SuppressWarnings("unchecked")
+    private static MdObject named(Configuration config, EClass kind, String name)
+    {
+        MdObject object = (MdObject)MdClassFactory.eINSTANCE.create(kind);
+        object.eSet(kind.getEStructuralFeature("name"), name);
+        ((List<EObject>)config.eGet(MetadataClonePlan.collection(config, object))).add(object);
+        return object;
+    }
+
+    /** Codex review of #1090: without newName the checks run on the name EDT generates. */
+    @Test
+    public void edtsGeneratedCloneNameFollowsItsAlgorithm()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption premium = MdClassFactory.eINSTANCE.createFunctionalOption();
+        premium.setName("Premium");
+        config.getFunctionalOptions().add(premium);
+        assertEquals("Premium1", MetadataClonePlan.generatedName(config, premium));
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption taken = MdClassFactory.eINSTANCE.createFunctionalOption();
+        taken.setName("PREMIUM1");
+        config.getFunctionalOptions().add(taken);
+        assertEquals("Taken names are compared ignoring case", "Premium2",
+            MetadataClonePlan.generatedName(config, premium));
+        // The digit suffix of the source name is dropped, and a free base name is used as it is.
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption numbered = MdClassFactory.eINSTANCE.createFunctionalOption();
+        numbered.setName("Plan7");
+        config.getFunctionalOptions().add(numbered);
+        assertEquals("Plan", MetadataClonePlan.generatedName(config, numbered));
+        // Only the objects of the same kind count: a constant does not occupy the name.
+        com._1c.g5.v8.dt.metadata.mdclass.Constant constant = MdClassFactory.eINSTANCE.createConstant();
+        constant.setName("Premium2");
+        config.getConstants().add(constant);
+        assertEquals("Premium2", MetadataClonePlan.generatedName(config, premium));
+        assertEquals("Premium2", MetadataClonePlan.effectiveName(config, premium, null));
+        assertEquals("Explicit", MetadataClonePlan.effectiveName(config, premium, "Explicit"));
+    }
+
+    /** Codex review of #1090: the generated name is the one the session-parameter rule is applied to. */
+    @Test
+    public void aGeneratedFunctionalOptionNameCannotRepeatASessionParameterName()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        config.getFunctionalOptions().add(option);
+        com._1c.g5.v8.dt.metadata.mdclass.SessionParameter parameter = MdClassFactory.eINSTANCE.createSessionParameter();
+        parameter.setName("Premium1");
+        config.getSessionParameters().add(parameter);
+
+        try
+        {
+            MetadataClonePlan.checkName(config, option, null, "Main", null, null);
+            fail("EDT would name the clone Premium1, which is a session parameter");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            String message = expected.getMessage();
+            assertTrue(message, message.contains("FunctionalOption.Premium1, the name EDT would pick"));
+            assertTrue(message, message.contains("SessionParameter.Premium1"));
+            assertTrue(message, message.contains("Pass a newName"));
+        }
+        // An explicit newName skips the generated one.
+        MetadataClonePlan.checkName(config, option, "Premium9", "Main", null, null);
+        // A source of another kind never meets the rule.
+        com._1c.g5.v8.dt.metadata.mdclass.Constant constant = MdClassFactory.eINSTANCE.createConstant();
+        constant.setName("Premium");
+        config.getConstants().add(constant);
+        MetadataClonePlan.checkName(config, constant, null, "Main", null, null);
+    }
+
+    /** Codex review of #1090: the folder of EDT's generated name is checked before the native copy starts. */
+    @Test
+    public void theFolderOfEdtsGeneratedNameIsCheckedBeforeAnyWrite() throws Exception
+    {
+        MetadataCloneFilesFixture fixture = new MetadataCloneFilesFixture();
+        IFolder occupied = mock(IFolder.class);
+        when(occupied.exists()).thenReturn(true);
+        when(fixture.sourceFile.getParent().getParent().getFolder(new Path("Source1"))).thenReturn(occupied);
+        try
+        {
+            MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config, fixture.source, null, List.of(),
+                fixture.fs, false);
+            fail("EDT would name the clone Source1, whose folder exists");
+        }
+        catch (IllegalArgumentException expected)
+        {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("EDT's automatic name 'Source1'"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("choose an unused newName"));
+        }
+        assertNotNull("An explicit free name is not affected", MetadataClonePlan.capture(fixture.project,
+            fixture.model, fixture.config, fixture.source, "Copy", List.of(), fixture.fs, false));
+    }
+
     @Test
     public void catalogHasBilingualProgrammaticResolution()
     {

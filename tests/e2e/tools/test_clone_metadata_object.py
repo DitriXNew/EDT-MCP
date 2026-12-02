@@ -169,7 +169,9 @@ def _registered(fqn):
 # Configuration.mdo element per kind; Role also has defaultRoles, which a clone must never join.
 _CONFIGURATION_TAG = {"Constant": "constants", "Enum": "enums", "InformationRegister": "informationRegisters",
                    "ScheduledJob": "scheduledJobs", "CommonModule": "commonModules", "Role": "roles",
-                   "CommonForm": "commonForms", "ExchangePlan": "exchangePlans"}
+                   "CommonForm": "commonForms", "ExchangePlan": "exchangePlans",
+                   "CommonTemplate": "commonTemplates", "CommonCommand": "commonCommands",
+                   "FunctionalOption": "functionalOptions"}
 
 
 def _uuids(root):
@@ -983,15 +985,25 @@ def test_clone_into_the_extension_refuses_missing_references_and_name_collisions
 def test_clone_from_the_extension_into_the_configuration():
     """An own catalog of the extension clones into its base configuration as a plain configuration object;
     the extension is not touched. Its own role cannot: the rights model names that own catalog, which the
-    configuration does not have."""
+    configuration does not have. A clone that would keep the source's name is warned about: the extension's
+    own object would then repeat a base name."""
     settle_or_fail("the extension-to-configuration clone")
     source_bytes = _ext_bytes("src/Catalogs/tests_ExtOnly/tests_ExtOnly.mdo")
     rights = assert_error(_cross(TESTS_PROJECT, fqn="Role.tests_DefaultRole", newName="E2ECrossRole",
                                  targetProjectName=PROJECT), "a role whose rights name an extension object")
     assert_error_quality(rights, names=["Catalog.tests_ExtOnly", PROJECT], suggests=["create_metadata"])
+    # Without newName the clone would keep the name of the extension's own source, which would then repeat a
+    # base name: not refused (moving an object into the base needs the same name), but the preview says so.
+    kept = _cross(TESTS_PROJECT, fqn=_EXT_SOURCE, targetProjectName=PROJECT)
+    assert_ok(kept, "a preview that keeps the name of the extension's own source")
+    assert kept.structured["action"] == "preview" and kept.structured["writtenProjects"] == [], kept.structured
+    assert "Catalog.tests_ExtOnly keeps the name of its source" in kept.structured["warning"], kept.structured
+    assert "an own object of '%s', an extension of '%s'" % (TESTS_PROJECT, PROJECT) in kept.structured["warning"], \
+        kept.structured
     preview = _settled_cross_preview(TESTS_PROJECT, fqn=_EXT_SOURCE, newName="E2ECrossFromExtension",
                                      targetProjectName=PROJECT)
     assert all(row["transferSupport"] == "reportedOnly" for row in preview["incomingRelations"]), preview
+    assert "keeps the name of its source" not in preview["warning"], "another name repeats nothing: %r" % preview
     data = _cross_apply(TESTS_PROJECT, preview, PROJECT, fqn=_EXT_SOURCE, newName="E2ECrossFromExtension",
                         targetProjectName=PROJECT)
     assert data["fqn"] == "Catalog.E2ECrossFromExtension", data
@@ -1005,3 +1017,381 @@ def test_clone_from_the_extension_into_the_configuration():
     assert "Catalog.E2ECrossFromExtension" in [node.text for node in
                                                 _xml("src/Configuration/Configuration.mdo").findall("catalogs")]
     assert_contains(_details("Catalog.E2ECrossFromExtension"), "ExtValue", "read back from the configuration model")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# #1057 part 1: CommonTemplate, CommonCommand and FunctionalOption.
+# ──────────────────────────────────────────────────────────────────────────────
+_RU_COMMON_TEMPLATE = "\u041e\u0431\u0449\u0438\u0439\u041c\u0430\u043a\u0435\u0442"
+_RU_COMMON_COMMAND = "\u041e\u0431\u0449\u0430\u044f\u041a\u043e\u043c\u0430\u043d\u0434\u0430"
+_BOOLEAN = {"types": [{"kind": "Boolean"}]}
+_CATALOG_REF = {"types": [{"kind": "Ref", "ref": "Catalog.Catalog"}]}
+
+
+def _modify(fqn, *properties, ctx="seed property", project=PROJECT):
+    result = call("modify_metadata", {"projectName": project, "fqn": fqn,
+                                      "properties": [{"name": n, "value": v} for n, v in properties]})
+    assert_ok(result, ctx)
+    wait_for_project_ready()
+
+
+@e2e_test(tool="clone_metadata_object", kind="write-metadata")
+def test_clone_common_template_copies_its_content_byte_for_byte():
+    """A spreadsheet and a text common template clone with their content file unchanged; the clone is a
+    separate object (new uuid, registered) and the source stays byte-identical."""
+    spreadsheet = "src/CommonTemplates/PrintForm/Template.mxlx"
+    source_mdo = "src/CommonTemplates/PrintForm/PrintForm.mdo"
+    before = (_read_bytes(spreadsheet), _read_bytes(source_mdo))
+    scope = {"fqn": _RU_COMMON_TEMPLATE + ".PrintForm", "newName": "E2ECloneTemplate"}
+    preview = _preview(**scope)
+    assert preview["sourceFqn"] == "CommonTemplate.PrintForm", preview
+    assert any(row["file"] == spreadsheet for row in preview["resources"]), preview
+    data = _apply(preview, **scope)
+    assert data["fqn"] == "CommonTemplate.E2ECloneTemplate", data
+    assert any(row["file"] == "src/CommonTemplates/E2ECloneTemplate/Template.mxlx" and row["verified"] for row in data["resources"]), data
+    clone = "src/CommonTemplates/E2ECloneTemplate/"
+    assert _read_bytes(clone + "Template.mxlx") == before[0], "the template content is copied byte for byte"
+    assert (_read_bytes(spreadsheet), _read_bytes(source_mdo)) == before, "the source must not change"
+    root = _xml(clone + "E2ECloneTemplate.mdo")
+    assert root.findtext("name") == "E2ECloneTemplate"
+    assert root.attrib["uuid"] != ET.fromstring(before[1]).attrib["uuid"]
+    assert _registered("CommonTemplate.E2ECloneTemplate")
+    assert_contains(_details("CommonTemplate.E2ECloneTemplate"), "E2ECloneTemplate", "clone read-back by get_metadata_details")
+
+    text = "Line one\n\u041f\u0440\u0438\u0432\u0435\u0442\n"
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonTemplate.E2ETextSource",
+                                      "properties": [{"name": "templateType", "value": "TextDocument"}]}), "seed text template")
+    wait_for_project_ready()
+    assert_ok(call("template_content", {"method": "modify", "projectName": PROJECT, "fqn": "CommonTemplate.E2ETextSource",
+                                       "template": {"mode": "replace", "text": text,
+                                                    "expectedHash": hashlib.sha256(b"").hexdigest()[:16]}}), "seed text content")
+    wait_for_project_ready()
+    text_bytes = _read_bytes("src/CommonTemplates/E2ETextSource/Template.txt")
+    assert text_bytes.decode("utf-8") == text, text_bytes
+    scope = {"fqn": "CommonTemplate.E2ETextSource", "newName": "E2ETextCopy"}
+    _apply(_preview(**scope), **scope)
+    assert _read_bytes("src/CommonTemplates/E2ETextCopy/Template.txt") == text_bytes
+    assert "TextDocument" in _read_bytes("src/CommonTemplates/E2ETextCopy/E2ETextCopy.mdo").decode("utf-8")
+    assert _read_bytes("src/CommonTemplates/E2ETextSource/Template.txt") == text_bytes
+
+
+@e2e_test(tool="clone_metadata_object", kind="write-metadata")
+def test_clone_dcs_template_and_report_schema():
+    """A DCS common template and a report's main schema clone with their data sets; read back by dcs."""
+    from tools.test_dcs import _get, _seed_report, _write
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonTemplate.E2EDcsSource",
+                                      "properties": [{"name": "templateType", "value": "DataCompositionSchema"}]}), "seed DCS template")
+    wait_for_project_ready()
+    written = _write("CommonTemplate.E2EDcsSource", "upsert", "schema",
+                     {"dataSets": [{"name": "Orders", "type": "query", "autoFillFields": False,
+                                    "query": "SELECT Ref AS Ref FROM Catalog.Catalog",
+                                    "fields": [{"dataPath": "Ref", "valueType": {"types": [{"kind": "Ref", "ref": "Catalog.Catalog"}]}}]}]})
+    assert_ok(written, "author the DCS common template")
+    wait_for_project_ready()
+    source_bytes = _read_bytes("src/CommonTemplates/E2EDcsSource/Template.dcs")
+    scope = {"fqn": "CommonTemplate.E2EDcsSource", "newName": "E2EDcsCopy"}
+    _apply(_preview(**scope), **scope)
+    clone_dcs = _read_bytes("src/CommonTemplates/E2EDcsCopy/Template.dcs").decode("utf-8")
+    assert "Orders" in clone_dcs and "Catalog.Catalog" in clone_dcs, clone_dcs
+    assert _read_bytes("src/CommonTemplates/E2EDcsSource/Template.dcs") == source_bytes
+    read = _get("CommonTemplate.E2EDcsCopy", "schema")
+    assert_ok(read, "dcs reads the clone's schema")
+    assert_contains(read.text, "Orders", "the cloned data set is addressable")
+
+    report = _seed_report("E2EDcsReportSource")
+    scope = {"fqn": report, "newName": "E2EDcsReportCopy"}
+    data = _apply(_preview(**scope), **scope)
+    assert data["fqn"] == "Report.E2EDcsReportCopy", data
+    copied = _get("Report.E2EDcsReportCopy", "schema")
+    assert_ok(copied, "dcs reads the cloned report's main schema")
+    assert_contains(copied.text, "DataSet1", "the report's data set survived the clone")
+
+
+@e2e_test(tool="clone_metadata_object", kind="write-metadata")
+def test_clone_common_command_copies_module_and_warns_about_forms():
+    source = "CommonCommand.E2ECmdSource"
+    module = "CommonCommands/E2ECmdSource/CommandModule.bsl"
+    body = ("&AtClient\nProcedure CommandProcessing(CommandParameter, CommandExecuteParameters)\n"
+            "\tText = \"CommonCommand.E2ECmdSource\";\nEndProcedure\n")
+    _seed(("create_metadata", {"fqn": source}, "seed common command"),
+          _write_module(module, body, "seed command module"))
+    _modify(source, ("commandParameterType", _CATALOG_REF), ("group", "FormCommandBarImportant"), ctx="seed command type and group")
+    source_bytes = _read_bytes("src/" + module)
+    scope = {"fqn": _RU_COMMON_COMMAND + ".E2ECmdSource", "newName": "E2ECmdCopy"}
+    preview = _preview(**scope)
+    assert "has commandParameterType 1 type(s)" in preview["warning"] and "FormCommandBarImportant" in preview["warning"], preview
+    assert any("E2ECmdSource" in str(row) for row in preview["codeReferences"]), preview["codeReferences"]
+    data = _apply(preview, **scope)
+    assert data["fqn"] == "CommonCommand.E2ECmdCopy", data
+    assert _read_bytes("src/CommonCommands/E2ECmdCopy/CommandModule.bsl") == source_bytes, "the module is copied byte for byte"
+    assert _read_bytes("src/" + module) == source_bytes, "the source module must not change"
+    root = _xml("src/CommonCommands/E2ECmdCopy/E2ECmdCopy.mdo")
+    assert root.findtext("group") == "FormCommandBarImportant", ET.tostring(root, encoding="unicode")
+    assert root.find("commandParameterType") is not None and "Catalog" in ET.tostring(root, encoding="unicode")
+    assert _registered("CommonCommand.E2ECmdCopy")
+    details = _details("CommonCommand.E2ECmdCopy")
+    assert_contains(details, "FormCommandBarImportant", "group read back by another tool")
+    assert_contains(details, "CatalogRef.Catalog", "parameter type read back by another tool")
+
+    _seed(("create_metadata", {"fqn": "CommonCommand.E2ECmdNoType"}, "seed a command without parameter type"))
+    plain = _preview(fqn="CommonCommand.E2ECmdNoType", newName="E2ECmdNoTypeCopy")
+    assert "commandParameterType" not in plain["warning"], plain
+
+
+@e2e_test(tool="clone_metadata_object", kind="write-metadata")
+def test_clone_functional_option_keeps_location_and_refuses_a_session_parameter_name():
+    _seed(("create_metadata", {"fqn": "Constant.E2EFoFlag"}, "seed storage constant"),
+          ("create_metadata", {"fqn": "FunctionalOption.E2EFoSource"}, "seed functional option"))
+    _modify("Constant.E2EFoFlag", ("type", _BOOLEAN), ctx="make the storage boolean")
+    _modify("FunctionalOption.E2EFoSource", ("location", "Constant.E2EFoFlag"), ctx="seed location")
+    _modify("FunctionalOption.E2EFoSource", ("content", ["Catalog.Catalog"]), ctx="seed content")
+    source_bytes = _read_bytes("src/FunctionalOptions/E2EFoSource/E2EFoSource.mdo")
+
+    before = tree_snapshot()
+    refused = _clone(fqn="FunctionalOption.E2EFoSource", newName="SessionParameter")
+    message = assert_error(refused, "an option named like a session parameter")
+    assert_error_quality(message, names=["FunctionalOption.SessionParameter", "SessionParameter.SessionParameter"],
+                         suggests=["newName"])
+    assert "resync_to_disk" not in message, message
+    assert_tree_unchanged(before, "a refused clone writes nothing")
+    _absent("FunctionalOption.SessionParameter")
+
+    scope = {"fqn": "FunctionalOption.E2EFoSource", "newName": "E2EFoCopy"}
+    preview = _preview(**scope)
+    assert "Constant.E2EFoFlag" in preview["warning"] and "same storage" in preview["warning"], preview
+    data = _apply(preview, **scope)
+    assert data["fqn"] == "FunctionalOption.E2EFoCopy", data
+    root = _xml("src/FunctionalOptions/E2EFoCopy/E2EFoCopy.mdo")
+    assert root.findtext("location") == "Constant.E2EFoFlag", ET.tostring(root, encoding="unicode")
+    assert [n.text for n in root.findall("content")] == ["Catalog.Catalog"], ET.tostring(root, encoding="unicode")
+    assert root.attrib["uuid"] != ET.fromstring(source_bytes).attrib["uuid"]
+    assert _read_bytes("src/FunctionalOptions/E2EFoSource/E2EFoSource.mdo") == source_bytes
+    assert _registered("FunctionalOption.E2EFoCopy")
+    details = _details("FunctionalOption.E2EFoCopy")
+    assert_contains(details, "Constant.E2EFoFlag", "location read back by another tool")
+    assert_contains(details, "Catalog.Catalog", "content read back by another tool")
+
+
+@e2e_test(tool="clone_metadata_object", kind="write-metadata")
+def test_clone_common_template_with_a_cyrillic_name():
+    ru_name = "\u0414\u043e\u043f\u0424\u0443\u043d\u043a\u0411\u0413\u0423_\u041c\u0430\u043a\u0435\u0442"
+    scope = {"fqn": "CommonTemplate.PrintForm", "newName": ru_name}
+    data = _apply(_preview(**scope), **scope)
+    assert data["fqn"] == "CommonTemplate." + ru_name, data
+    assert _read_bytes("src/CommonTemplates/%s/Template.mxlx" % ru_name) == _read_bytes("src/CommonTemplates/PrintForm/Template.mxlx")
+    assert _registered("CommonTemplate." + ru_name)
+
+
+@e2e_test(tool="clone_metadata_object", kind="write-metadata")
+def test_clone_common_kinds_between_projects():
+    """CommonTemplate clones into the extension as an own object; a FunctionalOption whose storage the
+    extension lacks and a CommonCommand with a missing command group are refused before any write."""
+    def body():
+        settle_or_fail("the cross-project common kinds")
+        source = "src/CommonTemplates/PrintForm/Template.mxlx"
+        source_bytes = _read_bytes(source)
+        preview = _settled_cross_preview(PROJECT, fqn="CommonTemplate.PrintForm", newName="tests_E2ECrossTemplate",
+                                         targetProjectName=TESTS_PROJECT)
+        data = _cross_apply(PROJECT, preview, TESTS_PROJECT, fqn="CommonTemplate.PrintForm",
+                            newName="tests_E2ECrossTemplate", targetProjectName=TESTS_PROJECT)
+        assert data["fqn"] == "CommonTemplate.tests_E2ECrossTemplate", data
+        folder = "src/CommonTemplates/tests_E2ECrossTemplate/"
+        assert _ext_bytes(folder + "Template.mxlx") == source_bytes, "template bytes copied"
+        root = _ext_xml(folder + "tests_E2ECrossTemplate.mdo")
+        assert root.find("objectBelonging") is None and root.findtext("name") == "tests_E2ECrossTemplate"
+        assert _ext_registered("commonTemplates", "CommonTemplate.tests_E2ECrossTemplate")
+        assert _read_bytes(source) == source_bytes
+        assert_no_diff("a clone into the extension must not touch the source project")
+        details = call("get_metadata_details", {"projectName": TESTS_PROJECT,
+                                                "objectFqns": ["CommonTemplate.tests_E2ECrossTemplate"], "full": True})
+        assert_ok(details, "clone read-back from the extension model")
+
+        _seed(("create_metadata", {"fqn": "Constant.E2EFoCrossFlag"}, "seed storage"),
+              ("create_metadata", {"fqn": "FunctionalOption.E2EFoCross"}, "seed option"),
+              ("create_metadata", {"fqn": "CommandGroup.E2ECrossGroup"}, "seed command group"),
+              ("create_metadata", {"fqn": "CommonCommand.E2ECrossCmd"}, "seed command"))
+        _modify("Constant.E2EFoCrossFlag", ("type", _BOOLEAN))
+        _modify("FunctionalOption.E2EFoCross", ("location", "Constant.E2EFoCrossFlag"))
+        _modify("FunctionalOption.E2EFoCross", ("content", ["Catalog.Catalog"]))
+        _modify("CommonCommand.E2ECrossCmd", ("group", "CommandGroup.E2ECrossGroup"))
+        settle_or_fail("the cross-project refusals")
+        extension_before = _ext_state()
+        for fqn, expected in (("FunctionalOption.E2EFoCross", "Constant.E2EFoCrossFlag"),
+                              ("CommonCommand.E2ECrossCmd", "CommandGroup.E2ECrossGroup")):
+            refused = _cross(PROJECT, fqn=fqn, newName="tests_" + fqn.split(".")[1], targetProjectName=TESTS_PROJECT)
+            message = assert_error(refused, "a missing reference of " + fqn)
+            assert_error_quality(message, names=[expected, TESTS_PROJECT], suggests=["adopt_metadata_object", "Nothing was written"])
+            assert refused.structured["missingReferences"] == [expected], refused.structured
+            assert "resync_to_disk" not in message, message
+        assert _ext_state() == extension_before, "refusals write nothing into the extension"
+
+        # A DCS template is refused across projects: its schema is not walked by the missing-reference check.
+        _seed(("create_metadata", {"fqn": "CommonTemplate.E2ECrossDcs",
+                                   "properties": [{"name": "templateType", "value": "DataCompositionSchema"}]},
+               "seed a DCS template"))
+        settle_or_fail("the cross-project DCS refusal")
+        extension_before = _ext_state()
+        refused = _cross(PROJECT, fqn="CommonTemplate.E2ECrossDcs", newName="tests_E2ECrossDcs",
+                         targetProjectName=TESTS_PROJECT)
+        message = assert_error(refused, "a DCS template into another project")
+        assert_error_quality(message, names=["CommonTemplate.E2ECrossDcs", "data composition schema"],
+                             suggests=["targetProjectName", "export_configuration_to_xml"])
+        assert "not checked yet" in message and "dangling references" in message, message
+        assert "resync_to_disk" not in message, message
+        assert _ext_state() == extension_before, "the refused DCS clone writes nothing into the extension"
+        assert not _ext_registered("commonTemplates", "CommonTemplate.tests_E2ECrossDcs"), "nothing registered"
+    _restoring_extension("cross-project common kinds", body)
+
+
+def _ext_details(fqn):
+    result = call("get_metadata_details", {"projectName": TESTS_PROJECT, "objectFqns": [fqn], "full": True})
+    assert_ok(result, "clone read-back from the extension model")
+    return result.text
+
+
+def _source_state():
+    """Every file of the source project with its digest, taken after a test's own seeding: assert_no_diff
+    compares with HEAD and would count the seeded objects, and git status folds a new folder inside an
+    untracked one, so a clone written into the source next to the seeded object would not show there."""
+    root = os.path.join(REPO_ROOT, *PROJECT_REL.split("/"))
+    state = {}
+    for folder, _dirs, files in os.walk(root):
+        for name in files:
+            path = os.path.join(folder, name)
+            with open(path, "rb") as stream:
+                state[os.path.relpath(path, root)] = hashlib.sha256(stream.read()).hexdigest()
+    return state
+
+
+def _assert_source_unchanged(before, ctx):
+    after = _source_state()
+    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    assert not changed, "%s: %s" % (ctx, changed[:20])
+
+
+def _adopt(fqn, ctx):
+    assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": fqn, "extensionProjectName": TESTS_PROJECT}), ctx)
+    wait_for_project_ready()
+
+
+@e2e_test(tool="clone_metadata_object", kind="write-metadata")
+def test_clone_common_command_into_the_extension_keeps_module_group_and_parameter_type():
+    """A command whose command group and parameter type the extension has (adopted first, as the refusal
+    advises) clones into the extension as an own object: the module is copied byte for byte, and the group and
+    the parameter type resolve there. The source project is the BASE of that extension, which inherits the
+    source command: the "appears next to the source" warning of a same-project clone applies and says so."""
+    def body():
+        source = "CommonCommand.E2ECrossCmdOk"
+        module = "CommonCommands/E2ECrossCmdOk/CommandModule.bsl"
+        text = ("&AtClient\nProcedure CommandProcessing(CommandParameter, CommandExecuteParameters)\n"
+                "\tText = \"E2ECrossCmdOk\";\nEndProcedure\n")
+        _seed(("create_metadata", {"fqn": "CommandGroup.E2ECrossGroupOk"}, "seed command group"),
+              ("create_metadata", {"fqn": source}, "seed command"),
+              _write_module(module, text, "seed command module"))
+        _modify(source, ("commandParameterType", _CATALOG_REF), ("group", "CommandGroup.E2ECrossGroupOk"),
+                ctx="seed command type and group")
+        source_bytes = _read_bytes("src/" + module)
+        # Catalog.Catalog is adopted in the extension already; the group is adopted here.
+        _adopt("CommandGroup.E2ECrossGroupOk", "adopt the command group into the extension")
+        settle_or_fail("the cross-project command clone")
+        source_before = _source_state()
+        scope = {"fqn": source, "newName": "tests_E2ECrossCmdOk", "targetProjectName": TESTS_PROJECT}
+        preview = _settled_cross_preview(PROJECT, **scope)
+        assert preview["selectedTransfers"] == [], preview
+        assert all(row["transferSupport"] == "reportedOnly" for row in preview["incomingRelations"]), preview
+        # The extension inherits its base's command, so the clone does appear next to its source there.
+        inherited = "The source stays in '%s', the base configuration that extension '%s' inherits" % (
+            PROJECT, TESTS_PROJECT)
+        assert "has commandParameterType 1 type(s)" in preview["warning"], preview
+        assert "next to the source" in preview["warning"] and inherited in preview["warning"], preview
+        data = _cross_apply(PROJECT, preview, TESTS_PROJECT, **scope)
+        assert data["fqn"] == "CommonCommand.tests_E2ECrossCmdOk", data
+        assert "next to the source" in data["warning"] and inherited in data["warning"], data
+        _assert_source_unchanged(source_before, "a clone into the extension must not touch the source project")
+        assert _read_bytes("src/" + module) == source_bytes, "the source module is unchanged"
+
+        # Disk of the destination first, then an independent reader.
+        folder = "src/CommonCommands/tests_E2ECrossCmdOk/"
+        assert _ext_bytes(folder + "CommandModule.bsl") == source_bytes, "the module is copied byte for byte"
+        root = _ext_xml(folder + "tests_E2ECrossCmdOk.mdo")
+        text_of_root = ET.tostring(root, encoding="unicode")
+        assert root.findtext("name") == "tests_E2ECrossCmdOk", text_of_root
+        assert root.find("objectBelonging") is None and root.find("extension") is None, text_of_root
+        assert "E2ECrossGroupOk" in (root.findtext("group") or ""), text_of_root
+        assert root.find("commandParameterType") is not None and "Catalog" in text_of_root, text_of_root
+        assert _ext_registered("commonCommands", "CommonCommand.tests_E2ECrossCmdOk")
+        details = _ext_details("CommonCommand.tests_E2ECrossCmdOk")
+        assert_contains(details, "E2ECrossGroupOk", "group read back from the extension")
+        assert_contains(details, "CatalogRef.Catalog", "parameter type read back from the extension")
+    _restoring_extension("a cross-project command clone", body)
+
+
+@e2e_test(tool="clone_metadata_object", kind="write-metadata")
+def test_clone_functional_option_into_the_extension_keeps_location_and_content():
+    """An option whose storage constant the extension adopted clones into the extension with its location
+    and its content (the adopted Catalog.Catalog). The extension inherits what its BASE has: a name the base
+    uses for a session parameter, or for another option it has not adopted, is refused - for a clone from the
+    base and for a clone inside the extension alike - and the clone shares its storage with the source option
+    the extension inherits, so the shared-storage warning of a same-project clone applies."""
+    def body():
+        source = "FunctionalOption.E2EFoOk"
+        _seed(("create_metadata", {"fqn": "Constant.E2EFoOkFlag"}, "seed storage constant"),
+              ("create_metadata", {"fqn": source}, "seed functional option"))
+        _modify("Constant.E2EFoOkFlag", ("type", _BOOLEAN), ctx="make the storage boolean")
+        _modify(source, ("location", "Constant.E2EFoOkFlag"), ctx="seed location")
+        _modify(source, ("content", ["Catalog.Catalog"]), ctx="seed content")
+        source_bytes = _read_bytes("src/FunctionalOptions/E2EFoOk/E2EFoOk.mdo")
+        _adopt("Constant.E2EFoOkFlag", "adopt the storage constant into the extension")
+        settle_or_fail("the cross-project option clone")
+        source_before = _source_state()
+
+        # The base configuration has SessionParameter.SessionParameter and the extension does not.
+        extension_before = _ext_state()
+        refused = _cross(PROJECT, fqn=source, newName="SessionParameter", targetProjectName=TESTS_PROJECT)
+        message = assert_error(refused, "a name of a session parameter that only the base configuration has")
+        assert_error_quality(message, names=["FunctionalOption.SessionParameter", "SessionParameter.SessionParameter",
+                                             "base configuration", TESTS_PROJECT], suggests=["newName"])
+        assert "resync_to_disk" not in message, message
+        # Without newName the clone keeps the source name, which is a base name the extension has not adopted.
+        kept = assert_error(_cross(PROJECT, fqn=source, targetProjectName=TESTS_PROJECT),
+                            "the source name is an unadopted base name of the kind")
+        assert_error_quality(kept, names=[source, PROJECT, "base configuration", "has not adopted"],
+                             suggests=["newName", "adopt_metadata_object"])
+        assert _ext_state() == extension_before, "the refusal writes nothing into the extension"
+
+        scope = {"fqn": source, "newName": "tests_E2EFoOk", "targetProjectName": TESTS_PROJECT}
+        preview = _settled_cross_preview(PROJECT, **scope)
+        # The extension inherits the base option, so the clone and its source do read the same storage there.
+        inherited = "The source stays in '%s', the base configuration that extension '%s' inherits" % (
+            PROJECT, TESTS_PROJECT)
+        assert "same storage" in preview["warning"] and inherited in preview["warning"], preview
+        data = _cross_apply(PROJECT, preview, TESTS_PROJECT, **scope)
+        assert data["fqn"] == "FunctionalOption.tests_E2EFoOk", data
+        assert "same storage" in data["warning"] and inherited in data["warning"], data
+        _assert_source_unchanged(source_before, "a clone into the extension must not touch the source project")
+        assert _read_bytes("src/FunctionalOptions/E2EFoOk/E2EFoOk.mdo") == source_bytes, "the source is unchanged"
+
+        root = _ext_xml("src/FunctionalOptions/tests_E2EFoOk/tests_E2EFoOk.mdo")
+        text_of_root = ET.tostring(root, encoding="unicode")
+        assert root.findtext("name") == "tests_E2EFoOk", text_of_root
+        assert root.attrib["uuid"] != ET.fromstring(source_bytes).attrib["uuid"]
+        assert root.find("objectBelonging") is None and root.find("extension") is None, text_of_root
+        assert root.findtext("location") == "Constant.E2EFoOkFlag", text_of_root
+        assert [node.text for node in root.findall("content")] == ["Catalog.Catalog"], text_of_root
+        assert _ext_registered("functionalOptions", "FunctionalOption.tests_E2EFoOk")
+        details = _ext_details("FunctionalOption.tests_E2EFoOk")
+        assert_contains(details, "Constant.E2EFoOkFlag", "location read back from the extension")
+        assert_contains(details, "Catalog.Catalog", "content read back from the extension")
+
+        # A clone INSIDE the extension: the base's FunctionalOption.E2EFoOk is inherited, not adopted, so an
+        # own object of the extension must not take its name - the refusal the clone from the base got above.
+        settle_or_fail("the base-name refusal inside the extension")
+        extension_after = _ext_state()
+        inside = assert_error(_ext_clone(fqn="FunctionalOption.tests_E2EFoOk", newName="E2EFoOk"),
+                              "a base name of the kind for a clone inside the extension")
+        assert_error_quality(inside, names=[source, PROJECT, "base configuration", "has not adopted"],
+                             suggests=["newName", "adopt_metadata_object"])
+        assert "resync_to_disk" not in inside, "a taken base name is final, not a stale source: " + inside
+        assert _ext_state() == extension_after, "the refusal writes nothing into the extension"
+        _assert_source_unchanged(source_before, "a refused clone inside the extension must not touch the base")
+    _restoring_extension("a cross-project option clone", body)

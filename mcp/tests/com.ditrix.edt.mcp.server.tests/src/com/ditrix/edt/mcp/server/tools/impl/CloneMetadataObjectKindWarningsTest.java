@@ -19,6 +19,8 @@ import org.junit.Test;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupport;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.Constant;
+import com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneFilesFixture;
@@ -57,6 +59,140 @@ public class CloneMetadataObjectKindWarningsTest
         MetadataClonePlan quiet = MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, job,
             "NightlyCopy", List.of(), fs, false);
         assertEquals("Base warning.", CloneMetadataObjectTool.withKindWarnings("Base warning.", quiet));
+    }
+
+    /** Issue #1057: a same-project clone of an option with storage and content carries the shared-storage warning. */
+    @Test
+    public void functionalOptionWarningReachesTheToolWarning() throws Exception
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        config.getFunctionalOptions().add(option);
+        Constant flag = MdClassFactory.eINSTANCE.createConstant();
+        flag.setName("Flag");
+        config.getConstants().add(flag);
+        option.setLocation(flag);
+        IProjectFileSystemSupport fs = mock(IProjectFileSystemSupport.class);
+        IFile file = MetadataCloneFilesFixture.file("Premium/Premium.mdo", true, "<FunctionalOption/>");
+        IFolder folder = mock(IFolder.class);
+        IFolder collection = mock(IFolder.class);
+        when(fs.getFile(option)).thenReturn(file);
+        when(file.getParent()).thenReturn(folder);
+        when(folder.getProjectRelativePath()).thenReturn(new Path("src/Catalogs/Premium"));
+        when(folder.getParent()).thenReturn(collection);
+        when(collection.getFolder(any(org.eclipse.core.runtime.IPath.class))).thenReturn(mock(IFolder.class));
+
+        MetadataClonePlan plan = MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, option,
+            "PremiumCopy", List.of(), fs, false);
+        assertEquals(1, plan.kindWarnings.size());
+        String warning = CloneMetadataObjectTool.withKindWarnings("Base warning.", plan);
+        assertTrue(warning, warning.startsWith("Base warning. "));
+        assertTrue(warning, warning.contains("location Constant.Flag"));
+        assertTrue(warning, warning.contains("both options read the same storage"));
+    }
+
+    /**
+     * Codex review of #1090: a clone of a FunctionalOption in the same project is checked on the name EDT generates
+     * when newName is omitted, and an extension's base configuration is looked at too, before anything is written.
+     */
+    @Test
+    public void captureChecksTheGeneratedNameAndTheBaseOfAFunctionalOptionClone() throws Exception
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        FunctionalOption option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.setName("Premium");
+        config.getFunctionalOptions().add(option);
+        IProjectFileSystemSupport fs = mock(IProjectFileSystemSupport.class);
+        IFile file = MetadataCloneFilesFixture.file("Premium/Premium.mdo", true, "<FunctionalOption/>");
+        IFolder folder = mock(IFolder.class);
+        IFolder collection = mock(IFolder.class);
+        when(fs.getFile(option)).thenReturn(file);
+        when(file.getParent()).thenReturn(folder);
+        when(folder.getProjectRelativePath()).thenReturn(new Path("src/Catalogs/Premium"));
+        when(folder.getParent()).thenReturn(collection);
+        when(collection.getFolder(any(org.eclipse.core.runtime.IPath.class))).thenReturn(mock(IFolder.class));
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.dt.metadata.mdclass.SessionParameter inherited = MdClassFactory.eINSTANCE.createSessionParameter();
+        inherited.setName("Premium1");
+        base.getSessionParameters().add(inherited);
+
+        // EDT would name the clone Premium1, a session parameter that only the base configuration has.
+        try
+        {
+            MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, option, null, List.of(), fs,
+                false, true, base, "Main");
+            fail("The generated name repeats an inherited session parameter");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("SessionParameter.Premium1"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("the base configuration"));
+        }
+        // The same parameter in the project itself is found without a base.
+        config.getSessionParameters().add(inherited);
+        try
+        {
+            MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, option, null, List.of(), fs,
+                false);
+            fail("The generated name repeats a session parameter of the project");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("the name EDT would pick"));
+        }
+        // An explicit free newName passes with the base too.
+        assertNotNull(MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, option, "Premium9",
+            List.of(), fs, false, true, base, "Main"));
+    }
+
+    /**
+     * Codex review of #1090 (round 2): a clone of ANY kind inside an extension reads the base configuration, because
+     * the clone's name is checked against what the extension inherits; a configuration project reads nothing.
+     */
+    @Test
+    public void aCloneInsideAnExtensionReadsTheBaseConfigurationWhateverTheKind()
+    {
+        Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
+        com._1c.g5.v8.bm.core.IBmTransaction tx = mock(com._1c.g5.v8.bm.core.IBmTransaction.class);
+        when(tx.getObjectByUri(com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("BaseNs", "Configuration")))
+            .thenReturn((com._1c.g5.v8.bm.core.IBmObject)base);
+        assertSame(base, CloneMetadataObjectTool.baseOf(tx, true, "BaseNs", "Main", "Ext"));
+
+        com._1c.g5.v8.bm.core.IBmTransaction untouched = mock(com._1c.g5.v8.bm.core.IBmTransaction.class);
+        assertNull("A configuration project has no base", CloneMetadataObjectTool.baseOf(untouched, false, "BaseNs",
+            "Main", "Main"));
+        try
+        {
+            CloneMetadataObjectTool.baseOf(untouched, true, null, "Main", "Ext");
+            fail("Without the base the inherited names cannot be checked");
+        }
+        catch (MetadataClonePlan.Refusal expected)
+        {
+            String message = expected.getMessage();
+            assertTrue(message, message.contains("Extension 'Ext' has no loaded base configuration project"));
+            assertTrue(message, message.contains("list_projects"));
+        }
+        verifyZeroInteractions(untouched);
+    }
+
+    /** The base of a source extension matters only when it is the destination or the destination's base. */
+    @Test
+    public void theBaseOfASourceExtensionIsKnownWhenItIsAProjectOfTheClone()
+    {
+        IProject destination = mock(IProject.class);
+        IProject destinationBase = mock(IProject.class);
+        IProject other = mock(IProject.class);
+        assertEquals("The source extends the destination configuration", "DstNs",
+            CloneMetadataObjectTool.sourceBaseNamespace(destination, destination, "DstNs", null, null));
+        assertEquals("The source and the destination extend one configuration", "BaseNs",
+            CloneMetadataObjectTool.sourceBaseNamespace(destinationBase, destination, "DstNs", destinationBase,
+                "BaseNs"));
+        assertNull("The source extends some other configuration",
+            CloneMetadataObjectTool.sourceBaseNamespace(other, destination, "DstNs", destinationBase, "BaseNs"));
+        assertNull(CloneMetadataObjectTool.sourceBaseNamespace(other, destination, "DstNs", null, null));
+        assertNull("The source is not an extension",
+            CloneMetadataObjectTool.sourceBaseNamespace(null, destination, "DstNs", destinationBase, "BaseNs"));
     }
 
     /** Review #940: a partial apply may leave the clone in place, so its kind warning must survive. */

@@ -40,8 +40,12 @@ import com._1c.g5.v8.dt.form.pictures.PictureFqnParts;
 import com._1c.g5.v8.dt.form.pictures.PictureFqnUtil;
 import com._1c.g5.v8.dt.htmldocument.model.HtmlDocumentPage;
 import com._1c.g5.v8.dt.mcore.HelpPage;
+import com._1c.g5.v8.dt.mcore.NamedElement;
+import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
+import com._1c.g5.v8.dt.metadata.mdclass.CommonCommand;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
+import com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.InformationRegister;
 import com._1c.g5.v8.dt.metadata.mdclass.RegisterWriteMode;
@@ -70,7 +74,7 @@ public final class MetadataClonePlan
     /** Each kind is enabled only together with its own live acceptance (fixture + e2e). */
     private static final List<String> KINDS = List.of("Catalog", "Document", "Report", "DataProcessor",
         "Constant", "Enum", "InformationRegister", "ScheduledJob", "CommonModule", "Role",
-        "CommonForm", "ExchangePlan");
+        "CommonForm", "ExchangePlan", "CommonTemplate", "CommonCommand", "FunctionalOption");
     public static final Set<String> SUPPORTED = Set.copyOf(KINDS);
     private static final String KIND_LIST = String.join(", ", KINDS.subList(0, KINDS.size() - 1))
         + " or " + KINDS.get(KINDS.size() - 1);
@@ -260,7 +264,41 @@ public final class MetadataClonePlan
     /** Kind-specific consequences of a native copy the caller must act on; empty when there are none. */
     public static List<String> kindWarningsFor(MdObject source)
     {
+        return kindWarningsFor(source, true);
+    }
+
+    /**
+     * {@link #kindWarningsFor(MdObject)} for a clone that may not meet its source. The consequences of a
+     * CommonCommand placed next to its source and of a FunctionalOption sharing its source's storage exist whenever
+     * one configuration, extended or not, holds both objects: a clone into the same project, a clone into an
+     * extension from its base configuration (the extension inherits every base object, adopted or not), and a
+     * clone of an extension's own object into the base configuration or into another extension of it. Reads the
+     * source's own features only.
+     *
+     * @param sourceVisible whether one configuration holds the clone and the source
+     */
+    public static List<String> kindWarningsFor(MdObject source, boolean sourceVisible)
+    {
+        return kindWarningsFor(source, sourceVisible, null);
+    }
+
+    /**
+     * {@link #kindWarningsFor(MdObject, boolean)} with the place of a source that meets its clone without living
+     * in the clone's project.
+     *
+     * @param sourceNote what such a warning adds about where that source is
+     *     ({@link MetadataCloneDestination#sourceNote}); {@code null} for a source of the clone's project
+     */
+    static List<String> kindWarningsFor(MdObject source, boolean sourceVisible, String sourceNote)
+    {
         List<String> warnings = new ArrayList<>();
+        String coexistence = !sourceVisible ? null
+            : source instanceof CommonCommand ? commandWarning((CommonCommand)source)
+            : source instanceof FunctionalOption ? optionWarning((FunctionalOption)source) : null;
+        if (coexistence != null)
+        {
+            warnings.add(sourceNote == null ? coexistence : coexistence + " " + sourceNote);
+        }
         if (source instanceof ScheduledJob && ((ScheduledJob)source).isUse())
         {
             warnings.add("ScheduledJob." + source.getName() + " is enabled (use=true) and the clone keeps "
@@ -276,6 +314,62 @@ public final class MetadataClonePlan
                 + "or set the clone's writeMode to Independent.");
         }
         return warnings;
+    }
+
+    private static String commandWarning(CommonCommand command)
+    {
+        TypeDescription parameterType = command.getCommandParameterType();
+        int types = parameterType == null ? 0 : parameterType.getTypes().size();
+        if (types == 0)
+        {
+            return null;
+        }
+        return "CommonCommand." + command.getName() + " has commandParameterType " + types + " type(s) and group '"
+            + groupName(command) + "': the clone appears next to the source, with the same presentation, in the "
+            + "forms of those types. Change the clone's synonym or group with modify_metadata.";
+    }
+
+    private static String groupName(CommonCommand command)
+    {
+        EObject group = command.getGroup();
+        if (group == null)
+        {
+            return "(none)";
+        }
+        if (group.eIsProxy())
+        {
+            return "(unresolved)";
+        }
+        if (group instanceof MdObject)
+        {
+            return "CommandGroup." + ((MdObject)group).getName();
+        }
+        String name = group instanceof NamedElement ? ((NamedElement)group).getName() : null;
+        return name == null || name.isEmpty() ? "(unnamed)" : name;
+    }
+
+    private static String optionWarning(FunctionalOption option)
+    {
+        MdObject location = option.getLocation();
+        int content = option.getContent().size();
+        if (location == null && content == 0)
+        {
+            return null;
+        }
+        String storage = location == null ? null : location.eIsProxy() ? "the source's storage"
+            : MetadataNodeResolver.resolvableAddressOf(location);
+        StringBuilder kept = new StringBuilder("the clone keeps ");
+        if (location != null)
+        {
+            kept.append("location ").append(storage == null ? "the source's storage" : storage);
+        }
+        if (content > 0)
+        {
+            kept.append(location == null ? "" : " and ").append(content).append(" content item(s)");
+        }
+        return "FunctionalOption." + option.getName() + ": " + kept + ": both options read the same storage, and an "
+            + "object listed in several options is available when any of them is on. Point the clone's location to "
+            + "its own storage and edit its content with modify_metadata.";
     }
 
     /**
@@ -302,11 +396,142 @@ public final class MetadataClonePlan
 
     public static void checkName(Configuration config, MdObject source, String newName)
     {
+        checkName(config, source, newName, null, null, null);
+    }
+
+    /**
+     * The name EDT gives a clone of {@code source} in the same project when no {@code newName} is passed: the
+     * algorithm of {@code AttachingModelObjectCopier.generateMdCopyName} (read from EDT 2026.2 bytecode). The source
+     * name is kept when no object of the kind has it, which a same-project clone never sees; otherwise the name
+     * without its digit suffix, then that name followed by 1, 2, ... - the first not used by an object of the same
+     * kind (case-insensitive).
+     */
+    public static String generatedName(Configuration config, MdObject source)
+    {
+        List<? extends MdObject> siblings = MetadataTypeUtils.getObjects(config, source.eClass().getName());
+        String name = source.getName();
+        if (MetadataTypeUtils.findByName(siblings, name) == null)
+        {
+            return name;
+        }
+        String base = StringUtils.trimDigitSuffix(name);
+        String candidate = base;
+        for (int number = 1; MetadataTypeUtils.findByName(siblings, candidate) != null; number++)
+        {
+            candidate = base + number;
+        }
+        return candidate;
+    }
+
+    /** The clone's name in the same project: {@code newName}, or the one EDT generates ({@link #generatedName}). */
+    public static String effectiveName(Configuration config, MdObject source, String newName)
+    {
+        return newName != null ? newName : generatedName(config, source);
+    }
+
+    /**
+     * {@link #checkName(Configuration, MdObject, String)} on the name the clone will really get: an omitted
+     * {@code newName} is replaced by EDT's generated one before the name rules apply. In an extension every rule
+     * looks at what the extension inherits from its base configuration as well as at its own and adopted objects.
+     *
+     * @param projectName the project of {@code config}, {@code null} when unknown
+     * @param base the base configuration of an extension project, {@code null} otherwise
+     * @param baseProjectName the project of {@code base}
+     */
+    public static void checkName(Configuration config, MdObject source, String newName, String projectName,
+        Configuration base, String baseProjectName)
+    {
         if (newName != null && MetadataTypeUtils.findObject(config, source.eClass().getName(), newName) != null)
         {
             throw new IllegalArgumentException("newName '" + newName + "' is already taken in "
                 + source.eClass().getName() + " (case-insensitive). Choose an unused identifier or omit newName.");
         }
+        String name = effectiveName(config, source, newName);
+        String clash = baseNameClash(base, source, name, projectName, baseProjectName, newName == null,
+            newName == null ? "Pass a newName that is unused there." : "Choose another newName.");
+        if (clash == null)
+        {
+            clash = sessionParameterClash(config, base, source, name, projectName, baseProjectName, newName == null);
+        }
+        if (clash != null)
+        {
+            throw new Refusal(clash);
+        }
+    }
+
+    /**
+     * An own object of an extension must not repeat the name of a base configuration object of its kind that the
+     * extension has not adopted: the extension inherits every base object. EDT does not apply that rule to a name
+     * (EDT 2026.2 bytecode): the copier's name generator compares with the top objects of the kind that its own
+     * transaction iterates ({@code AttachingModelObjectCopier.generateMdCopyName}), the name editor with the
+     * parent's collection ({@code UniqueNameValidator}), and {@code MdExtensionValidator} checks adopted objects
+     * only; none of them is given the base configuration. So neither the generated name nor a typed one is checked
+     * against the base unless the tool does it. The one place of that rule for both clone paths; the caller has
+     * already found the name free among the extension's own and adopted objects.
+     *
+     * @param base the extension's base configuration, {@code null} outside an extension
+     * @param name the name the clone will get
+     * @param projectName the extension project, {@code null} when unknown
+     * @param baseProjectName the project of {@code base}, {@code null} when unknown
+     * @param generated whether {@code name} is the one EDT picks because the caller passed no newName
+     * @param advice what the caller should do about the name
+     * @return the refusal text, or {@code null} when the base has no object of that kind and name
+     */
+    static String baseNameClash(Configuration base, MdObject source, String name, String projectName,
+        String baseProjectName, boolean generated, String advice)
+    {
+        String kind = source.eClass().getName();
+        if (base == null || name == null || MetadataTypeUtils.findObject(base, kind, name) == null)
+        {
+            return null;
+        }
+        return kind + "." + name + (generated ? ", the name EDT would pick for the clone," : "") + " exists in "
+            + (baseProjectName == null ? "the base configuration" : "'" + baseProjectName
+                + "', the base configuration") + " of extension" + (projectName == null ? "" : " '" + projectName
+                    + "'") + ", and the extension has not adopted it: an own object of the extension must not "
+            + "repeat a base name. " + advice + " To extend that base object instead, adopt it with "
+            + "adopt_metadata_object.";
+    }
+
+    /**
+     * EDT reports a FunctionalOption named like a session parameter of its configuration as an error; in an
+     * extension the parameter may come from the extension (own or adopted) or from its base configuration, and both
+     * are looked at. The one place of that rule (stand experiment X2): drop this method and its callers if EDT turns
+     * out not to report it.
+     *
+     * @param base the extension's base configuration, {@code null} outside an extension
+     * @param name the clone's name, {@code null} when it is not known
+     * @param projectName the project of {@code config}, {@code null} when unknown
+     * @param baseProjectName the project of {@code base}, {@code null} when unknown
+     * @param generated whether {@code name} is the one EDT picks because the caller passed no newName
+     * @return the refusal text, or {@code null} when the name is fine
+     */
+    static String sessionParameterClash(Configuration config, Configuration base, MdObject source, String name,
+        String projectName, String baseProjectName, boolean generated)
+    {
+        if (!(source instanceof FunctionalOption) || name == null)
+        {
+            return null;
+        }
+        String where;
+        if (MetadataTypeUtils.findObject(config, "SessionParameter", name) != null) //$NON-NLS-1$
+        {
+            where = projectName == null ? "this project" : "project '" + projectName + "'";
+        }
+        else if (base != null && MetadataTypeUtils.findObject(base, "SessionParameter", name) != null) //$NON-NLS-1$
+        {
+            where = (baseProjectName == null ? "the base configuration" : "'" + baseProjectName
+                + "', the base configuration") + " of the extension" + (projectName == null ? ""
+                    : " '" + projectName + "'");
+        }
+        else
+        {
+            return null;
+        }
+        return "FunctionalOption." + name + (generated ? ", the name EDT would pick for the clone," : "")
+            + " would repeat the name of SessionParameter." + name + " in " + where
+            + "; EDT reports an option named like a session parameter as an error. "
+            + (generated ? "Pass a newName that is not a session parameter name." : "Choose another newName.");
     }
 
     /** {@link #capture(IProject, IBmModel, Configuration, MdObject, String, List, IProjectFileSystemSupport,
@@ -328,7 +553,24 @@ public final class MetadataClonePlan
         MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
         boolean scanReferences, boolean extensionProject)
     {
-        return capture(project, model, config, source, newName, transfer, fs, scanReferences, extensionProject, null);
+        return capture(project, model, config, source, newName, transfer, fs, scanReferences, extensionProject, null,
+            null, null);
+    }
+
+    /**
+     * {@link #capture(IProject, IBmModel, Configuration, MdObject, String, List, IProjectFileSystemSupport, boolean,
+     * boolean)} in an extension project whose base configuration is known, so that the name rules look at the base
+     * as well.
+     *
+     * @param base the base configuration of the extension, {@code null} when it is not read
+     * @param baseProjectName the project of {@code base}
+     */
+    public static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
+        MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
+        boolean scanReferences, boolean extensionProject, Configuration base, String baseProjectName)
+    {
+        return capture(project, model, config, source, newName, transfer, fs, scanReferences, extensionProject, null,
+            base, baseProjectName);
     }
 
     /**
@@ -341,18 +583,19 @@ public final class MetadataClonePlan
         boolean scanReferences)
     {
         return capture(project, model, config, source, newName, List.of(), fs, scanReferences,
-            destination.extension, destination);
+            destination.extension, destination, null, null);
     }
 
     private static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
         MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
-        boolean scanReferences, boolean extensionProject, MetadataCloneDestination destination)
+        boolean scanReferences, boolean extensionProject, MetadataCloneDestination destination,
+        Configuration base, String baseProjectName)
     {
         String fqn = source.eClass().getName() + "." + source.getName();
         List<String> missing = List.of();
         if (destination == null)
         {
-            checkName(config, source, newName);
+            checkName(config, source, newName, project.getName(), base, baseProjectName);
         }
         else
         {
@@ -371,11 +614,18 @@ public final class MetadataClonePlan
         appendModel(content, Collections.singletonMap("configuration", config));
         IFile rootFile = fs.getFile(source);
         requireFile(rootFile, "source metadata");
-        if (destination == null && newName != null && rootFile.getParent().getParent()
-            .getFolder(new org.eclipse.core.runtime.Path(newName)).exists())
+        if (destination == null)
         {
-            throw new IllegalArgumentException("Destination folder for newName '" + newName
-                + "' already exists. Inspect its files and choose an unused name; clone never overwrites a folder.");
+            // Without newName the folder of EDT's generated name is checked: the native copy would stop on it
+            // only after it has started writing.
+            String name = effectiveName(config, source, newName);
+            if (rootFile.getParent().getParent().getFolder(new org.eclipse.core.runtime.Path(name)).exists())
+            {
+                throw new IllegalArgumentException("Destination folder for "
+                    + (newName == null ? "EDT's automatic name" : "newName") + " '" + name + "' already exists. "
+                    + "Inspect its files and choose an unused " + (newName == null ? "newName" : "name")
+                    + "; clone never overwrites a folder.");
+            }
         }
         if (destination != null)
         {
@@ -485,7 +735,17 @@ public final class MetadataClonePlan
         grouped.sort(java.util.Comparator.comparing(item -> item.getAsJsonObject().get("kind").getAsString()));
         JsonArray incoming = new JsonArray();
         grouped.forEach(incoming::add);
-        List<String> warnings = new ArrayList<>(kindWarningsFor(source));
+        // The clone meets its source in the same project, and in another project of the same configuration: an
+        // extension and its base either way round, or two extensions of one base.
+        String sourceNote = destination == null ? null : destination.sourceNote(project.getName());
+        List<String> warnings = new ArrayList<>(kindWarningsFor(source, destination == null || sourceNote != null,
+            sourceNote));
+        String sameName = destination == null ? null
+            : destination.sameNameWarning(source, newName, project.getName());
+        if (sameName != null)
+        {
+            warnings.add(sameName);
+        }
         String prefix = !extensionProject ? null
             : prefixWarning(destination == null ? config : destination.configuration, source, newName);
         if (prefix != null)
