@@ -121,6 +121,8 @@ public final class ProjectMarkerDiff
     {
         private final ModuleMarkers.Environment env;
         private String projectName;
+        /** Listens to the workspace build from {@link #takeBaseline} until {@link #close}; {@code null} if none. */
+        private BuildUtils.BuildWatch watch;
         private List<Entry> baseline;
         /** Why {@link #baseline} is unknown; meaningful only when it is {@code null}. */
         private Reason baselineFailure = Reason.READ_FAILED;
@@ -145,6 +147,38 @@ public final class ProjectMarkerDiff
             return new Observation(env);
         }
 
+        /** Stops the build watch; call it on every path that does not end in {@link #report}. Idempotent. */
+        public void close()
+        {
+            BuildUtils.BuildWatch open = watch;
+            watch = null;
+            if (open != null)
+            {
+                try
+                {
+                    open.close();
+                }
+                catch (RuntimeException e)
+                {
+                    Activator.logWarning("Could not close the workspace build watch: " + e); //$NON-NLS-1$
+                }
+            }
+        }
+
+        /** One snapshot of the build watch; {@code null} when there is no watch or it could not be read. */
+        private BuildUtils.BuildWatch.Snapshot watchNow()
+        {
+            try
+            {
+                return watch == null ? null : watch.snapshot();
+            }
+            catch (RuntimeException e)
+            {
+                Activator.logWarning("Could not read the workspace build watch: " + e); //$NON-NLS-1$
+                return null;
+            }
+        }
+
         /**
          * Reads the project's markers before the change. Call it once the call's own settle has returned, on the
          * worker thread, outside the modify rule and any transaction. A failure leaves the baseline unknown (the
@@ -162,6 +196,17 @@ public final class ProjectMarkerDiff
             }
             this.projectName = projectName;
             baseline = null;
+            // First of all: a build that fails or runs during the rename is on record only for a watch that was
+            // already listening when it did; the closing read is judged against this watch.
+            close();
+            try
+            {
+                watch = env.watchBuilds();
+            }
+            catch (RuntimeException e)
+            {
+                Activator.logWarning("Could not watch the workspace build around the rename: " + e); //$NON-NLS-1$
+            }
             try
             {
                 List<Entry> read = env.readProject(projectName, false, ModuleMarkers.PROJECT_READ_MS);
@@ -219,6 +264,10 @@ public final class ProjectMarkerDiff
                 Activator.logWarning("Could not build the marker report of " + projectName + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
                 return new Report(projectName, Reason.READ_FAILED, null, budgetMs, false, false);
             }
+            finally
+            {
+                close();
+            }
         }
 
         private Report collect(long budgetMs)
@@ -254,6 +303,8 @@ public final class ProjectMarkerDiff
                         unobservable |= !stopped.booleanValue();
                     }
                 }
+                // The mark: a build that starts, ends or fails from here to the end of the read makes it stale.
+                BuildUtils.BuildWatch.Snapshot mark = autoBuildOff || unobservable ? null : watchNow();
                 try
                 {
                     after = env.readProject(projectName, true, ModuleMarkers.PROJECT_READ_MS);
@@ -277,13 +328,17 @@ public final class ProjectMarkerDiff
                     break;
                 }
                 BuildUtils.Validation state = probe();
-                if (state == BuildUtils.Validation.VALIDATED)
+                BuildUtils.BuildWatch.Snapshot now = watchNow();
+                if (mark == null || now == null || state == BuildUtils.Validation.UNKNOWN
+                    || mark.failed() || now.failed())
                 {
+                    // No watch, an unreadable probe, or a build that ended canceled or with an error since the
+                    // rename began (what it should have validated was not): the markers cannot be proven current.
+                    unobservable = true;
                     break;
                 }
-                if (state == BuildUtils.Validation.UNKNOWN)
+                if (state == BuildUtils.Validation.VALIDATED && !now.unfinished() && now.events() == mark.events())
                 {
-                    unobservable = true;
                     break;
                 }
                 // PENDING: something moved while reading; another pass while the budget lasts.

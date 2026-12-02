@@ -1368,8 +1368,9 @@ def _require_complete(text, what):
         raise AssertionError("%s: the executed answer carries no markersIncomplete:\n%s" % (what, text[:800]))
     if incomplete == "true":
         reason = _fm_get(text, "markersIncompleteReason")
-        if reason in ("validationPending", "validationUnobservable"):
-            raise E2ESkip("%s: EDT validation was not confirmed finished (%s)" % (what, reason))
+        if reason == "validationPending":
+            # Only a timeout may skip; an observation that failed or could not be made is a failure.
+            raise E2ESkip("%s: EDT validation did not finish within the budget (%s)" % (what, reason))
         raise AssertionError("%s: unexpected incomplete report (%s):\n%s" % (what, reason, text[:800]))
 
 

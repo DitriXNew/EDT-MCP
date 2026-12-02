@@ -57,6 +57,13 @@ public class ProjectMarkerDiffTest
         int readCount;
         final List<String> calls = new ArrayList<>();
         RuntimeException describeFailure;
+        RuntimeException watchFailure;
+        /** What successive snapshots of the build watch answer; the last one repeats. */
+        final List<BuildUtils.BuildWatch.Snapshot> snapshots = new ArrayList<>(
+            Arrays.asList(new BuildUtils.BuildWatch.Snapshot(0L, false, false)));
+        int snapshotCount;
+        int watchesOpened;
+        int watchesClosed;
 
         @Override
         public boolean autoBuilding()
@@ -79,7 +86,25 @@ public class ProjectMarkerDiffTest
         @Override
         public BuildUtils.BuildWatch watchBuilds()
         {
-            throw new AssertionError("project scope opens no watch"); //$NON-NLS-1$
+            watchesOpened++;
+            if (watchFailure != null)
+            {
+                throw watchFailure;
+            }
+            return new BuildUtils.BuildWatch()
+            {
+                @Override
+                public Snapshot snapshot()
+                {
+                    return snapshots.get(Math.min(snapshotCount++, snapshots.size() - 1));
+                }
+
+                @Override
+                public void close()
+                {
+                    watchesClosed++;
+                }
+            };
         }
 
         @Override
@@ -282,6 +307,60 @@ public class ProjectMarkerDiffTest
         disabled.checksDisabled = true;
         assertEquals(Reason.CHECKS_DISABLED,
             run(disabled, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
+    }
+
+    @Test
+    public void testBuildThatMovesDuringTheReadGivesAnotherPass()
+    {
+        Scripted env = new Scripted();
+        // pass 1: mark at 0 events, after the read 1 event (a build ran); pass 2: quiet at 1
+        env.snapshots.clear();
+        env.snapshots.add(new BuildUtils.BuildWatch.Snapshot(0L, false, false));
+        env.snapshots.add(new BuildUtils.BuildWatch.Snapshot(1L, false, false));
+        env.snapshots.add(new BuildUtils.BuildWatch.Snapshot(1L, false, false));
+        env.reads.add(Collections.<Entry> emptyList());
+        env.reads.add(Collections.<Entry> emptyList());
+        env.reads.add(Arrays.asList(object("u", "m"))); //$NON-NLS-1$ //$NON-NLS-2$
+        Observation observation = Observation.of(env);
+        observation.takeBaseline(PROJECT, p -> p);
+        Report report = observation.report(10_000L);
+        assertFalse(report.incomplete());
+        assertEquals(3, env.readCount);
+        assertEquals(1, report.newMarkerCount());
+    }
+
+    @Test
+    public void testBuildThatNeverSettlesIsPending()
+    {
+        Scripted env = new Scripted();
+        env.snapshots.clear();
+        env.snapshots.add(new BuildUtils.BuildWatch.Snapshot(1L, true, false));
+        Report report = run(env, Collections.<Entry> emptyList(), Collections.<Entry> emptyList());
+        assertEquals(Reason.VALIDATION_PENDING, report.reason());
+    }
+
+    @Test
+    public void testBuildThatFailedSinceTheRenameBeganIsUnobservable()
+    {
+        Scripted env = new Scripted();
+        env.snapshots.clear();
+        env.snapshots.add(new BuildUtils.BuildWatch.Snapshot(2L, false, true));
+        Report report = run(env, Collections.<Entry> emptyList(), Collections.<Entry> emptyList());
+        assertEquals(Reason.VALIDATION_UNOBSERVABLE, report.reason());
+    }
+
+    @Test
+    public void testNoBuildWatchIsUnobservableAndTheWatchIsClosed()
+    {
+        Scripted env = new Scripted();
+        env.watchFailure = new IllegalStateException("no watch"); //$NON-NLS-1$
+        assertEquals(Reason.VALIDATION_UNOBSERVABLE,
+            run(env, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
+
+        Scripted ok = new Scripted();
+        run(ok, Collections.<Entry> emptyList(), Collections.<Entry> emptyList());
+        assertEquals(1, ok.watchesOpened);
+        assertEquals(1, ok.watchesClosed);
     }
 
     @Test

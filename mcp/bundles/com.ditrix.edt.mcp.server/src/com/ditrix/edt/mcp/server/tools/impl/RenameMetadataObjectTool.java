@@ -643,8 +643,15 @@ public class RenameMetadataObjectTool implements IMcpTool
         {
             Activator.logWarning("Could not take the marker baseline of the rename: " + e); //$NON-NLS-1$
         }
-        String result = runRenameBounded(objectFqn, newName, true, timeoutMs, action);
-        return appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers);
+        try
+        {
+            String result = runRenameBounded(objectFqn, newName, true, timeoutMs, action);
+            return appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers);
+        }
+        finally
+        {
+            markers.close();
+        }
     }
 
     /** Whether the calling thread is the SWT thread (the in-process bridge runs on its caller's thread). */
