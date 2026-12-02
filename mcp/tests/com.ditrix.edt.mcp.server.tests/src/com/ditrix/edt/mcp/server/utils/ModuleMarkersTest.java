@@ -1318,4 +1318,15 @@ public class ModuleMarkersTest
         assertEquals(WrittenObjectMarkers.MAX_ROWS, ModuleMarkers.MAX_ROWS);
         assertEquals(20, ModuleMarkers.MAX_ROWS);
     }
+
+    /** #1093: the diff key names the marker's target object; a missing id is no identity, so the old key stays. */
+    @Test
+    public void testMarkerObjectKeyUsesTheTargetIdAndTreatsMissingAsNone()
+    {
+        assertEquals("42", ModuleMarkers.markerObjectKey(Long.valueOf(42L)));
+        assertEquals("43", ModuleMarkers.markerObjectKey(Long.valueOf(43L)));
+        assertNull(ModuleMarkers.markerObjectKey(Long.valueOf(-1L)));
+        assertNull(ModuleMarkers.markerObjectKey(null));
+        assertEquals("CommonModules/Error/Module.bsl", ModuleMarkers.markerObjectKey("CommonModules/Error/Module.bsl"));
+    }
 }

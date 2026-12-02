@@ -19,6 +19,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
 import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.dt.validation.marker.BmObjectMarker;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com._1c.g5.v8.dt.validation.marker.Marker;
 import com._1c.g5.v8.dt.validation.marker.MarkerFilter;
@@ -1139,6 +1140,25 @@ public final class ModuleMarkers
     }
 
     /**
+     * The identity text of a marker's target object for the whole-project diff key: the marker's own object id
+     * ({@code Marker.getMarkerObjectId()}), never the id of the object whose check raised it nor the shared top
+     * object. {@code BmObjectMarker.MISSING_BM_ID} (-1) and {@code null} mean "no identity": the entry then keeps the
+     * check + message key.
+     *
+     * @param markerObjectId the value of {@code getMarkerObjectId()}
+     * @return the identity text, or {@code null}
+     */
+    static String markerObjectKey(Object markerObjectId)
+    {
+        if (markerObjectId == null
+            || markerObjectId instanceof Long id && id.longValue() == BmObjectMarker.MISSING_BM_ID)
+        {
+            return null;
+        }
+        return String.valueOf(markerObjectId);
+    }
+
+    /**
      * The sentence the agent reads: finished with counts, or not confirmed with the re-check to run.
      *
      * @param report the report
@@ -1414,15 +1434,13 @@ public final class ModuleMarkers
             return entries;
         }
 
-        /** @return the BM id of the object the marker is about, as text; {@code null} when it has none */
+        /**
+         * @return the id of the object the marker stands on (its target, not the object whose check raised it, and
+         *     not the shared top object of several children), as text; {@code null} when it has none
+         */
         private String objectIdOf(Marker marker)
         {
-            Object id = marker.getSourceObjectId();
-            if (id == null)
-            {
-                id = marker.getTopObjectId();
-            }
-            return id == null ? null : String.valueOf(id);
+            return markerObjectKey(marker.getMarkerObjectId());
         }
 
         @Override
