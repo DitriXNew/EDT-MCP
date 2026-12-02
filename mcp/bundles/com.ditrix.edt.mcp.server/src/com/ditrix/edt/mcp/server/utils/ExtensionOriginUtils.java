@@ -311,16 +311,35 @@ public final class ExtensionOriginUtils
      */
     public static DeclaredBaseProject readDeclaredBaseProject(IProject project)
     {
+        return readDeclaredBase(project).state();
+    }
+
+    /** What {@link #readDeclaredBase(IProject)} read: the answer and, when a base is declared, its name. */
+    public record DeclaredBase(DeclaredBaseProject state, String name)
+    {
+        static final DeclaredBase UNREADABLE = new DeclaredBase(DeclaredBaseProject.UNREADABLE, null);
+    }
+
+    /**
+     * {@link #readDeclaredBaseProject(IProject)} together with the declared name, from the same guarded read: a
+     * caller that compares the name must not take a manifest it could not read for one that declares no base,
+     * which is what {@link #declaredBaseProjectName(IProject)} (a name for a message) answers for both.
+     *
+     * @param project the workspace project (may be {@code null})
+     * @return the state and, for {@link DeclaredBaseProject#DECLARED}, the trimmed name; never {@code null}
+     */
+    public static DeclaredBase readDeclaredBase(IProject project)
+    {
         if (project == null)
         {
-            return DeclaredBaseProject.UNREADABLE;
+            return DeclaredBase.UNREADABLE;
         }
         try
         {
             IFile manifestFile = project.getFile(ProjectManifest.DT_PROJECT_MANIFEST);
             if (manifestFile == null || !manifestFile.exists())
             {
-                return DeclaredBaseProject.UNREADABLE;
+                return DeclaredBase.UNREADABLE;
             }
             // A manifest being rewritten (save, refresh, git checkout) can be read back truncated,
             // and a truncation that lands past the mandatory headers but before Base-Project parses
@@ -330,12 +349,12 @@ public final class ExtensionOriginUtils
             long stampBefore = manifestFile.getModificationStamp();
             if (stampBefore == IResource.NULL_STAMP)
             {
-                return DeclaredBaseProject.UNREADABLE;
+                return DeclaredBase.UNREADABLE;
             }
             Map<String, String> headers = parseManifest(manifestFile);
             if (manifestFile.getModificationStamp() != stampBefore)
             {
-                return DeclaredBaseProject.UNREADABLE;
+                return DeclaredBase.UNREADABLE;
             }
             // The workspace stamp only moves for a workspace-mediated write. A rewrite performed
             // OUTSIDE Eclipse (a checkout, an external editor) is invisible to it until a refresh,
@@ -346,9 +365,11 @@ public final class ExtensionOriginUtils
             // additionally requires the project to have SETTLED before it acts on NONE.
             if (headers == null || !headers.equals(parseManifest(manifestFile)))
             {
-                return DeclaredBaseProject.UNREADABLE;
+                return DeclaredBase.UNREADABLE;
             }
-            return classifyManifest(headers);
+            DeclaredBaseProject state = classifyManifest(headers);
+            return new DeclaredBase(state,
+                state == DeclaredBaseProject.DECLARED ? declaredBaseProjectName(headers) : null);
         }
         catch (Exception e)
         {
@@ -357,7 +378,7 @@ public final class ExtensionOriginUtils
             // cheerful default - UNREADABLE is what callers treat as "not proven".
             Activator.logError("Error reading project manifest for: " //$NON-NLS-1$
                 + project.getName(), e);
-            return DeclaredBaseProject.UNREADABLE;
+            return DeclaredBase.UNREADABLE;
         }
     }
 

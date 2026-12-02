@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -111,6 +112,29 @@ public class ExtensionOriginUtilsTest
         assertEquals(ExtensionOriginUtils.DeclaredBaseProject.DECLARED,
             ExtensionOriginUtils.readDeclaredBaseProject(projectWithManifest(
                 "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nBase-Project: Base\n"))); //$NON-NLS-1$
+    }
+
+    /** The name comes from the same guarded read, and a manifest that was not read names nothing - not "no base". */
+    @Test
+    public void declaredBaseIsReadWithItsNameAndAFailedReadIsNotNoBase() throws Exception
+    {
+        ExtensionOriginUtils.DeclaredBase declared = ExtensionOriginUtils.readDeclaredBase(projectWithManifest(
+            "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\nBase-Project:  Base \n")); //$NON-NLS-1$
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.DECLARED, declared.state());
+        assertEquals("Base", declared.name()); //$NON-NLS-1$
+
+        ExtensionOriginUtils.DeclaredBase none = ExtensionOriginUtils.readDeclaredBase(projectWithManifest(
+            "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n")); //$NON-NLS-1$
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.NONE, none.state());
+        assertNull(none.name());
+
+        // truncated before the mandatory headers: unreadable, although it parses into "no Base-Project"
+        ExtensionOriginUtils.DeclaredBase truncated = ExtensionOriginUtils.readDeclaredBase(projectWithManifest(
+            "Manifest-Version: 1.0\n")); //$NON-NLS-1$
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE, truncated.state());
+        assertNull(truncated.name());
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE,
+            ExtensionOriginUtils.readDeclaredBase(null).state());
     }
 
     /**

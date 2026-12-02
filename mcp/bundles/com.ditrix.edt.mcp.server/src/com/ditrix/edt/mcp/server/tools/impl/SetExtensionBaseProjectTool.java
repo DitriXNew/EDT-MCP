@@ -23,7 +23,9 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.Path;
 
 import com._1c.g5.v8.dt.core.platform.IConfigurationProject;
+import com._1c.g5.v8.dt.core.platform.IDependentProject;
 import com._1c.g5.v8.dt.core.platform.IExtensionProject;
+import com._1c.g5.v8.dt.core.platform.IExtensionProjectManager;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.HostKind;
@@ -72,10 +74,19 @@ import com.e1c.g5.dt.applications.IApplication;
  * and base changes of these projects until the job ends (restarting EDT ends a job that never does). Not
  * covered: a restart still pending when the restart budget runs out, which the answer reports as pending.
  *
- * <p><b>How a failure is labelled</b> follows from how far {@code setParent} got ({@code Progress}):
- * not called - a plain error, nothing was changed; called but not ended - the outcome is unknown, the change
- * may still apply; ended - never unknown again: a plain error only when the manifest and the runtime base were
- * both read back equal to what they were, otherwise {@code mutationCommitted}, whatever fails afterwards.
+ * <p><b>How a failure is labelled</b> follows from what is known about EDT's own {@code setParent}
+ * ({@link SetParentCall}), and from nothing else - not from where an exception was caught, not from how the wait
+ * for the job ended. The job records that it is about to call the manager and that the manager returned, right
+ * around that one call; a caller that stops waiting revokes a call that has not entered the manager, so that it
+ * never will. Hence three cases:
+ * <ul>
+ * <li>the manager was not entered (the job could not be scheduled, was cancelled or revoked before it got there,
+ * or failed while resolving the projects) - a plain error, nothing was changed;</li>
+ * <li>entered, not returned - {@code mutationOutcomeUnknown}, the change may still apply;</li>
+ * <li>returned - never unknown again: success, or {@code mutationCommitted}; a plain error only when it raised
+ * AND the manifest and the runtime base were both read back, and both equal what they were. A reading that
+ * failed proves nothing ({@link BaseReading}): it is not "no base".</li>
+ * </ul>
  */
 public class SetExtensionBaseProjectTool implements IMcpTool
 {
@@ -293,13 +304,144 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         }
     }
 
-    /** How a bounded {@code setParent} call ended. */
-    record JobOutcome(BoundedJob.Outcome outcome, String failure)
+    /**
+     * One reading of a base project: the name (null when the manifest declares none, or EDT resolves none), or
+     * why it could not be read. A reading that failed is not "none": it equals nothing, so it can neither show
+     * that the base is unchanged nor that it is the requested one.
+     */
+    record BaseReading(String name, String unavailable)
     {
-        boolean succeeded()
+        static BaseReading of(String name)
         {
-            return outcome == BoundedJob.Outcome.COMPLETED && failure == null;
+            return new BaseReading(name, null);
         }
+
+        static BaseReading unavailable(String reason)
+        {
+            return new BaseReading(null, reason == null || reason.isBlank() ? "no reason given" : reason); //$NON-NLS-1$
+        }
+
+        boolean known()
+        {
+            return unavailable == null;
+        }
+
+        /** Whether the base was read and is {@code expected} (null = none). */
+        boolean is(String expected)
+        {
+            return known() && Objects.equals(name, expected);
+        }
+    }
+
+    /**
+     * What is known about one call of EDT's {@code setParent}: the only evidence a failure is labelled by.
+     *
+     * <p>Written by the job right around the manager call ({@link #enter()} before it, {@link #returned} after
+     * it), read by the caller. {@link #revoke()} and {@link #enter()} exclude each other: once a caller that
+     * stopped waiting has revoked the call, the job cannot enter the manager any more, however late it runs.
+     * So "not entered" is a fact about the past AND the future, and it does not depend on when EDT reports the
+     * job done.
+     */
+    static final class SetParentCall
+    {
+        private enum Stage
+        {
+            /** The manager has not been called; it still can be. */
+            NOT_ENTERED,
+            /** The manager was not called and never will be. */
+            REVOKED,
+            /** The manager was called and has not returned. */
+            ENTERED,
+            /** The manager returned or raised. */
+            RETURNED
+        }
+
+        private final java.util.concurrent.atomic.AtomicReference<Stage> stage =
+            new java.util.concurrent.atomic.AtomicReference<>(Stage.NOT_ENTERED);
+        private volatile boolean failed;
+        private volatile String failure;
+        private volatile BoundedJob.Outcome wait;
+
+        /**
+         * The job, immediately before it calls the manager.
+         *
+         * @return false when the call was revoked: the manager must not be called
+         */
+        boolean enter()
+        {
+            return stage.compareAndSet(Stage.NOT_ENTERED, Stage.ENTERED);
+        }
+
+        /** The job, immediately after the manager returned ({@code raised} null) or raised. */
+        void returned(Throwable raised)
+        {
+            if (raised != null)
+            {
+                failure = PlatformFailures.describe(raised);
+                failed = true;
+            }
+            stage.set(Stage.RETURNED);
+        }
+
+        /** Why the manager was not reached (the job was not scheduled, or failed before the call). */
+        void notReached(Throwable why)
+        {
+            failure = PlatformFailures.describe(why);
+        }
+
+        /**
+         * The caller, when it stops waiting: a call that has not entered the manager must not enter it later.
+         *
+         * @return true when the manager was not entered and now never will be
+         */
+        boolean revoke()
+        {
+            stage.compareAndSet(Stage.NOT_ENTERED, Stage.REVOKED);
+            return stage.get() == Stage.REVOKED;
+        }
+
+        /** Whether the manager call has ended (returned or raised). */
+        boolean hasReturned()
+        {
+            return stage.get() == Stage.RETURNED;
+        }
+
+        /** Whether the manager call ended by raising; meaningful once {@link #hasReturned()}. */
+        boolean failed()
+        {
+            return failed;
+        }
+
+        /** What the manager raised, or why it was not reached; null when neither. */
+        String failure()
+        {
+            return failure;
+        }
+
+        /** How the bounded wait for the job ended; null when the job was never handed to the scheduler. */
+        BoundedJob.Outcome waitOutcome()
+        {
+            return wait;
+        }
+
+        void waited(BoundedJob.Outcome outcome)
+        {
+            wait = outcome;
+        }
+    }
+
+    /** The manager call of one {@code setParent}, as {@link SetParentPreparation} resolved it. */
+    @FunctionalInterface
+    interface ManagerCall
+    {
+        void invoke(org.eclipse.core.runtime.IProgressMonitor monitor) throws Exception; // NOSONAR platform code
+    }
+
+    /** What a {@code setParent} job does before it may call the manager; a failure here changed nothing. */
+    @FunctionalInterface
+    interface SetParentPreparation
+    {
+        ManagerCall prepare() throws Exception; // NOSONAR platform code
     }
 
     /** The waits of one restart; prepared BEFORE the change so no event is missed. */
@@ -334,11 +476,11 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         /** Refusal when the base is missing, closed, not loaded or not a configuration, else null. */
         String baseRefusal(String base);
 
-        /** The base EDT resolves for the extension, or null. */
-        String runtimeBase(String extension);
+        /** The base EDT resolves for the extension; unavailable when EDT could not be asked. */
+        BaseReading runtimeBase(String extension);
 
-        /** The Base-Project declared in DT-INF/PROJECT.PMF, or null. */
-        String declaredBase(String extension);
+        /** The Base-Project declared in DT-INF/PROJECT.PMF; unavailable when the manifest could not be read. */
+        BaseReading declaredBase(String extension);
 
         /**
          * The bytes of DT-INF/PROJECT.PMF as they are on disk now, or null when the file cannot be read (the
@@ -376,13 +518,17 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         Restart prepareRestart(String extension);
 
         /**
-         * Runs {@code setParent(extension, base)} in a bounded job.
+         * Runs {@code setParent(extension, base)} in a bounded job and stops waiting after {@code timeoutMs}.
+         * How far the call got is told by {@code call} alone; the method's own return or exception decides
+         * nothing.
          *
-         * @param ended run exactly once, when the job has ended and can change nothing any more: before this
-         *     method returns when its wait proved that, otherwise later, when EDT reports the job done. It is
-         *     also run when the job could not be started at all.
+         * @param call records the manager call itself: entered right before it, returned right after it; when
+         *     the wait ends without the manager having been entered, the call is revoked
+         * @param ended run exactly once, when the job can change nothing any more: before this method returns
+         *     when the job has ended, was revoked or could not be started at all; otherwise later, when EDT
+         *     reports the job done
          */
-        JobOutcome setParent(String extension, String base, long timeoutMs, Runnable ended);
+        void setParent(String extension, String base, long timeoutMs, SetParentCall call, Runnable ended);
 
         boolean isStarted(String extension);
 
@@ -488,8 +634,16 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         {
             return new Checked(refuse(refusal), null);
         }
-        String runtime = platform.runtimeBase(extension);
-        String declared = platform.declaredBase(extension);
+        BaseReading runtimeRead = platform.runtimeBase(extension);
+        BaseReading declaredRead = platform.declaredBase(extension);
+        if (!runtimeRead.known() || !declaredRead.known())
+        {
+            // Nothing is decided on a base that was not read: the snapshot a failure is later compared with
+            // has to be what the project really had, and a failed reading is not "no base".
+            return new Checked(refuse(unreadBaseRefusal(extension, declaredRead, runtimeRead)), null);
+        }
+        String runtime = runtimeRead.name();
+        String declared = declaredRead.name();
         boolean runtimeIsNew = base.equals(runtime);
         boolean declaredIsNew = base.equals(declared);
         if (runtimeIsNew && declaredIsNew)
@@ -528,6 +682,20 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             return new Checked(refuse(refusal), null);
         }
         return new Checked(null, new State(runtime, declared, false, warnings));
+    }
+
+    private static String unreadBaseRefusal(String extension, BaseReading declared, BaseReading runtime)
+    {
+        return "The current base project of '" + extension + "' could not be read: DT-INF/PROJECT.PMF declares " //$NON-NLS-1$ //$NON-NLS-2$
+            + quoted(declared) + ", EDT resolves " + quoted(runtime) + ". Retry when list_projects shows '" //$NON-NLS-1$ //$NON-NLS-2$
+            + extension + "' ready."; //$NON-NLS-1$
+    }
+
+    /** A reading for a message: {@code 'Name'}, {@code 'none'}, or that it could not be read and why. */
+    private static String quoted(BaseReading reading)
+    {
+        return reading.known() ? "'" + noneIfNull(reading.name()) + "'" //$NON-NLS-1$ //$NON-NLS-2$
+            : "unreadable (" + reading.unavailable() + ")"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static String runningJobRefusal(String job, String extension)
@@ -760,17 +928,17 @@ public class SetExtensionBaseProjectTool implements IMcpTool
 
     // --------------------------------------------------------------- apply
 
-    /** How far {@code setParent} got; it decides how a failure is labelled (see the class comment). */
-    private enum Progress
+    /** How one {@code setParent} call ended, by its evidence ({@link SetParentCall}). */
+    private enum CallEnd
     {
-        /** {@code setParent} was not called: nothing was changed. */
-        NOT_CALLED,
-        /** {@code setParent} was called and is not known to have ended: the change may still apply. */
-        CALLED,
-        /** {@code setParent} ended with a failure: the base is unchanged only if a read-back proves it. */
+        /** The manager was not called and never will be: nothing was changed. */
+        NOT_ENTERED,
+        /** The manager was called and has not returned: the change may still apply. */
+        RUNNING,
+        /** The manager raised: the base is unchanged only if a read-back proves it. */
         FAILED,
-        /** {@code setParent} ended without a failure: the base was changed. */
-        APPLIED
+        /** The manager returned: the base was changed. */
+        DONE
     }
 
     private static String apply(Request request, State state, Platform platform)
@@ -780,8 +948,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         String previous = state.previousBase();
         AppsView before = platform.applications(extension, true);
         long deadline = System.nanoTime() + request.restartBudgetMs() * 1_000_000L;
-        Progress progress = Progress.NOT_CALLED;
-        String failure = null;
+        SetParentCall call = new SetParentCall();
         try (Restart restart = platform.prepareRestart(extension))
         {
             if (restart == null)
@@ -803,49 +970,110 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                     return refuse(refusal);
                 }
                 byte[] manifestBefore = platform.manifestBytes(extension);
-                Runnable ended = gate.retain();
-                progress = Progress.CALLED;
-                JobOutcome job = platform.setParent(extension, base, SET_PARENT_TIMEOUT_MS, ended);
-                if (job.outcome() == BoundedJob.Outcome.COMPLETED)
+                switch (callSetParent(platform, extension, base, gate, call))
                 {
-                    // Recorded before the outcome is interpreted or compensated: the call has ended, so nothing
-                    // that fails from here on is an unknown outcome.
-                    failure = job.failure();
-                    progress = failure == null ? Progress.APPLIED : Progress.FAILED;
+                case NOT_ENTERED:
+                    return ToolResult.error("EDT did not start changing the base project of '" + extension + "': " //$NON-NLS-1$ //$NON-NLS-2$
+                        + whyNotEntered(call) + ". Nothing was changed; retry.").toJson(); //$NON-NLS-1$
+                case RUNNING:
+                    return unknownOutcome(extension, "EDT has not finished changing the base project of '" //$NON-NLS-1$
+                        + extension + "' (" + call.waitOutcome() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+                case FAILED:
+                    return compensate(call, extension, base, state, platform, gate);
+                case DONE:
+                default:
+                    return afterChange(request, state, before, previous, restart, deadline, platform,
+                        manifestBefore);
                 }
-                String notApplied = interpretSetParent(job, extension, base, state, platform, gate);
-                if (notApplied != null)
-                {
-                    return notApplied;
-                }
-                return afterChange(request, state, before, previous, restart, deadline, platform, manifestBefore);
             }
         }
         catch (RuntimeException e)
         {
             Activator.logError("Error in " + NAME, e); //$NON-NLS-1$
             String reason = PlatformFailures.describe(e);
-            switch (progress)
+            // Labelled by what is known about the call, not by where the exception came from. Revoking first
+            // makes "not entered" final: a job that is still queued can no longer call the manager.
+            if (call.revoke())
             {
-            case NOT_CALLED:
                 return refuse("Could not start the base project change of '" + extension + "': " + reason + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            case APPLIED:
-                return ToolResult.errorAfterMutation("The base project of '" + extension + "' was changed to '" //$NON-NLS-1$ //$NON-NLS-2$
-                    + base + "', but a later step failed unexpectedly: " + reason //$NON-NLS-1$
-                    + ". Check list_projects and get_project_errors for '" + extension //$NON-NLS-1$
-                    + "'; do not call " + NAME + " again until it is ready.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
-            case FAILED:
-                return ToolResult.errorAfterMutation("EDT failed while changing the base project of '" + extension //$NON-NLS-1$
-                    + "' to '" + base + "' (" + failure + "), and reading the result back or restoring the old " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "base failed unexpectedly: " + reason + ". Treat the base project as changed: check " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "list_projects and DT-INF/PROJECT.PMF of '" + extension + "' before calling again.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
-            case CALLED:
-            default:
-                return ToolResult.errorWithUnknownMutationOutcome("The base project change of '" + extension //$NON-NLS-1$
-                    + "' failed unexpectedly: " + reason + ". The change may still have been " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "applied; check list_projects and DT-INF/PROJECT.PMF before calling again.").toJson(); //$NON-NLS-1$
             }
+            if (!call.hasReturned())
+            {
+                return unknownOutcome(extension, "The base project change of '" + extension //$NON-NLS-1$
+                    + "' failed unexpectedly while EDT was applying it: " + reason); //$NON-NLS-1$
+            }
+            if (call.failed())
+            {
+                return ToolResult.errorAfterMutation("EDT failed while changing the base project of '" + extension //$NON-NLS-1$
+                    + "' to '" + base + "' (" + call.failure() + "), and reading the result back or restoring " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "the old base failed unexpectedly: " + reason + ". Treat the base project as changed: check " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "list_projects and DT-INF/PROJECT.PMF of '" + extension + "' before calling again.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            return ToolResult.errorAfterMutation("The base project of '" + extension + "' was changed to '" //$NON-NLS-1$ //$NON-NLS-2$
+                + base + "', but a later step failed unexpectedly: " + reason //$NON-NLS-1$
+                + ". Check list_projects and get_project_errors for '" + extension //$NON-NLS-1$
+                + "'; do not call " + NAME + " again until it is ready.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
+    }
+
+    /**
+     * Runs one {@code setParent} under one more hold of the gate and reads how far it got from {@code call}.
+     * The job gives the hold back when it can change nothing any more; a call that was revoked before the
+     * manager was entered never can, so its hold is given back here whatever the platform did.
+     */
+    private static CallEnd callSetParent(Platform platform, String extension, String base, UpdateGate gate,
+        SetParentCall call)
+    {
+        Runnable ended = gate.retain();
+        try
+        {
+            platform.setParent(extension, base, SET_PARENT_TIMEOUT_MS, call, ended);
+        }
+        catch (RuntimeException e)
+        {
+            if (call.revoke())
+            {
+                ended.run();
+            }
+            throw e;
+        }
+        if (call.revoke())
+        {
+            ended.run();
+            return CallEnd.NOT_ENTERED;
+        }
+        if (!call.hasReturned())
+        {
+            // The job keeps its hold on the reservation until it ends, so nothing publishes under a late change.
+            return CallEnd.RUNNING;
+        }
+        return call.failed() ? CallEnd.FAILED : CallEnd.DONE;
+    }
+
+    /** Why the manager was never called, for a message. */
+    private static String whyNotEntered(SetParentCall call)
+    {
+        if (call.failure() != null)
+        {
+            return call.failure();
+        }
+        BoundedJob.Outcome wait = call.waitOutcome();
+        if (wait == BoundedJob.Outcome.TIMED_OUT || wait == BoundedJob.Outcome.TIMED_OUT_BEFORE_START)
+        {
+            return "it did not start within " + SET_PARENT_TIMEOUT_MS / 1000 + " seconds (EDT is busy)"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (wait == BoundedJob.Outcome.INTERRUPTED)
+        {
+            return "the call was interrupted before it started"; //$NON-NLS-1$
+        }
+        return "EDT's job manager did not run it (it is suspended, or the job was cancelled)"; //$NON-NLS-1$
+    }
+
+    private static String unknownOutcome(String extension, String what)
+    {
+        return ToolResult.errorWithUnknownMutationOutcome(what + ". The change may still apply. Until EDT ends " //$NON-NLS-1$
+            + "it, update_database, launches and other base changes of these projects are refused. Check " //$NON-NLS-1$
+            + "list_projects and DT-INF/PROJECT.PMF of '" + extension + "' before calling again.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** Why the reservation was not given, or null when the gate is held. */
@@ -877,101 +1105,75 @@ public class SetExtensionBaseProjectTool implements IMcpTool
      */
     private static String baseMovedRefusal(State state, String extension, Platform platform)
     {
-        String runtimeNow = platform.runtimeBase(extension);
-        String declaredNow = platform.declaredBase(extension);
-        if (Objects.equals(runtimeNow, state.runtimeBase()) && Objects.equals(declaredNow, state.declaredBase()))
+        BaseReading runtimeNow = platform.runtimeBase(extension);
+        BaseReading declaredNow = platform.declaredBase(extension);
+        if (runtimeNow.is(state.runtimeBase()) && declaredNow.is(state.declaredBase()))
         {
             return null;
         }
-        return "The base project of '" + extension + "' changed while this call was being prepared: " //$NON-NLS-1$ //$NON-NLS-2$
-            + "DT-INF/PROJECT.PMF declares '" + noneIfNull(declaredNow) + "', EDT resolves '" //$NON-NLS-1$ //$NON-NLS-2$
-            + noneIfNull(runtimeNow) + "'. Preview again, then retry."; //$NON-NLS-1$
-    }
-
-    /** The error JSON when {@code setParent} did not end cleanly, or null when it did. */
-    private static String interpretSetParent(JobOutcome job, String extension, String base, State state,
-        Platform platform, UpdateGate gate)
-    {
-        switch (job.outcome())
+        if (!runtimeNow.known() || !declaredNow.known())
         {
-        case COMPLETED:
-            if (job.failure() == null)
-            {
-                return null;
-            }
-            return compensate(job, extension, base, state, platform, gate);
-        case TIMED_OUT_BEFORE_START:
-            return ToolResult.error("The base project change of '" + extension + "' did not start within " //$NON-NLS-1$ //$NON-NLS-2$
-                + SET_PARENT_TIMEOUT_MS / 1000 + " seconds (EDT's job scheduler is saturated), so nothing was " //$NON-NLS-1$
-                + "changed. Retry when EDT is less busy.").toJson(); //$NON-NLS-1$
-        case TIMED_OUT:
-        case INTERRUPTED:
-        case NOT_RUN:
-        default:
-            // The job keeps its hold on the reservation until it ends, so nothing publishes under a late change.
-            return ToolResult.errorWithUnknownMutationOutcome("The base project change of '" + extension //$NON-NLS-1$
-                + "' ended without a verified result (" + job.outcome() + "); the change may still apply. " //$NON-NLS-1$ //$NON-NLS-2$
-                + "Until EDT ends it, update_database, launches and other base changes of these projects are " //$NON-NLS-1$
-                + "refused. Check list_projects and DT-INF/PROJECT.PMF of '" + extension //$NON-NLS-1$
-                + "' before calling again.").toJson(); //$NON-NLS-1$
+            return unreadBaseRefusal(extension, declaredNow, runtimeNow);
         }
+        return "The base project of '" + extension + "' changed while this call was being prepared: " //$NON-NLS-1$ //$NON-NLS-2$
+            + "DT-INF/PROJECT.PMF declares " + quoted(declaredNow) + ", EDT resolves " + quoted(runtimeNow) //$NON-NLS-1$ //$NON-NLS-2$
+            + ". Preview again, then retry."; //$NON-NLS-1$
     }
 
     /**
-     * {@code setParent} ended with a failure: a plain error when both the manifest and the runtime base still
-     * read as before, otherwise the old base is restored and every answer is a committed one.
+     * The manager raised: a plain error when the manifest and the runtime base were both read back and both are
+     * what they were; otherwise the old base is restored and every answer is a committed one.
      */
-    private static String compensate(JobOutcome job, String extension, String base, State state,
+    private static String compensate(SetParentCall call, String extension, String base, State state,
         Platform platform, UpdateGate gate)
     {
-        String runtimeNow = platform.runtimeBase(extension);
-        String declaredNow = platform.declaredBase(extension);
-        if (Objects.equals(runtimeNow, state.runtimeBase()) && Objects.equals(declaredNow, state.declaredBase()))
+        BaseReading runtimeNow = platform.runtimeBase(extension);
+        BaseReading declaredNow = platform.declaredBase(extension);
+        // A reading that failed is not "none": it cannot show that the base is what it was.
+        if (runtimeNow.is(state.runtimeBase()) && declaredNow.is(state.declaredBase()))
         {
             return ToolResult.error("EDT could not change the base project of '" + extension + "' to '" + base //$NON-NLS-1$ //$NON-NLS-2$
-                + "': " + job.failure() + ". The base project is unchanged.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+                + "': " + call.failure() + ". The base project is unchanged.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
         String old = state.previousBase();
         String failed = "EDT failed while changing the base project of '" + extension + "' to '" + base + "' (" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + job.failure() + ")"; //$NON-NLS-1$
+            + call.failure() + ")"; //$NON-NLS-1$
+        String left = runtimeNow.known() && declaredNow.known() ? " and left it half-changed" //$NON-NLS-1$
+            : " and what it left could not be read back"; //$NON-NLS-1$
         String advice = " Close and reopen '" + extension + "' in EDT, then check DT-INF/PROJECT.PMF."; //$NON-NLS-1$ //$NON-NLS-2$
         if (old == null || platform.baseRefusal(old) != null)
         {
-            return ToolResult.errorAfterMutation(failed + " and left it half-changed: DT-INF/PROJECT.PMF declares '" //$NON-NLS-1$
-                + noneIfNull(declaredNow) + "', EDT resolves '" + noneIfNull(runtimeNow) //$NON-NLS-1$
-                + "'; the old base is not available to restore." + advice).toJson(); //$NON-NLS-1$
+            return ToolResult.errorAfterMutation(failed + left + ": DT-INF/PROJECT.PMF declares " //$NON-NLS-1$
+                + quoted(declaredNow) + ", EDT resolves " + quoted(runtimeNow) //$NON-NLS-1$
+                + "; the old base is not available to restore." + advice).toJson(); //$NON-NLS-1$
         }
-        JobOutcome back = platform.setParent(extension, old, SET_PARENT_TIMEOUT_MS, gate.retain());
-        switch (back.outcome())
+        SetParentCall back = new SetParentCall();
+        switch (callSetParent(platform, extension, old, gate, back))
         {
-        case COMPLETED:
-            if (back.failure() != null)
-            {
-                return ToolResult.errorAfterMutation(failed + " and restoring '" + old + "' failed as well (" //$NON-NLS-1$ //$NON-NLS-2$
-                    + back.failure() + ")." + advice).toJson(); //$NON-NLS-1$
-            }
-            // A completed call is not proof: it can be a no-op on one representation. Read both back.
-            String runtimeBack = platform.runtimeBase(extension);
-            String declaredBack = platform.declaredBase(extension);
-            if (!old.equals(runtimeBack) || !old.equals(declaredBack))
+        case DONE:
+            // A returned call is not proof: it can be a no-op on one representation. Read both back.
+            BaseReading runtimeBack = platform.runtimeBase(extension);
+            BaseReading declaredBack = platform.declaredBase(extension);
+            if (!runtimeBack.is(old) || !declaredBack.is(old))
             {
                 return ToolResult.errorAfterMutation(failed + " and restoring '" + old //$NON-NLS-1$
-                    + "' could not be verified: DT-INF/PROJECT.PMF declares '" + noneIfNull(declaredBack) //$NON-NLS-1$
-                    + "', EDT resolves '" + noneIfNull(runtimeBack) + "'." + advice).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+                    + "' could not be verified: DT-INF/PROJECT.PMF declares " + quoted(declaredBack) //$NON-NLS-1$
+                    + ", EDT resolves " + quoted(runtimeBack) + "." + advice).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
             }
             return ToolResult.errorAfterMutation(failed + "; the base was restored to '" + old //$NON-NLS-1$
                 + "' and the project restarts. Wait for list_projects to show '" + extension //$NON-NLS-1$
                 + "' ready, then check it.").toJson(); //$NON-NLS-1$
-        case TIMED_OUT_BEFORE_START:
-            return ToolResult.errorAfterMutation(failed + " and left it half-changed; restoring '" + old //$NON-NLS-1$
-                + "' did not start within " + SET_PARENT_TIMEOUT_MS / 1000 + " seconds." + advice).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
-        case TIMED_OUT:
-        case INTERRUPTED:
-        case NOT_RUN:
+        case FAILED:
+            return ToolResult.errorAfterMutation(failed + " and restoring '" + old + "' failed as well (" //$NON-NLS-1$ //$NON-NLS-2$
+                + back.failure() + ")." + advice).toJson(); //$NON-NLS-1$
+        case NOT_ENTERED:
+            return ToolResult.errorAfterMutation(failed + left + "; restoring '" + old //$NON-NLS-1$
+                + "' did not start (" + whyNotEntered(back) + ")." + advice).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        case RUNNING:
         default:
             // The restoring job keeps its hold on the reservation until it ends, like the change itself would.
-            return ToolResult.errorAfterMutation(failed + " and left it half-changed; restoring '" + old //$NON-NLS-1$
-                + "' ended without a verified result (" + back.outcome() + ") and may still apply. Do not call " //$NON-NLS-1$
+            return ToolResult.errorAfterMutation(failed + left + "; restoring '" + old //$NON-NLS-1$
+                + "' has not ended (" + back.waitOutcome() + ") and may still apply. Do not call " //$NON-NLS-1$
                 + NAME + " again until list_projects shows '" + extension + "' ready; then check " //$NON-NLS-1$ //$NON-NLS-2$
                 + "DT-INF/PROJECT.PMF.").toJson(); //$NON-NLS-1$
         }
@@ -1003,17 +1205,17 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                 + "', but EDT's restart of the project failed: " + restart.failure() + ". Run clean_project on '" //$NON-NLS-1$ //$NON-NLS-2$
                 + extension + "' and check list_projects.").toJson(); //$NON-NLS-1$
         }
-        String declared = platform.declaredBase(extension);
+        BaseReading declared = platform.declaredBase(extension);
         boolean settled = restarted && jobsDone && started && derived;
-        if (!base.equals(declared))
+        if (!declared.is(base))
         {
             return readBackError(extension, base, declared, platform.runtimeBase(extension));
         }
-        String runtime = platform.runtimeBase(extension);
+        BaseReading runtime = platform.runtimeBase(extension);
         // Nothing is restarting any more (no restart job, context started) yet EDT still resolves another base:
         // no restart is left to apply the manifest, so this is a disagreement, not a pending restart.
         boolean idle = jobsDone && started;
-        if ((settled || idle) && !base.equals(runtime))
+        if ((settled || idle) && !runtime.is(base))
         {
             return readBackError(extension, base, declared, runtime);
         }
@@ -1021,7 +1223,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
             .put(McpKeys.PROJECT, extension)
             .put("previousBase", previous) //$NON-NLS-1$
             .put("baseProject", base) //$NON-NLS-1$
-            .put("manifestBase", declared) //$NON-NLS-1$
+            .put("manifestBase", declared.name()) //$NON-NLS-1$
             .put("restart", settled ? "completed" : PENDING); //$NON-NLS-1$ //$NON-NLS-2$
         List<String> warnings = new ArrayList<>(state.warnings());
         if (settled)
@@ -1064,41 +1266,88 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         return result.toJson();
     }
 
-    private static String readBackError(String extension, String base, String declared, String runtime)
+    private static String readBackError(String extension, String base, BaseReading declared, BaseReading runtime)
     {
         return ToolResult.errorAfterMutation("EDT did not settle on the requested base project for '" + extension //$NON-NLS-1$
-            + "': requested '" + base + "', DT-INF/PROJECT.PMF declares '" + (declared == null ? "none" : declared) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + "', EDT resolves '" + (runtime == null ? "none" : runtime) + "'. Check list_projects and " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "': requested '" + base + "', DT-INF/PROJECT.PMF declares " + quoted(declared) //$NON-NLS-1$ //$NON-NLS-2$
+            + ", EDT resolves " + quoted(runtime) + ". Check list_projects and " //$NON-NLS-1$ //$NON-NLS-2$
             + "get_project_errors; call " + NAME + " again to retry or to restore the old base.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
-     * Runs the {@code setParent} work in a bounded job and gives {@code ended} back only when that job can
-     * change nothing any more.
+     * Runs one {@code setParent} in a bounded job: records in {@code call} how far it got, and gives
+     * {@code ended} back only when the job can change nothing any more.
      *
-     * <p>{@link BoundedJob.Outcome#COMPLETED} proves the job is over, and so does an exception out of the
-     * bounded run (it is raised only for a job that ended or was never scheduled): {@code ended} runs before
-     * this method returns. After any other outcome the job may still run - it timed out or was interrupted
-     * while running, or a suspended job manager still holds it - so {@code ended} waits for the job's terminal
-     * notification, with no time cap (see the class comment for why).
+     * <p>The job first prepares (resolves the projects and the manager) and only then enters the manager, with
+     * {@link SetParentCall#enter()} immediately before the call and {@link SetParentCall#returned} immediately
+     * after it. A failure of the preparation, of the scheduling, or a wait that ends before the manager was
+     * entered therefore leaves the call "not entered" - and {@link SetParentCall#revoke()} makes that final, so
+     * a job a suspended job manager still holds does nothing when it runs at last.
+     *
+     * <p>{@code ended} runs before this method returns when the job has ended
+     * ({@link BoundedJob.Outcome#COMPLETED}, or an exception out of the bounded run, raised only for a job that
+     * ended or was never scheduled) or was revoked. Otherwise the manager is running: {@code ended} waits for
+     * the job's terminal notification, with no time cap (see the class comment for why).
      *
      * @param scheduler what hands the job to the job manager; a test holds the job back with it
      */
-    static JobOutcome runSetParentJob(String jobName, long timeoutMs, BoundedJob.IBoundedWork work, Runnable ended,
-        BoundedJob.IJobScheduler scheduler)
+    static void runSetParentJob(String jobName, long timeoutMs, SetParentPreparation preparation, SetParentCall call,
+        Runnable ended, BoundedJob.IJobScheduler scheduler)
     {
         BoundedJob.DeferredCleanup hold = BoundedJob.DeferredCleanup.untilJobFinished(ended);
         BoundedJob.Result result = null;
         try
         {
-            result = BoundedJob.run(jobName, timeoutMs, work, hold::jobFinished, scheduler);
+            result = BoundedJob.run(jobName, timeoutMs, monitor -> enterManager(preparation, call, monitor),
+                hold::jobFinished, scheduler);
+            call.waited(result.getOutcome());
+        }
+        catch (RuntimeException e)
+        {
+            // The job was not handed to the scheduler: it has not run and it will not.
+            call.notReached(e);
         }
         finally
         {
-            hold.afterBoundedWait(BoundedJob.provablyEnded(result));
+            // Over when the job has ended, or when the manager can no longer be entered. An exception out of the
+            // bounded run proves neither by itself, so it is the evidence that decides here too.
+            hold.afterBoundedWait(result != null && BoundedJob.provablyEnded(result) || call.revoke());
         }
-        Throwable failure = result.getFailure();
-        return new JobOutcome(result.getOutcome(), failure == null ? null : PlatformFailures.describe(failure));
+    }
+
+    /** The body of the job: the preparation, then the manager call with its evidence right around it. */
+    private static void enterManager(SetParentPreparation preparation, SetParentCall call,
+        org.eclipse.core.runtime.IProgressMonitor monitor)
+    {
+        ManagerCall manager;
+        try
+        {
+            manager = preparation.prepare();
+        }
+        catch (Exception e) // NOSONAR whatever the preparation raises, the manager was not called
+        {
+            call.notReached(e);
+            return;
+        }
+        if (!call.enter())
+        {
+            return;
+        }
+        try
+        {
+            manager.invoke(monitor);
+            call.returned(null);
+        }
+        catch (Exception e) // NOSONAR the failure of the manager call is the outcome of the call
+        {
+            call.returned(e);
+        }
+        catch (Error e)
+        {
+            // Not a reportable outcome (BoundedJob rethrows it on the calling thread), but the call has ended.
+            call.returned(e);
+            throw e;
+        }
     }
 
     /** The gate of a reservation: a hold that releases it, or the reasons it was refused with. */
@@ -1184,16 +1433,48 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         }
 
         @Override
-        public String runtimeBase(String extension)
+        public BaseReading runtimeBase(String extension)
         {
-            IProject base = ExtensionOriginUtils.resolveBaseProject(ProjectContext.of(extension).project());
-            return base == null ? null : base.getName();
+            try
+            {
+                IV8Project v8 = ExtensionOriginUtils.resolveV8Project(ProjectContext.of(extension).project());
+                if (!(v8 instanceof IDependentProject))
+                {
+                    // Not loaded (it is restarting), or not what was checked: EDT was not asked about a base.
+                    return BaseReading.unavailable(v8 == null ? "EDT has not loaded the project" //$NON-NLS-1$
+                        : "EDT does not see the project as an extension"); //$NON-NLS-1$
+                }
+                IProject parent = ((IDependentProject)v8).getParentProject();
+                return BaseReading.of(parent == null ? null : parent.getName());
+            }
+            catch (RuntimeException e)
+            {
+                return BaseReading.unavailable(PlatformFailures.describe(e));
+            }
         }
 
         @Override
-        public String declaredBase(String extension)
+        public BaseReading declaredBase(String extension)
         {
-            return ExtensionOriginUtils.declaredBaseProjectName(ProjectContext.of(extension).project());
+            ExtensionOriginUtils.DeclaredBase read;
+            try
+            {
+                read = ExtensionOriginUtils.readDeclaredBase(ProjectContext.of(extension).project());
+            }
+            catch (RuntimeException e)
+            {
+                return BaseReading.unavailable(PlatformFailures.describe(e));
+            }
+            switch (read.state())
+            {
+            case DECLARED:
+                return BaseReading.of(read.name());
+            case NONE:
+                return BaseReading.of(null);
+            case UNREADABLE:
+            default:
+                return BaseReading.unavailable("the manifest is missing, incomplete or being rewritten"); //$NON-NLS-1$
+            }
         }
 
         @Override
@@ -1378,10 +1659,12 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         }
 
         @Override
-        public JobOutcome setParent(String extension, String base, long timeoutMs, Runnable ended)
+        public void setParent(String extension, String base, long timeoutMs, SetParentCall call, Runnable ended)
         {
-            return runSetParentJob(NAME + ": change the base project of " + extension, timeoutMs, //$NON-NLS-1$
-                monitor -> {
+            runSetParentJob(NAME + ": change the base project of " + extension, timeoutMs, //$NON-NLS-1$
+                () -> {
+                    // Everything the manager call needs is resolved here, before it: a failure up to this
+                    // point is one of a call that did not enter the manager.
                     IV8Project ext = ExtensionOriginUtils.resolveV8Project(ProjectContext.of(extension).project());
                     IV8Project parent = ExtensionOriginUtils.resolveV8Project(ProjectContext.of(base).project());
                     if (!(ext instanceof IExtensionProject) || !(parent instanceof IConfigurationProject))
@@ -1389,9 +1672,14 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                         throw new IllegalStateException("EDT has not loaded '" + extension + "' or '" + base //$NON-NLS-1$ //$NON-NLS-2$
                             + "' as an extension and a configuration project"); //$NON-NLS-1$
                     }
-                    Activator.getDefault().getExtensionProjectManager().setParent((IExtensionProject)ext,
-                        (IConfigurationProject)parent, monitor);
-                }, ended, McpJobs::schedule);
+                    IExtensionProjectManager manager = Activator.getDefault().getExtensionProjectManager();
+                    if (manager == null)
+                    {
+                        throw new IllegalStateException("EDT's extension project manager is not available"); //$NON-NLS-1$
+                    }
+                    return monitor -> manager.setParent((IExtensionProject)ext, (IConfigurationProject)parent,
+                        monitor);
+                }, call, ended, McpJobs::schedule);
         }
 
         @Override

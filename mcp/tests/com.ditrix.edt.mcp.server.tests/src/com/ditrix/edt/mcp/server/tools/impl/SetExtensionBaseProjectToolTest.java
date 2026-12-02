@@ -14,7 +14,8 @@ import java.util.Set;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.AppsView;
-import com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.JobOutcome;
+import com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.BaseReading;
+import com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.SetParentCall;
 import com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.Platform;
 import com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.Request;
 import com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.Restart;
@@ -35,6 +36,48 @@ public class SetExtensionBaseProjectToolTest
     private static final String OLD = "OldBase";
     private static final String NEW = "NewBase";
 
+    /** How far a faked {@code setParent} gets: what the job would have recorded around the manager call. */
+    private enum End
+    {
+        /** The manager returned. */
+        DONE,
+        /** The manager raised. */
+        FAILED,
+        /** The manager was entered and has not returned when the wait ended. */
+        RUNNING,
+        /** The manager was never entered (and the call is revoked). */
+        NOT_ENTERED
+    }
+
+    /** One faked {@code setParent}: how far it gets, what it raised (or why it never started), how the wait ended. */
+    private record JobOutcome(End end, String failure, BoundedJob.Outcome waitEnd)
+    {
+        static JobOutcome done()
+        {
+            return new JobOutcome(End.DONE, null, BoundedJob.Outcome.COMPLETED);
+        }
+
+        static JobOutcome failed(String failure)
+        {
+            return new JobOutcome(End.FAILED, failure, BoundedJob.Outcome.COMPLETED);
+        }
+
+        static JobOutcome running(BoundedJob.Outcome waitEnd)
+        {
+            return new JobOutcome(End.RUNNING, null, waitEnd);
+        }
+
+        static JobOutcome notEntered(BoundedJob.Outcome waitEnd, String why)
+        {
+            return new JobOutcome(End.NOT_ENTERED, why, waitEnd);
+        }
+
+        boolean succeeded()
+        {
+            return end == End.DONE;
+        }
+    }
+
     /** Hand-written fake that counts calls and keeps the order of the mutating ones. */
     private static class Fake implements Platform
     {
@@ -46,13 +89,16 @@ public class SetExtensionBaseProjectToolTest
         String oldBaseRefusal;
         String runtime = OLD;
         String declared = OLD;
+        /** Set = that reading fails with this reason (a failed reading is not "no base"). */
+        String runtimeUnreadable;
+        String declaredUnreadable;
         String notReady;
         String runningJob;
         String unsaved;
         boolean prepareFails;
         boolean reportFails;
-        JobOutcome first = new JobOutcome(BoundedJob.Outcome.COMPLETED, null);
-        JobOutcome second = new JobOutcome(BoundedJob.Outcome.COMPLETED, null);
+        JobOutcome first = JobOutcome.done();
+        JobOutcome second = JobOutcome.done();
         boolean applyOnFirst = true;
         boolean halfApply;
         boolean awaitRestartResult = true;
@@ -70,8 +116,14 @@ public class SetExtensionBaseProjectToolTest
         public String servicesRefusal() { return servicesRefusal; }
         public String extensionRefusal(String p) { return extensionRefusal; }
         public String baseRefusal(String b) { return NEW.equals(b) ? baseRefusal : OLD.equals(b) ? oldBaseRefusal : null; }
-        public String runtimeBase(String e) { return runtime; }
-        public String declaredBase(String e) { return declared; }
+        public BaseReading runtimeBase(String e)
+        {
+            return runtimeUnreadable != null ? BaseReading.unavailable(runtimeUnreadable) : BaseReading.of(runtime);
+        }
+        public BaseReading declaredBase(String e)
+        {
+            return declaredUnreadable != null ? BaseReading.unavailable(declaredUnreadable) : BaseReading.of(declared);
+        }
         public byte[] manifestBytes(String e)
         {
             return log.contains("setParent") ? manifestAfter : manifestBefore;
@@ -113,22 +165,33 @@ public class SetExtensionBaseProjectToolTest
             };
         }
 
-        public JobOutcome setParent(String e, String b, long t, Runnable ended)
+        public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
         {
             setParentCalls++;
             log.add("setParent");
             JobOutcome outcome = setParentCalls == 1 ? first : second;
-            // as production: a job that ended, or never ran and never will, gives its hold back before the call
-            // returns; one that may still run keeps it until EDT reports it done
-            if (outcome.outcome() == BoundedJob.Outcome.COMPLETED
-                || outcome.outcome() == BoundedJob.Outcome.TIMED_OUT_BEFORE_START)
+            call.waited(outcome.waitEnd());
+            // as production: the evidence is written around the manager call; a job that ended, or that never
+            // entered the manager and was revoked, gives its hold back before the call returns; one whose
+            // manager call is still running keeps it until EDT reports the job done
+            switch (outcome.end())
             {
+            case NOT_ENTERED:
+                if (outcome.failure() != null)
+                {
+                    call.notReached(new IllegalStateException(outcome.failure()));
+                }
+                call.revoke();
                 ended.run();
-            }
-            else
-            {
+                return;
+            case RUNNING:
+                call.enter();
                 unfinished.add(ended);
+                return;
+            default:
+                break;
             }
+            call.enter();
             if (setParentCalls == 1)
             {
                 if (applyOnFirst && first.succeeded())
@@ -141,14 +204,21 @@ public class SetExtensionBaseProjectToolTest
                     // half applied: manifest already changed
                     declared = b;
                 }
-                return first;
             }
-            if (second.succeeded())
+            else if (second.succeeded())
             {
                 runtime = b;
                 declared = b;
             }
-            return second;
+            managerReturns(b);
+            call.returned(outcome.end() == End.FAILED ? new IllegalStateException(outcome.failure()) : null);
+            ended.run();
+        }
+
+        /** A hook for a test: runs when the faked manager call is about to return or raise. */
+        void managerReturns(String base)
+        {
+            // nothing by default
         }
 
         public boolean isStarted(String e) { return started; }
@@ -414,7 +484,7 @@ public class SetExtensionBaseProjectToolTest
     public void setParentFailureWithNothingChangedIsAPlainError()
     {
         Fake f = new Fake();
-        f.first = new JobOutcome(BoundedJob.Outcome.COMPLETED, "boom");
+        f.first = JobOutcome.failed("boom");
         f.applyOnFirst = false;
         f.declared = OLD;
         String result = call(f, true);
@@ -428,7 +498,7 @@ public class SetExtensionBaseProjectToolTest
     public void partialSetParentIsCompensatedWithTheOldBase()
     {
         Fake f = new Fake();
-        f.first = new JobOutcome(BoundedJob.Outcome.COMPLETED, "disk full");
+        f.first = JobOutcome.failed("disk full");
         f.applyOnFirst = false;
         f.halfApply = true; // manifest changed, then the call raised
         String result = call(f, true);
@@ -459,7 +529,7 @@ public class SetExtensionBaseProjectToolTest
     /** setParent ended with a failure and half a change: a fake prepared for the compensation path. */
     private static <F extends Fake> F halfChanged(F f)
     {
-        f.first = new JobOutcome(BoundedJob.Outcome.COMPLETED, "disk full");
+        f.first = JobOutcome.failed("disk full");
         f.applyOnFirst = false;
         f.halfApply = true;
         return f;
@@ -470,7 +540,7 @@ public class SetExtensionBaseProjectToolTest
     {
         // setParent has ended and the read-back shows a change: whatever the restoring does, the change is known
         Fake f = halfChanged(new Fake());
-        f.second = new JobOutcome(BoundedJob.Outcome.COMPLETED, "again");
+        f.second = JobOutcome.failed("again");
         String result = call(f, true);
         assertCommittedNotUnknown(result);
         assertTrue(result, result.contains("reopen"));
@@ -485,7 +555,7 @@ public class SetExtensionBaseProjectToolTest
         assertEquals(1, f.setParentCalls);
 
         f = halfChanged(new Fake());
-        f.second = new JobOutcome(BoundedJob.Outcome.TIMED_OUT_BEFORE_START, null);
+        f.second = JobOutcome.notEntered(BoundedJob.Outcome.TIMED_OUT_BEFORE_START, null);
         result = call(f, true);
         assertCommittedNotUnknown(result);
         assertTrue(result, result.contains("did not start"));
@@ -499,7 +569,7 @@ public class SetExtensionBaseProjectToolTest
         Fake f = new Fake()
         {
             @Override
-            public String runtimeBase(String e)
+            public BaseReading runtimeBase(String e)
             {
                 if (log.contains("setParent"))
                 {
@@ -508,7 +578,7 @@ public class SetExtensionBaseProjectToolTest
                 return super.runtimeBase(e);
             }
         };
-        f.first = new JobOutcome(BoundedJob.Outcome.COMPLETED, "disk full");
+        f.first = JobOutcome.failed("disk full");
         f.applyOnFirst = false;
         String result = call(f, true);
         assertCommittedNotUnknown(result);
@@ -532,19 +602,18 @@ public class SetExtensionBaseProjectToolTest
         assertCommittedNotUnknown(result);
         assertTrue(result, result.contains("workspace locked"));
 
-        // the restoring setParent raises
+        // the restoring setParent raises without having entered the manager: the first change stays committed
         f = halfChanged(new Fake()
         {
             @Override
-            public JobOutcome setParent(String e, String b, long t, Runnable ended)
+            public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
             {
                 if (setParentCalls == 1)
                 {
                     setParentCalls++;
-                    ended.run();
                     throw new IllegalStateException("scheduler broke");
                 }
-                return super.setParent(e, b, t, ended);
+                super.setParent(e, b, t, call, ended);
             }
         });
         result = call(f, true);
@@ -558,7 +627,7 @@ public class SetExtensionBaseProjectToolTest
     {
         // both unchanged: plain
         Fake f = new Fake();
-        f.first = new JobOutcome(BoundedJob.Outcome.COMPLETED, "boom");
+        f.first = JobOutcome.failed("boom");
         f.applyOnFirst = false;
         String result = call(f, true);
         assertPlainError(result);
@@ -574,20 +643,148 @@ public class SetExtensionBaseProjectToolTest
         f = new Fake()
         {
             @Override
-            public JobOutcome setParent(String e, String b, long t, Runnable ended)
+            void managerReturns(String base)
             {
-                JobOutcome outcome = super.setParent(e, b, t, ended);
                 if (setParentCalls == 1)
                 {
-                    runtime = b;
+                    runtime = base;
                 }
-                return outcome;
             }
         };
-        f.first = new JobOutcome(BoundedJob.Outcome.COMPLETED, "boom");
+        f.first = JobOutcome.failed("boom");
         f.applyOnFirst = false;
         assertCommittedNotUnknown(call(f, true));
         assertEquals(2, f.setParentCalls);
+    }
+
+    /** A fake whose readings start to fail once the manager call of the first setParent has ended. */
+    private static Fake unreadableAfterTheCall(boolean runtimeFails, boolean declaredFails)
+    {
+        Fake f = new Fake()
+        {
+            @Override
+            void managerReturns(String base)
+            {
+                if (setParentCalls == 1)
+                {
+                    runtimeUnreadable = runtimeFails ? "EDT has not loaded the project" : null;
+                    declaredUnreadable = declaredFails ? "the manifest is being rewritten" : null;
+                }
+            }
+        };
+        f.first = JobOutcome.failed("boom");
+        f.applyOnFirst = false;
+        return f;
+    }
+
+    @Test
+    public void aReadBackThatFailedDoesNotProveTheBaseUnchanged()
+    {
+        // The extension had no base at all: every failed reading used to come back as null and so "equal" what
+        // it was. The manager was entered and raised; nothing shows the runtime base is what it was.
+        Fake f = unreadableAfterTheCall(true, false);
+        f.runtime = null;
+        f.declared = null;
+        String result = call(f, true);
+        assertCommittedNotUnknown(result);
+        assertFalse(result, result.contains("The base project is unchanged"));
+        assertTrue(result, result.contains("could not be read back"));
+        assertTrue(result, result.contains("EDT resolves unreadable (EDT has not loaded the project)"));
+        assertEquals("no old base to restore", 1, f.setParentCalls);
+
+        // the same for the manifest: an unreadable file is not a manifest that declares nothing
+        f = unreadableAfterTheCall(false, true);
+        f.runtime = null;
+        f.declared = null;
+        result = call(f, true);
+        assertCommittedNotUnknown(result);
+        assertTrue(result, result.contains("DT-INF/PROJECT.PMF declares unreadable (the manifest is being rewritten)"));
+
+        // with an old base the restoring is attempted, and its own read-back must be read, not assumed
+        f = unreadableAfterTheCall(true, false);
+        result = call(f, true);
+        assertCommittedNotUnknown(result);
+        assertEquals(2, f.setParentCalls);
+        assertFalse(result, result.contains("was restored"));
+        assertTrue(result, result.contains("could not be verified"));
+    }
+
+    @Test
+    public void theSnapshotABaseChangeStartsFromHasToBeRead()
+    {
+        // a reading that fails is refused before anything is changed, in the preview and in the confirmed call
+        for (boolean confirm : new boolean[] { false, true })
+        {
+            Fake f = new Fake();
+            f.runtimeUnreadable = "EDT has not loaded the project";
+            String result = call(f, confirm);
+            assertRefused(result, f.setParentCalls, "could not be read", "EDT resolves unreadable",
+                "Nothing was changed");
+            assertPlainError(result);
+
+            f = new Fake();
+            f.declaredUnreadable = "the manifest is missing, incomplete or being rewritten";
+            f.declared = null;
+            f.runtime = null;
+            result = call(f, confirm);
+            assertRefused(result, f.setParentCalls, "could not be read", "DT-INF/PROJECT.PMF declares unreadable");
+            assertFalse(f.log.contains("prepare"));
+        }
+        // no base at all is a reading, not a failure: the change goes on
+        Fake none = new Fake();
+        none.runtime = null;
+        none.declared = null;
+        JsonObject o = json(call(none, true));
+        assertTrue(o.toString(), o.get("success").getAsBoolean());
+        assertTrue(o.toString(), o.get("previousBase") == null || o.get("previousBase").isJsonNull());
+    }
+
+    @Test
+    public void aBaseThatCannotBeReadAgainUnderTheReservationIsRefused()
+    {
+        RacyFake f = new RacyFake()
+        {
+            @Override
+            public BaseReading declaredBase(String e)
+            {
+                return log.contains("reserve") ? BaseReading.unavailable("the manifest is being rewritten")
+                    : super.declaredBase(e);
+            }
+        };
+        String result = call(f, true);
+        assertRefused(result, f.setParentCalls, "could not be read", "Nothing was changed");
+        assertPlainError(result);
+        assertTrue(f.gateClosed);
+    }
+
+    @Test
+    public void aReadBackThatFailedAfterTheChangeIsACommittedError()
+    {
+        // the manifest cannot be read after a successful call
+        Fake f = new Fake()
+        {
+            @Override
+            void managerReturns(String base)
+            {
+                declaredUnreadable = "the manifest is being rewritten";
+            }
+        };
+        String result = call(f, true);
+        assertCommittedNotUnknown(result);
+        assertTrue(result, result.contains("did not settle") && result.contains("declares unreadable"));
+
+        // the restart is over and EDT cannot be asked which base it resolves: not a success
+        f = new Fake()
+        {
+            @Override
+            void managerReturns(String base)
+            {
+                runtimeUnreadable = "EDT does not see the project as an extension";
+            }
+        };
+        result = call(f, true);
+        assertCommittedNotUnknown(result);
+        assertTrue(result, result.contains("EDT resolves unreadable"));
     }
 
     @Test
@@ -637,23 +834,49 @@ public class SetExtensionBaseProjectToolTest
     }
 
     @Test
-    public void timedOutJobIsUnknownAndNeverRetried()
+    public void aCallWhoseManagerHasNotReturnedIsUnknownAndNeverRetried()
     {
-        for (BoundedJob.Outcome outcome : List.of(BoundedJob.Outcome.TIMED_OUT, BoundedJob.Outcome.INTERRUPTED,
-            BoundedJob.Outcome.NOT_RUN))
+        for (BoundedJob.Outcome wait : List.of(BoundedJob.Outcome.TIMED_OUT, BoundedJob.Outcome.INTERRUPTED))
         {
             Fake f = new Fake();
-            f.first = new JobOutcome(outcome, null);
+            f.first = JobOutcome.running(wait);
             String result = call(f, true);
-            assertTrue(result, json(result).get("mutationOutcomeUnknown").getAsBoolean());
+            JsonObject o = json(result);
+            assertTrue(result, o.get("mutationOutcomeUnknown").getAsBoolean());
+            assertNull(result, o.get("mutationCommitted"));
+            assertTrue(result, result.contains("may still apply"));
             assertEquals(1, f.setParentCalls);
             assertTrue(f.closed);
         }
-        Fake f = new Fake();
-        f.first = new JobOutcome(BoundedJob.Outcome.TIMED_OUT_BEFORE_START, null);
-        JsonObject o = json(call(f, true));
-        assertFalse(o.get("success").getAsBoolean());
-        assertNull(o.get("mutationOutcomeUnknown"));
+    }
+
+    @Test
+    public void aCallThatNeverEnteredTheManagerIsAPlainErrorWhateverEndedItsWait()
+    {
+        // the wait can end in every way without the manager having been called; none of them changed anything
+        for (JobOutcome never : List.of(
+            JobOutcome.notEntered(BoundedJob.Outcome.TIMED_OUT_BEFORE_START, null),
+            JobOutcome.notEntered(BoundedJob.Outcome.TIMED_OUT, null),
+            JobOutcome.notEntered(BoundedJob.Outcome.NOT_RUN, null),
+            JobOutcome.notEntered(BoundedJob.Outcome.INTERRUPTED, null),
+            JobOutcome.notEntered(null, "Headless EDT is shutting down"),
+            JobOutcome.notEntered(BoundedJob.Outcome.COMPLETED, "EDT has not loaded 'Ext' as an extension")))
+        {
+            RacyFake f = new RacyFake();
+            f.first = never;
+            String result = call(f, true);
+            assertPlainError(result);
+            assertTrue(result, result.contains("did not start") && result.contains("Nothing was changed"));
+            if (never.failure() != null)
+            {
+                assertTrue(result, result.contains(never.failure()));
+            }
+            assertEquals("never compensated: there is nothing to restore", 1, f.setParentCalls);
+            assertFalse("the bases are not read back for a call that did not happen", f.log.contains("awaitRestart"));
+            assertTrue("nothing outlives the call", f.gateClosed);
+            assertEquals(OLD, f.runtime);
+            assertEquals(OLD, f.declared);
+        }
     }
 
     @Test
@@ -687,9 +910,9 @@ public class SetExtensionBaseProjectToolTest
         Fake f = new Fake()
         {
             @Override
-            public String runtimeBase(String e)
+            public BaseReading runtimeBase(String e)
             {
-                return log.contains("setParent") ? OLD : super.runtimeBase(e);
+                return log.contains("setParent") ? BaseReading.of(OLD) : super.runtimeBase(e);
             }
         };
         String result = call(f, true);
@@ -738,7 +961,7 @@ public class SetExtensionBaseProjectToolTest
         }
 
         @Override
-        public JobOutcome setParent(String e, String b, long t, Runnable ended)
+        public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
         {
             if (setParentCalls == 0)
             {
@@ -748,7 +971,7 @@ public class SetExtensionBaseProjectToolTest
             {
                 gateOpenAtCompensation = !gateClosed;
             }
-            return super.setParent(e, b, t, ended);
+            super.setParent(e, b, t, call, ended);
         }
     }
 
@@ -781,15 +1004,15 @@ public class SetExtensionBaseProjectToolTest
         RacyFake f = new RacyFake()
         {
             @Override
-            public String runtimeBase(String e)
+            public BaseReading runtimeBase(String e)
             {
-                return log.contains("reserve") ? "Third" : super.runtimeBase(e);
+                return log.contains("reserve") ? BaseReading.of("Third") : super.runtimeBase(e);
             }
 
             @Override
-            public String declaredBase(String e)
+            public BaseReading declaredBase(String e)
             {
-                return log.contains("reserve") ? "Third" : super.declaredBase(e);
+                return log.contains("reserve") ? BaseReading.of("Third") : super.declaredBase(e);
             }
         };
         String result = call(f, true);
@@ -803,9 +1026,9 @@ public class SetExtensionBaseProjectToolTest
         f = new RacyFake()
         {
             @Override
-            public String declaredBase(String e)
+            public BaseReading declaredBase(String e)
             {
-                return log.contains("reserve") ? "Third" : super.declaredBase(e);
+                return log.contains("reserve") ? BaseReading.of("Third") : super.declaredBase(e);
             }
         };
         assertRefused(call(f, true), f.setParentCalls, "changed while this call was being prepared");
@@ -837,11 +1060,10 @@ public class SetExtensionBaseProjectToolTest
     @Test
     public void reservationOutlivesTheCallWhileSetParentCanStillRun()
     {
-        for (BoundedJob.Outcome outcome : List.of(BoundedJob.Outcome.TIMED_OUT, BoundedJob.Outcome.INTERRUPTED,
-            BoundedJob.Outcome.NOT_RUN))
+        for (BoundedJob.Outcome outcome : List.of(BoundedJob.Outcome.TIMED_OUT, BoundedJob.Outcome.INTERRUPTED))
         {
             RacyFake f = new RacyFake();
-            f.first = new JobOutcome(outcome, null);
+            f.first = JobOutcome.running(outcome);
             String result = call(f, true);
             assertTrue(result, json(result).get("mutationOutcomeUnknown").getAsBoolean());
             assertTrue("the call itself is over", f.closed);
@@ -855,21 +1077,24 @@ public class SetExtensionBaseProjectToolTest
             assertEquals(1, f.log.stream().filter("release"::equals).count());
         }
 
-        // a job the deadline caught before it started never runs: nothing outlives the call
-        RacyFake f = new RacyFake();
-        f.first = new JobOutcome(BoundedJob.Outcome.TIMED_OUT_BEFORE_START, null);
-        assertPlainError(call(f, true));
-        assertTrue(f.gateClosed);
+        // a job that never entered the manager, and was revoked, cannot change anything: nothing outlives the call
+        for (BoundedJob.Outcome outcome : List.of(BoundedJob.Outcome.TIMED_OUT_BEFORE_START,
+            BoundedJob.Outcome.NOT_RUN, BoundedJob.Outcome.INTERRUPTED))
+        {
+            RacyFake f = new RacyFake();
+            f.first = JobOutcome.notEntered(outcome, null);
+            assertPlainError(call(f, true));
+            assertTrue(outcome.toString(), f.gateClosed);
+        }
     }
 
     @Test
     public void reservationOutlivesTheCallWhileTheRestoringSetParentCanStillRun()
     {
-        for (BoundedJob.Outcome outcome : List.of(BoundedJob.Outcome.TIMED_OUT, BoundedJob.Outcome.INTERRUPTED,
-            BoundedJob.Outcome.NOT_RUN))
+        for (BoundedJob.Outcome outcome : List.of(BoundedJob.Outcome.TIMED_OUT, BoundedJob.Outcome.INTERRUPTED))
         {
             RacyFake f = halfChanged(new RacyFake());
-            f.second = new JobOutcome(outcome, null);
+            f.second = JobOutcome.running(outcome);
             String result = call(f, true);
             // the change itself was read back, so it is committed; what is open is the restoring
             assertCommittedNotUnknown(result);
@@ -879,6 +1104,14 @@ public class SetExtensionBaseProjectToolTest
             f.unfinished.get(0).run();
             assertTrue(f.gateClosed);
         }
+
+        // a restoring that never entered the manager holds nothing: the half change stays, and is said so
+        RacyFake f = halfChanged(new RacyFake());
+        f.second = JobOutcome.notEntered(BoundedJob.Outcome.NOT_RUN, null);
+        String result = call(f, true);
+        assertCommittedNotUnknown(result);
+        assertTrue(result, result.contains("half-changed") && result.contains("did not start"));
+        assertTrue(f.gateClosed);
     }
 
     @Test
@@ -939,7 +1172,7 @@ public class SetExtensionBaseProjectToolTest
             PublicationAdmission admission = new PublicationAdmission();
             ApplicationUpdateJobs updates = new ApplicationUpdateJobs(jobs, admission);
             ReservingFake f = new ReservingFake(updates);
-            f.first = new JobOutcome(BoundedJob.Outcome.TIMED_OUT, null);
+            f.first = JobOutcome.running(BoundedJob.Outcome.TIMED_OUT);
             String result = call(f, true);
             assertTrue(result, json(result).get("mutationOutcomeUnknown").getAsBoolean());
 
@@ -1012,18 +1245,16 @@ public class SetExtensionBaseProjectToolTest
         Fake f = new Fake()
         {
             @Override
-            public JobOutcome setParent(String e, String b, long t, Runnable ended)
+            void managerReturns(String base)
             {
-                JobOutcome outcome = super.setParent(e, b, t, ended);
                 if (setParentCalls == 2)
                 {
                     declared = NEW;
                     runtime = OLD;
                 }
-                return outcome;
             }
         };
-        f.first = new JobOutcome(BoundedJob.Outcome.COMPLETED, "disk full");
+        f.first = JobOutcome.failed("disk full");
         f.applyOnFirst = false;
         f.halfApply = true;
         String result = call(f, true);
@@ -1040,9 +1271,9 @@ public class SetExtensionBaseProjectToolTest
         Fake f = new Fake()
         {
             @Override
-            public String runtimeBase(String e)
+            public BaseReading runtimeBase(String e)
             {
-                return log.contains("setParent") ? OLD : super.runtimeBase(e);
+                return log.contains("setParent") ? BaseReading.of(OLD) : super.runtimeBase(e);
             }
         };
         f.awaitRestartResult = false;
@@ -1070,20 +1301,75 @@ public class SetExtensionBaseProjectToolTest
         assertTrue(result, o.get("mutationCommitted").getAsBoolean());
         assertNull(result, o.get("mutationOutcomeUnknown"));
         assertTrue(result, result.contains("model gone"));
+    }
 
-        // an exception before setParent completed stays unknown
-        f = new Fake()
+    @Test
+    public void anExceptionOutOfSetParentIsLabelledByWhatTheManagerCallDid()
+    {
+        // The scheduler refused the job (headless EDT is shutting down): the manager was never called. The
+        // exception is no evidence of a change - this used to be reported as "may still have been applied".
+        RacyFake f = new RacyFake()
         {
             @Override
-            public JobOutcome setParent(String e, String b, long t, Runnable ended)
+            public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
             {
-                ended.run();
-                throw new IllegalStateException("scheduler broke");
+                setParentCalls++;
+                throw new IllegalStateException("Headless EDT is shutting down");
             }
         };
-        o = json(call(f, true));
-        assertTrue(o.get("mutationOutcomeUnknown").getAsBoolean());
-        assertNull(o.get("mutationCommitted"));
+        String result = call(f, true);
+        assertPlainError(result);
+        assertTrue(result, result.contains("Headless EDT is shutting down") && result.contains("Nothing was changed"));
+        assertTrue("a call that never entered the manager holds nothing", f.gateClosed);
+
+        // raised while the manager is running: the change may still apply, and the job keeps the reservation
+        f = new RacyFake()
+        {
+            @Override
+            public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
+            {
+                setParentCalls++;
+                call.enter();
+                unfinished.add(ended);
+                throw new IllegalStateException("wait broke");
+            }
+        };
+        result = call(f, true);
+        JsonObject o = json(result);
+        assertTrue(result, o.get("mutationOutcomeUnknown").getAsBoolean());
+        assertNull(result, o.get("mutationCommitted"));
+        assertFalse("the manager call can still change the base", f.gateClosed);
+        f.unfinished.get(0).run();
+        assertTrue(f.gateClosed);
+
+        // raised after the manager returned: the base was changed
+        f = new RacyFake()
+        {
+            @Override
+            public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
+            {
+                super.setParent(e, b, t, call, ended);
+                throw new IllegalStateException("late failure");
+            }
+        };
+        result = call(f, true);
+        assertCommittedNotUnknown(result);
+        assertTrue(result, result.contains("was changed to '" + NEW + "'") && result.contains("late failure"));
+
+        // raised after the manager itself raised: committed, the half change is not proven undone
+        f = new RacyFake()
+        {
+            @Override
+            public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
+            {
+                super.setParent(e, b, t, call, ended);
+                throw new IllegalStateException("late failure");
+            }
+        };
+        f.first = JobOutcome.failed("disk full");
+        result = call(f, true);
+        assertCommittedNotUnknown(result);
+        assertTrue(result, result.contains("disk full") && result.contains("late failure"));
     }
 
     @Test
@@ -1152,19 +1438,49 @@ public class SetExtensionBaseProjectToolTest
 
     private static final long JOB_WAIT_MS = 10_000L;
 
+    /** A wait short enough to time out, long enough for a loaded machine to have started the job. */
+    private static final long SHORT_WAIT_MS = 2_000L;
+
+    /** Runs the production job with a manager call that resolves at once; the evidence is the result. */
+    private static SetParentCall runJob(String name, long timeoutMs, SetExtensionBaseProjectTool.ManagerCall manager,
+        Runnable ended, BoundedJob.IJobScheduler scheduler)
+    {
+        SetParentCall call = new SetParentCall();
+        SetExtensionBaseProjectTool.runSetParentJob(name, timeoutMs, () -> manager, call, ended, scheduler);
+        return call;
+    }
+
+    private static void await(java.util.concurrent.CountDownLatch latch)
+    {
+        try
+        {
+            assertTrue(latch.await(JOB_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS));
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
+    }
+
     @Test
     public void aCompletedSetParentJobGivesItsHoldBackBeforeTheCallReturns()
     {
         java.util.concurrent.atomic.AtomicInteger ended = new java.util.concurrent.atomic.AtomicInteger();
-        JobOutcome done = SetExtensionBaseProjectTool.runSetParentJob("test: setParent completes", JOB_WAIT_MS,
-            monitor -> { }, ended::incrementAndGet, org.eclipse.core.runtime.jobs.Job::schedule);
-        assertTrue(done.succeeded());
+        SetParentCall done = runJob("test: setParent completes", JOB_WAIT_MS, monitor -> { },
+            ended::incrementAndGet, org.eclipse.core.runtime.jobs.Job::schedule);
+        assertTrue(done.hasReturned());
+        assertFalse(done.failed());
+        assertNull(done.failure());
+        assertEquals(BoundedJob.Outcome.COMPLETED, done.waitOutcome());
+        assertFalse("a call that entered the manager cannot be revoked", done.revoke());
         assertEquals(1, ended.get());
 
-        JobOutcome failed = SetExtensionBaseProjectTool.runSetParentJob("test: setParent raises", JOB_WAIT_MS,
+        SetParentCall failed = runJob("test: setParent raises", JOB_WAIT_MS,
             monitor -> { throw new IllegalStateException("disk full"); }, ended::incrementAndGet,
             org.eclipse.core.runtime.jobs.Job::schedule);
-        assertEquals(BoundedJob.Outcome.COMPLETED, failed.outcome());
+        assertTrue(failed.hasReturned());
+        assertTrue(failed.failed());
         assertTrue(failed.failure(), failed.failure().contains("disk full"));
         assertEquals(2, ended.get());
     }
@@ -1175,17 +1491,18 @@ public class SetExtensionBaseProjectToolTest
         java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch finish = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch ended = new java.util.concurrent.CountDownLatch(1);
+        SetParentCall call;
         try
         {
-            // the work ignores its monitor, as a platform call that never polls does; the wait is long enough for
-            // a loaded machine to have started the job, as in BoundedJobTest
-            JobOutcome outcome = SetExtensionBaseProjectTool.runSetParentJob("test: setParent outlives its wait", 2_000L,
-                monitor -> {
-                    entered.countDown();
-                    finish.await(60_000L, java.util.concurrent.TimeUnit.MILLISECONDS);
-                }, ended::countDown, org.eclipse.core.runtime.jobs.Job::schedule);
-            assertEquals(BoundedJob.Outcome.TIMED_OUT, outcome.outcome());
+            // the manager ignores its monitor, as a platform call that never polls does
+            call = runJob("test: setParent outlives its wait", SHORT_WAIT_MS, monitor -> {
+                entered.countDown();
+                finish.await(60_000L, java.util.concurrent.TimeUnit.MILLISECONDS);
+            }, ended::countDown, org.eclipse.core.runtime.jobs.Job::schedule);
+            assertEquals(BoundedJob.Outcome.TIMED_OUT, call.waitOutcome());
             assertTrue(entered.await(JOB_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS));
+            assertFalse("the manager is running: the call cannot be taken back", call.revoke());
+            assertFalse(call.hasReturned());
             assertEquals("the job is still running: its hold must not be given back", 1L, ended.getCount());
         }
         finally
@@ -1194,44 +1511,291 @@ public class SetExtensionBaseProjectToolTest
         }
         assertTrue("the hold comes back when the job ends",
             ended.await(JOB_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS));
+        assertTrue(call.hasReturned());
+        assertFalse(call.failed());
     }
 
     @Test
-    public void aSetParentJobThatHasNotRunYetKeepsItsHoldUntilItHasRun() throws Exception
+    public void aSetParentJobTheJobManagerHoldsBackIsRevokedAndNeverCallsTheManager() throws Exception
     {
         // A scheduler that holds the job back stands for a suspended job manager: the bounded wait answers
-        // NOT_RUN at once, and the job runs later.
+        // NOT_RUN at once, and the job runs later. Revoked, it must not call the manager then - so the call
+        // is known not to have changed anything, and nothing has to be held for it.
         org.eclipse.core.runtime.jobs.Job[] held = new org.eclipse.core.runtime.jobs.Job[1];
-        java.util.concurrent.atomic.AtomicBoolean ran = new java.util.concurrent.atomic.AtomicBoolean();
-        java.util.concurrent.CountDownLatch ended = new java.util.concurrent.CountDownLatch(1);
-        JobOutcome outcome = SetExtensionBaseProjectTool.runSetParentJob("test: setParent runs late", JOB_WAIT_MS,
-            monitor -> ran.set(true), ended::countDown, job -> held[0] = job);
-        assertEquals(BoundedJob.Outcome.NOT_RUN, outcome.outcome());
-        assertFalse(ran.get());
-        assertEquals("the job can still run: its hold must not be given back", 1L, ended.getCount());
+        java.util.concurrent.atomic.AtomicBoolean managerCalled = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicInteger ended = new java.util.concurrent.atomic.AtomicInteger();
+        SetParentCall call = runJob("test: setParent runs late", JOB_WAIT_MS, monitor -> managerCalled.set(true),
+            ended::incrementAndGet, job -> held[0] = job);
+        assertEquals(BoundedJob.Outcome.NOT_RUN, call.waitOutcome());
+        assertTrue("not entered, and now never", call.revoke());
+        assertFalse(call.hasReturned());
+        assertEquals("a revoked job can change nothing: its hold comes back at once", 1, ended.get());
 
         held[0].schedule();
-        assertTrue("the hold comes back when the late job has run",
-            ended.await(JOB_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS));
-        assertTrue(ran.get());
+        held[0].join();
+        assertFalse("the late job must not call the manager of a call that was given up", managerCalled.get());
+        assertEquals("and gives nothing back twice", 1, ended.get());
     }
 
     @Test
-    public void aSetParentJobThatCouldNotBeScheduledGivesItsHoldBack()
+    public void aSetParentJobThatCouldNotBeScheduledNeverEnteredTheManager()
     {
         java.util.concurrent.atomic.AtomicInteger ended = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean managerCalled = new java.util.concurrent.atomic.AtomicBoolean();
+        SetParentCall call = runJob("test: setParent is not scheduled", JOB_WAIT_MS,
+            monitor -> managerCalled.set(true), ended::incrementAndGet, job -> {
+                throw new IllegalStateException("Headless EDT is shutting down");
+            });
+        assertTrue("the manager was not entered and never will be", call.revoke());
+        assertFalse(call.hasReturned());
+        assertFalse(managerCalled.get());
+        assertTrue(call.failure(), call.failure().contains("shutting down"));
+        assertNull("there was no wait", call.waitOutcome());
+        assertEquals("a job that was never scheduled holds nothing", 1, ended.get());
+    }
+
+    @Test
+    public void aQueuedSetParentJobCancelledBeforeItRanNeverEnteredTheManager()
+    {
+        // cancelled while still queued: EDT reports it done without having run it
+        java.util.concurrent.atomic.AtomicInteger ended = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean managerCalled = new java.util.concurrent.atomic.AtomicBoolean();
+        SetParentCall call = runJob("test: setParent is cancelled in the queue", JOB_WAIT_MS,
+            monitor -> managerCalled.set(true), ended::incrementAndGet, job -> {
+                job.schedule(60_000L);
+                job.cancel();
+            });
+        assertEquals(BoundedJob.Outcome.NOT_RUN, call.waitOutcome());
+        assertTrue(call.revoke());
+        assertFalse(managerCalled.get());
+        assertEquals(1, ended.get());
+    }
+
+    @Test
+    public void aSetParentJobTheDeadlineCaughtInTheQueueNeverEnteredTheManager() throws Exception
+    {
+        java.util.concurrent.atomic.AtomicInteger ended = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean managerCalled = new java.util.concurrent.atomic.AtomicBoolean();
+        org.eclipse.core.runtime.jobs.Job[] queued = new org.eclipse.core.runtime.jobs.Job[1];
+        SetParentCall call = runJob("test: setParent is still queued at the deadline", 200L,
+            monitor -> managerCalled.set(true), ended::incrementAndGet, job -> {
+                queued[0] = job;
+                job.schedule(60_000L);
+            });
+        assertEquals(BoundedJob.Outcome.TIMED_OUT_BEFORE_START, call.waitOutcome());
+        assertTrue(call.revoke());
+        assertEquals(1, ended.get());
+        queued[0].join();
+        assertFalse(managerCalled.get());
+    }
+
+    @Test
+    public void aPreparationThatFailsNeverEntersTheManager()
+    {
+        java.util.concurrent.atomic.AtomicInteger ended = new java.util.concurrent.atomic.AtomicInteger();
+        SetParentCall call = new SetParentCall();
+        SetExtensionBaseProjectTool.runSetParentJob("test: the projects do not resolve", JOB_WAIT_MS, () -> {
+            throw new IllegalStateException("EDT has not loaded 'Ext' as an extension");
+        }, call, ended::incrementAndGet, org.eclipse.core.runtime.jobs.Job::schedule);
+        assertEquals("the job itself ran and ended", BoundedJob.Outcome.COMPLETED, call.waitOutcome());
+        assertTrue("but the manager was not called", call.revoke());
+        assertFalse(call.hasReturned());
+        assertTrue(call.failure(), call.failure().contains("has not loaded"));
+        assertEquals(1, ended.get());
+    }
+
+    @Test
+    public void aManagerCallThatEndsWhileTheWaitGivesUpIsRecordedAsEnded() throws Exception
+    {
+        // The manager polls its monitor, so the cancel of the timed-out wait is what ends it: the wait says
+        // TIMED_OUT, the call itself returned. The evidence, not the wait, is what the caller reads.
+        java.util.concurrent.CountDownLatch ended = new java.util.concurrent.CountDownLatch(1);
+        SetParentCall call = runJob("test: setParent returns on cancel", SHORT_WAIT_MS, monitor -> {
+            while (!monitor.isCanceled())
+            {
+                Thread.sleep(5L);
+            }
+        }, ended::countDown, org.eclipse.core.runtime.jobs.Job::schedule);
+        assertEquals(BoundedJob.Outcome.TIMED_OUT, call.waitOutcome());
+        assertTrue(ended.await(JOB_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS));
+        assertTrue(call.hasReturned());
+        assertFalse(call.failed());
+        assertFalse(call.revoke());
+    }
+
+    /** A fake whose setParent IS the production job: only the manager call and the scheduler are given. */
+    private static class JobFake extends RacyFake
+    {
+        long waitMs = JOB_WAIT_MS;
+        BoundedJob.IJobScheduler scheduler = org.eclipse.core.runtime.jobs.Job::schedule;
+        /** The first call; null = a manager call that applies the change. */
+        SetExtensionBaseProjectTool.SetParentPreparation preparation;
+        /** The job ends while its wait gives up: setParent returns only once EDT has reported it done. */
+        boolean returnsAfterTheJobEnded;
+        final java.util.concurrent.atomic.AtomicInteger managerCalls = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.CountDownLatch jobEnded = new java.util.concurrent.CountDownLatch(1);
+
+        @Override
+        public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
+        {
+            setParentCalls++;
+            log.add("setParent");
+            SetExtensionBaseProjectTool.SetParentPreparation prepared = preparation != null ? preparation
+                : () -> monitor -> applies(b);
+            SetExtensionBaseProjectTool.runSetParentJob("test: setParent of " + e, waitMs, prepared, call, () -> {
+                ended.run();
+                jobEnded.countDown();
+            }, scheduler);
+            if (returnsAfterTheJobEnded)
+            {
+                await(jobEnded);
+            }
+        }
+
+        void applies(String base)
+        {
+            managerCalls.incrementAndGet();
+            runtime = base;
+            declared = base;
+        }
+    }
+
+    @Test
+    public void aSchedulerThatRefusesTheJobIsAPlainErrorNotAnUnknownOutcome()
+    {
+        // McpJobs.schedule raises while headless EDT shuts down: BoundedJob runs the completion and rethrows
+        // without the job ever having existed for the job manager.
+        JobFake f = new JobFake();
+        f.scheduler = job -> {
+            throw new IllegalStateException("Headless EDT is shutting down");
+        };
+        String result = call(f, true);
+        assertPlainError(result);
+        assertTrue(result, result.contains("did not start") && result.contains("Headless EDT is shutting down"));
+        assertTrue(result, result.contains("Nothing was changed"));
+        assertEquals(0, f.managerCalls.get());
+        assertEquals("nothing to compensate", 1, f.setParentCalls);
+        assertTrue("and nothing left reserved", f.gateClosed);
+    }
+
+    @Test
+    public void aJobThatFailsBeforeTheManagerIsAPlainErrorAndIsNotCompensated()
+    {
+        // the project stopped resolving between the checks and the job: the manager was not called, and the
+        // project that cannot be read back must not turn that into a "committed" change
+        JobFake f = new JobFake();
+        f.preparation = () -> {
+            f.runtimeUnreadable = "EDT has not loaded the project";
+            throw new IllegalStateException("EDT has not loaded 'Ext' or 'NewBase' as an extension and a "
+                + "configuration project");
+        };
+        String result = call(f, true);
+        assertPlainError(result);
+        assertTrue(result, result.contains("did not start") && result.contains("has not loaded"));
+        assertEquals(1, f.setParentCalls);
+        assertTrue(f.gateClosed);
+    }
+
+    @Test
+    public void aQueuedJobThatIsCancelledOrGivenUpIsAPlainError() throws Exception
+    {
+        // cancelled in the queue: NOT_RUN, and EDT has already reported it done
+        JobFake f = new JobFake();
+        f.scheduler = job -> {
+            job.schedule(60_000L);
+            job.cancel();
+        };
+        String result = call(f, true);
+        assertPlainError(result);
+        assertTrue(result, result.contains("did not start") && result.contains("Nothing was changed"));
+        assertEquals(0, f.managerCalls.get());
+        assertTrue(f.gateClosed);
+
+        // held back by a suspended job manager: NOT_RUN without a terminal notification; revoked, so the late
+        // run changes nothing and the answer stays true
+        org.eclipse.core.runtime.jobs.Job[] held = new org.eclipse.core.runtime.jobs.Job[1];
+        f = new JobFake();
+        f.scheduler = job -> held[0] = job;
+        result = call(f, true);
+        assertPlainError(result);
+        assertTrue(f.gateClosed);
+        held[0].schedule();
+        held[0].join();
+        assertEquals("the base is still what the answer said", 0, f.managerCalls.get());
+        assertEquals(OLD, f.runtime);
+
+        // still queued when the wait gives up: the cancel keeps it from ever starting
+        f = new JobFake();
+        f.waitMs = 200L;
+        f.scheduler = job -> job.schedule(60_000L);
+        result = call(f, true);
+        assertPlainError(result);
+        assertTrue(result, result.contains("did not start within"));
+        assertTrue(f.gateClosed);
+        assertEquals(0, f.managerCalls.get());
+    }
+
+    @Test
+    public void aJobThatEndsWhileItsWaitGivesUpIsReadAsEndedNotAsUnknown()
+    {
+        // the manager applies the change and returns when its monitor is cancelled, which the timed-out wait does
+        JobFake f = new JobFake();
+        f.waitMs = SHORT_WAIT_MS;
+        f.returnsAfterTheJobEnded = true;
+        f.preparation = () -> monitor -> {
+            while (!monitor.isCanceled())
+            {
+                Thread.sleep(5L);
+            }
+            f.applies(NEW);
+        };
+        String result = call(f, true);
+        JsonObject o = json(result);
+        assertTrue(result, o.get("success").getAsBoolean());
+        assertEquals("changed", o.get("action").getAsString());
+        assertNull(result, o.get("mutationOutcomeUnknown"));
+
+        // the same race with a manager that raises on the cancel and changed nothing: read back, then plain
+        JobFake raised = new JobFake();
+        raised.waitMs = SHORT_WAIT_MS;
+        raised.returnsAfterTheJobEnded = true;
+        raised.preparation = () -> monitor -> {
+            while (!monitor.isCanceled())
+            {
+                Thread.sleep(5L);
+            }
+            throw new org.eclipse.core.runtime.OperationCanceledException("cancelled");
+        };
+        result = call(raised, true);
+        assertPlainError(result);
+        assertTrue(result, result.contains("The base project is unchanged"));
+        assertEquals(1, raised.setParentCalls);
+    }
+
+    @Test
+    public void aManagerCallStillRunningIsUnknownAndKeepsTheReservationThroughTheRealJob() throws Exception
+    {
+        java.util.concurrent.CountDownLatch finish = new java.util.concurrent.CountDownLatch(1);
+        JobFake f = new JobFake();
+        f.waitMs = SHORT_WAIT_MS;
+        f.preparation = () -> monitor -> {
+            finish.await(60_000L, java.util.concurrent.TimeUnit.MILLISECONDS);
+            f.applies(NEW);
+        };
         try
         {
-            SetExtensionBaseProjectTool.runSetParentJob("test: setParent is not scheduled", JOB_WAIT_MS,
-                monitor -> { }, ended::incrementAndGet, job -> {
-                    throw new IllegalStateException("Headless EDT is shutting down");
-                });
-            org.junit.Assert.fail("the scheduling failure must propagate");
+            String result = call(f, true);
+            JsonObject o = json(result);
+            assertTrue(result, o.get("mutationOutcomeUnknown").getAsBoolean());
+            assertNull(result, o.get("mutationCommitted"));
+            assertFalse("the manager is still running: the projects stay reserved", f.gateClosed);
         }
-        catch (IllegalStateException e)
+        finally
         {
-            assertTrue(e.getMessage(), e.getMessage().contains("shutting down"));
+            finish.countDown();
         }
-        assertEquals("a job that was never scheduled holds nothing", 1, ended.get());
+        await(f.jobEnded);
+        assertTrue(f.gateClosed);
+        assertEquals(NEW, f.runtime);
     }
 }
