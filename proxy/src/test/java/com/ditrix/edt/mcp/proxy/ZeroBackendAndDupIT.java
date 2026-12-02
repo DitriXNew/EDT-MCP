@@ -39,8 +39,9 @@ import com.google.gson.JsonObject;
  * <li>ZERO backends (the scanned range is empty in effect — both reserved ports stay
  * closed): the proxy must stay alive — {@code initialize} works, {@code tools/list}
  * serves ONLY the {@code router_*} tools (no backend, no cache), fanned-out
- * {@code list_projects} is the "No running EDT backends" JSON-RPC error, and
- * {@code router_status} reports 0 backends;</li>
+ * {@code list_projects} is refused in the one form of a refused {@code tools/call} - a tool error result saying
+ * that no EDT gave a list and none runs ({@link FanOut#MSG_NO_BACKENDS}) - and {@code router_status} reports 0
+ * backends;</li>
  * <li>DUPLICATE project (two backends BOTH serving the same project): a routed call is
  * refused with an error naming both owning ports.</li>
  * </ul>
@@ -71,8 +72,8 @@ public class ZeroBackendAndDupIT
 
     /**
      * With zero live backends the proxy still initializes, exposes only the router tools,
-     * refuses the fanned-out {@code list_projects} with the -32000 "No running EDT
-     * backends" error, and {@code router_status} reports an empty registry.
+     * refuses the fanned-out {@code list_projects} in the one refusal form of a {@code tools/call} - a tool error
+     * result saying "No running EDT instances" - and {@code router_status} reports an empty registry.
      */
     @Test
     public void testZeroBackendsProxyStaysAliveWithRouterOnlySurface() throws Exception
@@ -97,15 +98,11 @@ public class ZeroBackendAndDupIT
         assertEquals("with zero backends and no cache the list must hold ONLY the router tools: " + names, //$NON-NLS-1$
             Set.of(TOOL_ROUTER_STATUS, TOOL_ROUTER_REFRESH), names);
 
-        // list_projects fan-out over zero backends -> the JSON-RPC -32000 error.
+        // list_projects fan-out over zero backends -> refused as every other tools/call is.
         JsonObject listProjects = client.callTool(TOOL_LIST_PROJECTS, new JsonObject());
-        assertTrue("zero-backend list_projects must be a JSON-RPC error: " + listProjects, //$NON-NLS-1$
-            listProjects.has("error")); //$NON-NLS-1$
-        JsonObject error = listProjects.getAsJsonObject("error"); //$NON-NLS-1$
-        assertEquals("fan-out over zero backends must use code -32000", //$NON-NLS-1$
-            -32000, error.get("code").getAsInt()); //$NON-NLS-1$
-        assertTrue("the error must say no backends are running: " + error, //$NON-NLS-1$
-            error.get("message").getAsString().contains("No running EDT backends")); //$NON-NLS-1$ //$NON-NLS-2$
+        String refused = McpTestClient.toolErrorText(Json.compact(listProjects));
+        assertTrue("it says there is no list, and that no EDT runs: " + refused, //$NON-NLS-1$
+            refused.contains(FanOut.NO_PROJECT_LIST) && refused.contains(FanOut.MSG_NO_BACKENDS));
 
         // router_status: the proxy-self tool must report an EMPTY registry, not fail.
         JsonObject status = client.callTool(TOOL_ROUTER_STATUS, new JsonObject());
@@ -117,6 +114,27 @@ public class ZeroBackendAndDupIT
             0, structured.getAsJsonArray("backends").size()); //$NON-NLS-1$
         assertEquals("router_status must report the configured scan range", //$NON-NLS-1$
             deadPorts[0] + "-" + deadPorts[1], structured.get("scanRange").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * A request of a method other than {@code tools/call} that routing keeps from every EDT - none runs - gets a
+     * JSON-RPC error that says why and that nothing ran, and not that the proxy did not send a call, nor that
+     * retrying is safe for a tool that writes: it runs no tool.
+     */
+    @Test
+    public void aRequestOtherThanAToolCallThatFindsNoEdtIsToldWhyAndThatNothingRan() throws Exception
+    {
+        int[] deadPorts = reserveFreePorts(2); // reserved and released - nothing listens there
+        proxy = new ProxyFixture(deadPorts[0], deadPorts[1]);
+        proxy.start();
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+
+        JsonObject refused = client.request("resources/list", new JsonObject()); //$NON-NLS-1$
+        assertTrue("a JSON-RPC error: " + refused, refused.has(McpWire.KEY_ERROR)); //$NON-NLS-1$
+        String text = errorText(refused);
+        assertTrue("it says why: " + text, text.contains(FanOut.MSG_NO_BACKENDS)); //$NON-NLS-1$
+        McpTestClient.assertNothingRanForNoToolCall(text);
     }
 
     /**

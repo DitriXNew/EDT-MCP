@@ -24,25 +24,53 @@ public class MainTest
 {
     private static final String PROPERTY = "jdk.httpserver.maxConnections";
 
+    private static final String READ_DEADLINE = "sun.net.httpserver.maxReqTime";
+
     private String originalValue;
+
+    private String originalDeadline;
 
     @Before
     public void rememberProperty()
     {
         originalValue = System.getProperty(PROPERTY);
+        originalDeadline = System.getProperty(READ_DEADLINE);
     }
 
     @After
     public void restoreProperty()
     {
-        if (originalValue == null)
+        restore(PROPERTY, originalValue);
+        restore(READ_DEADLINE, originalDeadline);
+    }
+
+    private static void restore(String property, String value)
+    {
+        if (value == null)
         {
-            System.clearProperty(PROPERTY);
+            System.clearProperty(property);
         }
         else
         {
-            System.setProperty(PROPERTY, originalValue);
+            System.setProperty(property, value);
         }
+    }
+
+    @Test
+    public void aClientGetsADeadlineToSendItsRequestWhenTheOperatorSetNone()
+    {
+        // Without one the JDK lets a client take for ever to send a request, holding a worker - and the workers kept
+        // for cancellations and pings (ProxyServer.CONTROL_THREADS) are workers too.
+        System.clearProperty(READ_DEADLINE);
+
+        Main.capOpenConnections();
+
+        assertEquals("the plugin's deadline", String.valueOf(Main.REQUEST_READ_TIMEOUT_S), //$NON-NLS-1$
+            System.getProperty(READ_DEADLINE));
+
+        System.setProperty(READ_DEADLINE, "30"); //$NON-NLS-1$
+        Main.capOpenConnections();
+        assertEquals("an explicit -D must win", "30", System.getProperty(READ_DEADLINE)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test

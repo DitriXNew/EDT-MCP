@@ -48,7 +48,7 @@ final class McpTestClient
     static final String ACCEPT_JSON = "application/json"; //$NON-NLS-1$
 
     /** The {@code Accept} of a client that takes it either way; the proxy then answers in SSE framing. */
-    static final String ACCEPT_BOTH = "application/json, text/event-stream"; //$NON-NLS-1$
+    static final String ACCEPT_BOTH = Backend.ACCEPT_JSON_AND_SSE;
 
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
@@ -316,33 +316,95 @@ final class McpTestClient
     }
 
     /**
-     * What the proxy says of a call it handed to its EDT and got no complete answer for. The proxy builds that text in
-     * one place ({@code McpProxyHandler.outcomeUnknownMessage}) without a constant of its own.
-     */
-    static final String OUTCOME_UNKNOWN = "outcome is unknown"; //$NON-NLS-1$
-
-    /**
      * Asserts an answer says the call never left the proxy: nothing ran, so repeating it is safe.
      *
      * @param answer the answer, or its text
      */
     static void assertNothingRan(String answer)
     {
-        assertTrue("it says the call was not sent and nothing ran: " + answer, //$NON-NLS-1$
-            answer.contains(McpProxyHandler.CALL_NOT_SENT));
-        assertFalse(answer, answer.contains(OUTCOME_UNKNOWN));
+        assertTrue("it says nothing ran: " + answer, answer.contains(McpWire.NOTHING_RAN)); //$NON-NLS-1$
+        assertFalse(answer, answer.contains(McpWire.OUTCOME_UNKNOWN));
     }
 
     /**
-     * Asserts an answer says the call was sent and its outcome is unknown - which never invites a retry: the call may
-     * have run.
+     * As {@link #assertNothingRan(String)}, and whether it also says repeating the same call is safe: only where
+     * repeating it can meet another answer.
+     *
+     * @param answer the answer, or its text
+     * @param retrySafe whether it says so
+     */
+    static void assertNothingRan(String answer, boolean retrySafe)
+    {
+        assertNothingRan(answer);
+        assertEquals("it says whether repeating it is safe: " + answer, retrySafe, //$NON-NLS-1$
+            answer.contains(McpWire.NOTHING_RAN_RETRY_IS_SAFE));
+    }
+
+    /**
+     * As {@link #assertNothingRan(String, boolean)}, for a request the proxy itself kept from its EDTs: the one form
+     * of such an answer ({@link McpWire#notSent}) says so in the words every one of them uses.
+     *
+     * @param answer the answer, or its text
+     * @param retrySafe whether it says repeating the same call is safe
+     */
+    static void assertNotSent(String answer, boolean retrySafe)
+    {
+        assertTrue("it says the proxy did not send it: " + answer, answer.contains(McpWire.NOT_SENT)); //$NON-NLS-1$
+        assertNothingRan(answer, retrySafe);
+    }
+
+    /**
+     * As {@link #assertNotSent}, for a request other than a {@code tools/call}: it says that nothing ran, and nothing
+     * of a call the proxy did not send or of a tool that writes ({@link McpWire#notSent(String, boolean, boolean)}).
+     *
+     * @param answer the answer, or its text
+     */
+    static void assertNothingRanForNoToolCall(String answer)
+    {
+        assertNothingRan(answer);
+        assertFalse("nothing of a tool call, which it is not: " + answer, //$NON-NLS-1$
+            answer.contains(McpWire.NOT_SENT) || answer.contains(McpWire.NOTHING_RAN_RETRY_IS_SAFE));
+    }
+
+    /**
+     * Asserts the one form a refused {@code tools/call} takes - a tool result, {@code isError} - and returns its text.
+     *
+     * @param body the answer, bare or in SSE framing
+     * @return the text of its content
+     */
+    static String toolErrorText(String body)
+    {
+        assertTrue("a tool error result: " + body, isToolError(body)); //$NON-NLS-1$
+        return errorText(Json.parseObject(Backend.stripSseFraming(body)));
+    }
+
+    /**
+     * Asserts an answer says the call was sent and its outcome is unknown, and where to look - which never invites a
+     * retry: the call may have run. The rule for that is the plugin's: {@link AgentTextWordings#invitesARetry}. The
+     * proxy builds every such text in one place ({@code McpProxyHandler.outcomeUnknownMessage}).
      *
      * @param answer the answer, or its text
      */
     static void assertOutcomeUnknown(String answer)
     {
-        assertTrue("it says the outcome is unknown: " + answer, answer.contains(OUTCOME_UNKNOWN)); //$NON-NLS-1$
-        assertFalse("it does not invite a retry: " + answer, answer.contains("retry")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("it says the outcome is unknown, and where to look: " + answer, //$NON-NLS-1$
+            answer.contains(McpWire.OUTCOME_UNKNOWN_SEE_HISTORY));
+        assertFalse("it does not invite a retry: " + answer, AgentTextWordings.invitesARetry(answer)); //$NON-NLS-1$
+    }
+
+    /**
+     * As {@link #assertOutcomeUnknown}, for a request other than a {@code tools/call}: it says the request was sent
+     * and its outcome is unknown, and nothing of a tool that writes or of the history of calls - it runs no tool
+     * ({@link McpWire#outcomeUnknown}).
+     *
+     * @param answer the answer, or its text
+     */
+    static void assertOutcomeUnknownForNoToolCall(String answer)
+    {
+        assertTrue("it says the outcome is unknown: " + answer, answer.contains(McpWire.OUTCOME_UNKNOWN_NO_TOOL)); //$NON-NLS-1$
+        assertFalse("nothing of a tool, which it does not run: " + answer, //$NON-NLS-1$
+            answer.contains(McpWire.OUTCOME_UNKNOWN) || answer.contains(McpWire.TOOL_GET_MCP_HISTORY));
+        assertFalse("it does not invite a retry: " + answer, AgentTextWordings.invitesARetry(answer)); //$NON-NLS-1$
     }
 
     /**
@@ -520,7 +582,7 @@ final class McpTestClient
      */
     HttpResponse<String> delete() throws IOException, InterruptedException
     {
-        return http.send(httpRequest("DELETE", null, ACCEPT_BOTH), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)); //$NON-NLS-1$
+        return http.send(httpRequest(McpWire.HTTP_METHOD_DELETE, null, ACCEPT_BOTH), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)); //$NON-NLS-1$
     }
 
     private HttpRequest httpRequest(String httpMethod, String body, String acceptHeader)
@@ -550,7 +612,7 @@ final class McpTestClient
     {
         String contentType = response.headers().firstValue(McpWire.HEADER_CONTENT_TYPE).orElse(""); //$NON-NLS-1$
         assertTrue("expected an SSE response but Content-Type was '" + contentType + "'", //$NON-NLS-1$ //$NON-NLS-2$
-            contentType.contains("text/event-stream")); //$NON-NLS-1$
+            contentType.contains(McpWire.TEXT_EVENT_STREAM));
         String payload = SseBody.lastPayload(response.body());
         assertNotNull("no 'data:' frame in SSE body: " + response.body(), payload); //$NON-NLS-1$
         JsonObject parsed = Json.parseObject(payload);

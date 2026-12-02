@@ -1,7 +1,6 @@
 /** Copyright (c) 2026 DitriX. Licensed under AGPL-3.0-or-later. */
 package com.ditrix.edt.mcp.proxy;
 
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 /** Proxy-only workspace selector shared by discovery, routing and schema decoration. */
@@ -9,15 +8,18 @@ final class WorkspaceRouting
 {
     static final String WORKSPACE_PATH = "workspacePath"; //$NON-NLS-1$
 
+    /** Where an agent takes a workspacePath from, said once for every text that asks it for one. */
+    static final String WHERE_TO_COPY = "copied exactly from " + ProjectRouter.TOOL_LIST_PROJECTS + " or " //$NON-NLS-1$ //$NON-NLS-2$
+        + ProjectRouter.TOOL_ROUTER_STATUS;
+
     private WorkspaceRouting()
     {
     }
 
     static String workspacePath(JsonObject object)
     {
-        JsonElement value = object == null ? null : object.get(WORKSPACE_PATH);
-        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
-            && !value.getAsString().isBlank() ? value.getAsString() : null;
+        String value = Json.string(object == null ? null : object.get(WORKSPACE_PATH));
+        return value != null && !value.isBlank() ? value : null;
     }
 
     static JsonObject arguments(JsonObject request)
@@ -30,7 +32,7 @@ final class WorkspaceRouting
         JsonObject arguments = arguments(request);
         return arguments != null && arguments.has(WORKSPACE_PATH) && workspacePath(arguments) == null
             ? "Invalid workspacePath " + arguments.get(WORKSPACE_PATH) //$NON-NLS-1$
-                + ": pass a non-blank string copied exactly from list_projects or router_status." //$NON-NLS-1$
+                + ": pass a non-blank string " + WHERE_TO_COPY + "." //$NON-NLS-1$ //$NON-NLS-2$
             : null;
     }
 
@@ -62,7 +64,7 @@ final class WorkspaceRouting
         JsonObject selector = new JsonObject();
         selector.addProperty(McpWire.KEY_TYPE, "string"); //$NON-NLS-1$
         selector.addProperty("description", //$NON-NLS-1$
-            "Copy exactly from list_projects or router_status. Required to select a workspace when project names repeat."); //$NON-NLS-1$
+            "The workspacePath, " + WHERE_TO_COPY + ". Required to select a workspace when project names repeat."); //$NON-NLS-1$ //$NON-NLS-2$
         properties.add(WORKSPACE_PATH, selector);
     }
 }

@@ -55,10 +55,9 @@ final class BearerAuthentication
         byte[] body = JsonRpc.error(McpWire.ERROR_INVALID_REQUEST, "Unauthorized", null) //$NON-NLS-1$
             .getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer realm=\"edt-mcp-proxy\"");
-        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        exchange.getResponseHeaders().set(McpWire.HEADER_CACHE_CONTROL, "no-store");
         exchange.getResponseHeaders().set(McpWire.HEADER_CONTENT_TYPE, McpWire.APPLICATION_JSON_UTF8);
-        exchange.sendResponseHeaders(401, body.length);
-        exchange.getResponseBody().write(body);
+        McpProxyHandler.writeBytes(exchange, 401, body);
         return false;
     }
 

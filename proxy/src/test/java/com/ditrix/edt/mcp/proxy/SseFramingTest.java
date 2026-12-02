@@ -16,19 +16,44 @@ import org.junit.Test;
  */
 public class SseFramingTest
 {
+    /**
+     * The framings of one event whose payload comes in two {@code data:} lines - {@code %1$s} and {@code %2$s} - that
+     * the decoder and the relay must both read as that one payload, joined with a newline: the one set of edge cases
+     * for both (the relay's half is {@code ProxyRoutingIT}).
+     */
+    static final String[][] SPLIT_EVENTS = {
+        { "data lines in a row", "event: message\ndata: %1$s\ndata: %2$s\n\n" }, //$NON-NLS-1$ //$NON-NLS-2$
+        { "a field between the data lines", "event: message\ndata: %1$s\nid: 9\ndata: %2$s\n\n" }, //$NON-NLS-1$ //$NON-NLS-2$
+        { "CRLF line endings", "event: message\r\ndata: %1$s\r\ndata: %2$s\r\n\r\n" }, //$NON-NLS-1$ //$NON-NLS-2$
+        { "a line of spaces, which ends no event", "data: %1$s\n \ndata: %2$s\n\n" }, //$NON-NLS-1$ //$NON-NLS-2$
+        { "no newline after the last line", "data: %1$s\ndata: %2$s" }, //$NON-NLS-1$ //$NON-NLS-2$
+    };
+
+    /**
+     * @param framing one of {@link #SPLIT_EVENTS}
+     * @param first the first data line's payload
+     * @param second the second's
+     * @return the event
+     */
+    static String splitEvent(String[] framing, String first, String second)
+    {
+        return String.format(java.util.Locale.ROOT, framing[1], first, second);
+    }
+
+    @Test
+    public void everyFramingOfASplitPayloadDecodesToThatPayload()
+    {
+        for (String[] framing : SPLIT_EVENTS)
+        {
+            assertEquals(framing[0], "{\"a\":\n1}", Backend.stripSseFraming(splitEvent(framing, "{\"a\":", "1}"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+    }
+
     @Test
     public void theLastEventsPayloadIsTheResponse()
     {
         assertEquals("{\"id\":2}", Backend.stripSseFraming( //$NON-NLS-1$
             "event: message\nid: 1\ndata: {\"progress\":1}\n\nevent: message\nid: 2\ndata: {\"id\":2}\n\n")); //$NON-NLS-1$
-    }
-
-    @Test
-    public void theDataLinesOfOneEventAreJoinedWithANewline()
-    {
-        assertEquals("{\"a\":\n1}", Backend.stripSseFraming("data: {\"a\":\ndata: 1}\n\n")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("fields may sit between the data lines of one event", //$NON-NLS-1$
-            "{\"a\":\n1}", Backend.stripSseFraming("data: {\"a\":\nid: 7\nevent: message\ndata: 1}\n\n")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -48,13 +73,22 @@ public class SseFramingTest
             Backend.stripSseFraming("event: ping\n\n")); //$NON-NLS-1$
     }
 
+    /** The plugin writes the same event, pinned to the same vector (its JsonRpcWireBytesTest). */
     @Test
-    public void onlyAnEmptyLineEndsAnEvent()
+    public void theEventTheProxyWritesIsTheSharedVector()
     {
-        // A line of spaces is not an empty line: the relay never ended an event there, and a decoded response must
-        // be cut into the same events as a relayed one.
-        String body = "data: {\"a\":\n \ndata: 1}\n\n"; //$NON-NLS-1$
-        assertEquals("{\"a\":\n1}", Backend.stripSseFraming(body)); //$NON-NLS-1$
-        assertEquals("the relay keeps such an event whole too", body, McpProxyHandler.rewriteEnvelopesForTest(body)); //$NON-NLS-1$
+        assertEquals(WireVectors.SSE_EVENT, SseBody.sseEvent(WireVectors.SSE_EVENT_ID, WireVectors.SSE_EVENT_MESSAGE));
+    }
+
+    @Test
+    public void anEventTheRelayNeedNotRewriteIsKeptByteForByteInEveryFraming()
+    {
+        // Untouched, an event keeps every line where it was: the data lines are not joined, a field between them
+        // stays there, a line of spaces does not end it, and no newline is added at the end.
+        for (String[] framing : SPLIT_EVENTS)
+        {
+            String body = splitEvent(framing, "{\"jsonrpc\":\"2.0\",", "\"method\":\"notifications/progress\"}"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(framing[0], body, McpProxyHandler.rewriteEnvelopesForTest(body));
+        }
     }
 }

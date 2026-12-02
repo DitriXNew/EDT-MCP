@@ -129,7 +129,7 @@ public class HotplugFailoverIT
         assertTrue("a call to a stopped backend must be an error: " + fail, //$NON-NLS-1$
             isToolError(fail) || fail.has("error")); //$NON-NLS-1$
         String failText = errorText(fail);
-        boolean mentionsStopped = failText.contains(":" + ports[0] + " stopped responding"); //$NON-NLS-1$ //$NON-NLS-2$
+        boolean mentionsStopped = failText.contains(Backend.label(ports[0]) + McpProxyHandler.STOPPED_RESPONDING); //$NON-NLS-1$ //$NON-NLS-2$
         boolean mentionsNoInstance =
             failText.contains("No running EDT instance serves project '" + PROJECT_A + "'"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the error must mention the dead backend :" + ports[0] //$NON-NLS-1$

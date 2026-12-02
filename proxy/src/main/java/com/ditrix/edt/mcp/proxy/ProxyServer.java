@@ -7,11 +7,12 @@
 package com.ditrix.edt.mcp.proxy;
 
 import java.io.IOException;
-import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -57,9 +58,14 @@ public final class ProxyServer
 
     /**
      * The workers no request that waits on a backend may take, so that a {@code notifications/cancelled} and a
-     * {@code ping} are served while every other worker waits ({@code McpProxyHandler.MAX_BACKEND_REQUESTS}).
+     * {@code ping} are served while every other worker waits ({@code McpProxyHandler.MAX_WORKER_WAITS}). A worker
+     * reading a request from a client that stalls is not one of the waits counted there: it is freed by the request
+     * read deadline ({@link Main#REQUEST_READ_TIMEOUT_S}), which closes that connection.
      */
     static final int CONTROL_THREADS = 4;
+
+    /** How long an idle thread of the worker pool, and of each EDT's calls ({@link Backend#MAX_CALLS}), stays, in s. */
+    static final long IDLE_THREAD_SECONDS = 60L;
 
     private final ProxyConfig cfg;
     private final BackendRegistry registry;
@@ -68,6 +74,8 @@ public final class ProxyServer
 
     private HttpServer httpServer;
     private ThreadPoolExecutor executor;
+    /** Held by a {@link #stop()} from its first step to its last, so a second one waits for it. */
+    private final Object stopping = new Object();
 
     /**
      * Cleanup run once {@code POST /admin/shutdown} has been accepted and its response flushed;
@@ -150,11 +158,9 @@ public final class ProxyServer
         // and HttpServer would close those connections with no response at all - the opposite of
         // the retryable 503 this is for. A queued exchange is a few hundred bytes and a shed one
         // is answered in microseconds, so the queue drains as fast as workers can pick from it,
-        // and the 50-in-flight ceiling is what actually bounds the work in progress.
-        executor = new ThreadPoolExecutor(
-            WORKER_THREADS, WORKER_THREADS, 60L, TimeUnit.SECONDS,
-            new LinkedBlockingQueue<>(), DaemonThreads.numbered("edt-mcp-proxy-worker")); //$NON-NLS-1$
-        executor.allowCoreThreadTimeOut(true);
+        // and the MAX_IN_FLIGHT_REQUESTS ceiling is what actually bounds the work in progress.
+        executor = DaemonThreads.pool(WORKER_THREADS, new LinkedBlockingQueue<>(), IDLE_THREAD_SECONDS,
+            DaemonThreads.numbered("edt-mcp-proxy-worker")); //$NON-NLS-1$
         httpServer.setExecutor(executor);
         handler.setWorkerPool(executor);
         httpServer.createContext("/health", this::handleHealth); //$NON-NLS-1$
@@ -172,19 +178,124 @@ public final class ProxyServer
     }
 
     /**
-     * Stops the HTTP server (if started) and shuts down its worker pool. Idempotent.
+     * How long a stop waits for the exchanges under way to end before it closes their connections, in seconds. A
+     * chosen bound: a thread that was waiting for an EDT answers its client in milliseconds once it is interrupted,
+     * and this bounds a client that reads that answer slower. It bounds the proxy's own clients only, and waits for
+     * no EDT.
      */
-    public synchronized void stop()
+    static final int STOP_GRACE_SECONDS = 1;
+
+    /**
+     * The most threads that write the answers a stop decides ({@link Backend#stopCalls}), whatever the number of EDTs
+     * the scan range holds: as many as one EDT's stop returns at most, so the answers of one EDT are written at once.
+     * Each answer is a few hundred bytes to a connection nothing was written to yet, which its socket's send buffer
+     * takes without the client reading it. A write that blocks all the same holds one of these threads until the
+     * server's stop closes its connection; an answer still queued behind {@code STOP_ANSWER_THREADS} such writes then
+     * meets a closed connection, and its client sees the connection close instead.
+     */
+    static final int STOP_ANSWER_THREADS = Backend.MAX_CALLS;
+
+    /**
+     * Stops the server, answering the requests it serves first. Idempotent.
+     * <p>
+     * The threads are interrupted before any connection is closed: one that waits for an EDT then answers its
+     * client - "outcome unknown", naming that EDT, for a call the EDT already had - over a connection that is still
+     * open. A call still waiting for a thread of its EDT is answered "nothing ran" ({@link Backend#stopCalls}) by at
+     * most {@link #STOP_ANSWER_THREADS} threads ({@link #startAnswers}); a request still in the worker pool's queue has
+     * not been read, and is dropped unanswered. Only then does the HTTP server stop accepting and close what is left,
+     * after {@link #STOP_GRACE_SECONDS} at most. A worker that is writing a large answer at that moment loses it: the
+     * interrupt closes its connection, and its client sees a transport error rather than a complete-looking answer.
+     * The stop returns once the "nothing ran" answers are written, or {@link #STOP_GRACE_SECONDS} after the server
+     * stopped, whichever comes first.
+     * <p>
+     * No answer is written by the stop itself, nor under a lock: a client that does not read its answer holds up no
+     * {@link #getPort()}, and a stop by two {@link #STOP_GRACE_SECONDS} at most.
+     * <p>
+     * A {@code stop} that comes while another runs - a shutdown hook during {@code POST /admin/shutdown} - returns
+     * once that one has finished: when any {@code stop} returns, the server is stopped.
+     */
+    public void stop()
     {
-        if (httpServer != null)
+        synchronized (stopping)
         {
-            httpServer.stop(0);
-            httpServer = null;
+            ThreadPoolExecutor workers;
+            HttpServer server;
+            synchronized (this)
+            {
+                workers = executor;
+                executor = null;
+                server = httpServer;
+                httpServer = null;
+            }
+            // The calls each EDT runs first: one still waiting for a thread is answered "nothing ran", and one under
+            // way is interrupted and answers for itself. The server's stop below gives both the same grace.
+            List<Runnable> answers = new ArrayList<>();
+            for (Backend backend : registry.known())
+            {
+                answers.addAll(backend.stopCalls());
+            }
+            ExecutorService answering = null;
+            try
+            {
+                answering = startAnswers(answers);
+            }
+            finally
+            {
+                // A thread that cannot be started for them stops nothing else.
+                if (workers != null)
+                {
+                    workers.shutdownNow();
+                }
+                if (server != null)
+                {
+                    server.stop(STOP_GRACE_SECONDS);
+                }
+            }
+            awaitAnswers(answering, TimeUnit.SECONDS.toMillis(STOP_GRACE_SECONDS));
         }
-        if (executor != null)
+    }
+
+    /**
+     * Starts writing the answers a stop decided, on at most {@link #STOP_ANSWER_THREADS} threads of their own: what
+     * waits for a thread there is only what the stop collected, so the pool's queue holds all of them and refuses none.
+     *
+     * @param answers the answers, each to run once
+     * @return what writes them, for {@link #awaitAnswers}; {@code null} when there are none
+     */
+    static ExecutorService startAnswers(List<Runnable> answers)
+    {
+        if (answers.isEmpty())
         {
-            executor.shutdownNow();
-            executor = null;
+            return null;
+        }
+        ThreadPoolExecutor answering = DaemonThreads.pool(Math.min(answers.size(), STOP_ANSWER_THREADS),
+            new LinkedBlockingQueue<>(answers.size()), DaemonThreads.IDLE_THREAD_SECONDS,
+            DaemonThreads.numbered("edt-mcp-proxy-stop-answer")); //$NON-NLS-1$
+        answers.forEach(answering::execute);
+        answering.shutdown();
+        return answering;
+    }
+
+    /**
+     * Waits until the answers {@link #startAnswers} started are written, or for {@code millis} at most. An interrupt
+     * ends the wait and stays set.
+     *
+     * @param answering what writes them, or {@code null} for none
+     * @param millis how long to wait at most
+     */
+    static void awaitAnswers(ExecutorService answering, long millis)
+    {
+        if (answering == null)
+        {
+            return;
+        }
+        try
+        {
+            answering.awaitTermination(millis, TimeUnit.MILLISECONDS);
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -228,14 +339,14 @@ public final class ProxyServer
         {
             if (!"GET".equals(exchange.getRequestMethod())) //$NON-NLS-1$
             {
-                sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}"); //$NON-NLS-1$
+                McpProxyHandler.sendMethodNotAllowed(exchange);
                 return;
             }
             JsonObject body = new JsonObject();
             body.addProperty(Backend.HEALTH_KEY_STATUS, Backend.HEALTH_STATUS_OK);
             body.addProperty(Backend.HEALTH_KEY_ROLE, Backend.HEALTH_ROLE_PROXY);
             body.addProperty("backends", registry.live().size()); //$NON-NLS-1$
-            sendJson(exchange, 200, Json.compact(body));
+            McpProxyHandler.sendPlain(exchange, 200, Json.compact(body));
         }
         finally
         {
@@ -265,19 +376,19 @@ public final class ProxyServer
             }
             if (!McpWire.HTTP_METHOD_POST.equals(exchange.getRequestMethod()))
             {
-                sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}"); //$NON-NLS-1$
+                McpProxyHandler.sendMethodNotAllowed(exchange);
                 return;
             }
             if (!isLoopbackRequest(exchange.getRemoteAddress()))
             {
                 LOG.warning("Rejected " + CONTEXT_ADMIN_SHUTDOWN + " from non-loopback address " //$NON-NLS-1$ //$NON-NLS-2$
                     + exchange.getRemoteAddress());
-                sendJson(exchange, 403,
-                    "{\"error\":\"Forbidden - " + CONTEXT_ADMIN_SHUTDOWN + " accepts loopback callers only\"}"); //$NON-NLS-1$ //$NON-NLS-2$
+                McpProxyHandler.sendPlain(exchange, 403,
+                    McpProxyHandler.simpleError("Forbidden - " + CONTEXT_ADMIN_SHUTDOWN + " accepts loopback callers only")); //$NON-NLS-1$ //$NON-NLS-2$
                 return;
             }
             LOG.info("Accepted " + CONTEXT_ADMIN_SHUTDOWN + " from " + exchange.getRemoteAddress()); //$NON-NLS-1$ //$NON-NLS-2$
-            sendJson(exchange, 200, "{\"status\":\"stopping\"}"); //$NON-NLS-1$
+            McpProxyHandler.sendPlain(exchange, 200, "{\"status\":\"stopping\"}"); //$NON-NLS-1$
             accepted = true;
         }
         finally
@@ -325,16 +436,5 @@ public final class ProxyServer
                 stop();
             }
         }).start();
-    }
-
-    private static void sendJson(HttpExchange exchange, int status, String body) throws IOException
-    {
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().add(McpWire.HEADER_CONTENT_TYPE, McpWire.APPLICATION_JSON);
-        exchange.sendResponseHeaders(status, bytes.length);
-        try (OutputStream os = exchange.getResponseBody())
-        {
-            os.write(bytes);
-        }
     }
 }

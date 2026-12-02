@@ -9,8 +9,6 @@ package com.ditrix.edt.mcp.proxy;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
-import java.net.http.HttpClient;
-import java.time.Duration;
 
 import org.junit.After;
 import org.junit.Before;
@@ -45,8 +43,7 @@ public class BackendSessionUpgradeIT
     {
         backend = new FakeBackend("Alpha");
         backend.start();
-        client = new Backend(backend.getPort(),
-            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(), 15, null);
+        client = FakeBackend.handleAt(backend.getPort());
     }
 
     @After
@@ -129,7 +126,7 @@ public class BackendSessionUpgradeIT
         catch (java.io.IOException expected)
         {
             assertTrue("the failure must carry the backend's own reason: " + expected.getMessage(), //$NON-NLS-1$
-                expected.getMessage().contains("Session limit reached")); //$NON-NLS-1$
+                expected.getMessage().contains(FakeBackend.SESSION_LIMIT_REASON));
         }
 
         backend.setRefusesInitialize(false);
@@ -155,7 +152,7 @@ public class BackendSessionUpgradeIT
         catch (java.io.IOException expected)
         {
             assertTrue("the failure must carry the backend's own reason, not a generic one: " //$NON-NLS-1$
-                + expected.getMessage(), expected.getMessage().contains("Session limit reached")); //$NON-NLS-1$
+                + expected.getMessage(), expected.getMessage().contains(FakeBackend.SESSION_LIMIT_REASON));
         }
 
         // And nothing was cached: once the backend recovers, the next call handshakes normally

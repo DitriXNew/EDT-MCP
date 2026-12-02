@@ -32,11 +32,15 @@ public class ProjectListingTest
                 BackendRegistry.Listing.UNANSWERED, "EDT cannot take the request now" }, //$NON-NLS-1$
             { 500, JsonRpc.error(McpWire.ERROR_INTERNAL, "boom", 1), BackendRegistry.Listing.UNANSWERED, "boom" }, //$NON-NLS-1$ //$NON-NLS-2$
             { 200, "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603}}", BackendRegistry.Listing.UNANSWERED, //$NON-NLS-1$
-                "a JSON-RPC error without a message" }, //$NON-NLS-1$
+                McpWire.UNKNOWN_ERROR },
             { 200, JsonRpc.result(toolError("Not started: EDT is busy"), 1), BackendRegistry.Listing.UNANSWERED, //$NON-NLS-1$
                 "Not started: EDT is busy" }, //$NON-NLS-1$
-            { 200, JsonRpc.result(toolError(null), 1), BackendRegistry.Listing.UNANSWERED,
-                "its list_projects reported an error" }, //$NON-NLS-1$
+            { 200, JsonRpc.result(toolError(null), 1), BackendRegistry.Listing.UNANSWERED, McpWire.UNKNOWN_ERROR },
+            // The plugin's outcome of a refused or failed listing, and its advice, speak of the listing alone.
+            { 200, JsonRpc.result(toolError(FakeBackend.BUSY_REFUSAL), 1), BackendRegistry.Listing.UNANSWERED,
+                FakeBackend.BUSY_WHY + "." }, //$NON-NLS-1$
+            { 200, JsonRpc.error(McpWire.ERROR_INTERNAL, "EDT lost the listing. " + McpWire.OUTCOME_UNKNOWN_SEE_HISTORY, 1), //$NON-NLS-1$
+                BackendRegistry.Listing.UNANSWERED, "EDT lost the listing." }, //$NON-NLS-1$
             { 200, "{\"jsonrpc\":\"2.0\",\"id\":1}", BackendRegistry.Listing.UNANSWERED, NO_RESULT }, //$NON-NLS-1$
             { 200, "", BackendRegistry.Listing.UNANSWERED, NO_RESULT }, //$NON-NLS-1$
             { 503, "", BackendRegistry.Listing.UNANSWERED, "HTTP 503" }, //$NON-NLS-1$ //$NON-NLS-2$

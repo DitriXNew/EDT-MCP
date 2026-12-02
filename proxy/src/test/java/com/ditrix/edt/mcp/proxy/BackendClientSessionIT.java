@@ -11,7 +11,6 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.io.InputStream;
-import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -36,7 +35,7 @@ public class BackendClientSessionIT
     public void setUp() throws Exception
     {
         fake = FakeBackend.startedWithOwnSessions(0, "P");
-        backend = new Backend(fake.getPort(), HttpClient.newHttpClient(), 30, null);
+        backend = FakeBackend.handleAt(fake.getPort());
     }
 
     @After
@@ -51,14 +50,14 @@ public class BackendClientSessionIT
         backend.maxClientSessions = 2;
         CompletableFuture<HttpResponse<InputStream>> busy = CompletableFuture.supplyAsync(() -> forward("a",
             call(1, FakeBackend.TOOL_WAIT_FOR_CANCEL)));
-        Await.until("client a's call runs", () -> fake.waitingCalls() == 1);
+        Poller.waitUntil("client a's call runs", () -> fake.waitingCalls() == 1);
         String busySession = fake.toolCallSessions(FakeBackend.TOOL_WAIT_FOR_CANCEL).get(0);
 
         forward("b", call(1, FakeBackend.TOOL_ECHO_PORT)).body().close();
         String idleSession = fake.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).get(0);
         forward("c", call(1, FakeBackend.TOOL_ECHO_PORT)).body().close();
 
-        Await.until("the idle session was closed", () -> fake.deletedSessions().equals(List.of(idleSession)));
+        Poller.waitUntil("the idle session was closed", () -> fake.deletedSessions().equals(List.of(idleSession)));
         assertFalse("the busy session is kept", fake.deletedSessions().contains(busySession));
 
         backend.sendNotification(McpTestClient.cancellationRequest(1), busySession);
@@ -77,7 +76,7 @@ public class BackendClientSessionIT
 
         forward("d", call(1, FakeBackend.TOOL_ECHO_PORT)).body().close();
 
-        Await.until("the least recently used session was closed", () -> fake.deletedSessions().equals(List.of(cSession)));
+        Poller.waitUntil("the least recently used session was closed", () -> fake.deletedSessions().equals(List.of(cSession)));
         forward("b", call(3, FakeBackend.TOOL_ECHO_PORT)).body().close();
         assertEquals("b keeps its session", bSession, fake.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).get(4));
     }
@@ -96,7 +95,7 @@ public class BackendClientSessionIT
         {
             // refused
         }
-        Await.until("the issued id was closed", () -> fake.deletedSessions().size() == 1);
+        Poller.waitUntil("the issued id was closed", () -> fake.deletedSessions().size() == 1);
     }
 
     @Test
@@ -131,8 +130,8 @@ public class BackendClientSessionIT
         assertTrue("the request is refused: " + failed.get(5, TimeUnit.SECONDS),
             failed.get(5, TimeUnit.SECONDS) instanceof Backend.ClientSessionClosedException);
         assertTrue("the call was never sent", fake.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty());
-        Await.until("the id the handshake obtained is deleted", () -> fake.deletedSessions().size() == 1);
-        Await.notificationsDone(List.of(backend));
+        Poller.waitUntil("the id the handshake obtained is deleted", () -> fake.deletedSessions().size() == 1);
+        FakeBackend.notificationsDone(List.of(backend));
         assertEquals("exactly once", 1, fake.deletedSessions().size());
         assertEquals(1, fake.getInitializeCount());
     }

@@ -1,0 +1,464 @@
+/**
+ * MCP Server for EDT - Multi-EDT proxy
+ * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+package com.ditrix.edt.mcp.proxy;
+
+import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.PROJECT_A;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.Test;
+
+import com.google.gson.JsonObject;
+
+/**
+ * A proxy that stops answers the calls it has handed to an EDT: "outcome unknown", naming that EDT - over the
+ * client's real connection, which a stop must not close first. Its workers are interrupted, and the socket a worker
+ * answers on is an interruptible channel, so these tests need a real HTTP connection: a recorded exchange has no
+ * channel to close.
+ */
+public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
+{
+    @Test
+    public void aCallItsEdtRunsWhenTheProxyStopsIsAnsweredOutcomeUnknown() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        int scans = proxy.registry().scanCount();
+        CompletableFuture<HttpResponse<String>> call =
+            client.sendAsync(McpTestClient.toolCallRequest(1, FakeBackend.TOOL_WAIT_FOR_CANCEL, PROJECT_A));
+        Poller.waitUntil("the EDT runs the call", () -> backendA.waitingCalls() == 1); //$NON-NLS-1$
+
+        proxy.stop();
+
+        assertStoppedWhileWaiting(call.get(5, TimeUnit.SECONDS));
+        assertEquals("a stop says nothing about the EDT: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aCallWhoseAnswerIsArrivingWhenTheProxyStopsIsAnsweredOutcomeUnknownNotBrokenOff() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        int scans = proxy.registry().scanCount();
+        try (FakeBackend.RequestGate stalled = backendA.holdCutResponses())
+        {
+            CompletableFuture<HttpResponse<String>> call =
+                client.sendAsync(McpTestClient.toolCallRequest(2, FakeBackend.TOOL_CUT_RESPONSE, PROJECT_A));
+            assertTrue("the EDT has begun its answer", stalled.entered.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
+            // Its headers are in: the worker reads the body - not waits for the headers, which is the case above.
+            Poller.waitUntil("the proxy reads the answer", () -> aThreadRuns("relayBackendResponse")); //$NON-NLS-1$
+
+            proxy.stop();
+
+            HttpResponse<String> answer = call.get(5, TimeUnit.SECONDS);
+            assertStoppedWhileWaiting(answer);
+            assertFalse("the EDT did not break off - the proxy stopped reading: " + answer.body(), //$NON-NLS-1$
+                answer.body().contains("broke off")); //$NON-NLS-1$
+        }
+        assertEquals("a stop says nothing about the EDT: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aCallStillWaitingForAThreadOfItsEdtWhenTheProxyStopsIsAnsweredNothingRan() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        Backend onA = proxy.registry().live().stream().filter(backend -> backend.getPort() == backendA.getPort())
+            .findFirst().orElseThrow();
+        // Threads that never start: the call waits in the queue in front of them.
+        onA.calls = DaemonThreads.pool(Backend.MAX_CALLS, new java.util.concurrent.LinkedBlockingQueue<>(Backend.MAX_CALLS),
+            ProxyServer.IDLE_THREAD_SECONDS, task -> null);
+        CompletableFuture<HttpResponse<String>> call =
+            client.sendAsync(McpTestClient.toolCallRequest(3, FakeBackend.TOOL_ECHO_PORT, PROJECT_A));
+        Poller.waitUntil("the call waits for a thread", () -> onA.calls.getQueue().size() == 1); //$NON-NLS-1$
+
+        proxy.stop();
+
+        HttpResponse<String> answer = call.get(5, TimeUnit.SECONDS);
+        String body = answer.body();
+        assertEquals("a tool result the agent reads: " + body, 200, answer.statusCode()); //$NON-NLS-1$
+        assertTrue(body, McpTestClient.isToolError(body));
+        McpTestClient.assertNotSent(body, true);
+        assertTrue("it says why: " + body, body.contains(Backend.PROXY_STOPPING)); //$NON-NLS-1$
+        assertTrue("the EDT never had it", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+        assertEquals("its slot came back", 0, onA.callsInUse()); //$NON-NLS-1$
+    }
+
+    /**
+     * A request of another method still waiting for a thread of its EDT when the proxy stops is told why and that
+     * nothing ran, in a JSON-RPC error - nothing of a call, which it is not.
+     */
+    @Test
+    public void aRequestOfAnotherMethodStillWaitingForAThreadWhenTheProxyStopsIsToldNothingOfACall() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        List<Backend> edts = proxy.registry().live();
+        for (Backend edt : edts)
+        {
+            // Threads that never start, at whichever EDT the request is routed to: it waits in the queue.
+            edt.calls = DaemonThreads.pool(Backend.MAX_CALLS, new LinkedBlockingQueue<>(Backend.MAX_CALLS),
+                ProxyServer.IDLE_THREAD_SECONDS, task -> null);
+        }
+        CompletableFuture<HttpResponse<String>> request =
+            client.sendAsync(McpTestClient.requestMessage("7", "resources/list", null)); //$NON-NLS-1$ //$NON-NLS-2$
+        Poller.waitUntil("the request waits for a thread", //$NON-NLS-1$
+            () -> edts.stream().mapToInt(edt -> edt.calls.getQueue().size()).sum() == 1);
+
+        proxy.stop();
+
+        assertToldNothingOfACall(request.get(5, TimeUnit.SECONDS), Backend.PROXY_STOPPING);
+    }
+
+    /**
+     * A request of another method whose EDT is still answering the handshake before it when the proxy stops is told
+     * why and that nothing ran, in a JSON-RPC error - nothing of a call, which it is not.
+     */
+    @Test
+    public void aRequestOfAnotherMethodInItsHandshakeWhenTheProxyStopsIsToldNothingOfACall() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        // This client has no session at the EDT yet: the request opens one first, and that handshake is held.
+        try (FakeBackend.RequestGate onA = backendA.pauseNextInitialize();
+            FakeBackend.RequestGate onB = backendB.pauseNextInitialize())
+        {
+            CompletableFuture<HttpResponse<String>> request =
+                client.sendAsync(McpTestClient.requestMessage("8", "resources/list", null)); //$NON-NLS-1$ //$NON-NLS-2$
+            Poller.waitUntil("an EDT is asked for the session", //$NON-NLS-1$
+                () -> onA.entered.getCount() + onB.entered.getCount() == 1);
+
+            proxy.stop();
+
+            assertToldNothingOfACall(request.get(5, TimeUnit.SECONDS), Backend.PROXY_STOPPING);
+        }
+    }
+
+    /**
+     * A request of another method its EDT has when the proxy stops is told it was sent and its outcome is unknown,
+     * naming that EDT, in a JSON-RPC error - nothing of a tool that writes or of the history of calls: it runs no tool.
+     */
+    @Test
+    public void aRequestOfAnotherMethodItsEdtHasWhenTheProxyStopsIsToldItsOutcomeIsUnknown() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        // The client's session at the EDT is opened by a first request, so the second one is held past its handshake.
+        JsonObject first = client.request("resources/list", new JsonObject()); //$NON-NLS-1$
+        assertFalse("the first request is answered: " + first, first.has(McpWire.KEY_ERROR)); //$NON-NLS-1$
+        try (FakeBackend.RequestGate onA = backendA.pauseNextRequest(); FakeBackend.RequestGate onB = backendB.pauseNextRequest())
+        {
+            CompletableFuture<HttpResponse<String>> request =
+                client.sendAsync(McpTestClient.requestMessage("9", "resources/list", null)); //$NON-NLS-1$ //$NON-NLS-2$
+            Poller.waitUntil("an EDT has the request", () -> onA.entered.getCount() + onB.entered.getCount() == 1); //$NON-NLS-1$
+            int asked = onA.entered.getCount() == 0 ? backendA.getPort() : backendB.getPort();
+
+            proxy.stop();
+
+            HttpResponse<String> answer = request.get(5, TimeUnit.SECONDS);
+            String body = answer.body();
+            assertEquals(body, 200, answer.statusCode());
+            JsonObject error = Json.parseObject(Backend.stripSseFraming(body));
+            assertTrue("a JSON-RPC error: " + body, Json.isJsonRpcError(Json.compact(error))); //$NON-NLS-1$
+            McpTestClient.assertOutcomeUnknownForNoToolCall(body);
+            assertTrue("it names the EDT that has it: " + body, body.contains(Backend.label(asked))); //$NON-NLS-1$
+            assertTrue("it says why: " + body, body.contains(Backend.PROXY_STOPPED_WAITING)); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * A stop decides the answers of the calls it ends, and writes none of them itself: at most
+     * {@link ProxyServer#STOP_ANSWER_THREADS} threads write them, and the stop waits for them
+     * {@link ProxyServer#STOP_GRACE_SECONDS} at most. While they wait for clients that do not take them, the stop ends
+     * once that grace is over - and so does a second one, a shutdown hook during an admin stop. Each EDT has as many
+     * calls waiting for a thread as it takes, so the stop decides more answers than one pool writes at once. The calls
+     * block in their answers the way a real answer blocks in its write - a real "nothing ran" is too small to fill a
+     * socket's buffers, so it would not block there on a machine that buffers it.
+     */
+    @Test
+    public void aStopWaitsItsGraceForTheAnswersItDecidedAndEndsWhileTheyWaitForTheirClients() throws Exception
+    {
+        List<Backend> edts = proxy.registry().live();
+        assertEquals("both EDTs are live", 2, edts.size()); //$NON-NLS-1$
+        int count = edts.size() * Backend.MAX_CALLS;
+        CountDownLatch writing = new CountDownLatch(ProxyServer.STOP_ANSWER_THREADS);
+        CountDownLatch taken = new CountDownLatch(1);
+        AtomicInteger written = new AtomicInteger();
+        Set<Thread> writers = ConcurrentHashMap.newKeySet();
+        List<String> whys = new CopyOnWriteArrayList<>();
+        for (Backend edt : edts)
+        {
+            // Threads that never start: the calls wait in the queue in front of them, and the stop answers them.
+            edt.calls = DaemonThreads.pool(Backend.MAX_CALLS, new LinkedBlockingQueue<>(Backend.MAX_CALLS),
+                ProxyServer.IDLE_THREAD_SECONDS, task -> null);
+            for (int i = 0; i < Backend.MAX_CALLS; i++)
+            {
+                assertTrue(edt.hand(new Backend.HandedCall()
+                {
+                    @Override
+                    public void run()
+                    {
+                        fail("its threads never start"); //$NON-NLS-1$
+                    }
+
+                    @Override
+                    public void notRun(String why)
+                    {
+                        whys.add(why);
+                        writers.add(Thread.currentThread());
+                        writing.countDown();
+                        Poller.quietly(taken);
+                        written.incrementAndGet();
+                    }
+                }));
+            }
+        }
+        Thread stopping = new Thread(proxy::stop, "test-proxy-stop"); //$NON-NLS-1$
+        long start = System.nanoTime();
+        stopping.start();
+        try
+        {
+            assertTrue("a pool's worth of answers is being written", Poller.quietly(writing)); //$NON-NLS-1$
+            stopping.join(Poller.PATIENCE_MS);
+            long waited = System.nanoTime() - start;
+            assertFalse("the stop ends while its clients have not taken the answers", stopping.isAlive()); //$NON-NLS-1$
+            assertTrue("it waited for them its grace first: " + TimeUnit.NANOSECONDS.toMillis(waited) + " ms", //$NON-NLS-1$ //$NON-NLS-2$
+                waited >= TimeUnit.SECONDS.toNanos(ProxyServer.STOP_GRACE_SECONDS));
+            proxy.stop();
+            assertEquals("no answer was taken", 0, written.get()); //$NON-NLS-1$
+        }
+        finally
+        {
+            taken.countDown();
+            stopping.join(Poller.PATIENCE_MS);
+        }
+        Poller.waitUntil("every answer is written once its client takes it", () -> written.get() == count); //$NON-NLS-1$
+        assertTrue("no more threads than " + ProxyServer.STOP_ANSWER_THREADS + " wrote them: " + writers.size(), //$NON-NLS-1$ //$NON-NLS-2$
+            writers.size() <= ProxyServer.STOP_ANSWER_THREADS);
+        assertEquals("each says why", java.util.Collections.nCopies(count, Backend.PROXY_STOPPING), whys); //$NON-NLS-1$
+        for (Backend edt : edts)
+        {
+            Poller.waitUntil("the calls' slots come back once their answers are written", () -> edt.callsInUse() == 0); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * A second stop that comes while one runs returns only once that one has finished, so whoever it returns to finds
+     * the server stopped. The first is held where it stops an EDT's calls.
+     */
+    @Test
+    public void aSecondStopReturnsOnlyOnceTheFirstHasFinished() throws Exception
+    {
+        Backend onA = proxy.registry().live().stream().filter(backend -> backend.getPort() == backendA.getPort())
+            .findFirst().orElseThrow();
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        onA.calls = new ThreadPoolExecutor(1, 1, ProxyServer.IDLE_THREAD_SECONDS, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>())
+        {
+            @Override
+            public List<Runnable> shutdownNow()
+            {
+                inside.countDown();
+                try
+                {
+                    release.await();
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+                return super.shutdownNow();
+            }
+        };
+        Thread stopping = new Thread(proxy::stop, "test-proxy-stop"); //$NON-NLS-1$
+        Thread second = new Thread(proxy::stop, "test-proxy-second-stop"); //$NON-NLS-1$
+        stopping.start();
+        try
+        {
+            assertTrue("the first stop runs", inside.await(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS)); //$NON-NLS-1$
+            second.start();
+            // It either waits on the lock the first stop holds or has returned already: the end state of each, not a time.
+            Poller.waitUntil("the second stop waits for the first or has returned", //$NON-NLS-1$
+                () -> !second.isAlive() || waitsFor(second, stopping));
+            assertTrue("a second stop does not return while the first still runs", second.isAlive()); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+            stopping.join(Poller.PATIENCE_MS);
+            second.join(Poller.PATIENCE_MS);
+        }
+        assertFalse("the first stop ends", stopping.isAlive()); //$NON-NLS-1$
+        assertFalse("and the second with it", second.isAlive()); //$NON-NLS-1$
+    }
+
+    /** @return whether {@code waiting} is blocked on a lock {@code owner} holds */
+    private static boolean waitsFor(Thread waiting, Thread owner)
+    {
+        java.lang.management.ThreadInfo info =
+            java.lang.management.ManagementFactory.getThreadMXBean().getThreadInfo(waiting.getId());
+        return info != null && info.getLockOwnerId() == owner.getId();
+    }
+
+    @Test
+    public void aProjectListingTheProxyStopsUnderNamesEveryEdtItDidNotList() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        try (FakeBackend.RequestGate onA = backendA.holdListings(); FakeBackend.RequestGate onB = backendB.holdListings())
+        {
+            CompletableFuture<HttpResponse<String>> listing = client.sendAsync(McpTestClient.toolCallRequest("4",
+                ProjectRouter.TOOL_LIST_PROJECTS, new com.google.gson.JsonObject())); //$NON-NLS-1$
+            Poller.waitUntil("an EDT is asked", () -> onA.held() + onB.held() == 1); //$NON-NLS-1$
+
+            proxy.stop();
+
+            String body = listing.get(5, TimeUnit.SECONDS).body();
+            // Neither EDT answered: an answer that lists no project of theirs must say so of each, or it reads as
+            // "no such project".
+            assertTrue("it names the EDT at :" + backendA.getPort() + ": " + body, //$NON-NLS-1$ //$NON-NLS-2$
+                body.contains(Backend.label(backendA.getPort())));
+            assertTrue("it names the EDT at :" + backendB.getPort() + ": " + body, //$NON-NLS-1$ //$NON-NLS-2$
+                body.contains(Backend.label(backendB.getPort())));
+            assertTrue("it says why: " + body, body.contains(Backend.PROXY_STOPPED_WAITING)); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void aProjectListingTheProxyStopsUnderBeforeItsFirstEdtAnsweredTheHandshakeNamesEveryEdt() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        // EDTs the proxy has no session of its own with yet: the listing of the first begins with that handshake.
+        proxy.registry().installStateForTest(
+            java.util.List.of(FakeBackend.handleAt(backendA.getPort()),
+                FakeBackend.handleAt(backendB.getPort())),
+            java.util.Map.of(), java.util.Map.of(), java.util.Map.of());
+        try (FakeBackend.RequestGate handshake = backendA.pauseNextInitialize())
+        {
+            CompletableFuture<HttpResponse<String>> listing = client.sendAsync(McpTestClient.toolCallRequest("6", //$NON-NLS-1$
+                ProjectRouter.TOOL_LIST_PROJECTS, new com.google.gson.JsonObject()));
+            assertTrue("the first EDT is asked", handshake.entered.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
+
+            proxy.stop();
+
+            String body = listing.get(5, TimeUnit.SECONDS).body();
+            assertTrue("it names the EDT it was asking: " + body, body.contains(Backend.label(backendA.getPort()))); //$NON-NLS-1$
+            assertTrue("and the one it did not ask, or the answer reads as one without its projects: " + body, //$NON-NLS-1$
+                body.contains(Backend.label(backendB.getPort())));
+            assertTrue("it says why: " + body, body.contains(Backend.PROXY_STOPPING)); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void aToolListTheProxyStopsUnderIsAnsweredOverTheClientsConnectionNamingTheEdt() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        try (FakeBackend.RequestGate onA = backendA.pauseNextRequest(); FakeBackend.RequestGate onB = backendB.pauseNextRequest())
+        {
+            CompletableFuture<HttpResponse<String>> list = client.sendAsync(McpTestClient.toolsListRequest("5")); //$NON-NLS-1$
+            Poller.waitUntil("an EDT is asked", () -> onA.entered.getCount() + onB.entered.getCount() == 1); //$NON-NLS-1$
+            int asked = onA.entered.getCount() == 0 ? backendA.getPort() : backendB.getPort();
+
+            proxy.stop();
+
+            HttpResponse<String> answer = list.get(5, TimeUnit.SECONDS);
+            assertEquals(answer.body(), 200, answer.statusCode());
+            McpTestClient.assertError(McpWire.ERROR_INTERNAL, McpProxyHandler.toolsListStopped(asked), "5", answer.body()); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * A request still waiting for a place among the requests to every EDT when the proxy stops gets the stop's answer,
+     * as one waiting for a thread of its EDT does - not the refusal for load, which tells its client to come back to a
+     * proxy that is going away.
+     */
+    @Test
+    public void aRequestWaitingForAPlaceToAskEveryEdtWhenTheProxyStopsIsNotToldToRetryIn() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        // Long enough that no wait for a place ends before the stop.
+        proxy.handler().fanOutWaitMillis = TimeUnit.SECONDS.toMillis(30);
+        try (FakeBackend.RequestGate listings = backendA.holdListings())
+        {
+            for (int i = 0; i < McpProxyHandler.FAN_OUTS; i++)
+            {
+                client.sendAsync(McpTestClient.toolCallRequest(Integer.toString(50 + i), ProjectRouter.TOOL_LIST_PROJECTS,
+                    null));
+            }
+            Poller.waitUntil("the requests to every EDT wait on backend A", //$NON-NLS-1$
+                () -> listings.held() == McpProxyHandler.FAN_OUTS);
+            CompletableFuture<HttpResponse<String>> listing = client.sendAsync(McpTestClient.toolCallRequest("60", //$NON-NLS-1$
+                ProjectRouter.TOOL_LIST_PROJECTS, null));
+            CompletableFuture<HttpResponse<String>> list = client.sendAsync(McpTestClient.toolsListRequest("61")); //$NON-NLS-1$
+            Poller.waitUntil("both wait for a place", () -> proxy.handler().fanOutsWaiting() == 2); //$NON-NLS-1$
+
+            proxy.stop();
+
+            HttpResponse<String> call = listing.get(5, TimeUnit.SECONDS);
+            assertEquals("a tool result the agent reads: " + call.body(), 200, call.statusCode()); //$NON-NLS-1$
+            String text = McpTestClient.toolErrorText(call.body());
+            McpTestClient.assertNotSent(text, true);
+            assertEquals("why, and that nothing ran - no time to come back in", //$NON-NLS-1$
+                McpWire.notSent(Backend.PROXY_STOPPING, true, true), text.strip());
+            HttpResponse<String> answer = list.get(5, TimeUnit.SECONDS);
+            assertToldNothingOfACall(answer, McpWire.notSent(Backend.PROXY_STOPPING, true, false));
+            assertFalse("no time to come back in: " + answer.body(), answer.body().contains(McpWire.RETRY_SAME_CALL)); //$NON-NLS-1$
+            assertFalse("and no header that gives one", answer.headers().firstValue(McpWire.HEADER_RETRY_AFTER).isPresent()); //$NON-NLS-1$
+        }
+    }
+
+    /** @return whether some thread is inside that method of the proxy's handler now */
+    private static boolean aThreadRuns(String method)
+    {
+        return Thread.getAllStackTraces().values().stream().flatMap(java.util.Arrays::stream)
+            .anyMatch(frame -> frame.getClassName().equals(McpProxyHandler.class.getName())
+                && frame.getMethodName().equals(method));
+    }
+
+    /**
+     * Asserts the answer to a request of another method the proxy did not start: a JSON-RPC error that says why and
+     * that nothing ran, and that names it a request - not a call, which it is not.
+     */
+    private static void assertToldNothingOfACall(HttpResponse<String> answer, String why)
+    {
+        String body = answer.body();
+        assertEquals(body, 200, answer.statusCode());
+        JsonObject error = Json.parseObject(Backend.stripSseFraming(body));
+        assertTrue("a JSON-RPC error: " + body, Json.isJsonRpcError(Json.compact(error))); //$NON-NLS-1$
+        String text = McpTestClient.errorText(error);
+        McpTestClient.assertNothingRanForNoToolCall(text);
+        assertTrue("it says why: " + text, text.contains(why)); //$NON-NLS-1$
+        assertFalse("it names no call: " + text, text.toLowerCase(java.util.Locale.ROOT).contains("call")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private void assertStoppedWhileWaiting(HttpResponse<String> answer)
+    {
+        String body = answer.body();
+        assertEquals("a tool result the agent reads: " + body, 200, answer.statusCode()); //$NON-NLS-1$
+        assertTrue(body, McpTestClient.isToolError(body));
+        McpTestClient.assertOutcomeUnknown(body);
+        assertTrue("it names the EDT that has the call: " + body, body.contains(Backend.label(backendA.getPort()))); //$NON-NLS-1$
+        assertTrue("it says why: " + body, body.contains(Backend.PROXY_STOPPED_WAITING)); //$NON-NLS-1$
+    }
+}

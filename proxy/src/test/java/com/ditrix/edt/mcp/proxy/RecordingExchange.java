@@ -57,6 +57,7 @@ final class RecordingExchange extends HttpExchange
     private final List<Integer> headerWrites = new CopyOnWriteArrayList<>();
     private final ByteArrayOutputStream written = new ByteArrayOutputStream();
     private final AtomicInteger closes = new AtomicInteger();
+    private final java.util.concurrent.CountDownLatch closed = new java.util.concurrent.CountDownLatch(1);
     private final AtomicReference<Runnable> whenAnswerBegins = new AtomicReference<>();
     private volatile boolean clientGoneAtHeaders;
     private volatile boolean clientGoneAtBody;
@@ -89,7 +90,7 @@ final class RecordingExchange extends HttpExchange
      */
     static RecordingExchange delete(String session)
     {
-        return new RecordingExchange("DELETE", session, null); //$NON-NLS-1$
+        return new RecordingExchange(McpWire.HTTP_METHOD_DELETE, session, null);
     }
 
     /**
@@ -118,7 +119,14 @@ final class RecordingExchange extends HttpExchange
         return session;
     }
 
-    /** Hands this exchange to the handler, which lets no exception escape. */
+    /** Longer than any exchange a test lets the handler serve. */
+    private static final long MAX_SERVE_MILLIS = 30_000;
+
+    /**
+     * Hands this exchange to the handler, which lets no exception escape, and returns once it is closed. A call routed
+     * to an EDT is served on that EDT's threads after {@link McpProxyHandler#handle} has returned: what a test
+     * asserts next is that call's answer, so it waits for the close that ends it.
+     */
     RecordingExchange handledBy(McpProxyHandler handler)
     {
         try
@@ -128,6 +136,22 @@ final class RecordingExchange extends HttpExchange
         catch (IOException e)
         {
             throw new AssertionError("the handler lets no exception escape", e); //$NON-NLS-1$
+        }
+        // Not interruptible: a test may hand over an exchange on a thread it interrupted, as a stop does.
+        boolean interrupted = Thread.interrupted();
+        try
+        {
+            if (closes.get() == 0 && !Poller.quietly(closed, MAX_SERVE_MILLIS))
+            {
+                throw new AssertionError("the exchange was not closed: " + headerWrites); //$NON-NLS-1$
+            }
+        }
+        finally
+        {
+            if (interrupted)
+            {
+                Thread.currentThread().interrupt();
+            }
         }
         return this;
     }
@@ -253,6 +277,7 @@ final class RecordingExchange extends HttpExchange
     public void close()
     {
         closes.incrementAndGet();
+        closed.countDown();
     }
 
     @Override

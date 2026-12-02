@@ -61,6 +61,12 @@ final class ForwardedCalls
             backendSession = session;
         }
 
+        /** @return whether the call went out to its backend in its latest attempt ({@link #sending}) */
+        synchronized boolean wasSent()
+        {
+            return sent;
+        }
+
         /** @return whether the client cancelled this call */
         synchronized boolean isCancelled()
         {
@@ -68,7 +74,8 @@ final class ForwardedCalls
         }
 
         private Runnable onCancel;
-        private boolean answered;
+        /** Set by {@link #claimAnswer}; read without the monitor by the registry, which frees the id with it. */
+        private volatile boolean answered;
 
         /**
          * What ends the call's exchange when its client cancels it while no backend runs it: a call the proxy
@@ -102,7 +109,11 @@ final class ForwardedCalls
 
         private final java.util.concurrent.CountDownLatch answerWritten = new java.util.concurrent.CountDownLatch(1);
 
-        /** @return true for the one caller that may answer the exchange: the result or the cancellation */
+        /**
+         * @return true for the one caller that may answer the exchange: the result or the cancellation. From then on
+         *         the call holds its id no more ({@link CancellationSlots}): its client may read the answer, and send
+         *         the id again, before the handler closes the call
+         */
         synchronized boolean claimAnswer()
         {
             if (answered)
@@ -111,6 +122,12 @@ final class ForwardedCalls
             }
             answered = true;
             return true;
+        }
+
+        /** @return whether the exchange's answer is decided ({@link #claimAnswer}) */
+        boolean isAnswered()
+        {
+            return answered;
         }
 
         /** The caller that {@link #claimAnswer claimed} the exchange has written its answer. */
@@ -167,19 +184,30 @@ final class ForwardedCalls
     }
 
     private final CancellationSlots<Call> slots =
-        new CancellationSlots<>(WireIds.MAX_MARK_KEY_CHARS, System::currentTimeMillis);
+        new CancellationSlots<>(WireIds.MAX_MARK_KEY_CHARS, System::currentTimeMillis, Call::isAnswered);
 
     /**
      * Opens a call before its route is known; {@link Call#handOff} names its backend once it is.
      *
      * @param proxySession the client's proxy session
      * @param id the request id
-     * @return the call, or {@code null} when its session already cancelled it: it must not be forwarded
+     * @param call the call, new
+     * @return {@link CancellationSlots.Registration#REGISTERED} when it is open; otherwise why it must not be
+     *         forwarded: its session cancelled it already, or another call of its session holds its id
      */
-    Call open(String proxySession, JsonElement id)
+    CancellationSlots.Registration open(String proxySession, JsonElement id, Call call)
     {
-        Call call = new Call();
-        return slots.register(proxySession, WireIds.key(id), call) ? call : null;
+        return slots.claim(proxySession, WireIds.key(id), call);
+    }
+
+    /**
+     * @param proxySession the client's proxy session
+     * @param id the request id
+     * @return whether a call of that session still under way holds the id, as {@link #open} would find it
+     */
+    boolean holds(String proxySession, JsonElement id)
+    {
+        return slots.holds(proxySession, WireIds.key(id));
     }
 
     /**

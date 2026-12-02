@@ -10,6 +10,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.junit.Test;
 
 import com.google.gson.JsonObject;
@@ -166,5 +169,35 @@ public class JsonTest
     public void testCompactNullIsJsonNull()
     {
         assertEquals("null", Json.compact(null));
+    }
+
+    /**
+     * The proxy's error envelope against the vectors the plugin's is pinned to: the id before the error, and
+     * nothing escaped that JSON does not require.
+     */
+    @Test
+    public void anErrorEnvelopeIsTheSharedVector()
+    {
+        List<String> expected = new ArrayList<>();
+        List<String> actual = new ArrayList<>();
+        for (Object[] row : WireVectors.ERROR_ENVELOPES)
+        {
+            expected.add((String)row[3]);
+            actual.add(JsonRpc.error((Integer)row[1], (String)row[2], row[0]));
+        }
+        assertEquals("every row at once", expected, actual); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aToolErrorIsTheSharedVector()
+    {
+        List<String> expected = new ArrayList<>();
+        List<String> actual = new ArrayList<>();
+        for (Object[] row : WireVectors.TOOL_REFUSALS)
+        {
+            expected.add((String)row[2]);
+            actual.add(JsonRpc.toolError((String)row[1], row[0]));
+        }
+        assertEquals("every row at once", expected, actual); //$NON-NLS-1$
     }
 }

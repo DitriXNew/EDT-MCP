@@ -11,7 +11,6 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import java.net.http.HttpClient;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -153,8 +152,8 @@ public class RouterToolsTest
         ProxyConfig cfg = ProxyConfig.parse(new String[] { "--port", "9999", "--scan", "100-110" }, Map.of()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         RouterTools.configure(cfg);
         BackendRegistry registry = new BackendRegistry(cfg);
-        Backend alpha = new Backend(101, HttpClient.newHttpClient(), 5, null);
-        Backend beta = new Backend(102, HttpClient.newHttpClient(), 5, null);
+        Backend alpha = FakeBackend.handleAt(101);
+        Backend beta = FakeBackend.handleAt(102);
         registry.installStateForTest(List.of(alpha, beta),
             Map.of("Alpha", List.of(alpha), "Beta", List.of(beta)), Map.of(), Map.of()); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -185,8 +184,8 @@ public class RouterToolsTest
         ProxyConfig cfg = ProxyConfig.parse(new String[] { "--scan", "101-102" }, Map.of()); //$NON-NLS-1$ //$NON-NLS-2$
         RouterTools.configure(cfg);
         BackendRegistry registry = new BackendRegistry(cfg);
-        Backend alpha = new Backend(101, HttpClient.newHttpClient(), 5, null);
-        Backend beta = new Backend(102, HttpClient.newHttpClient(), 5, null);
+        Backend alpha = FakeBackend.handleAt(101);
+        Backend beta = FakeBackend.handleAt(102);
         registry.installStateForTest(List.of(alpha, beta), Map.of(), Map.of(102, BackendRegistry.Listing.UNANSWERED),
             Map.of());
         // A refresh publishes right after the status read the registry: beta's listing is now cut, not unanswered.
@@ -270,19 +269,5 @@ public class RouterToolsTest
         assertTrue("a default client must still receive structuredContent", //$NON-NLS-1$
             Json.parseObject(RouterTools.routerStatus(registry, 1, true))
                 .getAsJsonObject("result").has("structuredContent")); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    @Test
-    public void testToolCallErrorHonoursTheStructuredContentOptOut()
-    {
-        JsonObject optedOut =
-            Json.parseObject(JsonRpc.toolError("no route for 'X'", 7, false)); //$NON-NLS-1$
-        JsonObject result = optedOut.getAsJsonObject("result"); //$NON-NLS-1$
-
-        assertFalse("an opted-out client must not receive structuredContent: " + result, //$NON-NLS-1$
-            result.has("structuredContent")); //$NON-NLS-1$
-        assertTrue("the error must stay flagged", McpTestClient.isToolError(optedOut)); //$NON-NLS-1$
-        assertEquals("no route for 'X'", //$NON-NLS-1$
-            result.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 }

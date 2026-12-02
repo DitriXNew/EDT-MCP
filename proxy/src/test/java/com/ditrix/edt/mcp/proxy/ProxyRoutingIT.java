@@ -85,13 +85,12 @@ public class ProxyRoutingIT
     @Before
     public void setUp() throws Exception
     {
-        int[] ports = reserveFreePorts(2);
-        portA = ports[0];
-        portB = ports[1];
-        backendA = new FakeBackend(portA, List.of(PROJECT_A));
-        backendB = new FakeBackend(portB, List.of(PROJECT_B));
-        backendA.start();
-        backendB.start();
+        List<FakeBackend> started = FakeBackend.startAdjacent(port -> new FakeBackend(port, List.of(PROJECT_A)),
+            port -> new FakeBackend(port, List.of(PROJECT_B)));
+        backendA = started.get(0);
+        backendB = started.get(1);
+        portA = backendA.getPort();
+        portB = backendB.getPort();
         proxy = new ProxyFixture(portA, portB);
         proxy.start();
         client = new McpTestClient(proxy.port());
@@ -151,7 +150,7 @@ public class ProxyRoutingIT
         assertEquals("routed tools/call must still succeed at the HTTP level", 200, response.statusCode()); //$NON-NLS-1$
         String contentType = response.headers().firstValue("Content-Type").orElse(""); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("Accept: application/json must NOT get an SSE response: " + contentType, //$NON-NLS-1$
-            contentType.contains("text/event-stream")); //$NON-NLS-1$
+            contentType.contains(McpWire.TEXT_EVENT_STREAM));
         assertTrue("expected a plain JSON content type: " + contentType, //$NON-NLS-1$
             contentType.contains("application/json")); //$NON-NLS-1$
         String body = response.body().trim();
@@ -291,55 +290,30 @@ public class ProxyRoutingIT
     @Test
     public void testOptOutRewriteHandlesMultiLineAndCrlfSseData() throws Exception
     {
-        String multiLine = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":\ndata: " //$NON-NLS-1$
-            + "{\"content\":[],\"structuredContent\":{\"success\":true,\"port\":123}}}\n\n"; //$NON-NLS-1$
+        // The decoder's edge cases (SseFramingTest.SPLIT_EVENTS), each with an envelope split across its data lines.
+        for (String[] framing : SseFramingTest.SPLIT_EVENTS)
+        {
+            String rewritten = McpProxyHandler.rewriteEnvelopesForTest(SseFramingTest.splitEvent(framing,
+                "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":", //$NON-NLS-1$
+                "{\"content\":[],\"structuredContent\":{\"success\":true,\"port\":123}}}")); //$NON-NLS-1$
 
-        String rewritten = McpProxyHandler.rewriteEnvelopesForTest(multiLine);
-
-        assertFalse("a split envelope must still lose the field: " + rewritten, //$NON-NLS-1$
-            rewritten.contains("\"structuredContent\"")); //$NON-NLS-1$
-        assertTrue("its payload must survive in the text channel: " + rewritten, //$NON-NLS-1$
-            rewritten.contains("\\\"port\\\":123")); //$NON-NLS-1$
-
-        String crlf = "event: message\r\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[]," //$NON-NLS-1$
-            + "\"structuredContent\":{\"success\":true}}}\r\n\r\n"; //$NON-NLS-1$
-
-        String rewrittenCrlf = McpProxyHandler.rewriteEnvelopesForTest(crlf);
-
-        // 'id:'/'event:' do NOT end an event, so a field line BETWEEN two data fragments must not
-        // split the envelope - only a blank line ends it.
-        String interleaved = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":\nid: 9\n" //$NON-NLS-1$
-            + "data: {\"content\":[],\"structuredContent\":{\"success\":true,\"port\":123}}}\n\n"; //$NON-NLS-1$
-        String rewrittenInterleaved = McpProxyHandler.rewriteEnvelopesForTest(interleaved);
-        assertFalse("a field line between fragments must not split the envelope: " //$NON-NLS-1$
-            + rewrittenInterleaved, rewrittenInterleaved.contains("\"structuredContent\"")); //$NON-NLS-1$
-        assertTrue("the id line must survive: " + rewrittenInterleaved, //$NON-NLS-1$
-            rewrittenInterleaved.contains("id: 9")); //$NON-NLS-1$
-
-        // A multiline payload that needs NO rewrite must keep its separate data lines: joining it
-        // into one would push a raw newline into the field and cut the event short.
-        String untouched = "event: message\ndata: {\"jsonrpc\":\"2.0\",\n" //$NON-NLS-1$
-            + "data: \"method\":\"notifications/progress\"}\n\n"; //$NON-NLS-1$
-        assertEquals("an untouched event must survive verbatim", untouched, //$NON-NLS-1$
-            McpProxyHandler.rewriteEnvelopesForTest(untouched));
-
-        // An UNTOUCHED event keeps every line where it was, data lines included - they must not be
-        // regrouped just because the event was buffered.
-        String interleavedUntouched = "data: {\"jsonrpc\":\"2.0\",\nid: 9\ndata: \"method\":\"x\"}\n\n"; //$NON-NLS-1$
-        assertEquals("an untouched event must keep its line order", interleavedUntouched, //$NON-NLS-1$
-            McpProxyHandler.rewriteEnvelopesForTest(interleavedUntouched));
+            assertFalse(framing[0] + " - a split envelope must still lose the field: " + rewritten, //$NON-NLS-1$
+                rewritten.contains("\"structuredContent\"")); //$NON-NLS-1$
+            assertTrue(framing[0] + " - its payload must survive in the text channel: " + rewritten, //$NON-NLS-1$
+                rewritten.contains("\\\"port\\\":123")); //$NON-NLS-1$
+            assertFalse(framing[0] + " - no doubled carriage return: " + rewritten, rewritten.contains("\r\r")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(framing[0] + " - the line endings it came with: " + rewritten, //$NON-NLS-1$
+                framing[1].contains("\r\n"), rewritten.contains("\r\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        String interleaved = McpProxyHandler.rewriteEnvelopesForTest(
+            SseFramingTest.splitEvent(SseFramingTest.SPLIT_EVENTS[1], "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":", //$NON-NLS-1$
+                "{\"content\":[],\"structuredContent\":{}}}")); //$NON-NLS-1$
+        assertTrue("the field between the data lines survives: " + interleaved, interleaved.contains("id: 9")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // A body that ends exactly on a data line must not gain a trailing newline.
         String noTrailingNewline = "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[]}}"; //$NON-NLS-1$
         assertEquals("a body without a trailing newline must keep it that way", //$NON-NLS-1$
             noTrailingNewline, McpProxyHandler.rewriteEnvelopesForTest(noTrailingNewline));
-
-        assertFalse("CRLF body must lose the field too: " + rewrittenCrlf, //$NON-NLS-1$
-            rewrittenCrlf.contains("\"structuredContent\"")); //$NON-NLS-1$
-        assertFalse("no doubled carriage return: " + rewrittenCrlf, //$NON-NLS-1$
-            rewrittenCrlf.contains("\r\r")); //$NON-NLS-1$
-        assertTrue("CRLF framing must be preserved: " + rewrittenCrlf, //$NON-NLS-1$
-            rewrittenCrlf.contains("\r\n")); //$NON-NLS-1$
     }
 
     /**
@@ -364,9 +338,9 @@ public class ProxyRoutingIT
 
     /**
      * Reserves {@code count} currently-free TCP ports by binding port-0 server sockets
-     * simultaneously, then closing them all. This is the spec-sanctioned approach for
-     * putting backends on a KNOWN scan range; the small race between closing the
-     * reservation socket and the backend re-binding the port is accepted.
+     * simultaneously, then closing them all: ports that were free a moment ago, for a scan range where nothing is to
+     * listen. A backend started on one afterwards may find it taken in between and fail to bind; a backend that a test
+     * puts on a scan range is best bound by itself - port 0 for one, {@link FakeBackend#startAdjacent} for several.
      *
      * @param count how many ports to reserve
      * @return the reserved ports, sorted ascending
@@ -420,7 +394,7 @@ public class ProxyRoutingIT
     {
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
         URI uri = URI.create("http://127.0.0.1:" + port + "/health"); //$NON-NLS-1$ //$NON-NLS-2$
-        Await.until("port :" + port + " stops answering /health", timeoutMillis, () -> { //$NON-NLS-1$ //$NON-NLS-2$
+        Poller.waitUntil("port :" + port + " stops answering /health", timeoutMillis, () -> { //$NON-NLS-1$ //$NON-NLS-2$
             try
             {
                 client.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(1)).GET().build(),
@@ -433,7 +407,7 @@ public class ProxyRoutingIT
             }
             catch (InterruptedException e)
             {
-                // Kept for Await, whose next sleep throws it.
+                // Kept for Poller, whose next sleep throws it.
                 Thread.currentThread().interrupt();
                 return false;
             }
@@ -479,10 +453,11 @@ public class ProxyRoutingIT
         @Before
         public void startEdtsAndProxy() throws Exception
         {
-            int[] ports = reserveFreePorts(2);
-            backendA = FakeBackend.startedWithOwnSessions(ports[0], PROJECT_A);
-            backendB = FakeBackend.startedWithOwnSessions(ports[1], PROJECT_B);
-            proxy = new ProxyFixture(ports[0], ports[1]);
+            List<FakeBackend> started = FakeBackend.startAdjacent(port -> FakeBackend.withOwnSessions(port, PROJECT_A),
+                port -> FakeBackend.withOwnSessions(port, PROJECT_B));
+            backendA = started.get(0);
+            backendB = started.get(1);
+            proxy = new ProxyFixture(backendA.getPort(), backendB.getPort());
             proxy.start();
         }
 

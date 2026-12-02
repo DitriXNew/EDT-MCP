@@ -98,9 +98,9 @@ final class JsonRpc
         {
             return new Message(null, null, id, false, invalidRequest(id));
         }
-        String method = string(json.get(McpWire.KEY_METHOD));
+        String method = Json.string(json.get(McpWire.KEY_METHOD));
         boolean noId = idMember == null || idMember.isJsonNull();
-        boolean valid = McpWire.JSONRPC_VERSION.equals(string(json.get(McpWire.KEY_JSONRPC))) && method != null
+        boolean valid = McpWire.JSONRPC_VERSION.equals(Json.string(json.get(McpWire.KEY_JSONRPC))) && method != null
             && (noId || id != null);
         if (!valid)
         {
@@ -118,13 +118,6 @@ final class JsonRpc
     private static String invalidRequest(Object id)
     {
         return error(McpWire.ERROR_INVALID_REQUEST, McpWire.MESSAGE_INVALID_REQUEST, id);
-    }
-
-    /** A member that is a JSON string, as that string; anything else as {@code null}. */
-    private static String string(JsonElement member)
-    {
-        return member != null && member.isJsonPrimitive() && member.getAsJsonPrimitive().isString()
-            ? member.getAsString() : null;
     }
 
     /**
@@ -260,10 +253,11 @@ final class JsonRpc
     }
 
     /**
-     * A JSON-RPC error response: {@code {"jsonrpc":"2.0","error":{"code":N,"message":"..."},"id":...}}.
+     * A JSON-RPC error response: {@code {"jsonrpc":"2.0","id":...,"error":{"code":N,"message":"..."}}}, the plugin's
+     * envelope byte for byte (both modules are pinned to the same vectors, {@code WireVectors.ERROR_ENVELOPES}).
      *
      * @param code the error code
-     * @param message the message ({@code null} becomes {@value #UNKNOWN_ERROR})
+     * @param message the message ({@code null} becomes {@value McpWire#UNKNOWN_ERROR})
      * @param id the id to echo (String, Number, or {@code null})
      * @return the serialized response
      */
@@ -273,14 +267,11 @@ final class JsonRpc
         envelope.addProperty(McpWire.KEY_JSONRPC, McpWire.JSONRPC_VERSION);
         JsonObject error = new JsonObject();
         error.addProperty(McpWire.KEY_CODE, code);
-        error.addProperty(McpWire.KEY_MESSAGE, message != null ? message : UNKNOWN_ERROR);
-        envelope.add(McpWire.KEY_ERROR, error);
+        error.addProperty(McpWire.KEY_MESSAGE, message != null ? message : McpWire.UNKNOWN_ERROR);
         writeId(envelope, id);
+        envelope.add(McpWire.KEY_ERROR, error);
         return Json.compact(envelope);
     }
-
-    /** What an error without a message says. */
-    static final String UNKNOWN_ERROR = "Unknown error"; //$NON-NLS-1$
 
     /**
      * A tool result: its payload in {@code structuredContent} with a one-line digest as text - or, for a client
@@ -298,27 +289,19 @@ final class JsonRpc
     }
 
     /**
-     * A tool-level error in the plugin's {@code ToolResult.error} shape: the message as text, the payload
-     * {@code {"success":false,"error":"..."}} in {@code structuredContent} unless the client opted out of it, and
-     * {@code isError:true}.
+     * A {@code tools/call} that ends without its tool's result - refused before it ran, or with its outcome unknown:
+     * the message as the only text, {@code isError:true}, and no {@code structuredContent}, whatever the client
+     * accepts. The plugin's {@code JsonRpcResponse.toolRefusal} byte for byte; both modules are pinned to
+     * {@code WireVectors.TOOL_REFUSALS}.
      *
-     * @param message the actionable message ({@code null} becomes {@value #UNKNOWN_ERROR})
+     * @param message what the agent reads ({@code null} becomes {@value McpWire#UNKNOWN_ERROR})
      * @param id the id to echo
-     * @param allowStructuredContent whether the calling session accepts {@code structuredContent}
      * @return the serialized response
      */
-    static String toolError(String message, Object id, boolean allowStructuredContent)
+    static String toolError(String message, Object id)
     {
-        String text = message != null ? message : UNKNOWN_ERROR;
-        JsonObject structured = new JsonObject();
-        structured.addProperty(McpWire.KEY_SUCCESS, false);
-        structured.addProperty(McpWire.KEY_ERROR, text);
-        JsonObject result = allowStructuredContent ? toolResultBody(structured, text, true) : new JsonObject();
-        if (!allowStructuredContent)
-        {
-            // The message stays in the text channel, the only one such a client reads.
-            result.add(McpWire.KEY_CONTENT, textContent(text));
-        }
+        JsonObject result = new JsonObject();
+        result.add(McpWire.KEY_CONTENT, textContent(message != null ? message : McpWire.UNKNOWN_ERROR));
         result.addProperty(McpWire.KEY_IS_ERROR, true);
         return result(result, id);
     }

@@ -14,14 +14,19 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiPredicate;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 
 /**
  * The calls a {@code notifications/cancelled} can name, and the cancellations that arrived before their call:
  * concurrent requests reach a server in any order.
  *
  * <p>One cell per (session, id key) holds either the call in progress or the mark of an early cancellation. A
- * request id is unique only within its session, hence the pair. Registration and cancellation both go through
- * {@link ConcurrentHashMap#compute} on the cell, so neither can slip between the other's lookup and its write.
+ * request id is unique only within its session, hence the pair, and only among the requests still under way there:
+ * a call that repeats the id of one in progress is refused rather than registered over it, so a cancellation of that
+ * id still reaches the call that holds it. A call holds its id until its answer is decided, not until it is
+ * unregistered: its client may read that answer, and send the id again, before its transport has unregistered it.
+ * Registration and cancellation both go through {@link ConcurrentHashMap#compute} on the cell, so neither can slip
+ * between the other's lookup and its write.
  *
  * <p>Marks are bounded three ways, because a mark is kept on a client's word alone: each lives
  * {@link #MARK_TTL_MS}, at most {@link #MARK_LIMIT} exist at once, and none is kept for an id key longer than the
@@ -39,6 +44,21 @@ public final class CancellationSlots<C>
     /** How many early cancellations are kept at once. */
     public static final int MARK_LIMIT = 256;
 
+    /** What {@link #claim} made of a call. */
+    public enum Registration
+    {
+        /** The call is registered: a cancellation from its session reaches it. */
+        REGISTERED,
+        /** Its session cancelled it before it arrived: the mark is consumed, and the call must not start. */
+        CANCELLED,
+        /**
+         * Another call of its session holds its id - it is registered, and its answer is not decided yet: the call is
+         * not registered, must not start, and its request is refused as an invalid one; the call that holds the id
+         * keeps it.
+         */
+        DUPLICATE
+    }
+
     /** A cancellation that arrived before its call, with its arrival time in ms. */
     private record Mark(long at)
     {
@@ -55,54 +75,86 @@ public final class CancellationSlots<C>
 
     private final LongSupplier clock;
 
+    private final Predicate<? super C> answered;
+
     /**
      * @param maxMarkKeyChars the longest id key a mark may keep
      * @param clock the time in ms
+     * @param answered whether the answer of a registered call is decided: from then on it holds its id no more, and a
+     *            call that repeats the id is registered in its place
      */
-    public CancellationSlots(int maxMarkKeyChars, LongSupplier clock)
+    public CancellationSlots(int maxMarkKeyChars, LongSupplier clock, Predicate<? super C> answered)
     {
         this.maxMarkKeyChars = maxMarkKeyChars;
         this.clock = clock;
+        this.answered = answered;
     }
 
     /**
-     * Makes a call reachable by a cancellation from its session - unless that session already cancelled it: the
-     * mark is then consumed and the call is not registered.
+     * Makes a call reachable by a cancellation from its session - unless that session already cancelled it, or
+     * another of its calls holds the same id: the call is then not registered.
      *
      * @param session the session the call belongs to; {@code null} leaves the call unregistered
      * @param idKey the key of its request id; {@code null} leaves the call unregistered
      * @param call the call
-     * @return false if the call was cancelled before it arrived: it must not start
+     * @return {@link Registration#REGISTERED}, also for a call left unregistered; otherwise why it must not start
      */
-    public boolean register(Object session, String idKey, C call)
+    public Registration claim(Object session, String idKey, C call)
     {
         List<Object> key = key(session, idKey);
         if (key == null)
         {
-            return true;
+            return Registration.REGISTERED;
         }
         long now = clock.getAsLong();
-        boolean[] cancelled = new boolean[1];
+        Registration[] made = { Registration.REGISTERED };
         cells.compute(key, (k, cell) -> {
             if (cell instanceof Mark mark)
             {
                 marks.decrementAndGet();
                 if (now - mark.at() <= MARK_TTL_MS)
                 {
-                    cancelled[0] = true;
+                    made[0] = Registration.CANCELLED;
                     return null;
                 }
             }
+            else if (underWay(cell))
+            {
+                made[0] = Registration.DUPLICATE;
+                return cell;
+            }
             return call;
         });
-        return !cancelled[0];
+        return made[0];
     }
 
     /**
-     * Removes a registered call; a newer call under the same key stays.
+     * Whether a call still under way holds an id, as {@link #claim} would find it: a transport answers a request that
+     * repeats the id before it decides anything else about it - whether it has room for it above all.
      *
-     * @param session the session passed to {@link #register}
-     * @param idKey the key passed to {@link #register}
+     * @param session the session of the request
+     * @param idKey the key of its request id
+     * @return whether {@link #claim} would answer {@link Registration#DUPLICATE} now
+     */
+    public boolean holds(Object session, String idKey)
+    {
+        List<Object> key = key(session, idKey);
+        return key != null && underWay(cells.get(key));
+    }
+
+    /** @return whether a cell holds a call still under way: registered, and its answer not decided */
+    @SuppressWarnings("unchecked")
+    private boolean underWay(Object cell)
+    {
+        return cell != null && !(cell instanceof Mark) && !answered.test((C)cell);
+    }
+
+    /**
+     * Removes a registered call; a later call under the same key - registered once this one's answer was decided -
+     * stays.
+     *
+     * @param session the session passed to {@link #claim}
+     * @param idKey the key passed to {@link #claim}
      * @param call the call
      */
     public void unregister(Object session, String idKey, C call)

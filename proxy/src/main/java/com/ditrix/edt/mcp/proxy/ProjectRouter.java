@@ -155,16 +155,26 @@ public final class ProjectRouter
         {
             return rescanned;
         }
-        return RouteResult.error((project == null ? "No running EDT instance matches" //$NON-NLS-1$
-            : "No running EDT instance serves project '" + project + "'") //$NON-NLS-1$ //$NON-NLS-2$
+        return RouteResult.refused((project == null ? "No running EDT instance matches" //$NON-NLS-1$
+            : NO_EDT_SERVES_PROJECT + " '" + project + "'") //$NON-NLS-1$ //$NON-NLS-2$
             + (workspace == null ? "" : " in workspacePath '" + workspace + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + ". Live backends: " + describeLiveBackends(views) //$NON-NLS-1$
+            + ". Live EDTs: " + describeLiveBackends(views) //$NON-NLS-1$
             + describeUnknownBackends(views)
             + describeAuthenticationFailures(views)
-            + (workspace == null ? "" : ". Copy workspacePath exactly from list_projects or router_status; " //$NON-NLS-1$ //$NON-NLS-2$
-                + "update plugins that do not report workspacePath") //$NON-NLS-1$
-            + ". If you just started EDT it may still be initializing - retry in ~30 s, or call router_refresh."); //$NON-NLS-1$
+            + (workspace == null ? "" : ". Pass a workspacePath " + WorkspaceRouting.WHERE_TO_COPY //$NON-NLS-1$ //$NON-NLS-2$
+                + "; update plugins that do not report workspacePath"), //$NON-NLS-1$
+            true, WAIT_FOR_EDT);
     }
+
+    /** What a routing refusal says of a project no running EDT serves, before the project's name. */
+    static final String NO_EDT_SERVES_PROJECT = "No running EDT instance serves project"; //$NON-NLS-1$
+
+    /**
+     * What to do when no running EDT can take a call yet, or one whose projects are unknown may still be starting:
+     * the same advice wherever waiting may help.
+     */
+    static final String WAIT_FOR_EDT = "If you just started EDT it may still be initializing: " //$NON-NLS-1$
+        + McpWire.RETRY_SAME_CALL_LATER + " Or call " + TOOL_ROUTER_REFRESH + "."; //$NON-NLS-1$ //$NON-NLS-2$
 
     /**
      * A clause naming the live backends whose projects are unknown, each with why, or {@code ""} when every live
@@ -214,14 +224,14 @@ public final class ProjectRouter
         List<BackendRegistry.BackendView> candidates = BackendRegistry.holding(views, project, workspace);
         if (candidates.size() > 1)
         {
-            return RouteResult.error("Project/workspace '" + (project == null ? workspace : project) //$NON-NLS-1$
+            return RouteResult.refused("Project/workspace '" + (project == null ? workspace : project) //$NON-NLS-1$
                 + "' is served by more than one EDT instance (ports " //$NON-NLS-1$
-                + joinPorts(BackendRegistry.portsOf(candidates))
-                + "). Routing is ambiguous. Set workspacePath using list_projects or router_status: " //$NON-NLS-1$
-                + candidates.stream().map(view -> ":" + view.backend().getPort() + " workspacePath=" //$NON-NLS-1$ //$NON-NLS-2$
+                + joinPorts(BackendRegistry.portsOf(candidates)) + "). Routing is ambiguous", false, //$NON-NLS-1$
+                "Set a workspacePath " + WorkspaceRouting.WHERE_TO_COPY + ": " //$NON-NLS-1$ //$NON-NLS-2$
+                + candidates.stream().map(view -> Backend.label(view.backend().getPort()) + " workspacePath=" //$NON-NLS-1$
                     + (view.workspacePath() == null ? "<unavailable; update this EDT-MCP plugin>" //$NON-NLS-1$
                         : view.workspacePath())).toList()
-                + ". If copies share a workspacePath, close the duplicate EDT and call router_refresh."); //$NON-NLS-1$
+                + ". If copies share a workspacePath, close the duplicate EDT and call " + TOOL_ROUTER_REFRESH + "."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (candidates.isEmpty())
         {
@@ -235,13 +245,11 @@ public final class ProjectRouter
             int known = candidates.get(0).backend().getPort();
             // Waiting is offered only when it may help for every one of them: one that stays as it is blocks the call.
             boolean waitingMayHelp = unknown.stream().allMatch(view -> view.unknown().silent());
-            return RouteResult.error("Project '" + project + "' is served by the EDT instance on port " + known //$NON-NLS-1$ //$NON-NLS-2$
+            return RouteResult.refused("Project '" + project + "' is served by the " + Backend.label(known) //$NON-NLS-1$ //$NON-NLS-2$
                 + ", but the projects of another live EDT are unknown: " + whyProjectsUnknown(unknown) //$NON-NLS-1$
-                + ". The proxy cannot tell whether it holds a project of that name too; " //$NON-NLS-1$
-                + McpProxyHandler.CALL_NOT_SENT + ". Name the workspace with workspacePath (from list_projects or" //$NON-NLS-1$
-                + " router_status) to select the EDT yourself" //$NON-NLS-1$
-                + (waitingMayHelp ? ", or repeat the call in a few seconds - router_refresh asks the EDT instances again." //$NON-NLS-1$
-                    : ".")); //$NON-NLS-1$
+                + ". The proxy cannot tell whether it holds a project of that name too", waitingMayHelp, //$NON-NLS-1$
+                "Name the workspace with a workspacePath " + WorkspaceRouting.WHERE_TO_COPY //$NON-NLS-1$
+                + " to select the EDT yourself." + (waitingMayHelp ? " " + WAIT_FOR_EDT : "")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         return RouteResult.backend(candidates.get(0).backend());
     }
@@ -260,8 +268,8 @@ public final class ProjectRouter
             return RouteResult.backend(first.get().backend());
         }
         ProxyConfig cfg = registry.getConfig();
-        return RouteResult.error("No running EDT backends. Scanned ports " + cfg.scanFrom + "-" + cfg.scanTo //$NON-NLS-1$ //$NON-NLS-2$
-            + " and found none alive. Start an EDT instance with the EDT-MCP plugin enabled, then retry or call router_refresh."); //$NON-NLS-1$
+        return RouteResult.refused(FanOut.MSG_NO_BACKENDS + ". Scanned ports " + cfg.scanFrom + "-" + cfg.scanTo //$NON-NLS-1$ //$NON-NLS-2$
+            + " and found none alive", true, "Start an EDT instance with the EDT-MCP plugin enabled. " + WAIT_FOR_EDT); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -318,7 +326,7 @@ public final class ProjectRouter
             FAN_OUT_LIST_PROJECTS,
             /** The proxy answers itself (router_status / router_refresh). */
             PROXY_SELF,
-            /** No route; {@link RouteResult#errorMessage} explains what to do. */
+            /** No route; {@link RouteResult#message} explains what to do. */
             ERROR
         }
 
@@ -331,14 +339,39 @@ public final class ProjectRouter
          */
         public final Backend backend;
 
-        /** The actionable error text; non-{@code null} only for {@link Kind#ERROR}. */
-        public final String errorMessage;
+        /** The text of an {@link #error(String)} decision; {@code null} otherwise. */
+        private final String errorText;
 
-        private RouteResult(Kind kind, Backend backend, String errorMessage)
+        /** Why routing kept the request from every EDT, for a {@link #refused} decision; {@code null} otherwise. */
+        private final String why;
+        private final boolean retryMayHelp;
+        private final String advice;
+
+        private RouteResult(Kind kind, Backend backend, String errorText)
+        {
+            this(kind, backend, errorText, null, false, null);
+        }
+
+        private RouteResult(Kind kind, Backend backend, String errorText, String why, boolean retryMayHelp,
+            String advice)
         {
             this.kind = kind;
             this.backend = backend;
-            this.errorMessage = errorMessage;
+            this.errorText = errorText;
+            this.why = why;
+            this.retryMayHelp = retryMayHelp;
+            this.advice = advice;
+        }
+
+        /**
+         * @param toolCall whether the request is a {@code tools/call}
+         * @return the error text for that request, non-{@code null} only for {@link Kind#ERROR}: a refusal by
+         *         routing in the form a request of its method gets ({@link McpWire#notSent(String, boolean, boolean)}),
+         *         then what to do; that of an {@link #error(String)} decision as it is
+         */
+        String message(boolean toolCall)
+        {
+            return why == null ? errorText : McpWire.notSent(why, retryMayHelp, toolCall) + " " + advice; //$NON-NLS-1$
         }
 
         /**
@@ -392,6 +425,20 @@ public final class ProjectRouter
         public static RouteResult error(String msg)
         {
             return new RouteResult(Kind.ERROR, null, msg);
+        }
+
+        /**
+         * A call routing keeps from every EDT, in the one form of such an answer ({@link McpWire#notSent}): why, that
+         * it was not sent and nothing ran, then what to do.
+         *
+         * @param why why, a sentence without its final period
+         * @param retryMayHelp whether the same call can meet another answer later
+         * @param advice what to do, whole sentences
+         * @return the decision
+         */
+        static RouteResult refused(String why, boolean retryMayHelp, String advice)
+        {
+            return new RouteResult(Kind.ERROR, null, null, why, retryMayHelp, advice);
         }
     }
 }

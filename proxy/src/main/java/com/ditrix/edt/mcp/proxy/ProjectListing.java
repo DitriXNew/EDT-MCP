@@ -33,7 +33,10 @@ final class ProjectListing
     /** {@link #ARG_FORMAT} value asking for the machine-readable project list. */
     private static final String FORMAT_JSON = "json"; //$NON-NLS-1$
 
-    /** The notice the plugin appends when its output size guard cuts a result. */
+    /**
+     * The notice the plugin appends when its output size guard cuts a result: part of the plugin's notice, which
+     * {@link FanOut#TRUNCATION_NOTICE} mirrors ({@code MirroredSourcesTest} pins both).
+     */
     static final String TRUNCATION_MARKER = "[OUTPUT TRUNCATED]"; //$NON-NLS-1$
 
     private static final int HTTP_OK = 200;
@@ -135,7 +138,9 @@ final class ProjectListing
 
     /**
      * What the backend said instead of answering, in its own words where it gave any: the text of its tool error,
-     * the message of its JSON-RPC error, or the HTTP status.
+     * the message of its JSON-RPC error, or the HTTP status. Its words end before it says what became of the listing
+     * ({@link McpWire#NOTHING_RAN}, {@link McpWire#OUTCOME_UNKNOWN} and what it advises after them): that is said of
+     * a listing the proxy asked for, and each caller says what became of the request it answers itself.
      *
      * @return the reason; {@code null} when the listing was {@link #answered()}
      */
@@ -148,13 +153,29 @@ final class ProjectListing
         if (toolError())
         {
             String text = contentText(result);
-            return text != null ? text : "its list_projects reported an error"; //$NON-NLS-1$
+            return text != null ? withoutOutcome(text) : McpWire.UNKNOWN_ERROR;
         }
         if (Json.obj(envelope, McpWire.KEY_ERROR) != null)
         {
-            return Json.jsonRpcErrorMessage(envelope);
+            return withoutOutcome(Json.jsonRpcErrorMessage(envelope));
         }
         return status / 100 != 2 ? "HTTP " + status : "no JSON-RPC result"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** A backend's reason up to where it says what became of the listing, or {@link McpWire#UNKNOWN_ERROR} for none. */
+    private static String withoutOutcome(String reason)
+    {
+        int outcome = reason.length();
+        for (String said : new String[] { McpWire.NOTHING_RAN, McpWire.OUTCOME_UNKNOWN })
+        {
+            int at = reason.indexOf(said);
+            if (at >= 0 && at < outcome)
+            {
+                outcome = at;
+            }
+        }
+        String why = reason.substring(0, outcome).strip();
+        return why.isEmpty() ? McpWire.UNKNOWN_ERROR : why;
     }
 
     /** The text blocks of a result's {@code content}, joined; {@code null} when it has none. */

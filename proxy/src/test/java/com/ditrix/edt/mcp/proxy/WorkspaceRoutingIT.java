@@ -190,6 +190,7 @@ public class WorkspaceRoutingIT
         JsonObject failure = client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("ERP", SECOND));
         assertTrue(failure.toString(), isToolError(failure));
         assertTrue(errorText(failure), errorText(failure).contains("no longer confirms workspacePath"));
+        McpTestClient.assertNotSent(errorText(failure), false);
         assertEquals("an EDT that names another workspace is rescanned", scans + 1, proxy.registry().scanCount()); //$NON-NLS-1$
         assertFalse("only discovery may reach the replacement", second.lastToolArguments().has("projectName"));
     }
@@ -227,6 +228,29 @@ public class WorkspaceRoutingIT
     }
 
     @Test
+    public void aWorkspaceCheckTheProxyGaveUpOnIsCancelledAtTheEdtThatQueuedIt() throws Exception
+    {
+        // Every slot of the EDT's list_projects lane is taken: the check waits in its queue for longer than the proxy
+        // waits for it.
+        second.queueListings();
+        Backend handle = proxy.registry().live().stream().filter(backend -> backend.getPort() == ports[1])
+            .findFirst().orElseThrow();
+        handle.workspaceCheckSeconds = 1;
+        int before = second.toolCalls(ProjectRouter.TOOL_LIST_PROJECTS).size();
+
+        JsonObject failure = client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("ERP", SECOND));
+
+        assertTrue(failure.toString(), isToolError(failure));
+        McpTestClient.assertNotSent(errorText(failure), true);
+        FakeBackend.ToolCall check = second.toolCalls(ProjectRouter.TOOL_LIST_PROJECTS).get(before);
+        Poller.waitUntil("the EDT is told the proxy no longer waits for the check, under its session", //$NON-NLS-1$
+            () -> second.cancellations().stream().anyMatch(cancellation -> check.session().equals(cancellation.session())
+                && cancellation.names(WireIds.key(com.google.gson.JsonParser.parseString(check.id())))));
+        Poller.waitUntil("and the check left the EDT's queue at once", () -> second.queuedListings() == 0); //$NON-NLS-1$
+        assertTrue("the call was not sent", second.toolCallIds(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+    }
+
+    @Test
     public void aBusyEdtThatDoesNotConfirmItsWorkspaceIsNotReportedAsAnotherWorkspace() throws Exception
     {
         // The workspace check is a list_projects of its own; a busy EDT answers it with "not started".
@@ -237,10 +261,15 @@ public class WorkspaceRoutingIT
 
         assertTrue(failure.toString(), isToolError(failure));
         String text = errorText(failure);
-        assertTrue(text, text.contains("EDT at :" + ports[1] + " did not confirm its workspace")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(text, text.contains(Backend.label(ports[1]) + Backend.WORKSPACE_UNCONFIRMED));
         assertFalse("it answered, so waiting is not promised to help: " + text, text.contains("shortly")); //$NON-NLS-1$ //$NON-NLS-2$
-        McpTestClient.assertNothingRan(text);
-        assertTrue("the EDT's own words are passed on: " + text, text.contains("Not started: EDT is busy")); //$NON-NLS-1$ //$NON-NLS-2$
+        McpTestClient.assertNotSent(text, true);
+        assertTrue("the EDT's own words are passed on: " + text, text.contains(FakeBackend.BUSY_WHY)); //$NON-NLS-1$
+        assertTrue("as why the call was not sent - before what became of it: " + text, //$NON-NLS-1$
+            text.indexOf(FakeBackend.BUSY_WHY) < text.indexOf(McpWire.NOT_SENT));
+        // The EDT spoke of its listing, not of this call: one outcome, and no second advice.
+        assertEquals("one outcome: " + text, text.indexOf(McpWire.NOTHING_RAN), text.lastIndexOf(McpWire.NOTHING_RAN)); //$NON-NLS-1$
+        assertFalse("no second advice: " + text, text.contains(McpWire.RETRY_SAME_CALL)); //$NON-NLS-1$
         assertFalse(text, text.contains("no longer confirms")); //$NON-NLS-1$
         assertTrue("the call was not sent", second.toolCallIds(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
         assertEquals("a busy EDT is no reason to rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
@@ -264,8 +293,8 @@ public class WorkspaceRoutingIT
         assertEquals(2, listed.getAsJsonArray("projects").size()); //$NON-NLS-1$
         assertTrue("the listing says it is partial: " + listed, listed.has("warnings")); //$NON-NLS-1$ //$NON-NLS-2$
         String warnings = listed.getAsJsonArray("warnings").toString(); //$NON-NLS-1$
-        assertTrue(warnings, warnings.contains("EDT at :" + ports[1] + " did not answer the project listing")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("the EDT's own words are passed on: " + warnings, warnings.contains("Not started: EDT is busy")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(warnings, warnings.contains(Backend.label(ports[1]) + " " + McpWire.REFUSED_PROJECT_LISTING)); //$NON-NLS-1$
+        assertTrue("the EDT's own words are passed on: " + warnings, warnings.contains(FakeBackend.BUSY_WHY)); //$NON-NLS-1$
 
         // No EDT answered: that is said, with each EDT's reason - not that no EDT runs.
         first.listProjectsAnswers(FakeBackend.ListProjects.BUSY);
@@ -273,8 +302,8 @@ public class WorkspaceRoutingIT
 
         assertTrue(none.toString(), isToolError(none));
         String text = errorText(none);
-        assertTrue(text, text.contains("EDT at :" + ports[0] + " did not answer the project listing")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(text, text.contains("EDT at :" + ports[1] + " did not answer the project listing")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(text, text.contains(Backend.label(ports[0]) + " " + McpWire.REFUSED_PROJECT_LISTING)); //$NON-NLS-1$
+        assertTrue(text, text.contains(Backend.label(ports[1]) + " " + McpWire.REFUSED_PROJECT_LISTING)); //$NON-NLS-1$
         assertFalse(text, text.contains(FanOut.MSG_NO_BACKENDS));
     }
 
@@ -313,8 +342,8 @@ public class WorkspaceRoutingIT
 
     private void awaitBackendCount(int count) throws Exception
     {
-        // Longer than Await's default: a periodic scan comes every second and may meet a port that is just closing.
-        Await.until("periodic discovery reports " + count + " backends", 15_000, () -> {
+        // Longer than Poller's default: a periodic scan comes every second and may meet a port that is just closing.
+        Poller.waitUntil("periodic discovery reports " + count + " backends", 15_000, () -> {
             try
             {
                 return structuredContent(client.callTool(ProjectRouter.TOOL_ROUTER_STATUS, new JsonObject()))

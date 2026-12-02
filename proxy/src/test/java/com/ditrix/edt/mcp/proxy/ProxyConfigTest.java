@@ -136,6 +136,27 @@ public class ProxyConfigTest
         assertTrue(e.getMessage().contains("requires a value"));
     }
 
+    /**
+     * The example file shipped next to the jar cannot name the defaults it copies: it is pinned here, so a default that
+     * moves takes the example with it.
+     */
+    @Test
+    public void theExampleConfigFileSaysTheDefaults()
+    {
+        Map<String, String> tokens = Map.of("PROXY_CLIENT_TOKEN", "client-token", //$NON-NLS-1$ //$NON-NLS-2$
+            "EDT_FIRST_TOKEN", "first-token", "EDT_SECOND_TOKEN", "second-token"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+
+        ProxyConfig example = ProxyConfig.parse(
+            new String[] { "--config", Path.of("edt-mcp-proxy.example.properties").toString() }, tokens); //$NON-NLS-1$ //$NON-NLS-2$
+        ProxyConfig defaults = ProxyConfig.parse(NO_ARGS, Map.of());
+
+        assertEquals("port", defaults.port, example.port); //$NON-NLS-1$
+        assertEquals("scan", defaults.scanFrom, example.scanFrom); //$NON-NLS-1$
+        assertEquals("scan", defaults.scanTo, example.scanTo); //$NON-NLS-1$
+        assertEquals("refresh", defaults.refreshSeconds, example.refreshSeconds); //$NON-NLS-1$
+        assertEquals("timeout", defaults.backendTimeoutSeconds, example.backendTimeoutSeconds); //$NON-NLS-1$
+    }
+
     @Test
     public void testCliArguments()
     {

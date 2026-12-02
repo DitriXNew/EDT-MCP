@@ -96,8 +96,8 @@ public class FanOutTest
     @Test
     public void partialListPreservesProjectsAndWarningsInStructuredJson()
     {
-        List<String> warnings = List.of("EDT backend :8766 rejected authentication (HTTP 401).",
-            "EDT backend :8767 rejected authentication (HTTP 403).");
+        List<String> warnings = List.of("EDT at :8766 rejected authentication (HTTP 401).",
+            "EDT at :8767 rejected authentication (HTTP 403).");
         JsonObject response = Json.parseObject(merge(
             List.of(listProjectsResponse(1, "Available")), 99, true, true, warnings));
         assertEquals(List.of("Available"), projectNamesOf(response));
@@ -118,7 +118,7 @@ public class FanOutTest
     public void partialWarningsReachMarkdownClientsInBothContentModes()
     {
         String backend = listProjectsResponse(1, "Available");
-        String warning = "EDT backend :8766 rejected authentication (HTTP 401).";
+        String warning = "EDT at :8766 rejected authentication (HTTP 401).";
         for (String raw : List.of(backend, asPlainTextJson(backend)))
         {
             for (boolean allowStructured : new boolean[] { true, false })
@@ -137,7 +137,7 @@ public class FanOutTest
     public void partialWarningsReachJsonClientsWithoutStructuredContent()
     {
         String backend = listProjectsResponse(1, "Available");
-        String warning = "EDT backend :8766 rejected authentication (HTTP 401).";
+        String warning = "EDT at :8766 rejected authentication (HTTP 401).";
         for (String raw : List.of(backend, asPlainTextJson(backend)))
         {
             JsonObject response = Json.parseObject(merge(
@@ -157,6 +157,23 @@ public class FanOutTest
             .get(0).getAsString());
     }
 
+    /**
+     * A client that opted out of structuredContent reads the machine payload as text: the same object, member for
+     * member and in the same order, that a client which accepts it reads from structuredContent.
+     */
+    @Test
+    public void theTextPayloadOfAnOptedOutClientIsTheStructuredPayload()
+    {
+        String backend = listProjectsResponse(1, "Available"); //$NON-NLS-1$
+        List<String> warnings = List.of("EDT at :8766 rejected authentication (HTTP 401)."); //$NON-NLS-1$
+
+        JsonObject structured =
+            McpTestClient.structuredContent(Json.parseObject(merge(List.of(backend), 2, true, true, warnings)));
+        String text = contentTextOf(Json.parseObject(merge(List.of(backend), 2, true, false, warnings)));
+
+        assertEquals(Json.compact(structured), Json.compact(Json.parseObject(text)));
+    }
+
     @Test
     public void partialWarningsSurviveTheHumanContentSizeCap()
     {
@@ -166,34 +183,35 @@ public class FanOutTest
             projects[i] = "Project" + i + "x".repeat(80);
         }
         String backend = listProjectsResponse(1, projects);
-        String warning = "EDT backend :8766 rejected authentication (HTTP 401).";
+        String warning = "EDT at :8766 rejected authentication (HTTP 401).";
         JsonObject structured = Json.parseObject(merge(
             List.of(backend), 2, true, true, List.of(warning)));
         assertEquals(projects.length, projectNamesOf(structured).size());
         String markdown = contentTextOf(structured);
         assertTrue(markdown.startsWith("**Warning: partial project list.**"));
         assertTrue(markdown.contains(warning));
-        assertTrue(markdown.contains("truncated"));
+        assertTrue(markdown.contains(ProjectListing.TRUNCATION_MARKER));
         assertTrue(markdown.length() <= FanOut.MAX_CONTENT_CHARS);
         JsonObject plain = Json.parseObject(merge(
             List.of(backend), 2, true, false, List.of(warning)));
         String text = contentTextOf(plain);
         assertTrue(text.contains(warning));
-        assertTrue(text.contains("truncated"));
+        assertTrue(text.contains(ProjectListing.TRUNCATION_MARKER));
         assertTrue(text.length() <= FanOut.MAX_CONTENT_CHARS);
     }
 
     @Test
     public void allRejectedResponsesStayErrorsWithUsefulDiagnostics()
     {
-        String warning = "EDT backend :8766 rejected authentication (HTTP 401).";
+        String warning = "EDT at :8766 rejected authentication (HTTP 401).";
         for (boolean allowStructured : new boolean[] { true, false })
         {
             JsonObject response = Json.parseObject(merge(
                 List.of(), 9, true, allowStructured, List.of(warning)));
             assertTrue(McpTestClient.isToolError(response));
             assertTrue(contentTextOf(response).contains(warning));
-            assertEquals(allowStructured, response.getAsJsonObject("result").has("structuredContent"));
+            assertFalse("a listing that got no result has no structuredContent, whatever the client accepts",
+                response.getAsJsonObject("result").has("structuredContent"));
             assertEquals(9, response.get("id").getAsInt());
         }
     }
@@ -202,7 +220,7 @@ public class FanOutTest
     public void anAccessibleEmptyWorkspaceIsAValidPartialResult()
     {
         JsonObject response = Json.parseObject(merge(
-            List.of(listProjectsResponse(1)), 3, true, true, List.of("EDT backend :8766 rejected authentication.")));
+            List.of(listProjectsResponse(1)), 3, true, true, List.of("EDT at :8766 rejected authentication.")));
         assertTrue(projectNamesOf(response).isEmpty());
         assertFalse(McpTestClient.isToolError(response));
         assertEquals(1, McpTestClient.structuredContent(response).getAsJsonArray("warnings").size());
@@ -281,7 +299,7 @@ public class FanOutTest
         String content = contentTextOf(parsed);
         assertTrue("merged content must respect the cap: " + content.length(), //$NON-NLS-1$
             content.length() <= FanOut.MAX_CONTENT_CHARS);
-        assertTrue("a capped table must say so", content.contains("truncated")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("a capped table must say so, as the plugin says it", content.contains(ProjectListing.TRUNCATION_MARKER)); //$NON-NLS-1$
         assertTrue("the last kept line must be a complete table row", //$NON-NLS-1$
             content.contains("| AVeryLongProjectNameForCapTesting0 |")); //$NON-NLS-1$
         // The full list is still available to a machine consumer.
@@ -295,7 +313,7 @@ public class FanOutTest
 
         String content = contentTextOf(Json.parseObject(merge(List.of(backend), 1, true)));
 
-        assertFalse("a small table must not be truncated", content.contains("truncated")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("a small table must not be truncated", content.contains(ProjectListing.TRUNCATION_MARKER)); //$NON-NLS-1$
     }
 
     @Test
@@ -350,10 +368,9 @@ public class FanOutTest
 
         JsonObject parsed = Json.parseObject(merge(List.of(contentOnly), 1, true));
 
-        assertTrue("an unsupported-only fan-out must be an error: " + parsed, parsed.has("error")); //$NON-NLS-1$ //$NON-NLS-2$
-        String message = parsed.getAsJsonObject("error").get("message").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+        String message = McpTestClient.toolErrorText(Json.compact(parsed));
         assertTrue("the error must say what to do: " + message, //$NON-NLS-1$
-            message.contains("machine-readable") && message.contains("router_status")); //$NON-NLS-1$ //$NON-NLS-2$
+            message.contains(FanOut.NO_PROJECT_LIST) && message.contains(ProjectRouter.TOOL_ROUTER_STATUS));
     }
 
     @Test
@@ -403,9 +420,9 @@ public class FanOutTest
 
         JsonObject parsed = Json.parseObject(merge(List.of(truncated), 1, true, true, List.of(warning)));
 
-        String message = parsed.getAsJsonObject("error").get("message").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+        String message = McpTestClient.toolErrorText(Json.compact(parsed));
         assertTrue("the error must name the real cause: " + message, //$NON-NLS-1$
-            message.contains("EDT at :8765 answered with a project list that was CUT by the output size cap")); //$NON-NLS-1$
+            message.contains(BackendRegistry.ProjectsUnknown.of(BackendRegistry.Listing.TRUNCATED).sentence(8765)));
         assertFalse("and not another one: " + message, message.contains("too old")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -615,25 +632,29 @@ public class FanOutTest
         assertEquals(List.of("ProjectA"), projectNamesOf(Json.parseObject(merged))); //$NON-NLS-1$
     }
 
-    // ---- zero usable responses -> the -32000 "No running EDT backends" error ----
+    // ---- zero usable responses -> the one refusal form of a tools/call, saying there is no list ----
 
     @Test
     public void testZeroUsableResponsesYieldsNoBackendsError()
     {
-        assertNoBackendsError(merge(List.of("garbage", "also garbage"), 7, true), 7); //$NON-NLS-1$ //$NON-NLS-2$
+        String text = assertNoProjectList(merge(List.of("garbage", "also garbage"), 7, true), 7); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("EDTs were asked: " + text, text.contains(FanOut.MSG_NO_BACKENDS)); //$NON-NLS-1$
     }
 
     @Test
     public void testEmptyResponseListYieldsNoBackendsError()
     {
-        assertNoBackendsError(merge(List.of(), 1, true), 1);
+        String text = assertNoProjectList(merge(List.of(), 1, true), 1);
+        assertTrue("no EDT runs: " + text, text.contains(FanOut.MSG_NO_BACKENDS)); //$NON-NLS-1$
     }
 
-    private static void assertNoBackendsError(String merged, int expectedId)
+    /** Asserts the answer of a fan-out with no list to merge and returns its text. */
+    private static String assertNoProjectList(String merged, int expectedId)
     {
-        McpTestClient.assertError(McpWire.ERROR_BACKEND_UNREACHABLE, FanOut.MSG_NO_BACKENDS,
-            Integer.toString(expectedId), merged);
-        assertEquals(-32000, McpWire.ERROR_BACKEND_UNREACHABLE);
-        assertEquals("No running EDT backends", FanOut.MSG_NO_BACKENDS); //$NON-NLS-1$
+        String text = McpTestClient.toolErrorText(merged);
+        assertEquals("the id: " + merged, expectedId, //$NON-NLS-1$
+            Json.parseObject(merged).get(McpWire.KEY_ID).getAsInt());
+        assertTrue("it says there is no list: " + text, text.contains(FanOut.NO_PROJECT_LIST)); //$NON-NLS-1$
+        return text;
     }
 }

@@ -26,9 +26,10 @@ public final class Json
     /**
      * The single shared Gson instance (thread-safe). It writes an explicit {@code null} member: an answer whose id
      * cannot be told carries {@code "id":null}, and a client's message the proxy re-serialises keeps every member
-     * it had - a {@code null} argument of a write is an argument too.
+     * it had - a {@code null} argument of a write is an argument too. Nothing is escaped that JSON does not require,
+     * as in the plugin's Gson: an id is echoed exactly as written, and nothing the proxy writes is read as HTML.
      */
-    private static final Gson GSON = new GsonBuilder().serializeNulls().create();
+    private static final Gson GSON = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
 
     private Json()
     {
@@ -60,7 +61,22 @@ public final class Json
     }
 
     /**
-     * Reads a primitive member of a JSON object as a string, null-safely.
+     * A member that is a JSON string, as that string; anything else - absent, {@code null}, a number, a boolean, an
+     * object, an array - as {@code null}. The strict reading, for a member the protocol defines as a string; see
+     * {@link #str} for the lenient one.
+     *
+     * @param member the member, may be {@code null}
+     * @return the string, or {@code null}
+     */
+    public static String string(JsonElement member)
+    {
+        return member != null && member.isJsonPrimitive() && member.getAsJsonPrimitive().isString()
+            ? member.getAsString() : null;
+    }
+
+    /**
+     * Reads a primitive member of a JSON object as a string, null-safely - leniently: a number or a boolean is read
+     * as its text too. {@link #string} is the strict reading.
      *
      * @param o the object to read from, may be {@code null}
      * @param key the member name, may be {@code null}
@@ -127,11 +143,11 @@ public final class Json
      * backend's own words into the failure the caller sees instead of a generic one.
      *
      * @param envelope the response (may be {@code null})
-     * @return the error message, or the one placeholder for an error that gives none
+     * @return the error message, or {@value McpWire#UNKNOWN_ERROR} - the one placeholder for an error that gives none
      */
     public static String jsonRpcErrorMessage(JsonObject envelope)
     {
         String message = str(obj(envelope, McpWire.KEY_ERROR), McpWire.KEY_MESSAGE);
-        return message == null || message.isBlank() ? "a JSON-RPC error without a message" : message; //$NON-NLS-1$
+        return message == null || message.isBlank() ? McpWire.UNKNOWN_ERROR : message;
     }
 }

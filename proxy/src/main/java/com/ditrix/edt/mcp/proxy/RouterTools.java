@@ -21,9 +21,9 @@ import com.google.gson.JsonObject;
  * <p>Responses use the plugin's tools/call wire shapes 1:1: a success is a JSON-RPC success
  * envelope whose {@code result} carries {@code content[0].text} (a short digest) plus
  * {@code structuredContent} - unless the calling session opted OUT of it, in which case the
- * payload moves into the text channel and the field is omitted; a tool-level failure additionally carries {@code isError:true}
- * and a {@code structuredContent} of {@code {"success":false,"error":"..."}} (the plugin's
- * {@code ToolResult.error} payload).</p>
+ * payload moves into the text channel and the field is omitted. A router tool that fails answers in the one form
+ * of a {@code tools/call} that ends without its result ({@link JsonRpc#toolError}): the message as the only text,
+ * {@code isError:true}, and no {@code structuredContent}.</p>
  */
 public final class RouterTools
 {

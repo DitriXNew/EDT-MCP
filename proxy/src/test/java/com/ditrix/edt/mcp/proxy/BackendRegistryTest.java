@@ -131,6 +131,30 @@ public class BackendRegistryTest
     }
 
     /**
+     * A discovery poll the registry stopped waiting for is cancelled at the EDT, under the session it went out on:
+     * waiting in that EDT's queue, it would hold a place there that later listings need.
+     */
+    @Test
+    public void testADiscoveryPollTheRegistryGaveUpOnIsCancelledAtTheEdtThatQueuedIt() throws Exception
+    {
+        int[] ports = reserveFreePorts(1);
+        backendOne = new FakeBackend(ports[0], "ProjectA"); //$NON-NLS-1$
+        backendOne.queueListings();
+        backendOne.start();
+        BackendRegistry registry = new BackendRegistry(scanningConfig(ports[0], ports[0]));
+        registry.discoveryTimeoutSeconds = 1;
+
+        registry.refresh();
+
+        assertEquals(List.of(ports[0]), BackendRegistry.portsWith(registry.backendViews(), BackendRegistry.Listing.UNANSWERED));
+        FakeBackend.ToolCall poll = backendOne.toolCalls(ProjectRouter.TOOL_LIST_PROJECTS).get(0);
+        Poller.waitUntil("the EDT is told the registry no longer waits for its poll, under its session", //$NON-NLS-1$
+            () -> backendOne.cancellations().stream().anyMatch(cancellation -> poll.session().equals(
+                cancellation.session()) && cancellation.names(WireIds.key(com.google.gson.JsonParser.parseString(poll.id())))));
+        Poller.waitUntil("and the poll left the EDT's queue at once", () -> backendOne.queuedListings() == 0); //$NON-NLS-1$
+    }
+
+    /**
      * A live backend whose project listing times out has UNKNOWN projects - reported as such, and a call that
      * names only a project another backend is known to hold is refused instead of routed there. One answered
      * listing ends that.
@@ -138,12 +162,12 @@ public class BackendRegistryTest
     @Test
     public void testATimedOutProjectListingLeavesTheBackendsProjectsUnknownUntilItAnswers() throws IOException
     {
-        int[] ports = reserveFreePorts(2);
-        backendOne = new FakeBackend(ports[0], "Shared"); //$NON-NLS-1$
-        backendTwo = new FakeBackend(ports[1], "Shared"); //$NON-NLS-1$
+        List<FakeBackend> started = FakeBackend.startAdjacent(port -> new FakeBackend(port, "Shared"), //$NON-NLS-1$
+            port -> new FakeBackend(port, "Shared")); //$NON-NLS-1$
+        backendOne = started.get(0);
+        backendTwo = started.get(1);
         backendTwo.setListProjectsDelayMillis(5_000L);
-        backendOne.start();
-        backendTwo.start();
+        int[] ports = { backendOne.getPort(), backendTwo.getPort() };
         BackendRegistry registry = new BackendRegistry(scanningConfig(ports[0], ports[1]));
         registry.discoveryTimeoutSeconds = 1;
         JsonObject request =
@@ -156,8 +180,8 @@ public class BackendRegistryTest
         ProjectRouter.RouteResult refused = new ProjectRouter(registry).route(McpWire.METHOD_TOOLS_CALL, request);
         assertEquals("not routed to the one backend known to hold the project", //$NON-NLS-1$
             ProjectRouter.RouteResult.Kind.ERROR, refused.kind);
-        assertTrue(refused.errorMessage, refused.errorMessage.contains("did not answer the project listing") //$NON-NLS-1$
-            && refused.errorMessage.contains(String.valueOf(ports[1])));
+        assertTrue(refused.message(true), refused.message(true).contains(McpWire.UNANSWERED_PROJECT_LISTING) //$NON-NLS-1$
+            && refused.message(true).contains(String.valueOf(ports[1])));
 
         backendTwo.setListProjectsDelayMillis(0L);
         backendTwo.setProjects("Other"); //$NON-NLS-1$
@@ -190,7 +214,7 @@ public class BackendRegistryTest
         CountDownLatch go = new CountDownLatch(1);
         Runnable callRefresh = () -> {
             bothReady.countDown();
-            Await.quietly(go, 10_000);
+            Poller.quietly(go);
             registry.refresh();
         };
         Thread first = new Thread(callRefresh, "refresh-1"); //$NON-NLS-1$
@@ -402,8 +426,8 @@ public class BackendRegistryTest
     public void testToolsListDonorSkipsAnUnsupportedBackend()
     {
         BackendRegistry registry = new BackendRegistry(ProxyConfig.parse(new String[0], Map.of()));
-        Backend old = new Backend(8765, java.net.http.HttpClient.newHttpClient(), 5, null);
-        Backend current = new Backend(8766, java.net.http.HttpClient.newHttpClient(), 5, null);
+        Backend old = FakeBackend.handleAt(8765);
+        Backend current = FakeBackend.handleAt(8766);
         registry.installStateForTest(List.of(old, current), Map.of(), Map.of(8765, BackendRegistry.Listing.UNSUPPORTED), Map.of());
 
         assertEquals("the donor must be the supported backend", //$NON-NLS-1$

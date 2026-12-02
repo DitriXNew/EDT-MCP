@@ -15,6 +15,8 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -26,13 +28,22 @@ import org.junit.Test;
 /** A cancellation and the registration of its call, in either order, and the bounds on what is kept between them. */
 public class CancellationSlotsTest
 {
+    private static final CancellationSlots.Registration REGISTERED = CancellationSlots.Registration.REGISTERED;
+
+    private static final CancellationSlots.Registration CANCELLED = CancellationSlots.Registration.CANCELLED;
+
+    private static final CancellationSlots.Registration DUPLICATE = CancellationSlots.Registration.DUPLICATE;
+
     private static final int RACES = 20_000;
 
     private static final int MAX_KEY = 12;
 
     private final long[] now = { 1_000_000L };
 
-    private final CancellationSlots<Object> slots = new CancellationSlots<>(MAX_KEY, () -> now[0]);
+    /** The calls whose answer is decided. */
+    private final Set<Object> answered = ConcurrentHashMap.newKeySet();
+
+    private final CancellationSlots<Object> slots = new CancellationSlots<>(MAX_KEY, () -> now[0], answered::contains);
 
     @Test
     public void cancellationRacingRegistrationAlwaysReachesTheCall() throws Exception
@@ -45,11 +56,13 @@ public class CancellationSlotsTest
             {
                 String key = "k" + i;
                 Object call = new Object();
-                CancellationSlots<Object> raced = new CancellationSlots<>(MAX_KEY, System::currentTimeMillis);
+                CancellationSlots<Object> raced =
+                    new CancellationSlots<>(MAX_KEY, System::currentTimeMillis, answered::contains);
                 CyclicBarrier start = new CyclicBarrier(2);
-                Future<Boolean> register = pool.submit(() -> { start.await(); return raced.register("s", key, call); });
+                Future<CancellationSlots.Registration> register =
+                    pool.submit(() -> { start.await(); return raced.claim("s", key, call); });
                 Future<Object> cancel = pool.submit(() -> { start.await(); return raced.cancel("s", key); });
-                boolean admitted = register.get(5, TimeUnit.SECONDS);
+                boolean admitted = register.get(5, TimeUnit.SECONDS) == REGISTERED;
                 Object reached = cancel.get(5, TimeUnit.SECONDS);
                 // Either the cancellation found the registered call, or registration consumed its mark and told
                 // the caller not to start: never a call that runs uncancelled.
@@ -71,17 +84,18 @@ public class CancellationSlotsTest
     {
         assertNull("nothing to cancel yet", slots.cancel("s", "a"));
         assertEquals(1, slots.markCount());
-        assertFalse("a call cancelled before it arrived must not start", slots.register("s", "a", new Object()));
+        assertEquals("a call cancelled before it arrived must not start", CANCELLED,
+            slots.claim("s", "a", new Object()));
         assertEquals("the mark is consumed", 0, slots.markCount());
         assertEquals("and the refused call is not registered", 0, slots.registeredCount());
-        assertTrue("the same id may be used again", slots.register("s", "a", new Object()));
+        assertEquals("the same id may be used again", REGISTERED, slots.claim("s", "a", new Object()));
     }
 
     @Test
     public void aCancellationAfterItsCallReturnsThatCallEveryTime()
     {
         Object call = new Object();
-        assertTrue(slots.register("s", "a", call));
+        assertEquals(REGISTERED, slots.claim("s", "a", call));
         assertSame(call, slots.cancel("s", "a"));
         assertSame("the caller decides what a repeated cancellation means", call, slots.cancel("s", "a"));
         assertEquals("a registered call leaves no mark", 0, slots.markCount());
@@ -91,24 +105,47 @@ public class CancellationSlotsTest
     public void aCancellationOfAnotherSessionDoesNotReachTheCall()
     {
         Object call = new Object();
-        assertTrue(slots.register("s", "a", call));
+        assertEquals(REGISTERED, slots.claim("s", "a", call));
         assertNull(slots.cancel("other", "a"));
         assertNull(slots.cancel("other", "b"));
-        assertTrue("a foreign mark on the same id does not refuse the owner's call", slots.register("s", "b", new Object()));
+        assertEquals("a foreign mark on the same id does not refuse the owner's call", REGISTERED,
+            slots.claim("s", "b", new Object()));
     }
 
     @Test
-    public void unregisteringLeavesANewerCallUnderTheSameKey()
+    public void aCallRepeatingTheIdOfOneInProgressIsRefusedAndTheFirstStaysReachable()
     {
         // Equal but not the same: a call is told apart by identity.
-        Object older = new String("call");
-        Object newer = new String("call");
-        slots.register("s", "a", older);
-        slots.register("s", "a", newer);
-        slots.unregister("s", "a", older);
-        assertSame(newer, slots.cancel("s", "a"));
-        slots.unregister("s", "a", newer);
-        assertEquals(0, slots.registeredCount());
+        Object first = new String("call");
+        Object repeated = new String("call");
+        assertEquals(REGISTERED, slots.claim("s", "a", first));
+        assertEquals(DUPLICATE, slots.claim("s", "a", repeated));
+        assertEquals(REGISTERED, slots.claim("other", "a", new Object()));
+        slots.unregister("s", "a", repeated);
+        assertSame("the refused call took nothing from the one that holds the id", first, slots.cancel("s", "a"));
+        slots.unregister("s", "a", first);
+        assertEquals("once the first is done the id is free again", REGISTERED,
+            slots.claim("s", "a", repeated));
+        slots.unregister("s", "a", first);
+        assertSame("a call that is done takes nothing from a later one under its id", repeated, slots.cancel("s", "a"));
+    }
+
+    @Test
+    public void aCallWhoseAnswerIsDecidedHoldsItsIdNoMore()
+    {
+        Object first = new Object();
+        Object next = new Object();
+        assertEquals(REGISTERED, slots.claim("s", "a", first));
+        assertTrue("under way", slots.holds("s", "a"));
+        assertFalse("in its session only", slots.holds("other", "a"));
+        answered.add(first);
+        assertFalse("its client may send the id again before the call is unregistered", slots.holds("s", "a"));
+        assertEquals(REGISTERED, slots.claim("s", "a", next));
+        assertTrue(slots.holds("s", "a"));
+        slots.unregister("s", "a", first);
+        assertSame("unregistering the answered call leaves the one in its place", next, slots.cancel("s", "a"));
+        slots.cancel("s", "b");
+        assertFalse("a mark holds no id", slots.holds("s", "b"));
     }
 
     @Test
@@ -118,21 +155,22 @@ public class CancellationSlotsTest
         String overlong = "k".repeat(MAX_KEY + 1);
         assertNull(slots.cancel("s", overlong));
         assertEquals("no mark keeps a key that long", 0, slots.markCount());
-        assertTrue(slots.register("s", overlong, new Object()));
+        assertEquals(REGISTERED, slots.claim("s", overlong, new Object()));
         assertNull(slots.cancel("s", longest));
         assertEquals("a key of exactly the bound is kept", 1, slots.markCount());
 
         Object registered = new Object();
         String another = "y".repeat(MAX_KEY + 1);
-        assertTrue(slots.register("s", another, registered));
-        assertSame("a registered call is reached whatever the length of its key", registered, slots.cancel("s", another));
+        assertEquals(REGISTERED, slots.claim("s", another, registered));
+        assertSame("a registered call is reached whatever the length of its key", registered,
+            slots.cancel("s", another));
     }
 
     @Test
     public void aCallWithoutASessionOrAKeyIsNeitherRegisteredNorMarked()
     {
-        assertTrue(slots.register(null, "a", new Object()));
-        assertTrue(slots.register("s", null, new Object()));
+        assertEquals(REGISTERED, slots.claim(null, "a", new Object()));
+        assertEquals(REGISTERED, slots.claim("s", null, new Object()));
         assertNull(slots.cancel(null, "a"));
         assertNull(slots.cancel("s", null));
         slots.unregister(null, "a", new Object());
@@ -149,7 +187,8 @@ public class CancellationSlotsTest
         slots.cancel("s", "a");
         assertEquals(1, slots.markCount());
         now[0] += 9_000L;
-        assertFalse("the mark counts its lifetime from the last cancellation", slots.register("s", "a", new Object()));
+        assertEquals("the mark counts its lifetime from the last cancellation", CANCELLED,
+            slots.claim("s", "a", new Object()));
     }
 
     @Test
@@ -158,11 +197,11 @@ public class CancellationSlotsTest
         slots.cancel("s", "a");
         slots.cancel("other", "a");
         Object call = new Object();
-        slots.register("s", "b", call);
+        slots.claim("s", "b", call);
         slots.forget("s");
         assertEquals(1, slots.markCount());
-        assertTrue(slots.register("s", "a", new Object()));
-        assertFalse(slots.register("other", "a", new Object()));
+        assertEquals(REGISTERED, slots.claim("s", "a", new Object()));
+        assertEquals(CANCELLED, slots.claim("other", "a", new Object()));
         assertSame("a call in progress is not a mark", call, slots.cancel("s", "b"));
     }
 
@@ -171,11 +210,12 @@ public class CancellationSlotsTest
     {
         slots.cancel("s", "a");
         now[0] += CancellationSlots.MARK_TTL_MS + 1;
-        assertTrue("an expired cancellation must not refuse a later call", slots.register("s", "a", new Object()));
+        assertEquals("an expired cancellation must not refuse a later call", REGISTERED,
+            slots.claim("s", "a", new Object()));
         assertEquals(0, slots.markCount());
         slots.cancel("s", "b");
         now[0] += CancellationSlots.MARK_TTL_MS - 1;
-        assertFalse("a live one still does", slots.register("s", "b", new Object()));
+        assertEquals("a live one still does", CANCELLED, slots.claim("s", "b", new Object()));
     }
 
     @Test
@@ -188,8 +228,8 @@ public class CancellationSlotsTest
         now[0] += CancellationSlots.MARK_TTL_MS + 1;
         slots.cancel("s", "fresh");
         assertEquals("the expired marks are gone", 1, slots.markCount());
-        assertFalse("a full table of expired marks must not drop a new cancellation",
-            slots.register("s", "fresh", new Object()));
+        assertEquals("a full table of expired marks must not drop a new cancellation",
+            CANCELLED, slots.claim("s", "fresh", new Object()));
     }
 
     @Test
@@ -213,7 +253,7 @@ public class CancellationSlotsTest
         int refused = 0;
         for (int i = 0; i < 1000; i++)
         {
-            if (!slots.register("s", "k" + i, new Object()))
+            if (CANCELLED == slots.claim("s", "k" + i, new Object()))
             {
                 refused++;
             }
@@ -250,7 +290,7 @@ public class CancellationSlotsTest
             {
                 for (int i = 0; i < 100; i++)
                 {
-                    if (!slots.register("s", "k" + (t * 1000 + i), new Object()))
+                    if (CANCELLED == slots.claim("s", "k" + (t * 1000 + i), new Object()))
                     {
                         kept++;
                     }

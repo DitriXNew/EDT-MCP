@@ -9,7 +9,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import java.net.http.HttpClient;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -24,7 +23,7 @@ public class BackendNotifierTest
     @Test
     public void aNotificationThatThrowsAnErrorGivesItsShareBack() throws Exception
     {
-        Backend backend = new Backend(1, HttpClient.newHttpClient(), 5, null);
+        Backend backend = FakeBackend.handleAt(1);
         // As many failing notifications as the backend has threads: a share that is not given back would leave
         // every later notification waiting in the queue for good.
         for (int i = 0; i < Backend.NOTIFIER_THREADS_PER_BACKEND; i++)
@@ -33,20 +32,20 @@ public class BackendNotifierTest
                 throw new Error("a notification that fails hard"); //$NON-NLS-1$
             }));
         }
-        Await.until("the failed notifications give their share back", () -> backend.notificationsUnderWay() == 0); //$NON-NLS-1$
+        Poller.waitUntil("the failed notifications give their share back", () -> backend.notificationsUnderWay() == 0); //$NON-NLS-1$
 
         CountDownLatch sent = new CountDownLatch(1);
         assertTrue(backend.notifyLater(sent::countDown));
 
         assertTrue("the next notification is sent", sent.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
-        Await.until("and nothing stays under way", () -> backend.notificationsUnderWay() == 0); //$NON-NLS-1$
+        Poller.waitUntil("and nothing stays under way", () -> backend.notificationsUnderWay() == 0); //$NON-NLS-1$
         assertEquals(0, backend.notificationsUnderWay());
     }
 
     @Test
     public void aNotificationThatThrowsAnErrorWhileOthersWaitLetsThemGoOnInAThreadOfTheirOwn() throws Exception
     {
-        Backend backend = new Backend(1, HttpClient.newHttpClient(), 5, null);
+        Backend backend = FakeBackend.handleAt(1);
         assertEquals("one thread is held, one fails", 2, Backend.NOTIFIER_THREADS_PER_BACKEND); //$NON-NLS-1$
         CountDownLatch running = new CountDownLatch(2);
         CountDownLatch release = new CountDownLatch(1);
@@ -56,11 +55,11 @@ public class BackendNotifierTest
         {
             assertTrue(backend.notifyLater(() -> {
                 running.countDown();
-                Await.quietly(release, 10_000);
+                Poller.quietly(release);
             }));
             assertTrue(backend.notifyLater(() -> {
                 running.countDown();
-                Await.quietly(fail, 10_000);
+                Poller.quietly(fail);
                 throw new Error("a notification that fails hard"); //$NON-NLS-1$
             }));
             assertTrue("the backend's threads are taken", running.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
@@ -77,14 +76,14 @@ public class BackendNotifierTest
         {
             release.countDown();
         }
-        Await.until("and nothing stays under way", () -> backend.notificationsUnderWay() == 0); //$NON-NLS-1$
+        Poller.waitUntil("and nothing stays under way", () -> backend.notificationsUnderWay() == 0); //$NON-NLS-1$
     }
 
     @Test
     public void aBackendWhoseThreadsAreTakenKeepsTheDocumentedNumberOfNotificationsWaitingAndDropsTheNext()
         throws Exception
     {
-        Backend backend = new Backend(1, HttpClient.newHttpClient(), 5, null);
+        Backend backend = FakeBackend.handleAt(1);
         CountDownLatch running = new CountDownLatch(Backend.NOTIFIER_THREADS_PER_BACKEND);
         CountDownLatch release = new CountDownLatch(1);
         try
@@ -93,12 +92,11 @@ public class BackendNotifierTest
             {
                 assertTrue(backend.notifyLater(() -> {
                     running.countDown();
-                    Await.quietly(release, 10_000);
+                    Poller.quietly(release);
                 }));
             }
             assertTrue("the backend's threads are taken", running.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
-            // The number README states.
-            for (int i = 0; i < 256; i++)
+            for (int i = 0; i < Backend.NOTIFIER_QUEUE; i++)
             {
                 assertTrue("notification " + i + " waits", backend.notifyLater(() -> { })); //$NON-NLS-1$ //$NON-NLS-2$
             }
@@ -108,7 +106,7 @@ public class BackendNotifierTest
         {
             release.countDown();
         }
-        Await.until("the waiting notifications run once the threads are free", //$NON-NLS-1$
+        Poller.waitUntil("the waiting notifications run once the threads are free", //$NON-NLS-1$
             () -> backend.notificationsUnderWay() == 0);
     }
 }

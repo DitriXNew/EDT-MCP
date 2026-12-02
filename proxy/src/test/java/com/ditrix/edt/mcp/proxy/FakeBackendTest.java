@@ -1,0 +1,47 @@
+/**
+ * MCP Server for EDT
+ * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+
+package com.ditrix.edt.mcp.proxy;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.Test;
+
+/** The fake EDT's own support: {@link FakeBackend#startAdjacent}. */
+public class FakeBackendTest
+{
+    /**
+     * A port of a run that is taken makes another run: what that run bound is stopped, and the EDTs come back started
+     * on adjacent ports. The taken port is made certain: the second EDT of the first run asks for the first one's.
+     */
+    @Test
+    public void aTakenPortMakesAnotherRunAndStopsWhatThatRunBound() throws Exception
+    {
+        List<FakeBackend> firsts = new ArrayList<>();
+        int[] secondRuns = { 0 };
+        List<FakeBackend> started = FakeBackend.startAdjacent(port -> {
+            FakeBackend first = new FakeBackend(port, "A"); //$NON-NLS-1$
+            firsts.add(first);
+            return first;
+        }, port -> new FakeBackend(secondRuns[0]++ == 0 ? firsts.get(0).getPort() : port, "B")); //$NON-NLS-1$
+        try
+        {
+            assertEquals(2, firsts.size());
+            assertEquals(2, started.size());
+            assertEquals(started.get(0).getPort() + 1, started.get(1).getPort());
+            // Stopped, it no longer knows a port: it asked the OS for one.
+            assertThrows(IllegalStateException.class, () -> firsts.get(0).getPort());
+        }
+        finally
+        {
+            started.forEach(FakeBackend::stop);
+        }
+    }
+}

@@ -238,6 +238,13 @@ public final class BackendRegistry
             if (probe.unknown() != null)
             {
                 unknown.put(port, probe.unknown());
+                // An unanswered listing - refused, or a tool error of a CURRENT plugin ("EDT is busy" above all) -
+                // passes with the next scan that gets an answer; a cut or a missing machine list lasts, and the
+                // operator is told when it begins or changes, not on every scan.
+                if (probe.unknown().listing() != Listing.UNANSWERED && !probe.unknown().equals(previous.unknown.get(port)))
+                {
+                    LOGGER.info(probe.unknown().sentence(port));
+                }
             }
             for (String project : probe.names())
             {
@@ -433,9 +440,6 @@ public final class BackendRegistry
      */
     record ProjectsUnknown(Listing listing, String why, boolean silent)
     {
-        /** What every unanswered listing begins with; what follows says how it went unanswered. */
-        private static final String NOT_ANSWERED = "did not answer the project listing"; //$NON-NLS-1$
-
         /**
          * @param unknown why the projects of a backend are unknown, or {@code null} when its listing was answered
          * @return how that listing ended
@@ -456,10 +460,10 @@ public final class BackendRegistry
                         + " shorten the project list of that EDT", //$NON-NLS-1$
                     false);
                 case UNSUPPORTED -> new ProjectsUnknown(listing,
-                    "runs an EDT-MCP plugin version too old to list its projects for routing (list_projects with" //$NON-NLS-1$
-                        + " format=json) - update the plugin in that EDT", //$NON-NLS-1$
+                    "runs an EDT-MCP plugin version too old to list its projects for routing (" //$NON-NLS-1$
+                        + ProjectRouter.TOOL_LIST_PROJECTS + " with format=json) - update the plugin in that EDT", //$NON-NLS-1$
                     false);
-                default -> new ProjectsUnknown(Listing.UNANSWERED, NOT_ANSWERED, true);
+                default -> new ProjectsUnknown(Listing.UNANSWERED, McpWire.UNANSWERED_PROJECT_LISTING, true);
             };
         }
 
@@ -475,7 +479,7 @@ public final class BackendRegistry
             return switch (kind)
             {
                 case ANSWERED -> null;
-                case UNANSWERED -> new ProjectsUnknown(kind, NOT_ANSWERED + "; it answered: " //$NON-NLS-1$
+                case UNANSWERED -> new ProjectsUnknown(kind, McpWire.REFUSED_PROJECT_LISTING + ": " //$NON-NLS-1$
                     + withoutFinalPeriod(listing.unansweredReason()), false);
                 default -> of(kind);
             };
@@ -484,8 +488,12 @@ public final class BackendRegistry
         /** A listing that failed on the way: a timeout is the EDT saying nothing. */
         static ProjectsUnknown of(Exception failure)
         {
+            if (failure instanceof Backend.HandshakeRefusedException refused)
+            {
+                return new ProjectsUnknown(Listing.UNANSWERED, refused.reason(), false);
+            }
             return new ProjectsUnknown(Listing.UNANSWERED,
-                NOT_ANSWERED + ": " + withoutFinalPeriod(Backend.describe(failure)), //$NON-NLS-1$
+                McpWire.UNANSWERED_PROJECT_LISTING + ": " + withoutFinalPeriod(Backend.describe(failure)), //$NON-NLS-1$
                 Backend.timedOut(failure));
         }
 
@@ -493,9 +501,8 @@ public final class BackendRegistry
         static ProjectsUnknown of(Backend.Health health)
         {
             return health == Backend.Health.TIMED_OUT
-                ? new ProjectsUnknown(Listing.UNANSWERED, "did not answer its health probe in time", true) //$NON-NLS-1$
-                : new ProjectsUnknown(Listing.UNANSWERED, "reports through its health check that it is not ready", //$NON-NLS-1$
-                    false);
+                ? new ProjectsUnknown(Listing.UNANSWERED, McpWire.UNANSWERED_HEALTH_PROBE, true)
+                : new ProjectsUnknown(Listing.UNANSWERED, McpWire.NOT_READY_BY_HEALTH_CHECK, false);
         }
 
         /** @return {@link #why}, with the guess a silent EDT gets */
@@ -510,7 +517,7 @@ public final class BackendRegistry
          */
         String sentence(int port)
         {
-            return "EDT at :" + port + " " + text(); //$NON-NLS-1$ //$NON-NLS-2$
+            return Backend.label(port) + " " + text(); //$NON-NLS-1$
         }
 
         private static String withoutFinalPeriod(String text)
@@ -658,10 +665,8 @@ public final class BackendRegistry
             {
                 return new ProjectsProbe(listing.names(), null, listing.workspacePath());
             }
-            // An unanswered listing - refused, or a tool error of a CURRENT plugin ("EDT is busy" above all) - passes
-            // with the next scan that gets an answer; a cut or a missing machine list lasts, and the operator is told.
-            LOGGER.log(unknown.listing() == Listing.UNANSWERED ? Level.FINE : Level.WARNING,
-                unknown.sentence(backend.getPort()));
+            // The operator is told by the scan, once per change (refresh); here only for a trace.
+            LOGGER.fine(unknown.sentence(backend.getPort()));
             return ProjectsProbe.unknown(unknown);
         }
         catch (InterruptedException e)
@@ -674,13 +679,13 @@ public final class BackendRegistry
             // An answer, and a lasting one: this backend refuses the proxy's credentials, so nothing can be
             // routed to it at all. It is reported as such (Backend.authenticationError) and, unlike a backend
             // that is merely busy, does not hold up the routing of the others.
-            LOGGER.log(Level.FINE, "list_projects was refused on backend :" + backend.getPort(), e); //$NON-NLS-1$
+            LOGGER.log(Level.FINE, "list_projects was refused on the " + Backend.label(backend.getPort()), e); //$NON-NLS-1$
             return new ProjectsProbe(List.of(), null, null);
         }
         catch (IOException | RuntimeException e)
         {
             LOGGER.log(Level.FINE,
-                "list_projects failed on backend :" + backend.getPort() + " - its projects are unknown", e); //$NON-NLS-1$ //$NON-NLS-2$
+                "list_projects failed on the " + Backend.label(backend.getPort()) + " - its projects are unknown", e); //$NON-NLS-1$ //$NON-NLS-2$
             return ProjectsProbe.unknown(ProjectsUnknown.of(e));
         }
     }

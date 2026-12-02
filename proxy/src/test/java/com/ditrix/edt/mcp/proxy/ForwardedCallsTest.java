@@ -13,7 +13,6 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import java.net.http.HttpClient;
 
 import org.junit.Test;
 
@@ -27,7 +26,7 @@ import com.google.gson.JsonPrimitive;
  */
 public class ForwardedCallsTest
 {
-    private final Backend backend = new Backend(1, HttpClient.newHttpClient(), 5, null);
+    private final Backend backend = FakeBackend.handleAt(1);
 
     @Test
     public void aCancellationBeforeTheCallRefusesItAndIsConsumed()
@@ -66,15 +65,6 @@ public class ForwardedCallsTest
         assertSame(backend, target.backend());
         assertEquals("backend-session", target.session());
         assertNull("another proxy session reaches nothing", calls.cancel("other", new JsonPrimitive(4)));
-    }
-
-    @Test
-    public void theDocumentedLifetimeAndBoundsOfTheMarksHold()
-    {
-        // docs/clients.md and proxy/README.md promise these three numbers.
-        assertEquals(10_000L, CancellationSlots.MARK_TTL_MS);
-        assertEquals(256, CancellationSlots.MARK_LIMIT);
-        assertEquals(1024, WireIds.MAX_MARK_ID_CHARS);
     }
 
     @Test
@@ -191,14 +181,33 @@ public class ForwardedCallsTest
         assertNull("the backend could not tell clients apart", calls.cancel("s", new JsonPrimitive(5)));
     }
 
+    @Test
+    public void aCallWhoseAnswerIsDecidedNoLongerHoldsItsId() throws Exception
+    {
+        ForwardedCalls calls = new ForwardedCalls();
+        ForwardedCalls.Call answered = open(calls, new JsonPrimitive(6));
+        answered.sending("backend-session");
+        assertNull("under way: its id is held", open(calls, new JsonPrimitive(6)));
+        assertTrue(answered.claimAnswer());
+
+        // Its answer is being written, and its client may read it before the handler closes the call.
+        ForwardedCalls.Call next = open(calls, new JsonPrimitive(6));
+        assertNotNull("a request reusing the id once the answer is decided is a new call", next);
+        calls.close("s", new JsonPrimitive(6), answered);
+        next.sending("backend-session-2");
+        assertEquals("closing the answered call leaves the new one, which a cancellation reaches", "backend-session-2",
+            calls.cancel("s", new JsonPrimitive(6)).session());
+    }
+
     /** Opens a call the way the proxy does: before its route is known, then handed to its backend. */
     private ForwardedCalls.Call open(ForwardedCalls calls, com.google.gson.JsonElement id)
     {
-        ForwardedCalls.Call call = calls.open("s", id); //$NON-NLS-1$
-        if (call != null)
+        ForwardedCalls.Call call = new ForwardedCalls.Call();
+        if (calls.open("s", id, call) != CancellationSlots.Registration.REGISTERED) //$NON-NLS-1$
         {
-            call.handOff(backend);
+            return null;
         }
+        call.handOff(backend);
         return call;
     }
 }

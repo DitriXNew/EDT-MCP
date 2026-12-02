@@ -15,11 +15,16 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Logger;
@@ -47,7 +52,7 @@ public final class Backend
     static final String PROTOCOL_VERSION = "2025-11-25"; //$NON-NLS-1$
 
     private static final String HEADER_PROTOCOL_VERSION = "MCP-Protocol-Version"; //$NON-NLS-1$
-    private static final String ACCEPT_JSON_AND_SSE = "application/json, text/event-stream"; //$NON-NLS-1$
+    static final String ACCEPT_JSON_AND_SSE = McpWire.APPLICATION_JSON + ", " + McpWire.TEXT_EVENT_STREAM; //$NON-NLS-1$
 
     /**
      * The {@code status} values of the EDT plugin's {@code /health}: ready, and the two it reports while it is not
@@ -69,6 +74,12 @@ public final class Backend
 
     /** The MCP handshake is two tiny requests; it never needs the long per-call budget. */
     private static final int HANDSHAKE_TIMEOUT_SECONDS = 10;
+
+    /**
+     * How long the workspace check before a call waits for its project listing, in s: the handshake's wait.
+     * Package-visible so a test can lower it.
+     */
+    int workspaceCheckSeconds = HANDSHAKE_TIMEOUT_SECONDS;
 
     private final int port;
     private final HttpClient client;
@@ -159,10 +170,10 @@ public final class Backend
             }
             if (!published)
             {
-                // Closed while the handshake ran: nobody will hold this id.
+                // Closed while the handshake ran: nobody will hold this id, and no call went out on it.
                 if (issued != null)
                 {
-                    deleteBackendSessionLater(issued);
+                    deleteBackendSession(issued, false);
                 }
                 throw new ClientSessionClosedException();
             }
@@ -288,23 +299,22 @@ public final class Backend
     /** How many of the {@link #NOTIFIER_THREADS} work for one backend at most. */
     static final int NOTIFIER_THREADS_PER_BACKEND = NOTIFIER_THREADS / 2;
 
+    /** How long an idle notifier thread stays, in s. */
+    private static final long NOTIFIER_IDLE_SECONDS = 30L;
+
     /** How many notifications wait for one backend at most, by default. */
     static final int NOTIFIER_QUEUE = 256;
 
     /**
-     * What the proxy tells a backend off the request threads: a client's cancellation, and the DELETE of a session
-     * the proxy closed. One pool for both, and each backend gets at most {@link #NOTIFIER_THREADS_PER_BACKEND} of
-     * its threads: a backend that is slow to answer holds up its own notifications, not every other backend's. Its
+     * What the proxy tells a backend off the request threads: a client's cancellation. (The DELETE of a session the
+     * proxy closed does not go through here: it must not be dropped, see {@link #deleteBackendSession}.) Each
+     * backend gets at most {@link #NOTIFIER_THREADS_PER_BACKEND} of its threads: a backend that is slow to answer
+     * holds up its own notifications, not every other backend's. Its
      * queue holds at most that many tasks per backend; what waits beyond them waits in the backend's own bounded
      * queue ({@link #waitingNotifications}), so a flood cannot grow memory.
      */
-    private static final ThreadPoolExecutor NOTIFIER = new ThreadPoolExecutor(NOTIFIER_THREADS, NOTIFIER_THREADS, 30L,
-        TimeUnit.SECONDS, new LinkedBlockingQueue<>(), DaemonThreads.named("edt-mcp-proxy-backend-notifier")); //$NON-NLS-1$
-
-    static
-    {
-        NOTIFIER.allowCoreThreadTimeOut(true);
-    }
+    private static final ThreadPoolExecutor NOTIFIER = DaemonThreads.pool(NOTIFIER_THREADS, new LinkedBlockingQueue<>(),
+        NOTIFIER_IDLE_SECONDS, DaemonThreads.named("edt-mcp-proxy-backend-notifier")); //$NON-NLS-1$
 
     /** This backend's notifications that wait for one of its pool threads; guards {@link #notifying}. */
     private final ArrayDeque<Runnable> waitingNotifications = new ArrayDeque<>();
@@ -356,7 +366,7 @@ public final class Backend
         }
         catch (java.util.concurrent.RejectedExecutionException e)
         {
-            LOG.log(java.util.logging.Level.WARNING, "The notifier pool refused a notification to backend :" + port, e); //$NON-NLS-1$
+            LOG.log(java.util.logging.Level.WARNING, "The notifier pool refused a notification to the " + label(port), e); //$NON-NLS-1$
         }
         finally
         {
@@ -371,12 +381,12 @@ public final class Backend
         return started;
     }
 
-    /** @return how many notifications to this backend run or wait; package-visible for tests */
+    /** @return how many notifications and session DELETEs to this backend run or wait; package-visible for tests */
     int notificationsUnderWay()
     {
         synchronized (waitingNotifications)
         {
-            return notifying + waitingNotifications.size();
+            return notifying + waitingNotifications.size() + deletesUnderWay.get();
         }
     }
 
@@ -399,7 +409,7 @@ public final class Backend
             catch (RuntimeException e)
             {
                 ran = true;
-                LOG.log(java.util.logging.Level.WARNING, "A notification to backend :" + port + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
+                LOG.log(java.util.logging.Level.WARNING, "A notification to the " + label(port) + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
             }
             finally
             {
@@ -432,6 +442,147 @@ public final class Backend
     }
 
     /**
+     * The calls that wait on this EDT at once ({@code L}). A call routed to this EDT takes one of them, is run by one
+     * of {@link #calls} and gives it back once its answer is written, so a long call holds no thread of the proxy's
+     * worker pool and the calls to one EDT never keep out those to another. 28: what the proxy waited on for all its
+     * EDTs together before each had a budget of its own, so in front of one EDT it takes what it took. It is bounded
+     * by the plugin's {@code list_projects} lane, which the workspace check of each of these calls uses:
+     * {@code MAX_CALLS + McpProxyHandler.FAN_OUTS + 1 <= LIST_PROJECTS_SLOTS + LIST_PROJECTS_QUEUE_LIMIT}
+     * ({@code MirroredSourcesTest} compares them).
+     * <p>
+     * That sum counts the listings the proxy waits for. One it gave up on - a workspace check, a discovery poll, or a
+     * fan-out's listing of an EDT that did not answer its last one, past its short wait; any other listing past its
+     * EDT's call timeout; any listing when the proxy stops - is cancelled ({@link #abandonListing}) and, waiting in
+     * the lane's queue, leaves it at once. What
+     * the sum does not cover: up to {@code LIST_PROJECTS_SLOTS} given-up listings that already run keep their slots
+     * until they return, and one whose cancellation was dropped ({@link #notifyLater} full), could not be sent (its
+     * {@link #cancelLater} logs the {@link IOException}) or is still on its way, or that is not cancelled because its
+     * connection broke, keeps its place in the queue until the plugin's queue wait ({@link #TOOL_QUEUE_WAIT_MS}) ends
+     * it. A call that finds the lane full meanwhile is refused by the EDT as not started, and says so.
+     */
+    static final int MAX_CALLS = 28;
+
+    private final java.util.concurrent.Semaphore callSlots = new java.util.concurrent.Semaphore(MAX_CALLS);
+
+    /**
+     * The threads that run this EDT's calls, one per slot of {@link #MAX_CALLS}, and as many places in the queue in
+     * front of them: a call is handed here only with a slot, so the queue always takes it - a call queues only for
+     * the moment between a finishing call giving its slot back and its thread taking the next. Package-visible so a
+     * test can install threads that never start.
+     */
+    ThreadPoolExecutor calls;
+
+    /** A call handed to this EDT's threads ({@link #hand}). */
+    interface HandedCall extends Runnable
+    {
+        /**
+         * The threads would not run it - they are stopped, or could not start one: it was not sent, and its client is
+         * told so here. Runs on the thread that found out, once and instead of {@link #run()}.
+         *
+         * @param why why, for that answer
+         */
+        void notRun(String why);
+    }
+
+    /** What a call is told when the proxy stops before it ran. */
+    static final String PROXY_STOPPING = "the proxy is stopping"; //$NON-NLS-1$
+
+    /** A handed call and its slot, which it gives back once, however it ends. */
+    private final class Slot implements Runnable
+    {
+        private final HandedCall call;
+
+        Slot(HandedCall call)
+        {
+            this.call = call;
+        }
+
+        @Override
+        public void run()
+        {
+            try
+            {
+                call.run();
+            }
+            finally
+            {
+                callSlots.release();
+            }
+        }
+
+        void notRun(String why)
+        {
+            try
+            {
+                call.notRun(why);
+            }
+            finally
+            {
+                callSlots.release();
+            }
+        }
+    }
+
+    /**
+     * Hands a call to this EDT's threads, when one of its {@link #MAX_CALLS} slots is free. Threads that will not take
+     * it answer it through {@link HandedCall#notRun} at once.
+     *
+     * @param call the call
+     * @return false when every slot is taken: nothing was handed over, and the caller answers the call
+     */
+    boolean hand(HandedCall call)
+    {
+        if (!callSlots.tryAcquire())
+        {
+            return false;
+        }
+        Slot slot = new Slot(call);
+        try
+        {
+            calls.execute(slot);
+        }
+        catch (java.util.concurrent.RejectedExecutionException e)
+        {
+            if (!calls.isShutdown())
+            {
+                LOG.log(java.util.logging.Level.WARNING, "No thread could be started for a call to the " + label(port), e); //$NON-NLS-1$
+            }
+            slot.notRun(calls.isShutdown() ? PROXY_STOPPING : "the proxy has no thread to run it on"); //$NON-NLS-1$
+        }
+        return true;
+    }
+
+    /**
+     * Stops this EDT's calls, for a proxy that stops: the running ones are interrupted - each then answers for
+     * itself, "outcome unknown" once it was sent - and the ones still waiting for a thread are taken off the queue,
+     * their answers "not sent" returned to the caller, who writes them where nothing waits for a client to read them.
+     * Calls handed over afterwards are answered so at once, and no session DELETE is sent from now on
+     * ({@link #deleteBackendSession}).
+     *
+     * @return the answers of the calls that waited for a thread - at most {@link #MAX_CALLS} - each to run once
+     */
+    List<Runnable> stopCalls()
+    {
+        synchronized (deleteDecision)
+        {
+            stopped = true;
+        }
+        List<Runnable> answers = new ArrayList<>();
+        for (Runnable waiting : calls.shutdownNow())
+        {
+            Slot slot = (Slot)waiting;
+            answers.add(() -> slot.notRun(PROXY_STOPPING));
+        }
+        return answers;
+    }
+
+    /** @return how many of the {@link #MAX_CALLS} slots are taken; package-visible for tests */
+    int callsInUse()
+    {
+        return MAX_CALLS - callSlots.availablePermits();
+    }
+
+    /**
      * Creates a backend handle for an EDT-MCP instance on {@code 127.0.0.1:<port>}.
      *
      * @param port the backend's HTTP port
@@ -447,6 +598,8 @@ public final class Backend
         this.mcpUri = URI.create("http://127.0.0.1:" + port + "/mcp"); //$NON-NLS-1$ //$NON-NLS-2$
         this.healthUri = URI.create("http://127.0.0.1:" + port + "/health"); //$NON-NLS-1$ //$NON-NLS-2$
         this.authToken = authToken;
+        this.calls = DaemonThreads.pool(MAX_CALLS, new LinkedBlockingQueue<>(MAX_CALLS), ProxyServer.IDLE_THREAD_SECONDS,
+            DaemonThreads.numbered("edt-mcp-proxy-calls-:" + port)); //$NON-NLS-1$
     }
 
     /**
@@ -457,6 +610,17 @@ public final class Backend
     public int getPort()
     {
         return port;
+    }
+
+    /**
+     * How every text an agent or an operator reads names one EDT: by the port the proxy reaches it on.
+     *
+     * @param port the EDT's port
+     * @return {@code EDT at :<port>}
+     */
+    static String label(int port)
+    {
+        return "EDT at :" + port; //$NON-NLS-1$
     }
 
     /**
@@ -617,34 +781,42 @@ public final class Backend
     /**
      * Ends a client's backend session when the client ended its proxy session. The session is closed here and
      * now - no handshake is published for it and no request is sent on it afterwards - and the id it held is
-     * deleted on the backend off this thread, at once: also while a request still waits on it there, because a
-     * call waiting in EDT's queue is ended by that very DELETE, as a direct client's would be. Best effort: a
-     * backend that cannot be reached has lost the session anyway.
+     * deleted on the backend at once, as {@link #deleteBackendSession} does: also while a request still waits on
+     * it there, because a call waiting in EDT's queue is ended by that very DELETE, as a direct client's would be.
      *
      * @param client the client's proxy session id
+     * @return completes once the backend has the DELETE, as {@link #deleteBackendSession} says; at once when this
+     *         client held no session here
      */
-    void closeClientSession(String client)
+    CompletableFuture<Void> closeClientSession(String client)
     {
         ClientSession session = client == null ? null : clientSessions.remove(client);
         if (session == null)
         {
-            return;
+            return CompletableFuture.completedFuture(null);
         }
         String held;
         synchronized (session)
         {
             held = session.state.close();
         }
-        deleteHeld(held);
+        return deleteHeld(held, true);
     }
 
-    /** Deletes on the backend the id a client session held when it was closed, if it held one. */
-    private void deleteHeld(String held)
+    /**
+     * Deletes on the backend the id a client session held when it was closed, if it held one.
+     *
+     * @param callsMayWait whether a call of that session may still wait in EDT's queue
+     */
+    private CompletableFuture<Void> deleteHeld(String held, boolean callsMayWait)
     {
-        if (held != null)
-        {
-            deleteBackendSessionLater(held);
-        }
+        return held == null ? CompletableFuture.completedFuture(null) : deleteBackendSession(held, callsMayWait);
+    }
+
+    /** @return the milliseconds since {@code nanoTime} */
+    private static long millisSince(long nanoTime)
+    {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - nanoTime);
     }
 
     /**
@@ -688,39 +860,152 @@ public final class Backend
             }
             held = victim.state.close();
         }
-        deleteHeld(held);
+        // Idle: no call of it waits anywhere.
+        deleteHeld(held, false);
         return true;
     }
 
-    private void deleteBackendSessionLater(String id)
+    /**
+     * How long one attempt to DELETE a backend session may take before it is sent again, in milliseconds. A chosen
+     * bound, not a derived one: EDT answers a DELETE without running anything, so an attempt that takes this long met
+     * an EDT whose HTTP server has not taken the connection yet; it is the bound a handshake with that EDT gets.
+     */
+    static final long DELETE_ATTEMPT_MILLIS = TimeUnit.SECONDS.toMillis(HANDSHAKE_TIMEOUT_SECONDS);
+
+    /** {@link #DELETE_ATTEMPT_MILLIS} in effect; package-visible so a test can lower it. */
+    long deleteAttemptMillis = DELETE_ATTEMPT_MILLIS;
+
+    /**
+     * How long EDT keeps a tool call waiting for a slot before it answers it "not started" and drops it, in ms: the
+     * plugin's {@code McpServer.TOOL_QUEUE_WAIT_MS}, which the proxy does not compile against ({@code MirroredSourcesTest}
+     * compares the two).
+     */
+    static final long TOOL_QUEUE_WAIT_MS = 30_000L;
+
+    /**
+     * For how long the DELETE of a closed client's backend session is sent again, in ms, while its EDT leaves it
+     * unanswered: as long as a call of that session can still wait in EDT's queue ({@link #TOOL_QUEUE_WAIT_MS}). EDT
+     * counts that wait from when it admits a call, so past it every call admitted before the first attempt has
+     * started or been dropped; one EDT admits later - its request not yet read at the first attempt - may outlast it.
+     * A stated limit: it needs an EDT that takes no DELETE for that long while it admits calls, and the alternative
+     * is a retry without a bound. Package-visible so a test can shorten it.
+     */
+    long deleteRetryMillis = TOOL_QUEUE_WAIT_MS;
+
+    /** Whether the proxy stopped ({@link #stopCalls}): a DELETE is then neither sent nor sent again. */
+    private volatile boolean stopped;
+
+    /**
+     * Held while an attempt of a DELETE is let through and counted, and while {@link #stopped} is set: once
+     * {@link #stopCalls} returns, every attempt it let through is counted and none is sent further.
+     */
+    private final Object deleteDecision = new Object();
+
+    /** How many session DELETEs to this backend are not answered yet. */
+    private final AtomicInteger deletesUnderWay = new AtomicInteger();
+
+    /**
+     * {@code DELETE /mcp} for one backend session id, sent at once and without a thread of the proxy's waiting on
+     * it. Any answer ends it, and so does a refused connection: an EDT that is gone or restarted lost the session with
+     * it.
+     * <p>
+     * Where a call of the session may still wait in EDT's queue - a client that closed its session - the DELETE is
+     * what takes it out, so one EDT did not answer is sent again, at most once per {@link #deleteAttemptMillis}: one
+     * it did not answer in time, and one whose connection it closed unanswered, as its HTTP server does with a
+     * connection its full queue does not take. That goes on for {@link #deleteRetryMillis} from the first attempt
+     * (what that window leaves out is stated there), and then the proxy gives the DELETE up. Where
+     * no call can wait - the id of a handshake that failed or was closed under way, an idle session evicted - one
+     * attempt is made. A proxy that stops sends none further.
+     *
+     * @param id the backend session id
+     * @param callsMayWait whether a call of the session may still wait in EDT's queue
+     * @return completes when the backend answered the DELETE, or when the proxy gave it up
+     */
+    private CompletableFuture<Void> deleteBackendSession(String id, boolean callsMayWait)
     {
-        if (!notifyLater(() -> deleteBackendSession(id)))
-        {
-            LOG.info("Too many notifications to backends are waiting; the DELETE of a closed session on backend :" //$NON-NLS-1$
-                + port + " is dropped, and the session stays there until that backend forgets it"); //$NON-NLS-1$
-        }
+        CompletableFuture<Void> deleted = new CompletableFuture<>();
+        deletesUnderWay.incrementAndGet();
+        deleted.whenComplete((result, failure) -> deletesUnderWay.decrementAndGet());
+        sendDelete(id, deleted, callsMayWait ? System.nanoTime() : NO_RETRY);
+        return deleted;
     }
 
-    /** {@code DELETE /mcp} for one backend session id. */
-    private void deleteBackendSession(String id)
+    /** The attempts of session DELETEs sent to this EDT so far. */
+    private final AtomicInteger deletesSent = new AtomicInteger();
+
+    /** @return how many attempts of session DELETEs were sent to this EDT; package-visible for tests */
+    int deletesSent()
     {
+        return deletesSent.get();
+    }
+
+    /** The first attempt of a DELETE that is not sent again ({@link #deleteBackendSession}). */
+    private static final long NO_RETRY = Long.MIN_VALUE;
+
+    /**
+     * @param firstAttempt {@link System#nanoTime()} of the first attempt, or {@link #NO_RETRY}
+     */
+    private void sendDelete(String id, CompletableFuture<Void> deleted, long firstAttempt)
+    {
+        boolean send;
+        synchronized (deleteDecision)
+        {
+            send = !stopped;
+            if (send)
+            {
+                deletesSent.incrementAndGet();
+            }
+        }
+        if (!send)
+        {
+            deleted.complete(null);
+            return;
+        }
+        long attempt = System.nanoTime();
         HttpRequest.Builder delete = HttpRequest.newBuilder(mcpUri)
-            .timeout(Duration.ofSeconds(HANDSHAKE_TIMEOUT_SECONDS))
+            .timeout(Duration.ofMillis(deleteAttemptMillis))
             .header(HEADER_PROTOCOL_VERSION, PROTOCOL_VERSION)
             .header(McpWire.HEADER_SESSION_ID, id)
             .DELETE();
-        try
-        {
-            sendMcpRequest(BearerAuthentication.addHeader(delete, authToken).build(), HttpResponse.BodyHandlers.discarding());
-        }
-        catch (IOException e)
-        {
-            // The backend is gone or restarted; its session went with it.
-        }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-        }
+        long sequence = authenticationRequestSequence.incrementAndGet();
+        client.sendAsync(BearerAuthentication.addHeader(delete, authToken).build(), HttpResponse.BodyHandlers.discarding())
+            .whenComplete((response, failure) -> {
+                if (response == null && firstAttempt != NO_RETRY && !stopped && unwrapped(failure) instanceof IOException e
+                    && !(e instanceof java.net.ConnectException))
+                {
+                    if (millisSince(firstAttempt) < deleteRetryMillis)
+                    {
+                        // Not sooner than an attempt that timed out would be: a connection EDT closes at once must
+                        // not turn into a loop.
+                        long pause = Math.max(0, deleteAttemptMillis - millisSince(attempt));
+                        CompletableFuture.delayedExecutor(pause, TimeUnit.MILLISECONDS, Runnable::run)
+                            .execute(() -> sendDelete(id, deleted, firstAttempt));
+                        return;
+                    }
+                    LOG.info("The " + label(port) + " did not take the DELETE of a closed client's session within " //$NON-NLS-1$ //$NON-NLS-2$
+                        + deleteRetryMillis + " ms (" + describe(e) + "); the proxy gives it up: by now EDT has started" //$NON-NLS-1$ //$NON-NLS-2$
+                        + " or dropped every call of that session it had admitted"); //$NON-NLS-1$
+                }
+                if (response != null)
+                {
+                    try
+                    {
+                        checkAuthentication(response, sequence);
+                    }
+                    catch (AuthenticationException e)
+                    {
+                        // Recorded for router_status; asking again would meet the same refusal.
+                    }
+                }
+                deleted.complete(null);
+            });
+    }
+
+    /** @return the failure an asynchronous send completed with, without the wrapper the future adds */
+    private static Throwable unwrapped(Throwable failure)
+    {
+        return failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null
+            ? failure.getCause() : failure;
     }
 
     /**
@@ -741,7 +1026,7 @@ public final class Backend
         if (response.statusCode() != 200)
         {
             closeQuietly(response.body());
-            throw new IOException("initialize against backend :" + port + " failed with HTTP " //$NON-NLS-1$ //$NON-NLS-2$
+            throw new IOException("initialize against the " + label(port) + " failed with HTTP " //$NON-NLS-1$ //$NON-NLS-2$
                 + response.statusCode());
         }
         String issued = response.headers().firstValue(McpWire.HEADER_SESSION_ID).orElse(null);
@@ -765,8 +1050,8 @@ public final class Backend
             String handshakeBody = readResponse(response, McpWire.METHOD_INITIALIZE);
             if (Json.isJsonRpcError(handshakeBody))
             {
-                throw new IOException("initialize against backend :" + port + " was refused: " //$NON-NLS-1$ //$NON-NLS-2$
-                    + Json.jsonRpcErrorMessage(Json.parseObject(handshakeBody)));
+                throw new HandshakeRefusedException(port,
+                    Json.jsonRpcErrorMessage(Json.parseObject(handshakeBody)));
             }
 
             String initialized = Json.compact(McpRequests.initializedNotification());
@@ -779,8 +1064,9 @@ public final class Backend
         {
             if (!completed && issued != null)
             {
-                // Nobody will hold this id: close it now rather than leave it counting toward the backend's cap.
-                deleteBackendSessionLater(issued);
+                // Nobody will hold this id: close it now rather than leave it counting toward the backend's cap. No
+                // call went out on it, so one attempt does.
+                deleteBackendSession(issued, false);
             }
         }
     }
@@ -848,6 +1134,12 @@ public final class Backend
     }
 
     /**
+     * What became of the answer to a request the backend had, when the proxy's worker was interrupted before the
+     * answer was in - by the proxy stopping ({@code ProxyServer.stop}), the one thing that interrupts it.
+     */
+    static final String PROXY_STOPPED_WAITING = "the proxy stopped waiting for its answer"; //$NON-NLS-1$
+
+    /**
      * A request was handed to the backend and no response came back: whatever it asked for may have run, or may
      * still be running. Every failure BEFORE that hand-over - a handshake, a workspace check, a connection that
      * was never made - stays a plain {@link IOException}: then nothing ran.
@@ -875,7 +1167,7 @@ public final class Backend
         /** The proxy's worker was interrupted while it waited for the answer. */
         static OutcomeUnknownException interrupted(InterruptedException cause)
         {
-            return new OutcomeUnknownException("the proxy stopped waiting for its answer", false, cause); //$NON-NLS-1$
+            return new OutcomeUnknownException(PROXY_STOPPED_WAITING, false, cause);
         }
 
         /**
@@ -906,6 +1198,7 @@ public final class Backend
             return outcomeUnknown.connectionBroke();
         }
         return !(timedOut(failure) || failure instanceof WorkspaceUnconfirmedException
+            || failure instanceof HandshakeRefusedException
             || failure instanceof ResponseTooLargeException || failure instanceof AuthenticationException
             || failure instanceof ClientSessionClosedException || failure instanceof CancelledBeforeSendException);
     }
@@ -1025,9 +1318,9 @@ public final class Backend
             }
             return response;
         }
-        throw new WorkspaceMismatchException("Backend :" + port //$NON-NLS-1$
-            + " kept changing sessions while verifying workspacePath '" + workspacePath //$NON-NLS-1$
-            + "'; call router_refresh and retry."); //$NON-NLS-1$
+        throw new WorkspaceMismatchException(McpWire.notSent(label(port)
+            + " kept changing sessions while verifying workspacePath '" + workspacePath + "'", true) //$NON-NLS-1$ //$NON-NLS-2$
+            + " Call " + ProjectRouter.TOOL_ROUTER_REFRESH + " first."); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -1065,13 +1358,28 @@ public final class Backend
     {
         if (session == null)
         {
-            throw new WorkspaceMismatchException("Cannot verify workspacePath '" + expected //$NON-NLS-1$
-                + "' on session-less backend :" + port + "; update its EDT-MCP plugin and call router_refresh."); //$NON-NLS-1$ //$NON-NLS-2$
+            throw new WorkspaceMismatchException(McpWire.notSent("Cannot verify workspacePath '" + expected //$NON-NLS-1$
+                + "' on the " + label(port) + ", which issues no session", false) //$NON-NLS-1$ //$NON-NLS-2$
+                + " Update its EDT-MCP plugin and call " + ProjectRouter.TOOL_ROUTER_REFRESH + "."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         // Sent here, not through listProjects: it must go out under exactly this session, inside the attempt that
         // is about to use it.
-        HttpResponse<InputStream> response = sendMcpRequest(newPostRequest(listingRequest(), session,
-            HANDSHAKE_TIMEOUT_SECONDS), HttpResponse.BodyHandlers.ofInputStream());
+        String id = internalId();
+        HttpResponse<InputStream> response;
+        try
+        {
+            response = sendMcpRequest(newPostRequest(listingRequest(id), session, workspaceCheckSeconds),
+                HttpResponse.BodyHandlers.ofInputStream());
+        }
+        catch (java.net.http.HttpTimeoutException | InterruptedException e)
+        {
+            // Given up on once sent: its wait is over, or the proxy stops. One that never connected was not sent.
+            if (!(e instanceof java.net.http.HttpConnectTimeoutException))
+            {
+                abandonListing(id, session);
+            }
+            throw e;
+        }
         if (isStaleSession(response, session))
         {
             closeQuietly(response.body());
@@ -1081,22 +1389,25 @@ public final class Backend
         BackendRegistry.ProjectsUnknown unknown = BackendRegistry.ProjectsUnknown.of(listing);
         if (unknown != null)
         {
-            // An EDT that did not say which workspace it runs is not one that names another. It answered, so
-            // nothing promises that waiting helps: what it said is quoted - or, for a list that was cut or that an
-            // old plugin gives without its machine part, why no workspace can be read from it.
-            throw new WorkspaceUnconfirmedException("EDT at :" + port //$NON-NLS-1$
-                + " did not confirm its workspace; " + McpProxyHandler.CALL_NOT_SENT + ". " //$NON-NLS-1$ //$NON-NLS-2$
-                + (listing.answered() ? "It " + unknown.text() + "." //$NON-NLS-1$ //$NON-NLS-2$
-                    : "The EDT answered: " + listing.unansweredReason())); //$NON-NLS-1$
+            // An EDT that did not say which workspace it runs is not one that names another. Why is said in the one
+            // wording of a listing that leaves projects unknown: the EDT's own words for a refusal - which may pass,
+            // so a retry may help - or, for a list that was cut or that an old plugin gives without its machine part,
+            // why no workspace can be read from it.
+            throw new WorkspaceUnconfirmedException(McpWire.notSent(
+                label(port) + WORKSPACE_UNCONFIRMED + ": it " + unknown.text(), !listing.answered())); //$NON-NLS-1$
         }
         String actual = listing.workspacePath();
         if (!expected.equals(actual))
         {
-            throw new WorkspaceMismatchException("Backend :" + port + " no longer confirms workspacePath '" //$NON-NLS-1$ //$NON-NLS-2$
-                + expected + "' (reported: " + actual + "). Call router_refresh and select the workspace again."); //$NON-NLS-1$ //$NON-NLS-2$
+            throw new WorkspaceMismatchException(McpWire.notSent(label(port) + " no longer confirms workspacePath '" //$NON-NLS-1$
+                + expected + "' (reported: " + actual + ")", false) + " Call " + ProjectRouter.TOOL_ROUTER_REFRESH //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + " and select the workspace again."); //$NON-NLS-1$
         }
         return true;
     }
+
+    /** What the workspace check says of an EDT that answered without naming a workspace, after its {@link #label}. */
+    static final String WORKSPACE_UNCONFIRMED = " did not confirm its workspace"; //$NON-NLS-1$
 
     /** The backend answered the workspace check, and named another workspace or none. */
     static final class WorkspaceMismatchException extends IOException
@@ -1142,7 +1453,7 @@ public final class Backend
 
     private String authenticationError(int status)
     {
-        return "EDT backend :" + port + " rejected authentication (HTTP " + status
+        return label(port) + " rejected authentication (HTTP " + status
             + "). Check backend." + port + ".token or backend." + port
             + ".tokenEnv and restart the proxy after changing credentials.";
     }
@@ -1209,15 +1520,98 @@ public final class Backend
         throws IOException, InterruptedException
     {
         int effectiveTimeoutSeconds = timeoutSecondsOverride > 0 ? timeoutSecondsOverride : timeoutSeconds;
-        return readListing(
-            sendWithStaleSessionRetry(listingRequest(), null, effectiveTimeoutSeconds, workspacePath, null, null));
+        String id = internalId();
+        Sent sent = new Sent();
+        try
+        {
+            return readListing(sendWithStaleSessionRetry(listingRequest(id), null, effectiveTimeoutSeconds,
+                workspacePath, sent, null));
+        }
+        catch (OutcomeUnknownException e)
+        {
+            // Sent, and given up on: its wait is over, or the proxy stops. One whose connection broke is not cancelled:
+            // that EDT may be gone, and one that still queues the listing ends it at its own queue wait (MAX_CALLS).
+            if (sent.sent && !e.connectionBroke())
+            {
+                abandonListing(id, sent.session);
+            }
+            throw e;
+        }
+    }
+
+    /** Learns whether, and under which session, a request of the proxy's own went out. */
+    private static final class Sent implements Dispatch
+    {
+        private boolean sent;
+        private String session;
+
+        @Override
+        public void sending(String sentUnder)
+        {
+            sent = true;
+            session = sentUnder;
+        }
     }
 
     /** The machine {@code list_projects} request, with an id of the proxy's own. */
-    private String listingRequest()
+    private static String listingRequest(String id)
     {
-        return buildJsonRpcRequest(McpWire.METHOD_TOOLS_CALL,
-            McpRequests.toolCallParams(ProjectRouter.TOOL_LIST_PROJECTS, ProjectListing.arguments()));
+        return Json.compact(JsonRpc.request(id, McpWire.METHOD_TOOLS_CALL,
+            McpRequests.toolCallParams(ProjectRouter.TOOL_LIST_PROJECTS, ProjectListing.arguments())));
+    }
+
+    /**
+     * Cancels at this EDT a project listing of the proxy's own that the proxy stopped waiting for: a workspace check,
+     * a discovery poll, or a fan-out's listing of an EDT that did not answer its last one, past its short wait; any
+     * other listing past its EDT's call timeout; any listing when the proxy stops. The EDT keeps a listing waiting
+     * for a slot of its {@code list_projects} lane longer than the proxy waits for it; a cancelled one leaves that
+     * queue at once, so the listings the proxy gave up on take no place there that later ones need
+     * ({@link #MAX_CALLS}). One already running is not stopped: it keeps its slot until it returns.
+     *
+     * @param id the id the proxy gave the listing
+     * @param session the backend session it went out under; {@code null} for a session-less backend, which cannot
+     *            tell whose request a cancellation names: nothing is sent there
+     */
+    private void abandonListing(String id, String session)
+    {
+        if (session != null && !cancelLater(Json.compact(McpRequests.cancellation(id)), session, () -> true))
+        {
+            LOG.info("Too many notifications waiting for the " + label(port) //$NON-NLS-1$
+                + "; the cancellation of a project listing the proxy gave up on is dropped"); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Tells this EDT, off the calling thread, that a request sent under {@code session} is no longer waited for: the
+     * one way every cancellation the proxy sends goes - a client's, relayed, and the proxy's own. A failure to send it
+     * is logged: a notification has no answer to carry it.
+     *
+     * @param cancellation the {@code notifications/cancelled}
+     * @param session the backend session the request went out under
+     * @param stillWanted read when it is about to be sent: false drops it
+     * @return false when too many notifications wait for this backend: it is dropped
+     */
+    boolean cancelLater(String cancellation, String session, java.util.function.BooleanSupplier stillWanted)
+    {
+        return notifyLater(() -> {
+            if (!stillWanted.getAsBoolean())
+            {
+                return;
+            }
+            try
+            {
+                sendNotification(cancellation, session);
+            }
+            catch (IOException e)
+            {
+                LOG.info("Could not send " + McpWire.METHOD_CANCELLED + " to the " + label(port) + ": " //$NON-NLS-1$ //$NON-NLS-2$
+                    + describe(e));
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+        });
     }
 
     /** Reads and decodes the answer to {@link #listingRequest()}. */
@@ -1229,15 +1623,74 @@ public final class Backend
     /**
      * A response larger than the proxy can hold in memory ({@link McpProxyHandler#MAX_BODY_BYTES}): the backend
      * answered, so it is no backend that stopped responding, and the same request meets the same answer. Its message
-     * is the one text for it, without a final period.
+     * is the one text for it, without a final period: why, then what to do.
      */
     static final class ResponseTooLargeException extends IOException
     {
         private static final long serialVersionUID = 1L;
 
-        ResponseTooLargeException(String message)
+        private final String why;
+
+        /** @param why {@link McpWire#RESPONSE_TOO_LARGE} of the answer */
+        ResponseTooLargeException(String why)
         {
-            super(message);
+            super(why + " - " + McpWire.CALL_EDT_DIRECTLY); //$NON-NLS-1$
+            this.why = why;
+        }
+
+        /** @return why alone, for a text that says more before what to do */
+        String why()
+        {
+            return why;
+        }
+    }
+
+    /**
+     * The EDT answered the proxy's {@code initialize} with an error: it is there and answering - no rescan finds it
+     * otherwise - and nothing was sent. Its words are the reason, and only that: advice the EDT gives with them, such as
+     * its session limit's "close idle sessions with DELETE /mcp", is for the client of that session - the proxy - not
+     * for the agent, which can do none of it. Its message, without a final period, names the EDT; {@link #reason} does
+     * not.
+     */
+    static final class HandshakeRefusedException extends IOException
+    {
+        private static final long serialVersionUID = 1L;
+
+        /** The advice the EDT's session limit gives its own client: {@link McpWire#REFUSAL_SESSION_LIMIT} from its ';'. */
+        private static final String SESSION_LIMIT_ADVICE =
+            McpWire.REFUSAL_SESSION_LIMIT.substring(McpWire.REFUSAL_SESSION_LIMIT.indexOf(';'));
+
+        private final String reason;
+
+        HandshakeRefusedException(int port, String edtMessage)
+        {
+            this(reasonOf(edtMessage), port);
+        }
+
+        private HandshakeRefusedException(String reason, int port)
+        {
+            super(label(port) + " " + reason); //$NON-NLS-1$
+            this.reason = reason;
+        }
+
+        /** @return why, without the EDT's label and without a final period */
+        String reason()
+        {
+            return reason;
+        }
+
+        private static String reasonOf(String edtMessage)
+        {
+            String words = edtMessage == null || edtMessage.isBlank() ? "no further detail" : edtMessage.strip(); //$NON-NLS-1$
+            if (words.endsWith(SESSION_LIMIT_ADVICE))
+            {
+                words = words.substring(0, words.length() - SESSION_LIMIT_ADVICE.length());
+            }
+            else if (words.endsWith(".")) //$NON-NLS-1$
+            {
+                words = words.substring(0, words.length() - 1);
+            }
+            return McpWire.REFUSED_SESSION + ": " + words; //$NON-NLS-1$
         }
     }
 
@@ -1259,10 +1712,8 @@ public final class Backend
         {
             // It arrives on a discovery, fan-out or request worker, where an unterminated or huge body would
             // grow unopposed.
-            throw new ResponseTooLargeException("Response to '" + what + "' from backend port " + port //$NON-NLS-1$ //$NON-NLS-2$
-                + " exceeds the " + McpProxyHandler.MAX_BODY_BYTES //$NON-NLS-1$
-                + "-byte limit the proxy can buffer; call that backend directly for a result " //$NON-NLS-1$
-                + "this large"); //$NON-NLS-1$
+            throw new ResponseTooLargeException(
+                String.format(Locale.ROOT, McpWire.RESPONSE_TOO_LARGE, what, label(port), McpProxyHandler.MAX_BODY_BYTES));
         }
         return stripSseFraming(body);
     }
@@ -1290,11 +1741,16 @@ public final class Backend
     /** Package-visible so a test can pin the id shape of the proxy's own requests. */
     String buildJsonRpcRequest(String method, JsonObject params)
     {
+        return Json.compact(JsonRpc.request(internalId(), method, params));
+    }
+
+    /** @return a new id of the proxy's own, for a request it sends itself */
+    private String internalId()
+    {
         // A string id of the proxy's own: a request such as the workspace check goes out under a client's backend
         // session, next to that client's calls, and a numeric id could equal one of theirs - the backend would then
         // register the two under one key, and a cancellation could reach the wrong one.
-        return Json.compact(
-            JsonRpc.request(INTERNAL_ID_PREFIX + requestId.incrementAndGet(), method, params));
+        return INTERNAL_ID_PREFIX + requestId.incrementAndGet();
     }
 
     /** Builds a POST request with the default {@code Accept} header (the session handshake). */

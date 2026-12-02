@@ -8,8 +8,10 @@
 // Everything but this note and the package line is identical to it; MirroredSourcesTest compares the two files.
 package com.ditrix.edt.mcp.proxy;
 
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -20,6 +22,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class DaemonThreads
 {
+    /**
+     * How long an idle thread of a {@link #timer} or a {@link #pool} stays, in s, where its owner has nothing of its
+     * own to size that by: one with nothing to run holds no thread for longer.
+     */
+    public static final long IDLE_THREAD_SECONDS = 10L;
+
     private DaemonThreads()
     {
         // Utility class
@@ -60,6 +68,25 @@ public final class DaemonThreads
         timer.setKeepAliveTime(keepAliveSeconds, TimeUnit.SECONDS);
         timer.allowCoreThreadTimeOut(true);
         return timer;
+    }
+
+    /**
+     * A pool of {@code threads} threads in front of {@code queue}. A thread is started for each task until all of
+     * them run, and one idle for {@code idleSeconds} goes, so an idle pool holds no thread. What it takes on at
+     * once is bounded by the two numbers it is given: the threads, and the capacity of the queue.
+     *
+     * @param threads how many tasks run at once
+     * @param queue where tasks wait for a thread
+     * @param idleSeconds how long an idle thread stays
+     * @param factory makes the threads
+     * @return the pool
+     */
+    public static ThreadPoolExecutor pool(int threads, BlockingQueue<Runnable> queue, long idleSeconds,
+        ThreadFactory factory)
+    {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(threads, threads, idleSeconds, TimeUnit.SECONDS, queue, factory);
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
     }
 
     private static Thread daemon(Runnable task, String name)

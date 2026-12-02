@@ -5,13 +5,17 @@
  */
 package com.ditrix.edt.mcp.proxy;
 
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.reserveFreePorts;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.stopQuietly;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import org.junit.After;
 import org.junit.Before;
@@ -44,14 +48,11 @@ public class UnknownOwnershipIT
     @Before
     public void setUp() throws Exception
     {
-        int[] ports = reserveFreePorts(2);
-        backendA = new FakeBackend(ports[0], List.of(SHARED));
-        backendB = new FakeBackend(ports[1], List.of(SHARED));
-        backendA.setWorkspacePath(WORKSPACE_A);
-        backendB.setWorkspacePath(WORKSPACE_B);
-        backendA.start();
-        backendB.start();
-        proxy = new ProxyRoutingIT.ProxyFixture(ports[0], ports[1]);
+        List<FakeBackend> started = FakeBackend.startAdjacent(port -> backend(port, WORKSPACE_A),
+            port -> backend(port, WORKSPACE_B));
+        backendA = started.get(0);
+        backendB = started.get(1);
+        proxy = new ProxyRoutingIT.ProxyFixture(backendA.getPort(), backendB.getPort());
         proxy.start();
         handler = proxy.handler();
         session = RecordingExchange.openSession(handler);
@@ -82,9 +83,12 @@ public class UnknownOwnershipIT
         assertTrue("refused, not routed to the one EDT known to hold it: " + refused, //$NON-NLS-1$
             McpTestClient.isToolError(refused)); //$NON-NLS-1$
         assertTrue("the call reached no EDT", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
-        assertTrue("it says which EDT did not answer the project listing: " + refused, //$NON-NLS-1$
-            refused.contains(String.valueOf(backendB.getPort())) && refused.contains("did not answer")); //$NON-NLS-1$
-        assertTrue("and what to do: " + refused, refused.contains(WorkspaceRouting.WORKSPACE_PATH)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("it says which EDT refused the project listing, in its words: " + refused, //$NON-NLS-1$
+            refused.contains(Backend.label(backendB.getPort()) + " " + McpWire.REFUSED_PROJECT_LISTING + ": " //$NON-NLS-1$ //$NON-NLS-2$
+                + FakeBackend.BUSY_WHY));
+        assertTrue("it says the proxy did not send it, in the words every such refusal uses: " + refused, //$NON-NLS-1$
+            refused.contains(McpWire.NOT_SENT));
+        assertTrue("and what to do: " + refused, refused.contains(WorkspaceRouting.WORKSPACE_PATH)); //$NON-NLS-1$
     }
 
     @Test
@@ -114,14 +118,16 @@ public class UnknownOwnershipIT
         backendB.listProjectsAnswers(FakeBackend.ListProjects.BUSY);
         String status = call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
         assertTrue("the status says why B's projects are unknown: " + status, //$NON-NLS-1$
-            status.contains("Not started: EDT is busy")); //$NON-NLS-1$
+            status.contains(FakeBackend.BUSY_WHY));
 
         String refused = call(FakeBackend.TOOL_ECHO_PORT, project(SHARED));
 
         assertTrue(refused, McpTestClient.isToolError(refused));
-        assertTrue("it quotes what B said: " + refused, refused.contains("Not started: EDT is busy")); //$NON-NLS-1$
+        assertTrue("it quotes what B said: " + refused, refused.contains(FakeBackend.BUSY_WHY));
+        assertEquals("one outcome - of this call, not of B's listing: " + refused, //$NON-NLS-1$
+            refused.indexOf(McpWire.NOTHING_RAN), refused.lastIndexOf(McpWire.NOTHING_RAN));
         assertFalse("B answered, so waiting is not promised to help: " + refused, //$NON-NLS-1$
-            refused.contains("repeat the call in a few seconds") || refused.contains("still starting")); //$NON-NLS-1$ //$NON-NLS-2$
+            refused.contains(McpWire.RETRY_SAME_CALL) || refused.contains("still starting")); //$NON-NLS-1$
     }
 
     @Test
@@ -135,7 +141,53 @@ public class UnknownOwnershipIT
 
         assertTrue(refused, McpTestClient.isToolError(refused));
         assertTrue("B said nothing: " + refused, refused.contains("busy, or still starting") //$NON-NLS-1$ //$NON-NLS-2$
-            && refused.contains("repeat the call in a few seconds")); //$NON-NLS-1$
+            && refused.contains(McpWire.RETRY_SAME_CALL_LATER));
+    }
+
+    @Test
+    public void anEdtWithoutAMachineListIsReportedWhenItBeginsNotOnEveryScan()
+    {
+        List<String> told = new CopyOnWriteArrayList<>();
+        Handler listener = new Handler()
+        {
+            @Override
+            public void publish(LogRecord record)
+            {
+                if (record.getLevel().intValue() >= Level.INFO.intValue()
+                    && record.getMessage().startsWith(Backend.label(backendB.getPort())))
+                {
+                    told.add(record.getLevel() + " " + record.getMessage()); //$NON-NLS-1$
+                }
+            }
+
+            @Override
+            public void flush()
+            {
+                // nothing is buffered
+            }
+
+            @Override
+            public void close()
+            {
+                // nothing is held
+            }
+        };
+        Logger logger = Logger.getLogger(BackendRegistry.class.getName());
+        logger.addHandler(listener);
+        try (ProblemLog problems = ProblemLog.of(BackendRegistry.class))
+        {
+            backendB.listProjectsAnswers(FakeBackend.ListProjects.LEGACY);
+            for (int scan = 0; scan < 3; scan++)
+            {
+                call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+            }
+            assertEquals("told once, when it began: " + told, 1, told.size()); //$NON-NLS-1$
+            problems.assertNone("a state that lasts"); //$NON-NLS-1$
+        }
+        finally
+        {
+            logger.removeHandler(listener);
+        }
     }
 
     @Test
@@ -157,7 +209,7 @@ public class UnknownOwnershipIT
         assertFalse("a named workspace still routes: " + routed, McpTestClient.isToolError(routed)); //$NON-NLS-1$
         assertEquals(1, backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size());
         assertTrue("the listing names the EDT whose projects it lacks: " + listing, //$NON-NLS-1$
-            listing.contains("EDT at :" + backendB.getPort() + " runs an EDT-MCP plugin version too old")); //$NON-NLS-1$ //$NON-NLS-2$
+            listing.contains(BackendRegistry.ProjectsUnknown.of(BackendRegistry.Listing.UNSUPPORTED).sentence(backendB.getPort())));
     }
 
     @Test
@@ -179,7 +231,7 @@ public class UnknownOwnershipIT
         assertEquals("a call that names no project went to the EDT that answered", 1, //$NON-NLS-1$
             backendB.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size());
         assertTrue("the fan-out asked A with the short discovery timeout, not the call timeout: " + listing, //$NON-NLS-1$
-            listing.contains("EDT at :" + backendA.getPort() + " did not answer the project listing")); //$NON-NLS-1$ //$NON-NLS-2$
+            listing.contains(Backend.label(backendA.getPort()) + " " + McpWire.UNANSWERED_PROJECT_LISTING)); //$NON-NLS-1$
     }
 
     @Test
@@ -225,8 +277,8 @@ public class UnknownOwnershipIT
 
             assertTrue(incomplete + ": " + refused, McpTestClient.isToolError(refused));
             assertTrue(incomplete + " - not routed there: " + refused, //$NON-NLS-1$
-                refused.contains("No running EDT instance serves project")); //$NON-NLS-1$
-            assertTrue(incomplete + " - and it says why: " + refused, refused.contains("EDT at :" + backendB.getPort())); //$NON-NLS-1$ //$NON-NLS-2$
+                refused.contains(ProjectRouter.NO_EDT_SERVES_PROJECT));
+            assertTrue(incomplete + " - and it says why: " + refused, refused.contains(Backend.label(backendB.getPort()))); //$NON-NLS-1$
             assertTrue("the call reached no EDT", backendB.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
             backendB.listProjectsAnswers(FakeBackend.ListProjects.LISTS);
             call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
@@ -250,9 +302,9 @@ public class UnknownOwnershipIT
             String refused = call(FakeBackend.TOOL_ECHO_PORT, arguments);
 
             assertTrue(each[0] + ": " + refused, McpTestClient.isToolError(refused));
-            assertTrue(each[0] + ": " + refused, refused.contains("EDT at :" + backendB.getPort() //$NON-NLS-1$
-                + " did not confirm its workspace")); //$NON-NLS-1$
-            McpTestClient.assertNothingRan(refused);
+            assertTrue(each[0] + ": " + refused, //$NON-NLS-1$
+                refused.contains(Backend.label(backendB.getPort()) + Backend.WORKSPACE_UNCONFIRMED));
+            McpTestClient.assertNotSent(refused, false);
             assertTrue(each[0] + " - why: " + refused, refused.contains(each[1])); //$NON-NLS-1$
             assertTrue(each[0] + " - what to do: " + refused, refused.contains(each[2])); //$NON-NLS-1$
             assertFalse(each[0] + ": " + refused, refused.contains("reported: null")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -288,6 +340,7 @@ public class UnknownOwnershipIT
         }
         assertTrue(refused, McpTestClient.isToolError(refused));
         assertTrue("the mismatch is said: " + refused, refused.contains("no longer confirms workspacePath")); //$NON-NLS-1$ //$NON-NLS-2$
+        McpTestClient.assertNotSent(refused, false);
         assertTrue("the call was not sent", backendB.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
     }
 
@@ -421,7 +474,7 @@ public class UnknownOwnershipIT
         assertFalse(answer, McpTestClient.isToolError(answer));
         assertTrue("the other EDT's projects: " + answer, answer.contains(SHARED)); //$NON-NLS-1$
         assertTrue("it names the EDT whose projects are missing: " + answer, //$NON-NLS-1$
-            answer.contains("EDT at :" + stopped + " did not answer the project listing")); //$NON-NLS-1$ //$NON-NLS-2$
+            answer.contains(Backend.label(stopped) + " " + McpWire.UNANSWERED_PROJECT_LISTING)); //$NON-NLS-1$
         assertFalse(answer, answer.contains("null")); //$NON-NLS-1$
         assertEquals("a refused connection may be a gone EDT: one rescan", scans + 1, proxy.registry().scanCount()); //$NON-NLS-1$
     }
@@ -454,6 +507,14 @@ public class UnknownOwnershipIT
             assertEquals(cause, ++routed, backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size());
             backendB.answerHealthAsAnotherProgram(0, null);
         }
+    }
+
+    /** An EDT that serves {@link #SHARED} in {@code workspace}; not started. */
+    private static FakeBackend backend(int port, String workspace)
+    {
+        FakeBackend backend = new FakeBackend(port, List.of(SHARED));
+        backend.setWorkspacePath(workspace);
+        return backend;
     }
 
     private static JsonObject project(String name)

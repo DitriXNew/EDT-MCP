@@ -18,7 +18,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.logging.Logger;
 
@@ -103,7 +102,7 @@ public final class CliCommands
         }
 
         ScheduledExecutorService scheduler =
-            Executors.newSingleThreadScheduledExecutor(DaemonThreads.named("edt-mcp-proxy-refresh")); //$NON-NLS-1$
+            DaemonThreads.timer(DaemonThreads.named("edt-mcp-proxy-refresh"), DaemonThreads.IDLE_THREAD_SECONDS); //$NON-NLS-1$
         registry.startPeriodicRefresh(scheduler);
 
         Runnable shutdown = () -> {
@@ -163,7 +162,7 @@ public final class CliCommands
             if (structured == null)
             {
                 err.println("edt-mcp-proxy: proxy on :" + port //$NON-NLS-1$
-                    + " is alive but router_status could not be retrieved."); //$NON-NLS-1$
+                    + " is alive but " + ProjectRouter.TOOL_ROUTER_STATUS + " could not be retrieved."); //$NON-NLS-1$ //$NON-NLS-2$
                 return 1;
             }
             printStatusTable(out, port, structured);

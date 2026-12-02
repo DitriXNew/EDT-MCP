@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.proxy;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.BindException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -18,6 +19,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntFunction;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -58,7 +60,6 @@ import com.sun.net.httpserver.HttpServer;
  */
 public final class FakeBackend
 {
-    private static final String VALUE_TEXT_EVENT_STREAM = "text/event-stream";
 
     private final int requestedPort;
     private volatile List<String> projects;
@@ -68,6 +69,10 @@ public final class FakeBackend
     private volatile ListProjects listProjectsAnswer = ListProjects.LISTS;
     private volatile int answerPaddingBytes;
     private volatile RequestGate deleteGate;
+    private final AtomicReference<RequestGate> nextDeleteGate = new AtomicReference<>();
+    private final AtomicInteger deletesToDrop = new AtomicInteger();
+    private final AtomicInteger droppedDeletes = new AtomicInteger();
+    private volatile RequestGate cutGate;
     private volatile long listProjectsDelayMillis;
 
     private HttpServer server;
@@ -128,7 +133,8 @@ public final class FakeBackend
     /**
      * The one way this backend holds a request until the test lets it go: the next request of a kind
      * ({@link #pauseNextRequest}, {@link #pauseNextInitialize}), or every one of a kind ({@link #holdDeletes},
-     * {@link #holdCancellations}, {@link #holdHealth}). {@link #close()} releases what it holds and what comes after.
+     * {@link #holdCancellations}, {@link #holdHealth}, {@link #holdListings}). {@link #close()} releases what it
+     * holds and what comes after.
      */
     static final class RequestGate implements AutoCloseable
     {
@@ -151,7 +157,7 @@ public final class FakeBackend
         {
             held.incrementAndGet();
             entered.countDown();
-            if (!Await.quietly(release, MAX_HOLD_SECONDS * 1000))
+            if (!Poller.quietly(release, MAX_HOLD_SECONDS * 1000))
             {
                 throw new IOException("The test did not release a held request"); //$NON-NLS-1$
             }
@@ -237,10 +243,79 @@ public final class FakeBackend
      */
     static FakeBackend startedWithOwnSessions(int port, String... projects) throws IOException
     {
-        FakeBackend backend = new FakeBackend(port, projects);
-        backend.distinctSessions = true;
+        FakeBackend backend = withOwnSessions(port, projects);
         backend.start();
         return backend;
+    }
+
+    /**
+     * A backend that, like the plugin, issues every {@code initialize} a session of its own; not started.
+     *
+     * @param port the port to bind, or {@code 0} for an OS-chosen free port
+     * @param projects the project names {@code list_projects} reports
+     * @return the backend
+     */
+    static FakeBackend withOwnSessions(int port, String... projects)
+    {
+        FakeBackend backend = new FakeBackend(port, projects);
+        backend.distinctSessions = true;
+        return backend;
+    }
+
+    /** How many runs of adjacent ports {@link #startAdjacent} tries: the ports after the one the OS gives may be taken. */
+    static final int ADJACENT_RUNS = 50;
+
+    /** The highest TCP port. */
+    private static final int MAX_PORT = 65535;
+
+    /**
+     * Starts EDTs on adjacent ports, so a scan range covers them and nothing else: the first binds a port the OS gives
+     * it, each next one the port after, each binding its port itself. A port found free by a socket that is closed
+     * again before the EDT binds it can be taken in between - by an outgoing connection of this JVM - and that bind
+     * then fails. A port of a run that is taken makes another run, after what that run bound is stopped.
+     *
+     * @param backends for a port, the EDT to bind it, not started: the first gets {@code 0}
+     * @return the EDTs, started, in the order given and of ascending ports
+     * @throws IOException when no run of {@link #ADJACENT_RUNS} binds, or a backend cannot start for another reason
+     */
+    @SafeVarargs
+    static List<FakeBackend> startAdjacent(IntFunction<FakeBackend>... backends) throws IOException
+    {
+        for (int run = 0; run < ADJACENT_RUNS; run++)
+        {
+            List<FakeBackend> started = new ArrayList<>();
+            boolean bound = false;
+            try
+            {
+                FakeBackend first = backends[0].apply(0);
+                started.add(first);
+                first.start();
+                int port = first.getPort();
+                if (port + backends.length - 1 <= MAX_PORT)
+                {
+                    for (int i = 1; i < backends.length; i++)
+                    {
+                        FakeBackend next = backends[i].apply(port + i);
+                        started.add(next);
+                        next.start();
+                    }
+                    bound = true;
+                    return started;
+                }
+            }
+            catch (BindException taken)
+            {
+                // A port of this run is in use: another run.
+            }
+            finally
+            {
+                if (!bound)
+                {
+                    started.forEach(FakeBackend::stop);
+                }
+            }
+        }
+        throw new IOException("Could not bind " + backends.length + " adjacent test ports"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -341,6 +416,18 @@ public final class FakeBackend
         this.answerPaddingBytes = bytes;
     }
 
+    private volatile int echoPaddingBytes;
+
+    /**
+     * Pads the structured answer of {@link #TOOL_ECHO_PORT} to make it larger - and no other answer.
+     *
+     * @param bytes the size of the padding, {@code 0} for none
+     */
+    void setEchoPadding(int bytes)
+    {
+        this.echoPaddingBytes = bytes;
+    }
+
     /**
      * Holds every {@code DELETE /mcp} before it is recorded, until the returned gate is closed: a backend that is
      * slow to close a session.
@@ -349,6 +436,41 @@ public final class FakeBackend
     {
         RequestGate gate = new RequestGate();
         deleteGate = gate;
+        return gate;
+    }
+
+    /**
+     * Closes the connection of the next {@code count} {@code DELETE /mcp}s without an answer and without closing
+     * their sessions: what EDT's HTTP server does with a connection its full queue does not take.
+     */
+    void dropNextDeletes(int count)
+    {
+        deletesToDrop.set(count);
+    }
+
+    /** @return how many {@code DELETE /mcp}s {@link #dropNextDeletes} dropped */
+    int droppedDeletes()
+    {
+        return droppedDeletes.get();
+    }
+
+    /** As {@link #holdDeletes()}, for the next {@code DELETE /mcp} only: the ones after it are served at once. */
+    RequestGate pauseNextDelete()
+    {
+        RequestGate gate = new RequestGate();
+        nextDeleteGate.set(gate);
+        return gate;
+    }
+
+    /**
+     * Holds every {@link #TOOL_CUT_RESPONSE} and {@link #METHOD_CUT_RESPONSE} answer after its first bytes are sent,
+     * until the returned gate is closed: an answer that stalls under way. {@link RequestGate#entered} opens once
+     * those bytes are flushed.
+     */
+    RequestGate holdCutResponses()
+    {
+        RequestGate gate = new RequestGate();
+        cutGate = gate;
         return gate;
     }
 
@@ -418,6 +540,15 @@ public final class FakeBackend
     List<String> deletedSessions()
     {
         return List.copyOf(deletedSessions);
+    }
+
+    /**
+     * @param tool the tool name
+     * @return the calls of that tool received so far, in arrival order: each with its session and its id as JSON text
+     */
+    List<ToolCall> toolCalls(String tool)
+    {
+        return toolCalls.stream().filter(call -> call.tool().equals(tool)).toList();
     }
 
     /**
@@ -536,9 +667,15 @@ public final class FakeBackend
                 sendPlain(exchange, rejectedStatus, McpWire.APPLICATION_JSON, "{\"error\":\"Unauthorized\"}");
                 return;
             }
-            if ("DELETE".equals(exchange.getRequestMethod()))
+            if (McpWire.HTTP_METHOD_DELETE.equals(exchange.getRequestMethod()))
             {
                 String closing = exchange.getRequestHeaders().getFirst(McpWire.HEADER_SESSION_ID);
+                if (deletesToDrop.getAndUpdate(left -> Math.max(0, left - 1)) > 0)
+                {
+                    droppedDeletes.incrementAndGet();
+                    return;
+                }
+                holdAt(nextDeleteGate.getAndSet(null));
                 holdAt(deleteGate);
                 if (closing != null)
                 {
@@ -558,7 +695,7 @@ public final class FakeBackend
                 return;
             }
             String acceptHeader = exchange.getRequestHeaders().getFirst(McpWire.HEADER_ACCEPT);
-            boolean acceptsSse = acceptHeader != null && acceptHeader.contains(VALUE_TEXT_EVENT_STREAM);
+            boolean acceptsSse = acceptHeader != null && acceptHeader.contains(McpWire.TEXT_EVENT_STREAM);
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             JsonObject request = Json.parseObject(body);
             String method = request != null && request.get(McpWire.KEY_METHOD) != null
@@ -579,7 +716,7 @@ public final class FakeBackend
                     // Whether a session header came with it is up to the backend: the plugin's
                     // session cap sends none (setIssuesSessions(false) here), while a backend
                     // that mints one first sends both. Neither is a completed handshake.
-                    sendFramed(exchange, JsonRpc.error(McpWire.ERROR_INTERNAL, "Session limit reached (10000)", JsonRpc.answerableId(id)),
+                    sendFramed(exchange, JsonRpc.error(McpWire.ERROR_INTERNAL, SESSION_LIMIT_REFUSAL, JsonRpc.answerableId(id)),
                         acceptsSse);
                     return;
                 }
@@ -593,7 +730,7 @@ public final class FakeBackend
                 if (presented == null || presented.isBlank())
                 {
                     // Mirrors the plugin: a call that presents no session at all is 400.
-                    sendPlain(exchange, 400, "text/plain", "missing Mcp-Session-Id");
+                    sendPlain(exchange, 400, "text/plain", "missing " + McpWire.HEADER_SESSION_ID);
                     return;
                 }
                 String issued = currentSessionId;
@@ -633,6 +770,11 @@ public final class FakeBackend
                 handleToolCall(exchange, request, id, acceptsSse, presented);
                 return;
             }
+            if (METHOD_CUT_RESPONSE.equals(method))
+            {
+                sendCut(exchange);
+                return;
+            }
             // ping and anything else: an empty result
             sendFramed(exchange, JsonRpc.result(new JsonObject(), JsonRpc.answerableId(id)), acceptsSse);
         }
@@ -654,6 +796,13 @@ public final class FakeBackend
         toolCalls.add(new ToolCall(toolName, String.valueOf(presented), String.valueOf(id)));
         if (ProjectRouter.TOOL_LIST_PROJECTS.equals(toolName))
         {
+            if (queuesListings && awaitInQueue(presented, WireIds.key(id)))
+            {
+                // Mirrors the plugin: a call cancelled while it waits leaves the queue and ends with an empty 202.
+                exchange.sendResponseHeaders(202, -1);
+                return;
+            }
+            holdAt(listingGate);
             sleepIfDelayConfigured();
             switch (listProjectsAnswer)
             {
@@ -664,7 +813,7 @@ public final class FakeBackend
                     sendPlain(exchange, 503, "text/plain", "service unavailable");
                     return;
                 case BUSY:
-                    JsonObject busy = textResult("Not started: EDT is busy");
+                    JsonObject busy = textResult(BUSY_REFUSAL);
                     busy.addProperty(McpWire.KEY_IS_ERROR, true);
                     sendFramed(exchange, JsonRpc.result(busy, JsonRpc.answerableId(id)), acceptsSse);
                     return;
@@ -714,12 +863,13 @@ public final class FakeBackend
         }
         if (TOOL_CUT_RESPONSE.equals(toolName))
         {
-            // Headers that promise more than is written: closing the exchange then drops the connection.
-            byte[] head = "{\"jsonrpc\":\"2.0\",".getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().add(McpWire.HEADER_CONTENT_TYPE, McpWire.APPLICATION_JSON);
-            exchange.sendResponseHeaders(200, head.length + 1000L);
-            exchange.getResponseBody().write(head);
-            exchange.getResponseBody().flush();
+            sendCut(exchange);
+            return;
+        }
+        if (TOOL_LARGE_ANSWER.equals(toolName) || TOOL_LARGE_ANSWER_WITHOUT_LENGTH.equals(toolName)
+            || TOOL_LARGE_ANSWER_CUT.equals(toolName))
+        {
+            sendLarge(exchange, JsonRpc.result(largeResult(), JsonRpc.answerableId(id)), toolName);
             return;
         }
         if (TOOL_DROP_CONNECTION.equals(toolName))
@@ -752,11 +902,68 @@ public final class FakeBackend
         }
     }
 
+    /**
+     * How long the proxy's handle a test makes itself ({@link #handleAt}) waits for one call: longer than any wait of a
+     * test ({@link Poller}), so a test that fails does so in its own assertion, not in the handle's timeout.
+     */
+    static final int HANDLE_TIMEOUT_SECONDS = 30;
+
+    /**
+     * The proxy's handle on the EDT at a port - a fake that runs there, or nothing at all - made as a registry makes
+     * one, without a token: the one way a test builds a {@link Backend} itself.
+     *
+     * @param port the port
+     * @return the handle
+     */
+    static Backend handleAt(int port)
+    {
+        return new Backend(port, java.net.http.HttpClient.newHttpClient(), HANDLE_TIMEOUT_SECONDS, null);
+    }
+
+    /** What the plugin refuses an {@code initialize} past its open sessions with - the same text as the proxy's. */
+    static final String SESSION_LIMIT_REFUSAL =
+        String.format(java.util.Locale.ROOT, McpWire.REFUSAL_SESSION_LIMIT, SessionManager.MAX_SESSIONS);
+
+    /** {@link #SESSION_LIMIT_REFUSAL} without the advice it gives its own client: why, and nothing else. */
+    static final String SESSION_LIMIT_REASON = SESSION_LIMIT_REFUSAL.substring(0, SESSION_LIMIT_REFUSAL.indexOf(';'));
+
+    /** Why a busy EDT ({@link ListProjects#BUSY}) did not list its projects: {@link #BUSY_REFUSAL} begins with it. */
+    static final String BUSY_WHY = "Not started: EDT is busy"; //$NON-NLS-1$
+
+    /** How long a busy EDT asks for before the same call is repeated, in s: any wait the proxy must not repeat. */
+    private static final int BUSY_RETRY_SECONDS = 5;
+
+    /**
+     * What a busy EDT answers its project listing with: the plugin's form of a call it refused - why, that nothing
+     * ran, and when to repeat it.
+     */
+    static final String BUSY_REFUSAL = BUSY_WHY + ". " + McpWire.NOTHING_RAN_RETRY_IS_SAFE + " " //$NON-NLS-1$ //$NON-NLS-2$
+        + McpWire.retrySameCallIn(BUSY_RETRY_SECONDS);
+
     /** The tool that answers with this backend's port, so a test can tell which backend served a call. */
     static final String TOOL_ECHO_PORT = "echo_port";
 
     /** The tool whose response breaks off after its headers and the first bytes of its body. */
     static final String TOOL_CUT_RESPONSE = "cut_response";
+
+    /** The method other than {@code tools/call} whose response breaks off as {@link #TOOL_CUT_RESPONSE}'s does. */
+    static final String METHOD_CUT_RESPONSE = "test/cut_response";
+
+    /** The tool whose answer is larger than the proxy holds in memory, sent with its length. */
+    static final String TOOL_LARGE_ANSWER = "large_answer";
+
+    /** As {@link #TOOL_LARGE_ANSWER}, chunked: sent without a length. */
+    static final String TOOL_LARGE_ANSWER_WITHOUT_LENGTH = "large_answer_without_length";
+
+    /** As {@link #TOOL_LARGE_ANSWER}, broken off after more than the proxy holds in memory, short of its length. */
+    static final String TOOL_LARGE_ANSWER_CUT = "large_answer_cut";
+
+    /**
+     * How much of {@link #TOOL_LARGE_ANSWER_CUT}'s answer is sent: a byte past what the proxy holds before it
+     * writes ({@code MAX_BODY_BYTES + 1}), and short of the whole - the envelope around the padding of
+     * {@code MAX_BODY_BYTES} is longer than that one byte.
+     */
+    static final int LARGE_ANSWER_CUT_AT = McpProxyHandler.MAX_BODY_BYTES + 2;
 
     /** The tool that takes the request and closes the connection without a response. */
     static final String TOOL_DROP_CONNECTION = "drop_connection";
@@ -769,6 +976,50 @@ public final class FakeBackend
 
     private final List<Cancellation> cancellations = new java.util.ArrayList<>();
     private volatile RequestGate cancellationGate;
+    private volatile RequestGate listingGate;
+    private volatile boolean queuesListings;
+    private final AtomicInteger queuedListings = new AtomicInteger();
+
+    /**
+     * Mirrors the plugin's {@code list_projects} lane with its slots all taken: from now on every listing waits in its
+     * queue until its own session cancels it - it then leaves the queue at once - or for at most
+     * {@link Poller#PATIENCE_MS}, and is then answered.
+     */
+    void queueListings()
+    {
+        queuesListings = true;
+    }
+
+    /** @return how many listings wait in the queue of {@link #queueListings} */
+    int queuedListings()
+    {
+        return queuedListings.get();
+    }
+
+    /** @return whether the listing was cancelled while it waited in the queue */
+    private boolean awaitInQueue(String session, String idKey)
+    {
+        queuedListings.incrementAndGet();
+        try
+        {
+            return awaitCancellation(session, idKey);
+        }
+        finally
+        {
+            queuedListings.decrementAndGet();
+        }
+    }
+
+    /**
+     * Holds every {@code tools/call list_projects} before it is answered, until the returned gate is closed: an EDT
+     * slow to list its projects - to a fan-out, to a scan, to a workspace check alike.
+     */
+    RequestGate holdListings()
+    {
+        RequestGate gate = new RequestGate();
+        listingGate = gate;
+        return gate;
+    }
 
     /**
      * Holds every {@code notifications/cancelled} before it is recorded, until the returned gate is closed: a slow
@@ -805,9 +1056,26 @@ public final class FakeBackend
         endCallsOfDeletedSessions = true;
     }
 
+    /**
+     * Waits until no notification to these backends runs or waits. A cancellation or a {@code DELETE} is queued for
+     * its backend before the request that caused it is answered, and its sending ends with the backend's answer; so
+     * once this returns, every one the proxy was going to send has reached its backend - the end state that proves
+     * one was NOT sent.
+     *
+     * @param backends the backends
+     */
+    static void notificationsDone(Iterable<Backend> backends) throws InterruptedException
+    {
+        for (Backend backend : backends)
+        {
+            Poller.waitUntil("every notification to backend :" + backend.getPort() + " has run", //$NON-NLS-1$ //$NON-NLS-2$
+                () -> backend.notificationsUnderWay() == 0);
+        }
+    }
+
     private boolean awaitCancellation(String session, String idKey)
     {
-        long deadline = System.currentTimeMillis() + 10_000;
+        long deadline = System.currentTimeMillis() + Poller.PATIENCE_MS;
         synchronized (cancellations)
         {
             while (true)
@@ -955,6 +1223,10 @@ public final class FakeBackend
         JsonObject structured = new JsonObject();
         structured.addProperty("success", true);
         structured.addProperty("port", port);
+        if (echoPaddingBytes > 0)
+        {
+            structured.addProperty("padding", "x".repeat(echoPaddingBytes)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
         JsonObject result = textResult("port " + port);
         result.add(McpWire.KEY_STRUCTURED_CONTENT, structured);
         return result;
@@ -966,6 +1238,49 @@ public final class FakeBackend
         result.add(McpWire.KEY_CONTENT, JsonRpc.textContent(text));
         result.addProperty(McpWire.KEY_IS_ERROR, false);
         return result;
+    }
+
+    /**
+     * Headers that promise more than is written: closing the exchange then drops the connection - at once, or once
+     * {@link #holdCutResponses()} lets it go.
+     */
+    private void sendCut(HttpExchange exchange) throws IOException
+    {
+        byte[] head = "{\"jsonrpc\":\"2.0\",".getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add(McpWire.HEADER_CONTENT_TYPE, McpWire.APPLICATION_JSON);
+        exchange.sendResponseHeaders(200, head.length + 1000L);
+        exchange.getResponseBody().write(head);
+        exchange.getResponseBody().flush();
+        holdAt(cutGate);
+    }
+
+    /** A tool result whose structured payload alone is larger than the proxy holds in memory. */
+    private static JsonObject largeResult()
+    {
+        JsonObject structured = new JsonObject();
+        structured.addProperty("padding", "x".repeat(McpProxyHandler.MAX_BODY_BYTES)); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject result = textResult("large"); //$NON-NLS-1$
+        result.add(McpWire.KEY_STRUCTURED_CONTENT, structured);
+        return result;
+    }
+
+    /** Sends a large answer as plain JSON: with its length, without one, or cut short of its length. */
+    private static void sendLarge(HttpExchange exchange, String json, String tool) throws IOException
+    {
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add(McpWire.HEADER_CONTENT_TYPE, McpWire.APPLICATION_JSON);
+        exchange.sendResponseHeaders(200, TOOL_LARGE_ANSWER_WITHOUT_LENGTH.equals(tool) ? 0 : bytes.length);
+        OutputStream out = exchange.getResponseBody();
+        if (TOOL_LARGE_ANSWER_CUT.equals(tool))
+        {
+            out.write(bytes, 0, LARGE_ANSWER_CUT_AT);
+            out.flush();
+            return;
+        }
+        try (out)
+        {
+            out.write(bytes);
+        }
     }
 
     /**
@@ -987,10 +1302,10 @@ public final class FakeBackend
 
     private static void sendSseRaw(HttpExchange exchange, String data) throws IOException
     {
-        // Mirror the plugin's SSE framing: event + id + data lines, blank-line terminated.
-        byte[] bytes = ("event: message\nid: 1\ndata: " + data + "\n\n").getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().add(McpWire.HEADER_CONTENT_TYPE, VALUE_TEXT_EVENT_STREAM);
-        exchange.getResponseHeaders().add("Cache-Control", "no-cache");
+        // The plugin's SSE framing, which the proxy's own writer is pinned to.
+        byte[] bytes = SseBody.sseEvent(1, data).getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add(McpWire.HEADER_CONTENT_TYPE, McpWire.TEXT_EVENT_STREAM);
+        exchange.getResponseHeaders().add(McpWire.HEADER_CACHE_CONTROL, McpWire.VALUE_NO_CACHE);
         exchange.sendResponseHeaders(200, bytes.length);
         try (OutputStream os = exchange.getResponseBody())
         {

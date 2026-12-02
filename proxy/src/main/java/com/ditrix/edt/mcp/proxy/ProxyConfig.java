@@ -115,16 +115,16 @@ public final class ProxyConfig
     private static final int MIN_PORT = 1;
     private static final int MAX_PORT = 65535;
 
-    /** HTTP port the proxy listens on. Default {@code 8764}; {@code 0} = pick an ephemeral port. */
+    /** HTTP port the proxy listens on. Default {@value #DEFAULT_PORT}; {@code 0} = pick an ephemeral port. */
     public final int port;
 
-    /** First backend port of the discovery scan range, inclusive. Default {@code 8765}. */
+    /** First backend port of the discovery scan range, inclusive. Default {@value #DEFAULT_SCAN_FROM}. */
     public final int scanFrom;
 
-    /** Last backend port of the discovery scan range, inclusive. Default {@code 8774}. */
+    /** Last backend port of the discovery scan range, inclusive. Default {@value #DEFAULT_SCAN_TO}. */
     public final int scanTo;
 
-    /** Interval of the periodic backend registry refresh, in seconds. Default {@code 20}. */
+    /** Interval of the periodic backend registry refresh, in seconds. Default {@value #DEFAULT_REFRESH_SECONDS}. */
     public final int refreshSeconds;
 
     /** Timeout for a single forwarded backend call, in seconds. Default {@value #DEFAULT_BACKEND_TIMEOUT_SECONDS}. */
@@ -392,9 +392,11 @@ public final class ProxyConfig
             "Usage: java -jar edt-mcp-proxy.jar serve [options]", //$NON-NLS-1$
             "", //$NON-NLS-1$
             "Options:", //$NON-NLS-1$
-            "  --port N        HTTP port to listen on (default 8764, 0 = ephemeral)", //$NON-NLS-1$
-            "  --scan FROM-TO  Backend discovery port range, inclusive (default 8765-8774)", //$NON-NLS-1$
-            "  --refresh N     Periodic backend rediscovery interval in seconds (default 20)", //$NON-NLS-1$
+            "  --port N        HTTP port to listen on (default " + DEFAULT_PORT + ", 0 = ephemeral)", //$NON-NLS-1$ //$NON-NLS-2$
+            "  --scan FROM-TO  Backend discovery port range, inclusive (default " + DEFAULT_SCAN_FROM + "-" //$NON-NLS-1$ //$NON-NLS-2$
+                + DEFAULT_SCAN_TO + ")", //$NON-NLS-1$
+            "  --refresh N     Periodic backend rediscovery interval in seconds (default " //$NON-NLS-1$
+                + DEFAULT_REFRESH_SECONDS + ")", //$NON-NLS-1$
             "  --timeout N     Per-forwarded-call backend timeout in seconds (default " //$NON-NLS-1$
                 + DEFAULT_BACKEND_TIMEOUT_SECONDS + ")", //$NON-NLS-1$
             "  --bind HOST     Bind HOST instead of loopback only (e.g. 0.0.0.0 for all interfaces).", //$NON-NLS-1$

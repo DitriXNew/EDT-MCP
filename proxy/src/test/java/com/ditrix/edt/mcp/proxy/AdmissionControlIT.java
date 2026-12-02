@@ -10,13 +10,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -50,20 +45,11 @@ public class AdmissionControlIT
 
     private static final String RETRY_AFTER = Integer.toString(McpProxyHandler.RETRY_AFTER_SECONDS);
 
-    /** Released in tearDown so no blocked worker outlives the test. */
-    private final CountDownLatch release = new CountDownLatch(1);
-
-    private ThreadPoolExecutor saturated;
     private ProxyRoutingIT.ProxyFixture fixture;
 
     @After
     public void tearDown()
     {
-        release.countDown();
-        if (saturated != null)
-        {
-            saturated.shutdownNow();
-        }
         if (fixture != null)
         {
             fixture.stop();
@@ -79,21 +65,25 @@ public class AdmissionControlIT
     }
 
     @Test
-    public void aQuietPoolIsNotOverloadedAndASaturatedOneIs() throws InterruptedException
+    public void aQuietPoolIsNotOverloadedAndASaturatedOneIs()
     {
         McpProxyHandler handler = newHandler();
-        handler.setWorkerPool(saturate(0));
+        handler.setWorkerPool(carrying(0));
         assertFalse("an idle pool must not shed", handler.overloaded()); //$NON-NLS-1$
 
         // Exactly at the threshold is still admitted - the check is "> MAX_IN_FLIGHT_REQUESTS" -
         // and one more sheds. Pinning both edges is what stops the bound drifting by one.
         handler = newHandler();
-        handler.setWorkerPool(saturate(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS));
+        handler.setWorkerPool(carrying(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS));
         assertFalse("at the threshold the request is still served", handler.overloaded()); //$NON-NLS-1$
 
         handler = newHandler();
-        handler.setWorkerPool(saturate(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS + 1));
-        assertTrue("one past the threshold must shed", handler.overloaded()); //$NON-NLS-1$
+        handler.setWorkerPool(carrying(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS + 1));
+        try (ProblemLog problems = ProblemLog.of(McpProxyHandler.class))
+        {
+            assertTrue("one past the threshold must shed", handler.overloaded()); //$NON-NLS-1$
+            problems.assertNone("a proxy that sheds load does what it is built for"); //$NON-NLS-1$
+        }
     }
 
     @Test
@@ -104,17 +94,44 @@ public class AdmissionControlIT
         // Replace only the HANDLER's view of the pool: the server keeps serving on its own
         // threads, so the shed answer is produced and delivered exactly as it would be under a
         // genuinely full queue.
-        fixture.handler().setWorkerPool(saturate(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS + 1));
+        fixture.handler().setWorkerPool(carrying(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS + 1));
 
-        HttpResponse<String> response = post(fixture.port(),
-            McpTestClient.initializeRequest(new JsonObject()));
+        HttpResponse<String> response =
+            new McpTestClient(fixture.port()).send(McpTestClient.initializeRequest(new JsonObject()));
 
         assertEquals("an overloaded proxy sheds with 503, not by dropping the connection", //$NON-NLS-1$
             503, response.statusCode());
         assertEquals("and tells the caller when to come back", //$NON-NLS-1$
-            RETRY_AFTER, response.headers().firstValue("Retry-After").orElse(null)); //$NON-NLS-1$
-        assertTrue("the body must say why: " + response.body(), //$NON-NLS-1$
-            response.body().contains("overloaded")); //$NON-NLS-1$
+            RETRY_AFTER, response.headers().firstValue(McpWire.HEADER_RETRY_AFTER).orElse(null));
+        assertTrue("the body must say why, and when to come back: " + response.body(), //$NON-NLS-1$
+            response.body().contains("overloaded") && response.body().contains( //$NON-NLS-1$
+                McpWire.retrySameCallIn(McpProxyHandler.RETRY_AFTER_SECONDS)));
+        McpTestClient.assertNothingRanForNoToolCall(response.body());
+        assertEquals("the one code of a refusal for want of room: " + response.body(), McpWire.ERROR_TOO_MANY_REQUESTS, //$NON-NLS-1$
+            JsonParser.parseString(response.body()).getAsJsonObject().getAsJsonObject(McpWire.KEY_ERROR)
+                .get(McpWire.KEY_CODE).getAsInt());
+    }
+
+    @Test
+    public void aProxyAtItsSessionLimitRefusesInitializeInThePluginsWords() throws Exception
+    {
+        ProxyConfig config = ProxyConfig.parse(new String[] {"--port", "0", "--scan", "1-1"}, Map.of()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        SessionManager sessions = new SessionManager();
+        for (int i = 0; i < SessionManager.MAX_SESSIONS; i++)
+        {
+            sessions.create();
+        }
+        McpProxyHandler handler = new McpProxyHandler(config, new BackendRegistry(config), sessions);
+        RecordingExchange initialize = RecordingExchange.post(null, McpTestClient.initializeRequest(new JsonObject()));
+
+        handler.handle(initialize);
+
+        String answer = initialize.body();
+        JsonObject error = JsonParser.parseString(answer).getAsJsonObject().getAsJsonObject(McpWire.KEY_ERROR);
+        assertEquals("the plugin's refusal, word for word: " + answer, FakeBackend.SESSION_LIMIT_REFUSAL, //$NON-NLS-1$
+            error.get(McpWire.KEY_MESSAGE).getAsString());
+        assertEquals("and its code: " + answer, McpWire.ERROR_INTERNAL, error.get(McpWire.KEY_CODE).getAsInt()); //$NON-NLS-1$
+        assertFalse("no session is issued", initialize.getResponseHeaders().containsKey(McpWire.HEADER_SESSION_ID)); //$NON-NLS-1$
     }
 
     @Test
@@ -126,7 +143,7 @@ public class AdmissionControlIT
         client.handshake();
         McpTestClient withoutStructuredContent = new McpTestClient(fixture.port());
         withoutStructuredContent.handshake(McpTestClient.structuredContentOptOut());
-        fixture.handler().setWorkerPool(saturate(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS + 1));
+        fixture.handler().setWorkerPool(carrying(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS + 1));
         String toolCall = McpTestClient.toolCallRequest("7", FakeBackend.TOOL_ECHO_PORT, null); //$NON-NLS-1$
 
         HttpResponse<String> refused = client.send(toolCall, McpTestClient.ACCEPT_JSON);
@@ -135,9 +152,9 @@ public class AdmissionControlIT
         JsonObject result = JsonParser.parseString(refused.body()).getAsJsonObject().getAsJsonObject("result"); //$NON-NLS-1$
         assertTrue(refused.body(), McpTestClient.isToolError(refused.body()));
         String text = result.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("it says the call never ran and a retry is safe: " + text, //$NON-NLS-1$
-            text.contains(McpProxyHandler.CALL_NOT_SENT) && text.contains("safe")); //$NON-NLS-1$
-        assertFalse(result.getAsJsonObject("structuredContent").get("success").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
+        McpTestClient.assertNotSent(text, true);
+        assertFalse("a call that did not run has no structuredContent: " + result, //$NON-NLS-1$
+            result.has(McpWire.KEY_STRUCTURED_CONTENT));
 
         // Framed as the client asked, and without the structured payload its session opted out of.
         HttpResponse<String> streamed = withoutStructuredContent.send(toolCall);
@@ -149,14 +166,14 @@ public class AdmissionControlIT
         HttpResponse<String> other =
             client.send(McpTestClient.toolsListRequest("8"), McpTestClient.ACCEPT_JSON); //$NON-NLS-1$
         assertEquals("every other method keeps the transport refusal", 503, other.statusCode()); //$NON-NLS-1$
-        assertEquals(RETRY_AFTER, other.headers().firstValue("Retry-After").orElse(null)); //$NON-NLS-1$
+        assertEquals(RETRY_AFTER, other.headers().firstValue(McpWire.HEADER_RETRY_AFTER).orElse(null));
     }
 
     @Test
     public void aClientThatLeavesBeforeTheShedAnswerIsWrittenGetsNoSecondResponse() throws Exception
     {
         McpProxyHandler handler = newHandler();
-        handler.setWorkerPool(saturate(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS + 1));
+        handler.setWorkerPool(carrying(McpProxyHandler.MAX_IN_FLIGHT_REQUESTS + 1));
         RecordingExchange shed = RecordingExchange
             .post(null, McpTestClient.initializeRequest(new JsonObject())).clientGoneAtHeaders();
 
@@ -173,44 +190,20 @@ public class AdmissionControlIT
     }
 
     /**
-     * A single-threaded pool carrying exactly {@code depth} blocked/queued tasks, so
-     * {@code active + queued} equals {@code depth} until {@link #release} is counted down.
+     * A pool that reads as carrying exactly {@code depth} requests - queued, none of them run: it is given no thread -
+     * which is all {@link McpProxyHandler#overloaded()} reads of it. Package-visible: a test of another class installs
+     * it as a handler's view of a pool that is full.
+     *
+     * @param depth how many requests it carries
+     * @return the pool
      */
-    private ThreadPoolExecutor saturate(int depth) throws InterruptedException
+    static ThreadPoolExecutor carrying(int depth)
     {
-        if (saturated != null)
-        {
-            saturated.shutdownNow();
-        }
-        saturated = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>());
+        LinkedBlockingQueue<Runnable> queue = new LinkedBlockingQueue<>();
         for (int i = 0; i < depth; i++)
         {
-            // Held until tearDown, which comes before the test's own timeout.
-            saturated.execute(() -> Await.quietly(release, 60_000));
+            queue.add(() -> { });
         }
-        awaitDepth(depth);
-        return saturated;
-    }
-
-    /**
-     * Waits until the pool actually reports the requested depth: {@code execute} returns before
-     * the worker thread has picked its task up, and {@code getActiveCount} would otherwise be
-     * read in that gap and make this test flaky in the direction of a false PASS.
-     */
-    private void awaitDepth(int depth) throws InterruptedException
-    {
-        Await.until("the pool reaches depth " + depth, //$NON-NLS-1$
-            () -> saturated.getActiveCount() + saturated.getQueue().size() == depth);
-    }
-
-    private static HttpResponse<String> post(int port, String body) throws Exception
-    {
-        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp")) //$NON-NLS-1$ //$NON-NLS-2$
-            .timeout(Duration.ofSeconds(20))
-            .header("Content-Type", "application/json") //$NON-NLS-1$ //$NON-NLS-2$
-            .POST(HttpRequest.BodyPublishers.ofString(body))
-            .build();
-        return client.send(request, HttpResponse.BodyHandlers.ofString());
+        return new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, queue);
     }
 }

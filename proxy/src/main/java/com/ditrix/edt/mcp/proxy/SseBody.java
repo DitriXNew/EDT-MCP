@@ -10,8 +10,9 @@ import java.util.List;
 import java.util.function.UnaryOperator;
 
 /**
- * The one reader of a Server-Sent-Events body. It splits the body into events and hands each event's payload to
- * its caller: one caller wants the payload of the last event, another rewrites every payload in place.
+ * The one reader of a Server-Sent-Events body, and the one writer of an event the proxy sends itself. It splits
+ * the body into events and hands each event's payload to its caller: one caller wants the payload of the last
+ * event, another rewrites every payload in place.
  *
  * <p>Only an EMPTY line ends an event (a line holding nothing but a carriage return counts as empty): {@code event:}
  * and {@code id:} lines may sit between two {@code data:} lines of the same event, whose payload is those data
@@ -36,6 +37,20 @@ final class SseBody
     static boolean isBareJson(String body)
     {
         return body.stripLeading().startsWith("{"); //$NON-NLS-1$
+    }
+
+    /**
+     * One SSE {@code message} event carrying a JSON-RPC message, with its event id: the frame the plugin's
+     * {@code ToolCallResponder.Http.sseEvent} writes. Both are tested against the same vector, in the
+     * {@code WireVectors} test class each module holds an identical copy of.
+     *
+     * @param eventId the event id
+     * @param message the JSON-RPC message, on one line
+     * @return the event, its terminating empty line included
+     */
+    static String sseEvent(long eventId, String message)
+    {
+        return "event: message\nid: " + eventId + "\ndata: " + message + "\n\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**

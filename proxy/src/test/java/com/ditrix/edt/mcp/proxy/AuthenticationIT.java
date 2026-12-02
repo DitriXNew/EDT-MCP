@@ -9,11 +9,9 @@ import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.*;
 import static org.junit.Assert.*;
 
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.net.ProxySelector;
-import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -61,15 +59,12 @@ public class AuthenticationIT
     @Before
     public void setUp() throws Exception
     {
-        int[] ports = adjacentPorts();
-        first = new FakeBackend(ports[0], "Alpha", "Shared");
-        second = new FakeBackend(ports[1], "Beta", "Shared");
-        first.setAuthToken(FIRST_TOKEN);
-        second.setAuthToken(SECOND_TOKEN);
-        first.setWorkspacePath("/work/first");
-        second.setWorkspacePath("/work/second");
-        first.start();
-        second.start();
+        java.util.List<FakeBackend> started = FakeBackend.startAdjacent(
+            port -> backend(port, "Alpha", FIRST_TOKEN, "/work/first"), //$NON-NLS-1$ //$NON-NLS-2$
+            port -> backend(port, "Beta", SECOND_TOKEN, "/work/second")); //$NON-NLS-1$ //$NON-NLS-2$
+        first = started.get(0);
+        second = started.get(1);
+        int[] ports = { first.getPort(), second.getPort() };
         properties = ProxyCredentialsTest.properties("port", "0", "scan", ports[0] + "-" + ports[1],
             "refresh", "3600", "timeout", "3", "bind", "127.0.0.1", "authToken", CLIENT_TOKEN,
             "backend." + ports[0] + ".token", FIRST_TOKEN, "backend." + ports[1] + ".token", SECOND_TOKEN);
@@ -170,7 +165,7 @@ public class AuthenticationIT
         start();
         HttpResponse<String> initialized = request("POST", "/mcp", INITIALIZE, CLIENT_TOKEN, null);
         assertEquals(200, initialized.statusCode());
-        String session = initialized.headers().firstValue("Mcp-Session-Id").orElseThrow();
+        String session = initialized.headers().firstValue(McpWire.HEADER_SESSION_ID).orElseThrow();
         assertEquals(1, proxy.activeSessions());
         for (String method : new String[] { "POST", "GET", "DELETE", "OPTIONS" })
         {
@@ -382,7 +377,7 @@ public class AuthenticationIT
         assertNotNull(response.getAsJsonObject("result"));
         assertEquals(1, second.toolsListCount());
         assertTrue(client.callTool(ProjectRouter.TOOL_ROUTER_STATUS, new JsonObject()).toString().contains("HTTP 403"));
-        assertFalse(response.toString().contains("stopped responding"));
+        assertFalse(response.toString().contains(McpProxyHandler.STOPPED_RESPONDING));
         assertEquals(1, first.rejectedAuthCount());
         assertEquals(initializations, first.getInitializeCount());
         assertTrue(isToolError(client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha"))));
@@ -528,7 +523,7 @@ public class AuthenticationIT
         }
         if (session != null)
         {
-            request.header("Mcp-Session-Id", session);
+            request.header(McpWire.HEADER_SESSION_ID, session);
         }
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
@@ -540,27 +535,12 @@ public class AuthenticationIT
         assertFalse(text.contains(SECOND_TOKEN));
     }
 
-    private static int[] adjacentPorts() throws IOException
+    /** An EDT that serves {@code project} and "Shared" in {@code workspace}, and takes {@code token} only. */
+    private static FakeBackend backend(int port, String project, String token, String workspace)
     {
-        for (int attempt = 0; attempt < 50; attempt++)
-        {
-            try (ServerSocket first = new ServerSocket(0))
-            {
-                int port = first.getLocalPort();
-                if (port == 65535)
-                {
-                    continue;
-                }
-                try (ServerSocket second = new ServerSocket(port + 1))
-                {
-                    return new int[] { port, port + 1 };
-                }
-                catch (IOException occupied)
-                {
-                    // Retry a fresh pair; do not scan unrelated ephemeral listeners.
-                }
-            }
-        }
-        throw new IOException("Could not reserve two adjacent test ports");
+        FakeBackend backend = new FakeBackend(port, project, "Shared"); //$NON-NLS-1$
+        backend.setAuthToken(token);
+        backend.setWorkspacePath(workspace);
+        return backend;
     }
 }

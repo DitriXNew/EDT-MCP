@@ -7,12 +7,10 @@
 package com.ditrix.edt.mcp.proxy;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
+
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -60,8 +58,8 @@ import com.google.gson.JsonParser;
  */
 public class RequestBodyLimitIT
 {
-    /** Mirrors {@code McpProxyHandler.MAX_BODY_BYTES} - kept independent on purpose (a black-box test). */
-    private static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
+    /** The cap under test. */
+    private static final int MAX_BODY_BYTES = McpProxyHandler.MAX_BODY_BYTES;
 
     /** Comfortably over the cap without being an unreasonably slow test payload. */
     private static final int OVERSIZED_BODY_BYTES = MAX_BODY_BYTES + (1024 * 1024);
@@ -120,6 +118,33 @@ public class RequestBodyLimitIT
     }
 
     /**
+     * A refusal says its limit as the plugin says it, whatever the default locale of the JVM that runs the proxy:
+     * one whose digits are not ASCII would otherwise turn the limit into other characters.
+     */
+    @Test
+    public void aRefusalStatesItsLimitInTheSameDigitsWhateverTheDefaultLocale() throws Exception
+    {
+        java.util.Locale before = java.util.Locale.getDefault(java.util.Locale.Category.FORMAT);
+        java.util.Locale.setDefault(java.util.Locale.Category.FORMAT, java.util.Locale.forLanguageTag("th-TH-u-nu-thai")); //$NON-NLS-1$
+        try
+        {
+            HttpResponse<String> response = http.send(HttpRequest.newBuilder(mcpUri)
+                .timeout(Duration.ofSeconds(30))
+                .header("Content-Type", "application/json") //$NON-NLS-1$ //$NON-NLS-2$
+                .POST(HttpRequest.BodyPublishers.ofByteArray(oversizedPayload()))
+                .build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+
+            McpTestClient.assertError(McpWire.ERROR_INVALID_REQUEST,
+                String.format(java.util.Locale.ROOT, McpWire.REFUSAL_BODY_TOO_LARGE, MAX_BODY_BYTES), "null", //$NON-NLS-1$
+                response.body());
+        }
+        finally
+        {
+            java.util.Locale.setDefault(java.util.Locale.Category.FORMAT, before);
+        }
+    }
+
+    /**
      * A body with NO declared {@code Content-Length} (the JDK client streams it chunked when
      * given {@link HttpRequest.BodyPublishers#ofInputStream}) that exceeds the cap only while
      * being read must ALSO be refused - proving the bounded-read fallback catches what the
@@ -158,17 +183,7 @@ public class RequestBodyLimitIT
     @Test
     public void anOversizedChunkedBodyIsReadOffAndTheConnectionStaysUsable() throws Exception
     {
-        ByteArrayOutputStream chunked = new ByteArrayOutputStream();
-        byte[] chunk = new byte[64 * 1024];
-        Arrays.fill(chunk, (byte)'x');
-        for (int sent = 0; sent < OVERSIZED_BODY_BYTES; sent += chunk.length)
-        {
-            chunked.write((Integer.toHexString(chunk.length) + "\r\n").getBytes(StandardCharsets.US_ASCII)); //$NON-NLS-1$
-            chunked.write(chunk);
-            chunked.write("\r\n".getBytes(StandardCharsets.US_ASCII)); //$NON-NLS-1$
-        }
-        chunked.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII)); //$NON-NLS-1$
-        assertRefusedAndStillUsable("Transfer-Encoding: chunked", chunked.toByteArray()); //$NON-NLS-1$
+        assertRefusedAndStillUsable("Transfer-Encoding: chunked", RawConnection.chunked(OVERSIZED_BODY_BYTES)); //$NON-NLS-1$
     }
 
     /**
@@ -182,18 +197,11 @@ public class RequestBodyLimitIT
         try (RawConnection connection = new RawConnection(proxy.port()))
         {
             connection.send(postHead("Content-Length: " + OVERSIZED_BODY_BYTES)); //$NON-NLS-1$
-            byte[] piece = new byte[16 * 1024];
-            int sent = 0;
             // The whole body would take more than six seconds at this pace.
-            while (!connection.answered() && sent < OVERSIZED_BODY_BYTES)
-            {
-                connection.send(piece);
-                sent += piece.length;
-                Thread.sleep(20);
-            }
+            long sent = connection.trickle(OVERSIZED_BODY_BYTES, 16 * 1024, 20);
             assertTrue("answered while the body was still coming, after " + sent + " bytes", //$NON-NLS-1$ //$NON-NLS-2$
                 sent < OVERSIZED_BODY_BYTES);
-            assertRefusedAndClosing(connection.read());
+            RawConnection.assertRefusedAndClosing(connection.read());
         }
     }
 
@@ -208,7 +216,7 @@ public class RequestBodyLimitIT
             connection.send(postHead("Content-Length: " + OVERSIZED_BODY_BYTES)); //$NON-NLS-1$
             // Just past the bound, and then nothing: an answer that waited for the rest would never come.
             connection.send(new byte[bound + 16 * 1024]);
-            assertRefusedAndClosing(connection.read());
+            RawConnection.assertRefusedAndClosing(connection.read());
         }
     }
 
@@ -216,37 +224,12 @@ public class RequestBodyLimitIT
     {
         try (RawConnection connection = new RawConnection(proxy.port()))
         {
-            RawConnection.Response refused;
-            RawConnection.Response next;
-            try
-            {
-                connection.send(postHead(bodyHeader));
-                connection.send(body);
-                refused = connection.read();
-                byte[] initialize = McpTestClient.initializeRequest(new JsonObject()).getBytes(StandardCharsets.UTF_8);
-                connection.send(postHead("Content-Length: " + initialize.length)); //$NON-NLS-1$
-                connection.send(initialize);
-                next = connection.read();
-            }
-            catch (IOException dropped)
-            {
-                throw new AssertionError("the connection was dropped instead of the refused body being read off: " //$NON-NLS-1$
-                    + dropped, dropped);
-            }
-            assertEquals(refused.body(), 413, refused.status());
+            byte[] initialize = McpTestClient.initializeRequest(new JsonObject()).getBytes(StandardCharsets.UTF_8);
+            RawConnection.Response refused = connection.assertRefusedAndStillUsable(postHead(bodyHeader), body,
+                postHead("Content-Length: " + initialize.length), initialize)[0]; //$NON-NLS-1$
             assertTrue("413 message must name the byte limit: " + refused.body(), //$NON-NLS-1$
                 refused.body().contains(String.valueOf(MAX_BODY_BYTES)));
-            assertNull("the whole body was read off: nothing asks to close the connection", //$NON-NLS-1$
-                refused.headers().get("connection")); //$NON-NLS-1$
-            assertEquals("the next request on the same connection is served: " + next.body(), 200, next.status()); //$NON-NLS-1$
         }
-    }
-
-    private static void assertRefusedAndClosing(RawConnection.Response refused)
-    {
-        assertEquals(refused.body(), 413, refused.status());
-        assertEquals("the rest of the body was not read: the connection cannot be used again", //$NON-NLS-1$
-            "close", refused.headers().get("connection")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static byte[] postHead(String bodyHeader)

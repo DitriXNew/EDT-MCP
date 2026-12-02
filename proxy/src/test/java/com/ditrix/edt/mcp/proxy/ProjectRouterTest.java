@@ -14,7 +14,6 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
-import java.net.http.HttpClient;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -35,11 +34,9 @@ import com.google.gson.JsonObject;
  */
 public class ProjectRouterTest
 {
-    private static final HttpClient HTTP_CLIENT = HttpClient.newHttpClient();
-
     private static Backend backend(int port)
     {
-        return new Backend(port, HTTP_CLIENT, 5, null);
+        return FakeBackend.handleAt(port);
     }
 
     private static BackendRegistry newRegistry(int scanFrom, int scanTo)
@@ -140,11 +137,13 @@ public class ProjectRouterTest
             toolCall("1", "some_tool", projectArgs("Dup"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertEquals(RouteResult.Kind.ERROR, result.kind);
-        assertTrue(result.errorMessage, result.errorMessage.contains("20001")); //$NON-NLS-1$
-        assertTrue(result.errorMessage, result.errorMessage.contains("20002")); //$NON-NLS-1$
-        assertTrue(result.errorMessage, result.errorMessage.contains("Dup")); //$NON-NLS-1$
-        assertTrue(result.errorMessage, result.errorMessage.contains("ambiguous")); //$NON-NLS-1$
-        assertTrue(result.errorMessage, result.errorMessage.contains("router_refresh")); //$NON-NLS-1$
+        assertTrue(result.message(true), result.message(true).contains("20001")); //$NON-NLS-1$
+        assertTrue(result.message(true), result.message(true).contains("20002")); //$NON-NLS-1$
+        assertTrue(result.message(true), result.message(true).contains("Dup")); //$NON-NLS-1$
+        assertTrue(result.message(true), result.message(true).contains("ambiguous")); //$NON-NLS-1$
+        assertTrue(result.message(true), result.message(true).contains("router_refresh")); //$NON-NLS-1$
+        // A refusal of routing, in the one form: the same call meets the same answer until the duplicate goes.
+        McpTestClient.assertNotSent(result.message(true), false);
     }
 
     // ---- unknown project -> ONE on-miss rescan, then re-lookup ----
@@ -182,11 +181,12 @@ public class ProjectRouterTest
 
         assertEquals("exactly one on-miss rescan, never a loop", 1, refreshCount.get()); //$NON-NLS-1$
         assertEquals(RouteResult.Kind.ERROR, result.kind);
-        assertTrue(result.errorMessage,
-            result.errorMessage.contains("No running EDT instance serves project 'Ghost'")); //$NON-NLS-1$
-        assertTrue(result.errorMessage, result.errorMessage.contains("Live backends: none")); //$NON-NLS-1$
-        assertTrue(result.errorMessage, result.errorMessage.contains("router_refresh")); //$NON-NLS-1$
-        assertTrue(result.errorMessage, result.errorMessage.contains("retry in ~30")); //$NON-NLS-1$
+        assertTrue(result.message(true),
+            result.message(true).contains(ProjectRouter.NO_EDT_SERVES_PROJECT + " 'Ghost'")); //$NON-NLS-1$
+        assertTrue(result.message(true), result.message(true).contains("Live EDTs: none")); //$NON-NLS-1$
+        assertTrue(result.message(true), result.message(true).contains("router_refresh")); //$NON-NLS-1$
+        assertTrue(result.message(true), result.message(true).contains(McpWire.RETRY_SAME_CALL_LATER));
+        McpTestClient.assertNotSent(result.message(true), true);
     }
 
     // ---- one known owner, and a live backend whose projects are unknown ----
@@ -214,9 +214,12 @@ public class ProjectRouterTest
 
         assertEquals("the silent backend may hold a project of that name too", //$NON-NLS-1$
             ProjectRouter.RouteResult.Kind.ERROR, result.kind);
-        assertTrue(result.errorMessage, result.errorMessage.contains("8766") //$NON-NLS-1$
-            && result.errorMessage.contains("did not answer the project listing") //$NON-NLS-1$
-            && result.errorMessage.contains(WorkspaceRouting.WORKSPACE_PATH)); //$NON-NLS-1$
+        assertTrue(result.message(true), result.message(true).contains("8766") //$NON-NLS-1$
+            && result.message(true).contains(McpWire.UNANSWERED_PROJECT_LISTING) //$NON-NLS-1$
+            && result.message(true).contains(WorkspaceRouting.WORKSPACE_PATH)); //$NON-NLS-1$
+        McpTestClient.assertNotSent(result.message(true), true);
+        assertTrue("waiting may help, and it is advised in the words of every routing refusal it may help: " //$NON-NLS-1$
+            + result.message(true), result.message(true).endsWith(ProjectRouter.WAIT_FOR_EDT));
     }
 
     @Test
@@ -240,12 +243,12 @@ public class ProjectRouterTest
 
             assertEquals(cause[0] + ": the other EDT may hold a project of that name too", //$NON-NLS-1$
                 ProjectRouter.RouteResult.Kind.ERROR, refused.kind);
-            assertTrue(cause[0] + ": " + refused.errorMessage, refused.errorMessage.contains("EDT at :8766") //$NON-NLS-1$ //$NON-NLS-2$
-                && refused.errorMessage.contains(cause[1])
-                && refused.errorMessage.contains(McpProxyHandler.CALL_NOT_SENT)
-                && refused.errorMessage.contains(WorkspaceRouting.WORKSPACE_PATH)); //$NON-NLS-1$
-            assertFalse(cause[0] + ": waiting does not help: " + refused.errorMessage, //$NON-NLS-1$
-                refused.errorMessage.contains("repeat the call")); //$NON-NLS-1$
+            assertTrue(cause[0] + ": " + refused.message(true), refused.message(true).contains(Backend.label(8766)) //$NON-NLS-1$
+                && refused.message(true).contains(cause[1])
+                && refused.message(true).contains(McpWire.NOTHING_RAN)
+                && refused.message(true).contains(WorkspaceRouting.WORKSPACE_PATH)); //$NON-NLS-1$
+            assertFalse(cause[0] + ": waiting does not help: " + refused.message(true), //$NON-NLS-1$
+                refused.message(true).contains(McpWire.RETRY_SAME_CALL));
             assertSame(cause[0] + ": a named workspace still routes", owner, selected.backend); //$NON-NLS-1$
 
             // One answered listing of that EDT clears it.
@@ -267,10 +270,10 @@ public class ProjectRouterTest
             .route(McpWire.METHOD_TOOLS_CALL, toolCall("1", "some_tool", projectArgs("Alpha"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertEquals(ProjectRouter.RouteResult.Kind.ERROR, refused.kind);
-        assertTrue(refused.errorMessage, refused.errorMessage.contains("EDT at :8766") //$NON-NLS-1$
-            && refused.errorMessage.contains("EDT at :8767")); //$NON-NLS-1$
-        assertFalse("the old plugin stays, so waiting cannot help: " + refused.errorMessage, //$NON-NLS-1$
-            refused.errorMessage.contains("repeat the call")); //$NON-NLS-1$
+        assertTrue(refused.message(true), refused.message(true).contains(Backend.label(8766))
+            && refused.message(true).contains(Backend.label(8767)));
+        assertFalse("the old plugin stays, so waiting cannot help: " + refused.message(true), //$NON-NLS-1$
+            refused.message(true).contains(McpWire.RETRY_SAME_CALL));
     }
 
     @Test
@@ -320,11 +323,11 @@ public class ProjectRouterTest
             .route(McpWire.METHOD_TOOLS_CALL, toolCall("1", "some_tool", projectArgs("Ghost"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertEquals(ProjectRouter.RouteResult.Kind.ERROR, result.kind);
-        assertFalse("the error must not list as live the very owner it says is missing: " + result.errorMessage, //$NON-NLS-1$
-            result.errorMessage.contains("(projects: Ghost)")); //$NON-NLS-1$
-        assertTrue("the cause it names is that snapshot's: " + result.errorMessage, //$NON-NLS-1$
-            result.errorMessage.contains("did not answer the project listing") //$NON-NLS-1$
-                && !result.errorMessage.contains("CUT by the output size cap")); //$NON-NLS-1$
+        assertFalse("the error must not list as live the very owner it says is missing: " + result.message(true), //$NON-NLS-1$
+            result.message(true).contains("(projects: Ghost)")); //$NON-NLS-1$
+        assertTrue("the cause it names is that snapshot's: " + result.message(true), //$NON-NLS-1$
+            result.message(true).contains(McpWire.UNANSWERED_PROJECT_LISTING) //$NON-NLS-1$
+                && !result.message(true).contains("CUT by the output size cap")); //$NON-NLS-1$
     }
 
     @Test
@@ -436,8 +439,11 @@ public class ProjectRouterTest
             router.route(McpWire.METHOD_TOOLS_CALL, toolCall("1", "some_unscoped_tool", new JsonObject())); //$NON-NLS-1$
 
         assertEquals(RouteResult.Kind.ERROR, result.kind);
-        assertTrue(result.errorMessage, result.errorMessage.contains("21000-21005")); //$NON-NLS-1$
-        assertTrue(result.errorMessage, result.errorMessage.contains("router_refresh")); //$NON-NLS-1$
+        assertTrue(result.message(true), result.message(true).contains("21000-21005")); //$NON-NLS-1$
+        assertTrue(result.message(true), result.message(true).contains("router_refresh")); //$NON-NLS-1$
+        // The same refusal as a project no running EDT serves, in the same words: an EDT may still be starting.
+        McpTestClient.assertNotSent(result.message(true), true);
+        assertTrue(result.message(true), result.message(true).endsWith(ProjectRouter.WAIT_FOR_EDT));
     }
 
     // ---- extractProjectArg ----

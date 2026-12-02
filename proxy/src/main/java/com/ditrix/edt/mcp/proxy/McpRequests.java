@@ -5,7 +5,6 @@
  */
 package com.ditrix.edt.mcp.proxy;
 
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 /**
@@ -62,12 +61,24 @@ final class McpRequests
     {
         JsonObject params = new JsonObject();
         params.add(McpWire.KEY_REQUEST_ID, clientParams.get(McpWire.KEY_REQUEST_ID));
-        JsonElement reason = clientParams.get(KEY_REASON);
-        if (reason != null && reason.isJsonPrimitive() && reason.getAsJsonPrimitive().isString()
-            && reason.getAsString().length() <= MAX_RELAYED_REASON_CHARS)
+        String reason = Json.string(clientParams.get(KEY_REASON));
+        if (reason != null && reason.length() <= MAX_RELAYED_REASON_CHARS)
         {
-            params.add(KEY_REASON, reason);
+            params.addProperty(KEY_REASON, reason);
         }
+        return JsonRpc.notification(McpWire.METHOD_CANCELLED, params);
+    }
+
+    /**
+     * The {@code notifications/cancelled} the proxy sends for a request of its own that it no longer waits for.
+     *
+     * @param requestId the id the proxy gave that request
+     * @return the notification
+     */
+    static JsonObject cancellation(String requestId)
+    {
+        JsonObject params = new JsonObject();
+        params.addProperty(McpWire.KEY_REQUEST_ID, requestId);
         return JsonRpc.notification(McpWire.METHOD_CANCELLED, params);
     }
 

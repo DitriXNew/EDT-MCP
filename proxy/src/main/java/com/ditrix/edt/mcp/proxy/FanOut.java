@@ -6,7 +6,9 @@
 
 package com.ditrix.edt.mcp.proxy;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -24,8 +26,11 @@ import com.google.gson.JsonObject;
  */
 public final class FanOut
 {
-    /** Error message for the zero-usable-responses case. */
-    static final String MSG_NO_BACKENDS = "No running EDT backends"; //$NON-NLS-1$
+    /** What a request that needs a running EDT is told when the proxy has found none. */
+    static final String MSG_NO_BACKENDS = "No running EDT instances"; //$NON-NLS-1$
+
+    /** What a {@code list_projects} with no list to merge is told first; why follows. */
+    static final String NO_PROJECT_LIST = "No EDT returned a usable project list."; //$NON-NLS-1$
 
     /**
      * Budget (characters) for the REBUILT human content, mirroring the plugin's own content-text cap
@@ -35,6 +40,16 @@ public final class FanOut
      * direct {@code list_projects} would ever produce.
      */
     static final int MAX_CONTENT_CHARS = 100_000;
+
+    /**
+     * The notice a text the proxy cut ends with, the one the plugin's output size guard writes: a format of the budget
+     * and of the full size in characters, and of what the agent can do for the whole of it. It holds the plugin's
+     * marker ({@link ProjectListing#TRUNCATION_MARKER}), which the proxy also reads to tell a cut list from a broken
+     * one. Declared as {@code OutputSizeGuard.TRUNCATION_NOTICE} is, which MirroredSourcesTest compares.
+     */
+    static final String TRUNCATION_NOTICE = "\n\n---\n[OUTPUT TRUNCATED] This result exceeded the maximum output " //$NON-NLS-1$
+        + "size of %d characters (full size was %d characters); it was cut to fit. " //$NON-NLS-1$
+        + "Narrow the result and call again: %s"; //$NON-NLS-1$
 
     private static final String KEY_WARNINGS = "warnings"; //$NON-NLS-1$
     private static final String KEY_RESOURCE = "resource"; //$NON-NLS-1$
@@ -58,9 +73,10 @@ public final class FanOut
      * <p>The {@code result.structuredContent.projects} arrays are concatenated in the order the answers are given.
      * The first {@link ProjectListing#answered() answered} listing donates the envelope (content digest,
      * structuredContent shape); its {@code id} is rewritten to {@code requestId}; the others that were not
-     * answered are skipped. When not a single answered listing remains, the answer is a tool error carrying the
-     * {@code warnings} when there are any, else a JSON-RPC error (code {@link McpWire#ERROR_BACKEND_UNREACHABLE}, message
-     * {@value #MSG_NO_BACKENDS}).</p>
+     * answered are skipped. When none gave a machine-readable list - no EDT runs, none answered, or those that
+     * answered gave a list that was cut or none at all - the answer is the one refusal form of a {@code tools/call}
+     * ({@link JsonRpc#toolError}): {@value #NO_PROJECT_LIST}, then the {@code warnings} - or {@value #MSG_NO_BACKENDS}
+     * when no EDT was asked.</p>
      *
      * <p>The response takes the format the CALLER asked for: {@code jsonFormat=true} keeps the machine payload
      * ({@code structuredContent.projects}), {@code false} (the {@code format=md} default) returns the human table
@@ -83,7 +99,6 @@ public final class FanOut
         JsonArray mergedProjects = new JsonArray();
         JsonObject firstEnvelope = null;
         int supportedBackends = 0;
-        int answeringBackends = 0;
 
         for (ProjectListing listing : listings)
         {
@@ -92,7 +107,6 @@ public final class FanOut
             {
                 continue;
             }
-            answeringBackends++;
             if (firstEnvelope == null)
             {
                 firstEnvelope = listing.envelope();
@@ -108,25 +122,16 @@ public final class FanOut
             }
         }
 
-        if (firstEnvelope == null)
-        {
-            if (!warnings.isEmpty())
-            {
-                return JsonRpc.toolError("No requested EDT backend returned a usable project list. "
-                    + String.join(" ", warnings) + " Use router_status to inspect each backend.",
-                    requestId, allowStructuredContent);
-            }
-            return JsonRpc.error(McpWire.ERROR_BACKEND_UNREACHABLE, MSG_NO_BACKENDS, requestId);
-        }
         if (supportedBackends == 0)
         {
-            // Backends ANSWERED, but none returned a machine-readable list. Reporting success with an
-            // empty table would read as "no projects anywhere", hiding a live EDT whose list was cut or whose
-            // plugin is too old. Why, for each of them, is what the warnings say.
-            return JsonRpc.error(McpWire.ERROR_BACKEND_UNREACHABLE, answeringBackends
-                + " live EDT backend(s) answered, but none returned a machine-readable project list." //$NON-NLS-1$
-                + " 'router_status' names them." //$NON-NLS-1$
-                + (warnings.isEmpty() ? "" : " " + String.join(" ", warnings)), requestId);
+            // Nothing to merge. Reporting success with an empty table would read as "no projects anywhere", hiding a
+            // live EDT that did not answer, whose list was cut or whose plugin is too old: the warnings say which and
+            // why - every EDT asked that gave no list has one.
+            List<String> text = new ArrayList<>();
+            text.add(NO_PROJECT_LIST);
+            text.addAll(listings.isEmpty() && warnings.isEmpty() ? List.of(MSG_NO_BACKENDS + ".") : warnings); //$NON-NLS-1$
+            text.add("Use " + ProjectRouter.TOOL_ROUTER_STATUS + " to inspect each EDT."); //$NON-NLS-1$ //$NON-NLS-2$
+            return JsonRpc.toolError(String.join(" ", text), requestId); //$NON-NLS-1$
         }
 
         JsonObject result = Json.obj(firstEnvelope, McpWire.KEY_RESULT);
@@ -148,6 +153,7 @@ public final class FanOut
         boolean structuredJson = jsonFormat && allowStructuredContent && !plainText;
         String warningText = warnings.isEmpty() ? ""
             : "**Warning: partial project list.**\n\n- " + String.join("\n- ", warnings) + "\n\n";
+        JsonObject payload = machinePayload(Json.obj(result, McpWire.KEY_STRUCTURED_CONTENT), mergedProjects, warnings);
         if (structuredJson)
         {
             rebuildContent(result, capMarkdown(warningText + renderProjectsTable(mergedProjects), true));
@@ -157,7 +163,7 @@ public final class FanOut
             // Opted out: the machine payload as text - the table would be rendered only to be thrown
             // away, and its "read the full list from structuredContent" hint would name a field this
             // response deliberately omits.
-            result.add(McpWire.KEY_CONTENT, JsonRpc.payloadAsText(machinePayload(mergedProjects, warnings)));
+            result.add(McpWire.KEY_CONTENT, JsonRpc.payloadAsText(payload));
         }
         else
         {
@@ -167,18 +173,7 @@ public final class FanOut
         if (structuredJson)
         {
             // format=json: the caller wants the machine payload, exactly like a direct call.
-            JsonObject structured = Json.obj(result, McpWire.KEY_STRUCTURED_CONTENT);
-            if (structured == null)
-            {
-                structured = new JsonObject();
-                result.add(McpWire.KEY_STRUCTURED_CONTENT, structured);
-            }
-            // Keep the success flag a direct format=json call carries, even when the donating
-            // envelope came from a backend that answered without structuredContent.
-            structured.addProperty(McpWire.KEY_SUCCESS, true);
-            addWarnings(structured, warnings);
-            structured.remove(WorkspaceRouting.WORKSPACE_PATH);
-            structured.add(McpWire.KEY_PROJECTS, mergedProjects);
+            result.add(McpWire.KEY_STRUCTURED_CONTENT, payload);
         }
         else
         {
@@ -191,20 +186,30 @@ public final class FanOut
     }
 
     /**
-     * Builds the machine payload a {@code format=json} call returns - the same
-     * {@code {"success": true, "projects": [...]}} object the structured path writes - for delivery
-     * as text to a client that cannot accept {@code structuredContent}.
+     * Builds the machine payload a {@code format=json} call returns, {@code {"success": true, "warnings": [...],
+     * ..., "projects": [...]}}: the one object both channels carry - {@code structuredContent}, and the text a client
+     * that cannot accept it reads. The success flag is the one a direct call carries, even when the donating envelope
+     * came without {@code structuredContent}; the donor's other members are kept, but not its {@code workspacePath},
+     * which names one EDT of several.
      *
+     * @param donor the donating envelope's {@code structuredContent}, or {@code null}
      * @param mergedProjects the merged projects array
-     * @param warnings diagnostics for selected backends that rejected authentication
+     * @param warnings what the answer must say about the backends whose projects it lacks
      * @return the payload
      */
-    private static JsonObject machinePayload(JsonArray mergedProjects, List<String> warnings)
+    private static JsonObject machinePayload(JsonObject donor, JsonArray mergedProjects, List<String> warnings)
     {
         JsonObject payload = new JsonObject();
         payload.addProperty(McpWire.KEY_SUCCESS, true);
         // Put warnings before the potentially huge project list so a capped text payload keeps them.
         addWarnings(payload, warnings);
+        if (donor != null)
+        {
+            donor.entrySet().stream()
+                .filter(member -> !payload.has(member.getKey()) && !McpWire.KEY_PROJECTS.equals(member.getKey())
+                    && !WorkspaceRouting.WORKSPACE_PATH.equals(member.getKey()))
+                .forEach(member -> payload.add(member.getKey(), member.getValue()));
+        }
         payload.add(McpWire.KEY_PROJECTS, mergedProjects);
         return payload;
     }
@@ -221,9 +226,9 @@ public final class FanOut
 
     /**
      * Caps a text payload to {@link #MAX_CONTENT_CHARS} the way the plugin's own size guard does:
-     * a hard cut plus a truncation notice. Applied to the opted-out JSON text so the proxy never
-     * returns a bigger content channel than a direct call would. Like the plugin, a cut that fires
-     * leaves the text no longer parseable as JSON - the notice says so, and the alternative
+     * a hard cut plus a truncation notice ({@link #truncationNotice}). Applied to the opted-out JSON text so the
+     * proxy never returns a bigger content channel than a direct call would. Like the plugin, a cut that fires
+     * leaves the text no longer parseable as JSON - the notice says it was cut, and the alternative
      * (an uncapped response) is what the guard exists to prevent.
      *
      * @param text the payload text
@@ -235,16 +240,27 @@ public final class FanOut
         {
             return text;
         }
-        String notice = "\n\n... [truncated: " + text.length() + " chars, limit " //$NON-NLS-1$ //$NON-NLS-2$
-            + MAX_CONTENT_CHARS + "; narrow the request to get a complete payload]"; //$NON-NLS-1$
+        String notice = truncationNotice(text.length(), "ask for less - a narrower selection or a smaller page."); //$NON-NLS-1$
         return text.substring(0, Math.max(0, MAX_CONTENT_CHARS - notice.length())) + notice;
+    }
+
+    /**
+     * The notice a text the proxy cut to {@link #MAX_CONTENT_CHARS} ends with ({@link #TRUNCATION_NOTICE}).
+     *
+     * @param length the length of the text before the cut, in characters
+     * @param advice what the agent can do for the whole of it, a sentence
+     * @return the notice, beginning on its own lines
+     */
+    private static String truncationNotice(int length, String advice)
+    {
+        return String.format(Locale.ROOT, TRUNCATION_NOTICE, MAX_CONTENT_CHARS, length, advice);
     }
 
     /**
      * Caps the rebuilt Markdown to {@link #MAX_CONTENT_CHARS}, mirroring the plugin's own content-text
      * guard so the proxy never returns a human channel bigger than a direct {@code list_projects}
-     * would. The cut falls on a LINE boundary (so the table never ends mid-row) and a self-describing
-     * truncation notice is appended; the returned string stays within the budget. Text that fits is
+     * would. The cut falls on a LINE boundary (so the table never ends mid-row) and the truncation notice
+     * ({@link #truncationNotice}) is appended; the returned string stays within the budget. Text that fits is
      * returned unchanged (the same instance).
      *
      * @param markdown the rendered table Markdown
@@ -258,11 +274,9 @@ public final class FanOut
         }
         // Point the caller at something it can actually use: the machine list is present in THIS
         // response only when format=json was requested; a markdown caller must re-ask for it.
-        String where = jsonFormat
-            ? "read the full list from structuredContent.projects" //$NON-NLS-1$
-            : "call list_projects again with format='json' for the full list"; //$NON-NLS-1$
-        String notice = "\n\n_[truncated: the merged table exceeded " + MAX_CONTENT_CHARS //$NON-NLS-1$
-            + " characters; " + where + "]_\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        String notice = truncationNotice(markdown.length(), "pass a " + WorkspaceRouting.WORKSPACE_PATH //$NON-NLS-1$
+            + " to list the projects of one EDT, or " + (jsonFormat ? "read the full list from structuredContent.projects." //$NON-NLS-1$ //$NON-NLS-2$
+                : "format='json' for the full list.")); //$NON-NLS-1$
         int keep = Math.max(0, MAX_CONTENT_CHARS - notice.length());
         // Cut back to the last complete line so the table never ends mid-row.
         int lastNewline = markdown.lastIndexOf('\n', keep);

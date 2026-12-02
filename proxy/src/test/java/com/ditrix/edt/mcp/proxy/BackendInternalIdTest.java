@@ -9,7 +9,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
-import java.net.http.HttpClient;
 
 import org.junit.Test;
 
@@ -26,8 +25,8 @@ public class BackendInternalIdTest
     @Test
     public void theProxysOwnRequestIdsAreStringsWithThePerProcessPrefix()
     {
-        Backend first = new Backend(1, HttpClient.newHttpClient(), 5, null);
-        Backend second = new Backend(2, HttpClient.newHttpClient(), 5, null);
+        Backend first = FakeBackend.handleAt(1);
+        Backend second = FakeBackend.handleAt(2);
         JsonElement a = id(first);
         JsonElement b = id(first);
         JsonElement c = id(second);

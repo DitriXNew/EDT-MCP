@@ -11,7 +11,6 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.io.IOException;
-import java.net.http.HttpClient;
 import java.util.List;
 
 import org.junit.After;
@@ -37,7 +36,7 @@ public class BackendBodyCapIT
     {
         fake = new FakeBackend(0, List.of("P")); //$NON-NLS-1$
         fake.start();
-        backend = new Backend(fake.getPort(), HttpClient.newHttpClient(), 30, null);
+        backend = FakeBackend.handleAt(fake.getPort());
     }
 
     @After
