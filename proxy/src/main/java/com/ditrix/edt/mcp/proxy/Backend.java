@@ -650,7 +650,7 @@ public final class Backend
             .build();
         try
         {
-            HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            HttpResponse<InputStream> response = client.send(request, InterruptibleBody.HANDLER);
             String text;
             try (InputStream in = response.body())
             {
@@ -1022,7 +1022,7 @@ public final class Backend
         HttpRequest initialize = newPostRequest(
             buildJsonRpcRequest(McpWire.METHOD_INITIALIZE, McpRequests.initializeParams(CLIENT_NAME)), null,
             HANDSHAKE_TIMEOUT_SECONDS);
-        HttpResponse<InputStream> response = sendMcpRequest(initialize, HttpResponse.BodyHandlers.ofInputStream());
+        HttpResponse<InputStream> response = sendMcpRequest(initialize, InterruptibleBody.HANDLER);
         if (response.statusCode() != 200)
         {
             closeQuietly(response.body());
@@ -1331,7 +1331,7 @@ public final class Backend
     {
         try
         {
-            return sendMcpRequest(request, HttpResponse.BodyHandlers.ofInputStream());
+            return sendMcpRequest(request, InterruptibleBody.HANDLER);
         }
         catch (AuthenticationException | java.net.ConnectException | java.net.http.HttpConnectTimeoutException e)
         {
@@ -1369,7 +1369,7 @@ public final class Backend
         try
         {
             response = sendMcpRequest(newPostRequest(listingRequest(id), session, workspaceCheckSeconds),
-                HttpResponse.BodyHandlers.ofInputStream());
+                InterruptibleBody.HANDLER);
         }
         catch (java.net.http.HttpTimeoutException | InterruptedException e)
         {
