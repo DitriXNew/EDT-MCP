@@ -9,7 +9,7 @@ Rename a metadata object or member and rewrite the references EDT RESOLVES for i
 | objectFqn | yes | string | FQN of the rename target: an object ('Catalog.Products'), a member ('Document.SalesOrder.Attribute.Amount', 'DataProcessor.Import.Command.Open', 'Catalog.Products.Form.ItemForm'), a predefined item ('Catalog.Units.Predefined.Piece'), or a managed-form element ('Catalog.Products.Form.ItemForm.Field.Price', 'CommonForm.Settings.Group.Main', 'Catalog.Products.Form.ItemForm.Attribute.Rows.Column.Price'). Russian type and kind tokens are also accepted. |
 | newName | yes | string | New programmatic Name for the rename target (the object, member or form element addressed by objectFqn). |
 | confirm | — | boolean | true = apply the rename; default false = preview only. |
-| awaitMarkers | — | boolean | Confirm only: wait for EDT's validation and report the markers that appeared in the project since the rename began (default true); false returns at once. |
+| awaitMarkers | — | boolean | Confirm only: wait for EDT's validation and report the markers that appeared in the project since the rename began, plus the note on handlers of a renamed form element (default true); false returns at once and skips both. |
 | disableIndices | — | string | Comma-separated preview '#' indices of OPTIONAL change points to skip, e.g. '2,3,5'. Entries that cannot be an index at all - not whole numbers, or negative - are refused before anything runs; an index the current preview simply does not have is reported back as unknown instead. |
 | expectedHash | — | string | Optimistic-lock token from the preview's contentHash; required when confirm=true and disableIndices is non-empty. |
 | maxResults | — | integer | Max change points shown in the preview (default 20; 0 = no limit). |
@@ -103,7 +103,7 @@ changes the rename or its outcome.
 - `markersIncomplete: true` means the list is not confirmed complete (`validationPending`,
   `validationUnobservable`, `readFailed`, `autoBuildDisabled`, `checksDisabled`, or `uiThread`): re-check with
   `get_project_errors`. Never read "no `newMarkerCount`" as "no new markers".
-- `awaitMarkers=false` skips the wait and the read (`markersSkipped: true`); preview ignores it. The wait adds up
+- `awaitMarkers=false` skips the wait, the read (`markersSkipped: true`) and the handlers note below; preview ignores it. The wait adds up
   to about 10 s to a confirm; the rename's `timeout` does not cover it.
 
 ## Handlers named after the old name
