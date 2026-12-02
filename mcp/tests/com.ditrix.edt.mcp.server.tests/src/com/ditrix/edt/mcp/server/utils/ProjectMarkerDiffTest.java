@@ -200,6 +200,30 @@ public class ProjectMarkerDiffTest
         assertEquals("Catalog.X.Form.F.Form", report.newMarkers.get(0).location); //$NON-NLS-1$
     }
 
+    private static Entry objectWithId(String objectId, String uid, String message)
+    {
+        return new Entry(MarkerSeverity.MAJOR, uid, uid, message, null, null, objectId, null, "handle"); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testObjectMarkerMovedToAnotherObjectIsNew()
+    {
+        Report report = run(new Scripted(), Arrays.asList(objectWithId("1", "u", "m")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Arrays.asList(objectWithId("2", "u", "m"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(1, report.newMarkerCount());
+    }
+
+    @Test
+    public void testMarkersOfTheRenamedObjectItselfAreNotNew()
+    {
+        // The renamed object keeps its id (its markers: one on the object, one in its module whose folder moved).
+        Report report = run(new Scripted(),
+            Arrays.asList(objectWithId("1", "u", "m"), bsl("CommonModules/Error/Module.bsl", "u2", "n")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            Arrays.asList(objectWithId("1", "u", "m"), bsl("CommonModules/ErrorMoved/Module.bsl", "u2", "n"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertFalse(report.incomplete());
+        assertEquals(0, report.newMarkerCount());
+    }
+
     @Test
     public void testBaselinePathsAreTranslated()
     {

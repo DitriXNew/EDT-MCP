@@ -132,6 +132,50 @@ public class ModuleMarkersTest
         return written(env, before).report(BUDGET_MS, () -> true);
     }
 
+    private static Entry ofObject(String objectId, String checkId, String message)
+    {
+        return new Entry(MarkerSeverity.MAJOR, checkId, checkId, message, null, null, objectId, null, null);
+    }
+
+    @Test
+    public void aMetadataMarkerMovedToAnotherObjectIsNew()
+    {
+        List<Entry> added = ModuleMarkers.newEntries(Arrays.asList(ofObject("10", "SU1", "same message")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Arrays.asList(ofObject("11", "SU1", "same message"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(1, added.size());
+        assertEquals("11", added.get(0).objectId); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theMarkerOfTheSameObjectIsNotNewAndTwoObjectsKeepTheirOwnCount()
+    {
+        // A renamed object keeps its id, so its own marker cancels; the second object's identical marker is its own.
+        List<Entry> added = ModuleMarkers.newEntries(
+            Arrays.asList(ofObject("10", "SU1", "m")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Arrays.asList(ofObject("10", "SU1", "m"), ofObject("11", "SU1", "m"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertEquals(1, added.size());
+        assertEquals("11", added.get(0).objectId); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theObjectIdSurvivesTheCopiesTheRenameMakes()
+    {
+        Entry object = ofObject("10", "SU1", "m"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("10", object.withLocation("Catalog.New").objectId); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(object.key(), object.withLocation("Catalog.New").key()); //$NON-NLS-1$
+        assertEquals("10", object.withModulePath(null).objectId); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anUnidentifiedMetadataMarkerKeepsTheOldKeyAndAModuleMarkerIgnoresTheObjectId()
+    {
+        assertEquals(entry("a", "m", 1).key(), ofObject(null, "a", "m").key()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        Entry withId = new Entry(MarkerSeverity.MINOR, "a", "a", "m", null, "CommonModules/A/Module.bsl", "7", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+            null);
+        Entry without = new Entry(MarkerSeverity.MINOR, "a", "a", "m", null, "CommonModules/A/Module.bsl", null, null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertEquals(without.key(), withId.key());
+    }
+
     @Test
     public void aMarkerTheEditOnlyMovedIsNotNew()
     {

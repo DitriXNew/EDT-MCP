@@ -127,6 +127,14 @@ public final class ModuleMarkers
          * {@link #key()} (case-insensitively). {@code null} for a single-module reading, so its keys are unchanged.
          */
         final String modulePath;
+        /**
+         * The stable identity of the marked metadata object in a whole-project reading (the BM id of the object the
+         * marker is about), {@code null} for a module marker or when unknown. Part of {@link #key()} for a marker
+         * WITHOUT a module path, so the same check+message moving from one object to another is a new marker. A BM id
+         * survives a rename of the object, so a renamed object's own markers keep their key (see
+         * {@link RenamedModulePaths}, which does the same for module paths).
+         */
+        final String objectId;
         /** Where the marker is, filled by {@link Environment#describe}; empty when not described. */
         final String location;
         /** The platform marker, only to describe the rows that are shown; never part of {@link #key()}. */
@@ -170,7 +178,20 @@ public final class ModuleMarkers
         public Entry(MarkerSeverity severity, String checkId, String checkUid, String message, Integer line,
             String modulePath, String location, Object handle)
         {
+            this(severity, checkId, checkUid, message, line, modulePath, null, location, handle);
+        }
+
+        /**
+         * A marker of a whole-project reading, with the identity of the object it is about.
+         *
+         * @param objectId the stable id of the marked metadata object, {@code null} for a module marker or unknown
+         * @see #Entry(MarkerSeverity, String, String, String, Integer, String, String, Object)
+         */
+        public Entry(MarkerSeverity severity, String checkId, String checkUid, String message, Integer line,
+            String modulePath, String objectId, String location, Object handle)
+        {
             this.modulePath = modulePath;
+            this.objectId = objectId;
             this.location = location == null ? "" : location; //$NON-NLS-1$
             this.handle = handle;
             this.severity = severity;
@@ -187,19 +208,23 @@ public final class ModuleMarkers
         String key()
         {
             String base = (checkUid.isEmpty() ? checkId : checkUid) + '\u0000' + message;
-            return modulePath == null ? base : modulePath.toLowerCase(Locale.ROOT) + '\u0001' + base;
+            if (modulePath != null)
+            {
+                return modulePath.toLowerCase(Locale.ROOT) + '\u0001' + base;
+            }
+            return objectId == null ? base : objectId + '\u0002' + base;
         }
 
         /** @return a copy with the module path replaced (the baseline of a rename, translated to the new names) */
         Entry withModulePath(String newModulePath)
         {
-            return new Entry(severity, checkId, checkUid, message, line, newModulePath, location, handle);
+            return new Entry(severity, checkId, checkUid, message, line, newModulePath, objectId, location, handle);
         }
 
         /** @return a copy described by {@code where} */
         Entry withLocation(String where)
         {
-            return new Entry(severity, checkId, checkUid, message, line, modulePath, where, handle);
+            return new Entry(severity, checkId, checkUid, message, line, modulePath, objectId, where, handle);
         }
     }
 
@@ -1382,10 +1407,22 @@ public final class ModuleMarkers
                 {
                     String checkId = row.checkId != null && !row.checkId.isEmpty() ? row.checkId : row.checkCode;
                     entries.add(new Entry(marker.getSeverity(), checkId, row.checkCode, row.message, row.line,
-                        row.modulePath, null, keepHandles ? marker : null));
+                        row.modulePath, row.modulePath == null ? objectIdOf(marker) : null, null,
+                        keepHandles ? marker : null));
                 }
             });
             return entries;
+        }
+
+        /** @return the BM id of the object the marker is about, as text; {@code null} when it has none */
+        private String objectIdOf(Marker marker)
+        {
+            Object id = marker.getSourceObjectId();
+            if (id == null)
+            {
+                id = marker.getTopObjectId();
+            }
+            return id == null ? null : String.valueOf(id);
         }
 
         @Override
