@@ -173,8 +173,8 @@ public class InterruptibleBodyTest
 
     /**
      * Every body of an EDT's answer is read through {@link InterruptibleBody#HANDLER}: one read through a stream of
-     * the JDK's own waits on through a stop on JDK 17, the level the proxy is built to, and a run on a later JDK does
-     * not show it.
+     * the JDK's own waits on through a stop on JDK 17, the release the proxy is compiled for
+     * ({@code maven.compiler.release}), and a run on a later JDK, such as CI's, does not show it.
      */
     @Test
     public void noSourceOfTheProxyReadsABodyThroughAStreamOfTheJdksOwn() throws IOException
