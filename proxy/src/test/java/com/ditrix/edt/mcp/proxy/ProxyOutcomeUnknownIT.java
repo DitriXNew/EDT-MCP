@@ -47,7 +47,17 @@ public class ProxyOutcomeUnknownIT
     public void setUp() throws Exception
     {
         backend = FakeBackend.startedWithOwnSessions(0, PROJECT);
-        proxy = new ProxyRoutingIT.ProxyFixture(backend.getPort(), backend.getPort());
+        startProxy(new ProxyRoutingIT.ProxyFixture(backend.getPort(), backend.getPort()));
+    }
+
+    /** Stops the proxy the test has, if any, and starts this one in its place. */
+    private void startProxy(ProxyRoutingIT.ProxyFixture fixture)
+    {
+        if (proxy != null)
+        {
+            proxy.stop();
+        }
+        proxy = fixture;
         proxy.start();
         handler = proxy.handler();
     }
@@ -55,12 +65,9 @@ public class ProxyOutcomeUnknownIT
     /** Restarts the proxy with a one-second timeout for forwarded calls, for a test whose EDT does not answer in time. */
     private void timeOutForwardedCallsAfterOneSecond()
     {
-        proxy.stop();
         int port = backend.getPort();
-        proxy = new ProxyRoutingIT.ProxyFixture(ProxyConfig.parse(new String[] {
-            "--port", "0", "--scan", port + "-" + port, "--refresh", "3600", "--timeout", "1" }, Map.of())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
-        proxy.start();
-        handler = proxy.handler();
+        startProxy(new ProxyRoutingIT.ProxyFixture(ProxyConfig.parse(new String[] {
+            "--port", "0", "--scan", port + "-" + port, "--refresh", "3600", "--timeout", "1" }, Map.of()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
     }
 
     @After
@@ -377,6 +384,9 @@ public class ProxyOutcomeUnknownIT
     @Test
     public void aCallThatCannotConnectToItsEdtSaysNothingRan()
     {
+        // A connection the proxy keeps open to the EDT would let the call go out before the proxy sees it closed.
+        backend.closeConnectionsAfterEachAnswer();
+        startProxy(new ProxyRoutingIT.ProxyFixture(backend.getPort(), backend.getPort()));
         String session = RecordingExchange.openSession(handler);
         RecordingExchange warmUp = RecordingExchange.post(session, toolCallRequest(55, FakeBackend.TOOL_ECHO_PORT, PROJECT)).handledBy(handler);
         assertFalse(warmUp.body(), McpTestClient.isToolError(warmUp.body())); //$NON-NLS-1$

@@ -328,9 +328,30 @@ public final class FakeBackend
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", requestedPort), 0);
         executor = Executors.newCachedThreadPool();
         server.setExecutor(executor);
-        server.createContext("/health", this::handleHealth);
-        server.createContext("/mcp", this::handleMcp);
+        for (com.sun.net.httpserver.HttpContext context : List.of(server.createContext("/health", this::handleHealth),
+            server.createContext("/mcp", this::handleMcp)))
+        {
+            context.getFilters().add(com.sun.net.httpserver.Filter.beforeHandler("Connection: close when asked", //$NON-NLS-1$
+                exchange -> {
+                    if (closesConnections)
+                    {
+                        exchange.getResponseHeaders().set("Connection", "close"); //$NON-NLS-1$ //$NON-NLS-2$
+                    }
+                }));
+        }
         server.start();
+    }
+
+    /** Whether every answer ends its connection ({@link #closeConnectionsAfterEachAnswer}). */
+    private volatile boolean closesConnections;
+
+    /**
+     * From now on every answer ends its connection, so a client keeps none open to this EDT: once it stops, a request
+     * cannot go out on a connection the client has not yet seen closed, and fails to connect.
+     */
+    void closeConnectionsAfterEachAnswer()
+    {
+        closesConnections = true;
     }
 
     /**
