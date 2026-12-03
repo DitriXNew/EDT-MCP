@@ -285,4 +285,91 @@ public class AdoptedMappingModelTest
         assertTrue(failure.getMessage().contains("EDT")); //$NON-NLS-1$
     }
 
+    private void ambiguous(String address, String first, String second)
+    {
+        var failure = assertThrows(MetadataNodeResolver.AmbiguousAddressException.class,
+            () -> AdoptedMappingModel.resolve(root, address));
+        assertTrue(failure.getMessage(), failure.getMessage().contains(first));
+        assertTrue(failure.getMessage(), failure.getMessage().contains(second));
+        assertTrue(failure.getMessage().contains("UUID=")); //$NON-NLS-1$
+        assertTrue(failure.getMessage().contains("preview again")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void baseObjectAmbiguityRefusesEvenExactCaseAndBilingualSelectors()
+    {
+        fixture();
+        catalog.setUuid(UUID.randomUUID());
+        var duplicate = MdClassFactory.eINSTANCE.createCatalog();
+        duplicate.setName("товары"); //$NON-NLS-1$
+        duplicate.setUuid(UUID.randomUUID());
+        root.getCatalogs().add(duplicate);
+        ambiguous("Catalog.Товары", "Товары", "товары"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        ambiguous("Справочник.ТОВАРЫ", catalog.getUuid().toString(), duplicate.getUuid().toString()); //$NON-NLS-1$
+        var ref = new AdoptedMappingPlan.Ref("Catalog.Товары", "Catalog.Товары", //$NON-NLS-1$ //$NON-NLS-2$
+            "Checked", UUID.randomUUID(), true); //$NON-NLS-1$
+        assertThrows(MetadataNodeResolver.AmbiguousAddressException.class,
+            () -> AdoptedMappingModel.indexBase(root, List.of(ref)));
+    }
+
+    @Test
+    public void ambiguousMembersFormsAndParentsCannotSelectTheFirstMatch()
+    {
+        fixture();
+        var duplicate = MdClassFactory.eINSTANCE.createCatalogAttribute();
+        duplicate.setName("код"); //$NON-NLS-1$
+        catalog.getAttributes().add(duplicate);
+        ambiguous("Catalog.Товары.Attribute.Код", "Код", "код"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        ambiguous("Справочник.Товары.Реквизит.КОД", "Код", "код"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        var form = MdClassFactory.eINSTANCE.createCatalogForm();
+        form.setName("форма"); //$NON-NLS-1$
+        catalog.getForms().add(form);
+        ambiguous("Catalog.Товары.Form.Форма", "Форма", "форма"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        var parent = MdClassFactory.eINSTANCE.createCatalog();
+        parent.setName("товары"); //$NON-NLS-1$
+        root.getCatalogs().add(parent);
+        ambiguous("Catalog.Товары.Attribute.Missing", "Товары", "товары"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
+    public void ambiguityAppearingInsideWriteIsRefusedBeforeTheFirstMutation()
+    {
+        fixture();
+        var refs = snapshot(List.of("Catalog.Товары.Attribute.Код")).refs(); //$NON-NLS-1$
+        catalog.getAttributes().get(0).setUuid(UUID.randomUUID());
+        var context = new AdoptedMappingPlan.Context("E", root.getUuid(), //$NON-NLS-1$
+            "B", "B", root.getUuid(), true, true); //$NON-NLS-1$ //$NON-NLS-2$
+        var before = AdoptedMappingPlan.build("relink", context, refs, //$NON-NLS-1$
+            AdoptedMappingModel.indexBase(root, refs));
+        int[] writes = {0};
+        var environment = new AdoptedMappingWriter.Environment()
+        {
+            @Override
+            public void write(Runnable work)
+            {
+                var duplicate = MdClassFactory.eINSTANCE.createCatalogAttribute();
+                duplicate.setName("код"); //$NON-NLS-1$
+                duplicate.setUuid(UUID.randomUUID());
+                catalog.getAttributes().add(duplicate);
+                work.run();
+            }
+
+            @Override
+            public AdoptedMappingPlan replan()
+            {
+                return AdoptedMappingPlan.build("relink", context, refs, //$NON-NLS-1$
+                    AdoptedMappingModel.indexBase(root, refs));
+            }
+
+            @Override
+            public void apply(AdoptedMappingPlan.Row row)
+            {
+                writes[0]++;
+            }
+        };
+        assertThrows(MetadataNodeResolver.AmbiguousAddressException.class,
+            () -> AdoptedMappingWriter.apply(environment, before));
+        assertEquals(0, writes[0]);
+    }
+
 }

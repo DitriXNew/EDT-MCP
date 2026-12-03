@@ -217,23 +217,32 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
         {
             return BmTransactions.read(baseModel, "Read mapping base", (tx, monitor) -> { //$NON-NLS-1$
                 Configuration root = root(tx);
-                Map<String, UUID> index = new LinkedHashMap<>();
-                for (Ref ref : refs)
-                {
-                    MdObject found = resolve(root, ref.fqn());
-                    if (found != null && found.getUuid() != null)
-                    {
-                        index.put(ref.fqn(), found.getUuid());
-                    }
-                }
-                return new BaseIndex(true, root.getUuid(), index);
+                return new BaseIndex(true, root.getUuid(), indexBase(root, refs));
             });
+        }
+        catch (MetadataNodeResolver.AmbiguousAddressException failure)
+        {
+            throw failure;
         }
         catch (RuntimeException failure)
         {
             // Disable needs no base. Relink refuses this unavailable reading before any write.
             return new BaseIndex(false, null, Map.of());
         }
+    }
+
+    static Map<String, UUID> indexBase(Configuration root, List<Ref> refs)
+    {
+        Map<String, UUID> index = new LinkedHashMap<>();
+        for (Ref ref : refs)
+        {
+            MdObject found = resolve(root, ref.fqn());
+            if (found != null && found.getUuid() != null)
+            {
+                index.put(ref.fqn(), found.getUuid());
+            }
+        }
+        return index;
     }
 
     @Override
@@ -321,7 +330,7 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
     {
         MetadataScope scope = MetadataScope.ofConfiguration(root);
         ConfigurationRoot.Resolution configuration = ConfigurationRoot.resolve(scope, fqn);
-        return configuration == null ? MetadataNodeResolver.resolveAddress(scope, fqn, true)
+        return configuration == null ? MetadataNodeResolver.resolveUniqueAddress(scope, fqn, true)
             : configuration.node == null ? null : configuration.node.object;
     }
 
