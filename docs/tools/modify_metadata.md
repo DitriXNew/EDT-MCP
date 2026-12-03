@@ -270,18 +270,57 @@ For a CommonAttribute, the target's own LIVE `dataSeparation` value selects the 
 Adding is IDEMPOTENT: attaching a member already listed does not duplicate it. For a CommonAttribute / ExchangePlan (a wrapper list with a per-entry flag) a re-add UPDATES that member's flag (`use` / `autoRecord`, counted under `updated` rather than `added`); for a Catalog owner / Document register record / Subsystem content object (a plain reference, no flag) a re-add is a no-op. Removing a member that is not listed is a clean error. Nothing is written unless every entry resolves. The result's `content` counts object is `{added, updated, removed}` for a CommonAttribute / ExchangePlan change and `{added, removed}` for a Catalog owners / Document register records / Subsystem content change.
 
 ## Editing a section's command interface (commands)
-A subsystem's section - the commands its navigation panel and actions panel show - is its own object, the COMMAND INTERFACE: `Subsystem.<Name>.CommandInterface` (nested: `Subsystem.<Parent>.Subsystem.<Child>.CommandInterface`; the tokens are bilingual, e.g. `Подсистема.<Name>.КомандныйИнтерфейс`), or `Configuration.MainSectionCommandInterface` for the main (desktop) section. It is edited through the `commands` payload on that FQN. Read the current state first with `get_metadata_details` on the same FQN: it lists every panel group in display order with its commands, their visibility and what the section customizes. `Configuration.CommandInterface` - the sections panel, i.e. the order and visibility of the subsystems themselves - is not covered.
 
-A section shows the commands of the objects in the subsystem's content. To make a command appear, add its object to the content first (`modify_metadata(fqn='Subsystem.<Name>', content=[{op:'add', metadata:'Report.Sales'}])`); EDT recomputes the section a moment later, and a `commands` call waits for that before it validates.
+Address `Subsystem.<Name>.CommandInterface` (nested: `Subsystem.<Parent>.Subsystem.<Child>.CommandInterface`),
+or `Configuration.MainSectionCommandInterface` for the desktop. Type/kind tokens are bilingual, e.g.
+`Подсистема.<Name>.КомандныйИнтерфейс`. Read the same FQN with `get_metadata_details` first: panel groups,
+effective order, visibility and customizations. `Configuration.CommandInterface` (the sections panel) is excluded.
 
-- `commands` - array of `{command, visible?, roles?, group?, after? | before?}`, applied IN ORDER:
-  - `command` (required) - the command FQN: `<Type>.<Name>.StandardCommand.<Name>` for a standard command (`Report.Sales.StandardCommand.Open`, `Catalog.Products.StandardCommand.OpenList`), `<Type>.<Name>.Command.<Name>` for an object's own command, `CommonCommand.<Name>` for a common command. The type and kind tokens and a standard command's name may be Russian (`Отчет.Sales.СтандартнаяКоманда.Открыть`); object Names are programmatic Names.
-  - `visible` - the common visibility, `true` / `false`.
-  - `roles` - per-role overrides `[{role:'Role.<Name>', visible}]`; `visible: 'default'` drops the override, so the role follows the common value again. Overrides the entry does not name are kept.
-  - `group` - the panel group to move the command to: `NavigationPanelImportant` / `NavigationPanelOrdinary` / `NavigationPanelSeeAlso` / `ActionsPanelCreate` / `ActionsPanelReports` / `ActionsPanelTools` (or their Russian names), or a configuration command group `CommandGroup.<Name>` whose category is the navigation or actions panel. Moving a command back to its default group removes the stored placement.
-  - `after` / `before` - another command of the command's group (after any `group` move in the same entry) to put it after / before. This stores the WHOLE group's order, so the group becomes "order: custom"; without an anchor a moved command takes the group's automatic order.
+A subsystem shows commands of its `content`; add the object first with
+`modify_metadata(fqn='Subsystem.Sales', content=[{op:'add', metadata:'Report.Sales'}])`.
+EDT recomputes asynchronously; the writer waits before validation. A main section without included subsystems
+lists project commands automatically; with an included subsystem it lists only stored main-section placements.
+This applies to configurations and extensions; an extension's project contains its own and adopted objects.
 
-The batch is validated as a whole against its END state before anything is written: each entry is checked against the state the previous entries left - so move a command into a group before anchoring it there, in the same entry or an earlier one - and a later entry for the same command wins. An entry that requests what the section already has is reported under `unchanged`; a batch that changes nothing writes nothing and answers `action: 'unchanged'`. An unknown command, group, anchor or role is a clean error that names the value and lists the valid ones, and nothing is written. The change runs EDT's own command interface customization tasks in one BM write transaction and exports the section's `CommandInterface.cmi` (`MainSectionCommandInterface.cmi` for the main section). In a configuration EXTENSION the section of a subsystem the extension owns (also one nested under an adopted parent) is edited the same way. An ADOPTED subsystem's section and `Configuration.MainSectionCommandInterface` hold the extension's changes: only the extension's OWN commands (`Origin` = `extension` in the read) can be changed there, with `visible`, `roles` and `group`; a command of an adopted object (`Origin` = `base`), `after` / `before` (the platform merges the order with the base's) and any state other than None / Extended of the owner's command interface are refused with the reason, and nothing is written. The write sets the owner's command-interface state to Extended in the same transaction when it is still None, and then exports the owner's `.mdo` as well as the `.cmi`; a batch that changes nothing in the section still does this while the state is None (`action: 'modified'`, only the `.mdo` is exported), because the platform ignores the section's settings until then. Every answer about such a section that is not a refusal carries `extensionState` (`Extended`) and `stateSwitched` (`true` only when this call switched it), `action: 'unchanged'` included. The extension's section lists only the objects in the extension: add an object to the section's `content` first. The main section of an extension lists the commands of the extension's objects only while the extension has no subsystem included in the command interface; with one it lists only commands added to it explicitly, which this tool cannot do, so a command that is not listed is refused with that explanation. An external-objects project is refused.
+`commands` is an array applied in order:
+
+- `command` (required): `<Type>.<Name>.StandardCommand.<Name>` (e.g. `Report.Sales.StandardCommand.Open` or
+  `Catalog.Products.StandardCommand.OpenList`), `<Type>.<Name>.Command.<Name>`, or `CommonCommand.<Name>`.
+  Type/kind tokens and standard-command names may be Russian (`Отчет.Sales.СтандартнаяКоманда.Открыть`);
+  object Names are programmatic Names, never synonyms.
+- `visible`: common visibility, true/false.
+- `roles`: `[{role:'Role.<Name>', visible:true|false|'default'}]`; default drops that override.
+  Unnamed role overrides are kept.
+- `group`: `NavigationPanelImportant`, `NavigationPanelOrdinary`, `NavigationPanelSeeAlso`, `ActionsPanelCreate`,
+  `ActionsPanelReports`, `ActionsPanelTools` (also Russian), or `CommandGroup.<Name>` of those panel categories.
+  Returning to the default group drops placement, except in a main section with included subsystems: it must
+  retain membership. Without an anchor a moved command takes automatic order.
+- `after` / `before`: one other command in the destination group after any group move in this/earlier entries.
+  Stores the whole group's order (`order: custom`).
+- `mainSection`: `add` or `remove`, only on `Configuration.MainSectionCommandInterface` (also Russian spelling).
+  `add` puts an absent resolved project command in its own group, or the supplied `group`; it may accompany
+  `visible`, `roles` and permitted anchors. Adding an already listed command is a no-op for membership;
+  other fields still apply. `remove` accepts only `command` and `mainSection`: it removes stored placement and
+  that command's visibility/role/order overrides, like EDT. No placement means refusal; use `visible:false`
+  to hide an automatically listed command. Without included subsystems removal leaves automatic membership.
+  The read labels removable placement as `main-section placement`; storage cannot distinguish add from regroup.
+
+The whole batch validates before writing; later entries for a command win. Invalid command/group/anchor/role,
+address, combination or ownership refuses everything. Entries needing no change appear in `unchanged`;
+a no-op batch writes nothing (`action:'unchanged'`). `commands` counts visibility, placement and ordered groups;
+`commands.mainSection` additionally counts membership changes when requested, including zero for a no-op add.
+`stored` reports per-command visibility/group and group orders. Changes share one BM transaction and export
+`CommandInterface.cmi` (main section: `MainSectionCommandInterface.cmi`). Unresolved commands are refused.
+
+An extension's OWN subsystem, including one under an adopted parent, supports all ordinary edits and anchors.
+An ADOPTED subsystem and the extension's main section accept only OWN commands (`Origin: extension`):
+visibility, roles, group, plus main-section membership at the main address. Base commands (`Origin: base`)
+and anchors are refused: the platform's base-order merge has not been verified in the 1C client.
+An owner's state other than None/Extended is refused. None becomes Extended in the same write, followed by
+exports of both owner `.mdo` and `.cmi`; even a section no-op needs that state-only write (`action:'modified'`,
+only `.mdo` exported), since the platform ignores settings until Extended. Every non-refusal answer includes
+`extensionState:'Extended'` and `stateSwitched`, including unchanged and post-commit read-back failure paths.
+An external-objects project is refused.
 
 ## Examples
 - Move a field into a group: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Field.Price', properties:[{name:'parent', value:'PriceGroup'}]}`
