@@ -59,6 +59,10 @@ with `python docs/generate_tool_docs.py`.
 | [`sort_metadata`](tools/sort_metadata.md) | List (`mode=list`) or reorder the collection level named by `fqn`: alphabetical by default, explicit `items`, or one object moved by `positions` or `before`/`after`; `recursive=true` also orders owned descendants. Reordering register dimensions, enum values or subsystem content changes behaviour; under active V8 code style autosort, manual orders are refused and the response tells the agent to ask the user. |
 | [`template_content`](tools/template_content.md) | Use `method:read` to inspect spreadsheet areas, cells, merges and drawings, `method:modify` to edit spreadsheet or text content, or `method:help` for the guide. Use metadata tools to create, rename or delete the template object. |
 
+For a section's command interface, use `modify_metadata` with `commands`; `mainSection:add|remove` manages
+stored main-section placement. `get_metadata_details` marks that placement and shows the effective commands.
+Extension main sections accept only own commands; their order and base commands remain refused.
+
 ## Code
 
 > BSL code: write/read methods, call hierarchy, go-to-definition, references, content assist, queries.
