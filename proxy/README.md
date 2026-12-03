@@ -304,10 +304,11 @@ proxy's credentials is reported with its `authenticationError` and holds up noth
    - **unknown** → the proxy rescans **once** immediately (the hot-plug path: the AI
      agent may have just started that EDT) and retries the lookup; if still unknown it
      returns an actionable error listing the live backends with their projects and
-     suggesting a later retry or a `router_refresh` call.
+     suggesting a later retry or a `router_refresh` call. A proxy that is stopping rescans nothing: the call is
+     told so, that it was not sent and that nothing ran.
 4. **`workspacePath` supplied** — restricts routing to that exact workspace, with or
    without `projectName`. A missing workspace triggers one immediate rescan, then an
-   actionable error. An invalid or blank selector is refused. A selector never falls
+   actionable error (a stopping proxy answers as above). An invalid or blank selector is refused. A selector never falls
    back to another workspace. `list_projects` with this selector lists only that workspace. A
    backend that did not answer its last project listing is selected by the workspace it reported last.
    One whose list was cut or whose plugin gives no machine list cannot be selected by workspace at all:

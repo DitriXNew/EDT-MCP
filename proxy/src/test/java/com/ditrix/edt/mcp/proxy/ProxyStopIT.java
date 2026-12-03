@@ -75,6 +75,48 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         assertEquals("a stop says nothing about the EDT: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
     }
 
+    /**
+     * As above, when the stop's interrupt never reaches the thread that reads the answer - as on a JDK whose own body
+     * stream drops it: the stop closes that body, which wakes the thread, and the answer is still the stop's.
+     */
+    @Test
+    public void aCallWhoseAnswerIsArrivingWhenTheProxyStopsIsAnsweredOutcomeUnknownWithNoInterrupt() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        int scans = proxy.registry().scanCount();
+        Backend onA = proxy.registry().live().stream().filter(backend -> backend.getPort() == backendA.getPort())
+            .findFirst().orElseThrow();
+        // Threads the stop does not interrupt.
+        onA.calls = new ThreadPoolExecutor(Backend.MAX_CALLS, Backend.MAX_CALLS, ProxyServer.IDLE_THREAD_SECONDS,
+            TimeUnit.SECONDS, new LinkedBlockingQueue<>(Backend.MAX_CALLS))
+        {
+            @Override
+            public List<Runnable> shutdownNow()
+            {
+                shutdown();
+                List<Runnable> waiting = new java.util.ArrayList<>();
+                getQueue().drainTo(waiting);
+                return waiting;
+            }
+        };
+        try (FakeBackend.RequestGate stalled = backendA.holdCutResponses())
+        {
+            CompletableFuture<HttpResponse<String>> call =
+                client.sendAsync(McpTestClient.toolCallRequest(2, FakeBackend.TOOL_CUT_RESPONSE, PROJECT_A));
+            assertTrue("the EDT has begun its answer", stalled.entered.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
+            Poller.waitUntil("the proxy reads the answer", () -> aThreadRuns("relayBackendResponse")); //$NON-NLS-1$
+
+            proxy.stop();
+
+            HttpResponse<String> answer = call.get(5, TimeUnit.SECONDS);
+            assertStoppedWhileWaiting(answer);
+            assertFalse("the EDT did not break off - the proxy stopped reading: " + answer.body(), //$NON-NLS-1$
+                answer.body().contains("broke off")); //$NON-NLS-1$
+        }
+        assertEquals("a stop says nothing about the EDT: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
+    }
+
     @Test
     public void aCallStillWaitingForAThreadOfItsEdtWhenTheProxyStopsIsAnsweredNothingRan() throws Exception
     {
@@ -455,6 +497,84 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         }
         assertEquals("a stop says nothing about the EDTs: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
         assertEquals("and the snapshot stays", live, proxy.registry().live()); //$NON-NLS-1$
+    }
+
+    /**
+     * As above, when the stop reaches no thread of the listing - it is only marked ({@link BackendRegistry#stop}) - and
+     * the EDT after the failed one answers: the stop still says nothing of the EDT that failed before it.
+     */
+    @Test
+    public void aProjectListingAMarkedStopCatchesAfterAnotherEdtFailedRescansNothing() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        List<Backend> live = proxy.registry().live();
+        int scans = proxy.registry().scanCount();
+        int failed = backendA.getPort();
+        backendA.stop();
+        CompletableFuture<HttpResponse<String>> listing;
+        try (FakeBackend.RequestGate onB = backendB.holdListingBodies())
+        {
+            listing = client.sendAsync(McpTestClient.toolCallRequest("13", ProjectRouter.TOOL_LIST_PROJECTS, //$NON-NLS-1$
+                new com.google.gson.JsonObject()));
+            Poller.waitUntil("the proxy reads the body of the listing of the EDT after the failed one", //$NON-NLS-1$
+                () -> aThreadRuns(Backend.class, "readResponse", McpProxyHandler.class, "handleFanOut")); //$NON-NLS-1$ //$NON-NLS-2$
+
+            proxy.registry().stop();
+        }
+
+        String body = listing.get(5, TimeUnit.SECONDS).body();
+        assertTrue("it names the EDT that failed: " + body, body.contains(Backend.label(failed))); //$NON-NLS-1$
+        assertTrue("and lists the one that answered: " + body, body.contains(ProxyRoutingIT.PROJECT_B)); //$NON-NLS-1$
+        assertEquals("a stop says nothing about the EDTs: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
+        assertEquals("and the snapshot stays", live, proxy.registry().live()); //$NON-NLS-1$
+    }
+
+    /**
+     * An EDT that fails once the proxy is marked as stopping ({@link BackendRegistry#stop}) - no thread
+     * interrupted - is the stop's: the EDTs after it are named as not listed and not asked, and nothing is rescanned.
+     */
+    @Test
+    public void aProjectListingAnEdtFailsUnderAfterAMarkedStopAsksNoFurtherEdt() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        int scans = proxy.registry().scanCount();
+        int listedByB = backendB.listProjectsCount();
+        int failed = backendA.getPort();
+        backendA.stop();
+        proxy.registry().stop();
+
+        String body = client.sendAsync(McpTestClient.toolCallRequest("14", ProjectRouter.TOOL_LIST_PROJECTS, //$NON-NLS-1$
+            new com.google.gson.JsonObject())).get(5, TimeUnit.SECONDS).body();
+
+        assertTrue("it names the EDT that failed: " + body, body.contains(Backend.label(failed))); //$NON-NLS-1$
+        assertTrue("and the one after it, with the stop: " + body, body.contains(Backend.label(backendB.getPort()) //$NON-NLS-1$
+            + ": " + Backend.PROXY_STOPPING)); //$NON-NLS-1$
+        assertEquals("which was not asked", listedByB, backendB.listProjectsCount()); //$NON-NLS-1$
+        assertEquals("no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
+    }
+
+    /**
+     * A call whose project no EDT serves, routed once the proxy is marked as stopping ({@link BackendRegistry#stop}),
+     * is answered with the stop - not told to wait for an EDT - and rescans nothing.
+     */
+    @Test
+    public void aCallNoEdtServesRoutedAfterAMarkedStopIsAnsweredWithTheStop() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        int scans = proxy.registry().scanCount();
+        proxy.registry().stop();
+
+        String body = client.sendAsync(McpTestClient.toolCallRequest(15, FakeBackend.TOOL_ECHO_PORT, "ProjectNobodyHas")) //$NON-NLS-1$
+            .get(5, TimeUnit.SECONDS).body();
+
+        assertTrue(body, McpTestClient.isToolError(body));
+        McpTestClient.assertNotSent(body, true);
+        assertTrue("it says why: " + body, body.toLowerCase(java.util.Locale.ROOT).contains(Backend.PROXY_STOPPING)); //$NON-NLS-1$
+        assertFalse("not a route miss to wait out: " + body, body.contains(ProjectRouter.NO_EDT_SERVES_PROJECT)); //$NON-NLS-1$
+        assertEquals("no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
     }
 
     /** Without a stop, the EDT that is gone is rescanned for once the listing is over. */

@@ -99,6 +99,9 @@ public final class BackendRegistry
     /** Test seam: when set, {@link #refresh()} runs this instead of scanning real ports. */
     private volatile Runnable refreshOverride;
 
+    /** Whether the proxy stops ({@link #stop}); never unset. */
+    private volatile boolean stopping;
+
     /**
      * Creates a registry scanning the range configured in {@code cfg}.
      *
@@ -179,7 +182,7 @@ public final class BackendRegistry
 
     /**
      * Performs one real scan (or runs the test override) and swaps in the resulting
-     * snapshot - unless its thread is interrupted (the proxy stops): a scan cut short publishes
+     * snapshot - unless the proxy stops ({@link #stop}, or its thread is interrupted): a scan cut short publishes
      * nothing, and the snapshot before it stays. Always called with {@link #scanLock} held, so at
      * most one invocation runs at a time; {@link #scanCount} is incremented exactly once per
      * call, regardless of whether the scan finds anything.
@@ -252,7 +255,7 @@ public final class BackendRegistry
                 holders.computeIfAbsent(project, k -> new ArrayList<>()).add(backend);
             }
         }
-        if (Thread.currentThread().isInterrupted())
+        if (stopping || Thread.currentThread().isInterrupted())
         {
             // A scan the stop cut short knows less than the snapshot it would replace: nothing is published.
             return;
@@ -283,6 +286,30 @@ public final class BackendRegistry
     public List<Backend> live()
     {
         return snapshot.live;
+    }
+
+    /**
+     * Marks the proxy as stopping, then stops the calls of every EDT it knows ({@link Backend#stopCalls}). The mark
+     * comes first and is what tells a stop from an EDT's failure ({@link #stopping()}): a thread the stop wakes by
+     * closing the body it reads is not interrupted, and one it interrupts may meet a JDK that drops the interrupt.
+     *
+     * @return the answers of the calls that waited for a thread, each to run once
+     */
+    List<Runnable> stop()
+    {
+        stopping = true;
+        List<Runnable> answers = new ArrayList<>();
+        for (Backend backend : known())
+        {
+            answers.addAll(backend.stopCalls());
+        }
+        return answers;
+    }
+
+    /** @return whether the proxy stops ({@link #stop}): from then on, no scan publishes what it found */
+    boolean stopping()
+    {
+        return stopping;
     }
 
     /**

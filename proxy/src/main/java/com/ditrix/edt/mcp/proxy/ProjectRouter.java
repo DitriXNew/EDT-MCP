@@ -136,7 +136,7 @@ public final class ProjectRouter
     }
 
     /**
-     * Routes a project-scoped call, rescanning ONCE on a miss (the hot-plug path).
+     * Routes a project-scoped call, rescanning ONCE on a miss (the hot-plug path) - unless the proxy stops.
      */
     private RouteResult routeScoped(String project, String workspace)
     {
@@ -144,6 +144,11 @@ public final class ProjectRouter
         if (known != null)
         {
             return known;
+        }
+        if (registry.stopping())
+        {
+            // No EDT is noticed by a proxy that stops: the stop's answer, not one to wait for an EDT.
+            return RouteResult.error(McpWire.notSent(Backend.PROXY_STOPPING, true));
         }
         // On-miss rescan: the AI agent may have just started the EDT instance that
         // serves this project — notice it NOW instead of waiting for the periodic refresh.

@@ -113,6 +113,31 @@ public class BackendRegistryTest
         assertTrue(status, status.contains("OK - backends: 2")); //$NON-NLS-1$
     }
 
+    /**
+     * A scan once the proxy is marked as stopping ({@link BackendRegistry#stop}) publishes nothing, interrupt or not.
+     */
+    @Test
+    public void aScanAfterTheStopPublishesNothing() throws IOException
+    {
+        int[] ports = reserveFreePorts(2);
+        backendOne = new FakeBackend(ports[0], "ProjectA"); //$NON-NLS-1$
+        backendTwo = new FakeBackend(ports[1], "ProjectB"); //$NON-NLS-1$
+        backendOne.start();
+        backendTwo.start();
+        BackendRegistry registry = new BackendRegistry(scanningConfig(ports[0], ports[1]));
+        registry.refresh();
+        List<Backend> live = registry.live();
+        assertEquals(2, live.size());
+        long refreshed = registry.lastRefreshMillis();
+
+        registry.stop();
+        backendTwo.stop();
+        registry.refresh();
+
+        assertEquals("the EDTs of the scan before", live, registry.live()); //$NON-NLS-1$
+        assertEquals("and its time", refreshed, registry.lastRefreshMillis()); //$NON-NLS-1$
+    }
+
     // ---- duplicateProjects() with overlapping projects ----
 
     @Test

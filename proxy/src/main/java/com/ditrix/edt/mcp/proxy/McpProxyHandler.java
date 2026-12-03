@@ -323,7 +323,7 @@ public final class McpProxyHandler implements HttpHandler
     }
 
     /** Logs an exchange whose answer could not be written, with whose side failed. */
-    private static void logUnanswered(HttpExchange exchange, IOException e)
+    private void logUnanswered(HttpExchange exchange, IOException e)
     {
         LOG.info((stopping(e) ? "The proxy is stopping, and its answer to " : "The client left before its ") //$NON-NLS-1$ //$NON-NLS-2$
             + exchange.getRequestMethod() + " /mcp was " + (stopping(e) ? "not written: " : "answered: ") + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -1367,7 +1367,7 @@ public final class McpProxyHandler implements HttpHandler
         finally
         {
             // Quietly: the answer is written, and a failure to close the backend's stream is nobody's answer.
-            Backend.closeQuietly(backendBody);
+            backend.closeRelayed(backendBody);
         }
     }
 
@@ -1469,8 +1469,8 @@ public final class McpProxyHandler implements HttpHandler
 
     /**
      * What became of a backend's answer that failed to arrive - broken off, or given up on by a proxy that stops
-     * ({@code ProxyServer.stop} interrupts the worker that reads it). A break-off may be a dead EDT, so the registry
-     * rescans as {@link Backend#callsForRescan} says; a stop says nothing about the EDT.
+     * ({@code ProxyServer.stop} interrupts the worker that reads it and closes the body). A break-off may be a dead
+     * EDT, so the registry rescans as {@link Backend#callsForRescan} says; a stop says nothing about the EDT.
      *
      * @param failure the failed read
      * @return what became of the answer, as {@link #outcomeUnknownMessage} takes it
@@ -1489,12 +1489,13 @@ public final class McpProxyHandler implements HttpHandler
     }
 
     /**
-     * @return whether a failed read or write is the proxy stopping - its worker interrupted - and not the other side
-     *         failing: a timeout is no stop
+     * @return whether a failed read or write is the proxy stopping - marked as such ({@link BackendRegistry#stop}),
+     *         or its worker interrupted - and not the other side failing: a timeout is no stop
      */
-    private static boolean stopping(IOException failure)
+    private boolean stopping(IOException failure)
     {
-        return Thread.currentThread().isInterrupted() || failure instanceof ClosedByInterruptException
+        return registry.stopping() || Thread.currentThread().isInterrupted()
+            || failure instanceof ClosedByInterruptException
             || failure.getCause() instanceof InterruptedException;
     }
 
@@ -1713,8 +1714,8 @@ public final class McpProxyHandler implements HttpHandler
             {
                 warnings.add(missingFromTheAnswer(backend, BackendRegistry.ProjectsUnknown.of(e)));
                 anyBackendFailed |= Backend.callsForRescan(e);
-                // An interrupt while this EDT's answer was awaited is the stop: the EDTs after it are not asked.
-                stopping = Thread.currentThread().isInterrupted();
+                // A stop while this EDT's answer was awaited: the EDTs after it are not asked.
+                stopping = stopping(e);
             }
             catch (InterruptedException e)
             {
@@ -1726,7 +1727,7 @@ public final class McpProxyHandler implements HttpHandler
             }
         }
         // A stop says nothing of the EDTs, the one that failed before it included: nothing is rescanned.
-        if (anyBackendFailed && !stopping)
+        if (anyBackendFailed && !stopping && !registry.stopping())
         {
             registry.refresh();
         }

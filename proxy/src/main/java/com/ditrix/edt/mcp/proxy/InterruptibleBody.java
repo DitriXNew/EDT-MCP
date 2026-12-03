@@ -25,7 +25,9 @@ import java.util.concurrent.LinkedBlockingQueue;
  * once: the read fails with an {@link IOException} whose cause is the {@link InterruptedException}, the interrupt stays
  * set, and the body is closed. The proxy stops by interrupting the threads that read these bodies
  * ({@code ProxyServer.stop}), and each of them owes its client an answer before the server's stop closes that
- * client's connection. The JDK's own stream ({@link HttpResponse.BodyHandlers#ofInputStream()}) was seen to leave on
+ * client's connection. The stop also closes the bodies of answers a call relays ({@code Backend.stopCalls}); the
+ * proxy's own reads - a handshake, a workspace check, a listing, {@code tools/list}, a health probe - are woken by the
+ * interrupt alone. The JDK's own stream ({@link HttpResponse.BodyHandlers#ofInputStream()}) was seen to leave on
  * an interrupt on JDK 21 and 25; on JDK 17 - the release the proxy is compiled for ({@code maven.compiler.release}),
  * so the oldest it runs on - it was seen to drop the interrupt and wait on, for bytes the EDT may not send before the
  * stop is over.

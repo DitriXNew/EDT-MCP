@@ -553,9 +553,10 @@ public final class Backend
     }
 
     /**
-     * Stops this EDT's calls, for a proxy that stops: the running ones are interrupted - each then answers for
-     * itself, "outcome unknown" once it was sent - and the ones still waiting for a thread are taken off the queue,
-     * their answers "not sent" returned to the caller, who writes them where nothing waits for a client to read them.
+     * Stops this EDT's calls, for a proxy that stops: the running calls are interrupted and the bodies of the answers
+     * they relay closed - each then answers for itself, "outcome unknown" once it was sent - and the ones still
+     * waiting for a thread are taken off the queue, their answers "not sent" returned to the caller, who writes them
+     * where nothing waits for a client to read them.
      * Calls handed over afterwards are answered so at once, and no session DELETE is sent from now on
      * ({@link #deleteBackendSession}).
      *
@@ -573,6 +574,15 @@ public final class Backend
             Slot slot = (Slot)waiting;
             answers.add(() -> slot.notRun(PROXY_STOPPING));
         }
+        // After the interrupt, not before: a thread the close wakes first could meet the interrupt while it writes
+        // its answer, which closes its client's connection.
+        List<InputStream> relayedNow;
+        synchronized (relayedBodies)
+        {
+            relayedNow = new ArrayList<>(relayedBodies);
+            relayedBodies.clear();
+        }
+        relayedNow.forEach(Backend::closeQuietly);
         return answers;
     }
 
@@ -892,7 +902,10 @@ public final class Backend
      */
     long deleteRetryMillis = TOOL_QUEUE_WAIT_MS;
 
-    /** Whether the proxy stopped ({@link #stopCalls}): a DELETE is then neither sent nor sent again. */
+    /**
+     * Whether the proxy stopped ({@link #stopCalls}): a DELETE is then neither sent nor sent again, and the body of an
+     * answer {@link #forward} returns is closed at once.
+     */
     private volatile boolean stopped;
 
     /**
@@ -1098,7 +1111,44 @@ public final class Backend
     HttpResponse<InputStream> forward(String rawBody, String acceptHeader, String workspacePath, Dispatch dispatch,
         Client client) throws IOException, InterruptedException
     {
-        return sendWithStaleSessionRetry(rawBody, acceptHeader, timeoutSeconds, workspacePath, dispatch, client);
+        return relayed(sendWithStaleSessionRetry(rawBody, acceptHeader, timeoutSeconds, workspacePath, dispatch,
+            client));
+    }
+
+    /**
+     * The bodies of this EDT's answers that {@link #forward} returned and their relay has not closed yet
+     * ({@link #closeRelayed}). A stop closes them ({@link #stopCalls}): a close from another thread wakes the thread
+     * that waits for the body's next bytes, whatever its JDK does with an interrupt.
+     */
+    private final java.util.Set<InputStream> relayedBodies = new java.util.HashSet<>();
+
+    /** Keeps the body of an answer {@link #forward} returns for a stop to close; closes it at once after the stop. */
+    private HttpResponse<InputStream> relayed(HttpResponse<InputStream> response)
+    {
+        synchronized (relayedBodies)
+        {
+            if (!stopped)
+            {
+                relayedBodies.add(response.body());
+                return response;
+            }
+        }
+        closeQuietly(response.body());
+        return response;
+    }
+
+    /**
+     * Closes the body of an answer {@link #forward} returned, once its relay is over.
+     *
+     * @param body the body
+     */
+    void closeRelayed(InputStream body)
+    {
+        synchronized (relayedBodies)
+        {
+            relayedBodies.remove(body);
+        }
+        closeQuietly(body);
     }
 
     /** Observes the send of a forwarded call. */

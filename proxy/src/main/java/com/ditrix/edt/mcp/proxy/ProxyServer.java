@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -179,9 +178,9 @@ public final class ProxyServer
 
     /**
      * How long a stop waits for the exchanges under way to end before it closes their connections, in seconds. A
-     * chosen bound: a thread that was waiting for an EDT answers its client in milliseconds once it is interrupted,
-     * and this bounds a client that reads that answer slower. It bounds the proxy's own clients only, and waits for
-     * no EDT.
+     * chosen bound: a thread that was waiting for an EDT answers its client in milliseconds once it is interrupted or
+     * the body it reads is closed, and this bounds a client that reads that answer slower. It bounds the proxy's own
+     * clients only, and waits for no EDT.
      */
     static final int STOP_GRACE_SECONDS = 1;
 
@@ -198,15 +197,16 @@ public final class ProxyServer
     /**
      * Stops the server, answering the requests it serves first. Idempotent.
      * <p>
-     * The threads are interrupted before any connection is closed: one that waits for an EDT then answers its
-     * client - "outcome unknown", naming that EDT, for a call the EDT already had - over a connection that is still
-     * open. A call still waiting for a thread of its EDT is answered "nothing ran" ({@link Backend#stopCalls}) by at
-     * most {@link #STOP_ANSWER_THREADS} threads ({@link #startAnswers}); a request still in the worker pool's queue has
-     * not been read, and is dropped unanswered. Only then does the HTTP server stop accepting and close what is left,
-     * after {@link #STOP_GRACE_SECONDS} at most. A worker that is writing a large answer at that moment loses it: the
-     * interrupt closes its connection, and its client sees a transport error rather than a complete-looking answer.
-     * The stop returns once the "nothing ran" answers are written, or {@link #STOP_GRACE_SECONDS} after the server
-     * stopped, whichever comes first.
+     * The proxy is marked as stopping ({@link BackendRegistry#stop}), its threads are interrupted and the bodies of
+     * EDT answers still being relayed are closed, before any connection is closed: one that waits for an EDT then
+     * answers its client - "outcome unknown", naming that EDT, for a call the EDT already had - over a connection that
+     * is still open. A call still waiting for a thread of its EDT is answered "nothing ran" ({@link Backend#stopCalls})
+     * by at most {@link #STOP_ANSWER_THREADS} threads ({@link #startAnswers}); a request still in the worker pool's
+     * queue has not been read, and is dropped unanswered. Only then does the HTTP server stop accepting and close what
+     * is left, after {@link #STOP_GRACE_SECONDS} at most. A worker that is writing a large answer at that moment loses
+     * it: the interrupt closes its connection, and its client sees a transport error rather than a complete-looking
+     * answer. The stop returns once the "nothing ran" answers are written, or {@link #STOP_GRACE_SECONDS} after the
+     * server stopped, whichever comes first.
      * <p>
      * No answer is written by the stop itself, nor under a lock: a client that does not read its answer holds up no
      * {@link #getPort()}, and a stop by two {@link #STOP_GRACE_SECONDS} at most.
@@ -229,11 +229,7 @@ public final class ProxyServer
             }
             // The calls each EDT runs first: one still waiting for a thread is answered "nothing ran", and one under
             // way is interrupted and answers for itself. The server's stop below gives both the same grace.
-            List<Runnable> answers = new ArrayList<>();
-            for (Backend backend : registry.known())
-            {
-                answers.addAll(backend.stopCalls());
-            }
+            List<Runnable> answers = registry.stop();
             ExecutorService answering = null;
             try
             {
