@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 DitriX
+package com.ditrix.edt.mcp.server.utils;
+
+import static org.junit.Assert.*;
+import static org.mockito.Mockito.*;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.Test;
+
+import com._1c.g5.v8.dt.md.extension.IMdPropertyTypeProvider;
+import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.MdClassExtensionFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyType;
+import com._1c.g5.v8.dt.platform.version.Version;
+
+public class AdoptedMappingModelTest
+{
+    private final Configuration root = MdClassFactory.eINSTANCE.createConfiguration();
+    private final Catalog catalog = MdClassFactory.eINSTANCE.createCatalog();
+
+    private void fixture()
+    {
+        root.setName("Extension"); //$NON-NLS-1$
+        root.setUuid(UUID.randomUUID());
+        root.setObjectBelonging(ObjectBelonging.ADOPTED);
+        root.setExtension(MdClassExtensionFactory.eINSTANCE.createConfigurationExtension());
+        catalog.setName("Товары"); //$NON-NLS-1$
+        catalog.setObjectBelonging(ObjectBelonging.ADOPTED);
+        var block = MdClassExtensionFactory.eINSTANCE.createCatalogExtension();
+        block.setExtendedConfigurationObject(MdPropertyState.CHECKED);
+        catalog.setExtension(block);
+        root.getCatalogs().add(catalog);
+        var form = MdClassFactory.eINSTANCE.createCatalogForm();
+        form.setName("Форма"); //$NON-NLS-1$
+        form.setObjectBelonging(ObjectBelonging.ADOPTED);
+        form.setExtension(MdClassExtensionFactory.eINSTANCE.createBasicFormExtension());
+        catalog.getForms().add(form);
+        var attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
+        attribute.setName("Код"); //$NON-NLS-1$
+        attribute.setObjectBelonging(ObjectBelonging.ADOPTED);
+        attribute.setExtension(MdClassExtensionFactory.eINSTANCE.createBasicFeatureExtension());
+        catalog.getAttributes().add(attribute);
+        var language = MdClassFactory.eINSTANCE.createLanguage();
+        language.setName("English"); //$NON-NLS-1$
+        language.setObjectBelonging(ObjectBelonging.ADOPTED);
+        language.setExtension(MdClassExtensionFactory.eINSTANCE.createLanguageExtension());
+        root.getLanguages().add(language);
+        var own = MdClassFactory.eINSTANCE.createCatalog();
+        own.setName("Own"); //$NON-NLS-1$
+        own.setObjectBelonging(ObjectBelonging.NATIVE);
+        root.getCatalogs().add(own);
+    }
+
+    private AdoptedMappingModel.Snapshot snapshot(List<String> selectors)
+    {
+        IMdPropertyTypeProvider provider = mock(IMdPropertyTypeProvider.class);
+        var values = List.of(MdPropertyType.CHECKABLE);
+        when(provider.getPropertyTypes(any(), any(), any())).thenReturn(values);
+        return AdoptedMappingModel.snapshot(root, selectors, provider, Version.V8_3_27,
+            object -> "Configuration"); //$NON-NLS-1$
+    }
+
+    @Test
+    public void coversLanguageMembersAndRootWithoutIncludingOwnObjects()
+    {
+        fixture();
+        var snapshot = snapshot(List.of());
+        assertEquals(5, snapshot.refs().size());
+        assertTrue(snapshot.refs().stream().anyMatch(ref -> "Language.English".equals(ref.fqn()))); //$NON-NLS-1$
+        assertTrue(snapshot.refs().stream().anyMatch(ref -> "Catalog.Товары.Form.Форма".equals(ref //$NON-NLS-1$
+            .fqn())));
+        assertTrue(snapshot.refs().stream().anyMatch(ref -> "Catalog.Товары.Attribute.Код".equals(ref //$NON-NLS-1$
+            .fqn())));
+        assertTrue(snapshot.refs().stream().allMatch(ref -> "Configuration".equals(ref.owner()))); //$NON-NLS-1$
+        assertEquals("Checked", //$NON-NLS-1$
+            snapshot.refs().stream().filter(ref -> "Catalog.Товары".equals(ref.fqn())) //$NON-NLS-1$
+            .findFirst().orElseThrow().state());
+    }
+
+    @Test
+    public void bilingualTokensCaseAndYoFallbackSelectSameProgrammaticName()
+    {
+        fixture();
+        assertEquals(snapshot(List.of("Catalog.Товары")).refs(), //$NON-NLS-1$
+            snapshot(List.of("Справочник.товары")).refs()); //$NON-NLS-1$
+        catalog.setName("елка"); //$NON-NLS-1$
+        assertEquals(snapshot(List.of("Catalog.елка")).refs(), //$NON-NLS-1$
+            snapshot(List.of("Справочник.ёлка")).refs()); //$NON-NLS-1$
+        assertEquals(snapshot(List.of("Language.English")).refs(), //$NON-NLS-1$
+            snapshot(List.of("Язык.english")).refs()); //$NON-NLS-1$
+        assertEquals(1, snapshot(List.of("Catalog.елка.Attribute.Код")).refs().size()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void allBadSelectorsAreReportedTogetherAndSynonymIsNotAnAddress()
+    {
+        fixture();
+        catalog.getSynonym().put("en", "Products"); //$NON-NLS-1$ //$NON-NLS-2$
+        var error = assertThrows(IllegalArgumentException.class,
+            () -> snapshot(List.of("Catalog.Products", "Catalog.Own", //$NON-NLS-1$ //$NON-NLS-2$
+                "Catalog.Missing"))); //$NON-NLS-1$
+        assertTrue(error.getMessage().contains("Catalog.Products")); //$NON-NLS-1$
+        assertTrue(error.getMessage().contains("Catalog.Own")); //$NON-NLS-1$
+        assertTrue(error.getMessage().contains("Catalog.Missing")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void nestedSubsystemsAreCoveredAlthoughTheirReferencesAreNotContainments()
+    {
+        fixture();
+        var parent = MdClassFactory.eINSTANCE.createSubsystem();
+        parent.setName("Parent"); //$NON-NLS-1$
+        parent.setObjectBelonging(ObjectBelonging.ADOPTED);
+        parent.setExtension(MdClassExtensionFactory.eINSTANCE.createSubsystemExtension());
+        var child = MdClassFactory.eINSTANCE.createSubsystem();
+        child.setName("Child"); //$NON-NLS-1$
+        child.setObjectBelonging(ObjectBelonging.ADOPTED);
+        child.setExtension(MdClassExtensionFactory.eINSTANCE.createSubsystemExtension());
+        parent.getSubsystems().add(child);
+        child.setParentSubsystem(parent);
+        root.getSubsystems().add(parent);
+        assertTrue(snapshot(List.of()).refs().stream()
+            .anyMatch(ref -> "Subsystem.Parent.Subsystem.Child".equals(ref.fqn()))); //$NON-NLS-1$
+        assertEquals(1, snapshot(List.of("Подсистема.Parent.Подсистема.Child")).refs().size()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void unavailableStatesAreKeptAsExplicitSkips()
+    {
+        fixture();
+        IMdPropertyTypeProvider provider = mock(IMdPropertyTypeProvider.class);
+        var values = List.<MdPropertyType>of();
+        when(provider.getPropertyTypes(any(), any(), any())).thenReturn(values);
+        var snapshot = AdoptedMappingModel.snapshot(root, List.of(), provider, Version.V8_3_27,
+            object -> "Configuration"); //$NON-NLS-1$
+        assertTrue(snapshot.refs().stream().noneMatch(AdoptedMappingPlan.Ref::stateOffered));
+    }
+}

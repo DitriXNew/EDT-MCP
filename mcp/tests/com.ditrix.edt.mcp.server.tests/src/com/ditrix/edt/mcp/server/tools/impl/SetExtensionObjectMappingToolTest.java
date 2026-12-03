@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 DitriX
+package com.ditrix.edt.mcp.server.tools.impl;
+
+import static org.junit.Assert.*;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan;
+import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan.Context;
+import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan.Ref;
+import com.ditrix.edt.mcp.server.utils.AdoptedMappingWriter;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+public class SetExtensionObjectMappingToolTest
+{
+    private static final UUID ID = UUID.fromString("11111111-1111-1111-1111-111111111111"); //$NON-NLS-1$
+
+    private static class Fake implements SetExtensionObjectMappingTool.Platform
+    {
+        List<String> events = new ArrayList<>();
+        List<Ref> refs = List.of(new Ref("Language.A", "Configuration", //$NON-NLS-1$ //$NON-NLS-2$
+            "Checked", ID, true)); //$NON-NLS-1$
+        Context context = new Context("E", ID, "B", "B", ID, true, true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String operation = "disable"; //$NON-NLS-1$
+        String failAt;
+        boolean unreadable;
+        boolean drift;
+        boolean closed;
+        int writes;
+
+        private void event(String event)
+        {
+            events.add(event);
+            if (event.equals(failAt))
+            {
+                throw new AssertionError("Injected " + event + " failure"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+
+        @Override
+        public AdoptedMappingPlan plan()
+        {
+            event("plan"); //$NON-NLS-1$
+            return current();
+        }
+
+        AdoptedMappingPlan current()
+        {
+            return AdoptedMappingPlan.build(operation, context, refs, Map.of("Language.A", ID)); //$NON-NLS-1$
+        }
+
+        @Override
+        public void apply(AdoptedMappingPlan plan)
+        {
+            event("write"); //$NON-NLS-1$
+            AdoptedMappingWriter.apply(new AdoptedMappingWriter.Environment()
+            {
+                @Override
+                public void write(Runnable work)
+                {
+                    List<Ref> before = refs;
+                    try
+                    {
+                        work.run();
+                    }
+                    catch (RuntimeException | Error failure)
+                    {
+                        refs = before;
+                        throw failure;
+                    }
+                }
+
+                @Override
+                public AdoptedMappingPlan replan()
+                {
+                    if (drift)
+                    {
+                        refs = List.of(new Ref("Language.A", "Configuration", //$NON-NLS-1$ //$NON-NLS-2$
+                            "None", ID, true)); //$NON-NLS-1$
+                    }
+                    return current();
+                }
+
+                @Override
+                public void apply(AdoptedMappingPlan.Row row)
+                {
+                    writes++;
+                    refs = List.of(new Ref(row.ref().fqn(), row.ref().owner(), row.to(), row.baseUuid(), true));
+                }
+            }, plan);
+        }
+
+        @Override
+        public void export(AdoptedMappingPlan plan)
+        {
+            event("export"); //$NON-NLS-1$
+        }
+
+        @Override
+        public void verify(AdoptedMappingPlan plan)
+        {
+            event("readback"); //$NON-NLS-1$
+            AdoptedMappingWriter.verify(plan, () -> unreadable ? null : current());
+        }
+
+        @Override
+        public void report()
+        {
+            event("report"); //$NON-NLS-1$
+        }
+
+        @Override
+        public void close()
+        {
+            closed = true;
+        }
+    }
+
+    private static class Tool extends SetExtensionObjectMappingTool
+    {
+        final Fake fake;
+
+        Tool(Fake fake)
+        {
+            this.fake = fake;
+        }
+
+        @Override
+        protected Platform platform(Request request)
+        {
+            fake.operation = request.operation();
+            return fake;
+        }
+
+        JsonObject call(Map<String, String> params)
+        {
+            return json(executeOnUiThread(params));
+        }
+    }
+
+    private static JsonObject json(String value)
+    {
+        return JsonParser.parseString(value).getAsJsonObject();
+    }
+
+    private static Map<String, String> preview()
+    {
+        return new HashMap<>(Map.of("projectName", "E", "operation", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "disable")); //$NON-NLS-1$
+    }
+
+    private static Map<String, String> confirm(Fake fake)
+    {
+        Map<String, String> params = preview();
+        params.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("expectedHash", fake.current().contentHash()); //$NON-NLS-1$
+        return params;
+    }
+
+    private static void refusal(JsonObject result, Fake fake, String value)
+    {
+        assertFalse(result.toString(), result.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(result.toString(), result.get("error").getAsString().contains(value)); //$NON-NLS-1$
+        assertTrue(result.toString(),
+            result.get("error").getAsString().endsWith("Nothing was changed.")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(result.has("mutationCommitted")); //$NON-NLS-1$
+        assertEquals(0, fake.writes);
+    }
+
+    @Test
+    public void contractSchemaRequiredAndOutputKeys()
+    {
+        var tool = new Tool(new Fake());
+        assertEquals("set_extension_object_mapping", tool.getName()); //$NON-NLS-1$
+        assertEquals(ResponseType.JSON, tool.getResponseType());
+        assertTrue(tool.getDescription().endsWith("get_tool_guide('set_extension_object_mapping').")); //$NON-NLS-1$
+        assertTrue(tool.getDescription().length() <= 430);
+        JsonObject schema = json(tool.getInputSchema());
+        assertEquals(2, schema.getAsJsonArray("required").size()); //$NON-NLS-1$
+        assertTrue(schema.getAsJsonArray("required").toString().contains("projectName")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(schema.getAsJsonArray("required").toString().contains("operation")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("[\"disable\",\"relink\"]", //$NON-NLS-1$
+            schema.getAsJsonObject("properties").getAsJsonObject("operation") //$NON-NLS-1$ //$NON-NLS-2$
+                .get("enum").toString()); //$NON-NLS-1$
+        for (String key : List.of("action", "confirmationRequired", //$NON-NLS-1$ //$NON-NLS-2$
+            "baseProject", "baseAvailable", "totals", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "rows", "contentHash", "written", "exported", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                "offset", "limit", "total", "hasMore")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            assertTrue(key, json(tool.getOutputSchema()).getAsJsonObject("properties").has(key)); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void f1MissingArgumentsNeverOpensPlatform()
+    {
+        Fake fake = new Fake();
+        Tool tool = new Tool(fake);
+        refusal(tool.call(Map.of()), fake, "projectName"); //$NON-NLS-1$
+        refusal(tool.call(Map.of("projectName", "E")), fake, "operation"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(fake.events.isEmpty());
+    }
+
+    @Test
+    public void f4InvalidOperationAndClearAreRejected()
+    {
+        for (String value : List.of("unknown", "clear")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            Fake fake = new Fake();
+            refusal(new Tool(fake).call(Map.of("projectName", "E", //$NON-NLS-1$ //$NON-NLS-2$
+                "operation", value)), fake, value); //$NON-NLS-1$
+            assertTrue(fake.events.isEmpty());
+        }
+    }
+
+    @Test
+    public void f5MalformedSelectorsNeverWidenScope()
+    {
+        for (String value : List.of("[]", "[null]", "[42]", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "[\" \" ]", "Catalog.A", "[")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            Fake fake = new Fake();
+            var params = preview();
+            params.put("objectFqns", value); //$NON-NLS-1$
+            JsonObject result = new Tool(fake).call(params);
+            assertFalse(result.toString(), result.get("success").getAsBoolean()); //$NON-NLS-1$
+            assertEquals(0, fake.writes);
+            assertTrue(fake.events.isEmpty());
+        }
+    }
+
+    @Test
+    public void f10MissingHashNeverReadsOrWrites()
+    {
+        Fake fake = new Fake();
+        var params = preview();
+        params.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        refusal(new Tool(fake).call(params), fake, "expectedHash"); //$NON-NLS-1$
+        assertTrue(fake.events.isEmpty());
+    }
+
+    @Test
+    public void f11ForeignHashAndInTransactionDriftNeverWrite()
+    {
+        Fake fake = new Fake();
+        var params = confirm(fake);
+        params.put("expectedHash", "foreign"); //$NON-NLS-1$ //$NON-NLS-2$
+        refusal(new Tool(fake).call(params), fake, "plan changed"); //$NON-NLS-1$
+        fake.drift = true;
+        refusal(new Tool(fake).call(confirm(fake)), fake, "plan changed"); //$NON-NLS-1$
+    }
+
+    @Test
+    public void previewHasNoWritesOrExportsAndStableHashAcrossPages()
+    {
+        Fake fake = new Fake();
+        Tool tool = new Tool(fake);
+        var params = preview();
+        params.put("limit", "1"); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject first = tool.call(params);
+        assertTrue(first.get("confirmationRequired").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("preview", first.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("offset", "2147483647"); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject last = tool.call(params);
+        assertEquals(first.get("contentHash"), last.get("contentHash")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(last.getAsJsonArray("rows").isEmpty()); //$NON-NLS-1$
+        assertFalse(last.get("hasMore").getAsBoolean()); //$NON-NLS-1$
+        assertEquals(List.of("plan", "report", "plan", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "report"), fake.events); //$NON-NLS-1$
+        assertEquals(0, fake.writes);
+        assertTrue(fake.closed);
+    }
+
+    @Test
+    public void successOrdersWriteExportAndReadbackThenNoOpNeedsNoWrite()
+    {
+        Fake fake = new Fake();
+        Tool tool = new Tool(fake);
+        JsonObject changed = tool.call(confirm(fake));
+        assertTrue(changed.toString(), changed.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("changed", changed.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(List.of("plan", "write", "export", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "readback", "report"), fake.events); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, fake.writes);
+        fake.events.clear();
+        assertEquals("unchanged", tool.call(confirm(fake)).get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(List.of("plan", "report"), fake.events); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, fake.writes);
+    }
+
+    @Test
+    public void committedFailuresIncludeErrorAndUnreadableReadback()
+    {
+        for (String event : List.of("export", "readback")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            Fake fake = new Fake();
+            fake.failAt = event;
+            JsonObject result = new Tool(fake).call(confirm(fake));
+            assertFalse(result.toString(), result.get("success").getAsBoolean()); //$NON-NLS-1$
+            assertTrue(result.toString(), result.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$
+            assertEquals(1, fake.writes);
+            assertTrue(fake.closed);
+        }
+        Fake unreadable = new Fake();
+        unreadable.unreadable = true;
+        JsonObject result = new Tool(unreadable).call(confirm(unreadable));
+        assertTrue(result.toString(), result.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void reportFailureCannotReplaceVerifiedSuccess()
+    {
+        Fake fake = new Fake();
+        fake.failAt = "report"; //$NON-NLS-1$
+        assertTrue(new Tool(fake).call(confirm(fake)).get("success").getAsBoolean()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void baseUnavailableAllowsDisableButRefusesRelink()
+    {
+        Fake fake = new Fake();
+        fake.context = new Context("E", ID, "B", "B", null, false, true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(new Tool(fake).call(preview()).get("success").getAsBoolean()); //$NON-NLS-1$
+        var params = preview();
+        params.put("operation", "relink"); //$NON-NLS-1$ //$NON-NLS-2$
+        refusal(new Tool(fake).call(params), fake, "Base 'B'"); //$NON-NLS-1$
+    }
+
+    @Test
+    public void boundsRejectFractionalNegativeAndOversizedValues()
+    {
+        for (String value : List.of("-1", "1.5", "2147483648")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            Fake fake = new Fake();
+            var params = preview();
+            params.put("offset", value); //$NON-NLS-1$
+            refusal(new Tool(fake).call(params), fake, value);
+        }
+        for (String value : List.of("0", "501", "1.5")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            Fake fake = new Fake();
+            var params = preview();
+            params.put("limit", value); //$NON-NLS-1$
+            refusal(new Tool(fake).call(params), fake, value);
+        }
+    }
+
+    @Test
+    public void uiTimeoutIsUncertainOnlyForConfirmedStartedWork()
+    {
+        Tool tool = new Tool(new Fake());
+        assertEquals(60_000L, tool.uiThreadBoundMs(preview()));
+        assertFalse(tool.uiThreadBoundOutcomeMayHaveMutated(preview(), BoundedJob.Outcome.TIMED_OUT));
+        var params = confirm(tool.fake);
+        assertTrue(tool.uiThreadBoundOutcomeMayHaveMutated(params, BoundedJob.Outcome.TIMED_OUT));
+        assertFalse(tool.uiThreadBoundOutcomeMayHaveMutated(params, BoundedJob.Outcome.TIMED_OUT_BEFORE_START));
+    }
+
+    @Test
+    public void missingExportObservationIsCommittedError()
+    {
+        Tool tool = new Tool(new Fake());
+        String response = tool.call(confirm(tool.fake)).toString();
+        JsonObject failed = json(tool.refreshAfterExportAwait(preview(), response, false));
+        assertTrue(failed.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$
+        JsonObject completed = json(tool.refreshAfterExportAwait(preview(), response, true));
+        assertEquals("completed", completed.get("exported").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+}
