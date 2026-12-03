@@ -28,7 +28,7 @@ public class AdoptedMappingPlanTest
 
     static Ref ref(String name, String state, UUID link)
     {
-        return new Ref(name, "Configuration", state, link, true); //$NON-NLS-1$
+        return new Ref(name, "Configuration", state, link, true, true); //$NON-NLS-1$
     }
 
     @Test
@@ -64,7 +64,7 @@ public class AdoptedMappingPlanTest
     {
         var plan = AdoptedMappingPlan.build("disable", context(false), //$NON-NLS-1$
             List.of(ref("Language.A", "Checked", ID), new Ref("Configuration", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                "Configuration", "None", null, false)), //$NON-NLS-1$ //$NON-NLS-2$
+                "Configuration", "None", null, false, false)), //$NON-NLS-1$ //$NON-NLS-2$
             Map.of());
         assertEquals("baseUnavailable", plan.rows().get(0).link()); //$NON-NLS-1$
         assertEquals(1, plan.changedCount());
@@ -115,12 +115,44 @@ public class AdoptedMappingPlanTest
         Context changed = new Context("E", ID, "B", "B", ID, true, false); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertNotEquals(plan.contentHash(), AdoptedMappingPlan.build("disable", changed, //$NON-NLS-1$
             List.of(ref), Map.of("Language.A", ID)).contentHash()); //$NON-NLS-1$
-        for (Ref other : List.of(new Ref(ref.fqn(), "Catalog.X", ref.state(), ID, true), //$NON-NLS-1$
+        for (Ref other : List.of(new Ref(ref.fqn(), "Catalog.X", ref.state(), ID, true, true), //$NON-NLS-1$
             ref(ref.fqn(), "None", ID), ref(ref.fqn(), ref.state(), OTHER), //$NON-NLS-1$
-            new Ref(ref.fqn(), ref.owner(), ref.state(), ID, false)))
+            new Ref(ref.fqn(), ref.owner(), ref.state(), ID, false, true),
+            new Ref(ref.fqn(), ref.owner(), ref.state(), ID, true, false)))
         {
             assertNotEquals(plan.contentHash(), AdoptedMappingPlan.build("disable", context(true), //$NON-NLS-1$
                 List.of(other), Map.of("Language.A", ID)).contentHash()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void operationAvailabilityDependsOnTargetStateAndControlFeature()
+    {
+        for (boolean stateAvailable : List.of(false, true))
+        {
+            for (boolean checkedOffered : List.of(false, true))
+            {
+                for (String current : List.of("None", "Checked", //$NON-NLS-1$ //$NON-NLS-2$
+                    "Extended", "Notify")) //$NON-NLS-1$ //$NON-NLS-2$
+                {
+                    Ref ref = new Ref("Language.A", "Configuration", current, ID, //$NON-NLS-1$ //$NON-NLS-2$
+                        stateAvailable, checkedOffered);
+                    var disable = AdoptedMappingPlan.build(AdoptedMappingPlan.DISABLE, context(false),
+                        List.of(ref), Map.of()).rows().get(0);
+                    String disabled = !stateAvailable ? "skip" : AdoptedMappingPlan.NONE.equals(current) //$NON-NLS-1$
+                        ? "unchanged" : "change"; //$NON-NLS-1$ //$NON-NLS-2$
+                    assertEquals(disabled, disable.result());
+                    assertEquals(stateAvailable ? null : "stateNotOffered", disable.reason()); //$NON-NLS-1$
+                    var relink = AdoptedMappingPlan.build(AdoptedMappingPlan.RELINK, context(true),
+                        List.of(ref), Map.of(ref.fqn(), ID)).rows().get(0);
+                    String relinked = !stateAvailable || !checkedOffered ? "skip" //$NON-NLS-1$
+                        : AdoptedMappingPlan.CHECKED.equals(current) ? "unchanged" //$NON-NLS-1$
+                            : "change"; //$NON-NLS-1$
+                    assertEquals(relinked, relink.result());
+                    assertEquals(stateAvailable && checkedOffered ? null : "stateNotOffered", //$NON-NLS-1$
+                        relink.reason());
+                }
+            }
         }
     }
 

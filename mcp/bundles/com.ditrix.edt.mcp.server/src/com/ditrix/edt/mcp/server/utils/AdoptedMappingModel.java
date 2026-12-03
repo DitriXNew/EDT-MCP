@@ -426,16 +426,15 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
                     + "in EDT."); //$NON-NLS-1$
             }
             EStructuralFeature feature = object.eClass().getEStructuralFeature(PROPERTY);
-            EStructuralFeature state = object.getExtension() == null ? null
-                : object.getExtension().eClass().getEStructuralFeature(PROPERTY);
+            EStructuralFeature state = AdoptedPropertyStates.stateFeatures(object).get(PROPERTY);
             Object value = state == null ? MdPropertyState.NONE : object.getExtension().eGet(state);
             MdPropertyState current = value instanceof MdPropertyState held ? held : MdPropertyState.NONE;
             Collection<com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyType> offered =
                 types.getPropertyTypes(object, feature, version);
-            boolean available = state != null && offered != null
+            boolean checkedOffered = offered != null
                 && AdoptedPropertyStates.offered(offered).contains(MdPropertyState.CHECKED);
             Ref previous = refs.putIfAbsent(fqn, new Ref(fqn, fileOwner.apply(object), current.getLiteral(),
-                object.getExtendedConfigurationObject(), available));
+                object.getExtendedConfigurationObject(), state != null, checkedOffered));
             if (previous != null)
             {
                 throw new IllegalStateException("Duplicate adopted FQN '" + fqn //$NON-NLS-1$

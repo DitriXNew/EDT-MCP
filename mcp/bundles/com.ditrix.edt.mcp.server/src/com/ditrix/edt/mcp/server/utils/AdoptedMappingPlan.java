@@ -29,7 +29,8 @@ public record AdoptedMappingPlan(String operation, AdoptedMappingPlan.Context co
     }
 
     /** The raw UUID is retained to detect concurrent edits, even when None hides it on disk. */
-    public record Ref(String fqn, String owner, String state, UUID rawLink, boolean stateOffered)
+    public record Ref(String fqn, String owner, String state, UUID rawLink, boolean stateAvailable,
+        boolean checkedOffered)
     {
     }
 
@@ -84,7 +85,8 @@ public record AdoptedMappingPlan(String operation, AdoptedMappingPlan.Context co
             : effective == null ? "matchedByName" : effective.equals(base) ? "linked" //$NON-NLS-1$ //$NON-NLS-2$
                 : "uuidDiffers"; //$NON-NLS-1$
         String to = DISABLE.equals(operation) ? NONE : CHECKED;
-        String reason = !ref.stateOffered() ? "stateNotOffered" //$NON-NLS-1$
+        boolean offered = ref.stateAvailable() && (DISABLE.equals(operation) || ref.checkedOffered());
+        String reason = !offered ? "stateNotOffered" //$NON-NLS-1$
             : RELINK.equals(operation) && base == null ? "missingInBase" : null; //$NON-NLS-1$
         boolean changes = reason == null && (!to.equals(ref.state())
             || RELINK.equals(operation) && !Objects.equals(ref.rawLink(), base));

@@ -72,7 +72,8 @@ public class AdoptedMappingWriterTest
                 throw new AssertionError("transaction failed"); //$NON-NLS-1$
             }
             int index = refs.indexOf(row.ref());
-            refs.set(index, new Ref(row.ref().fqn(), row.ref().owner(), row.to(), ID, true));
+            refs.set(index, new Ref(row.ref().fqn(), row.ref().owner(), row.to(), ID,
+                row.ref().stateAvailable(), row.ref().checkedOffered()));
         }
     }
 
@@ -86,6 +87,35 @@ public class AdoptedMappingWriterTest
         assertEquals(2, fake.attempts);
         AdoptedMappingWriter.verify(plan, fake::plan);
         assertEquals(0, fake.plan().changedCount());
+    }
+
+    @Test
+    public void disableWritesAndVerifiesWithoutOfferedChecked()
+    {
+        Fake fake = new Fake();
+        fake.refs.replaceAll(ref -> new Ref(ref.fqn(), ref.owner(), ref.state(), ref.rawLink(), true, false));
+        AdoptedMappingPlan plan = fake.plan();
+        assertEquals(2, plan.changedCount());
+        AdoptedMappingWriter.apply(fake, plan);
+        assertEquals(2, fake.attempts);
+        AdoptedMappingWriter.verify(plan, fake::plan);
+        assertEquals(0, fake.plan().changedCount());
+        assertTrue(fake.refs.stream().noneMatch(Ref::checkedOffered));
+    }
+
+    @Test
+    public void losingControlFeatureOrCheckedOfferInvalidatesPreviewBeforeAnyWrite()
+    {
+        for (boolean loseFeature : List.of(false, true))
+        {
+            Fake fake = new Fake();
+            AdoptedMappingPlan plan = fake.plan();
+            Ref last = fake.refs.get(1);
+            fake.refs.set(1, new Ref(last.fqn(), last.owner(), last.state(), last.rawLink(),
+                !loseFeature, loseFeature));
+            assertThrows(IllegalStateException.class, () -> AdoptedMappingWriter.apply(fake, plan));
+            assertEquals(0, fake.attempts);
+        }
     }
 
     @Test

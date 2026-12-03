@@ -34,7 +34,7 @@ public class SetExtensionObjectMappingToolTest
     {
         List<String> events = new ArrayList<>();
         List<Ref> refs = List.of(new Ref("Language.A", "Configuration", //$NON-NLS-1$ //$NON-NLS-2$
-            "Checked", ID, true)); //$NON-NLS-1$
+            "Checked", ID, true, true)); //$NON-NLS-1$
         Context context = new Context("E", ID, "B", "B", ID, true, true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         String operation = "disable"; //$NON-NLS-1$
         String failAt;
@@ -102,7 +102,7 @@ public class SetExtensionObjectMappingToolTest
                     if (drift)
                     {
                         refs = List.of(new Ref("Language.A", "Configuration", //$NON-NLS-1$ //$NON-NLS-2$
-                            "None", ID, true)); //$NON-NLS-1$
+                            "None", ID, true, true)); //$NON-NLS-1$
                     }
                     return current();
                 }
@@ -111,7 +111,8 @@ public class SetExtensionObjectMappingToolTest
                 public void apply(AdoptedMappingPlan.Row row)
                 {
                     writes++;
-                    refs = List.of(new Ref(row.ref().fqn(), row.ref().owner(), row.to(), row.baseUuid(), true));
+                    refs = List.of(new Ref(row.ref().fqn(), row.ref().owner(), row.to(), row.baseUuid(),
+                        row.ref().stateAvailable(), row.ref().checkedOffered()));
                 }
             }, plan);
         }
@@ -423,7 +424,7 @@ public class SetExtensionObjectMappingToolTest
         for (int i = 0; i <= AdoptedMappingPlan.CHANGE_LIMIT; i++)
         {
             many.add(new Ref("Language.L" + i, "Configuration", "Checked", ID, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                true));
+                true, true));
         }
         fake.refs = many;
         refusal(new Tool(fake).call(preview()), fake, "5001"); //$NON-NLS-1$
@@ -434,10 +435,45 @@ public class SetExtensionObjectMappingToolTest
     {
         Fake fake = new Fake();
         fake.refs = List.of(new Ref("Language.A", "Configuration", "None", ID, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            true));
+            true, true));
         var params = confirm(fake);
         params.put("expectedHash", "foreign"); //$NON-NLS-1$ //$NON-NLS-2$
         refusal(new Tool(fake).call(params), fake, "plan changed"); //$NON-NLS-1$
+    }
+
+    @Test
+    public void disableWithoutOfferedCheckedPreviewsWritesAndBecomesUnchanged()
+    {
+        Fake fake = new Fake();
+        fake.refs = List.of(new Ref("Language.A", "Configuration", //$NON-NLS-1$ //$NON-NLS-2$
+            "Checked", ID, true, false)); //$NON-NLS-1$
+        Tool tool = new Tool(fake);
+        JsonObject preview = tool.call(preview());
+        assertEquals("preview", preview.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, preview.getAsJsonObject("totals").get("change").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(0, fake.writes);
+        assertEquals("changed", tool.call(confirm(fake)).get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, fake.writes);
+        assertEquals("unchanged", tool.call(confirm(fake)).get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, fake.writes);
+        assertFalse(fake.refs.get(0).checkedOffered());
+    }
+
+    @Test
+    public void relinkWithoutOfferedCheckedSkipsEvenAnExistingMatchingMapping()
+    {
+        Fake fake = new Fake();
+        fake.operation = AdoptedMappingPlan.RELINK;
+        fake.refs = List.of(new Ref("Language.A", "Configuration", //$NON-NLS-1$ //$NON-NLS-2$
+            "Checked", ID, true, false)); //$NON-NLS-1$
+        var params = confirm(fake);
+        params.put("operation", AdoptedMappingPlan.RELINK); //$NON-NLS-1$
+        JsonObject result = new Tool(fake).call(params);
+        assertEquals("unchanged", result.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, result.getAsJsonObject("skipped").get("stateNotOffered") //$NON-NLS-1$ //$NON-NLS-2$
+            .getAsInt());
+        assertEquals(0, fake.writes);
+        assertFalse(fake.events.contains("export")); //$NON-NLS-1$
     }
 
     @Test

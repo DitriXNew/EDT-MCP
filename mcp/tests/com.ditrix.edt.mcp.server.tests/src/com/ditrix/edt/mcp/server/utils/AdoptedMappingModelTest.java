@@ -140,7 +140,7 @@ public class AdoptedMappingModelTest
     }
 
     @Test
-    public void unavailableStatesAreKeptAsExplicitSkips()
+    public void emptyOfferedTypesKeepTheControlStateAvailableForDisable()
     {
         fixture();
         IMdPropertyTypeProvider provider = mock(IMdPropertyTypeProvider.class);
@@ -148,7 +148,8 @@ public class AdoptedMappingModelTest
         when(provider.getPropertyTypes(any(), any(), any())).thenReturn(values);
         var snapshot = AdoptedMappingModel.snapshot(root, List.of(), provider, Version.V8_3_27,
             object -> "Configuration"); //$NON-NLS-1$
-        assertTrue(snapshot.refs().stream().noneMatch(AdoptedMappingPlan.Ref::stateOffered));
+        assertTrue(snapshot.refs().stream().allMatch(AdoptedMappingPlan.Ref::stateAvailable));
+        assertTrue(snapshot.refs().stream().noneMatch(AdoptedMappingPlan.Ref::checkedOffered));
     }
     private static void guard(Runnable check, String value, String next)
     {
@@ -308,7 +309,7 @@ public class AdoptedMappingModelTest
         ambiguous("Catalog.Товары", "Товары", "товары"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         ambiguous("Справочник.ТОВАРЫ", catalog.getUuid().toString(), duplicate.getUuid().toString()); //$NON-NLS-1$
         var ref = new AdoptedMappingPlan.Ref("Catalog.Товары", "Catalog.Товары", //$NON-NLS-1$ //$NON-NLS-2$
-            "Checked", UUID.randomUUID(), true); //$NON-NLS-1$
+            "Checked", UUID.randomUUID(), true, true); //$NON-NLS-1$
         assertThrows(MetadataNodeResolver.AmbiguousAddressException.class,
             () -> AdoptedMappingModel.indexBase(root, List.of(ref)));
     }
