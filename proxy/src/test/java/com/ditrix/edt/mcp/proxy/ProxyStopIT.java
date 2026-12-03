@@ -152,6 +152,32 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
     }
 
     /**
+     * As above, when the EDT's answer to that handshake is arriving: its headers are in, and the proxy reads its body.
+     * The stop is still the stop, not an EDT that stopped responding: told so, and no rescan.
+     */
+    @Test
+    public void aRequestOfAnotherMethodWhoseHandshakeAnswerIsArrivingWhenTheProxyStopsIsToldNothingOfACall()
+        throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        int scans = proxy.registry().scanCount();
+        try (FakeBackend.RequestGate onA = backendA.holdInitializeBodies();
+            FakeBackend.RequestGate onB = backendB.holdInitializeBodies())
+        {
+            CompletableFuture<HttpResponse<String>> request =
+                client.sendAsync(McpTestClient.requestMessage("9", "resources/list", null)); //$NON-NLS-1$ //$NON-NLS-2$
+            Poller.waitUntil("the proxy reads the body of the EDT's answer to the handshake", //$NON-NLS-1$
+                () -> aThreadRuns(Backend.class, "readResponse", Backend.class, "handshake")); //$NON-NLS-1$ //$NON-NLS-2$
+
+            proxy.stop();
+
+            assertToldNothingOfACall(request.get(5, TimeUnit.SECONDS), Backend.PROXY_STOPPING);
+        }
+        assertEquals("a stop says nothing about the EDT: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
+    }
+
+    /**
      * A request of another method its EDT has when the proxy stops is told it was sent and its outcome is unknown,
      * naming that EDT, in a JSON-RPC error - nothing of a tool that writes or of the history of calls: it runs no tool.
      */
@@ -342,6 +368,38 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         }
     }
 
+    /**
+     * As above, when the first EDT's listing is arriving: its headers are in, and the proxy reads its body. The stop
+     * is still the stop, not an EDT that failed: every EDT is named with it, and nothing is rescanned.
+     */
+    @Test
+    public void aProjectListingTheProxyStopsUnderWhileAnEdtsListingArrivesNamesEveryEdtWithTheStop() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        int scans = proxy.registry().scanCount();
+        try (FakeBackend.RequestGate onA = backendA.holdListingBodies();
+            FakeBackend.RequestGate onB = backendB.holdListingBodies())
+        {
+            CompletableFuture<HttpResponse<String>> listing = client.sendAsync(McpTestClient.toolCallRequest("10", //$NON-NLS-1$
+                ProjectRouter.TOOL_LIST_PROJECTS, new com.google.gson.JsonObject()));
+            Poller.waitUntil("the proxy reads the body of an EDT's listing", //$NON-NLS-1$
+                () -> aThreadRuns(Backend.class, "readResponse", McpProxyHandler.class, "handleFanOut")); //$NON-NLS-1$ //$NON-NLS-2$
+
+            proxy.stop();
+
+            String body = listing.get(5, TimeUnit.SECONDS).body();
+            assertTrue("it names the EDT at :" + backendA.getPort() + ": " + body, //$NON-NLS-1$ //$NON-NLS-2$
+                body.contains(Backend.label(backendA.getPort())));
+            assertTrue("it names the EDT at :" + backendB.getPort() + ": " + body, //$NON-NLS-1$ //$NON-NLS-2$
+                body.contains(Backend.label(backendB.getPort())));
+            assertTrue("it says why: " + body, body.contains(Backend.PROXY_STOPPING)); //$NON-NLS-1$
+            assertFalse("the EDT did not fail - the proxy stopped reading: " + body, //$NON-NLS-1$
+                body.contains(InterruptedException.class.getName()));
+        }
+        assertEquals("a stop says nothing about the EDT: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
+    }
+
     @Test
     public void aProjectListingTheProxyStopsUnderBeforeItsFirstEdtAnsweredTheHandshakeNamesEveryEdt() throws Exception
     {
@@ -431,9 +489,28 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
     /** @return whether some thread is inside that method of the proxy's handler now */
     private static boolean aThreadRuns(String method)
     {
-        return Thread.getAllStackTraces().values().stream().flatMap(java.util.Arrays::stream)
-            .anyMatch(frame -> frame.getClassName().equals(McpProxyHandler.class.getName())
-                && frame.getMethodName().equals(method));
+        return aThreadRuns(McpProxyHandler.class, method);
+    }
+
+    /**
+     * @param typesAndMethods pairs of a class of the proxy and a method of it
+     * @return whether some thread is inside every one of those methods now
+     */
+    private static boolean aThreadRuns(Object... typesAndMethods)
+    {
+        return Thread.getAllStackTraces().values().stream().anyMatch(stack -> {
+            for (int i = 0; i < typesAndMethods.length; i += 2)
+            {
+                String type = ((Class<?>) typesAndMethods[i]).getName();
+                Object method = typesAndMethods[i + 1];
+                if (java.util.Arrays.stream(stack).noneMatch(
+                    frame -> frame.getClassName().equals(type) && frame.getMethodName().equals(method)))
+                {
+                    return false;
+                }
+            }
+            return true;
+        });
     }
 
     /**

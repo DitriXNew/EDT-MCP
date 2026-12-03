@@ -1615,7 +1615,7 @@ public final class Backend
     }
 
     /** Reads and decodes the answer to {@link #listingRequest()}. */
-    private ProjectListing readListing(HttpResponse<InputStream> response) throws IOException
+    private ProjectListing readListing(HttpResponse<InputStream> response) throws IOException, InterruptedException
     {
         return ProjectListing.decode(response.statusCode(), readResponse(response, ProjectRouter.TOOL_LIST_PROJECTS));
     }
@@ -1700,13 +1700,28 @@ public final class Backend
      *
      * @param what what the response answers, for the failure message
      * @throws ResponseTooLargeException when it is larger than the cap
+     * @throws InterruptedException when the read was interrupted - the proxy stops: the interrupt stays set
      */
-    private String readResponse(HttpResponse<InputStream> response, String what) throws IOException
+    private String readResponse(HttpResponse<InputStream> response, String what)
+        throws IOException, InterruptedException
     {
         String body;
         try (InputStream in = response.body())
         {
             body = McpProxyHandler.readBounded(in);
+        }
+        catch (IOException e)
+        {
+            if (e.getCause() instanceof InterruptedException || Thread.currentThread().isInterrupted())
+            {
+                // The proxy stopping (ProxyServer.stop), not the EDT failing: thrown as the interrupt it is, which
+                // every caller answers as a stop - no rescan, and no EDT blamed.
+                Thread.currentThread().interrupt();
+                InterruptedException stop = new InterruptedException(e.getMessage());
+                stop.initCause(e);
+                throw stop;
+            }
+            throw e;
         }
         if (body == null)
         {

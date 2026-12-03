@@ -495,6 +495,29 @@ public final class FakeBackend
         return gate;
     }
 
+    private volatile RequestGate initializeBodyGate;
+    private volatile RequestGate listingBodyGate;
+
+    /**
+     * Holds every answer to {@code initialize} after its headers and all of its body but the last byte, until the
+     * returned gate is closed: a handshake whose answer stalls under way. {@link RequestGate#entered} opens once
+     * those bytes are flushed.
+     */
+    RequestGate holdInitializeBodies()
+    {
+        RequestGate gate = new RequestGate();
+        initializeBodyGate = gate;
+        return gate;
+    }
+
+    /** As {@link #holdInitializeBodies()}, for every project listing ({@code tools/call list_projects}) it answers. */
+    RequestGate holdListingBodies()
+    {
+        RequestGate gate = new RequestGate();
+        listingBodyGate = gate;
+        return gate;
+    }
+
     /**
      * Delays every {@code tools/call list_projects} response by the given number of
      * milliseconds (0 = no delay, the default) before answering - simulates a backend that
@@ -741,7 +764,8 @@ public final class FakeBackend
                         acceptsSse);
                     return;
                 }
-                sendFramed(exchange, JsonRpc.result(paddedInitializeResult(), JsonRpc.answerableId(id)), acceptsSse);
+                sendFramed(exchange, JsonRpc.result(paddedInitializeResult(), JsonRpc.answerableId(id)), acceptsSse,
+                    initializeBodyGate);
                 return;
             }
 
@@ -858,7 +882,7 @@ public final class FakeBackend
             {
                 callback.run();
             }
-            sendFramed(exchange, JsonRpc.result(listed, JsonRpc.answerableId(id)), acceptsSse);
+            sendFramed(exchange, JsonRpc.result(listed, JsonRpc.answerableId(id)), acceptsSse, listingBodyGate);
             return;
         }
         if (TOOL_WAIT_FOR_CANCEL.equals(toolName))
@@ -1325,6 +1349,28 @@ public final class FakeBackend
         else
         {
             sendPlain(exchange, 200, McpWire.APPLICATION_JSON, json);
+        }
+    }
+
+    /** As {@link #sendFramed(HttpExchange, String, boolean)}; a gate holds the body before its last byte. */
+    private static void sendFramed(HttpExchange exchange, String json, boolean sse, RequestGate bodyGate)
+        throws IOException
+    {
+        if (bodyGate == null)
+        {
+            sendFramed(exchange, json, sse);
+            return;
+        }
+        byte[] bytes = (sse ? SseBody.sseEvent(1, json) : json).getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add(McpWire.HEADER_CONTENT_TYPE, sse ? McpWire.TEXT_EVENT_STREAM
+            : McpWire.APPLICATION_JSON);
+        exchange.sendResponseHeaders(200, bytes.length);
+        try (OutputStream os = exchange.getResponseBody())
+        {
+            os.write(bytes, 0, bytes.length - 1);
+            os.flush();
+            holdAt(bodyGate);
+            os.write(bytes, bytes.length - 1, 1);
         }
     }
 
