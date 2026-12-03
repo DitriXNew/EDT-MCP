@@ -16,8 +16,11 @@ import java.util.function.Function;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EAttribute;
+import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.EStructuralFeature;
+import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 
 import com._1c.g5.v8.bm.core.BmUriUtil;
@@ -89,7 +92,7 @@ public final class MetadataSetReferences
                     for (int i = 0; i < list.size(); i++)
                     {
                         EObject want = links.counterpart(originals.get(i), reference);
-                        if (want != null && list.get(i) != want)
+                        if (want != null && !same(list.get(i), want))
                         {
                             list.set(i, want);
                             changed++;
@@ -99,7 +102,7 @@ public final class MetadataSetReferences
                 else
                 {
                     EObject want = links.counterpart(before, reference);
-                    if (want != null && after != want)
+                    if (want != null && !same(after, want))
                     {
                         pair.copy.eSet(reference, want);
                         changed++;
@@ -131,6 +134,7 @@ public final class MetadataSetReferences
     private static final class Links
     {
         final Map<String, String> tops;
+        final Map<String, Member> byTop = new LinkedHashMap<>();
         final Map<EObject, EObject> sourceToClone = new IdentityHashMap<>();
         final List<Pair> pairs = new ArrayList<>();
         final Map<EObject, Boolean> originalNodes = new IdentityHashMap<>();
@@ -149,6 +153,7 @@ public final class MetadataSetReferences
             this.resolve = resolve;
             for (Member member : members)
             {
+                byTop.put(member.sourceTop(), member);
                 Map<String, EObject> originals = MetadataClonePlan.graph(member.source());
                 Map<String, EObject> copies = MetadataClonePlan.graph(member.copy());
                 for (Map.Entry<String, EObject> entry : originals.entrySet())
@@ -201,6 +206,14 @@ public final class MetadataSetReferences
                 String newTop = tops.get(setTop) + renamedTail(top.substring(setTop.length()), rename);
                 counterpart = resolve.apply(address(targetNamespace, newTop, path));
             }
+            if (counterpart == null && top.equals(setTop) && path != null
+                && derivedPath(byTop.get(setTop).copy(), path))
+            {
+                // An element EDT derives from the object (standard attributes, standard tabular sections,
+                // characteristics, the fields of produced types) exists in the clone only after the transaction
+                // computes it. Its address is the source address with the new top name, as EDT leaves its own.
+                counterpart = derivedProxy(target.eClass(), address(targetNamespace, tops.get(setTop), path));
+            }
             if (counterpart == null || !reference.getEReferenceType().isInstance(counterpart))
             {
                 throw new IllegalStateException("The clone of '" + top + (path == null ? "" : "#" + path)
@@ -209,6 +222,47 @@ public final class MetadataSetReferences
             }
             return counterpart;
         }
+    }
+
+    /** Whether the first step of {@code path} is a derived or transient feature of the clone's class. */
+    private static boolean derivedPath(EObject copyTop, String path)
+    {
+        String step = path.startsWith("/") ? path.substring(1) : path;
+        int end = step.length();
+        for (int i = 0; i < step.length(); i++)
+        {
+            char c = step.charAt(i);
+            if (c == ':' || c == '/' || c == '.')
+            {
+                end = i;
+                break;
+            }
+        }
+        EStructuralFeature feature = copyTop.eClass().getEStructuralFeature(step.substring(0, end));
+        return feature != null && (feature.isDerived() || feature.isTransient());
+    }
+
+    private static EObject derivedProxy(EClass type, URI uri)
+    {
+        EObject proxy = EcoreUtil.create(type);
+        ((InternalEObject)proxy).eSetProxyURI(uri);
+        return proxy;
+    }
+
+    /** The same object, or two addresses of one object (a derived element is a proxy until it is computed). */
+    private static boolean same(Object current, EObject want)
+    {
+        if (current == want)
+        {
+            return true;
+        }
+        if (!(current instanceof EObject node) || !(node.eIsProxy() || want.eIsProxy()))
+        {
+            return false;
+        }
+        URI left = EcoreUtil.getURI(node);
+        URI right = EcoreUtil.getURI(want);
+        return left != null && right != null && left.equals(right);
     }
 
     /**
@@ -335,7 +389,7 @@ public final class MetadataSetReferences
                 boolean stale;
                 if (want != null)
                 {
-                    stale = target != want;
+                    stale = !same(target, want);
                 }
                 else
                 {

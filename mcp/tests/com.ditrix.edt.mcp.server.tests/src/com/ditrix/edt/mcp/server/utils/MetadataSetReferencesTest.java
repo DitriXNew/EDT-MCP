@@ -294,6 +294,56 @@ public class MetadataSetReferencesTest
             MetadataSetReferences.sourceTops(new Fixture().members()));
     }
 
+    /** The code field is derived by EDT: the clone has no object for it until the transaction computes it. */
+    @Test
+    public void aStandardAttributeOfAMemberGetsTheAddressOfTheSameAttributeOfItsClone()
+    {
+        Fixture fixture = new Fixture();
+        String code = "/fields:StandardAttribute:Code";
+        fixture.sourceA.getInputByString().add(derived(top(SRC, "Catalog.set_A"), code));
+        fixture.cloneA.getInputByString().add(derived(top(DST, "Catalog.set_A"), code));
+        fixture.sourceB.getInputByString().add(derived(top(SRC, "Catalog.set_B"), code));
+        fixture.cloneB.getInputByString().add(derived(top(DST, "Catalog.tests_B"), code));
+        fixture.retarget();
+        fixture.validate();
+        assertEquals(member(DST, "Catalog.tests_A", code),
+            ((InternalEObject)fixture.cloneA.getInputByString().get(0)).eProxyURI());
+        assertEquals("A reference that EDT already redirected stays", member(DST, "Catalog.tests_B", code),
+            ((InternalEObject)fixture.cloneB.getInputByString().get(0)).eProxyURI());
+        assertEquals("A second run finds nothing left to move", 0, fixture.retarget());
+    }
+
+    @Test
+    public void aStandardTabularSectionFieldOfAnotherMemberIsMappedToItsClone()
+    {
+        Fixture fixture = new Fixture();
+        String path = "/fields:StandardTabularSection:Owners/fields:Owner";
+        fixture.sourceA.getDataLockFields().add(derived(top(SRC, "Catalog.set_B"), path));
+        fixture.cloneA.getDataLockFields().add(derived(top(DST, "Catalog.set_B"), path));
+        fixture.retarget();
+        fixture.validate();
+        assertEquals(member(DST, "Catalog.tests_B", path),
+            ((InternalEObject)fixture.cloneA.getDataLockFields().get(0)).eProxyURI());
+    }
+
+    @Test
+    public void aDerivedElementOfAnObjectOutsideTheSetIsNotTouched()
+    {
+        Fixture fixture = new Fixture();
+        String code = "/fields:StandardAttribute:Code";
+        fixture.sourceA.getInputByString().add(derived(top(SRC, "Catalog.Other"), code));
+        fixture.cloneA.getInputByString().add(derived(top(DST, "Catalog.Other"), code));
+        fixture.retarget();
+        assertEquals(member(DST, "Catalog.Other", code),
+            ((InternalEObject)fixture.cloneA.getInputByString().get(0)).eProxyURI());
+    }
+
+    private static com._1c.g5.v8.dt.mcore.Field derived(URI top, String path)
+    {
+        return proxy(McorePackage.Literals.FIELD,
+            member(BmUriUtil.extractNamespace(top), BmUriUtil.extractTopObjectFqn(top), path));
+    }
+
     private static Catalog catalog(String name, String attributeName)
     {
         Catalog result = MdClassFactory.eINSTANCE.createCatalog();

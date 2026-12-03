@@ -31,13 +31,13 @@ _RU_METHOD = "Метод"                                        # Metod
 
 
 # ----------------------------------------------------------------------------- helpers
-def _set(**arguments):
-    return call("clone_metadata_set", {"projectName": PROJECT, "targetProjectName": TESTS_PROJECT, **arguments})
+def _set(_from=PROJECT, _to=TESTS_PROJECT, **arguments):
+    return call("clone_metadata_set", {"projectName": _from, "targetProjectName": _to, **arguments})
 
 
-def _seed(*steps):
+def _seed(*steps, project=PROJECT):
     for tool, arguments, ctx in steps:
-        assert_ok(call(tool, {"projectName": PROJECT, **arguments}), ctx)
+        assert_ok(call(tool, {"projectName": project, **arguments}), ctx)
     wait_for_project_ready()
 
 
@@ -123,11 +123,11 @@ def _prefixed_tokens(text, frm=FROM):
     return found
 
 
-def _preview(settle=True, **arguments):
+def _preview(settle=True, _from=PROJECT, _to=TESTS_PROJECT, **arguments):
     """A successful preview; with settle, one the destination's files and the hash hold still for 10 s on (the
     extension's model may change once more right after a seed, and the hash rightly refuses a confirm across it)."""
     def take():
-        result = _set(**arguments)
+        result = _set(_from, _to, **arguments)
         assert_ok(result, "clone_metadata_set preview")
         data = result.structured
         assert isinstance(data, dict) and data.get("success") is True and data["action"] == "preview", data
@@ -147,13 +147,13 @@ def _preview(settle=True, **arguments):
         previous = current
 
 
-def _apply(preview, **arguments):
-    result = _set(**arguments, confirm=True, expectedHash=preview["contentHash"])
+def _apply(preview, _from=PROJECT, _to=TESTS_PROJECT, **arguments):
+    result = _set(_from, _to, **arguments, confirm=True, expectedHash=preview["contentHash"])
     assert_ok(result, "clone_metadata_set apply")
     data = result.structured
     assert data["action"] == "cloned" and data["persisted"] is True, data
-    assert data["writtenProjects"] == [TESTS_PROJECT], "only the destination is written: %r" % data
-    assert data["targetProjectName"] == TESTS_PROJECT, data
+    assert data["writtenProjects"] == [_to], "only the destination is written: %r" % data
+    assert data["targetProjectName"] == _to, data
     assert data["resources"] and all(row["verified"] for row in data["resources"]), data
     return data
 
@@ -262,13 +262,22 @@ def test_clone_set_of_a_mutual_pair_with_code_form_role_and_job():
         assert preview["renames"]["moduleFiles"] == 2, preview["renames"]
         assert preview["renames"]["moduleTokens"] == sum(expected_tokens.values()), preview["renames"]
         assert preview["renames"]["memberNames"] > 0 and preview["renames"]["modelStrings"] > 0, preview["renames"]
-        # The one prefixed token that belongs to no object or member of the set is listed, at its lines.
+        # The prefixed tokens that belong to no object or member of the set are listed, at their lines: the
+        # template/function name E2ESet_Missing and the form module's own procedure E2ESet_Fill (a procedure is
+        # code, not metadata, so the plan rewrites it and reports it as a name nothing in the set defines).
         unmatched = preview["unmatchedPrefixedNames"]
-        assert {row["name"] for row in unmatched} == {"E2ESet_Missing"}, unmatched
+        assert {row["name"] for row in unmatched} == {"E2ESet_Missing", "E2ESet_Fill"}, unmatched
+        by_name = {}
+        for row in unmatched:
+            by_name.setdefault(row["name"], []).append(row)
         assert all(row["newName"] == "tests_Missing" and row["file"].endswith("E2ESet_Util/Module.bsl")
-                   for row in unmatched), unmatched
-        assert sorted(row["line"] for row in unmatched) == sorted(
+                   for row in by_name["E2ESet_Missing"]), unmatched
+        assert all(row["newName"] == "tests_Fill" and row["file"].endswith("E2ESet_ItemForm/Module.bsl")
+                   for row in by_name["E2ESet_Fill"]), unmatched
+        assert sorted(row["line"] for row in by_name["E2ESet_Missing"]) == sorted(
             line for token, line in _prefixed_tokens(util_source) if token == "E2ESet_Missing"), unmatched
+        assert sorted(row["line"] for row in by_name["E2ESet_Fill"]) == sorted(
+            line for token, line in _prefixed_tokens(form_source) if token == "E2ESet_Fill"), unmatched
         assert not preview.get("unmatchedTruncated"), preview
 
         data = _apply(preview, **scope)
@@ -345,28 +354,52 @@ def test_clone_set_with_a_cyrillic_prefix_and_lowercase_code():
     _restoring_extension("a Cyrillic set clone", body)
 
 
+_PAIR_A = "tests_PairA"
+_PAIR_B = "tests_PairB"
+
+
+def _extension_pair_seeds():
+    """Two own objects of the EXTENSION that reference each other. Their names are free in its base, so they can
+    be cloned into the base unchanged (a clone into the extension with the same names would repeat the base's)."""
+    steps = []
+    for name, other in ((_PAIR_A, _PAIR_B), (_PAIR_B, _PAIR_A)):
+        steps += [_create("Catalog." + name), _create("Catalog.%s.Attribute.Ref" % name),
+                  _ref_type("Catalog.%s.Attribute.Ref" % name, "Catalog." + other, name + " references " + other)]
+    return steps
+
+
+def _base_xml(path):
+    return ET.fromstring(read_fixture_file(PROJECT_REL, path))
+
+
 @e2e_test(tool="clone_metadata_set", kind="write-metadata")
 def test_clone_set_without_prefixes_keeps_the_names():
-    """Without a prefix pair the set is cloned as it is: the mutual pair arrives whole, names unchanged
-    (E2ESet_ is not the extension's tests_ prefix, so the answer warns about it)."""
+    """Without a prefix pair the set is cloned as it is: a mutual pair of the extension's own objects arrives whole
+    in the base configuration, names unchanged (the destination must not hold the names: a clone of the base's
+    objects into its own extension would repeat them, which another test refuses)."""
     def body():
-        _seed(*_pair_seeds())
+        _seed(*_extension_pair_seeds(), project=TESTS_PROJECT)
         settle_or_fail("the plain set clone")
-        source_before = _source_state()
-        scope = {"fqns": ["Catalog.E2ESet_B", "Catalog.E2ESet_A"]}
-        preview = _preview(**scope)
+        extension_before = _ext_state()
+        scope = {"fqns": ["Catalog." + _PAIR_B, "Catalog." + _PAIR_A]}
+        preview = _preview(_from=TESTS_PROJECT, _to=PROJECT, **scope)
         assert not any(row["renamed"] for row in preview["objects"]), preview["objects"]
         assert preview["renames"]["moduleTokens"] == 0, preview["renames"]
-        data = _apply(preview, **scope)
-        assert {row["fqn"] for row in data["objects"]} == {"Catalog.E2ESet_A", "Catalog.E2ESet_B"}, data["objects"]
-        _assert_source_unchanged(source_before, "the plain clone must not touch the source project")
-        assert _ext_xml("src/Catalogs/E2ESet_A/E2ESet_A.mdo").find("attributes").findtext("type/types") == \
-            "CatalogRef.E2ESet_B"
-        assert _ext_xml("src/Catalogs/E2ESet_B/E2ESet_B.mdo").find("attributes").findtext("type/types") == \
-            "CatalogRef.E2ESet_A"
-        assert _ext_registered("catalogs", "Catalog.E2ESet_A") and _ext_registered("catalogs", "Catalog.E2ESet_B")
-        assert_contains(_ext_details("Catalog.E2ESet_A.Attribute.RefB"), "CatalogRef.E2ESet_B",
-                        "the link between the unrenamed clones")
+        assert preview["targetProjectName"] == PROJECT, preview
+        data = _apply(preview, _from=TESTS_PROJECT, _to=PROJECT, **scope)
+        assert {row["fqn"] for row in data["objects"]} == {"Catalog." + _PAIR_A, "Catalog." + _PAIR_B}, data["objects"]
+        assert _ext_state() == extension_before, "the clone out of the extension must not touch it"
+        for name, other in ((_PAIR_A, _PAIR_B), (_PAIR_B, _PAIR_A)):
+            root = _base_xml("src/Catalogs/%s/%s.mdo" % (name, name))
+            assert root.findtext("name") == name
+            assert root.find("objectBelonging") is None, "a plain object of the base, not an own one of the extension"
+            assert root.find("attributes").findtext("type/types") == "CatalogRef." + other
+            configuration = [node.text for node in _base_xml(_EXT_CONFIGURATION).findall("catalogs")]
+            assert "Catalog." + name in configuration, name + " is not registered in the base's Configuration.mdo"
+        details = call("get_metadata_details", {"projectName": PROJECT,
+                                                "objectFqns": ["Catalog.%s.Attribute.Ref" % _PAIR_A], "full": True})
+        assert_ok(details, "read back from the base model")
+        assert_contains(details.text, "CatalogRef." + _PAIR_B, "the link between the unrenamed clones")
     _restoring_extension("a set clone without a rename", body)
 
 
@@ -392,18 +425,33 @@ def test_clone_set_with_an_empty_common_picture():
 @e2e_test(tool="clone_metadata_set", kind="write-metadata")
 def test_clone_set_refuses_without_a_member_of_a_mutual_pair():
     """A references B and B references A: either alone is refused and names the missing object, the
-    structured fields say which source object to add, and nothing is written in either project."""
-    _seed(*_pair_seeds())
-    settle_or_fail("the missing member refusal")
-    for present, missing in (("Catalog.E2ESet_A", "Catalog.E2ESet_B"), ("Catalog.E2ESet_B", "Catalog.E2ESet_A")):
-        for with_prefixes in (True, False):
-            arguments = {"fqns": [present]}
-            if with_prefixes:
-                arguments.update(fromPrefix=FROM, toPrefix=TO)
-            ctx = "the set without " + missing + (" with" if with_prefixes else " without") + " prefixes"
-            result = _refused(arguments, names=[missing, TESTS_PROJECT], suggests=["fqns", "preview again"], ctx=ctx)
+    structured fields say which source object to add, and nothing is written in either project. Once with a
+    prefix swap (configuration -> extension) and once without (the extension's own pair -> the base), because
+    a clone into the extension that keeps the names is refused earlier, as a repeat of the base's names."""
+    def body():
+        _seed(*_pair_seeds())
+        _seed(*_extension_pair_seeds(), project=TESTS_PROJECT)
+        settle_or_fail("the missing member refusal")
+        cases = [
+            (PROJECT, TESTS_PROJECT, {"fromPrefix": FROM, "toPrefix": TO}, "Catalog.E2ESet_A", "Catalog.E2ESet_B",
+             "with prefixes"),
+            (PROJECT, TESTS_PROJECT, {"fromPrefix": FROM, "toPrefix": TO}, "Catalog.E2ESet_B", "Catalog.E2ESet_A",
+             "with prefixes"),
+            (TESTS_PROJECT, PROJECT, {}, "Catalog." + _PAIR_A, "Catalog." + _PAIR_B, "without prefixes"),
+            (TESTS_PROJECT, PROJECT, {}, "Catalog." + _PAIR_B, "Catalog." + _PAIR_A, "without prefixes"),
+        ]
+        for source, target, swap, present, missing, how in cases:
+            ctx = "the set without %s %s" % (missing, how)
+            source_before = _source_state()
+            extension_before = _ext_state()
+            result = _set(source, target, fqns=[present], **swap)
+            message = assert_error(result, ctx)
+            assert_error_quality(message, names=[missing, target], suggests=["fqns", "preview again"], ctx=ctx)
+            assert _ext_state() == extension_before, ctx + " writes nothing in the extension"
+            _assert_source_unchanged(source_before, ctx + " writes nothing in the base configuration")
             assert result.structured["missingReferences"] == [missing], result.structured
             assert result.structured["addToSet"] == [missing], result.structured
+    _restoring_extension("a missing member refusal", body)
 
 
 @e2e_test(tool="clone_metadata_set", kind="write-metadata")
