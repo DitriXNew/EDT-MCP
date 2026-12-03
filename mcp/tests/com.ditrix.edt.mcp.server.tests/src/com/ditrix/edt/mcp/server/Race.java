@@ -8,7 +8,11 @@ package com.ditrix.edt.mcp.server;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+
+import com.ditrix.edt.mcp.server.utils.DaemonThreads;
 
 /**
  * The two-thread race of the tests: two steps that start together, released by one barrier, as often as
@@ -18,6 +22,12 @@ public final class Race
 {
     /** How many rounds a race test runs. */
     public static final int RACES = 20_000;
+
+    /**
+     * The threads the steps run on, of their own: in the common pool a task another test left blocked takes a thread
+     * the second step then waits for, and the round fails at its barrier.
+     */
+    public static final ExecutorService STEPS = Executors.newCachedThreadPool(DaemonThreads.numbered("test-race")); //$NON-NLS-1$
 
     private Race()
     {
@@ -39,8 +49,8 @@ public final class Race
     public static <A, B> Both<A, B> run(Callable<A> first, Callable<B> second) throws Exception
     {
         CyclicBarrier go = new CyclicBarrier(2);
-        CompletableFuture<A> a = CompletableFuture.supplyAsync(() -> step(go, first));
-        CompletableFuture<B> b = CompletableFuture.supplyAsync(() -> step(go, second));
+        CompletableFuture<A> a = CompletableFuture.supplyAsync(() -> step(go, first), STEPS);
+        CompletableFuture<B> b = CompletableFuture.supplyAsync(() -> step(go, second), STEPS);
         return new Both<>(a.get(5, TimeUnit.SECONDS), b.get(5, TimeUnit.SECONDS));
     }
 
