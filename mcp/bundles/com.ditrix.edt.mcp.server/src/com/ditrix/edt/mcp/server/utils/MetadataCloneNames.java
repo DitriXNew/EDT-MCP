@@ -146,6 +146,6 @@ public final class MetadataCloneNames
         String renamed)
     {
         return new MetadataClonePlan.Refusal(fqn + ": " + scope + " names " + previous + " and " + name
-            + " would both become " + renamed + ". Rename one of them in the source, or choose another toPrefix.");
+            + " would both be named " + renamed + ". Rename one of them in the source, or choose another toPrefix.");
     }
 }
