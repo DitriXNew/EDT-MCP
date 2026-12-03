@@ -361,9 +361,11 @@ _PAIR_B = "tests_PairB"
 def _extension_pair_seeds():
     """Two own objects of the EXTENSION that reference each other. Their names are free in its base, so they can
     be cloned into the base unchanged (a clone into the extension with the same names would repeat the base's)."""
-    steps = []
-    for name, other in ((_PAIR_A, _PAIR_B), (_PAIR_B, _PAIR_A)):
-        steps += [_create("Catalog." + name), _create("Catalog.%s.Attribute.Ref" % name),
+    pairs = ((_PAIR_A, _PAIR_B), (_PAIR_B, _PAIR_A))
+    # Both objects first: a reference type resolves its target when it is set.
+    steps = [_create("Catalog." + name) for name, _other in pairs]
+    for name, other in pairs:
+        steps += [_create("Catalog.%s.Attribute.Ref" % name),
                   _ref_type("Catalog.%s.Attribute.Ref" % name, "Catalog." + other, name + " references " + other)]
     return steps
 
