@@ -597,8 +597,17 @@ public final class MetadataClonePlan
         IBmModel model, Configuration config, MdObject source, String newName, IProjectFileSystemSupport fs,
         boolean scanReferences, Set<String> setTops)
     {
+        return captureInto(destination, project, model, config, source, newName, fs, scanReferences, setTops,
+            PrefixRename.NONE);
+    }
+
+    /** The set's prefix policy determines every final member name checked against the destination. */
+    public static MetadataClonePlan captureInto(MetadataCloneDestination destination, IProject project,
+        IBmModel model, Configuration config, MdObject source, String newName, IProjectFileSystemSupport fs,
+        boolean scanReferences, Set<String> setTops, PrefixRename rename)
+    {
         return capture(project, model, config, source, newName, List.of(), fs, scanReferences,
-            destination.extension, destination, null, null, setTops);
+            destination.extension, destination, null, null, setTops, rename);
     }
 
     private static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
@@ -607,15 +616,18 @@ public final class MetadataClonePlan
         Configuration base, String baseProjectName)
     {
         return capture(project, model, config, source, newName, transfer, fs, scanReferences, extensionProject,
-            destination, base, baseProjectName, Set.of());
+            destination, base, baseProjectName, Set.of(), PrefixRename.NONE);
     }
 
     private static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
         MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
         boolean scanReferences, boolean extensionProject, MetadataCloneDestination destination,
-        Configuration base, String baseProjectName, Set<String> setTops)
+        Configuration base, String baseProjectName, Set<String> setTops, PrefixRename rename)
     {
         String fqn = source.eClass().getName() + "." + source.getName();
+        // A source name can become reserved in a different target mode even when no prefix matches.
+        MetadataCloneNames.check(fqn, source, rename,
+            (destination == null ? config : destination.configuration).getCompatibilityMode());
         List<String> missing = List.of();
         if (destination == null)
         {

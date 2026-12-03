@@ -33,6 +33,7 @@ import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogAttribute;
+import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
@@ -46,6 +47,66 @@ public class MetadataCloneDestinationTest
     private static final String SRC = "Src";
     private static final String DST = "Dst";
     private static final String BASE = "BaseNs";
+
+    @Test
+    public void singleObjectCaptureChecksUnchangedMembersUsingTheTargetMode() throws Exception
+    {
+        for (String name : List.of("Ref", "Ссылка"))
+        {
+            var fixture = new MetadataCloneFilesFixture();
+            fixture.config.setCompatibilityMode(CompatibilityMode.VERSION8_32);
+            var section = MdClassFactory.eINSTANCE.createCatalogTabularSection();
+            section.setName("Rows");
+            fixture.source.getTabularSections().add(section);
+            var attribute = MdClassFactory.eINSTANCE.createTabularSectionAttribute();
+            attribute.setName(name);
+            section.getAttributes().add(attribute);
+            var target = MdClassFactory.eINSTANCE.createConfiguration();
+            target.setCompatibilityMode(CompatibilityMode.VERSION8_32);
+            var destination = destination(target, false, null, uri -> null);
+            for (String newName : java.util.Arrays.asList(null, "Copy"))
+            {
+                MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
+                    fixture.source, newName, fixture.fs, false);
+                target.setCompatibilityMode(CompatibilityMode.VERSION8_33);
+                var failure = assertThrows(MetadataClonePlan.Refusal.class, () ->
+                    MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
+                        fixture.source, newName, fixture.fs, false));
+                assertTrue(failure.getMessage(), failure.getMessage().contains(name));
+                target.setCompatibilityMode(CompatibilityMode.VERSION8_32);
+            }
+        }
+    }
+
+    @Test
+    public void unchangedTopNamesAreCheckedInEverySupportedKind()
+    {
+        for (String kind : MetadataClonePlan.SUPPORTED)
+        {
+            EClass type = (EClass)MdClassPackage.eINSTANCE.getEClassifier(kind);
+            MdObject source = (MdObject)EcoreUtil.create(type);
+            source.setName("Source");
+            var target = MdClassFactory.eINSTANCE.createConfiguration();
+            var base = MdClassFactory.eINSTANCE.createConfiguration();
+            MdObject existing = (MdObject)EcoreUtil.create(type);
+            existing.setName("SOURCE");
+            @SuppressWarnings("unchecked")
+            List<MdObject> siblings = (List<MdObject>)target.eGet(MetadataClonePlan.collection(target, source));
+            siblings.add(existing);
+            for (String newName : java.util.Arrays.asList(null, "Source"))
+                assertTrue(refusal(() -> destination(target, false, null, uri -> null).checkName(source, newName))
+                    .contains("already exists"));
+            @SuppressWarnings("unchecked")
+            List<MdObject> inherited = (List<MdObject>)base.eGet(MetadataClonePlan.collection(base, source));
+            siblings.clear();
+            inherited.add(existing);
+            for (String newName : java.util.Arrays.asList(null, "Source"))
+            {
+                String failure = refusal(() -> destination(target, true, base, uri -> null).checkName(source, newName));
+                assertTrue(kind + ": " + failure, failure.contains("repeat a base name"));
+            }
+        }
+    }
 
     @Test
     public void missingReferencesComeFromEveryReferenceAndOnlyFromWhatTheDestinationLacks()

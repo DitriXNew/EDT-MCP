@@ -22,6 +22,7 @@ import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.core.model.IModelEditingSupport;
+import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
@@ -33,6 +34,57 @@ import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 /** Roots can reload between preview and apply; only plain values may outlive a transaction. */
 public class CloneMetadataSetTransactionsTest
 {
+    @Test
+    public void previewChecksFinalFieldNamesEvenWithoutAPrefixMatch() throws Exception
+    {
+        var files = new MetadataCloneFilesFixture();
+        files.config.setCompatibilityMode(CompatibilityMode.VERSION8_32);
+        var section = MdClassFactory.eINSTANCE.createCatalogTabularSection();
+        section.setName("Rows");
+        files.source.getTabularSections().add(section);
+        var field = MdClassFactory.eINSTANCE.createTabularSectionAttribute();
+        field.setName("Ref");
+        section.getAttributes().add(field);
+        var destination = MdClassFactory.eINSTANCE.createConfiguration();
+        destination.setCompatibilityMode(CompatibilityMode.VERSION8_32);
+        // Real metadata objects are not BM-attached in this local fixture; the transaction supplies the roots.
+        IBmObject sourceRoot = mock(IBmObject.class, withSettings().extraInterfaces(Configuration.class)
+            .defaultAnswer(delegatesTo(files.config)));
+        IBmObject targetRoot = mock(IBmObject.class, withSettings().extraInterfaces(Configuration.class)
+            .defaultAnswer(delegatesTo(destination)));
+        IBmTransaction tx = mock(IBmTransaction.class);
+        when(tx.getObjectByUri(BmUriUtil.createTopBmObjectUri("source", "Configuration"))).thenReturn(sourceRoot);
+        when(tx.getObjectByUri(BmUriUtil.createTopBmObjectUri("target", "Configuration"))).thenReturn(targetRoot);
+        IProject target = mock(IProject.class);
+        when(target.getFolder(any(org.eclipse.core.runtime.IPath.class))).thenReturn(mock(IFolder.class));
+        var setup = new CloneMetadataSetTool.Setup(files.project, target, files.model, files.model,
+            "source", "target", false, null, null, null, files.fs, null, null);
+        IModelEditingSupport support = mock(IModelEditingSupport.class);
+        when(support.canEdit(any(), any())).thenReturn(true);
+        VendorSupportGuard.setServiceForTests(() -> support);
+        try
+        {
+            for (PrefixRename rename : List.of(PrefixRename.NONE, new PrefixRename("Old_", "New_")))
+            {
+                var request = new CloneMetadataSetTool.Request(List.of("Catalog.Source"), rename, false, null);
+                CloneMetadataSetTool.preview(tx, setup, "Source", "Target", request);
+                destination.setCompatibilityMode(CompatibilityMode.VERSION8_33);
+                var failure = assertThrows(MetadataClonePlan.Refusal.class,
+                    () -> CloneMetadataSetTool.preview(tx, setup, "Source", "Target", request));
+                assertTrue(failure.getMessage(), failure.getMessage().contains("Ref"));
+                destination.setCompatibilityMode(CompatibilityMode.VERSION8_32);
+            }
+            destination.setCompatibilityMode(CompatibilityMode.VERSION8_33);
+            var renamed = new CloneMetadataSetTool.Request(List.of("Catalog.Source"),
+                new PrefixRename("Ref", "New_"), false, null);
+            CloneMetadataSetTool.preview(tx, setup, "Source", "Target", renamed);
+        }
+        finally
+        {
+            VendorSupportGuard.setServiceForTests(null);
+        }
+    }
+
     private static Configuration guarded(Configuration data, AtomicBoolean active)
     {
         return mock(Configuration.class, withSettings().extraInterfaces(IBmObject.class).defaultAnswer(call -> {

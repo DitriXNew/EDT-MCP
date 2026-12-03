@@ -18,6 +18,7 @@ import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.form.model.FormFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 
@@ -220,6 +221,114 @@ public class MetadataCloneNamesTest
             PrefixRename rename = name.equals("Old_de") ? new PrefixRename("Old_", "Co")
                 : new PrefixRename("Old_", "Ко");
             assertThrows(MetadataClonePlan.Refusal.class, () -> MetadataCloneNames.check("Source", catalog, rename));
+        }
+    }
+
+    @Test
+    public void unchangedFieldsUseTheDestinationCompatibilityModeInBothLanguages()
+    {
+        for (String kind : List.of("Catalog", "Document", "ExchangePlan"))
+            for (String name : List.of("rEf", "сСыЛкА"))
+            {
+                EObject root = named((EClass)MdClassPackage.eINSTANCE.getEClassifier(kind), "Old_Root");
+                add(root, "tabularSections", "Rows");
+                add(list(root, "tabularSections").get(0), "attributes", name);
+                for (PrefixRename rename : List.of(PrefixRename.NONE, RENAME))
+                {
+                    MetadataCloneNames.check("Source", root, rename, CompatibilityMode.VERSION8_32);
+                    var failure = assertThrows(MetadataClonePlan.Refusal.class, () ->
+                        MetadataCloneNames.check("Source", root, rename, CompatibilityMode.VERSION8_33));
+                    assertTrue(failure.getMessage(), failure.getMessage().contains(name));
+                    assertTrue(failure.getMessage(), failure.getMessage().contains("EDT fixed field"));
+                }
+                // A reserved source spelling renamed to a free destination spelling is valid.
+                MetadataCloneNames.check("Source", root, new PrefixRename(name, "New_"),
+                    CompatibilityMode.VERSION8_33);
+            }
+    }
+
+    @Test
+    public void unchangedExchangePlanFieldsUseTheDestinationCompatibilityMode()
+    {
+        for (String name : List.of("tHiSnOdE", "эТоТуЗеЛ"))
+        {
+            var plan = MdClassFactory.eINSTANCE.createExchangePlan();
+            plan.setName("Old_Plan");
+            add(plan, "attributes", name);
+            MetadataCloneNames.check("ExchangePlan.Old_Plan", plan, RENAME, CompatibilityMode.VERSION8_34);
+            for (PrefixRename rename : List.of(PrefixRename.NONE, RENAME))
+                assertThrows(MetadataClonePlan.Refusal.class, () -> MetadataCloneNames.check(
+                    "ExchangePlan.Old_Plan", plan, rename, CompatibilityMode.VERSION8_35));
+        }
+    }
+
+    @Test
+    public void unchangedMemberNamesStillUseEverySupportedCollectionScope()
+    {
+        for (String kind : MetadataClonePlan.SUPPORTED)
+        {
+            EClass type = (EClass)MdClassPackage.eINSTANCE.getEClassifier(kind);
+            for (EReference ref : type.getEAllContainments())
+            {
+                EClass child = ref.getEReferenceType();
+                if (!ref.isMany() || ref.isDerived() || ref.isTransient() || child.isAbstract()
+                    || child.getEStructuralFeature("name") == null) continue;
+                EObject owner = named(type, "Root");
+                add(owner, ref.getName(), "Value");
+                add(owner, ref.getName(), "VALUE");
+                for (PrefixRename rename : List.of(PrefixRename.NONE, RENAME))
+                    assertThrows(kind + "." + ref.getName(), MetadataClonePlan.Refusal.class,
+                        () -> MetadataCloneNames.check("Source", owner, rename));
+            }
+        }
+    }
+
+    @Test
+    public void unchangedFormItemsCannotUseEitherReservedFormName()
+    {
+        for (String name : List.of("fOrM", "фОрМа"))
+        {
+            var form = FormFactory.eINSTANCE.createForm();
+            var group = FormFactory.eINSTANCE.createFormGroup();
+            group.setName("Group");
+            form.getItems().add(group);
+            var item = FormFactory.eINSTANCE.createFormField();
+            item.setName(name);
+            group.getItems().add(item);
+            for (PrefixRename rename : List.of(PrefixRename.NONE, RENAME,
+                new PrefixRename(name, name.toUpperCase(java.util.Locale.ROOT))))
+                assertThrows(MetadataClonePlan.Refusal.class,
+                    () -> MetadataCloneNames.check("Source", form, rename));
+        }
+    }
+
+    @Test
+    public void unchangedFormNamesStillUseTheirCaseInsensitiveScopes()
+    {
+        for (String collection : List.of("attributes", "formCommands", "parameters", "items"))
+        {
+            var form = FormFactory.eINSTANCE.createForm();
+            if (collection.equals("items"))
+            {
+                var group = FormFactory.eINSTANCE.createFormGroup();
+                group.setName("Group");
+                form.getItems().add(group);
+                for (String name : List.of("Value", "VALUE"))
+                {
+                    var field = FormFactory.eINSTANCE.createFormField();
+                    field.setName(name);
+                    if (name.equals("Value")) form.getItems().add(field);
+                    else group.getItems().add(field);
+                }
+            }
+            else
+            {
+                add(form, collection, "Value");
+                add(form, collection, "VALUE");
+            }
+            for (PrefixRename rename : List.of(PrefixRename.NONE, RENAME))
+                assertThrows(collection, MetadataClonePlan.Refusal.class,
+                    () -> MetadataCloneNames.check("Source", form, rename));
         }
     }
 

@@ -124,10 +124,9 @@ public final class MetadataCloneNames
                     owner = owner.eContainer();
                 }
                 scope = "form items";
-                if (!name.equalsIgnoreCase(renamed)
-                    && ("Form".equalsIgnoreCase(renamed) || "Форма".equalsIgnoreCase(renamed)))
+                if ("Form".equalsIgnoreCase(renamed) || "Форма".equalsIgnoreCase(renamed))
                 {
-                    throw collision(sourceFqn, scope, "Form/Форма", name, renamed);
+                    throw collision(sourceFqn, scope, "Form/Форма", name, renamed, rename);
                 }
             }
             else if (node instanceof PredefinedItem)
@@ -143,11 +142,10 @@ public final class MetadataCloneNames
             {
                 // FieldSourceValidator + BasicRegisterChildrenUniqNameValidator merge these collections.
                 if (owner instanceof MdObject md && !"standardAttributes".equals(scope)
-                    && !name.equalsIgnoreCase(renamed)
                     && fixed.computeIfAbsent(owner, ignored -> fixedNames(md, targetMode))
                         .contains(renamed))
                 {
-                    throw collision(sourceFqn, "fields", "EDT fixed field", name, renamed);
+                    throw collision(sourceFqn, "fields", "EDT fixed field", name, renamed, rename);
                 }
                 scope = "fields";
             }
@@ -157,7 +155,7 @@ public final class MetadataCloneNames
                 .put(scope + ":" + renamed, name);
             if (previous != null)
             {
-                throw collision(sourceFqn, scope, previous, name, renamed);
+                throw collision(sourceFqn, scope, previous, name, renamed, rename);
             }
         }
     }
@@ -177,9 +175,10 @@ public final class MetadataCloneNames
     }
 
     private static MetadataClonePlan.Refusal collision(String fqn, String scope, String previous, String name,
-        String renamed)
+        String renamed, PrefixRename rename)
     {
         return new MetadataClonePlan.Refusal(fqn + ": " + scope + " names " + previous + " and " + name
-            + " would both be named " + renamed + ". Rename one of them in the source, or choose another toPrefix.");
+            + " would both be named " + renamed + ". Rename one of them in the source"
+            + (rename.active() ? ", or choose another toPrefix." : ", then preview again."));
     }
 }

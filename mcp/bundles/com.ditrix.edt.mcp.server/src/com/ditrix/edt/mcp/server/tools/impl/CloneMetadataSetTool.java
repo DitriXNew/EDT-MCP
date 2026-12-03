@@ -686,13 +686,12 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         captured.fingerprint.append("set\nfrom=").append(rename.from()).append("\nto=").append(rename.to()).append('\n');
         for (Item item : captured.items)
         {
-            checkMemberNames(item, rename, captured.destination.configuration);
             knownNames.addAll(MetadataCloneNames.renamedNames(item.source, rename));
             try
             {
                 vendorCheck(captured.destination.configuration, item.source, item.newName);
                 item.plan = MetadataClonePlan.captureInto(captured.destination, s.source(), s.sourceModel(),
-                    captured.sourceConfig, item.source, item.newName, s.sourceFs(), false, setTops);
+                    captured.sourceConfig, item.source, item.newName, s.sourceFs(), false, setTops, rename);
             }
             catch (MetadataCloneDestination.MissingReferences e)
             {
@@ -765,13 +764,6 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
             .replace("Pass a newName that is unused there.", "Choose another toPrefix, or leave this object out of fqns.")
             .replace("Pass a newName that is not a session parameter name.",
                 "Choose another toPrefix, or leave this object out of fqns.");
-    }
-
-    /** Shared preview scope checks cover metadata members and the separately stored models alike. */
-    private static void checkMemberNames(Item item, PrefixRename rename, Configuration destination)
-    {
-        com.ditrix.edt.mcp.server.utils.MetadataCloneNames.check(item.sourceFqn, item.source, rename,
-            destination.getCompatibilityMode());
     }
 
     static void checkElementNames(String sourceFqn, EObject root, PrefixRename rename)

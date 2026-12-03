@@ -38,6 +38,22 @@ import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupport;
 public class MetadataClonePlanTest
 {
     @Test
+    public void sameProjectCloneChecksUnchangedFieldsBeforeReadingFiles() throws Exception
+    {
+        var fixture = new MetadataCloneFilesFixture();
+        var attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
+        attribute.setName("Code");
+        fixture.source.getAttributes().add(attribute);
+        for (String newName : java.util.Arrays.asList(null, "Copy"))
+        {
+            var failure = assertThrows(MetadataClonePlan.Refusal.class, () -> MetadataClonePlan.capture(
+                fixture.project, fixture.model, fixture.config, fixture.source, newName, List.of(), fixture.fs, false));
+            assertTrue(failure.getMessage(), failure.getMessage().contains("Code"));
+        }
+        verify(fixture.fs, never()).getFile(fixture.source);
+    }
+
+    @Test
     public void previewIncludesTheNativeCommandModulePathAndHashesItsBytes() throws Exception
     {
         MetadataCloneFilesFixture fixture = new MetadataCloneFilesFixture();
