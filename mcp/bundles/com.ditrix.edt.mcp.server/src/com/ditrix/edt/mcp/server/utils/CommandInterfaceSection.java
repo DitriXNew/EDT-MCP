@@ -281,6 +281,12 @@ public final class CommandInterfaceSection
             return Collections.unmodifiableMap(mainSection);
         }
 
+        /** @return whether any entry requested main-section membership, including an unchanged add */
+        public boolean hasMainSectionRequests()
+        {
+            return !mainSectionAsked.isEmpty();
+        }
+
         /** @return command -&gt; final visibility, for commands whose visibility changes */
         public Map<Item, Visibility> visibility()
         {
@@ -719,15 +725,10 @@ public final class CommandInterfaceSection
                 return at + ".mainSection requires Configuration.MainSectionCommandInterface, not " //$NON-NLS-1$
                     + addressFqn + "; omit mainSection for this address."; //$NON-NLS-1$
             }
-            if (!"add".equals(membership) && !"remove".equals(membership)) //$NON-NLS-1$ //$NON-NLS-2$
+            String invalid = validateMainSectionEntry(entry, at);
+            if (invalid != null)
             {
-                return at + ".mainSection must be 'add' or 'remove', got " + entry.get(KEY_MAIN_SECTION) //$NON-NLS-1$
-                    + "; use one of those values or omit mainSection."; //$NON-NLS-1$
-            }
-            if ("remove".equals(membership) && entry.size() != 2) //$NON-NLS-1$
-            {
-                return at + ".mainSection:'remove' rejects other fields; pass only command " //$NON-NLS-1$
-                    + "and mainSection, then edit other settings in a separate call."; //$NON-NLS-1$
+                return invalid;
             }
         }
         Item item = findItem(commandRef);
@@ -1092,6 +1093,27 @@ public final class CommandInterfaceSection
     static PlanResult failed(String message)
     {
         return error(message);
+    }
+
+    /** Validates membership syntax before project access; address/ownership are checked by the planner. */
+    public static String validateMainSectionEntry(JsonObject entry, String at)
+    {
+        if (!entry.has(KEY_MAIN_SECTION))
+        {
+            return null;
+        }
+        String membership = stringValue(entry, KEY_MAIN_SECTION);
+        if (!"add".equals(membership) && !"remove".equals(membership)) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            return at + ".mainSection must be 'add' or 'remove', got " + entry.get(KEY_MAIN_SECTION) //$NON-NLS-1$
+                + "; use one of those values or omit mainSection."; //$NON-NLS-1$
+        }
+        if ("remove".equals(membership) && entry.size() != 2) //$NON-NLS-1$
+        {
+            return at + ".mainSection:'remove' rejects other fields; pass only command " //$NON-NLS-1$
+                + "and mainSection, then edit other settings in a separate call."; //$NON-NLS-1$
+        }
+        return null;
     }
 
     static String stringValue(JsonObject obj, String key)
