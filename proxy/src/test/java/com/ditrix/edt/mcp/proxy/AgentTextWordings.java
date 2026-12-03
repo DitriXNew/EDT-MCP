@@ -37,12 +37,16 @@ public final class AgentTextWordings
         + "|edt is not attached|edt's mcp server stopped|did not send|did not start|could not start|disconnected" //$NON-NLS-1$
         + "|not replayed|then retry|and retry|retry the tool call|ask the user|did not finish|stopped before" //$NON-NLS-1$
         + "|ends the wait|refused the project listing|refused the proxy's session" //$NON-NLS-1$
-        + "|did not answer the project listing|did not answer its health probe|reports through its health check") //$NON-NLS-1$
+        + "|did not answer the project listing|did not answer its health probe|reports through its health check" //$NON-NLS-1$
+        + "|nothing was run|not started|outcome unknown") //$NON-NLS-1$
         .split("\\|")); //$NON-NLS-1$
 
-    /** A comment, a character literal, a string literal (its text in group 1), a '+' (group 2), or another token. */
+    /**
+     * A comment, a character literal, a string literal (its text in group 1), a '+' or a parenthesis (group 2), or
+     * another token.
+     */
     private static final Pattern TOKEN = Pattern.compile(
-        "//[^\\n]*|/\\*.*?\\*/|'(?:[^'\\\\]|\\\\.)*'|\"((?:[^\"\\\\]|\\\\.)*)\"|(\\+)|\\S", Pattern.DOTALL); //$NON-NLS-1$
+        "//[^\\n]*|/\\*.*?\\*/|'(?:[^'\\\\]|\\\\.)*'|\"((?:[^\"\\\\]|\\\\.)*)\"|([+()])|\\S", Pattern.DOTALL); //$NON-NLS-1$
 
     private AgentTextWordings()
     {
@@ -110,8 +114,9 @@ public final class AgentTextWordings
     }
 
     /**
-     * The runs of string literals of a source - literals joined by {@code +} make one run - that hold one of the
-     * {@link #WORDINGS} other than the allowed ones; comments and character literals are no part of a run.
+     * The runs of string literals of a source - literals joined by {@code +} make one run, and so do parentheses
+     * around some of them - that hold one of the {@link #WORDINGS} other than the allowed ones; comments and character
+     * literals are no part of a run. A {@code +} or a parenthesis goes on with a run that has begun.
      *
      * @param name the source's name, for the findings
      * @param source its text

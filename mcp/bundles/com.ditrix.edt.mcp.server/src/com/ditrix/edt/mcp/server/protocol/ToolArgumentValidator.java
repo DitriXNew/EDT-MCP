@@ -130,7 +130,7 @@ public final class ToolArgumentValidator
     private static String message(String toolName, List<String> problems)
     {
         StringBuilder sb = new StringBuilder("Invalid arguments for '").append(toolName) //$NON-NLS-1$
-            .append("'; nothing was run:"); //$NON-NLS-1$
+            .append("'. ").append(McpConstants.NOTHING_RAN); //$NON-NLS-1$
         int shown = Math.min(problems.size(), MAX_REPORTED);
         for (int i = 0; i < shown; i++)
         {
