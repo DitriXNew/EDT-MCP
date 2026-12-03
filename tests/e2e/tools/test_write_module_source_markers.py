@@ -60,12 +60,15 @@ def _table(text, title):
     return []
 
 
-def _module_errors(module=MODULE):
+def _module_errors(module=MODULE, severity=None):
     """The (checkId, line) rows get_project_errors reports for exactly this module.
 
     The columns are found by their header names: the detailed format adds Offset/Length/Has docs columns, so a
     fixed column count or position would silently match nothing."""
-    r = call("get_project_errors", {"projectName": PROJECT, "modulePaths": [module], "limit": 1000})
+    args = {"projectName": PROJECT, "modulePaths": [module], "limit": 1000}
+    if severity is not None:
+        args["severity"] = severity
+    r = call("get_project_errors", args)
     assert_ok(r, "get_project_errors of the module")
     structured = r.structured if isinstance(r.structured, dict) else {}
     text = structured.get("report") if isinstance(structured.get("report"), str) else (r.text or "")
@@ -303,7 +306,7 @@ def _assert_new_row_matches_errors(response, check, severity, before, module=MOD
     rows = [row for row in _table(response.text, "New markers") if row[1] == check]
     if not rows or any(row[0] != severity for row in rows):
         raise E2EAssertion("missing exact %s/%s New marker: %s" % (check, severity, response.text[:1200]))
-    after = _module_errors(module)
+    after = _module_errors(module, severity)
     for row in rows:
         if (check, row[2]) not in after:
             raise E2EAssertion("reported %s line %s absent from get_project_errors: %s" % (check, row[2], after))
@@ -315,9 +318,9 @@ def _assert_rejected_and_restored(response, before_hash, before_raw, before_chec
         raise E2EAssertion("expected rejected/done: %s" % data)
     if data.get("mutationCommitted"):
         raise E2EAssertion("a proven rollback must not claim a committed mutation: %s" % data)
+    _assert_raw_unchanged(before_raw, module, "rejected write, before another MCP call")
     if data.get("contentHash") != before_hash or _read(module)[0] != before_hash:
         raise E2EAssertion("rollback did not restore the hash: %s" % data)
-    _assert_raw_unchanged(before_raw, module, "rejected write")
     _wait_checks(before_checks, module)
     return data
 
@@ -343,7 +346,7 @@ def _assert_major_rows(response):
     rows = [row for row in _table(response.text, "New markers") if row[0] == "MAJOR"]
     if not rows:
         raise E2EAssertion("no MAJOR rows: %s" % response.text[:1000])
-    after = _module_errors()
+    after = _module_errors(severity="MAJOR")
     for row in rows:
         if (row[1], row[2]) not in after:
             raise E2EAssertion("MAJOR report differs from independent marker read: %s / %s" % (rows, after))
