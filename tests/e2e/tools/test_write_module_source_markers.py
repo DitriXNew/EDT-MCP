@@ -12,9 +12,8 @@ Anti-cheat: every claim is cross-checked against a SEPARATE tool, get_project_er
 module - the tool's own report cannot vouch for itself, and a stub that always answered "no markers" or
 "everything is new" fails the before/after counts.
 
-Fixture target: CommonModules/Вычисление/Module.bsl (the module test_get_project_errors seeds). A bare identifier
-at module level is a hard syntax error, so the marker is deterministic on every EDT version; the orchestrator
-resets the fixture before every write test.
+Fixture targets are the common modules named below. BAD produces MAJOR semantic checks; PARSE_ERROR and
+the #1011 expression exercise parser diagnostics. The orchestrator resets before every write test.
 """
 
 import json
@@ -109,13 +108,13 @@ def _write(mode, must_finish=False, module=MODULE, **args):
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
-def test_a_write_that_adds_a_syntax_error_reports_it_as_a_new_marker():
-    """Scenarios A and F: the added marker is in newMarkers and agrees with get_project_errors."""
+def test_a_write_that_adds_a_marker_reports_it_as_a_new_marker():
+    """An added semantic marker is new and agrees with get_project_errors."""
     before = _module_errors()
     r = _write("append", must_finish=True, source=BAD)
     new_rows = _table(r.text, "New markers")
     if not new_rows:
-        raise E2EAssertion("a syntax error was written but no New markers table came back:\n%s" % r.text[:800])
+        raise E2EAssertion("a marker-producing statement has no New markers table:\n%s" % r.text[:800])
     count = int(_field(r.text, "markerCount"))
     new_count = int(_field(r.text, "newMarkerCount"))
     if new_count != len(new_rows) or new_count < 1:
@@ -286,6 +285,205 @@ def _wait_checks(expected, module=MODULE, timeout=30):
         got = _checks(module)
     if got != expected:
         raise E2EAssertion("the module's markers did not return to %s within %ds (now %s)" % (expected, timeout, got))
+
+
+# Exact MINOR check, never a duplicate-method substitute. S-B1 must confirm the candidate on the stand;
+# the Mac cache lacks v8-code-style. The typo follows TypeDefinitionCheck's missing-type-scope branch.
+DOC_CHECK = "doc-comment-type"
+DOC_TYPE = ("\n// A documented result.\n//\n// Returns:\n//  Strng - result\n//\n"
+            "Function E2eDocType() Export\n    Return 0;\nEndFunction\n")
+SYNTAX_CHECK = "org.eclipse.xtext.diagnostics.Diagnostic.Syntax"
+ISSUE_1011 = ("\nFunction E2eDouble(Quantity) Export\n"
+              "    Return Quantity * ;\nEndFunction\n")
+
+
+def _assert_new_row_matches_errors(response, check, severity, before, module=MODULE):
+    if any(row[0] == check for row in before):
+        raise E2EAssertion("%s already existed before this write: %s" % (check, before))
+    rows = [row for row in _table(response.text, "New markers") if row[1] == check]
+    if not rows or any(row[0] != severity for row in rows):
+        raise E2EAssertion("missing exact %s/%s New marker: %s" % (check, severity, response.text[:1200]))
+    after = _module_errors(module)
+    for row in rows:
+        if (check, row[2]) not in after:
+            raise E2EAssertion("reported %s line %s absent from get_project_errors: %s" % (check, row[2], after))
+
+
+def _assert_rejected_and_restored(response, before_hash, before_raw, before_checks, module=MODULE):
+    data = _error_json(response)
+    if data.get("status") != "rejected" or data.get("rollback") != "done":
+        raise E2EAssertion("expected rejected/done: %s" % data)
+    if data.get("mutationCommitted"):
+        raise E2EAssertion("a proven rollback must not claim a committed mutation: %s" % data)
+    if data.get("contentHash") != before_hash or _read(module)[0] != before_hash:
+        raise E2EAssertion("rollback did not restore the hash: %s" % data)
+    _assert_raw_unchanged(before_raw, module, "rejected write")
+    _wait_checks(before_checks, module)
+    return data
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_reject_on_major_undoes_a_write_that_adds_a_major_marker():
+    before_hash, _ = _read()
+    before_raw, before_checks = _raw(), _checks()
+    r = _reject("append", "major", source=BAD)
+    data = _assert_rejected_and_restored(r, before_hash, before_raw, before_checks)
+    rows = data.get("newMarkers") or []
+    major_checks = {row.get("checkId") for row in rows if row.get("severity") == "MAJOR"}
+    if not major_checks:
+        raise E2EAssertion("BAD produced no MAJOR rejection evidence: %s" % data)
+    # Keep the same input once, then independently confirm the rejected diagnostic's identity and severity.
+    kept = _write("append", rejectOnNewMarkers="none", source=BAD)
+    if _assert_major_rows(kept) != major_checks:
+        raise E2EAssertion("the kept control did not reproduce the rejected MAJOR checks")
+    assert_contains(_read()[1], "E2eMarkersProbeXyz", "the control write landed")
+
+
+def _assert_major_rows(response):
+    rows = [row for row in _table(response.text, "New markers") if row[0] == "MAJOR"]
+    if not rows:
+        raise E2EAssertion("no MAJOR rows: %s" % response.text[:1000])
+    after = _module_errors()
+    for row in rows:
+        if (row[1], row[2]) not in after:
+            raise E2EAssertion("MAJOR report differs from independent marker read: %s / %s" % (rows, after))
+    return {row[1] for row in rows}
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_reject_on_major_keeps_a_write_whose_new_marker_is_below_major():
+    before = _module_errors()
+    raw = _raw()
+    r = _reject("append", "major", source=DOC_TYPE)
+    assert_ok(r, "MINOR doc check is below major")
+    assert_contains(r.text, "newMarkerCheck: passed", "major gate passed")
+    _assert_new_row_matches_errors(r, DOC_CHECK, "MINOR", before)
+    assert_contains(_read()[1], "Function E2eDocType()", "below-major write is saved")
+    if _raw() == raw:
+        raise E2EAssertion("a kept MINOR write changed no bytes")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_a_doc_comment_type_marker_is_reported_as_new():
+    before = _module_errors()
+    r = _write("append", source=DOC_TYPE)
+    _assert_new_row_matches_errors(r, DOC_CHECK, "MINOR", before)
+    assert_contains(_read()[1], "Strng - result", "the faulty type really landed")
+    if b"Strng - result" not in _raw():
+        raise E2EAssertion("the documenting comment was not written to disk")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_reject_on_all_undoes_a_doc_comment_type_write():
+    before_hash, _ = _read()
+    before_raw, before_checks = _raw(), _checks()
+    if DOC_CHECK in before_checks:
+        raise E2EAssertion("doc-comment-type already existed before this test")
+    r = _reject("append", "all", source=DOC_TYPE)
+    data = _assert_rejected_and_restored(r, before_hash, before_raw, before_checks)
+    if not any(row.get("checkId") == DOC_CHECK and row.get("severity") == "MINOR"
+               for row in data.get("newMarkers") or []):
+        raise E2EAssertion("all did not reject the expected MINOR check: %s" % data)
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_a_parse_error_is_a_diagnostic_syntax_marker_and_errors_rejects_it():
+    """F uses #1011's expression shape, without skipSyntaxCheck: block balance cannot catch it."""
+    before_hash, _ = _read()
+    before_raw, before_checks = _raw(), _checks()
+    if SYNTAX_CHECK in before_checks:
+        raise E2EAssertion("a parser diagnostic already existed before this test")
+    r = _reject("append", "errors", source=ISSUE_1011)
+    data = _assert_rejected_and_restored(r, before_hash, before_raw, before_checks)
+    if not any(row.get("checkId") == SYNTAX_CHECK and row.get("severity") in _ERROR_CLASS
+               for row in data.get("newMarkers") or []):
+        raise E2EAssertion("the rejection did not name the exact Xtext syntax diagnostic: %s" % data)
+    kept = _write("append", rejectOnNewMarkers="none", source=ISSUE_1011)
+    _assert_new_row_matches_errors(kept, SYNTAX_CHECK, "ERRORS", _module_rows(before_checks))
+    assert_contains(_read()[1], "Return Quantity * ;", "the #1011 expression landed")
+    if b"Return Quantity * ;" not in _raw():
+        raise E2EAssertion("the parser-error control text is not on disk")
+
+
+def _module_rows(checks):
+    return [(check, "") for check in checks]
+
+
+# S-B4 must confirm >=2x timing headroom before these provisional caps are accepted.
+LARGE_WAIT_SECONDS = 90
+LARGE_SKIP_SECONDS = 45
+
+
+def _large_module_source():
+    """The S-B4 generator: 2000+ lines, complete unique procedures, then the known MAJOR input."""
+    methods = []
+    for method in range(10):
+        methods.append("// Timing probe.\nProcedure E2eBulk%02d() Export\n" % method
+                       + "".join("    // row %04d\n" % row for row in range(202))
+                       + "    Return;\nEndProcedure\n\n")
+    return "".join(methods) + BAD
+
+
+def _large_write(await_markers):
+    source = _large_module_source()
+    if len(source.splitlines()) < 2000 or b"E2eBulk00" in _raw(CALC):
+        raise E2EAssertion("large-write fixture would not prove a new 2000-line write")
+    started = time.monotonic()
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": CALC, "mode": "replace",
+                                   "overwrite": True, "source": source, "awaitMarkers": await_markers,
+                                   "rejectOnNewMarkers": "none"})
+    elapsed = time.monotonic() - started
+    assert_ok(r, "large module write")
+    cap = LARGE_WAIT_SECONDS if await_markers else LARGE_SKIP_SECONDS
+    if elapsed > cap:
+        raise E2EAssertion("large write took %.2fs, cap %.2fs (awaitMarkers=%s)" % (elapsed, cap, await_markers))
+    expected = source.rstrip("\n")
+    if _raw(CALC).decode("utf-8-sig").replace("\r\n", "\n").rstrip("\n") != expected:
+        raise E2EAssertion("large module on disk differs from supplied text")
+    read = call("read_module_source", {"projectName": PROJECT, "modulePath": CALC, "startLine": 2000})
+    assert_ok(read, "read back the end of the large module")
+    if int(_field(read.text, "totalLines") or "0") < 2000:
+        raise E2EAssertion("read_module_source does not confirm 2000+ lines")
+    assert_contains(read.text, "E2eMarkersProbeXyz", "read-back reaches the end of the module")
+    return r
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_a_large_module_write_reports_within_the_budget_or_as_incomplete():
+    r = _large_write(True)
+    if _field(r.text, "markersIncomplete") == "true":
+        allowed = {"validationPending", "readFailed", "autoBuildDisabled", "checksDisabled",
+                   "validationUnobservable", "uiThread"}
+        if _field(r.text, "markersIncompleteReason") not in allowed or _field(r.text, "newMarkerCount") is not None:
+            raise E2EAssertion("incomplete report lacks a valid reason or claims new markers: %s" % r.text[:1000])
+    else:
+        after = _module_errors(CALC)
+        if _field(r.text, "markersIncomplete") != "false" or int(_field(r.text, "markerCount") or "-1") != len(after):
+            raise E2EAssertion("complete large-module marker count differs from get_project_errors: %s" % r.text[:1000])
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_a_large_module_write_with_await_markers_false_does_not_wait():
+    r = _large_write(False)
+    if _field(r.text, "markersSkipped") != "true":
+        raise E2EAssertion("awaitMarkers=false did not report skipped markers")
+    if any(_field(r.text, key) is not None for key in ("markerCount", "newMarkerCount")):
+        raise E2EAssertion("skipped report claims marker counts")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_an_explicit_none_keeps_a_write_that_adds_a_marker():
+    before_hash, _ = _read()
+    before = _module_errors()
+    r = _write("append", rejectOnNewMarkers="none", source=BAD)
+    _assert_major_rows(r)
+    for key in ("rejectOnNewMarkers", "rejectOnNewMarkersSource", "newMarkerCheck"):
+        if _field(r.text, key) is not None:
+            raise E2EAssertion("none unexpectedly emits %s" % key)
+    if len(_module_errors()) <= len(before) or _read()[0] == before_hash:
+        raise E2EAssertion("explicit none did not keep a marker-adding write")
+    if b"E2eMarkersProbeXyz" not in _raw():
+        raise E2EAssertion("the explicit-none write is not on disk")
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
