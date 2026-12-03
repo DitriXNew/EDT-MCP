@@ -1090,7 +1090,8 @@ public final class McpProxyHandler implements HttpHandler
     {
         try
         {
-            answerOnce(local, true, () -> {
+            // The thread whose claimed answer failed before any of it went out is still the exchange's one writer.
+            answerOnce(local != null && local.writeFailedHere() ? null : local, true, () -> {
                 if (exchange.getResponseCode() != -1)
                 {
                     // Part of an answer is out: nothing can replace it, and closing the exchange cuts it short.
@@ -1198,7 +1199,9 @@ public final class McpProxyHandler implements HttpHandler
 
     /**
      * Writes one answer to an exchange that its handler and a cancellation may both end (see
-     * {@link ForwardedCalls.Call#onCancel}): whoever claims the call first writes, and the other writes nothing.
+     * {@link ForwardedCalls.Call#onCancel}): whoever claims the call first writes, and the other writes nothing. A
+     * winner whose write throws stays the writer: {@link #answerUnexpected}, on its thread, answers that failure while
+     * nothing of the answer is out.
      *
      * @param call the exchange's call, or {@code null}: this thread is then its only writer
      * @param waitForTheWinner whether the loser returns only once the winner has written. The handler does:
@@ -1225,6 +1228,11 @@ public final class McpProxyHandler implements HttpHandler
         try
         {
             answer.write();
+        }
+        catch (RuntimeException e)
+        {
+            call.writeFailed();
+            throw e;
         }
         finally
         {

@@ -136,6 +136,24 @@ final class ForwardedCalls
             answerWritten.countDown();
         }
 
+        /** The thread that claimed the exchange and failed while it wrote its answer ({@link #writeFailed}). */
+        private volatile Thread failedWriter;
+
+        /** The caller that {@link #claimAnswer claimed} the exchange failed while it wrote its answer. */
+        void writeFailed()
+        {
+            failedWriter = Thread.currentThread();
+        }
+
+        /**
+         * @return whether this thread claimed the exchange and failed while it wrote its answer: it is still the one
+         *         writer, and may answer the failure - as long as nothing of the answer went out
+         */
+        boolean writeFailedHere()
+        {
+            return failedWriter == Thread.currentThread();
+        }
+
         /**
          * For the caller that lost {@link #claimAnswer}: waits until the winner has written its answer, so the
          * exchange is not closed under that write. Neither a timeout nor an interrupt ends the wait - either would

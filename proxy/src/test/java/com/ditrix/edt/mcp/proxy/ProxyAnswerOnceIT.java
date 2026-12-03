@@ -156,6 +156,28 @@ public class ProxyAnswerOnceIT extends ProxyRoutingIT.TwoEdts
     }
 
     @Test
+    public void anUnexpectedFailureWhileTheAnswerIsWrittenIsStillAnsweredByItsWriter()
+    {
+        String session = openSession();
+        // The EDT's answer breaks off after its headers, inside the write that claimed the exchange, so the proxy
+        // rescans there - and that scan fails in a way nothing foresees.
+        proxy.registry().setRefreshForTest(() -> {
+            throw new IllegalStateException("scan failed"); //$NON-NLS-1$
+        });
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(40, FakeBackend.TOOL_CUT_RESPONSE, PROJECT_A));
+
+        handle(call);
+
+        assertEquals("one answer, a tool result the agent reads", List.of(200), call.headerWrites()); //$NON-NLS-1$
+        assertTrue(call.body(), McpTestClient.isToolError(call.body()));
+        McpTestClient.assertOutcomeUnknown(call.body());
+        assertTrue("it names the EDT that has the call: " + call.body(), //$NON-NLS-1$
+            call.body().contains(Backend.label(backendA.getPort())));
+        assertTrue(call.body(), call.body().contains("scan failed")); //$NON-NLS-1$
+        assertEquals(1, call.closes());
+    }
+
+    @Test
     public void aCallWhoseWorkerIsInterruptedWhileItForwardsIsAnsweredOnce()
     {
         String session = openSession();
