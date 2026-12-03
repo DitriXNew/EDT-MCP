@@ -363,6 +363,11 @@ public class CommandInterfaceMainSectionVisibilityTest
     /** Scoped service registry, like AdoptMetadataObjectPicturesTestSupport; never starts OSGi. */
     private AutoCloseable configurationService() throws Exception
     {
+        return configurationService(config);
+    }
+
+    static AutoCloseable configurationService(Configuration config) throws Exception
+    {
         IConfigurationProvider provider = mock(IConfigurationProvider.class);
         when(provider.getConfiguration(any(org.eclipse.emf.ecore.EObject.class))).thenReturn(config);
         Class<?> wiringType = ServiceAccess.class.getClassLoader()
@@ -399,7 +404,7 @@ public class CommandInterfaceMainSectionVisibilityTest
         return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, handler));
     }
 
-    private static void setBmId(Object object, long id) throws Exception
+    static void setBmId(Object object, long id) throws Exception
     {
         ClassLoader loader = BmObject.class.getClassLoader();
         Class<?> accessType = loader.loadClass("com._1c.g5.v8.bm.core.internal.IBmObjectAccess"); //$NON-NLS-1$

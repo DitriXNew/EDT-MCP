@@ -663,7 +663,9 @@ public final class CommandInterfaceSection
                 plan.visibility.put(item, visibilityOf.get(item));
             }
             Group baseline = initial == null || reset ? defaultGroups.get(item) : initial;
-            if (destination != baseline)
+            // A stored default-group placement still needs clearing when the displayed group is unchanged.
+            boolean restoreAutomatic = wasPlaced && !isPlaced && !reset;
+            if (destination != baseline || restoreAutomatic)
             {
                 plan.placement.put(item, destination);
             }

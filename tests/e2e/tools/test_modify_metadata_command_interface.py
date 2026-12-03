@@ -865,6 +865,68 @@ def test_command_interface_regroups_an_own_command_in_the_extension_main_section
 
 
 @e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_command_interface_default_group_clears_an_unmanaged_default_placement():
+    a, b = "CommonCommand.E2ECiDefaultA", "CommonCommand.E2ECiDefaultB"
+    for command in (a, b):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": command}), "seed default-group command")
+    added = _modify([{"command": a, "mainSection": "add", "visible": False}], MAIN_SECTION)
+    assert_ok(added, "store a default-group placement in the managed main section")
+    disk = read_fixture_file(PROJECT_REL, MAIN_CMI)
+    assert a in _cmi_commands(disk, "Placement", TOOLS), disk
+    assert _cmi_visibility(disk, a) == (False, {}), disk
+    _ext_poll(MAIN_SECTION, lambda t: a in _commands_of(_groups(t), TOOLS),
+              "managed default placement read-back", project=PROJECT)
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": "Subsystem.Subsystem",
+                                      "properties": [{"name": "includeInCommandInterface", "value": False}]}),
+              "switch to automatic main-section membership while retaining the placement")
+    text = _ext_poll(MAIN_SECTION, lambda t: all(c in _commands_of(_groups(t), TOOLS) for c in (a, b)),
+                     "unmanaged default placement before restoration", project=PROJECT)
+    assert "main-section placement" in _row(_groups(text), a)[3], text
+    assert _row(_groups(text), a)[1] == "no", text
+    assert a in _cmi_commands(read_fixture_file(PROJECT_REL, MAIN_CMI), "Placement", TOOLS)
+
+    before = tree_snapshot()
+    error = assert_error(_modify([{"command": a, "group": TOOLS}, {"command": b, "before": a}], MAIN_SECTION),
+                         "default restoration and dependent order refuse atomically")
+    assert_error_quality(error, names=[a], suggests=["separate call", "get_metadata_details"])
+    assert_tree_unchanged(before, "refused default restoration writes nothing")
+
+    result = _modify([{"command": a, "group": TOOLS}], MAIN_SECTION)
+    assert_ok(result, "clear stored placement even though the displayed default group is unchanged")
+    body = _structured(result, "return to automatic placement")
+    assert body.get("persisted") is True and body["commands"]["placement"] == 1, body
+    stored = body["stored"]["commands"][a]
+    assert stored["group"] == "default" and stored["visible"]["common"] is False, body
+    disk = read_fixture_file(PROJECT_REL, MAIN_CMI)
+    placements = ET.fromstring(disk).findall("./commandsPlacement/placementFragments/commands")
+    assert a not in [node.text for node in placements], disk
+    assert _cmi_visibility(disk, a) == (False, {}), disk
+    text = _ext_poll(MAIN_SECTION, lambda t: (_row(_groups(t), a) is not None
+                     and "main-section placement" not in _row(_groups(t), a)[3]),
+                     "default placement marker removed", project=PROJECT)
+    assert a in _commands_of(_groups(text), TOOLS) and _row(_groups(text), a)[1] == "no", text
+    before = tree_snapshot()
+    again = _modify([{"command": a, "group": TOOLS}], MAIN_SECTION)
+    assert_ok(again, "repeat automatic default placement")
+    same = _structured(again, "repeat default placement")
+    assert same.get("action") == "unchanged" and same.get("persisted") is False, same
+    assert_tree_unchanged(before, "repeating automatic placement writes nothing")
+
+    natural = _commands_of(_groups(text), TOOLS)
+    key = "after" if natural.index(b) < natural.index(a) else "before"
+    expected = [c for c in natural if c != b]
+    expected.insert(expected.index(a) + (key == "after"), b)
+    ordered = _modify([{"command": b, key: a}], MAIN_SECTION)
+    assert_ok(ordered, "order after default restoration and recomputation")
+    assert _structured(ordered, "order after default restoration")["stored"]["order"][TOOLS] == expected, ordered
+    disk = read_fixture_file(PROJECT_REL, MAIN_CMI)
+    assert _cmi_commands(disk, "Order", TOOLS) == expected, disk
+    text = _ext_poll(MAIN_SECTION, lambda t: _commands_of(_groups(t), TOOLS) == expected,
+                     "order after default restoration read-back", project=PROJECT)
+    assert _commands_of(_groups(text), TOOLS) == expected, text
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
 def test_command_interface_adds_a_command_to_the_configuration_main_section():
     command = "CommonCommand.E2ECiAddMain"
     assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": command}), "seed configuration command")
