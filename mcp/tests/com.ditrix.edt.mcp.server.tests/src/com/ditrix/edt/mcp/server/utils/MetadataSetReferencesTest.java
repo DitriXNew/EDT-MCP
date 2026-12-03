@@ -22,11 +22,19 @@ import org.junit.Test;
 import com._1c.g5.v8.bm.core.BmUriUtil;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.mcore.McorePackage;
+import com._1c.g5.v8.dt.mcore.Type;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
+import com._1c.g5.v8.dt.mcore.TypeItem;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogAttribute;
+import com._1c.g5.v8.dt.metadata.mdclass.CatalogTabularSection;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com._1c.g5.v8.dt.metadata.mdtype.MdObjectType;
+import com._1c.g5.v8.dt.metadata.mdtype.MdRefType;
+import com._1c.g5.v8.dt.metadata.mdtype.MdRowType;
+import com._1c.g5.v8.dt.metadata.mdtype.MdTypeFactory;
+import com._1c.g5.v8.dt.metadata.mdtype.TabularSectionTypes;
 import com.ditrix.edt.mcp.server.utils.MetadataSetReferences.Member;
 
 /** #1057 part 2: references between the clones of a set point to the clones, not to the source names. */
@@ -131,13 +139,27 @@ public class MetadataSetReferencesTest
             fixture.retarget());
     }
 
+    /** b66: the clone's produced type is not readable by address inside the transaction; its address is enough. */
     @Test
-    public void aTargetWithoutACounterpartStopsBeforeCommit()
+    public void aProducedTypeThatCannotBeReadYetGetsItsAddressUnderTheNewName()
     {
         Fixture fixture = new Fixture();
         fixture.known.remove(member(DST, "Catalog.tests_B", TYPE_PATH).toString());
+        assertEquals(3, fixture.retarget());
+        fixture.validate();
+        EObject type = fixture.cloneA.getAttributes().get(0).getType().getTypes().get(0);
+        assertEquals(member(DST, "Catalog.tests_B", TYPE_PATH), ((InternalEObject)type).eProxyURI());
+        assertEquals("A second run finds nothing left to move", 0, fixture.retarget());
+    }
+
+    @Test
+    public void aSeparateModelOfAMemberWithoutACloneStopsBeforeCommit()
+    {
+        Fixture fixture = new Fixture();
+        fixture.sourceA.getOwners().add(proxy(top(SRC, "Catalog.set_B.Form.set_F.Form")));
+        fixture.cloneA.getOwners().add(proxy(top(DST, "Catalog.set_B.Form.set_F.Form")));
         IllegalStateException failure = assertThrows(IllegalStateException.class, fixture::retarget);
-        assertTrue(failure.getMessage(), failure.getMessage().contains("Catalog.set_B"));
+        assertTrue(failure.getMessage(), failure.getMessage().contains("Catalog.set_B.Form.set_F.Form"));
         assertTrue(failure.getMessage(), failure.getMessage().contains("do not repeat confirm"));
     }
 
@@ -336,6 +358,173 @@ public class MetadataSetReferencesTest
         fixture.retarget();
         assertEquals(member(DST, "Catalog.Other", code),
             ((InternalEObject)fixture.cloneA.getInputByString().get(0)).eProxyURI());
+    }
+
+    /** The types EDT produces for the objects of a set: built with each object, never copied. */
+    private static final class Produced
+    {
+        final Fixture fixture = new Fixture();
+        final Type sourceRefA = refType(fixture.sourceA);
+        final Type sourceRefB = refType(fixture.sourceB);
+        final Type cloneRefA = refType(fixture.cloneA);
+        final Type cloneRefB = refType(fixture.cloneB);
+        final CatalogTabularSection sourceRows = rows(fixture.sourceB, "set_Rows");
+        final CatalogTabularSection cloneRows = rows(fixture.cloneB, "tests_Rows");
+        final List<TypeItem> sourceTypes = fixture.sourceA.getAttributes().get(0).getType().getTypes();
+        final List<TypeItem> cloneTypes = fixture.cloneA.getAttributes().get(0).getType().getTypes();
+
+        Produced()
+        {
+            sourceTypes.clear();
+            cloneTypes.clear();
+        }
+
+        /** A reference of the source and what the native copy leaves for it in the clone. */
+        void link(TypeItem source, TypeItem left)
+        {
+            sourceTypes.add(source);
+            cloneTypes.add(left);
+        }
+    }
+
+    private static final String ROW_PATH = "/producedTypes/rowType/type";
+
+    /** b66: A's attribute is of the type CatalogRef.B, and another one is of A's own reference type. */
+    @Test
+    public void aProducedTypeOfAnotherMemberAndOfTheObjectItselfIsTheTypeOfTheClone()
+    {
+        Produced set = new Produced();
+        set.link(set.sourceRefB, type(member(DST, "Catalog.set_B", TYPE_PATH)));
+        set.link(set.sourceRefA, type(member(DST, "Catalog.set_A", TYPE_PATH)));
+        set.fixture.retarget();
+        set.fixture.validate();
+        assertSame(set.cloneRefB, set.cloneTypes.get(0));
+        assertSame(set.cloneRefA, set.cloneTypes.get(1));
+        assertEquals("A second run finds nothing left to move", 0, set.fixture.retarget());
+    }
+
+    /** The same through addresses: the source value is a proxy and the clone's type has no readable address yet. */
+    @Test
+    public void anAddressOfAProducedTypeIsFollowedFromTheCloneItself()
+    {
+        Produced set = new Produced();
+        set.link(type(member(SRC, "Catalog.set_B", TYPE_PATH)), type(member(DST, "Catalog.set_B", TYPE_PATH)));
+        set.fixture.known.put(member(SRC, "Catalog.set_B", TYPE_PATH).toString(), set.sourceRefB);
+        set.fixture.known.remove(member(DST, "Catalog.tests_B", TYPE_PATH).toString());
+        set.fixture.retarget();
+        set.fixture.validate();
+        assertSame(set.cloneRefB, set.cloneTypes.get(0));
+    }
+
+    @Test
+    public void anotherTypeItemOfTheProducedTypesIsMatchedBySamePath()
+    {
+        Produced set = new Produced();
+        Type sourceObject = objectType(set.fixture.sourceB);
+        Type cloneObject = objectType(set.fixture.cloneB);
+        set.link(sourceObject, type(member(DST, "Catalog.set_B", "/producedTypes/objectType/type")));
+        set.fixture.retarget();
+        set.fixture.validate();
+        assertSame(cloneObject, set.cloneTypes.get(0));
+        assertNotSame(set.cloneRefB, set.cloneTypes.get(0));
+    }
+
+    /** The path runs through a member whose name the prefix swap changed. */
+    @Test
+    public void aTypeProducedByARenamedMemberOfAMemberIsMatched()
+    {
+        Produced set = new Produced();
+        Type sourceRow = set.sourceRows.getProducedTypes().getRowType().getType();
+        set.link(sourceRow, type(member(DST, "Catalog.set_B", "/tabularSections:set_Rows" + ROW_PATH)));
+        set.fixture.retarget();
+        set.fixture.validate();
+        assertSame(set.cloneRows.getProducedTypes().getRowType().getType(), set.cloneTypes.get(0));
+    }
+
+    @Test
+    public void theAddressUnderARenamedMemberCarriesItsNewName()
+    {
+        Produced set = new Produced();
+        String sourcePath = "/tabularSections:set_Rows" + ROW_PATH;
+        URI expected = member(DST, "Catalog.tests_B", "/tabularSections:tests_Rows" + ROW_PATH);
+        // Once with a source object the address resolves to, once with an address nothing resolves.
+        set.link(type(member(SRC, "Catalog.set_B", sourcePath)), type(member(DST, "Catalog.set_B", sourcePath)));
+        set.link(type(member(SRC, "Catalog.set_B", "/tabularSections:set_Gone" + ROW_PATH)),
+            type(member(DST, "Catalog.set_B", "/tabularSections:set_Gone" + ROW_PATH)));
+        set.fixture.known.put(member(SRC, "Catalog.set_B", sourcePath).toString(),
+            set.sourceRows.getProducedTypes().getRowType().getType());
+        // The clone has not produced the types of its tabular section yet.
+        set.cloneRows.setProducedTypes(null);
+        set.fixture.retarget();
+        set.fixture.validate();
+        assertEquals(expected, ((InternalEObject)set.cloneTypes.get(0)).eProxyURI());
+        assertEquals(member(DST, "Catalog.tests_B", "/tabularSections:tests_Gone" + ROW_PATH),
+            ((InternalEObject)set.cloneTypes.get(1)).eProxyURI());
+    }
+
+    @Test
+    public void anItemOfAnAddressThatIsNotANameIsKept()
+    {
+        Produced set = new Produced();
+        String path = "/fields:set_Kind:Code/items:1set_x";
+        set.fixture.sourceA.getInputByString().add(derived(top(SRC, "Catalog.set_B"), path));
+        set.fixture.cloneA.getInputByString().add(derived(top(DST, "Catalog.set_B"), path));
+        set.fixture.retarget();
+        assertEquals(member(DST, "Catalog.tests_B", path),
+            ((InternalEObject)set.fixture.cloneA.getInputByString().get(0)).eProxyURI());
+    }
+
+    @Test
+    public void aProducedTypeOfAnObjectOutsideTheSetIsNotTouched()
+    {
+        Produced set = new Produced();
+        Catalog other = catalog("set_Other", "Value");
+        Type live = refType(other);
+        TypeItem address = type(member(DST, "Catalog.set_Other", TYPE_PATH));
+        set.link(type(member(SRC, "Catalog.set_Other", TYPE_PATH)), address);
+        set.link(live, live);
+        set.fixture.retarget();
+        assertSame(address, set.cloneTypes.get(0));
+        assertEquals(member(DST, "Catalog.set_Other", TYPE_PATH), ((InternalEObject)address).eProxyURI());
+        assertSame(live, set.cloneTypes.get(1));
+    }
+
+    private static Type refType(Catalog owner)
+    {
+        if (owner.getProducedTypes() == null)
+        {
+            owner.setProducedTypes(MdTypeFactory.eINSTANCE.createCatalogTypes());
+        }
+        MdRefType holder = MdTypeFactory.eINSTANCE.createMdRefType();
+        holder.setType(McoreFactory.eINSTANCE.createType());
+        owner.getProducedTypes().setRefType(holder);
+        return holder.getType();
+    }
+
+    private static Type objectType(Catalog owner)
+    {
+        MdObjectType holder = MdTypeFactory.eINSTANCE.createMdObjectType();
+        holder.setType(McoreFactory.eINSTANCE.createType());
+        owner.getProducedTypes().setObjectType(holder);
+        return holder.getType();
+    }
+
+    private static CatalogTabularSection rows(Catalog owner, String name)
+    {
+        CatalogTabularSection section = MdClassFactory.eINSTANCE.createCatalogTabularSection();
+        section.setName(name);
+        TabularSectionTypes types = MdTypeFactory.eINSTANCE.createTabularSectionTypes();
+        MdRowType row = MdTypeFactory.eINSTANCE.createMdRowType();
+        row.setType(McoreFactory.eINSTANCE.createType());
+        types.setRowType(row);
+        section.setProducedTypes(types);
+        owner.getTabularSections().add(section);
+        return section;
+    }
+
+    private static TypeItem type(URI uri)
+    {
+        return proxy(McorePackage.Literals.TYPE, uri);
     }
 
     private static com._1c.g5.v8.dt.mcore.Field derived(URI top, String path)

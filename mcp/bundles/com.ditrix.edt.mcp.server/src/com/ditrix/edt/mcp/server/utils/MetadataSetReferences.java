@@ -134,7 +134,6 @@ public final class MetadataSetReferences
     private static final class Links
     {
         final Map<String, String> tops;
-        final Map<String, Member> byTop = new LinkedHashMap<>();
         final Map<EObject, EObject> sourceToClone = new IdentityHashMap<>();
         final List<Pair> pairs = new ArrayList<>();
         final Map<EObject, Boolean> originalNodes = new IdentityHashMap<>();
@@ -153,7 +152,6 @@ public final class MetadataSetReferences
             this.resolve = resolve;
             for (Member member : members)
             {
-                byTop.put(member.sourceTop(), member);
                 Map<String, EObject> originals = MetadataClonePlan.graph(member.source());
                 Map<String, EObject> copies = MetadataClonePlan.graph(member.copy());
                 for (Map.Entry<String, EObject> entry : originals.entrySet())
@@ -173,7 +171,9 @@ public final class MetadataSetReferences
 
         /**
          * The clone object that a SOURCE reference value must become, or {@code null} when it targets nothing of
-         * the set.
+         * the set. One rule for every target inside a member: the node of the clone that sits on the same
+         * containment path from the nearest copied node, and when the clone has no such node yet, the address of
+         * that path under the clone's top object.
          */
         EObject counterpart(Object value, EReference reference)
         {
@@ -187,62 +187,241 @@ public final class MetadataSetReferences
                 return direct;
             }
             URI uri = EcoreUtil.getURI(target);
-            if (uri == null || !BmUriUtil.isBmUri(uri) || !sourceNamespace.equals(BmUriUtil.extractNamespace(uri)))
-            {
-                return null;
-            }
-            String top = BmUriUtil.extractTopObjectFqn(uri);
+            boolean addressed = uri != null && BmUriUtil.isBmUri(uri)
+                && sourceNamespace.equals(BmUriUtil.extractNamespace(uri));
+            String top = addressed ? BmUriUtil.extractTopObjectFqn(uri) : null;
             String setTop = top == null ? null : setTopOf(top, tops);
-            if (setTop == null)
+            String path = setTop == null || BmUriUtil.isTopObjectUri(uri) ? null
+                : BmUriUtil.extractContainmentPath(uri);
+            EObject node = target;
+            if (target.eIsProxy())
             {
-                return null;
+                node = setTop == null ? null : resolve.apply(address(sourceNamespace, top, path));
             }
-            String path = BmUriUtil.isTopObjectUri(uri) ? null : BmUriUtil.extractContainmentPath(uri);
-            EObject original = resolve.apply(address(sourceNamespace, top, path));
-            EObject counterpart = original == null ? null : sourceToClone.get(original);
+            EObject counterpart = node == null ? null : sourceToClone.get(node);
+            List<Step> steps = node == null || counterpart != null ? List.of() : steps(node);
+            int anchor = anchor(steps);
+            if (counterpart == null && anchor >= 0)
+            {
+                counterpart = walk(steps, anchor);
+            }
+            if (counterpart == null && setTop == null)
+            {
+                if (anchor < 0)
+                {
+                    return null;
+                }
+                throw missing(describe(steps), reference);
+            }
             if (counterpart == null)
             {
-                // A member EDT creates with the object, such as the types it produces, has no node in the graph.
+                // What EDT builds for an object itself (the types it produces, standard attributes and tabular
+                // sections, characteristics) may not exist in the clone before the transaction ends. EDT addresses
+                // such an element by its path under the top object, and so does a reference it copies to another
+                // project; the path of the clone differs only in the names the prefix swap changed.
                 String newTop = tops.get(setTop) + renamedTail(top.substring(setTop.length()), rename);
-                counterpart = resolve.apply(address(targetNamespace, newTop, path));
-            }
-            if (counterpart == null && top.equals(setTop) && path != null
-                && derivedPath(byTop.get(setTop).copy(), path))
-            {
-                // An element EDT derives from the object (standard attributes, standard tabular sections,
-                // characteristics, the fields of produced types) exists in the clone only after the transaction
-                // computes it. Its address is the source address with the new top name, as EDT leaves its own.
-                counterpart = derivedProxy(target.eClass(), address(targetNamespace, tops.get(setTop), path));
+                URI address = address(targetNamespace, newTop, path == null ? null : renamedPath(path, steps));
+                counterpart = resolve.apply(address);
+                if (counterpart == null && path != null)
+                {
+                    counterpart = proxy((node == null ? target : node).eClass(), address);
+                }
             }
             if (counterpart == null || !reference.getEReferenceType().isInstance(counterpart))
             {
-                throw new IllegalStateException("The clone of '" + top + (path == null ? "" : "#" + path)
-                    + "' that '" + reference.getName() + "' must point to does not exist. Inspect the clones with "
-                    + "get_metadata_objects and do not repeat confirm.");
+                throw missing(top + (path == null ? "" : "#" + path), reference);
             }
             return counterpart;
         }
+
+        private static IllegalStateException missing(String what, EReference reference)
+        {
+            return new IllegalStateException("The clone of '" + what + "' that '" + reference.getName()
+                + "' must point to does not exist. Inspect the clones with get_metadata_objects and do not repeat "
+                + "confirm.");
+        }
+
+        /** The containment steps from the root of {@code node} down to it; empty when one of them has no feature. */
+        private static List<Step> steps(EObject node)
+        {
+            List<Step> result = new ArrayList<>();
+            for (EObject current = node; current.eContainer() != null; current = current.eContainer())
+            {
+                EReference feature = current.eContainmentFeature();
+                if (feature == null)
+                {
+                    return List.of();
+                }
+                int index = feature.isMany() ? ((List<?>)current.eContainer().eGet(feature)).indexOf(current) : -1;
+                result.add(0, new Step(feature, index, current));
+            }
+            return result;
+        }
+
+        /** The index of the first step below the deepest copied node, or -1 when no container is a copied node. */
+        private int anchor(List<Step> steps)
+        {
+            for (int i = steps.size() - 1; i >= 0; i--)
+            {
+                if (sourceToClone.containsKey(steps.get(i).node().eContainer()))
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        /**
+         * Follows the steps from {@code first} on in the clone. Stops with {@code null} at a step the clone does
+         * not hold: what EDT computes after the transaction (the type inside a produced type and the fields of an
+         * object are transient) is empty in a fresh clone. A derived feature is never read.
+         */
+        private EObject walk(List<Step> steps, int first)
+        {
+            EObject current = sourceToClone.get(steps.get(first).node().eContainer());
+            for (int i = first; i < steps.size() && current != null; i++)
+            {
+                Step step = steps.get(i);
+                EStructuralFeature feature = current.eClass().getEStructuralFeature(step.feature().getName());
+                if (!(feature instanceof EReference) || feature.isDerived())
+                {
+                    return null;
+                }
+                Object held = current.eGet(feature);
+                current = held instanceof List<?> list ? item(list, step) : held instanceof EObject one ? one : null;
+                if (current != null && (current.eIsProxy() || current.eClass() != step.node().eClass()))
+                {
+                    return null;
+                }
+            }
+            return current;
+        }
+
+        /** The item of a clone's list for a step: the one at the same place, checked by its planned name. */
+        private EObject item(List<?> list, Step step)
+        {
+            String planned = plannedName(step.node());
+            Object same = step.index() >= 0 && step.index() < list.size() ? list.get(step.index()) : null;
+            if (same instanceof EObject candidate && (planned == null || planned.equals(name(candidate))))
+            {
+                return candidate;
+            }
+            EObject found = null;
+            for (Object other : list)
+            {
+                if (planned != null && other instanceof EObject candidate && planned.equals(name(candidate))
+                    && candidate.eClass() == step.node().eClass())
+                {
+                    if (found != null)
+                    {
+                        return null;
+                    }
+                    found = candidate;
+                }
+            }
+            return found;
+        }
+
+        /** The name the element of a source object has in the clone; {@code null} for an element without a name. */
+        private String plannedName(EObject original)
+        {
+            EObject copy = sourceToClone.get(original);
+            if (copy != null)
+            {
+                return name(copy);
+            }
+            String name = name(original);
+            return name == null ? null : original instanceof MdObject ? rename.name(name) : rename.text(name);
+        }
+
+        /**
+         * The containment path of a source address as the clone has it: {@code /feature} or {@code /feature:item}
+         * per step, where an item that is the name of the element follows the prefix swap.
+         */
+        private String renamedPath(String path, List<Step> steps)
+        {
+            String[] segments = path.substring(path.startsWith("/") ? 1 : 0).split("/", -1);
+            boolean known = steps.size() == segments.length;
+            StringBuilder result = new StringBuilder();
+            for (int i = 0; i < segments.length; i++)
+            {
+                int colon = segments[i].indexOf(':');
+                String feature = colon < 0 ? segments[i] : segments[i].substring(0, colon);
+                known = known && feature.equals(steps.get(i).feature().getName());
+            }
+            for (int i = 0; i < segments.length; i++)
+            {
+                int colon = segments[i].indexOf(':');
+                result.append('/');
+                if (colon < 0)
+                {
+                    result.append(segments[i]);
+                    continue;
+                }
+                String item = BmUriUtil.decodeCollectionItemId(segments[i].substring(colon + 1));
+                String renamed = item;
+                if (known)
+                {
+                    EObject original = steps.get(i).node();
+                    renamed = item.equals(name(original)) ? plannedName(original) : item;
+                }
+                else if (identifier(item))
+                {
+                    renamed = rename.name(item);
+                }
+                result.append(segments[i], 0, colon + 1)
+                    .append(renamed.equals(item) ? segments[i].substring(colon + 1)
+                        : BmUriUtil.encodeCollectionItemId(renamed));
+            }
+            return result.toString();
+        }
+
+        private static String describe(List<Step> steps)
+        {
+            StringBuilder result = new StringBuilder();
+            for (Step step : steps)
+            {
+                result.append('/').append(step.feature().getName());
+                if (step.index() >= 0)
+                {
+                    result.append('/').append(step.index());
+                }
+            }
+            return result.toString();
+        }
     }
 
-    /** Whether the first step of {@code path} is a derived or transient feature of the clone's class. */
-    private static boolean derivedPath(EObject copyTop, String path)
+    /** One containment step to a node of a source object: the feature, the place in a list or -1, the node. */
+    private record Step(EReference feature, int index, EObject node)
     {
-        String step = path.startsWith("/") ? path.substring(1) : path;
-        int end = step.length();
-        for (int i = 0; i < step.length(); i++)
+    }
+
+    private static String name(EObject object)
+    {
+        EStructuralFeature feature = object.eClass().getEStructuralFeature("name");
+        Object value = feature instanceof EAttribute && !feature.isMany() ? object.eGet(feature) : null;
+        return value instanceof String text ? text : null;
+    }
+
+    /** A name of letters, digits and underscores: the only item of an address the prefix swap may rename. */
+    private static boolean identifier(String text)
+    {
+        if (text.isEmpty() || Character.isDigit(text.charAt(0)))
         {
-            char c = step.charAt(i);
-            if (c == ':' || c == '/' || c == '.')
+            return false;
+        }
+        for (int i = 0; i < text.length(); i++)
+        {
+            char c = text.charAt(i);
+            if (!(Character.isLetterOrDigit(c) || c == '_'))
             {
-                end = i;
-                break;
+                return false;
             }
         }
-        EStructuralFeature feature = copyTop.eClass().getEStructuralFeature(step.substring(0, end));
-        return feature != null && (feature.isDerived() || feature.isTransient());
+        return true;
     }
 
-    private static EObject derivedProxy(EClass type, URI uri)
+    private static EObject proxy(EClass type, URI uri)
     {
         EObject proxy = EcoreUtil.create(type);
         ((InternalEObject)proxy).eSetProxyURI(uri);
