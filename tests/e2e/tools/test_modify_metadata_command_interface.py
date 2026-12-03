@@ -686,7 +686,7 @@ def _cmi_commands(text, kind, group):
 def _ext_seed_own_section(name, command_names):
     subsystem = "Subsystem." + name
     assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": subsystem}), "seed own subsystem")
-    mdo = "src/Subsystems/%s/Subsystem.mdo" % name
+    mdo = "src/Subsystems/%s/%s.mdo" % (name, name)
     poll_disk_contains_all(mdo, ["<name>%s</name>" % name], fixture_rel=TESTS_PROJECT_REL,
                            ctx="the new subsystem is exported")
     # EDT omits the default (true) from the .mdo; the subsystem is included unless it says false.
