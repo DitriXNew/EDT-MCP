@@ -246,7 +246,8 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
             boolean unchanged = plan.changedCount() == 0;
             if (request.confirm() && !plan.contentHash().equals(request.expectedHash()))
             {
-                return refusal("The plan changed since the preview; call without " //$NON-NLS-1$
+                return refusal("The plan changed since the preview; expectedHash no " //$NON-NLS-1$
+                    + "longer matches. Call without " //$NON-NLS-1$
                     + "confirm to see the current plan."); //$NON-NLS-1$
             }
             String action = request.confirm() ? unchanged ? "unchanged" : "changed" //$NON-NLS-1$ //$NON-NLS-2$
