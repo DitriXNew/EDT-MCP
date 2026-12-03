@@ -153,6 +153,49 @@ public class WriteModuleSourceRejectTest
 
     // === finishGuardedWrite ===
 
+    @Test
+    public void aMajorDefaultFlowsFromResolutionToTheKeptResponse()
+    {
+        RejectSetting setting = WriteModuleSourceTool.resolveRejectSetting(null, true, false, () -> RejectLevel.MAJOR);
+        assertNull(setting.error);
+        assertEquals(RejectLevel.MAJOR, setting.level);
+        assertTrue(setting.fromPreferences);
+        Steps steps = new Steps();
+        steps.report = report(entry(MarkerSeverity.MINOR, "doc-comment-type", 3)); //$NON-NLS-1$
+        String answer = steps.finish(setting.level, true, setting.fromPreferences);
+        assertTrue(answer, answer.contains("\nrejectOnNewMarkers: major\n")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("\nrejectOnNewMarkersSource: preferences\n")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("\nnewMarkerCheck: passed\n")); //$NON-NLS-1$
+        assertEquals(0, steps.rollbacks.get());
+    }
+
+    @Test
+    public void anExplicitNoneOverAnAllDefaultKeepsEvenAnErrorWithoutRollback()
+    {
+        RejectSetting setting = WriteModuleSourceTool.resolveRejectSetting("none", true, false, //$NON-NLS-1$
+            () -> RejectLevel.ALL);
+        assertNull(setting.error);
+        assertFalse(setting.fromPreferences);
+        Steps steps = new Steps();
+        steps.report = report(entry(MarkerSeverity.ERRORS, "parse-error", 3)); //$NON-NLS-1$
+        String answer = steps.finish(setting.level, true, setting.fromPreferences);
+        assertTrue(answer, answer.contains("\nstatus: success\n")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("\nnewMarkerCount: 1\n")); //$NON-NLS-1$
+        assertEquals(0, steps.rollbacks.get());
+    }
+
+    @Test
+    public void anExplicitMajorWithoutWaitingIsRefusedBeforeProjectResolution()
+    {
+        RejectSetting setting = WriteModuleSourceTool.resolveRejectSetting("major", false, false, //$NON-NLS-1$
+            () -> RejectLevel.ALL);
+        JsonObject error = JsonParser.parseString(setting.error).getAsJsonObject();
+        String message = error.get("error").getAsString(); //$NON-NLS-1$
+        assertTrue(message, message.contains("rejectOnNewMarkers=major")); //$NON-NLS-1$
+        assertTrue(message, message.contains("awaitMarkers=true")); //$NON-NLS-1$
+        assertFalse(error.has("mutationCommitted")); //$NON-NLS-1$
+    }
+
     /** The recorder of what the last steps of a write did, in order. */
     private static final class Steps
     {

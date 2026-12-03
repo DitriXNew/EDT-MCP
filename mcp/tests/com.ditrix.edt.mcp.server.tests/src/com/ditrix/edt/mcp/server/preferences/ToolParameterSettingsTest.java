@@ -197,6 +197,17 @@ public class ToolParameterSettingsTest
     // === Key building ===
 
     @Test
+    public void rejectChoiceIndicesAgreeWithEveryRejectLevel()
+    {
+        ParameterDef def = rejectOnNewMarkers();
+        for (com.ditrix.edt.mcp.server.utils.RejectLevel level
+            : com.ditrix.edt.mcp.server.utils.RejectLevel.values())
+        {
+            assertEquals(level.wire(), ToolParameterSettings.choiceAt(def, level.preferenceIndex()));
+        }
+    }
+
+    @Test
     public void testBuildKey()
     {
         assertEquals("tool.search_in_code.maxResults",
