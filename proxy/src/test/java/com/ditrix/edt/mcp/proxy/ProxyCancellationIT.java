@@ -1019,13 +1019,6 @@ public class ProxyCancellationIT extends ProxyRoutingIT.TwoEdts
         }
     }
 
-    /** @return the proxy's backend for that fake EDT */
-    private Backend backendOf(FakeBackend edt)
-    {
-        return proxy.registry().live().stream().filter(backend -> backend.getPort() == edt.getPort()).findFirst()
-            .orElseThrow();
-    }
-
     @Test
     public void aCallCancelledWhileItsWorkspaceIsCheckedEndsAtOnceAndIsNeverSent() throws Exception
     {
@@ -1088,8 +1081,7 @@ public class ProxyCancellationIT extends ProxyRoutingIT.TwoEdts
         Poller.waitUntil("the calls run", //$NON-NLS-1$
             () -> backendA.waitingCalls() == Backend.NOTIFIER_THREADS_PER_BACKEND);
         FakeBackend.RequestGate cancellations = backendA.holdCancellations();
-        Backend notified = proxy.registry().live().stream().filter(b -> b.getPort() == backendA.getPort())
-            .findFirst().orElseThrow();
+        Backend notified = backendOf(backendA);
         CompletableFuture<HttpResponse<String>> finishing;
         try
         {

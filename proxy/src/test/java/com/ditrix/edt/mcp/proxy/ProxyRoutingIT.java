@@ -471,6 +471,13 @@ public class ProxyRoutingIT
             stopQuietly(backendA);
             stopQuietly(backendB);
         }
+
+        /** @return the proxy's handle of that fake EDT, from its live snapshot */
+        Backend backendOf(FakeBackend edt)
+        {
+            return proxy.registry().live().stream().filter(backend -> backend.getPort() == edt.getPort()).findFirst()
+                .orElseThrow();
+        }
     }
 
     /**

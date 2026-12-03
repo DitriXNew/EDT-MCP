@@ -47,7 +47,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
 
         proxy.stop();
 
-        assertStoppedWhileWaiting(call.get(5, TimeUnit.SECONDS));
+        assertStoppedWhileWaiting(call.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
         assertEquals("a stop says nothing about the EDT: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
     }
 
@@ -61,13 +61,13 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         {
             CompletableFuture<HttpResponse<String>> call =
                 client.sendAsync(McpTestClient.toolCallRequest(2, FakeBackend.TOOL_CUT_RESPONSE, PROJECT_A));
-            assertTrue("the EDT has begun its answer", stalled.entered.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
+            assertTrue("the EDT has begun its answer", stalled.entered.await(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS)); //$NON-NLS-1$
             // Its headers are in: the worker reads the body - not waits for the headers, which is the case above.
             Poller.waitUntil("the proxy reads the answer", () -> aThreadRuns("relayBackendResponse")); //$NON-NLS-1$
 
             proxy.stop();
 
-            HttpResponse<String> answer = call.get(5, TimeUnit.SECONDS);
+            HttpResponse<String> answer = call.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
             assertStoppedWhileWaiting(answer);
             assertFalse("the EDT did not break off - the proxy stopped reading: " + answer.body(), //$NON-NLS-1$
                 answer.body().contains("broke off")); //$NON-NLS-1$
@@ -85,8 +85,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         McpTestClient client = new McpTestClient(proxy.port());
         client.handshake();
         int scans = proxy.registry().scanCount();
-        Backend onA = proxy.registry().live().stream().filter(backend -> backend.getPort() == backendA.getPort())
-            .findFirst().orElseThrow();
+        Backend onA = backendOf(backendA);
         // Threads the stop does not interrupt.
         onA.calls = new ThreadPoolExecutor(Backend.MAX_CALLS, Backend.MAX_CALLS, ProxyServer.IDLE_THREAD_SECONDS,
             TimeUnit.SECONDS, new LinkedBlockingQueue<>(Backend.MAX_CALLS))
@@ -104,12 +103,12 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         {
             CompletableFuture<HttpResponse<String>> call =
                 client.sendAsync(McpTestClient.toolCallRequest(2, FakeBackend.TOOL_CUT_RESPONSE, PROJECT_A));
-            assertTrue("the EDT has begun its answer", stalled.entered.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
+            assertTrue("the EDT has begun its answer", stalled.entered.await(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS)); //$NON-NLS-1$
             Poller.waitUntil("the proxy reads the answer", () -> aThreadRuns("relayBackendResponse")); //$NON-NLS-1$
 
             proxy.stop();
 
-            HttpResponse<String> answer = call.get(5, TimeUnit.SECONDS);
+            HttpResponse<String> answer = call.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
             assertStoppedWhileWaiting(answer);
             assertFalse("the EDT did not break off - the proxy stopped reading: " + answer.body(), //$NON-NLS-1$
                 answer.body().contains("broke off")); //$NON-NLS-1$
@@ -122,8 +121,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
     {
         McpTestClient client = new McpTestClient(proxy.port());
         client.handshake();
-        Backend onA = proxy.registry().live().stream().filter(backend -> backend.getPort() == backendA.getPort())
-            .findFirst().orElseThrow();
+        Backend onA = backendOf(backendA);
         // Threads that never start: the call waits in the queue in front of them.
         onA.calls = DaemonThreads.pool(Backend.MAX_CALLS, new java.util.concurrent.LinkedBlockingQueue<>(Backend.MAX_CALLS),
             ProxyServer.IDLE_THREAD_SECONDS, task -> null);
@@ -133,7 +131,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
 
         proxy.stop();
 
-        HttpResponse<String> answer = call.get(5, TimeUnit.SECONDS);
+        HttpResponse<String> answer = call.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
         String body = answer.body();
         assertEquals("a tool result the agent reads: " + body, 200, answer.statusCode()); //$NON-NLS-1$
         assertTrue(body, McpTestClient.isToolError(body));
@@ -166,7 +164,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
 
         proxy.stop();
 
-        assertToldNothingOfACall(request.get(5, TimeUnit.SECONDS), Backend.PROXY_STOPPING);
+        assertToldNothingOfACall(request.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS), Backend.PROXY_STOPPING);
     }
 
     /**
@@ -189,7 +187,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
 
             proxy.stop();
 
-            assertToldNothingOfACall(request.get(5, TimeUnit.SECONDS), Backend.PROXY_STOPPING);
+            assertToldNothingOfACall(request.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS), Backend.PROXY_STOPPING);
         }
     }
 
@@ -214,7 +212,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
 
             proxy.stop();
 
-            assertToldNothingOfACall(request.get(5, TimeUnit.SECONDS), Backend.PROXY_STOPPING);
+            assertToldNothingOfACall(request.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS), Backend.PROXY_STOPPING);
         }
         assertEquals("a stop says nothing about the EDT: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
     }
@@ -240,7 +238,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
 
             proxy.stop();
 
-            HttpResponse<String> answer = request.get(5, TimeUnit.SECONDS);
+            HttpResponse<String> answer = request.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
             String body = answer.body();
             assertEquals(body, 200, answer.statusCode());
             JsonObject error = Json.parseObject(Backend.stripSseFraming(body));
@@ -334,8 +332,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
     @Test
     public void aSecondStopReturnsOnlyOnceTheFirstHasFinished() throws Exception
     {
-        Backend onA = proxy.registry().live().stream().filter(backend -> backend.getPort() == backendA.getPort())
-            .findFirst().orElseThrow();
+        Backend onA = backendOf(backendA);
         CountDownLatch inside = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         onA.calls = new ThreadPoolExecutor(1, 1, ProxyServer.IDLE_THREAD_SECONDS, TimeUnit.SECONDS,
@@ -399,7 +396,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
 
             proxy.stop();
 
-            String body = listing.get(5, TimeUnit.SECONDS).body();
+            String body = listing.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).body();
             // Neither EDT answered: an answer that lists no project of theirs must say so of each, or it reads as
             // "no such project".
             assertTrue("it names the EDT at :" + backendA.getPort() + ": " + body, //$NON-NLS-1$ //$NON-NLS-2$
@@ -436,7 +433,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
 
             proxy.stop();
 
-            String body = listing.get(5, TimeUnit.SECONDS).body();
+            String body = listing.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).body();
             assertTrue("it names the EDT at :" + backendA.getPort() + ": " + body, //$NON-NLS-1$ //$NON-NLS-2$
                 body.contains(Backend.label(backendA.getPort())));
             assertTrue("it names the EDT at :" + backendB.getPort() + ": " + body, //$NON-NLS-1$ //$NON-NLS-2$
@@ -491,7 +488,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
 
             proxy.stop();
 
-            String body = listing.get(5, TimeUnit.SECONDS).body();
+            String body = listing.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).body();
             assertTrue("it names the EDT that failed: " + body, body.contains(Backend.label(failed))); //$NON-NLS-1$
             assertTrue("and the one the stop caught: " + body, body.contains(Backend.label(backendB.getPort()))); //$NON-NLS-1$
         }
@@ -523,7 +520,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
             proxy.registry().stop();
         }
 
-        String body = listing.get(5, TimeUnit.SECONDS).body();
+        String body = listing.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).body();
         assertTrue("it names the EDT that failed: " + body, body.contains(Backend.label(failed))); //$NON-NLS-1$
         assertTrue("and lists the one that answered: " + body, body.contains(ProxyRoutingIT.PROJECT_B)); //$NON-NLS-1$
         assertEquals("a stop says nothing about the EDTs: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
@@ -546,7 +543,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         proxy.registry().stop();
 
         String body = client.sendAsync(McpTestClient.toolCallRequest("14", ProjectRouter.TOOL_LIST_PROJECTS, //$NON-NLS-1$
-            new com.google.gson.JsonObject())).get(5, TimeUnit.SECONDS).body();
+            new com.google.gson.JsonObject())).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).body();
 
         assertTrue("it names the EDT that failed: " + body, body.contains(Backend.label(failed))); //$NON-NLS-1$
         assertTrue("and the one after it, with the stop: " + body, body.contains(Backend.label(backendB.getPort()) //$NON-NLS-1$
@@ -568,7 +565,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         proxy.registry().stop();
 
         String body = client.sendAsync(McpTestClient.toolCallRequest(15, FakeBackend.TOOL_ECHO_PORT, "ProjectNobodyHas")) //$NON-NLS-1$
-            .get(5, TimeUnit.SECONDS).body();
+            .get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).body();
 
         assertTrue(body, McpTestClient.isToolError(body));
         McpTestClient.assertNotSent(body, true);
@@ -588,7 +585,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         backendA.stop();
 
         String body = client.sendAsync(McpTestClient.toolCallRequest("12", ProjectRouter.TOOL_LIST_PROJECTS, //$NON-NLS-1$
-            new com.google.gson.JsonObject())).get(5, TimeUnit.SECONDS).body();
+            new com.google.gson.JsonObject())).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).body();
 
         assertTrue("it names the EDT that failed: " + body, body.contains(Backend.label(failed))); //$NON-NLS-1$
         assertEquals("rescanned once", scans + 1, proxy.registry().scanCount()); //$NON-NLS-1$
@@ -604,8 +601,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
     @Test
     public void aListingTheStopCatchesBeforeItWentOutIsNeitherSentNorCancelled() throws Exception
     {
-        Backend edt = proxy.registry().live().stream().filter(each -> each.getPort() == backendB.getPort()).findFirst()
-            .orElseThrow();
+        Backend edt = backendOf(backendB);
         int listed = backendB.listProjectsCount();
         Exception thrown = null;
         boolean interrupted;
@@ -644,11 +640,11 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         {
             CompletableFuture<HttpResponse<String>> listing = client.sendAsync(McpTestClient.toolCallRequest("6", //$NON-NLS-1$
                 ProjectRouter.TOOL_LIST_PROJECTS, new com.google.gson.JsonObject()));
-            assertTrue("the first EDT is asked", handshake.entered.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
+            assertTrue("the first EDT is asked", handshake.entered.await(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS)); //$NON-NLS-1$
 
             proxy.stop();
 
-            String body = listing.get(5, TimeUnit.SECONDS).body();
+            String body = listing.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).body();
             assertTrue("it names the EDT it was asking: " + body, body.contains(Backend.label(backendA.getPort()))); //$NON-NLS-1$
             assertTrue("and the one it did not ask, or the answer reads as one without its projects: " + body, //$NON-NLS-1$
                 body.contains(Backend.label(backendB.getPort())));
@@ -669,7 +665,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
 
             proxy.stop();
 
-            HttpResponse<String> answer = list.get(5, TimeUnit.SECONDS);
+            HttpResponse<String> answer = list.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
             assertEquals(answer.body(), 200, answer.statusCode());
             McpTestClient.assertError(McpWire.ERROR_INTERNAL, McpProxyHandler.toolsListStopped(asked), "5", answer.body()); //$NON-NLS-1$
         }
@@ -703,13 +699,13 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
 
             proxy.stop();
 
-            HttpResponse<String> call = listing.get(5, TimeUnit.SECONDS);
+            HttpResponse<String> call = listing.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
             assertEquals("a tool result the agent reads: " + call.body(), 200, call.statusCode()); //$NON-NLS-1$
             String text = McpTestClient.toolErrorText(call.body());
             McpTestClient.assertNotSent(text, true);
             assertEquals("why, and that nothing ran - no time to come back in", //$NON-NLS-1$
                 McpWire.notSent(Backend.PROXY_STOPPING, true, true), text.strip());
-            HttpResponse<String> answer = list.get(5, TimeUnit.SECONDS);
+            HttpResponse<String> answer = list.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
             assertToldNothingOfACall(answer, McpWire.notSent(Backend.PROXY_STOPPING, true, false));
             assertFalse("no time to come back in: " + answer.body(), answer.body().contains(McpWire.RETRY_SAME_CALL)); //$NON-NLS-1$
             assertFalse("and no header that gives one", answer.headers().firstValue(McpWire.HEADER_RETRY_AFTER).isPresent()); //$NON-NLS-1$
@@ -742,7 +738,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
             proxy.registry().stop();
         }
 
-        HttpResponse<String> call = listing.get(5, TimeUnit.SECONDS);
+        HttpResponse<String> call = listing.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
         assertEquals("a tool result the agent reads: " + call.body(), 200, call.statusCode()); //$NON-NLS-1$
         assertEquals("why, and that nothing ran - no time to come back in", //$NON-NLS-1$
             McpWire.notSent(Backend.PROXY_STOPPING, true, true), McpTestClient.toolErrorText(call.body()).strip());

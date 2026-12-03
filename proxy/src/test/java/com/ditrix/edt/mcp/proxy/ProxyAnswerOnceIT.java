@@ -181,8 +181,7 @@ public class ProxyAnswerOnceIT extends ProxyRoutingIT.TwoEdts
     public void aCallNoThreadCanBeStartedForIsAnsweredAndGivesItsSlotAndBytesBack()
     {
         String session = openSession();
-        Backend onA = proxy.registry().live().stream().filter(backend -> backend.getPort() == backendA.getPort())
-            .findFirst().orElseThrow();
+        Backend onA = backendOf(backendA);
         // What Thread.start throws when the system has no thread left to give.
         Error noThread = new OutOfMemoryError("unable to create native thread"); //$NON-NLS-1$
         onA.calls = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>())
@@ -213,8 +212,7 @@ public class ProxyAnswerOnceIT extends ProxyRoutingIT.TwoEdts
     public void aCallQueuedThoughNoThreadCouldBeStartedEndsOnce() throws InterruptedException
     {
         String session = openSession();
-        Backend onA = proxy.registry().live().stream().filter(backend -> backend.getPort() == backendA.getPort())
-            .findFirst().orElseThrow();
+        Backend onA = backendOf(backendA);
         ThreadPoolExecutor queuedAndFailing = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>())
         {
             @Override
