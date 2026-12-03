@@ -134,6 +134,7 @@ public final class MetadataSetReferences
     private static final class Links
     {
         final Map<String, String> tops;
+        final Map<String, EObject> sourceRoots = new LinkedHashMap<>();
         final Map<EObject, EObject> sourceToClone = new IdentityHashMap<>();
         final List<Pair> pairs = new ArrayList<>();
         final Map<EObject, Boolean> originalNodes = new IdentityHashMap<>();
@@ -152,6 +153,7 @@ public final class MetadataSetReferences
             this.resolve = resolve;
             for (Member member : members)
             {
+                sourceRoots.put(member.sourceTop(), member.source());
                 Map<String, EObject> originals = MetadataClonePlan.graph(member.source());
                 Map<String, EObject> copies = MetadataClonePlan.graph(member.copy());
                 for (Map.Entry<String, EObject> entry : originals.entrySet())
@@ -220,7 +222,7 @@ public final class MetadataSetReferences
                 // such an element by its path under the top object, and so does a reference it copies to another
                 // project; the path of the clone differs only in the names the prefix swap changed.
                 String newTop = tops.get(setTop) + renamedTail(top.substring(setTop.length()), rename);
-                URI address = address(targetNamespace, newTop, path == null ? null : renamedPath(path, steps));
+                URI address = address(targetNamespace, newTop, path == null ? null : renamedPath(top, path, steps));
                 counterpart = resolve.apply(address);
                 if (counterpart == null && path != null)
                 {
@@ -297,20 +299,18 @@ public final class MetadataSetReferences
             return current;
         }
 
-        /** The item of a clone's list for a step: the one at the same place, checked by its planned name. */
+        /** Match list entries by EDT's collection identity, never by an unchecked position. */
         private EObject item(List<?> list, Step step)
         {
-            String planned = plannedName(step.node());
-            Object same = step.index() >= 0 && step.index() < list.size() ? list.get(step.index()) : null;
-            if (same instanceof EObject candidate && (planned == null || planned.equals(name(candidate))))
-            {
-                return candidate;
-            }
+            EStructuralFeature id = MetadataCloneIdentity.feature(step.feature());
+            String planned = id == null ? null : plannedIdentity(step.feature(), step.node(),
+                String.valueOf(step.node().eGet(id)));
             EObject found = null;
-            for (Object other : list)
+            for (int i = 0; i < list.size(); i++)
             {
-                if (planned != null && other instanceof EObject candidate && planned.equals(name(candidate))
-                    && candidate.eClass() == step.node().eClass())
+                Object other = list.get(i);
+                if (other instanceof EObject candidate && candidate.eClass() == step.node().eClass()
+                    && (id == null ? i == step.index() : planned.equals(String.valueOf(candidate.eGet(id)))))
                 {
                     if (found != null)
                     {
@@ -322,7 +322,7 @@ public final class MetadataSetReferences
             return found;
         }
 
-        /** The name the element of a source object has in the clone; {@code null} for an element without a name. */
+        /** The name of the corresponding clone node, or the planned name of a not-yet-derived node. */
         private String plannedName(EObject original)
         {
             EObject copy = sourceToClone.get(original);
@@ -335,45 +335,77 @@ public final class MetadataSetReferences
         }
 
         /**
-         * The containment path of a source address as the clone has it: {@code /feature} or {@code /feature:item}
-         * per step, where an item that is the name of the element follows the prefix swap.
+         * Rebuild every keyed segment using the model's identity feature. EDT's ContainmentUtil uses the
+         * CollectionItemId annotation, otherwise Map.Entry.key or name. In the mcore/md/form models the other
+         * identities are fieldId (kind + ':' + name), HelpPage.lang and FormAttributeAdditionalColumns.tablePath.
+         * Map keys are excluded from copying text changes; lang/tablePath are ordinary copied strings.
          */
-        private String renamedPath(String path, List<Step> steps)
+        private String renamedPath(String top, String path, List<Step> steps)
         {
             String[] segments = path.substring(path.startsWith("/") ? 1 : 0).split("/", -1);
             boolean known = steps.size() == segments.length;
+            for (int i = 0; i < segments.length && known; i++)
+            {
+                String feature = segments[i].split(":", 2)[0];
+                known = feature.equals(steps.get(i).feature().getName());
+            }
+            EObject root = sourceRoots.get(top);
+            if (root == null && !known)
+            {
+                root = resolve.apply(address(sourceNamespace, top, null));
+            }
+            EClass type = known ? steps.get(0).feature().getEContainingClass() : root == null ? null : root.eClass();
             StringBuilder result = new StringBuilder();
             for (int i = 0; i < segments.length; i++)
             {
                 int colon = segments[i].indexOf(':');
                 String feature = colon < 0 ? segments[i] : segments[i].substring(0, colon);
-                known = known && feature.equals(steps.get(i).feature().getName());
-            }
-            for (int i = 0; i < segments.length; i++)
-            {
-                int colon = segments[i].indexOf(':');
-                result.append('/');
-                if (colon < 0)
+                String item = colon < 0 ? null : BmUriUtil.decodeCollectionItemId(segments[i].substring(colon + 1));
+                if ("@findByNameInSubtree".equals(feature) && i == segments.length - 1 && item != null)
                 {
-                    result.append(segments[i]);
+                    result.append('/').append(feature).append(':')
+                        .append(BmUriUtil.encodeCollectionItemId(rename.name(item)));
                     continue;
                 }
-                String item = BmUriUtil.decodeCollectionItemId(segments[i].substring(colon + 1));
-                String renamed = item;
-                if (known)
+                EStructuralFeature structural = known ? steps.get(i).feature()
+                    : type == null ? null : type.getEStructuralFeature(feature);
+                if (!(structural instanceof EReference reference))
                 {
-                    EObject original = steps.get(i).node();
-                    renamed = item.equals(name(original)) ? plannedName(original) : item;
+                    throw new IllegalStateException("Cannot rebuild clone address '" + top + "#" + path
+                        + "': unknown containment feature '" + feature + "'. Inspect the source before retrying.");
                 }
-                else if (identifier(item))
+                result.append('/').append(feature);
+                if (item != null)
                 {
-                    renamed = rename.name(item);
+                    String renamed = plannedIdentity(reference, known ? steps.get(i).node() : null, item);
+                    result.append(':').append(BmUriUtil.encodeCollectionItemId(renamed));
                 }
-                result.append(segments[i], 0, colon + 1)
-                    .append(renamed.equals(item) ? segments[i].substring(colon + 1)
-                        : BmUriUtil.encodeCollectionItemId(renamed));
+                type = reference.getEReferenceType();
             }
             return result.toString();
+        }
+
+        private String plannedIdentity(EReference collection, EObject original, String oldId)
+        {
+            EStructuralFeature id = MetadataCloneIdentity.feature(collection);
+            if (id == null)
+            {
+                throw new IllegalStateException("Cannot rebuild clone address for collection '"
+                    + collection.getName() + "': EDT defines no identity. Inspect the source.");
+            }
+            EObject copy = original == null ? null : sourceToClone.get(original);
+            if (copy != null)
+            {
+                return String.valueOf(copy.eGet(id));
+            }
+            if (id == com._1c.g5.v8.dt.mcore.McorePackage.Literals.FIELD__FIELD_ID)
+            {
+                int colon = oldId.indexOf(':');
+                String prefix = colon < 0 ? "" : oldId.substring(0, colon + 1);
+                String fieldName = original == null ? null : plannedName(original);
+                return prefix + (fieldName == null ? rename.name(oldId.substring(colon + 1)) : fieldName);
+            }
+            return MetadataCloneIdentity.renamed(id, oldId, rename);
         }
 
         private static String describe(List<Step> steps)
@@ -401,24 +433,6 @@ public final class MetadataSetReferences
         EStructuralFeature feature = object.eClass().getEStructuralFeature("name");
         Object value = feature instanceof EAttribute && !feature.isMany() ? object.eGet(feature) : null;
         return value instanceof String text ? text : null;
-    }
-
-    /** A name of letters, digits and underscores: the only item of an address the prefix swap may rename. */
-    private static boolean identifier(String text)
-    {
-        if (text.isEmpty() || Character.isDigit(text.charAt(0)))
-        {
-            return false;
-        }
-        for (int i = 0; i < text.length(); i++)
-        {
-            char c = text.charAt(i);
-            if (!(Character.isLetterOrDigit(c) || c == '_'))
-            {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static EObject proxy(EClass type, URI uri)
@@ -517,7 +531,7 @@ public final class MetadataSetReferences
     {
         for (EAttribute attribute : copy.eClass().getEAllAttributes())
         {
-            if (attribute.isDerived() || attribute.isTransient() || attribute.isMany()
+            if (attribute.isDerived() || attribute.isTransient()
                 || !(attribute == MdClassPackage.Literals.MD_OBJECT__NAME || NativeMetadataClone.renamesStrings(attribute))
                 || !original.eClass().getEAllAttributes().contains(attribute))
             {
@@ -525,11 +539,20 @@ public final class MetadataSetReferences
             }
             Object before = original.eGet(attribute);
             Object after = copy.eGet(attribute);
-            if (!(before instanceof String text))
+            Object expected;
+            if (before instanceof String text)
+            {
+                expected = attribute == MdClassPackage.Literals.MD_OBJECT__NAME ? rename.name(text) : rename.text(text);
+            }
+            else if (before instanceof List<?> values && values.stream().allMatch(String.class::isInstance))
+            {
+                // AbstractDataPath identities are composed from a many-valued string feature (segments).
+                expected = values.stream().map(value -> rename.text((String)value)).toList();
+            }
+            else
             {
                 continue;
             }
-            String expected = attribute == MdClassPackage.Literals.MD_OBJECT__NAME ? rename.name(text) : rename.text(text);
             if (!expected.equals(after))
             {
                 throw new IllegalStateException("Clone of " + member.sourceTop() + " has '" + after + "' in '"

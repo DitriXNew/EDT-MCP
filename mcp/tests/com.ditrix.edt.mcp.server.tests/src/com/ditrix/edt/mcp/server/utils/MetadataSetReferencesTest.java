@@ -336,15 +336,16 @@ public class MetadataSetReferencesTest
     }
 
     @Test
-    public void aStandardTabularSectionFieldOfAnotherMemberIsMappedToItsClone()
+    public void aStandardFieldOfATabularSectionOfAnotherMemberIsMappedToItsClone()
     {
         Fixture fixture = new Fixture();
-        String path = "/fields:StandardTabularSection:Owners/fields:Owner";
+        String path = "/tabularSections:set_Rows/fields:StandardAttribute:LineNumber";
         fixture.sourceA.getDataLockFields().add(derived(top(SRC, "Catalog.set_B"), path));
         fixture.cloneA.getDataLockFields().add(derived(top(DST, "Catalog.set_B"), path));
         fixture.retarget();
         fixture.validate();
-        assertEquals(member(DST, "Catalog.tests_B", path),
+        assertEquals(member(DST, "Catalog.tests_B",
+            "/tabularSections:tests_Rows/fields:StandardAttribute:LineNumber"),
             ((InternalEObject)fixture.cloneA.getDataLockFields().get(0)).eProxyURI());
     }
 
@@ -466,7 +467,7 @@ public class MetadataSetReferencesTest
     public void anItemOfAnAddressThatIsNotANameIsKept()
     {
         Produced set = new Produced();
-        String path = "/fields:set_Kind:Code/items:1set_x";
+        String path = "/fields:set_Kind:Code";
         set.fixture.sourceA.getInputByString().add(derived(top(SRC, "Catalog.set_B"), path));
         set.fixture.cloneA.getInputByString().add(derived(top(DST, "Catalog.set_B"), path));
         set.fixture.retarget();
@@ -487,6 +488,220 @@ public class MetadataSetReferencesTest
         assertSame(address, set.cloneTypes.get(0));
         assertEquals(member(DST, "Catalog.set_Other", TYPE_PATH), ((InternalEObject)address).eProxyURI());
         assertSame(live, set.cloneTypes.get(1));
+    }
+
+    @Test
+    public void customAttributeFieldIdsFollowTheRenameInInputByStringAndDataLocks()
+    {
+        Fixture fixture = new Fixture();
+        String oldPath = "/fields:Attribute:set_Link";
+        String newPath = "/fields:Attribute:tests_Link";
+        fixture.sourceA.getInputByString().add(derived(top(SRC, "Catalog.set_B"), oldPath));
+        fixture.sourceA.getDataLockFields().add(derived(top(SRC, "Catalog.set_B"), oldPath));
+        fixture.cloneA.getInputByString().add(derived(top(DST, "Catalog.tests_B"), oldPath));
+        fixture.cloneA.getDataLockFields().add(derived(top(DST, "Catalog.tests_B"), oldPath));
+        fixture.retarget();
+        fixture.validate();
+        assertEquals(member(DST, "Catalog.tests_B", newPath), EcoreUtil.getURI(fixture.cloneA.getInputByString().get(0)));
+        assertEquals(member(DST, "Catalog.tests_B", newPath), EcoreUtil.getURI(fixture.cloneA.getDataLockFields().get(0)));
+        fixture.cloneA.getDataLockFields().set(0, derived(top(DST, "Catalog.tests_B"), oldPath));
+        assertThrows("An old-name field address in the DESTINATION is stale too", IllegalStateException.class,
+            fixture::validate);
+    }
+
+    @Test
+    public void nestedTabularSectionFieldIdsAreRebuiltAtEveryLevel()
+    {
+        Fixture fixture = new Fixture();
+        String path = "/tabularSections:set_Rows/fields:Attribute:set_Amount";
+        fixture.sourceA.getDataLockFields().add(derived(top(SRC, "Catalog.set_B"), path));
+        fixture.cloneA.getDataLockFields().add(derived(top(DST, "Catalog.set_B"), path));
+        fixture.retarget();
+        fixture.validate();
+        assertEquals(member(DST, "Catalog.tests_B",
+            "/tabularSections:tests_Rows/fields:Attribute:tests_Amount"),
+            EcoreUtil.getURI(fixture.cloneA.getDataLockFields().get(0)));
+    }
+
+    @Test
+    public void registerDimensionResourceAndAttributeFieldIdsFollowTheirOwnNames()
+    {
+        var source = MdClassFactory.eINSTANCE.createInformationRegister();
+        source.setName("set_Register");
+        var copy = MdClassFactory.eINSTANCE.createInformationRegister();
+        copy.setName("tests_Register");
+        Catalog holder = catalog("set_Holder", "set_Link");
+        Catalog clonedHolder = catalog("tests_Holder", "tests_Link");
+        List<Member> members = List.of(new Member(source, copy), new Member(holder, clonedHolder));
+        for (String kind : List.of("Dimension", "Resource", "Attribute"))
+        {
+            String path = "/fields:" + kind + ":set_Value";
+            holder.getDataLockFields().add(derived(top(SRC, "InformationRegister.set_Register"), path));
+            clonedHolder.getDataLockFields().add(derived(top(DST, "InformationRegister.set_Register"), path));
+        }
+        MetadataSetReferences.retarget(members, SRC, DST, RENAME, uri -> null);
+        MetadataSetReferences.validateSet(members, SRC, DST, RENAME, uri -> null);
+        for (int i = 0; i < 3; i++)
+        {
+            String kind = List.of("Dimension", "Resource", "Attribute").get(i);
+            assertEquals(member(DST, "InformationRegister.tests_Register", "/fields:" + kind + ":tests_Value"),
+                EcoreUtil.getURI(clonedHolder.getDataLockFields().get(i)));
+        }
+    }
+
+    @Test
+    public void materializedFieldIdentityResolvesWithEdtsOwnPathResolver() throws Exception
+    {
+        Fixture fixture = new Fixture();
+        var sourceField = McoreFactory.eINSTANCE.createField();
+        sourceField.setName("set_Link");
+        sourceField.setFieldIdPrefix("Attribute");
+        fixture.sourceB.getFields().add(sourceField);
+        String path = "/fields:Attribute:set_Link";
+        fixture.known.put(member(SRC, "Catalog.set_B", path).toString(), sourceField);
+        fixture.sourceA.getInputByString().add(derived(top(SRC, "Catalog.set_B"), path));
+        fixture.cloneA.getInputByString().add(derived(top(DST, "Catalog.set_B"), path));
+        fixture.retarget();
+        fixture.validate();
+        URI rewritten = EcoreUtil.getURI(fixture.cloneA.getInputByString().get(0));
+        assertEquals(member(DST, "Catalog.tests_B", "/fields:Attribute:tests_Link"), rewritten);
+        // Stand in for EDT materializing the clone's derived fields after the write transaction.
+        var cloneField = McoreFactory.eINSTANCE.createField();
+        cloneField.setName(fixture.cloneB.getAttributes().get(0).getName());
+        cloneField.setFieldIdPrefix(sourceField.getFieldIdPrefix());
+        fixture.cloneB.getFields().add(cloneField);
+        Class<?> resolver = Class.forName("com._1c.g5.v8.bm.core.internal.containment.ContainedObjectPathResolver");
+        Object resolved = resolver.getMethod("resolveExternalPath", com._1c.g5.v8.bm.core.BmObject.class, String.class)
+            .invoke(resolver.getConstructor().newInstance(), fixture.cloneB, BmUriUtil.extractContainmentPath(rewritten));
+        assertSame(cloneField, resolved);
+    }
+
+    @Test
+    public void renamedMemberReferencedFromAFormUsesTheClonesActualIdentity()
+    {
+        var source = MdClassFactory.eINSTANCE.createCommonForm();
+        source.setName("set_Form");
+        var copy = MdClassFactory.eINSTANCE.createCommonForm();
+        copy.setName("tests_Form");
+        var form = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createForm();
+        var clonedForm = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createForm();
+        source.setForm(form);
+        copy.setForm(clonedForm);
+        for (var owner : List.of(form, clonedForm))
+        {
+            var attr = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createFormAttribute();
+            attr.setName(owner == form ? "set_Object" : "tests_Object");
+            attr.setValueType(McoreFactory.eINSTANCE.createTypeDescription());
+            String ns = owner == form ? SRC : DST;
+            attr.getValueType().getTypes().add(type(member(ns, "Catalog.set_Data",
+                "/tabularSections:set_Rows" + ROW_PATH)));
+            owner.getAttributes().add(attr);
+        }
+        Catalog data = catalog("set_Data", "set_Value");
+        Catalog clonedData = catalog("tests_Data", "tests_Value");
+        rows(data, "set_Rows");
+        var clonedRows = rows(clonedData, "tests_Rows");
+        List<Member> members = List.of(new Member(source, copy), new Member(data, clonedData));
+        MetadataSetReferences.retarget(members, SRC, DST, RENAME, uri -> null);
+        MetadataSetReferences.validateSet(members, SRC, DST, RENAME, uri -> null);
+        assertEquals(member(DST, "Catalog.tests_Data", "/tabularSections:tests_Rows" + ROW_PATH),
+            EcoreUtil.getURI(clonedForm.getAttributes().get(0).getValueType().getTypes().get(0)));
+        assertEquals("tests_Rows", clonedRows.getName());
+    }
+
+    @Test
+    public void tablePathCollectionIdsAndTheirStringSegmentsFollowTheClone() throws Exception
+    {
+        var source = MdClassFactory.eINSTANCE.createCommonForm();
+        source.setName("set_Form");
+        var copy = MdClassFactory.eINSTANCE.createCommonForm();
+        copy.setName("tests_Form");
+        var form = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createForm();
+        var clonedForm = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createForm();
+        source.setForm(form);
+        copy.setForm(clonedForm);
+        for (var owner : List.of(form, clonedForm))
+        {
+            boolean original = owner == form;
+            var factory = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE;
+            var attr = factory.createFormAttribute();
+            attr.setName("Data");
+            var additional = factory.createFormAttributeAdditionalColumns();
+            var tablePath = factory.createDataPath();
+            tablePath.getSegments().addAll(List.of("Object", original ? "set_Rows" : "tests_Rows"));
+            additional.setTablePath(tablePath);
+            var column = factory.createFormAttributeColumn();
+            column.setName(original ? "set_Column" : "tests_Column");
+            additional.getColumns().add(column);
+            attr.getAdditionalColumns().add(additional);
+            owner.getAttributes().add(attr);
+        }
+        List<Member> members = List.of(new Member(source, copy));
+        Function<URI, EObject> resolve = uri -> uri.equals(top(SRC, "CommonForm.set_Form.Form")) ? form : null;
+        MetadataSetReferences.retarget(members, SRC, DST, RENAME, resolve);
+        MetadataSetReferences.validateSet(members, SRC, DST, RENAME, resolve);
+        var additional = clonedForm.getAttributes().get(0).getAdditionalColumns().get(0);
+        var original = form.getAttributes().get(0).getAdditionalColumns().get(0);
+        String identity = MetadataCloneIdentity.renamed(
+            com._1c.g5.v8.dt.form.model.FormPackage.Literals.FORM_ATTRIBUTE_ADDITIONAL_COLUMNS__TABLE_PATH,
+            original.getTablePath().toString(), RENAME);
+        assertEquals(additional.getTablePath().toString(), identity);
+        URI rewritten = member(DST, "CommonForm.tests_Form.Form", "/attributes:Data/additionalColumns:"
+            + BmUriUtil.encodeCollectionItemId(identity) + "/columns:tests_Column");
+        Class<?> resolver = Class.forName("com._1c.g5.v8.bm.core.internal.containment.ContainedObjectPathResolver");
+        assertSame(additional.getColumns().get(0), resolver.getMethod("resolveExternalPath",
+            com._1c.g5.v8.bm.core.BmObject.class, String.class).invoke(resolver.getConstructor().newInstance(),
+                clonedForm, BmUriUtil.extractContainmentPath(rewritten)));
+        additional.getTablePath().getSegments().set(1, "set_Rows");
+        assertThrows(IllegalStateException.class,
+            () -> MetadataSetReferences.validateSet(members, SRC, DST, RENAME, resolve));
+    }
+
+    @Test
+    public void edtsFindByNameInSubtreeAddressesFollowTheMemberName() throws Exception
+    {
+        var factory = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE;
+        var source = MdClassFactory.eINSTANCE.createCommonForm();
+        source.setName("set_Form");
+        var copy = MdClassFactory.eINSTANCE.createCommonForm();
+        copy.setName("tests_Form");
+        var form = factory.createForm();
+        var clonedForm = factory.createForm();
+        source.setForm(form);
+        copy.setForm(clonedForm);
+        for (var owner : List.of(form, clonedForm))
+        {
+            var command = factory.createFormCommand();
+            command.setName(owner == form ? "set_Run" : "tests_Run");
+            owner.getFormCommands().add(command);
+            var button = factory.createButton();
+            button.setName("RunButton");
+            button.setCommandName(proxy(com._1c.g5.v8.dt.form.model.FormPackage.Literals.FORM_COMMAND,
+                member(owner == form ? SRC : DST, "CommonForm.set_Form.Form", "/@findByNameInSubtree:set_Run")));
+            owner.getItems().add(button);
+        }
+        List<Member> members = List.of(new Member(source, copy));
+        Function<URI, EObject> resolve = uri -> uri.equals(top(SRC, "CommonForm.set_Form.Form")) ? form : null;
+        MetadataSetReferences.retarget(members, SRC, DST, RENAME, resolve);
+        MetadataSetReferences.validateSet(members, SRC, DST, RENAME, resolve);
+        var button = (com._1c.g5.v8.dt.form.model.Button)clonedForm.getItems().get(0);
+        URI rewritten = EcoreUtil.getURI(button.getCommandName());
+        assertEquals(member(DST, "CommonForm.tests_Form.Form", "/@findByNameInSubtree:tests_Run"), rewritten);
+        Class<?> resolver = Class.forName("com._1c.g5.v8.bm.core.internal.containment.ContainedObjectPathResolver");
+        assertSame(clonedForm.getFormCommands().get(0), resolver.getMethod("resolveExternalPath",
+            com._1c.g5.v8.bm.core.BmObject.class, String.class).invoke(resolver.getConstructor().newInstance(),
+                clonedForm, BmUriUtil.extractContainmentPath(rewritten)));
+    }
+
+    @Test
+    public void unknownAddressFeaturesAreRefusedInsteadOfKeepingUnclassifiedOldNames()
+    {
+        Fixture fixture = new Fixture();
+        String path = "/unclassified:set_Field";
+        fixture.sourceA.getInputByString().add(derived(top(SRC, "Catalog.set_B"), path));
+        fixture.cloneA.getInputByString().add(derived(top(DST, "Catalog.set_B"), path));
+        assertThrows(IllegalStateException.class, fixture::retarget);
+        assertThrows(IllegalStateException.class, fixture::validate);
     }
 
     private static Type refType(Catalog owner)
@@ -552,7 +767,17 @@ public class MetadataSetReferencesTest
 
     private static URI member(String namespace, String fqn, String path)
     {
-        return BmUriUtil.createContainedBmObjectUri(namespace, fqn, path);
+        String[] segments = path.split("/", -1);
+        for (int i = 0; i < segments.length; i++)
+        {
+            int colon = segments[i].indexOf(':');
+            if (colon >= 0)
+            {
+                segments[i] = segments[i].substring(0, colon + 1) + BmUriUtil.encodeCollectionItemId(
+                    BmUriUtil.decodeCollectionItemId(segments[i].substring(colon + 1)));
+            }
+        }
+        return BmUriUtil.createContainedBmObjectUri(namespace, fqn, String.join("/", segments));
     }
 
     private static Catalog proxy(URI uri)
