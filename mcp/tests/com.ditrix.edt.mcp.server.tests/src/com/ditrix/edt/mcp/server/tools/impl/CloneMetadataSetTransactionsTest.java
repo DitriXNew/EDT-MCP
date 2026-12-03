@@ -25,6 +25,7 @@ import com._1c.g5.v8.dt.core.model.IModelEditingSupport;
 import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneFilesFixture;
 import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
@@ -46,6 +47,7 @@ public class CloneMetadataSetTransactionsTest
         field.setName("Ref");
         section.getAttributes().add(field);
         var destination = MdClassFactory.eINSTANCE.createConfiguration();
+        destination.setScriptVariant(ScriptVariant.ENGLISH);
         destination.setCompatibilityMode(CompatibilityMode.VERSION8_32);
         // Real metadata objects are not BM-attached in this local fixture; the transaction supplies the roots.
         IBmObject sourceRoot = mock(IBmObject.class, withSettings().extraInterfaces(Configuration.class)
@@ -78,6 +80,27 @@ public class CloneMetadataSetTransactionsTest
             var renamed = new CloneMetadataSetTool.Request(List.of("Catalog.Source"),
                 new PrefixRename("Ref", "New_"), false, null);
             CloneMetadataSetTool.preview(tx, setup, "Source", "Target", renamed);
+            field.setName("Column");
+            var attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
+            files.source.getAttributes().add(attribute);
+            for (ScriptVariant script : ScriptVariant.VALUES)
+            {
+                destination.setScriptVariant(script);
+                files.config.setScriptVariant(script == ScriptVariant.RUSSIAN ? ScriptVariant.ENGLISH
+                    : ScriptVariant.RUSSIAN);
+                String free = script == ScriptVariant.RUSSIAN ? "Ref" : "Ссылка";
+                String reserved = script == ScriptVariant.RUSSIAN ? "Ссылка" : "Ref";
+                for (PrefixRename rename : List.of(PrefixRename.NONE, new PrefixRename("Old_", "New_")))
+                {
+                    var request = new CloneMetadataSetTool.Request(List.of("Catalog.Source"), rename, false, null);
+                    attribute.setName(free);
+                    CloneMetadataSetTool.preview(tx, setup, "Source", "Target", request);
+                    attribute.setName(reserved);
+                    var failure = assertThrows(MetadataClonePlan.Refusal.class,
+                        () -> CloneMetadataSetTool.preview(tx, setup, "Source", "Target", request));
+                    assertTrue(failure.getMessage(), failure.getMessage().contains(reserved));
+                }
+            }
         }
         finally
         {

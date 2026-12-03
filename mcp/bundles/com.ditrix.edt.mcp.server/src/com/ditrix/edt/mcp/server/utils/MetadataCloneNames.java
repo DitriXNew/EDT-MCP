@@ -23,13 +23,14 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
+import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
 import com._1c.g5.v8.dt.metadata.mdclass.impl.FixedFieldDescriptorProvider;
 
-/** Case-insensitive preview uniqueness, using the scopes of EDT 2026.2's name validators. */
+/** Case-insensitive preview uniqueness in the destination's metadata and form scopes. */
 public final class MetadataCloneNames
 {
-    private static final Set<String> FIELDS = Set.of("attributes", "tabularSections", "dimensions", "resources",
-        "standardAttributes");
+    // standardAttributes stores canonical settings keys, not custom field names in the script's namespace.
+    private static final Set<String> FIELDS = Set.of("attributes", "tabularSections", "dimensions", "resources");
 
     private MetadataCloneNames()
     {
@@ -78,11 +79,14 @@ public final class MetadataCloneNames
             configuration = configuration.eContainer();
         }
         check(sourceFqn, root, rename, configuration instanceof Configuration config ? config.getCompatibilityMode()
-            : (CompatibilityMode)MdClassPackage.Literals.CONFIGURATION__COMPATIBILITY_MODE.getDefaultValue());
+            : (CompatibilityMode)MdClassPackage.Literals.CONFIGURATION__COMPATIBILITY_MODE.getDefaultValue(),
+            configuration instanceof Configuration config ? config.getScriptVariant()
+                : (ScriptVariant)MdClassPackage.Literals.CONFIGURATION__SCRIPT_VARIANT.getDefaultValue());
     }
 
-    /** The destination's compatibility mode governs its reserved names, including names absent from the source. */
-    public static void check(String sourceFqn, EObject root, PrefixRename rename, CompatibilityMode targetMode)
+    /** The destination's mode selects fixed fields; its script variant selects each field's reserved spelling. */
+    public static void check(String sourceFqn, EObject root, PrefixRename rename, CompatibilityMode targetMode,
+        ScriptVariant targetScript)
     {
         Map<EObject, Map<String, String>> scopes = new IdentityHashMap<>();
         Map<EObject, Set<String>> fixed = new IdentityHashMap<>();
@@ -141,8 +145,8 @@ public final class MetadataCloneNames
             else if (owner instanceof FieldSource && FIELDS.contains(scope))
             {
                 // FieldSourceValidator + BasicRegisterChildrenUniqNameValidator merge these collections.
-                if (owner instanceof MdObject md && !"standardAttributes".equals(scope)
-                    && fixed.computeIfAbsent(owner, ignored -> fixedNames(md, targetMode))
+                if (owner instanceof MdObject md
+                    && fixed.computeIfAbsent(owner, ignored -> fixedNames(md, targetMode, targetScript))
                         .contains(renamed))
                 {
                     throw collision(sourceFqn, "fields", "EDT fixed field", name, renamed, rename);
@@ -160,16 +164,14 @@ public final class MetadataCloneNames
         }
     }
 
-    private static Set<String> fixedNames(MdObject owner, CompatibilityMode mode)
+    private static Set<String> fixedNames(MdObject owner, CompatibilityMode mode, ScriptVariant script)
     {
         Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for (var field : new FixedFieldDescriptorProvider().getFixedFields(owner, mode))
         {
-            names.add(field.getName());
-            if (field.getNameRu() != null)
-            {
-                names.add(field.getNameRu());
-            }
+            // Reserve the destination spelling, not both aliases. Ref is a valid custom name in a Russian clone.
+            names.add(script == ScriptVariant.RUSSIAN && field.getNameRu() != null
+                ? field.getNameRu() : field.getName());
         }
         return names;
     }

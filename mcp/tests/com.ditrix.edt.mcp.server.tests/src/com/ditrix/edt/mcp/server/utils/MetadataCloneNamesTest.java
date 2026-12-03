@@ -21,6 +21,7 @@ import com._1c.g5.v8.dt.form.model.FormFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
 
 public class MetadataCloneNamesTest
 {
@@ -212,7 +213,7 @@ public class MetadataCloneNamesTest
     }
 
     @Test
-    public void nativeFixedFieldNamesAreReservedInBothLanguages()
+    public void prefixedFixedFieldNamesUseOnlyTheDestinationScriptSpelling()
     {
         for (String name : List.of("Old_de", "Old_д"))
         {
@@ -220,7 +221,11 @@ public class MetadataCloneNamesTest
             add(catalog, "attributes", name);
             PrefixRename rename = name.equals("Old_de") ? new PrefixRename("Old_", "Co")
                 : new PrefixRename("Old_", "Ко");
-            assertThrows(MetadataClonePlan.Refusal.class, () -> MetadataCloneNames.check("Source", catalog, rename));
+            ScriptVariant script = name.equals("Old_de") ? ScriptVariant.ENGLISH : ScriptVariant.RUSSIAN;
+            assertThrows(MetadataClonePlan.Refusal.class, () -> MetadataCloneNames.check("Source", catalog, rename,
+                CompatibilityMode.VERSION8_33, script));
+            MetadataCloneNames.check("Source", catalog, rename, CompatibilityMode.VERSION8_33,
+                script == ScriptVariant.ENGLISH ? ScriptVariant.RUSSIAN : ScriptVariant.ENGLISH);
         }
     }
 
@@ -228,38 +233,71 @@ public class MetadataCloneNamesTest
     public void unchangedFieldsUseTheDestinationCompatibilityModeInBothLanguages()
     {
         for (String kind : List.of("Catalog", "Document", "ExchangePlan"))
-            for (String name : List.of("rEf", "сСыЛкА"))
+            for (ScriptVariant script : ScriptVariant.VALUES)
             {
+                String name = script == ScriptVariant.ENGLISH ? "rEf" : "сСыЛкА";
                 EObject root = named((EClass)MdClassPackage.eINSTANCE.getEClassifier(kind), "Old_Root");
                 add(root, "tabularSections", "Rows");
                 add(list(root, "tabularSections").get(0), "attributes", name);
                 for (PrefixRename rename : List.of(PrefixRename.NONE, RENAME))
                 {
-                    MetadataCloneNames.check("Source", root, rename, CompatibilityMode.VERSION8_32);
+                    MetadataCloneNames.check("Source", root, rename, CompatibilityMode.VERSION8_32, script);
                     var failure = assertThrows(MetadataClonePlan.Refusal.class, () ->
-                        MetadataCloneNames.check("Source", root, rename, CompatibilityMode.VERSION8_33));
+                        MetadataCloneNames.check("Source", root, rename, CompatibilityMode.VERSION8_33, script));
                     assertTrue(failure.getMessage(), failure.getMessage().contains(name));
                     assertTrue(failure.getMessage(), failure.getMessage().contains("EDT fixed field"));
+                    MetadataCloneNames.check("Source", root, rename, CompatibilityMode.VERSION8_33,
+                        script == ScriptVariant.ENGLISH ? ScriptVariant.RUSSIAN : ScriptVariant.ENGLISH);
                 }
                 // A reserved source spelling renamed to a free destination spelling is valid.
                 MetadataCloneNames.check("Source", root, new PrefixRename(name, "New_"),
-                    CompatibilityMode.VERSION8_33);
+                    CompatibilityMode.VERSION8_33, script);
             }
     }
 
     @Test
     public void unchangedExchangePlanFieldsUseTheDestinationCompatibilityMode()
     {
-        for (String name : List.of("tHiSnOdE", "эТоТуЗеЛ"))
+        for (ScriptVariant script : ScriptVariant.VALUES)
         {
+            String name = script == ScriptVariant.ENGLISH ? "tHiSnOdE" : "эТоТуЗеЛ";
             var plan = MdClassFactory.eINSTANCE.createExchangePlan();
             plan.setName("Old_Plan");
             add(plan, "attributes", name);
-            MetadataCloneNames.check("ExchangePlan.Old_Plan", plan, RENAME, CompatibilityMode.VERSION8_34);
+            MetadataCloneNames.check("ExchangePlan.Old_Plan", plan, RENAME, CompatibilityMode.VERSION8_34, script);
             for (PrefixRename rename : List.of(PrefixRename.NONE, RENAME))
                 assertThrows(MetadataClonePlan.Refusal.class, () -> MetadataCloneNames.check(
-                    "ExchangePlan.Old_Plan", plan, rename, CompatibilityMode.VERSION8_35));
+                    "ExchangePlan.Old_Plan", plan, rename, CompatibilityMode.VERSION8_35, script));
+            MetadataCloneNames.check("ExchangePlan.Old_Plan", plan, PrefixRename.NONE, CompatibilityMode.VERSION8_35,
+                script == ScriptVariant.ENGLISH ? ScriptVariant.RUSSIAN : ScriptVariant.ENGLISH);
         }
+    }
+
+    @Test
+    public void customFieldCollectionsReserveOnlyTheDestinationScriptSpelling()
+    {
+        for (String kind : List.of("Catalog", "Document", "ExchangePlan", "InformationRegister"))
+            for (String collection : List.of("attributes", "tabularSections", "dimensions", "resources"))
+                for (ScriptVariant script : ScriptVariant.VALUES)
+                {
+                    EObject root = named((EClass)MdClassPackage.eINSTANCE.getEClassifier(kind), "Root");
+                    if (root.eClass().getEStructuralFeature(collection) == null) continue;
+                    // Registers have their own fixed fields, including Recorder/Регистратор.
+                    String free = script == ScriptVariant.RUSSIAN ? "Ref" : "Ссылка";
+                    String reserved = script == ScriptVariant.RUSSIAN ? "сСыЛкА" : "rEf";
+                    if (kind.equals("InformationRegister"))
+                    {
+                        free = script == ScriptVariant.RUSSIAN ? "Recorder" : "Регистратор";
+                        reserved = script == ScriptVariant.RUSSIAN ? "рЕгИсТрАтОр" : "rEcOrDeR";
+                    }
+                    add(root, collection, free);
+                    for (PrefixRename rename : List.of(PrefixRename.NONE, RENAME))
+                        MetadataCloneNames.check("Source", root, rename, CompatibilityMode.VERSION8_35, script);
+                    list(root, collection).get(0).eSet(MdClassPackage.Literals.MD_OBJECT__NAME, reserved);
+                    for (PrefixRename rename : List.of(PrefixRename.NONE, RENAME))
+                        assertThrows(kind + "." + collection + " " + script, MetadataClonePlan.Refusal.class,
+                            () -> MetadataCloneNames.check("Source", root, rename, CompatibilityMode.VERSION8_35, script));
+                }
     }
 
     @Test

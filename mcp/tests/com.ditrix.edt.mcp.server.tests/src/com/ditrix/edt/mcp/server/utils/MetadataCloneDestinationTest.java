@@ -38,6 +38,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com.google.gson.JsonElement;
 
@@ -47,6 +48,40 @@ public class MetadataCloneDestinationTest
     private static final String SRC = "Src";
     private static final String DST = "Dst";
     private static final String BASE = "BaseNs";
+
+    @Test
+    public void customRefNamesUseTheDestinationScriptEvenWithStandardAttributeSettings() throws Exception
+    {
+        for (ScriptVariant script : ScriptVariant.VALUES)
+        {
+            var fixture = new MetadataCloneFilesFixture();
+            fixture.config.setScriptVariant(script == ScriptVariant.RUSSIAN ? ScriptVariant.ENGLISH
+                : ScriptVariant.RUSSIAN);
+            var attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
+            String free = script == ScriptVariant.RUSSIAN ? "Ref" : "Ссылка";
+            String reserved = script == ScriptVariant.RUSSIAN ? "сСыЛкА" : "rEf";
+            attribute.setName(free);
+            fixture.source.getAttributes().add(attribute);
+            // Persisted standard-attribute settings use canonical keys, independent of the script variant.
+            var standard = MdClassFactory.eINSTANCE.createStandardAttribute();
+            standard.setName("Ref");
+            fixture.source.getStandardAttributes().add(standard);
+            var target = MdClassFactory.eINSTANCE.createConfiguration();
+            target.setScriptVariant(script);
+            var destination = destination(target, false, null, uri -> null);
+            for (PrefixRename rename : List.of(PrefixRename.NONE, new PrefixRename("Old_", "New_")))
+            {
+                MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
+                    fixture.source, "Copy", fixture.fs, false, Set.of(), rename);
+                attribute.setName(reserved);
+                var failure = assertThrows(MetadataClonePlan.Refusal.class, () ->
+                    MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
+                        fixture.source, "Copy", fixture.fs, false, Set.of(), rename));
+                assertTrue(failure.getMessage(), failure.getMessage().contains(reserved));
+                attribute.setName(free);
+            }
+        }
+    }
 
     @Test
     public void singleObjectCaptureChecksUnchangedMembersUsingTheTargetMode() throws Exception
@@ -62,6 +97,7 @@ public class MetadataCloneDestinationTest
             attribute.setName(name);
             section.getAttributes().add(attribute);
             var target = MdClassFactory.eINSTANCE.createConfiguration();
+            target.setScriptVariant(name.equals("Ref") ? ScriptVariant.ENGLISH : ScriptVariant.RUSSIAN);
             target.setCompatibilityMode(CompatibilityMode.VERSION8_32);
             var destination = destination(target, false, null, uri -> null);
             for (String newName : java.util.Arrays.asList(null, "Copy"))
