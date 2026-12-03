@@ -638,6 +638,95 @@ public class StdioRelayTest extends StdioTestSupport
         finally { take.countDown(); release.countDown(); }
     }
 
+    @Test public void aRepeatOfACallEdtDroppedIsRefusedUntilItsAnswerIsWritten() throws Exception
+    {
+        CountDownLatch stalled = new CountDownLatch(1), take = new CountDownLatch(1);
+        var held = new java.util.concurrent.atomic.AtomicReference<String>();
+        // The client's stdout stalls on the answer of one of the calls EDT dropped; the other's waits behind it.
+        var output = new ByteArrayOutputStream() {
+            @Override public void write(byte[] b, int off, int len)
+            {
+                String frame = new String(b, off, len, StandardCharsets.UTF_8);
+                if (frame.contains(McpConstants.DISCONNECTED_NOT_REPLAYED) && held.compareAndSet(null, frame))
+                {
+                    stalled.countDown();
+                    com.ditrix.edt.mcp.server.Poller.quietly(take);
+                }
+                super.write(b, off, len);
+            }
+        };
+        CountDownLatch started = new CountDownLatch(2), release = new CountDownLatch(1);
+        tools.replaceAll(List.of(tool("read", OBJECT, IMcpTool.ResponseType.JSON, arguments -> {
+            started.countDown();
+            com.ditrix.edt.mcp.server.Poller.quietly(release, TimeUnit.SECONDS.toMillis(GatedDispatcher.RELEASE_TIMEOUT_S));
+            return "{\"text\":\"read-done\"}";
+        })));
+        var registry = registry();
+        try (var listener = new IpcListener(registry, "test");
+             var bootstrap = new StdioBootstrap(registry, () -> { fail("Should attach"); return null; }, output, catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call("5", "read")); bootstrap.accept(TestFrames.call("6", "read"));
+            assertTrue("both calls run", started.await(com.ditrix.edt.mcp.server.Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
+            listener.close();
+            assertTrue("the bridge writes the answer of one dropped call", stalled.await(com.ditrix.edt.mcp.server.Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
+            assertARepeatIsRefusedWhileItsAnswerWaits(bootstrap, output, answers(held.get(), 5) ? 6 : 5, take);
+        }
+        finally { take.countDown(); release.countDown(); }
+    }
+
+    @Test public void aRepeatOfAParkedCallWhoseRefusalIsNotWrittenYetIsRefused() throws Exception
+    {
+        CountDownLatch stalled = new CountDownLatch(1), take = new CountDownLatch(1);
+        // The client's stdout stalls on the answer to the call EDT dropped; the refusal of the parked call waits behind it.
+        var output = heldAt("\"id\":\"slow\"", stalled, take);
+        CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1);
+        tools.replaceAll(List.of(slowFirstRead(started, release)));
+        var registry = registry();
+        var refuses = new StartupCoordinator.Starter() {
+            public StartupCoordinator.Started start() { fail("Unsupported startup must not run"); return null; }
+            public boolean supportsStartup() { return false; }
+        };
+        try (var listener = new IpcListener(registry, "test");
+             var bootstrap = new StdioBootstrap(registry, refuses, output, catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call(TestFrames.quoted("slow"), "read"));
+            assertTrue("the tool must start", started.await(com.ditrix.edt.mcp.server.Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
+            listener.close();
+            assertTrue("the bridge answers the call EDT dropped", stalled.await(com.ditrix.edt.mcp.server.Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
+            // Parked for an attach that cannot begin: refused, by the thread that is held writing.
+            bootstrap.accept(TestFrames.call("3", "read"));
+            assertARepeatIsRefusedWhileItsAnswerWaits(bootstrap, output, 3, take);
+        }
+        finally { take.countDown(); release.countDown(); }
+    }
+
+    /**
+     * Pings under the id of a request whose answer is decided and waits, behind a frame the client does not take, to be
+     * written; then lets the client take. The ping must be refused as a repeat: its own answer, {@code {}}, could
+     * otherwise reach the client before the request's, which the client would then read as that request's result.
+     */
+    private static void assertARepeatIsRefusedWhileItsAnswerWaits(StdioBootstrap bootstrap, ByteArrayOutputStream output,
+        int id, CountDownLatch take) throws Exception
+    {
+        var owed = (AtomicInteger)field(bootstrap, "owed");
+        com.ditrix.edt.mcp.server.Poller.waitUntil("the answer is decided and waits to be written", () -> owed.get() == 2);
+        Thread repeat = new Thread(() -> {
+            try { bootstrap.accept(TestFrames.ping(Integer.toString(id))); } catch (IOException e) { throw new UncheckedIOException(e); }
+        }, "stdio-test-repeat");
+        repeat.setDaemon(true); repeat.start();
+        com.ditrix.edt.mcp.server.Poller.waitUntil("the repeat's answer waits for the client", () -> writing(repeat));
+        take.countDown();
+        com.ditrix.edt.mcp.server.Poller.waitUntil("both answers under the id are written",
+            () -> frames(output).stream().filter(frame -> answers(frame, id)).count() == 2);
+        String duplicate = TestFrames.error(Integer.toString(id), McpConstants.ERROR_INVALID_REQUEST,
+            McpConstants.REFUSAL_DUPLICATE_ID);
+        List<String> under = frames(output).stream().filter(frame -> answers(frame, id)).toList();
+        assertEquals("the repeat is refused as one, beside the request's own answer: " + under, 1,
+            under.stream().filter(duplicate::equals).count());
+    }
+
     /** The longest string id that still lets this message - written here with the empty id - fit a frame. */
     private static String idFilling(String withEmptyId)
     {

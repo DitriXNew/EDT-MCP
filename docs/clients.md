@@ -125,8 +125,9 @@ A request that repeats the id of another of the client's requests still under wa
 request too (`-32600`, `Duplicate outstanding request id`) - over stdio any request, over HTTP and the proxy a
 `tools/call` of the same session - and never starts. The check comes before any refusal for load, except when two
 requests with one id arrive together: then the second may meet a load refusal instead. The request that holds the id
-goes on, and a cancellation of that id still reaches it. Once the transport that answers it has decided that answer,
-the id is free again there; through the proxy, an EDT may still hold it after the proxy answered by itself (outcome
+goes on, and a cancellation of that id still reaches it. Once the transport that answers it has decided that answer -
+over stdio, once the bridge writes it, so no answer to a repeat can come first - the id is free again there; through
+the proxy, an EDT may still hold it after the proxy answered by itself (outcome
 unknown) and refuses a reuse with `-32600` until that EDT decides.
 This holds over HTTP, stdio and the Multi-EDT proxy, which forwards the cancellation to the EDT that
 runs the call, under that client's own session there (not to an EDT that issues no sessions: there it

@@ -135,6 +135,14 @@ public final class StdioBootstrap implements AutoCloseable
         DaemonThreads.IDLE_THREAD_SECONDS, DaemonThreads.named("edt-mcp-answers"));
     /** How many answers were handed to {@link #answering} and not yet written; each still counts its request. */
     private final AtomicInteger owed = new AtomicInteger();
+    /**
+     * The keys of the client's ids whose request has left {@link #waiting} or {@link #pending} with its answer decided -
+     * handed to {@link #answering}, or EDT's, which the thread of its connection is writing - each with how many. Such
+     * an id is not free until its answer is written: a request that repeats it is refused ({@link #refusedRepeat}), so
+     * no answer of the bridge's own under that id reaches the client before it. A key is dropped as its frame is written,
+     * under the lock that orders the frames ({@link #answerDecided}).
+     */
+    private final Map<String, Integer> decided = new ConcurrentHashMap<>();
     /** How many frames the client has taken: what {@link #close} tells a client that reads from one that stopped. */
     private final AtomicLong written = new AtomicLong();
     /** The threads that read EDT's answers, each until its connection ends; {@link #close} waits for them. */
@@ -463,7 +471,7 @@ public final class StdioBootstrap implements AutoCloseable
                     JsonRpcResponse.toolRefusal(call.id, failure != null ? failure : said ? call.prepared.join() : call.told));
             }
             // Handed over under the monitor, so the answers of the parked calls keep the order they are settled in.
-            if (reply != null) { answerLater(reply); }
+            if (reply != null) { decide(reply.id()); answerLater(reply); }
         }
     }
 
@@ -534,8 +542,8 @@ public final class StdioBootstrap implements AutoCloseable
     }
 
     /**
-     * The refusal of a request whose id is the id of one outstanding - parked or sent; the caller holds
-     * {@link #waiting}.
+     * The refusal of a request whose id is the id of one outstanding - parked, sent, or {@link #decided} and not yet
+     * written; the caller holds {@link #waiting}.
      *
      * @param id the request's id; a notification's, JSON null, names none
      * @return the refusal, or null
@@ -543,8 +551,22 @@ public final class StdioBootstrap implements AutoCloseable
     private Reply refusedRepeat(JsonElement id)
     {
         String key = WireIds.key(id);
-        return key != null && (parked(key) != null || sent(key) != null)
+        return key != null && (decided.containsKey(key) || parked(key) != null || sent(key) != null)
             ? new Reply(id, false, McpConstants.NOTHING_RAN, JsonRpcResponse.duplicateId(id)) : null;
+    }
+
+    /** Counts a request's id among the {@link #decided}, before the request leaves {@link #waiting} or {@link #pending}. */
+    private void decide(JsonElement id)
+    {
+        String key = WireIds.key(id);
+        if (key != null) { decided.merge(key, 1, Integer::sum); }
+    }
+
+    /** Gives back what {@link #decide} counted: the answer is being written, or will never be. */
+    private void undecide(JsonElement id)
+    {
+        String key = WireIds.key(id);
+        if (key != null) { decided.computeIfPresent(key, (k, count) -> count == 1 ? null : count - 1); }
     }
 
     /** @return the parked call with this key of the client's id, or null; the caller holds {@link #waiting} */
@@ -614,6 +636,14 @@ public final class StdioBootstrap implements AutoCloseable
     private void answer(Reply reply) throws IOException
     { answer(reply.id(), reply.toolResult(), reply.outcome(), reply.answers()); }
 
+    /** {@link #answer(Reply)} of a request counted among the {@link #decided}: its id is free as its frame is written. */
+    private void answerDecided(Reply reply) throws IOException
+    { answer(reply.id(), reply.toolResult(), reply.outcome(), () -> undecide(reply.id()), reply.answers()); }
+
+    /** {@link #answer(JsonElement, boolean, String, Runnable, String...)} of a request not counted among the {@link #decided}. */
+    private void answer(JsonElement id, boolean toolResult, String outcome, String... answers) throws IOException
+    { answer(id, toolResult, outcome, () -> { }, answers); }
+
     /** {@link #answer(JsonElement, boolean, String, String...)} of an answer that is not a tool result. */
     private void answer(JsonElement id, String outcome, String... answers) throws IOException
     { answer(id, false, outcome, answers); }
@@ -636,7 +666,7 @@ public final class StdioBootstrap implements AutoCloseable
         try
         {
             answering.execute(() -> {
-                try { answer(reply); }
+                try { answerDecided(reply); }
                 catch (IOException e) { /* The client channel is gone; answer() said so on stderr. */ }
                 finally { owed.decrementAndGet(); }
             });
@@ -644,6 +674,7 @@ public final class StdioBootstrap implements AutoCloseable
         catch (RejectedExecutionException e)
         {
             owed.decrementAndGet();
+            undecide(reply.id());
             System.err.println("EDT MCP bridge: a request stays unanswered: the bridge is closed");
         }
     }
@@ -663,10 +694,12 @@ public final class StdioBootstrap implements AutoCloseable
      * @param id the client's id of the request, or null when it could not be read
      * @param toolResult whether the answers are tool results
      * @param outcome what became of the request, as {@link #answerTooLarge} takes it
+     * @param first what runs just before the frame is written, under the lock that orders the frames
      * @param answers the answer, then any shorter one that stands in for it
      * @throws IOException when the client's channel fails
      */
-    private void answer(JsonElement id, boolean toolResult, String outcome, String... answers) throws IOException
+    private void answer(JsonElement id, boolean toolResult, String outcome, Runnable first, String... answers)
+        throws IOException
     {
         String sent = null;
         for (String answer : answers) { if (framable(answer)) { sent = answer; break; } }
@@ -678,7 +711,7 @@ public final class StdioBootstrap implements AutoCloseable
             sent = framable(refusal) ? refusal : framable(error) ? error
                 : JsonRpcResponse.errorEnvelope(null, McpConstants.ERROR_INTERNAL, tooLarge);
         }
-        try { send(sent); }
+        try { send(sent, first); }
         catch (IOException e)
         {
             System.err.println("EDT MCP bridge: a request stays unanswered: the client's channel failed: " + e.getMessage());
@@ -881,14 +914,22 @@ public final class StdioBootstrap implements AutoCloseable
                     // Only the bridge's own string keys name a request of this client: an answer under any other
                     // id - "id":null for a message EDT could not read - answers none of them.
                     JsonElement key = value.get(McpKeys.ID);
-                    call = isString(key) ? pending.remove(key.getAsString()) : null;
-                    if (call == null || call.owner() != socket) { continue; }
+                    Pending seen = isString(key) ? pending.get(key.getAsString()) : null;
+                    if (seen == null) { continue; }
+                    // Decided before it leaves pending, so a repeat of its id is refused in between and until its
+                    // answer is written.
+                    decide(seen.id());
+                    call = pending.remove(key.getAsString(), seen) ? seen : null;
+                    if (call == null || call.owner() != socket) { undecide(seen.id()); continue; }
                     value.add(McpKeys.ID, call.id());
                 }
                 String answer = value.toString();
                 // An answer that cannot be framed for the client says nothing of EDT's socket: the request it answers
                 // is told so instead, and a notification is dropped.
-                if (call != null) { answer(call.id(), call.toolCall(), AgentTexts.outcomeUnknown(call.toolCall()), answer); }
+                if (call != null)
+                {
+                    answerDecided(new Reply(call.id(), call.toolCall(), AgentTexts.outcomeUnknown(call.toolCall()), answer));
+                }
                 else if (framable(answer)) { send(answer); }
             }
         }
@@ -913,9 +954,11 @@ public final class StdioBootstrap implements AutoCloseable
         try { socket.close(); } catch (IOException ignored) { /* The socket is being discarded either way. */ }
         pending.forEach((key, call) -> {
             if (call.owner() != socket) { return; }
-            // Counted as owed before it leaves pending, so the bound never misses it in between.
+            // Counted as owed and decided before it leaves pending, so neither the bound nor a repeat of its id misses
+            // it in between.
             owed.incrementAndGet();
-            if (!pending.remove(key, call)) { owed.decrementAndGet(); }
+            decide(call.id());
+            if (!pending.remove(key, call)) { owed.decrementAndGet(); undecide(call.id()); }
             else if (call.written().get())
             {
                 String outcome = AgentTexts.outcomeUnknown(call.toolCall());
@@ -934,6 +977,8 @@ public final class StdioBootstrap implements AutoCloseable
     }
 
     private void send(String json) throws IOException { output.write(json); written.incrementAndGet(); }
+    /** {@link #send(String)} once {@code first} has run, under the lock that orders the frames. */
+    private void send(String json, Runnable first) throws IOException { output.write(json, first); written.incrementAndGet(); }
     @Override public void close()
     {
         JsonFrames.Socket current;

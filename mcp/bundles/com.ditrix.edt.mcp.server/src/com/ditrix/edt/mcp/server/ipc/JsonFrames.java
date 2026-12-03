@@ -70,6 +70,15 @@ public final class JsonFrames
             byte[] bytes = encode(json);
             synchronized (writeLock) { output.write(bytes); output.flush(); }
         }
+
+        /**
+         * Writes a frame once {@code first} has run under the lock that orders the frames: no other frame comes
+         * between the two, and every frame written after it began comes after this one.
+         */
+        public void write(String json, Runnable first) throws IOException
+        {
+            synchronized (writeLock) { first.run(); output.write(encode(json)); output.flush(); }
+        }
     }
 
     private static byte[] encode(String json) throws IOException
