@@ -81,7 +81,7 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
     static final String FQNS = "fqns";
     static final String FROM_PREFIX = "fromPrefix";
     static final String TO_PREFIX = "toPrefix";
-    private static final String TARGET_PROJECT_NAME = CloneMetadataObjectTool.TARGET_PROJECT_NAME;
+    private static final String TARGET_PROJECT_NAME = "targetProjectName"; //$NON-NLS-1$
 
     /** How many prefixed names that belong to no object of the set a preview lists. */
     private static final int MAX_UNMATCHED = 50;
