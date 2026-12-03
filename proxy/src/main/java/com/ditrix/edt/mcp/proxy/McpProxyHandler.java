@@ -1662,7 +1662,8 @@ public final class McpProxyHandler implements HttpHandler
      * merges the results via {@link FanOut#mergeListings}. A backend whose projects the answer lacks - it did not
      * answer, its list was cut, its plugin has no machine list, it refused the proxy's credentials - contributes
      * none and is named in a warning with its reason; one that did not answer its last listing is given the short
-     * discovery timeout. The registry is refreshed once when a connection to one of them failed. The merge is told
+     * discovery timeout. The registry is refreshed once when a connection to one of them failed, unless the proxy
+     * stops meanwhile: then the EDTs not asked yet are named as not listed, and nothing is rescanned. The merge is told
      * whether the CALLING SESSION's client accepts {@code structuredContent}: the proxy answered that handshake
      * itself, so the backends never saw the capability and the gate has to be applied here.
      */
@@ -1712,6 +1713,8 @@ public final class McpProxyHandler implements HttpHandler
             {
                 warnings.add(missingFromTheAnswer(backend, BackendRegistry.ProjectsUnknown.of(e)));
                 anyBackendFailed |= Backend.callsForRescan(e);
+                // An interrupt while this EDT's answer was awaited is the stop: the EDTs after it are not asked.
+                stopping = Thread.currentThread().isInterrupted();
             }
             catch (InterruptedException e)
             {
@@ -1722,7 +1725,8 @@ public final class McpProxyHandler implements HttpHandler
                 warnings.add(notListed(backend));
             }
         }
-        if (anyBackendFailed)
+        // A stop says nothing of the EDTs, the one that failed before it included: nothing is rescanned.
+        if (anyBackendFailed && !stopping)
         {
             registry.refresh();
         }
