@@ -74,7 +74,13 @@ with `python docs/generate_tool_docs.py`.
 | [`open_editor`](tools/open_editor.md) | Open `fqn` OR `modulePath` for a project; optional `line` or `methodName` is exclusive and applies only to BSL. Requires Allow UI navigation (off by default); the workbench focus changes without saving content, with a five-second UI wait. |
 | [`read_method_source`](tools/read_method_source.md) | Read one case-insensitive `methodName` from project `modulePath`, including its documentation and line range. The response carries a whole-module `contentHash` usable as `write_module_source.expectedHash`, rather than a per-method hash. |
 | [`validate_query`](tools/validate_query.md) | Validate `queryText` OR saved `modulePath`, optionally restricted by case-insensitive `method`; `dcsMode` defaults to false. Text mode returns a verdict, module mode per-literal verdicts/mapped issues and skips; VALID/INVALID/PARTIAL describe validation, not query execution. |
-| [`write_module_source`](tools/write_module_source.md) | Write required `source` to `modulePath` OR `objectName`/`moduleType`; default `mode=searchReplace` requires one `oldSource` match. Whole-file replace needs a lost-update guard or explicit overwrite for existing content; method modes require `methodName` and `expectedHash`, with syntax checking and invalid-character normalization enabled by default. |
+| [`write_module_source`](tools/write_module_source.md) | Edits BSL; reports markers; preserves string literals. |
+
+`write_module_source` writes `source` to `modulePath` OR `objectName`/`moduleType`; its default
+`mode=searchReplace` requires one `oldSource` match. Whole-file replace needs a lost-update guard or
+explicit overwrite for existing content; method modes require `methodName` and `expectedHash`.
+Syntax checking and forbidden-character normalization are enabled by default. Normalization affects
+supplied code/comments; string data is preserved and reported with retained-character lines.
 
 ## Debug
 
