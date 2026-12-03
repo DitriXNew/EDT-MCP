@@ -262,11 +262,28 @@ public final class MetadataCloneDestination
      */
     public List<String> missingReferences(MdObject source)
     {
-        return missingReferences(source, sourceNamespace, namespace, resolve);
+        return missingReferences(source, Set.of());
+    }
+
+    /**
+     * {@link #missingReferences(MdObject)} for one member of a set that is cloned together: an object of the set
+     * (and its members) is not missing, it is copied by the same operation.
+     *
+     * @param setTops the top FQNs ({@code Kind.Name}, source names) of every object of the set
+     */
+    public List<String> missingReferences(MdObject source, Set<String> setTops)
+    {
+        return missingReferences(source, sourceNamespace, namespace, resolve, setTops);
     }
 
     static List<String> missingReferences(MdObject source, String sourceNamespace, String namespace,
         Function<URI, EObject> resolve)
+    {
+        return missingReferences(source, sourceNamespace, namespace, resolve, Set.of());
+    }
+
+    static List<String> missingReferences(MdObject source, String sourceNamespace, String namespace,
+        Function<URI, EObject> resolve, Set<String> setTops)
     {
         String sourceFqn = source.eClass().getName() + "." + source.getName();
         Map<String, EObject> graph = MetadataClonePlan.graph(source);
@@ -291,7 +308,7 @@ public final class MetadataCloneDestination
                         continue;
                     }
                     String label = missingLabel(EcoreUtil.getURI((EObject)target), sourceFqn, sourceNamespace,
-                        namespace, resolve);
+                        namespace, resolve, setTops);
                     if (label != null)
                     {
                         missing.add(label);
@@ -303,7 +320,7 @@ public final class MetadataCloneDestination
     }
 
     private static String missingLabel(URI uri, String sourceFqn, String sourceNamespace, String namespace,
-        Function<URI, EObject> resolve)
+        Function<URI, EObject> resolve, Set<String> setTops)
     {
         if (uri == null || !BmUriUtil.isBmUri(uri))
         {
@@ -314,6 +331,12 @@ public final class MetadataCloneDestination
         if (top == null || top.equals(sourceFqn) || top.startsWith(sourceFqn + "."))
         {
             // The source's own members are copied with it.
+            return null;
+        }
+        if (inSet(top, setTops))
+        {
+            // A member of another object of the set is copied by the same operation, and EDT creates the types
+            // that the copy produces.
             return null;
         }
         boolean member = !BmUriUtil.isTopObjectUri(uri);
@@ -335,6 +358,18 @@ public final class MetadataCloneDestination
         // A missing member that has a metadata address is named by it: adopt_metadata_object takes that FQN.
         String address = found instanceof MdObject ? MetadataNodeResolver.resolvableAddressOf((MdObject)found) : null;
         return address != null ? address : top + "#" + path;
+    }
+
+    private static boolean inSet(String top, Set<String> setTops)
+    {
+        for (String setTop : setTops)
+        {
+            if (top.equals(setTop) || top.startsWith(setTop + "."))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static URI retarget(String namespace, String top, String path)

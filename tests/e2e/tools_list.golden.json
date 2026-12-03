@@ -672,6 +672,136 @@
   },
   {
     "annotations": {
+      "destructiveHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Clone a set of metadata objects into another project with EDT's native copy, optionally swapping a name prefix. Call without confirm to preview the plan, then repeat the same arguments with confirm=true and expectedHash. Every token starting with fromPrefix is rewritten in module text, strings and model strings; links between the objects follow. Full parameters and examples: call get_tool_guide('clone_metadata_set').",
+    "inputSchema": {
+      "properties": {
+        "confirm": {
+          "type": "boolean"
+        },
+        "expectedHash": {
+          "type": "string"
+        },
+        "fqns": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fromPrefix": {
+          "type": "string"
+        },
+        "projectName": {
+          "type": "string"
+        },
+        "targetProjectName": {
+          "type": "string"
+        },
+        "toPrefix": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectName",
+        "targetProjectName",
+        "fqns"
+      ],
+      "type": "object"
+    },
+    "name": "clone_metadata_set",
+    "outputSchema": {
+      "properties": {
+        "action": {
+          "enum": [
+            "preview",
+            "cloned"
+          ],
+          "type": "string"
+        },
+        "addToSet": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "contentHash": {
+          "type": "string"
+        },
+        "fromPrefix": {
+          "type": "string"
+        },
+        "missingReferences": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "moduleRewrites": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "objects": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "persisted": {
+          "type": "boolean"
+        },
+        "projectName": {
+          "type": "string"
+        },
+        "renames": {
+          "type": "object"
+        },
+        "resources": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "success": {
+          "type": "boolean"
+        },
+        "targetProjectName": {
+          "type": "string"
+        },
+        "toPrefix": {
+          "type": "string"
+        },
+        "unmatchedPrefixedNames": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "unmatchedTruncated": {
+          "type": "boolean"
+        },
+        "warning": {
+          "type": "string"
+        },
+        "writtenProjects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false,

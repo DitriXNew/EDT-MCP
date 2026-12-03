@@ -122,6 +122,7 @@ public final class HostToolCapabilities
             "Core BM mapping path; live headless acceptance is pending"); //$NON-NLS-1$
         define("adopt_metadata_object", Capability.HEADLESS, "EDT 2026.2.2 real headless host adopted English/Cyrillic catalogs into an extension; exported object files read before another call");
         define("clone_metadata_object", Capability.HEADLESS, "EDT 2026.2.2 real headless probe confirmed mutation and object-file changes; root export is checked separately by stdio_headless");
+        define("clone_metadata_set", Capability.HEADLESS, "Same BM write and export path as clone_metadata_object; the copier needs no workbench");
         define("validate_xdto_package", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");
         define("compare_configurations", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");
         define("get_comparison_node", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");

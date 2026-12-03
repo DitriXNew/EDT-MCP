@@ -45,6 +45,7 @@ import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonCommand;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
+import com._1c.g5.v8.dt.metadata.mdclass.CommonPicture;
 import com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.InformationRegister;
@@ -74,7 +75,7 @@ public final class MetadataClonePlan
     /** Each kind is enabled only together with its own live acceptance (fixture + e2e). */
     private static final List<String> KINDS = List.of("Catalog", "Document", "Report", "DataProcessor",
         "Constant", "Enum", "InformationRegister", "ScheduledJob", "CommonModule", "Role",
-        "CommonForm", "ExchangePlan", "CommonTemplate", "CommonCommand", "FunctionalOption");
+        "CommonForm", "ExchangePlan", "CommonTemplate", "CommonCommand", "FunctionalOption", "CommonPicture");
     public static final Set<String> SUPPORTED = Set.copyOf(KINDS);
     private static final String KIND_LIST = String.join(", ", KINDS.subList(0, KINDS.size() - 1))
         + " or " + KINDS.get(KINDS.size() - 1);
@@ -84,7 +85,7 @@ public final class MetadataClonePlan
     public final String fingerprint;
     public final JsonArray incoming;
     public final boolean referenceScanComplete;
-    public final Map<String, String> files;
+    public final Map<String, Resource> files;
     public final List<String> topFqns;
     public final String folder;
     public final String sourceFile;
@@ -93,7 +94,7 @@ public final class MetadataClonePlan
     public final List<String> kindWarnings;
 
     private MetadataClonePlan(String sourceFqn, String fingerprint, JsonArray incoming,
-        boolean referenceScanComplete, Map<String, String> files, List<String> topFqns,
+        boolean referenceScanComplete, Map<String, Resource> files, List<String> topFqns,
         String folder, String sourceFile, String uuid, int modelObjects, List<String> kindWarnings)
     {
         this.sourceFqn = sourceFqn;
@@ -107,6 +108,11 @@ public final class MetadataClonePlan
         this.uuid = uuid;
         this.modelObjects = modelObjects;
         this.kindWarnings = List.copyOf(kindWarnings);
+    }
+
+    /** Raw-byte hash and content policy captured together; neither is inferred again by readers. */
+    public record Resource(String hash, MetadataCloneContent content)
+    {
     }
 
     public String hash()
@@ -582,8 +588,31 @@ public final class MetadataClonePlan
         IBmModel model, Configuration config, MdObject source, String newName, IProjectFileSystemSupport fs,
         boolean scanReferences)
     {
+        return captureInto(destination, project, model, config, source, newName, fs, scanReferences, Set.of());
+    }
+
+    /**
+     * {@link #captureInto(MetadataCloneDestination, IProject, IBmModel, Configuration, MdObject, String,
+     * IProjectFileSystemSupport, boolean)} for a member of a set cloned together: references to the other objects of
+     * the set are not missing.
+     *
+     * @param setTops the top FQNs ({@code Kind.Name}, source names) of every object of the set
+     */
+    public static MetadataClonePlan captureInto(MetadataCloneDestination destination, IProject project,
+        IBmModel model, Configuration config, MdObject source, String newName, IProjectFileSystemSupport fs,
+        boolean scanReferences, Set<String> setTops)
+    {
+        return captureInto(destination, project, model, config, source, newName, fs, scanReferences, setTops,
+            PrefixRename.NONE);
+    }
+
+    /** The set's prefix policy determines every final member name checked against the destination. */
+    public static MetadataClonePlan captureInto(MetadataCloneDestination destination, IProject project,
+        IBmModel model, Configuration config, MdObject source, String newName, IProjectFileSystemSupport fs,
+        boolean scanReferences, Set<String> setTops, PrefixRename rename)
+    {
         return capture(project, model, config, source, newName, List.of(), fs, scanReferences,
-            destination.extension, destination, null, null);
+            destination.extension, destination, null, null, setTops, rename);
     }
 
     private static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
@@ -591,7 +620,19 @@ public final class MetadataClonePlan
         boolean scanReferences, boolean extensionProject, MetadataCloneDestination destination,
         Configuration base, String baseProjectName)
     {
+        return capture(project, model, config, source, newName, transfer, fs, scanReferences, extensionProject,
+            destination, base, baseProjectName, Set.of(), PrefixRename.NONE);
+    }
+
+    private static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
+        MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
+        boolean scanReferences, boolean extensionProject, MetadataCloneDestination destination,
+        Configuration base, String baseProjectName, Set<String> setTops, PrefixRename rename)
+    {
         String fqn = source.eClass().getName() + "." + source.getName();
+        // Final field names use the destination's compatibility mode even when no prefix matches.
+        Configuration targetConfig = destination == null ? config : destination.configuration;
+        MetadataCloneNames.check(fqn, source, rename, targetConfig.getCompatibilityMode());
         List<String> missing = List.of();
         if (destination == null)
         {
@@ -600,7 +641,7 @@ public final class MetadataClonePlan
         else
         {
             destination.checkName(source, newName);
-            missing = destination.missingReferences(source);
+            missing = destination.missingReferences(source, setTops);
             if (!missing.isEmpty())
             {
                 throw destination.missing(fqn, missing);
@@ -639,7 +680,7 @@ public final class MetadataClonePlan
             }
             destination.appendFingerprint(content, source, missing);
         }
-        Map<String, String> files = ownedFileHashes(graph, fs, rootFile);
+        Map<String, Resource> files = ownedFileHashes(graph, fs, rootFile);
         content.append(files).append('\n');
         List<String> topFqns = collectTopFqns(graph);
         for (MdObject sibling : MetadataTypeUtils.getObjects(config, source.eClass().getName()))
@@ -1148,6 +1189,10 @@ public final class MetadataClonePlan
             {
                 addFile(result, entry.getKey() + "@file", fs.getFile(node));
             }
+            if (entry.getKey().isEmpty() && node instanceof CommonPicture)
+            {
+                addPictureContent(result, fs.getFile(node), source);
+            }
             if (node instanceof FormPicture && PictureExtension.getType(node) != null)
             {
                 IFile file = fs.getFile(node);
@@ -1180,6 +1225,46 @@ public final class MetadataClonePlan
             }
         }
         return result;
+    }
+
+    /** Marker in a resource key of a picture content file: it is exported by EDT, not copied byte for byte. */
+    public static final String PICTURE_CONTENT_KEY = "@pictureContent:"; //$NON-NLS-1$
+
+    /**
+     * The files that hold a common picture's content next to its {@code .mdo}: {@code Picture.<ext>} for every
+     * extension of EDT's {@code PictureManager.PICTURE_EXTENSIONS} (gif, bmp, png, jpg, jpeg, zip, svg). The
+     * exporter writes the blob stream under the extension of the blob's type.
+     */
+    static List<String> pictureContentFiles()
+    {
+        List<String> names = new ArrayList<>();
+        for (String extension : com._1c.g5.v8.dt.md.resource.PictureManager.PICTURE_EXTENSIONS)
+        {
+            names.add("Picture." + extension); //$NON-NLS-1$
+        }
+        return names;
+    }
+
+    /**
+     * A common picture's content lives in a file beside its {@code .mdo} that is not an external property of the
+     * model. EDT's copier moves the blob through the model and the export writes the same bytes, so no copy call is
+     * made: the source files that exist are inventoried (their bytes are hashed and verified after the export), and
+     * every candidate destination path is planned.
+     */
+    private static void addPictureContent(Map<String, IFile> files, IFile root, boolean source)
+    {
+        if (root == null || root.getParent() == null)
+        {
+            return;
+        }
+        for (String name : pictureContentFiles())
+        {
+            IFile file = root.getParent().getFile(new org.eclipse.core.runtime.Path(name));
+            if (!source || file.exists())
+            {
+                files.put(PICTURE_CONTENT_KEY + name, file);
+            }
+        }
     }
 
     private static IFile externalFile(EObject owner, EReference ref, IProjectFileSystemSupport fs)
@@ -1228,22 +1313,30 @@ public final class MetadataClonePlan
         }
     }
 
-    private static Map<String, String> ownedFileHashes(Map<String, EObject> graph,
+    private static Map<String, Resource> ownedFileHashes(Map<String, EObject> graph,
         IProjectFileSystemSupport fs, IFile root)
     {
-        Map<String, String> result = new TreeMap<>();
-        for (IFile file : ownedResources(graph, fs).values())
+        Map<String, Resource> result = new TreeMap<>();
+        for (Map.Entry<String, IFile> entry : ownedResources(graph, fs).entrySet())
         {
+            IFile file = entry.getValue();
             if (!root.getParent().getProjectRelativePath().isPrefixOf(file.getProjectRelativePath()))
             {
                 throw new IllegalArgumentException("Owned resource '" + file.getProjectRelativePath()
                     + "' is outside the object's folder. Use EDT native paste for this source.");
             }
             requireFile(file, "owned resource");
+            String path = file.getProjectRelativePath().makeRelativeTo(root.getParent().getProjectRelativePath())
+                .toPortableString();
+            MetadataCloneContent content = MetadataCloneContent.classify(path, entry.getKey());
+            Resource previous = result.get(path);
+            if (previous != null && previous.content() == MetadataCloneContent.BINARY)
+            {
+                content = MetadataCloneContent.BINARY;
+            }
             try (InputStream input = file.getContents(true))
             {
-                result.put(file.getProjectRelativePath().makeRelativeTo(root.getParent().getProjectRelativePath())
-                    .toPortableString(), bytesHash(input.readAllBytes()));
+                result.put(path, new Resource(content.hash(input), content));
             }
             catch (Exception e)
             {

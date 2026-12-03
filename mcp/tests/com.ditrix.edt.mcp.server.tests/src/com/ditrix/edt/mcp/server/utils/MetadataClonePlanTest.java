@@ -20,6 +20,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
 import com._1c.g5.v8.dt.rights.model.ObjectRights;
 import com._1c.g5.v8.dt.rights.model.ObjectRight;
 import com._1c.g5.v8.dt.rights.model.Right;
@@ -37,6 +38,48 @@ import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupport;
 
 public class MetadataClonePlanTest
 {
+    @Test
+    public void sameProjectCloneReservesBothRefSpellingsInEitherScriptVariant() throws Exception
+    {
+        for (ScriptVariant script : ScriptVariant.VALUES)
+        {
+            var fixture = new MetadataCloneFilesFixture();
+            fixture.config.setScriptVariant(script);
+            var attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
+            fixture.source.getAttributes().add(attribute);
+            for (String newName : java.util.Arrays.asList(null, "Copy"))
+            {
+                attribute.setName("LinkB");
+                MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config, fixture.source,
+                    newName, List.of(), fixture.fs, false);
+                for (String reserved : List.of("Ref", "Ссылка", "rEf", "сСыЛкА"))
+                {
+                    attribute.setName(reserved);
+                    var failure = assertThrows(MetadataClonePlan.Refusal.class, () -> MetadataClonePlan.capture(
+                        fixture.project, fixture.model, fixture.config, fixture.source, newName, List.of(), fixture.fs, false));
+                    assertTrue(failure.getMessage(), failure.getMessage().contains(reserved));
+                }
+            }
+        }
+    }
+
+    @Test
+    public void sameProjectCloneChecksUnchangedFieldsBeforeReadingFiles() throws Exception
+    {
+        var fixture = new MetadataCloneFilesFixture();
+        fixture.config.setScriptVariant(ScriptVariant.ENGLISH);
+        var attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
+        attribute.setName("Code");
+        fixture.source.getAttributes().add(attribute);
+        for (String newName : java.util.Arrays.asList(null, "Copy"))
+        {
+            var failure = assertThrows(MetadataClonePlan.Refusal.class, () -> MetadataClonePlan.capture(
+                fixture.project, fixture.model, fixture.config, fixture.source, newName, List.of(), fixture.fs, false));
+            assertTrue(failure.getMessage(), failure.getMessage().contains("Code"));
+        }
+        verify(fixture.fs, never()).getFile(fixture.source);
+    }
+
     @Test
     public void previewIncludesTheNativeCommandModulePathAndHashesItsBytes() throws Exception
     {

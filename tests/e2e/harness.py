@@ -867,6 +867,8 @@ MODEL_MUTATION_TOOLS = frozenset({
     "apply_quick_fix", "build_external_objects",
     # The preview never writes; a confirmed clone writes only after validation and the hash check.
     "clone_metadata_object",
+    # Like clone_metadata_object, into targetProjectName: the preview never writes.
+    "clone_metadata_set",
     "set_extension_object_mapping",  # Preview is read only; confirmed writes name their fixture project.
     # dcs authors schemas / settings / dynamic lists. It belongs here rather than in
     # DEEP_MUTATION_TOOLS because an ordinary refusal does not move the model: the writer validates

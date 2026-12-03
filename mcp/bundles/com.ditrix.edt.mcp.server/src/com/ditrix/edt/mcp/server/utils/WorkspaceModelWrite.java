@@ -3,6 +3,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IWorkspace;
@@ -24,6 +25,13 @@ public final class WorkspaceModelWrite
     public static <T> T run(IWorkspace workspace, IBmModel model, String name, Supplier<T> write)
         throws CoreException
     {
+        return run(workspace, model, name, write, committed -> { });
+    }
+
+    /** Captures a committed, detached result before workspace release or native operation cleanup can fail. */
+    public static <T> T run(IWorkspace workspace, IBmModel model, String name, Supplier<T> write,
+        Consumer<T> onCommitted) throws CoreException
+    {
         var provider = Activator.getDefault().getDerivedDataManagerProvider();
         IDerivedDataManager manager = provider == null ? null : provider.get(model);
         if (manager == null)
@@ -31,11 +39,17 @@ public final class WorkspaceModelWrite
             throw Refusals.state("Derived-data services are unavailable. Wait for the project to finish loading "
                 + "and retry " + name + ". Nothing was changed.");
         }
-        return run(workspace, manager, name, write);
+        return run(workspace, manager, name, write, onCommitted);
     }
 
     static <T> T run(IWorkspace workspace, IDerivedDataManager manager, String name, Supplier<T> write)
         throws CoreException
+    {
+        return run(workspace, manager, name, write, committed -> { });
+    }
+
+    static <T> T run(IWorkspace workspace, IDerivedDataManager manager, String name, Supplier<T> write,
+        Consumer<T> onCommitted) throws CoreException
     {
         // Own the commit's DD context without an implicit wait under the root rule or on SWT.
         // The metadata writer's export barrier drains submitted exports after both have been released.
@@ -46,7 +60,11 @@ public final class WorkspaceModelWrite
             operation.setHandle(manager.scheduleOperation(operation, OperationType.BACKGROUND, true,
                 DerivedDataSegmentBucket.AFTER_SYNC));
             AtomicReference<T> result = new AtomicReference<>();
-            workspace.run(monitor -> result.set(write.get()), workspace.getRoot(), IWorkspace.AVOID_UPDATE,
+            workspace.run(monitor -> {
+                T committed = write.get();
+                result.set(committed);
+                onCommitted.accept(committed);
+            }, workspace.getRoot(), IWorkspace.AVOID_UPDATE,
                 new NullProgressMonitor());
             return result.get();
         }

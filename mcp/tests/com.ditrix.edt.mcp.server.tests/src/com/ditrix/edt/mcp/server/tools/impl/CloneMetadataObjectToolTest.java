@@ -8,10 +8,18 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 
 import org.junit.Test;
+import org.eclipse.core.resources.IFile;
+
+import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.bm.integration.IBmTask;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
@@ -19,13 +27,140 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneFilesFixture;
 import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
+import com.ditrix.edt.mcp.server.utils.MetadataCloneContent;
+import com.ditrix.edt.mcp.server.utils.MetadataCloneBinaryFixture;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneDiskVerifier;
+import com.ditrix.edt.mcp.server.utils.MetadataRegistration;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 public class CloneMetadataObjectToolTest
 {
+    @Test
+    public void previewReferenceScanSkipsLargeCommonPictureAndStillScansText() throws Exception
+    {
+        MetadataCloneFilesFixture fixture = new MetadataCloneFilesFixture();
+        var picture = MdClassFactory.eINSTANCE.createCommonPicture();
+        picture.setName("Source");
+        picture.setUuid(UUID.randomUUID());
+        fixture.config.getCommonPictures().add(picture);
+        when(fixture.fs.getFile(picture)).thenReturn(fixture.sourceFile);
+        byte[] bytes = MetadataCloneBinaryFixture.largeBytes();
+        IFile blob = MetadataCloneFilesFixture.file("Source/Picture.zip", true, "unused");
+        when(blob.getContents(true)).thenAnswer(call -> MetadataCloneBinaryFixture.streamingOnly(bytes));
+        for (String extension : List.of("gif", "bmp", "png", "jpg", "jpeg", "zip", "svg"))
+        {
+            IFile candidate = "zip".equals(extension) ? blob : mock(IFile.class);
+            when(fixture.sourceFile.getParent().getFile(
+                new org.eclipse.core.runtime.Path("Picture." + extension))).thenReturn(candidate);
+        }
+        MetadataClonePlan preview = MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config,
+            picture, "Copy", List.of(), fixture.fs, false);
+        assertEquals(MetadataCloneContent.BINARY, preview.files.get("Picture.zip").content());
+        assertEquals(MetadataClonePlan.bytesHash(bytes), preview.files.get("Picture.zip").hash());
+        assertThrows(UnsupportedOperationException.class, () -> preview.files.clear());
+        // Inventory and revision recheck streamed it; the actual preview text scan must never open it.
+        verify(blob, times(2)).getContents(true);
+        assertTrue(CloneMetadataObjectTool.sourceTextReferences(fixture.project, preview).isEmpty());
+        verify(blob, times(2)).getContents(true);
+        verify(fixture.project, never()).getFile(preview.folder + "/Picture.zip");
+
+        when(fixture.managerModule.exists()).thenReturn(true);
+        when(fixture.managerModule.getContents(true)).thenAnswer(call ->
+            new ByteArrayInputStream("// Catalog.Source".getBytes(StandardCharsets.UTF_8)));
+        MetadataClonePlan textPreview = fixture.preview();
+        when(fixture.project.getFile(textPreview.folder + "/ManagerModule.bsl")).thenReturn(fixture.managerModule);
+        assertFalse(CloneMetadataObjectTool.sourceTextReferences(fixture.project, textPreview).isEmpty());
+        when(fixture.managerModule.getContents(true)).thenAnswer(call -> new ByteArrayInputStream(new byte[] {1}));
+        assertThrows(IllegalStateException.class,
+            () -> CloneMetadataObjectTool.sourceTextReferences(fixture.project, textPreview));
+    }
+
+    @Test
+    public void largeBinaryResourceWithNoReferenceScanIsVerifiedWithoutDecoding() throws Exception
+    {
+        byte[] binary = new byte[8 * 1024 * 1024];
+        binary[0] = 'P';
+        binary[1] = 'K';
+        IFile file = MetadataCloneFilesFixture.file("Copy/Picture.zip", true, "unused");
+        when(file.getContents(true)).thenAnswer(call -> MetadataCloneBinaryFixture.streamingOnly(binary));
+        IBmModel model = mock(IBmModel.class);
+        when(model.executeReadonlyTask(any())).thenAnswer(call ->
+            ((IBmTask<?>)call.getArgument(0)).execute(null, null));
+        CloneMetadataObjectTool.Verification verification = new CloneMetadataObjectTool.Verification()
+        {
+            @Override public IBmModel model() { return model; }
+            @Override public IFile file(String path) { return file; }
+            @Override public MetadataRegistration.State registration(String path, String fqn)
+            { throw new AssertionError("There are no clone registrations in this byte-verification fixture"); }
+            @Override public String decode(byte[] bytes) { throw new AssertionError("Binary resource decoded"); }
+        };
+        for (boolean picture : List.of(false, true))
+        {
+            JsonObject resource = new JsonObject();
+            resource.addProperty("file", picture ? "Copy/Picture.bsl" : "Copy/Picture.zip");
+            if (picture) MetadataCloneContent.BINARY.put(resource);
+            resource.addProperty("modeled", false);
+            resource.addProperty("copied", true);
+            resource.addProperty("pictureContent", picture);
+            resource.addProperty("sourceHash", MetadataClonePlan.bytesHash(binary));
+            JsonArray resources = new JsonArray();
+            resources.add(resource);
+            JsonObject response = new JsonObject();
+            response.add("resources", resources);
+            assertNull(CloneMetadataObjectTool.verifyCommittedClone(response, Map.of(), null, null, null,
+                reason -> { throw new AssertionError(reason); }, verification));
+            assertTrue(resource.get("verified").getAsBoolean());
+            // Binary formats also skip decoding when the caller does request references.
+            assertNull(CloneMetadataObjectTool.verifyCommittedClone(response, Map.of(), null, null, new JsonArray(),
+                reason -> { throw new AssertionError(reason); }, verification));
+            resource.addProperty("expectedRoot", true);
+            String refusal = CloneMetadataObjectTool.verifyCommittedClone(response, Map.of(), null, null,
+                new JsonArray(), reason -> reason, verification);
+            assertTrue(refusal, refusal.contains("root was planned as binary"));
+            resource.remove("expectedRoot");
+        }
+    }
+
+    @Test
+    public void textDecodingIsLimitedToConsumedCopiedTextAndRlsBranches() throws Exception
+    {
+        JsonObject resource = JsonParser.parseString(
+            "{\"file\":\"Module.bsl\",\"copied\":true}").getAsJsonObject();
+        byte[] bytes = "// Catalog.Source".getBytes(StandardCharsets.UTF_8);
+        java.util.concurrent.atomic.AtomicInteger decodes = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.function.Function<byte[], String> decode = content -> {
+            decodes.incrementAndGet();
+            return new String(content, StandardCharsets.UTF_8);
+        };
+        JsonArray references = new JsonArray();
+        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", null, decode);
+        assertEquals(0, decodes.get());
+        resource.addProperty("pictureContent", true);
+        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
+        assertEquals(0, decodes.get());
+        resource.remove("pictureContent");
+        resource.addProperty("expectedRoot", true);
+        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
+        assertEquals(0, decodes.get());
+        resource.remove("expectedRoot");
+        resource.addProperty("copied", false);
+        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
+        assertEquals(0, decodes.get());
+        resource.addProperty("copied", true);
+        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
+        assertEquals(1, decodes.get());
+        assertFalse(references.isEmpty());
+        resource.addProperty("copied", false);
+        resource.addProperty("file", "Role.rights");
+        resource.addProperty("rlsObject", "Catalog.Copy");
+        byte[] rights = "<Rights><object><name>Catalog.Copy</name></object></Rights>".getBytes(StandardCharsets.UTF_8);
+        CloneMetadataObjectTool.scanResourceReferences(resource, rights, "Catalog.Source", references, decode);
+        assertEquals(2, decodes.get());
+        assertFalse(resource.has("rlsObject"));
+    }
+
     @Test
     public void confirmManifestAcceptsMetadataOnlySource() throws Exception
     {
@@ -38,6 +173,28 @@ public class CloneMetadataObjectToolTest
         assertEquals("src/Catalogs/Copy/Copy.mdo", root.get("file").getAsString());
         assertTrue(root.get("modeled").getAsBoolean());
         assertEquals(fixture.clone.getUuid().toString(), root.get("uuid").getAsString());
+    }
+
+    @Test
+    public void previewAndManifestKeepThePlannedBinaryPolicyWithATextExtension() throws Exception
+    {
+        var fixture = new MetadataCloneFilesFixture();
+        when(fixture.managerModule.exists()).thenReturn(true);
+        var preview = fixture.preview();
+        var files = new java.util.TreeMap<>(preview.files);
+        files.put("ManagerModule.bsl", new MetadataClonePlan.Resource(
+            files.get("ManagerModule.bsl").hash(), MetadataCloneContent.BINARY));
+        var opaque = MetadataCloneFilesFixture.withFiles(preview, files);
+        assertTrue(CloneMetadataObjectTool.sourceTextReferences(fixture.project, opaque).isEmpty());
+        verify(fixture.project, never()).getFile(preview.folder + "/ManagerModule.bsl");
+        var resources = CloneMetadataObjectTool.resourceManifest(opaque, fixture.source, fixture.clone, fixture.fs);
+        assertEquals(2, resources.size());
+        for (var element : resources)
+        {
+            var resource = element.getAsJsonObject();
+            assertEquals(resource.get("file").getAsString().endsWith(".bsl")
+                ? MetadataCloneContent.BINARY : MetadataCloneContent.TEXT, MetadataCloneContent.of(resource));
+        }
     }
 
     @Test
@@ -59,7 +216,7 @@ public class CloneMetadataObjectToolTest
         try
         {
             MetadataCloneDiskVerifier.verifyCopiedFile(fixture.copiedManagerModule,
-                preview.files.get("ManagerModule.bsl"));
+                preview.files.get("ManagerModule.bsl").hash());
             fail("A file still missing after export must not pass verification");
         }
         catch (IllegalStateException expected)
@@ -221,7 +378,7 @@ public class CloneMetadataObjectToolTest
             clone.setThisNode(invalid);
             var error = assertThrows(IllegalStateException.class,
                 () -> CloneMetadataObjectTool.validateClone(source, clone, "Copy"));
-            assertTrue(error.getMessage(), error.getMessage().contains("ExchangePlan.Copy has no fresh thisNode UUID"));
+            assertTrue(error.getMessage(), error.getMessage().contains("has no fresh thisNode UUID"));
         }
         clone.setThisNode(UUID.randomUUID());
         CloneMetadataObjectTool.validateClone(source, clone, "Copy");

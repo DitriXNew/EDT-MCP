@@ -29,7 +29,6 @@ import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
 import com._1c.g5.v8.dt.core.platform.IExtensionProject;
 import com._1c.g5.v8.dt.md.copy.IModelObjectCopySupport;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
-import com._1c.g5.v8.dt.metadata.mdclass.ExchangePlan;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.wiring.ServiceAccess;
 import com.ditrix.edt.mcp.server.Activator;
@@ -38,12 +37,13 @@ import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
+import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataCloneTool;
 import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.WorkspaceModelWrite;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
+import com.ditrix.edt.mcp.server.utils.CloneCallEvidence;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
@@ -52,6 +52,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataCloneEditors;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneDestination;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneDiskVerifier;
 import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
+import com.ditrix.edt.mcp.server.utils.MetadataCloneContent;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.NativeMetadataClone;
@@ -63,7 +64,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /** Previewed, native EDT cloning of one configuration top object. */
-public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
+public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
 {
     public static final String NAME = "clone_metadata_object";
 
@@ -102,7 +103,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                 + "clone inside projectName. No transfer; references missing there are refused")
             .stringProperty("fqn", "Top Catalog, Document, Report, DataProcessor, Constant, Enum, InformationRegister, "
                 + "ScheduledJob, non-global CommonModule, Role, CommonForm, ExchangePlan, CommonTemplate, "
-                + "CommonCommand or FunctionalOption FQN. "
+                + "CommonCommand, FunctionalOption or CommonPicture FQN. "
                 + "Only the TYPE token may be Russian/English; "
                 + "Name is a programmatic identifier, not a synonym", true)
             .stringProperty("newName", "Unused 1C identifier; omit for EDT's automatic free name")
@@ -199,14 +200,25 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
     @Override
     protected String beforeUiThreadOrError(Map<String, String> params)
     {
-        String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
+        return exportGateError(JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME),
+            JsonUtils.extractStringArgument(params, TARGET_PROJECT_NAME));
+    }
+
+    /**
+     * The shared pre-flight of a clone: both projects exist, the destination is not rebuilding and both exports
+     * are drained. Used by {@code clone_metadata_set} too.
+     *
+     * @param target the destination project, {@code null} or the source name for a clone in one project
+     * @return the refusal text, {@code null} when the projects are ready
+     */
+    static String exportGateError(String projectName, String target)
+    {
         com.ditrix.edt.mcp.server.utils.ProjectContext project =
             com.ditrix.edt.mcp.server.utils.ProjectContext.of(projectName);
         if (!project.exists())
         {
             return com.ditrix.edt.mcp.server.utils.ProjectContext.notFoundMessage(projectName);
         }
-        String target = JsonUtils.extractStringArgument(params, TARGET_PROJECT_NAME);
         if (crossProject(projectName, target))
         {
             com.ditrix.edt.mcp.server.utils.ProjectContext destination =
@@ -233,7 +245,8 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
     }
 
     @Override
-    protected String executeOnUiThread(Map<String, String> params) throws Exception
+    protected String executeClone(Map<String, String> params, CloneCallEvidence evidence)
+        throws Exception
     {
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String fqn = MetadataTypeUtils.normalizeFqn(JsonUtils.extractStringArgument(params, "fqn"));
@@ -260,7 +273,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
         String target = JsonUtils.extractStringArgument(params, TARGET_PROJECT_NAME);
         if (crossProject(projectName, target))
         {
-            return executeIntoProject(ctx, target, fqn, newName, confirm, expectedHash);
+            return executeIntoProject(ctx, target, fqn, newName, confirm, expectedHash, evidence);
         }
         // EDT's configuration copier asks the same question to keep extension properties of the copy.
         boolean extensionProject =
@@ -345,8 +358,9 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             + "item ids follow EDT native paste semantics.", preview);
         try
         {
-            result.set(WorkspaceModelWrite.run(ctx.project.getWorkspace(), model, NAME,
-                () -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
+            WorkspaceModelWrite.run(ctx.project.getWorkspace(), model, NAME,
+                () -> evidence.write(() -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
+                evidence.enterTransaction();
                 Configuration config = (Configuration)tx.getTopObjectByFqn("Configuration");
                 MdObject source = MetadataClonePlan.source(config, fqn);
                 Configuration base = baseOf(tx, extensionProject, baseNamespace, baseName, projectName);
@@ -363,6 +377,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                 // The name EDT would generate is computed by the same algorithm and passed explicitly: every check
                 // above ran on it, so the copier cannot pick another one.
                 String name = MetadataClonePlan.effectiveName(config, source, newName);
+                evidence.plan(source.eClass().getName() + "." + name);
                 NativeMetadataClone copier = NativeMetadataClone.create(tx, model, config, source, name,
                     attached -> actualFqn.set(attached.eClass().getName() + "." + attached.getName()));
                 MdObject clone = (MdObject)copier.copy(source, config, MetadataClonePlan.collection(config, source));
@@ -417,7 +432,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                     .put("collection", MetadataClonePlan.collection(config, source).getName())
                     .put("resources", resources).put("transferred", transfer).put("persisted", false)
                     .put("warning", applyWarning).toJson();
-            })));
+            }, event -> evidence.committed())), result::set);
             WriteScope.recordWrite(ctx.project);
             if (!BmTransactions.forceExportToDisk(ctx.project, dirty.get()))
             {
@@ -427,7 +442,8 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
         }
         catch (Exception e)
         {
-            return started.get() ? partial(actualFqn.get(), unwrapCauseMessage(e), applyWarning)
+            return started.get()
+                ? partial(actualFqn.get(), unwrapCauseMessage(e), applyWarning)
                 : ToolResult.error(unwrapCauseMessage(e)).toJson();
         }
     }
@@ -474,7 +490,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
      * destination model - no second transaction is opened on this thread. Incoming relations stay in the source.
      */
     private String executeIntoProject(ProjectContext source, String targetName, String fqn, String newName,
-        boolean confirm, String expectedHash) throws Exception
+        boolean confirm, String expectedHash, CloneCallEvidence evidence) throws Exception
     {
         String projectName = source.project.getName();
         String reload = com.ditrix.edt.mcp.server.utils.ProjectStateChecker.checkoutReloadErrorOrNull(targetName);
@@ -600,8 +616,9 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             + "' first.", preview);
         try
         {
-            result.set(WorkspaceModelWrite.run(target.project.getWorkspace(), model, NAME,
-                () -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
+            WorkspaceModelWrite.run(target.project.getWorkspace(), model, NAME,
+                () -> evidence.write(() -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
+                evidence.enterTransaction();
                 CrossState state = read.apply(tx);
                 MetadataCloneDestination destination = state.destination();
                 MdObject object = state.object();
@@ -617,6 +634,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                 WriteScope.recordUndeterminable("native copy may write external files before failure",
                     List.of(targetName));
                 started.set(true);
+                evidence.plan(object.eClass().getName() + "." + name);
                 Configuration config = destination.configuration;
                 // The name is passed explicitly: it is the one checked above, so EDT never picks another.
                 NativeMetadataClone copier = NativeMetadataClone.create(tx, model, config, object, name,
@@ -654,7 +672,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                     .put("collection", MetadataClonePlan.collection(config, object).getName())
                     .put("resources", resources).put("transferred", List.of()).put("persisted", false)
                     .put("warning", applyWarning).toJson();
-            })));
+            }, event -> evidence.committed())), result::set);
             WriteScope.recordWrite(target.project);
             if (!BmTransactions.forceExportToDisk(target.project, dirty.get()))
             {
@@ -669,7 +687,8 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                 // The destination changed since the preview into a refusal (a new name, a removed object).
                 return previewError(fqn, new IllegalStateException(e));
             }
-            return started.get() ? partial(actualFqn.get(), unwrapCauseMessage(e), applyWarning)
+            return started.get()
+                ? partial(actualFqn.get(), unwrapCauseMessage(e), applyWarning)
                 : ToolResult.error(unwrapCauseMessage(e)).toJson();
         }
     }
@@ -728,18 +747,14 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
      */
     static void validateClone(MdObject source, MdObject clone, String newName, String sourceNamespace)
     {
-        if (source == clone || source.getUuid().equals(clone.getUuid())
+        if (source == clone || java.util.Objects.equals(source.getUuid(), clone.getUuid())
             || (newName != null && !newName.equals(clone.getName())))
         {
             throw new IllegalStateException("EDT did not create a new identity under the requested name. "
                 + "Inspect get_metadata_objects and do not repeat confirm.");
         }
-        if (source instanceof ExchangePlan original && clone instanceof ExchangePlan copy
-            && (copy.getThisNode() == null || copy.getThisNode().equals(original.getThisNode())))
-        {
-            throw new IllegalStateException("ExchangePlan." + copy.getName() + " has no fresh thisNode UUID. "
-                + "Inspect the clone in EDT before retrying.");
-        }
+        com.ditrix.edt.mcp.server.utils.MetadataCloneIdentities.validate(
+            List.of(new com.ditrix.edt.mcp.server.utils.MetadataSetReferences.Member(source, clone)));
         Map<String, EObject> originals = MetadataClonePlan.graph(source);
         Map<String, EObject> copies = MetadataClonePlan.graph(clone);
         for (Map.Entry<String, EObject> entry : originals.entrySet())
@@ -749,12 +764,6 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             {
                 throw new IllegalStateException("Incomplete native copy at '" + entry.getKey()
                     + "'. Inspect the clone before retrying.");
-            }
-            if (counterpart instanceof MdObject
-                && ((MdObject)counterpart).getUuid().equals(((MdObject)entry.getValue()).getUuid()))
-            {
-                throw new IllegalStateException("A copied metadata node kept the source UUID at '"
-                    + entry.getKey() + "'. Inspect the clone before retrying.");
             }
             for (org.eclipse.emf.ecore.EReference reference : counterpart.eClass().getEAllReferences())
             {
@@ -838,16 +847,24 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             }
             String relative = entry.getValue().getProjectRelativePath().makeRelativeTo(
                 sourceFile.getParent().getProjectRelativePath()).toPortableString();
-            String hash = plan.files.get(relative);
-            if (hash == null)
+            MetadataClonePlan.Resource planned = plan.files.get(relative);
+            if (planned == null)
             {
                 throw new IllegalStateException("Source resource inventory changed. Inspect the clone before retrying.");
             }
             String path = target.getProjectRelativePath().toPortableString();
             JsonObject resource = files.computeIfAbsent(path, key -> new JsonObject());
             resource.addProperty("file", path);
-            resource.addProperty("sourceHash", hash);
+            resource.addProperty("sourceHash", planned.hash());
+            planned.content().put(resource);
             resource.addProperty("copied", true);
+            if (entry.getKey().startsWith(MetadataClonePlan.PICTURE_CONTENT_KEY)
+                || entry.getKey().endsWith("@picture"))
+            {
+                // EDT copies the blob stream and the exporter writes it unchanged, so the bytes are verified like
+                // any copied file; only the scan for source-name references skips them.
+                resource.addProperty("pictureContent", true);
+            }
             boolean modeled = entry.getKey().endsWith("@model")
                 || (resource.has("modeled") && resource.get("modeled").getAsBoolean());
             resource.addProperty("modeled", modeled);
@@ -870,7 +887,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
         return manifest;
     }
 
-    private static JsonObject addModelResource(JsonArray resources, EObject object, IProjectFileSystemSupport fs)
+    static JsonObject addModelResource(JsonArray resources, EObject object, IProjectFileSystemSupport fs)
     {
         IFile file = fs.getFile(object);
         if (file == null)
@@ -893,6 +910,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             resource.addProperty("file", path);
             resources.add(resource);
         }
+        if (!resource.has("contentKind")) MetadataCloneContent.classify(path, null).put(resource);
         resource.addProperty("modeled", true);
         resource.addProperty("modelFqn", ((IBmObject)object).bmGetFqn());
         resource.addProperty("modelHash", ContentHash.of(MetadataClonePlan.modelFingerprint(object)));
@@ -937,29 +955,30 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
     private static JsonArray sourceResources(MetadataClonePlan preview)
     {
         JsonArray result = new JsonArray();
-        preview.files.forEach((path, hash) -> {
+        preview.files.forEach((path, planned) -> {
             JsonObject file = new JsonObject();
             file.addProperty("file", preview.folder + "/" + path);
-            file.addProperty("sourceHash", hash);
+            file.addProperty("sourceHash", planned.hash());
+            planned.content().put(file);
             result.add(file);
         });
         return result;
     }
 
-    private static JsonArray sourceTextReferences(IProject project, MetadataClonePlan preview) throws Exception
+    static JsonArray sourceTextReferences(IProject project, MetadataClonePlan preview) throws Exception
     {
         JsonArray result = new JsonArray();
-        for (Map.Entry<String, String> entry : preview.files.entrySet())
+        for (Map.Entry<String, MetadataClonePlan.Resource> entry : preview.files.entrySet())
         {
             String path = preview.folder + "/" + entry.getKey();
-            if (path.equals(preview.sourceFile))
+            if (path.equals(preview.sourceFile) || entry.getValue().content() != MetadataCloneContent.TEXT)
             {
                 continue;
             }
             try (InputStream input = project.getFile(path).getContents(true))
             {
                 byte[] bytes = input.readAllBytes();
-                if (!entry.getValue().equals(MetadataClonePlan.bytesHash(bytes)))
+                if (!entry.getValue().hash().equals(MetadataClonePlan.bytesHash(bytes)))
                 {
                     throw new IllegalStateException("Source file changed: '" + path + "'. Preview again.");
                 }
@@ -1025,6 +1044,34 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
         return result.toJson();
     }
 
+    /**
+     * The failure of an apply that created several objects: the result names every FQN, so a recovery can inspect
+     * or delete each of them.
+     *
+     * @param committed {@code true} when the BM transaction committed (the objects exist, only export or the
+     *     verification failed); {@code false} when the outcome is unknown (BM rolled back, files may remain)
+     */
+    static ToolResult partialSet(List<String> fqns, String reason, String warning, boolean committed)
+    {
+        ToolResult result = ToolResult.error("Clone set apply did not complete verification: "
+            + withoutTrailingPunctuation(reason) + ". "
+            + (fqns.isEmpty() ? "No created FQN was established; inspect get_metadata_objects and project files. "
+                : "Inspect the objects " + String.join(", ", fqns)
+                    + " with get_metadata_details and the project files. ")
+            + (committed
+                ? "The model change is committed; use resync_to_disk to re-export, or delete_metadata on each FQN to "
+                    + "remove the set. "
+                : "External files may have been written even if BM rolled back. ")
+            + "Nothing was cleaned up automatically. Do not repeat confirm.")
+            .put("fqns", fqns);
+        result.put(committed ? "mutationCommitted" : "mutationOutcomeUnknown", true);
+        if (warning != null && !warning.isBlank())
+        {
+            result.put("warning", warning);
+        }
+        return result;
+    }
+
     @Override
     protected String refreshAfterExportAwait(Map<String, String> params, String result, boolean drainEstablished)
     {
@@ -1041,26 +1088,94 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
         }
         // The clone lives in the destination of a cross-project clone, which the result names.
         String target = resultString(response, TARGET_PROJECT_NAME);
-        IProject project = com.ditrix.edt.mcp.server.utils.ProjectContext.of(
-            target != null ? target : JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME)).project();
         JsonArray references = new JsonArray();
         try
         {
-            BmModelResolver.Resolution model = BmModelResolver.resolve(project);
-            if (!model.isAvailable())
+            String failure = verifyCommittedClone(response,
+                Map.of(fqn, resultString(response, "cloneModelHash")), resultString(response, "configurationFile"),
+                resultString(response, "sourceFqn"), references, reason -> partial(fqn, reason, warning),
+                cloneVerification(target != null ? target : JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME)));
+            if (failure != null)
             {
-                return partial(fqn, "the model became unavailable during export", warning);
+                return failure;
             }
-            String currentHash = BmTransactions.read(model.getModel(), NAME + ": verify committed clone",
-                (tx, monitor) -> {
-                    MdObject clone = MetadataClonePlan.source((Configuration)tx.getTopObjectByFqn("Configuration"), fqn);
-                    return ContentHash.of(MetadataClonePlan.modelFingerprint(clone));
-                });
-            if (!currentHash.equals(resultString(response, "cloneModelHash")))
+            response.remove("cloneModelHash");
+            response.remove("configurationFile");
+            response.remove("collection");
+            response.add("codeReferences", references);
+            response.addProperty("persisted", true);
+            return GsonProvider.toJson(response);
+        }
+        catch (Exception e)
+        {
+            return partial(fqn, unwrapCauseMessage(e), warning);
+        }
+    }
+
+    protected Verification cloneVerification(String projectName)
+    {
+        IProject project = com.ditrix.edt.mcp.server.utils.ProjectContext.of(projectName).project();
+        return verificationForProject(project);
+    }
+
+    /** The platform edges shared by both clone tools. */
+    static Verification verificationForProject(IProject project)
+    {
+        return new Verification()
+        {
+            @Override
+            public IBmModel model()
             {
-                return partial(fqn, "the clone model changed while export was finishing", warning);
+                BmModelResolver.Resolution resolution = BmModelResolver.resolve(project);
+                return resolution.isAvailable() ? resolution.getModel() : null;
             }
-            BmTransactions.read(model.getModel(), NAME + ": verify exported models", (tx, monitor) -> {
+
+            @Override
+            public IFile file(String path) { return project.getFile(path); }
+
+            @Override
+            public MetadataRegistration.State registration(String file, String fqn)
+            {
+                return MetadataRegistration.verify(project.getName(), file, "Configuration", fqn);
+            }
+        };
+    }
+
+    /** Platform edges of the shared verifier, so every verification exit can be exercised without EDT. */
+    interface Verification
+    {
+        IBmModel model();
+        IFile file(String path);
+        MetadataRegistration.State registration(String file, String fqn);
+        default String decode(byte[] bytes) { return new String(bytes, StandardCharsets.UTF_8); }
+    }
+
+    /** Verifies model hashes, copied bytes, root identities and Configuration.mdo registration after export. */
+    static String verifyCommittedClone(JsonObject response, Map<String, String> cloneHashes,
+        String configurationFile, String sourceFqn, JsonArray references,
+        java.util.function.Function<String, String> partial, Verification verification)
+    {
+        try
+        {
+            IBmModel model = verification.model();
+            if (model == null)
+            {
+                return partial.apply("the model became unavailable during export");
+            }
+            for (Map.Entry<String, String> expected : cloneHashes.entrySet())
+            {
+                String currentHash = BmTransactions.read(model, NAME + ": verify committed clone",
+                    (tx, monitor) -> {
+                        MdObject clone = MetadataClonePlan.source((Configuration)tx.getTopObjectByFqn("Configuration"),
+                            expected.getKey());
+                        return ContentHash.of(MetadataClonePlan.modelFingerprint(clone));
+                    });
+                if (!currentHash.equals(expected.getValue()))
+                {
+                    return partial.apply("the clone model changed while export was finishing");
+                }
+            }
+            BmTransactions.read(model, NAME + ": verify exported models", (tx, monitor) -> {
                 for (JsonElement element : response.getAsJsonArray("resources"))
                 {
                     JsonObject resource = element.getAsJsonObject();
@@ -1080,54 +1195,70 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             for (JsonElement element : response.getAsJsonArray("resources"))
             {
                 JsonObject resource = element.getAsJsonObject();
-                IFile file = project.getFile(resource.get("file").getAsString());
+                IFile file = verification.file(resource.get("file").getAsString());
+                MetadataCloneContent content = MetadataCloneContent.of(resource);
                 byte[] bytes = MetadataCloneDiskVerifier.verifyCopiedFile(file,
-                    resource.get("modeled").getAsBoolean() ? null : resource.get("sourceHash").getAsString());
+                    resource.get("modeled").getAsBoolean() ? null : resource.get("sourceHash").getAsString(), content);
                 if (resource.has("expectedRoot") && resource.get("expectedRoot").getAsBoolean())
                 {
+                    if (content != MetadataCloneContent.TEXT)
+                    {
+                        throw new IllegalStateException("An exported root was planned as binary: " + file);
+                    }
                     org.w3c.dom.Element root = SecureXml.documentBuilderFactory().newDocumentBuilder()
                         .parse(new java.io.ByteArrayInputStream(bytes)).getDocumentElement();
                     if (!resource.get("uuid").getAsString().equals(root.getAttribute("uuid"))
                         || !root.getElementsByTagName("name").item(0).getTextContent()
                             .equals(resource.get("name").getAsString()))
                     {
-                        return partial(fqn, "exported root identity/name differ from the clone model", warning);
+                        return partial.apply("exported root identity/name differ from the clone model");
                     }
                 }
-                String text = new String(bytes, StandardCharsets.UTF_8);
-                if (resource.has("copied") && resource.get("copied").getAsBoolean()
-                    && !(resource.has("expectedRoot") && resource.get("expectedRoot").getAsBoolean())
-                    && text.indexOf('\0') < 0 && text.indexOf('\ufffd') < 0)
-                {
-                    references.addAll(MetadataClonePlan.textReferences(file.getProjectRelativePath().toPortableString(),
-                        text, resultString(response, "sourceFqn")));
-                }
-                if (resource.has("rlsObject"))
-                {
-                    references.addAll(com.ditrix.edt.mcp.server.utils.MetadataCloneRlsReferences.find(
-                        file.getProjectRelativePath().toPortableString(), text, resultString(response, "sourceFqn"),
-                        resource.get("rlsObject").getAsString()));
-                    resource.remove("rlsObject");
-                }
+                scanResourceReferences(resource, bytes, sourceFqn, references, verification::decode);
                 resource.addProperty("verified", true);
                 resource.remove("modelHash");
             }
-            if (MetadataRegistration.verify(project.getName(),
-                resultString(response, "configurationFile"), "Configuration", fqn)
-                != MetadataRegistration.State.PRESENT)
+            for (String fqn : cloneHashes.keySet())
             {
-                return partial(fqn, "Configuration.mdo does not register the clone", warning);
+                if (verification.registration(configurationFile, fqn)
+                    != MetadataRegistration.State.PRESENT)
+                {
+                    return partial.apply("Configuration.mdo does not register the clone"
+                        + (cloneHashes.size() > 1 ? " " + fqn : ""));
+                }
             }
-            response.remove("cloneModelHash");
-            response.remove("configurationFile");
-            response.remove("collection");
-            response.add("codeReferences", references);
-            response.addProperty("persisted", true);
-            return GsonProvider.toJson(response);
+            return null;
         }
         catch (Exception e)
         {
-            return partial(fqn, unwrapCauseMessage(e), warning);
+            return partial.apply(unwrapCauseMessage(e));
+        }
+    }
+
+    /** Decode only resources whose text is actually consumed; pictures and binary formats are never text. */
+    static void scanResourceReferences(JsonObject resource, byte[] bytes, String sourceFqn, JsonArray references,
+        java.util.function.Function<byte[], String> decode) throws javax.xml.stream.XMLStreamException
+    {
+        if (references == null || MetadataCloneContent.of(resource) != MetadataCloneContent.TEXT)
+        {
+            return;
+        }
+        String path = resource.get("file").getAsString();
+        boolean copied = resource.has("copied") && resource.get("copied").getAsBoolean()
+            && !(resource.has("expectedRoot") && resource.get("expectedRoot").getAsBoolean());
+        boolean rls = resource.has("rlsObject");
+        if (!copied && !rls) return;
+        String text = decode.apply(bytes);
+        if (text.indexOf('\0') >= 0 || text.indexOf('\ufffd') >= 0) return;
+        if (copied)
+        {
+            references.addAll(MetadataClonePlan.textReferences(path, text, sourceFqn));
+        }
+        if (rls)
+        {
+            references.addAll(com.ditrix.edt.mcp.server.utils.MetadataCloneRlsReferences.find(
+                path, text, sourceFqn, resource.get("rlsObject").getAsString()));
+            resource.remove("rlsObject");
         }
     }
 }

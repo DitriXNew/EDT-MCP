@@ -25,19 +25,8 @@ public class ProjectChecksMigrationTest
             PreferenceStore store = stored(preset, 16);
             ToolSettingsService.ensureMigratedForTest(store);
             Set<String> expected = preset.equals("analysis-only")
-                ? Set.of("owner_disabled_tool", "project_checks", //$NON-NLS-1$ //$NON-NLS-2$
-                    "infobase_extensions", "clone_metadata_object", //$NON-NLS-1$ //$NON-NLS-2$
-                    "sort_metadata", "open_editor", "edt_dialog", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    "standalone_server", "manage_profiling_results", //$NON-NLS-1$ //$NON-NLS-2$
-                    "manage_tech_log", "template_content", //$NON-NLS-1$ //$NON-NLS-2$
-                    "import_existing_project", "set_extension_base_project", //$NON-NLS-1$ //$NON-NLS-2$
-                    "set_extension_object_mapping") //$NON-NLS-1$
-                : Set.of("owner_disabled_tool", "project_checks", //$NON-NLS-1$ //$NON-NLS-2$
-                    "infobase_extensions", "clone_metadata_object", //$NON-NLS-1$ //$NON-NLS-2$
-                    "sort_metadata", "edt_dialog", "standalone_server", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    "manage_profiling_results", "manage_tech_log", //$NON-NLS-1$ //$NON-NLS-2$
-                    "template_content", "import_existing_project", //$NON-NLS-1$ //$NON-NLS-2$
-                    "set_extension_base_project", "set_extension_object_mapping"); //$NON-NLS-1$ //$NON-NLS-2$
+                ? Set.of("owner_disabled_tool", "project_checks", "infobase_extensions", "clone_metadata_object", "sort_metadata", "open_editor", "edt_dialog", "standalone_server", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project", "clone_metadata_set", "set_extension_object_mapping")
+                : Set.of("owner_disabled_tool", "project_checks", "infobase_extensions", "clone_metadata_object", "sort_metadata", "edt_dialog", "standalone_server", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project", "clone_metadata_set", "set_extension_object_mapping");
             assertEquals(expected, disabled(store));
             assertEquals(preset, store.getString(PreferenceConstants.PREF_TOOL_PRESET_ID));
             assertEquals(PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION,

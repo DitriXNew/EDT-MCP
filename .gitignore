@@ -11,6 +11,7 @@ nul
 /source/*
 !/source/compile.sh
 !/source/verify-oldest-platform.sh
+!/source/check-edt-visibility.py
 log.log
 .serena/
 # Ignore personal/local .claude state, but SHARE project skills, hooks and settings

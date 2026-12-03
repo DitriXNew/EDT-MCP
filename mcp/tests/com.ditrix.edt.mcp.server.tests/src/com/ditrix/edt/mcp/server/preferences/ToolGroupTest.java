@@ -244,6 +244,7 @@ public class ToolGroupTest
         assertTrue(tools.contains("modify_metadata"));
         assertTrue(tools.contains("template_content")); //$NON-NLS-1$
         assertTrue(tools.contains("clone_metadata_object")); //$NON-NLS-1$
+        assertTrue(tools.contains("clone_metadata_set")); //$NON-NLS-1$
         assertTrue(tools.contains("adopt_metadata_object")); //$NON-NLS-1$
         assertTrue(tools.contains("dcs")); //$NON-NLS-1$
         assertFalse(tools.contains("add_form_attribute"));
@@ -253,6 +254,6 @@ public class ToolGroupTest
         assertFalse(tools.contains("add_form_item"));
         assertTrue(tools.contains("sort_metadata"));
         assertTrue(tools.contains("set_extension_object_mapping")); //$NON-NLS-1$
-        assertEquals(11, tools.size());
+        assertEquals(12, tools.size());
     }
 }

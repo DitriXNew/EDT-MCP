@@ -84,7 +84,8 @@ public final class BoundedJob
         /** Records that the platform call returned or raised. */
         public void returned()
         {
-            stage.set(Stage.RETURNED);
+            // Cleanup of work revoked before entry must not reopen its admission.
+            stage.compareAndSet(Stage.ENTERED, Stage.RETURNED);
         }
 
         /**
