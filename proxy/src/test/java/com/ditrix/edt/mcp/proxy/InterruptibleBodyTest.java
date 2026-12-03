@@ -14,12 +14,17 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import org.junit.Test;
 
@@ -96,11 +101,53 @@ public class InterruptibleBodyTest
 
         reader.interrupt();
 
-        List<?> failed = (List<?>)read.get(5, TimeUnit.SECONDS);
+        List<?> failed = (List<?>)read.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
         assertTrue("the read failed for the interrupt: " + failed.get(0), //$NON-NLS-1$
             ((IOException)failed.get(0)).getCause() instanceof InterruptedException);
         assertSame("the interrupt stays set", Boolean.TRUE, failed.get(1)); //$NON-NLS-1$
         assertTrue("the rest of the body is not taken", asked.cancelled.get()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aReaderWaitingForTheNextBytesIsWokenByACloseFromAnotherThread() throws Exception
+    {
+        InterruptibleBody body = new InterruptibleBody();
+        Asked asked = new Asked();
+        body.onSubscribe(asked);
+        CompletableFuture<Object> read = new CompletableFuture<>();
+        Thread reader = new Thread(() -> {
+            try
+            {
+                read.complete(body.read());
+            }
+            catch (IOException e)
+            {
+                read.complete(e);
+            }
+        });
+        reader.setDaemon(true);
+        reader.start();
+        Poller.waitUntil("the reader waits for the next bytes", () -> reader.getState() == Thread.State.WAITING); //$NON-NLS-1$
+
+        body.close();
+
+        Object failed = read.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
+        assertTrue("the read failed: " + failed, failed instanceof IOException); //$NON-NLS-1$
+        assertEquals("in the JDK's words, which Backend.describe reads", "closed", ((IOException)failed).getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the rest of the body is not taken", asked.cancelled.get()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aBodyClosedBeforeItsSubscriptionCameCancelsItAndAsksForNothing()
+    {
+        InterruptibleBody body = new InterruptibleBody();
+        body.close();
+        Asked asked = new Asked();
+
+        body.onSubscribe(asked);
+
+        assertTrue("cancelled", asked.cancelled.get()); //$NON-NLS-1$
+        assertEquals("nothing asked for", 0, asked.requested.get()); //$NON-NLS-1$
     }
 
     @Test
@@ -117,10 +164,42 @@ public class InterruptibleBodyTest
         catch (IOException e)
         {
             assertSame(cut, e.getCause());
+            assertEquals("in the JDK's words, which Backend.describe reads", "closed", e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("closed", Backend.describe(e)); //$NON-NLS-1$
             return;
         }
         throw new AssertionError("a body that broke off is not read as one that ended"); //$NON-NLS-1$
     }
+
+    /**
+     * Every body of an EDT's answer is read through {@link InterruptibleBody#HANDLER}: one read through a stream of
+     * the JDK's own waits on through a stop on JDK 17, the level the proxy is built to, and a run on a later JDK does
+     * not show it.
+     */
+    @Test
+    public void noSourceOfTheProxyReadsABodyThroughAStreamOfTheJdksOwn() throws IOException
+    {
+        List<String> found = new ArrayList<>();
+        try (Stream<Path> sources = Files.walk(Path.of("src/main/java").toAbsolutePath())) //$NON-NLS-1$
+        {
+            for (Path source : (Iterable<Path>)sources.filter(path -> path.toString().endsWith(".java"))::iterator) //$NON-NLS-1$
+            {
+                String code = NOT_CODE.matcher(Files.readString(source)).replaceAll(" "); //$NON-NLS-1$
+                if (JDK_STREAM.matcher(code).find())
+                {
+                    found.add(source.getFileName().toString());
+                }
+            }
+        }
+        assertEquals("read it with InterruptibleBody.HANDLER", List.of(), found); //$NON-NLS-1$
+    }
+
+    /** Comments, string and character literals: no part of a call. */
+    private static final Pattern NOT_CODE =
+        Pattern.compile("(?s)/\\*.*?\\*/|//[^\\n]*|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])'"); //$NON-NLS-1$
+
+    /** The body handlers and subscribers of the JDK that read a body as a stream. */
+    private static final Pattern JDK_STREAM = Pattern.compile("\\bof(InputStream|Lines)\\b"); //$NON-NLS-1$
 
     private static ByteBuffer bytes(String text)
     {
