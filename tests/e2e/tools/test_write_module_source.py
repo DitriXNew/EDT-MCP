@@ -826,7 +826,7 @@ def test_soft_hyphen_removal_forms_a_comment_before_classifying_quoted_text():
                                    "mode": "append", "source": source})
     assert_ok(r, "normalize the emitted comment token")
     _assert_module_disk_text('// "x-"\n', "the emitted comment is normalized on disk")
-    assert_contains(r.text, "normalizedCharacters: EM DASH (U+2014) x1, SOFT HYPHEN (U+00AD) x1",
+    assert_contains(r.text, 'normalizedCharacters: "EM DASH (U+2014) x1, SOFT HYPHEN (U+00AD) x1"',
                     "both characters were normalized in emitted code/comment context")
     assert_not_contains(r.text, "keptInvalidCharacters:", "comment text is not string data")
     assert_contains(_read_module_text(), '// "x-"', "independent read-back of the emitted comment")
@@ -847,7 +847,7 @@ def test_append_repairs_an_open_literal_using_its_incoming_state_and_emitted_pip
     expected = seed + '    |b\u2014"; // -\nEndProcedure\n'
     _assert_module_disk_text(expected, "emitted continuation keeps data and normalizes the comment")
     _assert_kept_report(r, "EM DASH (U+2014) x1", "\u2014", normalized=True)
-    assert_contains(r.text, "normalizedCharacters: EM DASH (U+2014) x1, SOFT HYPHEN (U+00AD) x1",
+    assert_contains(r.text, 'normalizedCharacters: "EM DASH (U+2014) x1, SOFT HYPHEN (U+00AD) x1"',
                     "the prefix removal and comment change are reported")
     assert_contains(_read_module_text(), '|b\u2014"; // -', "read-back preserves the literal dash")
 
