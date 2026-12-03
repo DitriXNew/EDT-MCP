@@ -137,7 +137,7 @@ public class InterruptibleToolExecutor
 
     /**
      * Hands a {@code tools/call} over to its call: the one handoff of every transport. A draining headless host
-     * admits nothing, and the request is answered with the shutdown result. Otherwise the call is started
+     * admits nothing, and the request is answered with the shutdown result ({@link #refusedBeforeStart}). Otherwise the call is started
      * holding the host's execution and delivery leases; when the start fails before anything was published,
      * nothing ran: the leases are given back and the request is answered "not run" here, with a tool error result
      * as every call that did not start is.
@@ -154,7 +154,7 @@ public class InterruptibleToolExecutor
         HeadlessLifetime.ToolRequest leases = lifetime == null ? null : lifetime.toolRequest();
         if (lifetime != null && leases == null)
         {
-            start.responder().send(McpProtocolHandler.shuttingDownResponse(request.getId()));
+            start.responder().send(refusedBeforeStart(start, McpProtocolHandler.shuttingDownResponse(request.getId())));
             return false;
         }
         try
@@ -171,13 +171,28 @@ public class InterruptibleToolExecutor
             {
                 Runnables.inOrder(leases.execution()::close, leases.delivery()::close).run();
             }
-            start.responder().send(JsonRpcResponse.toolRefusal(request.getId(), NOT_RUN));
+            start.responder().send(refusedBeforeStart(start, JsonRpcResponse.toolRefusal(request.getId(), NOT_RUN)));
             if (e instanceof VirtualMachineError fatal)
             {
                 throw fatal;
             }
             return false;
         }
+    }
+
+    /**
+     * The answer to a call refused before {@link #start} published it: the refusal of a repeated id when another call
+     * of its session still under way holds its id - any other answer under that id would be read as that call's - and
+     * otherwise its own refusal. So the id is checked first, as it is once the call is published.
+     *
+     * @param start the refused call
+     * @param refusal its own refusal
+     * @return the answer
+     */
+    private String refusedBeforeStart(Start start, String refusal)
+    {
+        Object requestId = start.request().getId();
+        return server.holdsToolCallId(start.session(), requestId) ? JsonRpcResponse.duplicateId(requestId) : refusal;
     }
 
     /**
@@ -243,7 +258,7 @@ public class InterruptibleToolExecutor
             // left.
             if (!server.reserveDeferredExchange())
             {
-                ActiveToolCall.handOver(server.holdsToolCallId(start.session(), call)
+                ActiveToolCall.handOver(server.holdsToolCallId(start.session(), requestId)
                     ? call.selectRefusedRequest(JsonRpcResponse.duplicateId(requestId))
                     : call.selectNotStarted(notStartedText(toolName, TOO_MANY_EARLIER_CALLS, admission)),
                     call, ActiveToolCall::deliver);

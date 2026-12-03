@@ -843,14 +843,14 @@ public class McpServer
     }
 
     /**
-     * @param session the session of the call
-     * @param call a call not registered yet
-     * @return whether another call of that session still under way holds its request id, as
+     * @param session the session of a call not registered yet
+     * @param requestId its request id
+     * @return whether another call of that session still under way holds that request id, as
      *         {@link #registerToolCall} would find it
      */
-    public boolean holdsToolCallId(Object session, ActiveToolCall call)
+    public boolean holdsToolCallId(Object session, Object requestId)
     {
-        return callSlots.holds(session, WireIds.key(call.getRequestId()));
+        return callSlots.holds(session, WireIds.key(requestId));
     }
 
     /** Removes the call registered by {@link #registerToolCall}, leaving a newer call with the same key. */

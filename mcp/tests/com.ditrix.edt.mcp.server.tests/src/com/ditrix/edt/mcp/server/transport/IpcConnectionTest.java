@@ -151,6 +151,35 @@ public class IpcConnectionTest extends StdioTestSupport
     }
 
     /**
+     * A draining host refuses a new call "nothing ran", but not under the id of a call still running: there that
+     * answer would read as the running call's outcome. The repeat is refused as a repeated id, as when the host admits
+     * calls, and the call that holds the id goes on.
+     */
+    @Test public void aDrainingHostRefusesARepeatOfARunningCallsIdAsARepeatedId() throws Exception
+    {
+        try (var fixture = new DrainFixture())
+        {
+            fixture.startCall();
+            fixture.lifetime.requestShutdown(fixture.drained::countDown);
+            fixture.connection.accept(TestFrames.call("2", DrainFixture.TOOL));
+            String refused = fixture.frames.poll(5, TimeUnit.SECONDS);
+            assertNotNull("the repeat must be answered", refused);
+            assertEquals("a request JSON-RPC does not allow, whether or not the host drains",
+                JsonParser.parseString(TestFrames.error("2", McpConstants.ERROR_INVALID_REQUEST,
+                    McpConstants.REFUSAL_DUPLICATE_ID)), JsonParser.parseString(refused));
+            fixture.dispatch.countDown();
+            fixture.finishTool.countDown();
+            String result = fixture.frames.poll(5, TimeUnit.SECONDS);
+            assertNotNull("the call that holds the id answers", result);
+            var reply = JsonParser.parseString(result).getAsJsonObject();
+            assertEquals(2, reply.get("id").getAsInt());
+            assertEquals("ran", reply.getAsJsonObject("result").getAsJsonObject("structuredContent")
+                .get("value").getAsString());
+            assertTrue("shutdown finishes after the running call", fixture.drained.await(5, TimeUnit.SECONDS));
+        }
+    }
+
+    /**
      * The transport refuses at its admission; a direct dispatch is refused by the protocol layer itself.
      *
      * @param callPending whether a call is still running when the host is asked to shut down

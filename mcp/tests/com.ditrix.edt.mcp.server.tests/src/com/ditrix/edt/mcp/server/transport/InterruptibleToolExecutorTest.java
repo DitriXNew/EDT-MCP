@@ -26,6 +26,7 @@ import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.UserSignal;
 import com.ditrix.edt.mcp.server.UserSignal.SignalType;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.sun.net.httpserver.HttpExchange;
 
 /** Transport isolation at the protocol dispatch boundary; no live platform operation is started. */
@@ -305,6 +306,28 @@ public class InterruptibleToolExecutorTest
             assertEquals("both leases are back: nothing holds the drain", 0, drained.getCount());
             lifetime.close();
         }
+    }
+
+    @Test
+    public void aStartThatFailsUnderTheIdOfACallStillUnderWayIsRefusedAsARepeatedId() throws Exception
+    {
+        McpServer server = new McpServer() {
+            @Override public boolean reserveDeferredExchange()
+            {
+                throw new IllegalStateException("no place for the test");
+            }
+        };
+        // Another call of the session, still under way, holds the id.
+        assertEquals(CancellationSlots.Registration.REGISTERED, server.registerToolCall("s",
+            new com.ditrix.edt.mcp.server.ActiveToolCall(response -> { }, "update_database", 7L, null)));
+        com.ditrix.edt.mcp.server.RecordingResponder responder = new com.ditrix.edt.mcp.server.RecordingResponder();
+        InterruptibleToolExecutor.Start start = new InterruptibleToolExecutor.Start(responder, BODY,
+            JsonRpcRequest.fromJson(BODY), System.nanoTime(), null, "s", null, null, new TrackedCalls(call -> { }),
+            0, server.laneFor("update_database"), McpServer.TOOL_QUEUE_WAIT_MS, () -> true);
+        assertFalse(new InterruptibleToolExecutor(server, new GatedDispatcher()).handOff(start, null));
+        assertEquals("not \"nothing ran\" under the id of a call that may be running",
+            com.google.gson.JsonParser.parseString(TestFrames.error("7", McpConstants.ERROR_INVALID_REQUEST,
+                McpConstants.REFUSAL_DUPLICATE_ID)), com.google.gson.JsonParser.parseString(responder.lastResponse));
     }
 
     private static final class Call implements AutoCloseable
