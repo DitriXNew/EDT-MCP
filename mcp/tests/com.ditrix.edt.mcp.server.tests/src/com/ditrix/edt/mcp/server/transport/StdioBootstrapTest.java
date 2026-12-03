@@ -207,10 +207,15 @@ public class StdioBootstrapTest extends StdioTestSupport
         {
             server.bind(UnixDomainSocketAddress.of(endpoint.socket())); registry.publish(endpoint);
             bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            long attachWaitMs = (Long)com.ditrix.edt.mcp.server.DocumentedNumbers.constant(
+                "com.ditrix.edt.mcp.server.ipc.StdioBootstrap", "ATTACH_WAIT_MS"); //$NON-NLS-1$ //$NON-NLS-2$
             long start = System.nanoTime(); bootstrap.accept(TestFrames.call("2", "read"));
-            assertTrue("the reader is not held by the attach", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 1000);
+            // Held by the attach, the reader would return only once the attach gave up, after attachWaitMs.
+            assertTrue("the reader is not held by the attach", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < attachWaitMs);
             awaitOutput(output, McpConstants.NOTHING_RAN);
-            assertTrue("the call was answered within the bound of the attach", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 3500);
+            // Within the bound of the attach and one more of it for a loaded machine: a longer bound still shows.
+            assertTrue("the call was answered within the bound of the attach",
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 2 * attachWaitMs);
             assertFalse(Files.exists(registry.claimPath()));
         }
     }

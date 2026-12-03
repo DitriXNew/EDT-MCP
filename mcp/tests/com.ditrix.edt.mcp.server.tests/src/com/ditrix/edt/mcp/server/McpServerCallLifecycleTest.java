@@ -300,8 +300,8 @@ public class McpServerCallLifecycleTest
         start("a", responder, null);
         waitUntil("the tool returned and its result was written", () -> responder.closes.get() == 1);
         awaitWorkers();
-        assertTrue("a job that was never scheduled holds nothing: the permit is back",
-            Poller.sees(() -> responder.ownSlot.availablePermits() == 1, 2000));
+        waitUntil("a job that was never scheduled holds nothing: the permit is back",
+            () -> responder.ownSlot.availablePermits() == 1);
         waitUntil("and the execution lease", () -> responder.executionClosed.get() == 1);
         assertEquals("both once", 1, responder.ownSlot.availablePermits());
         assertEquals(1, responder.executionClosed.get());

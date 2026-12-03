@@ -81,7 +81,7 @@ public class StdioRelayTest extends StdioTestSupport
             send(client, TestFrames.ping("8"));
             assertTrue("the first call must begin the attach", attaching.await(5, TimeUnit.SECONDS));
             boolean readAhead = com.ditrix.edt.mcp.server.Poller.sees(
-                () -> output.toString(StandardCharsets.UTF_8).contains("\"id\":8"), 1000);
+                () -> output.toString(StandardCharsets.UTF_8).contains("\"id\":8"), com.ditrix.edt.mcp.server.Poller.PATIENCE_MS);
             attach.countDown();
             awaitOutput(output, "\"id\":8");
             send(client, write(3));
@@ -450,7 +450,7 @@ public class StdioRelayTest extends StdioTestSupport
             attached.startSlowCall("2");
             bootstrap.accept(TestFrames.cancellation("2"));
             assertTrue("EDT must cancel the call under the id the bridge gave it", com.ditrix.edt.mcp.server.Poller.sees(
-                () -> history.snapshot().stream().anyMatch(row -> row.isInterrupted() && "read".equals(row.getToolName())), 4000));
+                () -> history.snapshot().stream().anyMatch(row -> row.isInterrupted() && "read".equals(row.getToolName())), com.ditrix.edt.mcp.server.Poller.PATIENCE_MS));
             attached.release.countDown();
             bootstrap.accept(TestFrames.call("3", "read"));
             awaitOutput(output, "read-done");

@@ -326,7 +326,8 @@ public class ActiveToolCallOutcomeTest
             @Override public void send(String response)
             {
                 writing.countDown();
-                Poller.quietly(release);
+                // Longer than the reads below wait: a read that waited for this write could not end before they do.
+                Poller.quietly(release, TimeUnit.SECONDS.toMillis(GatedDispatcher.RELEASE_TIMEOUT_S));
             }
         }, "probe", 1, null);
         Thread writer = new Thread(() -> {
@@ -337,10 +338,11 @@ public class ActiveToolCallOutcomeTest
         try
         {
             assertTrue(writing.await(5, TimeUnit.SECONDS));
-            assertTrue(CompletableFuture.supplyAsync(call::hasResponded).get(1, TimeUnit.SECONDS));
+            assertTrue(CompletableFuture.supplyAsync(call::hasResponded, Race.STEPS).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
             assertFalse("selected, not yet delivered", call.isResponseDelivered());
             assertFalse("a competing outcome loses at once",
-                CompletableFuture.supplyAsync(() -> call.select(Outcome.RESULT, "{}")).get(1, TimeUnit.SECONDS));
+                CompletableFuture.supplyAsync(() -> call.select(Outcome.RESULT, "{}"), Race.STEPS)
+                    .get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
         }
         finally
         {

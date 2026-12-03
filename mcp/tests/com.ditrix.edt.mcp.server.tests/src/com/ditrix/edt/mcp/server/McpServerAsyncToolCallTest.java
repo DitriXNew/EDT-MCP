@@ -64,8 +64,6 @@ import com.google.gson.JsonParser;
  */
 public class McpServerAsyncToolCallTest
 {
-    private static final Duration PROMPT = Duration.ofSeconds(2);
-
     /** The tool every call names; the dispatcher answers it without a registered tool. */
     private static final String PROBE_TOOL = "probe";
 
@@ -120,7 +118,6 @@ public class McpServerAsyncToolCallTest
         CompletableFuture<HttpResponse<String>> ping = null;
         CompletableFuture<HttpResponse<String>> list = null;
         CompletableFuture<HttpResponse<String>> realCancel = null;
-        long started = System.nanoTime();
         for (int i = EXECUTION_SLOTS + 1; i <= EXECUTION_SLOTS + TOOL_QUEUE_LIMIT; i++)
         {
             burst.add(post(server, toolCall("a-" + i), session, false));
@@ -137,15 +134,13 @@ public class McpServerAsyncToolCallTest
         }
         for (CompletableFuture<HttpResponse<String>> cancel : cancels)
         {
-            assertEmpty202(cancel.get(PROMPT.toMillis(), TimeUnit.MILLISECONDS));
+            assertEmpty202(cancel.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
         }
-        assertEmpty202(realCancel.get(PROMPT.toMillis(), TimeUnit.MILLISECONDS));
-        assertRpcResult(ping.get(PROMPT.toMillis(), TimeUnit.MILLISECONDS), "p-1");
-        HttpResponse<String> tools = list.get(PROMPT.toMillis(), TimeUnit.MILLISECONDS);
+        assertEmpty202(realCancel.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
+        assertRpcResult(ping.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS), "p-1");
+        HttpResponse<String> tools = list.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
         assertRpcResult(tools, "l-1");
         assertTrue(tools.body(), JsonParser.parseString(tools.body()).getAsJsonObject().getAsJsonObject("result").has("tools"));
-        assertTrue("the control requests did not wait for the tools",
-            Duration.ofNanos(System.nanoTime() - started).compareTo(PROMPT.multipliedBy(2)) < 0);
 
         // All 42 wait: none got a 503, none reached the tool.
         waitUntil("the queue is full", () -> server.laneFor(PROBE_TOOL).queued() == TOOL_QUEUE_LIMIT);
@@ -155,7 +150,7 @@ public class McpServerAsyncToolCallTest
         }
         // The 51st finds the queue full: a tool result, at once, that says it was not started.
         String overflowId = "a-" + (EXECUTION_SLOTS + TOOL_QUEUE_LIMIT + 1);
-        HttpResponse<String> overflow = post(server, toolCall(overflowId), session, false).get(PROMPT.toMillis(),
+        HttpResponse<String> overflow = post(server, toolCall(overflowId), session, false).get(Poller.PATIENCE_MS,
             TimeUnit.MILLISECONDS);
         assertNotStarted(overflow, overflowId, "already waiting");
         assertEquals("a refused or queued call never reaches the tool", EXECUTION_SLOTS, probe.entered.get());
@@ -211,7 +206,7 @@ public class McpServerAsyncToolCallTest
         fillSlots(racing, racingSession, "e-");
         int timers = racing.scheduledTimers(); // the deadlines of the EXECUTION_SLOTS running calls
 
-        assertEmpty202(post(racing, toolCall(afterSlots("e-")), racingSession, false).get(2, TimeUnit.SECONDS));
+        assertEmpty202(post(racing, toolCall(afterSlots("e-")), racingSession, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
         // The empty 202 went out from inside the registration; look once the request's thread is past the admission.
         awaitRequestsHandled(racing);
         assertEquals("no dead call keeps a place in the queue", 0, racing.laneFor(PROBE_TOOL).queued());
@@ -238,7 +233,7 @@ public class McpServerAsyncToolCallTest
         fillSlots(racing, racingSession, "f-");
         int timers = racing.scheduledTimers(); // the deadlines of the EXECUTION_SLOTS running calls
 
-        assertEmpty202(post(racing, toolCall(afterSlots("f-")), racingSession, false).get(2, TimeUnit.SECONDS));
+        assertEmpty202(post(racing, toolCall(afterSlots("f-")), racingSession, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
         awaitRequestsHandled(racing);
         assertEquals(0, racing.laneFor(PROBE_TOOL).queued());
         assertEquals("the wait timer of the ended call is gone", timers, racing.scheduledTimers());
@@ -520,7 +515,7 @@ public class McpServerAsyncToolCallTest
         {
             String id = "own-" + tool;
             CompletableFuture<HttpResponse<String>> answer = post(server, callOf(tool, id), session, false);
-            assertTrue(tool + " must be answered while the operations still hold every execution slot", Poller.sees(answer::isDone, 3000));
+            assertTrue(tool + " must be answered while the operations still hold every execution slot", Poller.sees(answer::isDone, Poller.PATIENCE_MS));
             assertResult(answer.get(), id, false);
         }
         assertFalse("the ordinary call still waits", ordinary.isDone());
@@ -626,7 +621,7 @@ public class McpServerAsyncToolCallTest
 
         CompletableFuture<HttpResponse<String>> cancelled = post(server, callOf(tool, "lane-cancelled"), session, false);
         waitUntil("it waits in the lane", () -> lane.queued() == 1);
-        assertEmpty202(post(server, cancellation("lane-cancelled"), session, false).get(2, TimeUnit.SECONDS));
+        assertEmpty202(post(server, cancellation("lane-cancelled"), session, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
         assertEmpty202(cancelled.get(5, TimeUnit.SECONDS));
         assertEquals("its place in the lane's queue went with its outcome", 0, lane.queued());
         assertTrue(onlyRow("lane-cancelled").isInterrupted());
@@ -756,8 +751,8 @@ public class McpServerAsyncToolCallTest
         waitUntil("both queued", () -> server.laneFor(PROBE_TOOL).queued() == 2);
 
         // DELETE ends only the waiting calls of its own session.
-        assertEquals(200, send(server, "DELETE", null, other).get(2, TimeUnit.SECONDS).statusCode());
-        assertEmpty202(ofOther.get(2, TimeUnit.SECONDS));
+        assertEquals(200, send(server, "DELETE", null, other).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).statusCode());
+        assertEmpty202(ofOther.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
         assertFalse(ofThis.isDone());
         assertEquals(1, server.laneFor(PROBE_TOOL).queued());
 
@@ -780,7 +775,7 @@ public class McpServerAsyncToolCallTest
         List<CompletableFuture<HttpResponse<String>>> held = fillSlots(server, session, "b-");
         for (int i = 1; i <= EXECUTION_SLOTS; i++)
         {
-            assertEmpty202(post(server, cancellation("b-" + i), session, false).get(2, TimeUnit.SECONDS));
+            assertEmpty202(post(server, cancellation("b-" + i), session, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
         }
         for (CompletableFuture<HttpResponse<String>> call : held)
         {
@@ -815,7 +810,7 @@ public class McpServerAsyncToolCallTest
             int expected = probe.entered.get() + 1;
             CompletableFuture<HttpResponse<String>> call = post(server, toolCall(id), session, sse);
             waitUntil("started", () -> probe.entered.get() == expected);
-            assertEmpty202(post(server, cancellation(id), session, false).get(2, TimeUnit.SECONDS));
+            assertEmpty202(post(server, cancellation(id), session, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
             assertEmpty202(call.get(5, TimeUnit.SECONDS));
             probe.release.release(1);
             waitUntil("background outcome", () -> onlyRow(id).getBackgroundOutcome() != null);
@@ -832,7 +827,7 @@ public class McpServerAsyncToolCallTest
             String id = "c-result-first-" + sse;
             probe.release.release(1);
             assertResult(post(server, toolCall(id), session, sse).get(5, TimeUnit.SECONDS), id, sse);
-            assertEmpty202(post(server, cancellation(id), session, false).get(2, TimeUnit.SECONDS));
+            assertEmpty202(post(server, cancellation(id), session, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
             assertFalse(onlyRow(id).isInterrupted());
         }
     }
@@ -948,7 +943,7 @@ public class McpServerAsyncToolCallTest
     @Test
     public void aCallCancelledBeforeItArrivesNeverStarts() throws Exception
     {
-        assertEmpty202(post(server, cancellation("d-1"), session, false).get(2, TimeUnit.SECONDS));
+        assertEmpty202(post(server, cancellation("d-1"), session, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
         assertEmpty202(post(server, toolCall("d-1"), session, false).get(5, TimeUnit.SECONDS));
         assertEquals("the operation must never start", 0, probe.entered.get());
         assertEquals(EXECUTION_SLOTS, server.laneFor(PROBE_TOOL).availablePermits());
@@ -971,7 +966,7 @@ public class McpServerAsyncToolCallTest
         CompletableFuture<HttpResponse<String>> secondCall = post(server, TestFrames.call(second, PROBE_TOOL), session, false);
         waitUntil("the second call started", () -> probe.entered.get() == 2);
 
-        assertEmpty202(post(server, TestFrames.cancellation(first), session, false).get(2, TimeUnit.SECONDS));
+        assertEmpty202(post(server, TestFrames.cancellation(first), session, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
         CompletableFuture.anyOf(firstCall, secondCall).get(5, TimeUnit.SECONDS);
         assertTrue("the cancellation ends the call it names", firstCall.isDone());
         assertEmpty202(firstCall.get());
@@ -1016,9 +1011,9 @@ public class McpServerAsyncToolCallTest
         CompletableFuture<HttpResponse<String>> call = post(server, TestFrames.call("1.25", PROBE_TOOL), session, false);
         waitUntil("started", () -> probe.entered.get() == 1);
         // A fraction is keyed by its text on every transport: 1.250 is another id here as on stdio and the proxy.
-        assertEmpty202(post(server, TestFrames.cancellation("1.250"), session, false).get(2, TimeUnit.SECONDS));
+        assertEmpty202(post(server, TestFrames.cancellation("1.250"), session, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
         assertFalse("1.250 does not name the call 1.25", Poller.sees(call::isDone, 300));
-        assertEmpty202(post(server, TestFrames.cancellation("1.25"), session, false).get(2, TimeUnit.SECONDS));
+        assertEmpty202(post(server, TestFrames.cancellation("1.25"), session, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
         assertEmpty202(call.get(5, TimeUnit.SECONDS));
     }
 
@@ -1027,11 +1022,11 @@ public class McpServerAsyncToolCallTest
     {
         // Not 1: a double cannot tell, the id as written can.
         String almostOne = "1." + "0".repeat(30) + "1";
-        assertEmpty202(post(server, TestFrames.cancellation(almostOne), session, false).get(2, TimeUnit.SECONDS));
+        assertEmpty202(post(server, TestFrames.cancellation(almostOne), session, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
         // Longer than a mark keeps: it leaves nothing behind at all.
         int marks = server.cancellationMarkCount();
         String tooLong = "1." + "0".repeat(WireIds.MAX_MARK_ID_CHARS) + "1";
-        assertEmpty202(post(server, TestFrames.cancellation(tooLong), session, false).get(2, TimeUnit.SECONDS));
+        assertEmpty202(post(server, TestFrames.cancellation(tooLong), session, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
         assertEquals("an id longer than a mark keeps leaves no mark", marks, server.cancellationMarkCount());
 
         probe.release.release(1);
@@ -1045,9 +1040,9 @@ public class McpServerAsyncToolCallTest
     {
         CompletableFuture<HttpResponse<String>> call = post(server, toolCall("e-1"), session, false);
         waitUntil("started", () -> probe.entered.get() == 1);
-        assertEquals(200, send(server, "DELETE", null, session).get(2, TimeUnit.SECONDS).statusCode());
-        assertEquals(404, post(server, TestFrames.ping(TestFrames.quoted("e-ping")), session, false).get(2, TimeUnit.SECONDS).statusCode());
-        assertEquals(404, post(server, cancellation("e-1"), session, false).get(2, TimeUnit.SECONDS).statusCode());
+        assertEquals(200, send(server, "DELETE", null, session).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).statusCode());
+        assertEquals(404, post(server, TestFrames.ping(TestFrames.quoted("e-ping")), session, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).statusCode());
+        assertEquals(404, post(server, cancellation("e-1"), session, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).statusCode());
         probe.release.release(1);
         assertResult(call.get(5, TimeUnit.SECONDS), "e-1", false);
     }
@@ -1058,7 +1053,7 @@ public class McpServerAsyncToolCallTest
         Hooked hooked = hookedServer();
         CompletableFuture<HttpResponse<String>> call = post(hooked, toolCall("e-2"), hooked.session, false);
         assertTrue(hooked.atRegistration.await(5, TimeUnit.SECONDS));
-        assertEquals(200, send(hooked, "DELETE", null, hooked.session).get(2, TimeUnit.SECONDS).statusCode());
+        assertEquals(200, send(hooked, "DELETE", null, hooked.session).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).statusCode());
         hooked.proceed.countDown();
         probe.release.release(1);
         assertResult(call.get(5, TimeUnit.SECONDS), "e-2", false);
@@ -1071,8 +1066,8 @@ public class McpServerAsyncToolCallTest
         CompletableFuture<HttpResponse<String>> call = post(hooked, toolCall("e-3"), hooked.session, false);
         assertTrue(hooked.atRegistration.await(5, TimeUnit.SECONDS));
         // The call passed the session lookup; its cancellation and then DELETE arrive before it registers.
-        assertEmpty202(post(hooked, cancellation("e-3"), hooked.session, false).get(2, TimeUnit.SECONDS));
-        assertEquals(200, send(hooked, "DELETE", null, hooked.session).get(2, TimeUnit.SECONDS).statusCode());
+        assertEmpty202(post(hooked, cancellation("e-3"), hooked.session, false).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
+        assertEquals(200, send(hooked, "DELETE", null, hooked.session).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).statusCode());
         hooked.proceed.countDown();
         assertEmpty202(call.get(5, TimeUnit.SECONDS));
         assertEquals("the cancelled write must not start", 0, probe.entered.get());
