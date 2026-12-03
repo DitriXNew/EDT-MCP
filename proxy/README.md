@@ -613,4 +613,5 @@ mvn -f proxy/pom.xml clean verify
 ```
 
 CI: [`.github/workflows/proxy.yml`](../.github/workflows/proxy.yml) builds and tests
-the proxy on every change under `proxy/` and uploads the fat jar as a build artifact.
+the proxy on every change under `proxy/`, and to the plugin sources the proxy mirrors or is
+sized against (the files `MirroredSourcesTest` reads), and uploads the fat jar as a build artifact.
