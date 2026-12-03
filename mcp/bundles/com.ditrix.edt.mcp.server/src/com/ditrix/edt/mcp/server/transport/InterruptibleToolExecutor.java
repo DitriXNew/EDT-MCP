@@ -137,10 +137,10 @@ public class InterruptibleToolExecutor
 
     /**
      * Hands a {@code tools/call} over to its call: the one handoff of every transport. A draining headless host
-     * admits nothing, and the request is answered with the shutdown result ({@link #refusedBeforeStart}). Otherwise the call is started
-     * holding the host's execution and delivery leases; when the start fails before anything was published,
-     * nothing ran: the leases are given back and the request is answered "not run" here, with a tool error result
-     * as every call that did not start is.
+     * admits nothing, and the request is answered with the shutdown result ({@link #refusedBeforeStart}). Otherwise
+     * the call is started holding the host's execution and delivery leases; when the start fails before anything was
+     * published, nothing ran: the leases are given back and the request is answered "not run" here, with a tool
+     * error result as every call that did not start is.
      *
      * @param start the call, without leases: they are taken here
      * @param lifetime the headless host's lifetime, or {@code null} in the windowed IDE

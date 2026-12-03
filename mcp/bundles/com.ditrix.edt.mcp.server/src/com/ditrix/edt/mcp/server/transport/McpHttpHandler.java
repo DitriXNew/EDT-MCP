@@ -517,7 +517,8 @@ public class McpHttpHandler implements HttpHandler
      * Admits a {@code tools/call} and hands its exchange to the call, so this dispatch thread is free
      * for the next request - a cancellation, a {@code ping}, another session - while the tool runs.
      * <ol>
-     * <li>A headless host that is draining admits nothing: the shutdown result.</li>
+     * <li>A headless host that is draining admits nothing: the shutdown result, or the refusal of a repeated id when
+     * the request repeats the id of a call still under way.</li>
      * <li>Otherwise the call is handed over: it takes an execution permit, or waits for one in their queue
      * and is answered "not started" when it cannot get one (see {@link ToolLane}). From then on the
      * call owns the exchange and closes it.</li>
