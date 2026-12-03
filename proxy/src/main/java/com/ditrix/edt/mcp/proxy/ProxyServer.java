@@ -197,7 +197,8 @@ public final class ProxyServer
     /**
      * Stops the server, answering the requests it serves first. Idempotent.
      * <p>
-     * The proxy is marked as stopping ({@link BackendRegistry#stop}), its threads are interrupted and the bodies of
+     * The proxy is marked as stopping ({@link BackendRegistry#stop}) - from then on a request that has not gone out
+     * to its EDT yet is not sent, and no scan asks an EDT - its threads are interrupted and the bodies of
      * EDT answers still being relayed are closed, before any connection is closed: one that waits for an EDT then
      * answers its client - "outcome unknown", naming that EDT, for a call the EDT already had - over a connection that
      * is still open. A call still waiting for a thread of its EDT is answered "nothing ran" ({@link Backend#stopCalls})

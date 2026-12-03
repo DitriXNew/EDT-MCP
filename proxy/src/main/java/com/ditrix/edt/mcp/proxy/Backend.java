@@ -557,11 +557,12 @@ public final class Backend
         }
         catch (java.util.concurrent.RejectedExecutionException e)
         {
-            if (!calls.isShutdown())
+            boolean stopping = stopMark.seen(null);
+            if (!stopping)
             {
                 LOG.log(java.util.logging.Level.WARNING, "No thread could be started for a call to the " + label(port), e); //$NON-NLS-1$
             }
-            slot.notRun(calls.isShutdown() ? PROXY_STOPPING : NO_THREAD);
+            slot.notRun(stopping ? PROXY_STOPPING : NO_THREAD);
         }
         catch (Error e)
         {
@@ -580,7 +581,7 @@ public final class Backend
      * waiting for a thread are taken off the queue, their answers "not sent" returned to the caller, who writes them
      * where nothing waits for a client to read them.
      * Calls handed over afterwards are answered so at once, and no session DELETE is sent from now on
-     * ({@link #deleteBackendSession}).
+     * ({@link #deleteBackendSession}). Called once the proxy is marked as stopping ({@link BackendRegistry#stop}).
      *
      * @return the answers of the calls that waited for a thread - at most {@link #MAX_CALLS} - each to run once
      */
@@ -588,7 +589,8 @@ public final class Backend
     {
         synchronized (deleteDecision)
         {
-            stopped = true;
+            // Held once, after the mark: an attempt of a DELETE let through before the mark is counted by now, and
+            // none is let through after it.
         }
         List<Runnable> answers = new ArrayList<>();
         for (Runnable waiting : calls.shutdownNow())
@@ -621,10 +623,12 @@ public final class Backend
      * @param client the shared HTTP client to send requests through
      * @param timeoutSeconds the per-forwarded-call timeout in seconds
      * @param authToken the token of this local backend port only, or {@code null}
+     * @param stopMark the proxy's stop, which this handle reads as its registry does
      */
-    Backend(int port, HttpClient client, int timeoutSeconds, String authToken)
+    Backend(int port, HttpClient client, int timeoutSeconds, String authToken, BackendRegistry.StopMark stopMark)
     {
         this.port = port;
+        this.stopMark = stopMark;
         this.client = client;
         this.timeoutSeconds = timeoutSeconds;
         this.mcpUri = URI.create("http://127.0.0.1:" + port + "/mcp"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -925,14 +929,15 @@ public final class Backend
     long deleteRetryMillis = TOOL_QUEUE_WAIT_MS;
 
     /**
-     * Whether the proxy stopped ({@link #stopCalls}): a DELETE is then neither sent nor sent again, and the body of an
-     * answer {@link #forward} returns is closed at once.
+     * Whether the proxy stops ({@link BackendRegistry.StopMark#seen}): a DELETE is then neither sent nor sent again,
+     * the body of an answer {@link #forward} returns is closed at once, and nothing of an attempt goes out
+     * ({@link #stopBeforeSend}).
      */
-    private volatile boolean stopped;
+    private final BackendRegistry.StopMark stopMark;
 
     /**
-     * Held while an attempt of a DELETE is let through and counted, and while {@link #stopped} is set: once
-     * {@link #stopCalls} returns, every attempt it let through is counted and none is sent further.
+     * Held while an attempt of a DELETE is let through and counted, and by {@link #stopCalls} once the proxy is
+     * marked as stopping: once that returns, every attempt let through is counted and none is sent further.
      */
     private final Object deleteDecision = new Object();
 
@@ -985,7 +990,7 @@ public final class Backend
         boolean send;
         synchronized (deleteDecision)
         {
-            send = !stopped;
+            send = !stopMark.seen(null);
             if (send)
             {
                 deletesSent.incrementAndGet();
@@ -1005,7 +1010,7 @@ public final class Backend
         long sequence = authenticationRequestSequence.incrementAndGet();
         client.sendAsync(BearerAuthentication.addHeader(delete, authToken).build(), HttpResponse.BodyHandlers.discarding())
             .whenComplete((response, failure) -> {
-                if (response == null && firstAttempt != NO_RETRY && !stopped && unwrapped(failure) instanceof IOException e
+                if (response == null && firstAttempt != NO_RETRY && !stopMark.seen(null) && unwrapped(failure) instanceof IOException e
                     && !(e instanceof java.net.ConnectException))
                 {
                     if (millisSince(firstAttempt) < deleteRetryMillis)
@@ -1149,7 +1154,7 @@ public final class Backend
     {
         synchronized (relayedBodies)
         {
-            if (!stopped)
+            if (!stopMark.seen(null))
             {
                 relayedBodies.add(response.body());
                 return response;
@@ -1376,12 +1381,7 @@ public final class Backend
             {
                 owner.requireOpen(client);
             }
-            if (Thread.currentThread().isInterrupted())
-            {
-                // The proxy stops before the request went out. The JDK's client would send nothing either, but its
-                // InterruptedException reads as a wait given up on: outcome unknown. The interrupt stays set.
-                throw new InterruptedException(PROXY_STOPPING);
-            }
+            stopBeforeSend();
             if (dispatch != null)
             {
                 dispatch.sending(session);
@@ -1424,6 +1424,21 @@ public final class Backend
             // The backend may have the request already. The interrupt stays set for whoever owns this thread.
             Thread.currentThread().interrupt();
             throw OutcomeUnknownException.interrupted(e);
+        }
+    }
+
+    /**
+     * Before a request of an attempt goes out: a proxy that stops sends none. The JDK's client would send nothing on an
+     * interrupted thread either, but its InterruptedException reads as a wait given up on - outcome unknown - and a
+     * stop that reached no thread is no interrupt at all.
+     *
+     * @throws InterruptedException the stop, before the request went out; an interrupt the thread had stays set
+     */
+    private void stopBeforeSend() throws InterruptedException
+    {
+        if (stopMark.seen(null))
+        {
+            throw new InterruptedException(PROXY_STOPPING);
         }
     }
 
@@ -1778,7 +1793,7 @@ public final class Backend
      *
      * @param what what the response answers, for the failure message
      * @throws ResponseTooLargeException when it is larger than the cap
-     * @throws InterruptedException when the read was interrupted - the proxy stops: the interrupt stays set
+     * @throws InterruptedException when the read failed and the proxy stops: the interrupt stays set
      */
     private String readResponse(HttpResponse<InputStream> response, String what)
         throws IOException, InterruptedException
@@ -1790,7 +1805,7 @@ public final class Backend
         }
         catch (IOException e)
         {
-            if (e.getCause() instanceof InterruptedException || Thread.currentThread().isInterrupted())
+            if (stopMark.seen(e))
             {
                 // The proxy stopping (ProxyServer.stop), not the EDT failing: thrown as the interrupt it is, which
                 // every caller answers as a stop - no rescan, and no EDT blamed.

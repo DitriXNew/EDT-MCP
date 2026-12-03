@@ -962,7 +962,8 @@ public final class FakeBackend
      */
     static Backend handleAt(int port)
     {
-        return new Backend(port, java.net.http.HttpClient.newHttpClient(), HANDLE_TIMEOUT_SECONDS, null);
+        return new Backend(port, java.net.http.HttpClient.newHttpClient(), HANDLE_TIMEOUT_SECONDS, null,
+            new BackendRegistry.StopMark());
     }
 
     /** What the plugin refuses an {@code initialize} past its open sessions with - the same text as the proxy's. */

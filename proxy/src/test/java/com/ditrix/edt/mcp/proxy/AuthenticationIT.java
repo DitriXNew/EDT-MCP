@@ -316,7 +316,7 @@ public class AuthenticationIT
     @Test
     public void olderSuccessCannotClearANewerAuthenticationFailure() throws Exception
     {
-        Backend backend = new Backend(first.getPort(), http, 3, FIRST_TOKEN);
+        Backend backend = new Backend(first.getPort(), http, 3, FIRST_TOKEN, new BackendRegistry.StopMark());
         backend.listProjects(-1, null);
         var executor = Executors.newSingleThreadExecutor();
         try (var gate = first.pauseNextRequest())
@@ -344,7 +344,7 @@ public class AuthenticationIT
     @Test
     public void olderFailureCannotOverwriteANewerAuthenticatedResponse() throws Exception
     {
-        Backend backend = new Backend(first.getPort(), http, 3, FIRST_TOKEN);
+        Backend backend = new Backend(first.getPort(), http, 3, FIRST_TOKEN, new BackendRegistry.StopMark());
         backend.listProjects(-1, null);
         first.setAuthToken("revoked");
         first.setAuthFailureStatus(403);

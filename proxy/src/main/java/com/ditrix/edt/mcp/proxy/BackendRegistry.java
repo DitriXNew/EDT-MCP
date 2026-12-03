@@ -99,8 +99,8 @@ public final class BackendRegistry
     /** Test seam: when set, {@link #refresh()} runs this instead of scanning real ports. */
     private volatile Runnable refreshOverride;
 
-    /** Whether the proxy stops ({@link #stop}); never unset. */
-    private volatile boolean stopping;
+    /** Whether the proxy stops ({@link #stop}): the one mark, shared with every EDT handle this registry makes. */
+    private final StopMark stopMark = new StopMark();
 
     /**
      * Creates a registry scanning the range configured in {@code cfg}.
@@ -182,13 +182,18 @@ public final class BackendRegistry
 
     /**
      * Performs one real scan (or runs the test override) and swaps in the resulting
-     * snapshot - unless the proxy stops ({@link #stop}, or its thread is interrupted): a scan cut short publishes
-     * nothing, and the snapshot before it stays. Always called with {@link #scanLock} held, so at
+     * snapshot - unless the proxy stops ({@link #stopping()}): a proxy that stops asks no further EDT, a scan cut
+     * short publishes nothing, and the snapshot before it stays. Always called with {@link #scanLock} held, so at
      * most one invocation runs at a time; {@link #scanCount} is incremented exactly once per
-     * call, regardless of whether the scan finds anything.
+     * call the stop does not refuse, regardless of whether the scan finds anything.
      */
     private void doScan()
     {
+        if (stopping())
+        {
+            // No EDT is noticed by a proxy that stops: whoever asks for a rescan, nothing is scanned.
+            return;
+        }
         scanCount.incrementAndGet();
 
         Runnable override = refreshOverride;
@@ -206,12 +211,12 @@ public final class BackendRegistry
         Snapshot previous = snapshot;
         for (int port = cfg.scanFrom; port <= cfg.scanTo; port++)
         {
-            if (Thread.currentThread().isInterrupted())
+            if (stopping())
             {
                 break;
             }
             Backend backend = backendsByPort.computeIfAbsent(port,
-                p -> new Backend(p, client, cfg.backendTimeoutSeconds, cfg.credentials.backendToken(p)));
+                p -> new Backend(p, client, cfg.backendTimeoutSeconds, cfg.credentials.backendToken(p), stopMark));
             Backend.Health health = backend.probeHealth();
             ProjectsProbe probe;
             if (health.unsure() && previous.live.contains(backend))
@@ -255,7 +260,7 @@ public final class BackendRegistry
                 holders.computeIfAbsent(project, k -> new ArrayList<>()).add(backend);
             }
         }
-        if (stopping || Thread.currentThread().isInterrupted())
+        if (stopping())
         {
             // A scan the stop cut short knows less than the snapshot it would replace: nothing is published.
             return;
@@ -290,14 +295,14 @@ public final class BackendRegistry
 
     /**
      * Marks the proxy as stopping, then stops the calls of every EDT it knows ({@link Backend#stopCalls}). The mark
-     * comes first and is what tells a stop from an EDT's failure ({@link #stopping()}): a thread the stop wakes by
+     * comes first and is what tells a stop from an EDT's failure ({@link StopMark#seen}): a thread the stop wakes by
      * closing the body it reads is not interrupted, and one it interrupts may meet a JDK that drops the interrupt.
      *
      * @return the answers of the calls that waited for a thread, each to run once
      */
     List<Runnable> stop()
     {
-        stopping = true;
+        stopMark.set();
         List<Runnable> answers = new ArrayList<>();
         for (Backend backend : known())
         {
@@ -306,10 +311,52 @@ public final class BackendRegistry
         return answers;
     }
 
-    /** @return whether the proxy stops ({@link #stop}): from then on, no scan publishes what it found */
+    /** @return whether the proxy stops, as {@link StopMark#seen} tells it for a thread that met no failure */
     boolean stopping()
     {
-        return stopping;
+        return stopMark.seen(null);
+    }
+
+    /**
+     * @param failure what the current thread met
+     * @return whether that failure is the proxy stopping, as {@link StopMark#seen} tells it
+     */
+    boolean stopping(Throwable failure)
+    {
+        return stopMark.seen(failure);
+    }
+
+    /**
+     * Whether the proxy stops: the one fact behind every decision that tells a stop from an EDT's failure, read
+     * through {@link #seen} alone. {@link BackendRegistry#stop} sets it once, before it interrupts or closes anything,
+     * and nothing unsets it; the registry and every EDT handle it makes share one.
+     */
+    static final class StopMark
+    {
+        private volatile boolean set;
+
+        /** Marks the proxy as stopping, for good. */
+        void set()
+        {
+            set = true;
+        }
+
+        /**
+         * The one test of a stop. Once the proxy is marked as stopping, every failure is the stop's - an EDT that
+         * breaks off or times out meanwhile included: its outcome is unknown either way, and a rescan would find
+         * nothing the proxy keeps. Short of the mark, the stop is this thread's interrupt, or a failure that
+         * interrupt caused, the read it woke having taken the interrupt: nothing else in the proxy interrupts a
+         * thread, and the periodic scan's scheduler is stopped before the mark is set.
+         *
+         * @param failure what the current thread met, or {@code null} when it met none
+         * @return whether it is the proxy stopping
+         */
+        boolean seen(Throwable failure)
+        {
+            return set || Thread.currentThread().isInterrupted()
+                || failure instanceof java.nio.channels.ClosedByInterruptException
+                || failure != null && failure.getCause() instanceof InterruptedException;
+        }
     }
 
     /**

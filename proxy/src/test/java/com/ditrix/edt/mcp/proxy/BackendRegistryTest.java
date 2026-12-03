@@ -114,7 +114,8 @@ public class BackendRegistryTest
     }
 
     /**
-     * A scan once the proxy is marked as stopping ({@link BackendRegistry#stop}) publishes nothing, interrupt or not.
+     * A scan once the proxy is marked as stopping ({@link BackendRegistry#stop}) asks no EDT and publishes nothing,
+     * interrupt or not.
      */
     @Test
     public void aScanAfterTheStopPublishesNothing() throws IOException
@@ -132,8 +133,41 @@ public class BackendRegistryTest
 
         registry.stop();
         backendTwo.stop();
-        registry.refresh();
+        try (FakeBackend.RequestGate health = backendOne.holdHealth())
+        {
+            registry.refresh();
+            assertEquals("no EDT is asked", 0, health.held()); //$NON-NLS-1$
+        }
 
+        assertEquals("the EDTs of the scan before", live, registry.live()); //$NON-NLS-1$
+        assertEquals("and its time", refreshed, registry.lastRefreshMillis()); //$NON-NLS-1$
+    }
+
+    /** As above, when the proxy is marked as stopping while the scan is under way. */
+    @Test
+    public void aScanTheStopCatchesUnderWayPublishesNothing() throws Exception
+    {
+        int[] ports = reserveFreePorts(2);
+        backendOne = new FakeBackend(ports[0], "ProjectA"); //$NON-NLS-1$
+        backendTwo = new FakeBackend(ports[1], "ProjectB"); //$NON-NLS-1$
+        backendOne.start();
+        backendTwo.start();
+        BackendRegistry registry = new BackendRegistry(scanningConfig(ports[0], ports[1]));
+        registry.refresh();
+        List<Backend> live = registry.live();
+        assertEquals(2, live.size());
+        long refreshed = registry.lastRefreshMillis();
+
+        Thread scan = new Thread(registry::refresh, "test-scan"); //$NON-NLS-1$
+        try (FakeBackend.RequestGate health = backendOne.holdHealth())
+        {
+            scan.start();
+            Poller.waitUntil("the scan asks the first EDT", () -> health.held() == 1); //$NON-NLS-1$
+            registry.stop();
+        }
+        scan.join(Poller.PATIENCE_MS);
+
+        assertFalse("the scan ends", scan.isAlive()); //$NON-NLS-1$
         assertEquals("the EDTs of the scan before", live, registry.live()); //$NON-NLS-1$
         assertEquals("and its time", refreshed, registry.lastRefreshMillis()); //$NON-NLS-1$
     }

@@ -8,7 +8,6 @@ package com.ditrix.edt.mcp.proxy;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.channels.ClosedByInterruptException;
 import java.io.OutputStream;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -325,8 +324,9 @@ public final class McpProxyHandler implements HttpHandler
     /** Logs an exchange whose answer could not be written, with whose side failed. */
     private void logUnanswered(HttpExchange exchange, IOException e)
     {
-        LOG.info((stopping(e) ? "The proxy is stopping, and its answer to " : "The client left before its ") //$NON-NLS-1$ //$NON-NLS-2$
-            + exchange.getRequestMethod() + " /mcp was " + (stopping(e) ? "not written: " : "answered: ") + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        boolean stopping = registry.stopping(e);
+        LOG.info((stopping ? "The proxy is stopping, and its answer to " : "The client left before its ") //$NON-NLS-1$ //$NON-NLS-2$
+            + exchange.getRequestMethod() + " /mcp was " + (stopping ? "not written: " : "answered: ") + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
@@ -808,7 +808,7 @@ public final class McpProxyHandler implements HttpHandler
             }
             catch (IOException e)
             {
-                if (stopping(e))
+                if (registry.stopping(e))
                 {
                     // The proxy is stopping, not this EDT failing: no other donor is tried, and nothing is rescanned.
                     sendMcpResponse(exchange, 200,
@@ -1491,7 +1491,7 @@ public final class McpProxyHandler implements HttpHandler
      */
     private String brokeOff(Backend backend, IOException failure)
     {
-        if (stopping(failure))
+        if (registry.stopping(failure))
         {
             return Backend.PROXY_STOPPED_WAITING;
         }
@@ -1500,17 +1500,6 @@ public final class McpProxyHandler implements HttpHandler
             registry.refresh();
         }
         return "its response broke off (" + Backend.describe(failure) + ")"; //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    /**
-     * @return whether a failed read or write is the proxy stopping - marked as such ({@link BackendRegistry#stop}),
-     *         or its worker interrupted - and not the other side failing: a timeout is no stop
-     */
-    private boolean stopping(IOException failure)
-    {
-        return registry.stopping() || Thread.currentThread().isInterrupted()
-            || failure instanceof ClosedByInterruptException
-            || failure.getCause() instanceof InterruptedException;
     }
 
     /**
@@ -1560,7 +1549,7 @@ public final class McpProxyHandler implements HttpHandler
     /** Logs an answer cut short under way, as {@link #brokeOff} tells why. */
     private void logCutShort(Backend backend, IOException failure)
     {
-        boolean stopping = stopping(failure);
+        boolean stopping = registry.stopping(failure);
         String why = brokeOff(backend, failure);
         LOG.log(stopping ? Level.INFO : Level.WARNING, "The answer of the " + Backend.label(backend.getPort()) //$NON-NLS-1$
             + " was cut short while it was relayed, so its client sees the connection close: " + why, failure); //$NON-NLS-1$
@@ -1729,7 +1718,7 @@ public final class McpProxyHandler implements HttpHandler
                 warnings.add(missingFromTheAnswer(backend, BackendRegistry.ProjectsUnknown.of(e)));
                 anyBackendFailed |= Backend.callsForRescan(e);
                 // A stop while this EDT's answer was awaited: the EDTs after it are not asked.
-                stopping = stopping(e);
+                stopping = registry.stopping(e);
             }
             catch (InterruptedException e)
             {
@@ -1740,8 +1729,9 @@ public final class McpProxyHandler implements HttpHandler
                 warnings.add(notListed(backend));
             }
         }
-        // A stop says nothing of the EDTs, the one that failed before it included: nothing is rescanned.
-        if (anyBackendFailed && !stopping && !registry.stopping())
+        // A stop says nothing of the EDTs, the one that failed before it included: nothing is rescanned - here for a stop
+        // this listing met, by the scan itself (BackendRegistry#refresh) for one marked since.
+        if (anyBackendFailed && !stopping)
         {
             registry.refresh();
         }

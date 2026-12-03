@@ -85,20 +85,7 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         McpTestClient client = new McpTestClient(proxy.port());
         client.handshake();
         int scans = proxy.registry().scanCount();
-        Backend onA = backendOf(backendA);
-        // Threads the stop does not interrupt.
-        onA.calls = new ThreadPoolExecutor(Backend.MAX_CALLS, Backend.MAX_CALLS, ProxyServer.IDLE_THREAD_SECONDS,
-            TimeUnit.SECONDS, new LinkedBlockingQueue<>(Backend.MAX_CALLS))
-        {
-            @Override
-            public List<Runnable> shutdownNow()
-            {
-                shutdown();
-                List<Runnable> waiting = new java.util.ArrayList<>();
-                getQueue().drainTo(waiting);
-                return waiting;
-            }
-        };
+        backendOf(backendA).calls = threadsTheStopDoesNotInterrupt();
         try (FakeBackend.RequestGate stalled = backendA.holdCutResponses())
         {
             CompletableFuture<HttpResponse<String>> call =
@@ -114,6 +101,37 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
                 answer.body().contains("broke off")); //$NON-NLS-1$
         }
         assertEquals("a stop says nothing about the EDT: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
+    }
+
+    /**
+     * A call whose EDT is still answering the handshake before it when the proxy is marked as stopping
+     * ({@link BackendRegistry#stop}) - its thread not interrupted - is not sent once that handshake is done: told why
+     * and that nothing ran, and the EDT never has it.
+     */
+    @Test
+    public void aCallWhoseHandshakeAMarkedStopCatchesIsNotSent() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        backendOf(backendA).calls = threadsTheStopDoesNotInterrupt();
+        CompletableFuture<HttpResponse<String>> call;
+        // This client has no session at the EDT yet: the call opens one first, and that handshake is held.
+        try (FakeBackend.RequestGate handshake = backendA.pauseNextInitialize())
+        {
+            call = client.sendAsync(McpTestClient.toolCallRequest(16, FakeBackend.TOOL_ECHO_PORT, PROJECT_A));
+            assertTrue("the EDT is asked for the session", //$NON-NLS-1$
+                handshake.entered.await(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
+
+            proxy.registry().stop();
+        }
+
+        HttpResponse<String> answer = call.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
+        String body = answer.body();
+        assertEquals("a tool result the agent reads: " + body, 200, answer.statusCode()); //$NON-NLS-1$
+        assertTrue(body, McpTestClient.isToolError(body));
+        McpTestClient.assertNotSent(body, true);
+        assertTrue("it says why: " + body, body.contains(Backend.PROXY_STOPPING)); //$NON-NLS-1$
+        assertTrue("the EDT never had it", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
     }
 
     @Test
@@ -530,26 +548,61 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
     /**
      * An EDT that fails once the proxy is marked as stopping ({@link BackendRegistry#stop}) - no thread
      * interrupted - is the stop's: the EDTs after it are named as not listed and not asked, and nothing is rescanned.
+     * Here the EDT fails while the proxy waits for its answer's headers.
      */
     @Test
     public void aProjectListingAnEdtFailsUnderAfterAMarkedStopAsksNoFurtherEdt() throws Exception
+    {
+        assertAListingWhoseEdtFailsAfterAMarkedStop(FakeBackend::holdListings, gate -> gate.held() == 1);
+    }
+
+    /**
+     * As above, when the EDT breaks off the body of its listing: the proxy's own read of it fails after the mark, and it
+     * is named with the stop too.
+     */
+    @Test
+    public void aProjectListingWhoseEdtBreaksOffItsListingAfterAMarkedStopNamesItWithTheStop() throws Exception
+    {
+        int failed = backendA.getPort();
+        String body = assertAListingWhoseEdtFailsAfterAMarkedStop(FakeBackend::holdListingBodies,
+            gate -> aThreadRuns(Backend.class, "readResponse", McpProxyHandler.class, "handleFanOut")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the EDT whose listing broke off is named with the stop: " + body, //$NON-NLS-1$
+            body.contains(Backend.label(failed) + ": " + Backend.PROXY_STOPPING)); //$NON-NLS-1$
+    }
+
+    /**
+     * Holds the listing of the EDT on the lower port - the fan-out asks it first - with {@code hold} until
+     * {@code caught}, marks the proxy as stopping, stops that EDT and asserts that the EDT after it was named with the
+     * stop and not asked, and that nothing was rescanned.
+     *
+     * @return the answer's body
+     */
+    private String assertAListingWhoseEdtFailsAfterAMarkedStop(
+        java.util.function.Function<FakeBackend, FakeBackend.RequestGate> hold,
+        java.util.function.Predicate<FakeBackend.RequestGate> caught) throws Exception
     {
         McpTestClient client = new McpTestClient(proxy.port());
         client.handshake();
         int scans = proxy.registry().scanCount();
         int listedByB = backendB.listProjectsCount();
         int failed = backendA.getPort();
-        backendA.stop();
-        proxy.registry().stop();
+        CompletableFuture<HttpResponse<String>> listing;
+        try (FakeBackend.RequestGate onA = hold.apply(backendA))
+        {
+            listing = client.sendAsync(McpTestClient.toolCallRequest("14", ProjectRouter.TOOL_LIST_PROJECTS, //$NON-NLS-1$
+                new com.google.gson.JsonObject()));
+            Poller.waitUntil("the proxy waits for the listing of the EDT asked first", () -> caught.test(onA)); //$NON-NLS-1$
+            proxy.registry().stop();
+            backendA.stop();
+        }
 
-        String body = client.sendAsync(McpTestClient.toolCallRequest("14", ProjectRouter.TOOL_LIST_PROJECTS, //$NON-NLS-1$
-            new com.google.gson.JsonObject())).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).body();
-
+        String body = listing.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).body();
         assertTrue("it names the EDT that failed: " + body, body.contains(Backend.label(failed))); //$NON-NLS-1$
         assertTrue("and the one after it, with the stop: " + body, body.contains(Backend.label(backendB.getPort()) //$NON-NLS-1$
             + ": " + Backend.PROXY_STOPPING)); //$NON-NLS-1$
         assertEquals("which was not asked", listedByB, backendB.listProjectsCount()); //$NON-NLS-1$
         assertEquals("no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
+        return body;
     }
 
     /**
@@ -742,6 +795,23 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         assertEquals("a tool result the agent reads: " + call.body(), 200, call.statusCode()); //$NON-NLS-1$
         assertEquals("why, and that nothing ran - no time to come back in", //$NON-NLS-1$
             McpWire.notSent(Backend.PROXY_STOPPING, true, true), McpTestClient.toolErrorText(call.body()).strip());
+    }
+
+    /** @return an EDT's threads whose {@code shutdownNow} interrupts none: a stop's interrupt that is lost */
+    private static ThreadPoolExecutor threadsTheStopDoesNotInterrupt()
+    {
+        return new ThreadPoolExecutor(Backend.MAX_CALLS, Backend.MAX_CALLS, ProxyServer.IDLE_THREAD_SECONDS,
+            TimeUnit.SECONDS, new LinkedBlockingQueue<>(Backend.MAX_CALLS))
+        {
+            @Override
+            public List<Runnable> shutdownNow()
+            {
+                shutdown();
+                List<Runnable> waiting = new java.util.ArrayList<>();
+                getQueue().drainTo(waiting);
+                return waiting;
+            }
+        };
     }
 
     /** @return whether some thread is inside that method of the proxy's handler now */
