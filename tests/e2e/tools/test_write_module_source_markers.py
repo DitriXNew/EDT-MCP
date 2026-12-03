@@ -22,7 +22,8 @@ import re
 import time
 
 from harness import (
-    call, assert_ok, assert_contains, assert_error, e2e_test, E2EAssertion, E2ESkip, PROJECT, split_markdown_row,
+    call, assert_ok, assert_contains, assert_error, assert_no_diff, e2e_test, E2EAssertion, E2ESkip, PROJECT,
+    split_markdown_row,
     poll_disk_path_gone, PROJECT_DIR,
 )
 
@@ -291,14 +292,39 @@ def _wait_checks(expected, module=MODULE, timeout=30):
 
 
 # Both EDT 2026.2 documentation parsers recognize the bracketed type; Strng is deliberately unknown.
-# The Code Style contributor must be installed and doc-comment-type enabled (coordinator S-B-DOC).
-# Keep the exact MINOR assertion: b74 reported zero markers, and no MINOR fallback was observed.
+# Stand/CI EDT lacks Code Style; equipped EDT 2026.2 proved the MINOR marker and rollback live.
+# Probe the independent check registry; installed checks must still satisfy the exact assertions.
 DOC_CHECK = "doc-comment-type"
 DOC_TYPE = ("\n// A documented result.\n//\n// Returns:\n//  [Strng] - result\n//\n"
             "Function E2eDocType() Export\n    Return 0;\nEndFunction\n")
 SYNTAX_CHECK = "org.eclipse.xtext.diagnostics.Diagnostic.Syntax"
 ISSUE_1011 = ("\nFunction E2eDouble(Quantity) Export\n"
               "    Return Quantity * ;\nEndFunction\n")
+
+
+def _require_doc_type_check():
+    """Skip only an absent dependency, never a missing marker from write_module_source."""
+    offset, total = 0, None
+    while True:
+        r = call("project_checks", {"projectName": PROJECT, "action": "list", "limit": 100, "offset": offset})
+        assert_ok(r, "probe the installed EDT checks")
+        data = r.structured
+        if not isinstance(data, dict) or data.get("success") is not True:
+            raise E2EAssertion("project_checks returned no check registry: %s" % data)
+        rows, count = data.get("checks"), data.get("total")
+        if (not isinstance(rows, list) or not rows or type(count) is not int or count <= 0
+                or data.get("returned") != len(rows) or data.get("offset") != offset
+                or offset + len(rows) > count or (total is not None and total != count)):
+            raise E2EAssertion("project_checks returned an incomplete/inconsistent registry page: %s" % data)
+        if any(not isinstance(row, dict) or not isinstance(row.get("checkId"), str) or not row["checkId"]
+               for row in rows):
+            raise E2EAssertion("project_checks returned malformed check ids: %s" % rows)
+        assert_no_diff()
+        if any(row["checkId"] == DOC_CHECK for row in rows):
+            return
+        offset, total = offset + len(rows), count
+        if offset == total:
+            raise E2ESkip("EDT has no v8-code-style checks (doc-comment-type); proven live, see PR")
 
 
 def _assert_new_row_matches_errors(response, check, severity, before, module=MODULE):
@@ -356,6 +382,7 @@ def _assert_major_rows(response):
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_reject_on_major_keeps_a_write_whose_new_marker_is_below_major():
+    _require_doc_type_check()
     before = _module_errors()
     raw = _raw()
     r = _reject("append", "major", source=DOC_TYPE)
@@ -369,6 +396,7 @@ def test_reject_on_major_keeps_a_write_whose_new_marker_is_below_major():
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_a_doc_comment_type_marker_is_reported_as_new():
+    _require_doc_type_check()
     before = _module_errors()
     r = _write("append", source=DOC_TYPE)
     _assert_new_row_matches_errors(r, DOC_CHECK, "MINOR", before)
@@ -379,6 +407,7 @@ def test_a_doc_comment_type_marker_is_reported_as_new():
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_reject_on_all_undoes_a_doc_comment_type_write():
+    _require_doc_type_check()
     before_hash, _ = _read()
     before_raw, before_checks = _raw(), _checks()
     if DOC_CHECK in before_checks:
