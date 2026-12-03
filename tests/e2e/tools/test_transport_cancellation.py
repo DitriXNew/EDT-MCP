@@ -38,6 +38,8 @@ from harness import (
 
 CLIENT_NAME = "e2e-transport-cancellation"
 TOOL_TIMEOUT_SECONDS = 15
+# An ordinary tool - no slots of its own - that answers at once once it runs.
+BEYOND_TOOL = "get_edt_version"
 
 
 def _cancel(session, request_id):
@@ -146,15 +148,19 @@ def test_a_cancelled_http_call_ends_at_once_and_is_recorded_as_interrupted():
 @e2e_test(tool="_transport_cancellation", kind="read")
 def test_a_call_beyond_every_slot_waits_and_then_runs():
     """With all EXECUTION_SLOTS busy, one more tools/call is neither refused nor answered "not started": it
-    waits for a slot (no 503) and runs once one frees. What shows the wait is the order of the answers, not a
-    time: every ordinary tool call queues behind the holders, and this one, which runs for a second, is answered
-    only after a holder was."""
-    with every_slot_held(CLIENT_NAME) as (session, finish, ended):
-        answer = raw_tool_call(
-            "e2e-beyond-" + uuid.uuid4().hex, SLOW_TOOL,
-            {"applicationId": "e2e-beyond-" + uuid.uuid4().hex, "timeout": 1},
-            session=session, timeout=SLOT_HOLD_SECONDS + 60)
-        ended_before = ended()
+    waits for a slot (no 503) and runs once one frees. What shows the wait is the server's state, not a time:
+    every ordinary tool call queues behind the holders, and this one, which answers at once once it runs, is
+    answered only when the server no longer lists every holder as running - a call leaves that list before
+    its slot is given back. A call that ran for a while could see a holder end on its own while it ran."""
+    with every_slot_held(CLIENT_NAME) as (session, finish, _):
+        before = len(running_calls(SLOW_TOOL))
+        if before < EXECUTION_SLOTS:
+            _fail("only %d of the %d holders still ran before the call beyond them went out: getting them running "
+                  "took most of their %ss, so this run cannot tell whether that call waits"
+                  % (before, EXECUTION_SLOTS, SLOT_HOLD_SECONDS))
+        answer = raw_tool_call("e2e-beyond-" + uuid.uuid4().hex, BEYOND_TOOL, {},
+                               session=session, timeout=SLOT_HOLD_SECONDS + 60)
+        still = len(running_calls(SLOW_TOOL))
 
         if answer.status != 200:
             _fail("a call beyond the %d slots must wait, not get HTTP %s: %r"
@@ -164,7 +170,7 @@ def test_a_call_beyond_every_slot_waits_and_then_runs():
                   % (QUEUE_WAIT_SECONDS, answer.text))
         if not has_result(answer):
             _fail("the call beyond the slots must end with its tool result: %r" % answer.text)
-        if not ended_before:
+        if still >= EXECUTION_SLOTS:
             _fail("the call beyond the slots was answered while all %d holders still ran: it did not wait for a "
                   "slot of the %ss holders" % (EXECUTION_SLOTS, SLOT_HOLD_SECONDS))
         finish()

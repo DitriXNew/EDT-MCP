@@ -1,7 +1,8 @@
-"""Offline coverage of every_slot_held and its two checks against a fake server; no live server is contacted.
+"""Offline coverage of every_slot_held and its checks against a fake server; no live server is contacted.
 
-The fake keeps EXECUTION_SLOTS slots, starts its holders slowly - the way an EDT busy after earlier tests does - and
-ends them only once a call that is not a holder has come in, so nothing it does depends on the holders' duration.
+The fake keeps EXECUTION_SLOTS slots and starts its holders slowly - the way an EDT busy after earlier tests does. Its
+holders end only when they are let go - by a call that waits for one of their slots, or once a call that is no holder
+was answered and the test looks at what runs - so nothing it does depends on the holders' duration or on a clock.
 """
 
 import importlib.util
@@ -21,48 +22,61 @@ SLOW_START_SECONDS = 2.5
 
 
 class FakeServer:
-    """Holders take a slot each and keep it until a call that is no holder came in; such a call ends them a moment
-    later, and one beyond the slots then waits for a slot and runs a moment longer - unless the server is told
-    not to queue it."""
+    """Holders take a slot each and keep it until they are let go. A call that is no holder is answered at once when
+    it has slots of its own (`own_slots`) or the server does not queue it; otherwise it lets the holders go and waits
+    for one of their slots. As the plugin does, a holder leaves the running calls before it gives its slot back.
 
-    def __init__(self, harness, queues=True):
+    `holders_end_under_a_long_call`: the holders took their whole hold to start and end on their own while a call that
+    runs for a while (SLOW_TOOL) is under way - that call is answered only after one of them did; a call answered at
+    once is not."""
+
+    def __init__(self, harness, queues=True, own_slots=("list_projects",), holders_end_under_a_long_call=False):
         self.harness = harness
         self.queues = queues
+        self.own_slots = own_slots
+        self.holders_end_under_a_long_call = holders_end_under_a_long_call
         self.slots = threading.Semaphore(harness.EXECUTION_SLOTS)
         self.running = []
+        self.holders = []
         self.lock = threading.Lock()
         self.end = threading.Event()
+        self.answered = threading.Event()
 
     def raw_tool_call(self, request_id, tool, arguments, session=None, timeout=None, url=None):
-        if tool != self.harness.SLOW_TOOL:
-            self.end_holders()
-            return self.result()
         if request_id.startswith("e2e-hold-"):
+            return self.hold(request_id)
+        if tool in self.own_slots or not self.queues:
+            if self.holders_end_under_a_long_call and tool == self.harness.SLOW_TOOL:
+                self.end.set()
+                # Answered once a holder has its own answer: the holder's thread has ended.
+                self.holders[0].join(30)
+        else:
+            self.end.set()
             self.slots.acquire()
-            time.sleep(SLOW_START_SECONDS)
-            with self.lock:
-                self.running.append(request_id)
-            self.end.wait(30)
-            with self.lock:
-                self.running.remove(request_id)
             self.slots.release()
-            return self.result()
-        if not self.queues:
-            time.sleep(0.3)
-            self.end_holders()
-            return self.result()
-        self.end_holders()
-        self.slots.acquire()
-        self.slots.release()
-        time.sleep(0.3)
+        self.answered.set()
         return self.result()
 
-    def end_holders(self):
-        threading.Timer(0.3, self.end.set).start()
+    def hold(self, request_id):
+        with self.lock:
+            self.holders.append(threading.current_thread())
+        self.slots.acquire()
+        time.sleep(SLOW_START_SECONDS)
+        with self.lock:
+            self.running.append(request_id)
+        self.end.wait(30)
+        with self.lock:
+            self.running.remove(request_id)
+        self.slots.release()
+        return self.result()
 
     def running_calls(self, tool, project_name=None, snapshot=None):
         with self.lock:
-            return list(self.running) if tool == self.harness.SLOW_TOOL else []
+            listed = list(self.running) if tool == self.harness.SLOW_TOOL else []
+        if self.answered.is_set():
+            # The holders end a moment after a call that is no holder was answered: after this look, not before it.
+            self.end.set()
+        return listed
 
     @staticmethod
     def result():
@@ -111,6 +125,16 @@ class SlotHoldOrderTest(unittest.TestCase):
         self.serve(FakeServer(self.harness, queues=False))
         with self.assertRaisesRegex(self.harness.E2EAssertion, "did not wait for a slot"):
             self.cancellation.test_a_call_beyond_every_slot_waits_and_then_runs()
+
+    def test_a_call_beyond_the_slots_that_did_not_wait_fails_though_the_holders_ended_on_their_own_meanwhile(self):
+        self.serve(FakeServer(self.harness, queues=False, holders_end_under_a_long_call=True))
+        with self.assertRaisesRegex(self.harness.E2EAssertion, "did not wait for a slot"):
+            self.cancellation.test_a_call_beyond_every_slot_waits_and_then_runs()
+
+    def test_a_tool_that_waited_for_a_slot_of_the_holders_fails(self):
+        self.serve(FakeServer(self.harness, own_slots=()))
+        with self.assertRaisesRegex(self.harness.E2EAssertion, "slot one of them gave back"):
+            self.harness.answered_while_every_slot_is_held("list_projects", "e2e-slot-order")
 
 
 if __name__ == "__main__":
