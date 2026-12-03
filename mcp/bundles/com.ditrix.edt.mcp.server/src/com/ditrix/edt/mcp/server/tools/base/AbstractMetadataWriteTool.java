@@ -268,8 +268,8 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
 
         AtomicReference<String> resultRef = new AtomicReference<>();
         WriteScope scope = new WriteScope();
-        BoundedJob.CallEvidence call = new BoundedJob.CallEvidence();
         Invocation invocation = invocation();
+        BoundedJob.CallEvidence call = invocation.callEvidence();
         return invocation.complete(scope, () -> executeInvocation(params, projectName, resultRef, scope, call, invocation));
     }
 
@@ -332,6 +332,12 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     /** Per-call continuation, so post-export work retains only this invocation's data. */
     protected class Invocation
     {
+        /** Admission evidence shared by the model worker and every caller-side exit. */
+        public BoundedJob.CallEvidence callEvidence()
+        {
+            return new BoundedJob.CallEvidence();
+        }
+
         /** Every exit after invocation entry, including a wrapper exception, passes this boundary. */
         public final String complete(WriteScope scope, java.util.function.Supplier<String> work)
         {

@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
-import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.eclipse.core.resources.IFile;
@@ -31,7 +30,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Role;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.WriteScope;
-import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.CloneCallEvidence;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
 import com.ditrix.edt.mcp.server.utils.CommittedCloneInventory;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
@@ -154,10 +153,15 @@ public class CloneRecoveryInventoryTest
             return resource;
         }
 
-        String execute(Consumer<String> onCommitted)
+        String execute(CloneCallEvidence evidence)
         {
             if (!publishCommit) return ToolResult.error("pre-commit refusal").toJson();
-            onCommitted.accept(committed);
+            evidence.write(() -> {
+                evidence.enterTransaction();
+                if (set) evidence.plan(List.of("Catalog.Copy", "Role.Copy"));
+                else evidence.plan("Catalog.Copy");
+                return committed;
+            });
             scope.wrote("Target");
             return switch (exit)
             {
@@ -216,8 +220,8 @@ public class CloneRecoveryInventoryTest
     {
         class ObjectTool extends CloneMetadataObjectTool
         {
-            @Override protected String executeClone(Map<String, String> params, Consumer<String> onCommitted)
-            { return fixture.execute(onCommitted); }
+            @Override protected String executeClone(Map<String, String> params, CloneCallEvidence evidence)
+            { return fixture.execute(evidence); }
             @Override protected IExportEnvironment exportEnvironment()
             { return (project, timeout) -> fixture.export(); }
             @Override protected Verification cloneVerification(String name)
@@ -229,14 +233,14 @@ public class CloneRecoveryInventoryTest
             {
                 var invocation = invocation();
                 return invocation.complete(fixture.scope, () -> drive(
-                    () -> invocation.execute(PARAMS, new BoundedJob.CallEvidence()),
+                    () -> invocation.execute(PARAMS, invocation.callEvidence()),
                     result -> invocation.afterExport(PARAMS, awaitDiskExport(PARAMS, result, fixture.scope)), fixture.exit));
             }
         }
         class SetTool extends CloneMetadataSetTool
         {
-            @Override protected String executeClone(Map<String, String> params, Consumer<String> onCommitted)
-            { return fixture.execute(onCommitted); }
+            @Override protected String executeClone(Map<String, String> params, CloneCallEvidence evidence)
+            { return fixture.execute(evidence); }
             @Override protected IExportEnvironment exportEnvironment()
             { return (project, timeout) -> fixture.export(); }
             @Override protected CloneMetadataObjectTool.Verification cloneVerification(String name)
@@ -248,7 +252,7 @@ public class CloneRecoveryInventoryTest
             {
                 var invocation = invocation();
                 return invocation.complete(fixture.scope, () -> drive(
-                    () -> invocation.execute(PARAMS, new BoundedJob.CallEvidence()),
+                    () -> invocation.execute(PARAMS, invocation.callEvidence()),
                     result -> invocation.afterExport(PARAMS, awaitDiskExport(PARAMS, result, fixture.scope)), fixture.exit));
             }
         }

@@ -43,6 +43,7 @@ import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.WorkspaceModelWrite;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
+import com.ditrix.edt.mcp.server.utils.CloneCallEvidence;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
@@ -243,7 +244,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
     }
 
     @Override
-    protected String executeClone(Map<String, String> params, java.util.function.Consumer<String> onCommitted)
+    protected String executeClone(Map<String, String> params, CloneCallEvidence evidence)
         throws Exception
     {
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
@@ -271,7 +272,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
         String target = JsonUtils.extractStringArgument(params, TARGET_PROJECT_NAME);
         if (crossProject(projectName, target))
         {
-            return executeIntoProject(ctx, target, fqn, newName, confirm, expectedHash, onCommitted);
+            return executeIntoProject(ctx, target, fqn, newName, confirm, expectedHash, evidence);
         }
         // EDT's configuration copier asks the same question to keep extension properties of the copy.
         boolean extensionProject =
@@ -357,7 +358,8 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
         try
         {
             WorkspaceModelWrite.run(ctx.project.getWorkspace(), model, NAME,
-                () -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
+                () -> evidence.write(() -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
+                evidence.enterTransaction();
                 Configuration config = (Configuration)tx.getTopObjectByFqn("Configuration");
                 MdObject source = MetadataClonePlan.source(config, fqn);
                 Configuration base = baseOf(tx, extensionProject, baseNamespace, baseName, projectName);
@@ -374,6 +376,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
                 // The name EDT would generate is computed by the same algorithm and passed explicitly: every check
                 // above ran on it, so the copier cannot pick another one.
                 String name = MetadataClonePlan.effectiveName(config, source, newName);
+                evidence.plan(source.eClass().getName() + "." + name);
                 NativeMetadataClone copier = NativeMetadataClone.create(tx, model, config, source, name,
                     attached -> actualFqn.set(attached.eClass().getName() + "." + attached.getName()));
                 MdObject clone = (MdObject)copier.copy(source, config, MetadataClonePlan.collection(config, source));
@@ -428,10 +431,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
                     .put("collection", MetadataClonePlan.collection(config, source).getName())
                     .put("resources", resources).put("transferred", transfer).put("persisted", false)
                     .put("warning", applyWarning).toJson();
-            }), committed -> {
-                onCommitted.accept(committed);
-                result.set(committed);
-            });
+            }, event -> evidence.committed())), result::set);
             WriteScope.recordWrite(ctx.project);
             if (!BmTransactions.forceExportToDisk(ctx.project, dirty.get()))
             {
@@ -489,7 +489,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
      * destination model - no second transaction is opened on this thread. Incoming relations stay in the source.
      */
     private String executeIntoProject(ProjectContext source, String targetName, String fqn, String newName,
-        boolean confirm, String expectedHash, java.util.function.Consumer<String> onCommitted) throws Exception
+        boolean confirm, String expectedHash, CloneCallEvidence evidence) throws Exception
     {
         String projectName = source.project.getName();
         String reload = com.ditrix.edt.mcp.server.utils.ProjectStateChecker.checkoutReloadErrorOrNull(targetName);
@@ -616,7 +616,8 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
         try
         {
             WorkspaceModelWrite.run(target.project.getWorkspace(), model, NAME,
-                () -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
+                () -> evidence.write(() -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
+                evidence.enterTransaction();
                 CrossState state = read.apply(tx);
                 MetadataCloneDestination destination = state.destination();
                 MdObject object = state.object();
@@ -632,6 +633,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
                 WriteScope.recordUndeterminable("native copy may write external files before failure",
                     List.of(targetName));
                 started.set(true);
+                evidence.plan(object.eClass().getName() + "." + name);
                 Configuration config = destination.configuration;
                 // The name is passed explicitly: it is the one checked above, so EDT never picks another.
                 NativeMetadataClone copier = NativeMetadataClone.create(tx, model, config, object, name,
@@ -669,10 +671,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
                     .put("collection", MetadataClonePlan.collection(config, object).getName())
                     .put("resources", resources).put("transferred", List.of()).put("persisted", false)
                     .put("warning", applyWarning).toJson();
-            }), committed -> {
-                onCommitted.accept(committed);
-                result.set(committed);
-            });
+            }, event -> evidence.committed())), result::set);
             WriteScope.recordWrite(target.project);
             if (!BmTransactions.forceExportToDisk(target.project, dirty.get()))
             {

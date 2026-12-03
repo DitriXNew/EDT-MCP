@@ -3,11 +3,10 @@
 package com.ditrix.edt.mcp.server.tools.base;
 
 import java.util.Map;
-import java.util.function.Consumer;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
-import com.ditrix.edt.mcp.server.utils.CommittedCloneInventory;
+import com.ditrix.edt.mcp.server.utils.CloneCallEvidence;
 
 /** A clone's recovery inventory belongs to its invocation, independently of intermediate responses. */
 public abstract class AbstractMetadataCloneTool extends AbstractMetadataWriteTool
@@ -17,30 +16,32 @@ public abstract class AbstractMetadataCloneTool extends AbstractMetadataWriteToo
     {
         return new Invocation()
         {
-            private volatile CommittedCloneInventory inventory;
+            private final CloneCallEvidence evidence = new CloneCallEvidence();
+
+            @Override
+            public BoundedJob.CallEvidence callEvidence()
+            {
+                return evidence;
+            }
 
             @Override
             public String execute(Map<String, String> params, BoundedJob.CallEvidence call) throws Exception
             {
-                if (!call.enter())
+                if (call != evidence)
+                {
+                    throw new IllegalArgumentException("Clone invocation requires its own call evidence.");
+                }
+                if (call.isRevoked())
                 {
                     return ToolResult.error("The call was revoked before model entry; preview again.").toJson();
                 }
-                try
-                {
-                    return executeClone(params, committed -> inventory = CommittedCloneInventory.capture(committed));
-                }
-                finally
-                {
-                    call.returned();
-                }
+                return executeClone(params, evidence);
             }
 
             @Override
             protected String finish(String result)
             {
-                CommittedCloneInventory committed = inventory;
-                return committed == null ? result : committed.result(result);
+                return evidence.result(result);
             }
         };
     }
@@ -51,6 +52,6 @@ public abstract class AbstractMetadataCloneTool extends AbstractMetadataWriteToo
         throw new IllegalStateException("Clone writes require the per-call committed-inventory continuation.");
     }
 
-    /** onCommitted runs immediately after the BM commit, before workspace/DD cleanup or export submission. */
-    protected abstract String executeClone(Map<String, String> params, Consumer<String> onCommitted) throws Exception;
+    /** The transaction and its detached recovery plan must be recorded through this invocation's evidence. */
+    protected abstract String executeClone(Map<String, String> params, CloneCallEvidence evidence) throws Exception;
 }

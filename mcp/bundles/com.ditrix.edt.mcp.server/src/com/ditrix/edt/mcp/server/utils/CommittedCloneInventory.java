@@ -56,6 +56,7 @@ public final class CommittedCloneInventory
                 .getAsJsonObject();
         }
         boolean error = !result.get("success").getAsBoolean();
+        result.remove("manifestPending");
         if (fqn != null)
         {
             result.addProperty("fqn", fqn);

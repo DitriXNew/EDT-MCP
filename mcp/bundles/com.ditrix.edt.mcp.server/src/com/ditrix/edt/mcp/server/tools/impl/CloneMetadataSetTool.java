@@ -45,6 +45,7 @@ import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataCloneTool;
 import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
+import com.ditrix.edt.mcp.server.utils.CloneCallEvidence;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
@@ -335,7 +336,7 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
     }
 
     @Override
-    protected String executeClone(Map<String, String> params, java.util.function.Consumer<String> onCommitted)
+    protected String executeClone(Map<String, String> params, CloneCallEvidence evidence)
         throws Exception
     {
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
@@ -355,7 +356,7 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
         {
             return error;
         }
-        return run((Setup)setup, projectName, targetName, request, onCommitted);
+        return run((Setup)setup, projectName, targetName, request, evidence);
     }
 
     /** The resolved call context, or the JSON error to return. */
@@ -454,7 +455,7 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
     }
 
     private String run(Setup s, String projectName, String targetName, Request request,
-        java.util.function.Consumer<String> onCommitted) throws Exception
+        CloneCallEvidence evidence) throws Exception
     {
         PrefixRename rename = request.rename();
         MetadataCloneEditors.requireClean(s.source());
@@ -497,7 +498,8 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
         try
         {
             WorkspaceModelWrite.run(s.target().getWorkspace(), s.model(), NAME,
-                () -> BmTransactions.writeInGlobalContext(s.model(), NAME, (tx, progress) -> {
+                () -> evidence.write(() -> BmTransactions.writeInGlobalContext(s.model(), NAME, (tx, progress) -> {
+                evidence.enterTransaction();
                 List<NativeMetadataClone> copiers = new ArrayList<>();
                 try
                 {
@@ -510,6 +512,7 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
                     WriteScope.recordUndeterminable("native copy may write external files before failure",
                         List.of(targetName));
                     started.set(true);
+                    evidence.plan(current.items.stream().map(item -> item.newFqn).toList());
                     Configuration config = current.destination.configuration;
                     List<MetadataSetReferences.Member> members = new ArrayList<>();
                     Map<String, String> cloneHashes = new LinkedHashMap<>();
@@ -605,10 +608,7 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
                 {
                     copiers.forEach(copier -> written.addAll(copier.writtenFiles()));
                 }
-            }), committed -> {
-                onCommitted.accept(committed);
-                result.set(committed);
-            });
+            }, event -> evidence.committed())), result::set);
             WriteScope.recordWrite(s.target());
             if (!BmTransactions.forceExportToDisk(s.target(), dirty.get()))
             {
