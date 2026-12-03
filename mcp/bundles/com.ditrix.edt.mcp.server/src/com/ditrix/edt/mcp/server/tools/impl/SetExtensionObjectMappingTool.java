@@ -276,6 +276,12 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
         catch (RuntimeException | Error failure)
         {
             String detail = PlatformFailures.describe(failure);
+            if (failure instanceof AdoptedMappingWriter.UncertainWriteException)
+            {
+                return ToolResult
+                    .errorWithUnknownMutationOutcome("EDT did not confirm the mapping transaction: " //$NON-NLS-1$
+                    + detail + ". Inspect get_metadata_details and the files before retrying.").toJson(); //$NON-NLS-1$
+            }
             return committed
                 ? ToolResult.errorAfterMutation("Mapping committed, but verification/export failed: " //$NON-NLS-1$
                 + detail + ". Inspect get_metadata_details and preview again before retrying.").toJson() //$NON-NLS-1$
@@ -367,6 +373,37 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
     }
 
     @Override
+    protected String preMutationRefusal(String message)
+    {
+        return refusal(message);
+    }
+
+    private static String markPlainRefusal(String result)
+    {
+        if (!ToolResult.isErrorPayload(result))
+        {
+            return result;
+        }
+        JsonObject error = JsonParser.parseString(result).getAsJsonObject();
+        if (!error.has("mutationCommitted") && !error.has("mutationOutcomeUnknown")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String message = error.get("error").getAsString(); //$NON-NLS-1$
+            if (!message.endsWith("Nothing was changed.")) //$NON-NLS-1$
+            {
+                error.addProperty("error", message + NOTHING_CHANGED); //$NON-NLS-1$
+            }
+        }
+        return GsonProvider.toJson(error);
+    }
+
+    @Override
+    protected String uiThreadBoundError(Map<String, String> params, long timeoutMs, BoundedJob.Outcome outcome)
+    {
+        String result = super.uiThreadBoundError(params, timeoutMs, outcome);
+        return uiThreadBoundOutcomeMayHaveMutated(params, outcome) ? result : markPlainRefusal(result);
+    }
+
+    @Override
     protected long uiThreadBoundMs(Map<String, String> params)
     {
         return 60_000L;
@@ -402,13 +439,15 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
     {
         try
         {
-            return super.awaitDiskExport(params, result, scope);
+            String observed = scope.hasRecordedWriteOrExport() ? result : markPlainRefusal(result);
+            return super.awaitDiskExport(params, observed, scope);
         }
         catch (RuntimeException | Error failure)
         {
-            return scope.markErrorAfterRecordedWrite(ToolResult.error("Could not finish mapping export: " //$NON-NLS-1$
-                + PlatformFailures.describe(failure)
-                    + ". Inspect the project and preview again.").toJson()); //$NON-NLS-1$
+            String message = "Could not finish mapping export: " + PlatformFailures.describe(failure) //$NON-NLS-1$
+                + ". Inspect the project and preview again."; //$NON-NLS-1$
+            return scope.markErrorAfterRecordedWrite(scope.hasRecordedWriteOrExport()
+                ? ToolResult.errorAfterMutation(message).toJson() : refusal(message));
         }
     }
 }

@@ -7,6 +7,18 @@ import java.util.function.Supplier;
 /** Confirms the entire plan before the first write, inside one rollback-capable boundary. */
 public final class AdoptedMappingWriter
 {
+    /** The task body ended, but EDT did not return a confirmed commit or rollback. */
+    public static final class UncertainWriteException extends IllegalStateException
+    {
+        private static final long serialVersionUID = 1L;
+
+        public UncertainWriteException(Throwable cause)
+        {
+            super("EDT failed after the mapping task body ended; inspect the project before retrying.", //$NON-NLS-1$
+                cause);
+        }
+    }
+
     public interface Environment
     {
         void write(Runnable work);

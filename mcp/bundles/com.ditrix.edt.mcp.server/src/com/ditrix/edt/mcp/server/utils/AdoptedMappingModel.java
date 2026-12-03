@@ -11,8 +11,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
@@ -76,6 +78,14 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
 
     public void check()
     {
+        requireProjectAccess(project.getName(), project.exists(), project.isOpen());
+        requireExtensionKind(project.getName(), ExtensionOriginUtils.isExternalObjectsProject(project),
+            ExtensionOriginUtils.isClassificationUnknown(project), ExtensionOriginUtils.isExtensionProject(project));
+        if (!Objects.equals(version, ProjectContext.platformVersion(project)))
+        {
+            throw new IllegalStateException("Runtime version changed for '" + project.getName() //$NON-NLS-1$
+                + "'; call without confirm to see the current plan."); //$NON-NLS-1$
+        }
         requireReady(project.getName(), ProjectStateChecker.strictWriteErrorOrNull(project));
         List<String> scope = base == null ? List.of(project.getName()) : List.of(project.getName(), base.getName());
         requireStableBase(project.getName(), PublicationAdmission.shared().reservedBy(scope) != null,
@@ -229,10 +239,28 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
     @Override
     public void write(Runnable work)
     {
-        BmTransactions.write(model, "Set extension object mapping", (tx, monitor) -> { //$NON-NLS-1$
-            work.run();
-            return null;
-        });
+        writeBoundary(model, work);
+    }
+
+    static void writeBoundary(IBmModel model, Runnable work)
+    {
+        AtomicBoolean bodyCompleted = new AtomicBoolean();
+        try
+        {
+            BmTransactions.write(model, "Set extension object mapping", (tx, monitor) -> { //$NON-NLS-1$
+                work.run();
+                bodyCompleted.set(true);
+                return null;
+            });
+        }
+        catch (RuntimeException | Error failure)
+        {
+            if (bodyCompleted.get())
+            {
+                throw new AdoptedMappingWriter.UncertainWriteException(failure);
+            }
+            throw failure;
+        }
     }
 
     @Override
@@ -324,7 +352,7 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
             throw new IllegalArgumentException(String.join("; ", invalid) //$NON-NLS-1$
                 + ". Use get_metadata_objects/get_metadata_details to select adopted objectFqns."); //$NON-NLS-1$
         }
-        Map<String, Ref> refs = new LinkedHashMap<>();
+        Map<String, Ref> refs = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         Set<MdObject> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         if (selectors.isEmpty() || selected.contains(root))
         {
@@ -363,8 +391,13 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
                 types.getPropertyTypes(object, feature, version);
             boolean available = state != null && offered != null
                 && AdoptedPropertyStates.offered(offered).contains(MdPropertyState.CHECKED);
-            refs.put(fqn, new Ref(fqn, fileOwner.apply(object), current.getLiteral(),
+            Ref previous = refs.putIfAbsent(fqn, new Ref(fqn, fileOwner.apply(object), current.getLiteral(),
                 object.getExtendedConfigurationObject(), available));
+            if (previous != null)
+            {
+                throw new IllegalStateException("Duplicate adopted FQN '" + fqn //$NON-NLS-1$
+                    + "'; resolve duplicate programmatic Names in EDT, then preview again."); //$NON-NLS-1$
+            }
         }
         if (object instanceof Configuration root)
         {
@@ -383,7 +416,9 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
             {
                 boolean nestedSubsystem = object instanceof Subsystem
                     && "subsystems".equals(feature.getName()); //$NON-NLS-1$
-                if (!feature.isTransient() && (feature.isContainment() || nestedSubsystem)
+                boolean childCollection = feature.isContainment() || nestedSubsystem
+                    || ReferencedTopObjects.isReferencedTopCollection(feature);
+                if (!feature.isTransient() && childCollection
                     && MdClassPackage.Literals.MD_OBJECT.isSuperTypeOf(feature.getEReferenceType()))
                 {
                     Object children = object.eGet(feature);

@@ -247,7 +247,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         String preUiError = beforeUiThreadOrError(params);
         if (preUiError != null)
         {
-            return ToolResult.error(preUiError).toJson();
+            return preMutationRefusal(preUiError);
         }
 
         // Refuse to mutate the model while the project's derived data is still building:
@@ -263,7 +263,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             () -> ProjectStateChecker.modelBuildingErrorOrNull(projectName));
         if (building != null)
         {
-            return ToolResult.error(building).toJson();
+            return preMutationRefusal(building);
         }
 
         AtomicReference<String> resultRef = new AtomicReference<>();
@@ -705,6 +705,12 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     protected IExportEnvironment exportEnvironment()
     {
         return WriteExportBarrier.PLATFORM::waitForDiskExport;
+    }
+
+    /** Formats a refusal observed before any UI-thread work starts; existing writers keep their contract. */
+    protected String preMutationRefusal(String message)
+    {
+        return ToolResult.error(message).toJson();
     }
 
     /**

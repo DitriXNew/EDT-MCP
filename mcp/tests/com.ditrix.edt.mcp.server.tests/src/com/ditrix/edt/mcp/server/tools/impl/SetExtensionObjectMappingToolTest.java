@@ -63,6 +63,11 @@ public class SetExtensionObjectMappingToolTest
         public void apply(AdoptedMappingPlan plan)
         {
             event("write"); //$NON-NLS-1$
+            if ("framework".equals(failAt)) //$NON-NLS-1$
+            {
+                throw new AdoptedMappingWriter
+                    .UncertainWriteException(new AssertionError("commit callback failed")); //$NON-NLS-1$
+            }
             AdoptedMappingWriter.apply(new AdoptedMappingWriter.Environment()
             {
                 @Override
@@ -407,6 +412,31 @@ public class SetExtensionObjectMappingToolTest
         Fake fake = new Fake();
         fake.failAt = "plan"; //$NON-NLS-1$
         refusal(new Tool(fake).call(preview()), fake, "Injected plan failure"); //$NON-NLS-1$
+        assertTrue(fake.closed);
+    }
+
+    @Test
+    public void inheritedReadinessAndNoStartTimeoutRefusalsKeepNoMutationSuffix()
+    {
+        Tool tool = new Tool(new Fake());
+        refusal(json(tool.preMutationRefusal("Project 'E' is building; retry later.")), tool.fake, //$NON-NLS-1$
+            "E"); //$NON-NLS-1$
+        JsonObject timeout = json(tool.uiThreadBoundError(preview(), 60_000L, BoundedJob.Outcome.TIMED_OUT));
+        refusal(timeout, tool.fake, "did not finish"); //$NON-NLS-1$
+        JsonObject unknown = json(tool.uiThreadBoundError(confirm(tool.fake), 60_000L, BoundedJob.Outcome.TIMED_OUT));
+        assertFalse(unknown.get("error").getAsString().endsWith("Nothing was changed.")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void errorAfterTaskBodyIsUnknownRatherThanAClaimedRollback()
+    {
+        Fake fake = new Fake();
+        fake.failAt = "framework"; //$NON-NLS-1$
+        JsonObject result = new Tool(fake).call(confirm(fake));
+        assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(result.has("mutationCommitted")); //$NON-NLS-1$
+        assertFalse(result.get("error").getAsString().endsWith("Nothing was changed.")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(fake.closed);
     }
 

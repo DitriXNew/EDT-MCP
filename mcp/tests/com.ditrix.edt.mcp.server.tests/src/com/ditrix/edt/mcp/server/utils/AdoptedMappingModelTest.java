@@ -9,6 +9,9 @@ import java.util.List;
 import java.util.UUID;
 
 import org.junit.Test;
+import org.eclipse.core.runtime.NullProgressMonitor;
+import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.bm.integration.IBmTask;
 
 import com._1c.g5.v8.dt.md.extension.IMdPropertyTypeProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
@@ -226,6 +229,60 @@ public class AdoptedMappingModelTest
             "E")), //$NON-NLS-1$
             "E", "Save"); //$NON-NLS-1$ //$NON-NLS-2$
         AdoptedMappingModel.requireSaved("E", new UnsavedModelContexts.Result(List.of(), null)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void referencedTableCubeAndDimensionTableMembersAreNotLost()
+    {
+        var fixture = new ExternalDataSourceFixtures();
+        List<MdObject> adopted = List.of(fixture.eds, fixture.table, fixture.field, fixture.function,
+            fixture.cube, fixture.dimensionTable, fixture.dimensionField, fixture.dimension, fixture.resource);
+        adopted.forEach(object -> object.setObjectBelonging(ObjectBelonging.ADOPTED));
+        IMdPropertyTypeProvider provider = mock(IMdPropertyTypeProvider.class);
+        var values = List.<MdPropertyType>of();
+        when(provider.getPropertyTypes(any(), any(), any())).thenReturn(values);
+        var found = AdoptedMappingModel.snapshot(fixture.config, List.of(), provider, Version.V8_3_27,
+            object -> "owner"); //$NON-NLS-1$
+        assertEquals(9, found.refs().size());
+        var fqns = found.refs().stream().map(AdoptedMappingPlan.Ref::fqn).toList();
+        assertTrue(fqns.contains(ExternalDataSourceFixtures.DIMENSION_FIELD));
+        assertTrue(fqns.contains(ExternalDataSourceFixtures.FIELD));
+        assertTrue(fqns.contains(ExternalDataSourceFixtures.RESOURCE));
+    }
+
+    @Test
+    public void frameworkFailureAfterBodyIsUnknownButBodyFailureStillPropagatesForRollback()
+    {
+        IBmModel model = mock(IBmModel.class);
+        when(model.execute(any())).thenAnswer(invocation -> {
+            IBmTask<?> task = (IBmTask<?>)invocation.getArguments()[0];
+            task.execute(null, new NullProgressMonitor());
+            throw new AssertionError("EDT commit callback failed"); //$NON-NLS-1$
+        });
+        int[] changes = {0};
+        var uncertain = assertThrows(AdoptedMappingWriter.UncertainWriteException.class,
+            () -> AdoptedMappingModel.writeBoundary(model, () -> changes[0]++));
+        assertTrue(uncertain.getCause() instanceof AssertionError);
+        assertEquals(1, changes[0]);
+        AssertionError inside = new AssertionError("task body failed"); //$NON-NLS-1$
+        var failure = assertThrows(AssertionError.class, () -> AdoptedMappingModel.writeBoundary(model, () -> {
+            throw inside;
+        }));
+        assertSame(inside, failure);
+    }
+
+    @Test
+    public void duplicateCaseInsensitiveAddressesCannotSilentlyCoverOnlyOneObject()
+    {
+        fixture();
+        var duplicate = MdClassFactory.eINSTANCE.createCatalog();
+        duplicate.setName("товары"); //$NON-NLS-1$
+        duplicate.setObjectBelonging(ObjectBelonging.ADOPTED);
+        duplicate.setExtension(MdClassExtensionFactory.eINSTANCE.createCatalogExtension());
+        root.getCatalogs().add(duplicate);
+        var failure = assertThrows(IllegalStateException.class, () -> snapshot(List.of()));
+        assertTrue(failure.getMessage().contains("Duplicate adopted FQN")); //$NON-NLS-1$
+        assertTrue(failure.getMessage().contains("EDT")); //$NON-NLS-1$
     }
 
 }
