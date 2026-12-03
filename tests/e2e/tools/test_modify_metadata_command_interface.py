@@ -34,6 +34,7 @@ from harness import (
     assert_tree_unchanged,
     tree_snapshot,
     poll_disk_contains_all,
+    read_fixture_file,
     split_markdown_row,
     wait_for_project_ready,
     e2e_test,
@@ -565,7 +566,7 @@ def test_command_interface_main_section_add_refusals_write_nothing():
             (MAIN_SECTION, [{"command": command, "mainSection": "remove"}],
              [command, "no stored main-section placement"], ["visible:false"]),
             (MAIN_SECTION, [{"command": command, "mainSection": "replace"}],
-             ["mainSection", "replace"], ["'add' or 'remove'"]),
+             ["mainSection", "replace"], ["'add', 'remove'"]),
             (MAIN_SECTION, [{"command": command, "mainSection": "remove", "visible": False}],
              ["mainSection", "remove"], ["pass only command"]),
             (MAIN_SECTION, [{"command": command, "mainSection": "add", "before": OPEN_LIST}],
@@ -685,9 +686,12 @@ def _cmi_commands(text, kind, group):
 def _ext_seed_own_section(name, command_names):
     subsystem = "Subsystem." + name
     assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": subsystem}), "seed own subsystem")
-    poll_disk_contains_all("src/Subsystems/%s/Subsystem.mdo" % name,
-                           ["<includeInCommandInterface>true</includeInCommandInterface>"],
-                           fixture_rel=TESTS_PROJECT_REL, ctx="the new subsystem is included by default")
+    mdo = "src/Subsystems/%s/Subsystem.mdo" % name
+    poll_disk_contains_all(mdo, ["<name>%s</name>" % name], fixture_rel=TESTS_PROJECT_REL,
+                           ctx="the new subsystem is exported")
+    # EDT omits the default (true) from the .mdo; the subsystem is included unless it says false.
+    stored = read_fixture_file(TESTS_PROJECT_REL, mdo)
+    assert "<includeInCommandInterface>false</includeInCommandInterface>" not in stored, stored
     commands = ["CommonCommand." + name for name in command_names]
     for command in commands:
         assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": command}), "seed own command")
