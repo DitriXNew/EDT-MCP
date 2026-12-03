@@ -76,10 +76,19 @@ def _ext_registered(tag, fqn):
     return fqn in [node.text for node in _ext_xml(_EXT_CONFIGURATION).findall(tag)]
 
 
-def _ext_details(fqn):
-    result = call("get_metadata_details", {"projectName": TESTS_PROJECT, "objectFqns": [fqn], "full": True})
-    assert_ok(result, "read back " + fqn + " from the extension model")
+def _ext_details(fqn, project=None):
+    project = project or TESTS_PROJECT
+    result = call("get_metadata_details", {"projectName": project, "objectFqns": [fqn], "full": True})
+    assert_ok(result, "read back " + fqn + " from the model of " + project)
     return result.text
+
+
+def _attribute_row(owner_fqn, attribute, project=None):
+    """The owner's details row of one attribute (a member FQN is not a full-details target)."""
+    text = _ext_details(owner_fqn, project)
+    rows = [line for line in text.splitlines() if line.startswith("|") and ("| " + attribute + " |") in line]
+    assert rows, "no row of attribute " + attribute + " in the details of " + owner_fqn + ":\n" + text
+    return "\n".join(rows)
 
 
 def _source_state():
@@ -313,10 +322,10 @@ def test_clone_set_of_a_mutual_pair_with_code_form_role_and_job():
         assert not _ext_registered("defaultRoles", "Role.tests_Role"), "a clone never joins defaultRoles"
 
         # Then the model, through another tool: the links between the clones point at the clones.
-        details = _ext_details("Catalog.tests_A.Attribute.RefB")
+        details = _attribute_row("Catalog.tests_A", "RefB")
         assert_contains(details, "CatalogRef.tests_B", "A's reference now targets the clone of B")
         assert "E2ESet_B" not in details, details
-        assert_contains(_ext_details("Catalog.tests_B.Attribute.RefA"), "CatalogRef.tests_A", "B targets the clone of A")
+        assert_contains(_attribute_row("Catalog.tests_B", "RefA"), "CatalogRef.tests_A", "B targets the clone of A")
         listing = call("get_metadata_objects", {"projectName": TESTS_PROJECT, "metadataType": "Catalog", "limit": 1000})
         assert_ok(listing, "list the extension's catalogs")
         assert "tests_A" in listing.text and "tests_B" in listing.text and "E2ESet_" not in listing.text, listing.text
@@ -398,10 +407,8 @@ def test_clone_set_without_prefixes_keeps_the_names():
             assert root.find("attributes").findtext("type/types") == "CatalogRef." + other
             configuration = [node.text for node in _base_xml(_EXT_CONFIGURATION).findall("catalogs")]
             assert "Catalog." + name in configuration, name + " is not registered in the base's Configuration.mdo"
-        details = call("get_metadata_details", {"projectName": PROJECT,
-                                                "objectFqns": ["Catalog.%s.Attribute.Ref" % _PAIR_A], "full": True})
-        assert_ok(details, "read back from the base model")
-        assert_contains(details.text, "CatalogRef." + _PAIR_B, "the link between the unrenamed clones")
+        details = _attribute_row("Catalog." + _PAIR_A, "Ref", PROJECT)
+        assert_contains(details, "CatalogRef." + _PAIR_B, "the link between the unrenamed clones")
     _restoring_extension("a set clone without a rename", body)
 
 
