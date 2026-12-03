@@ -6367,6 +6367,9 @@
         "totals": {
           "type": "object"
         },
+        "verificationState": {
+          "type": "string"
+        },
         "warnings": {
           "items": {
             "type": "string"

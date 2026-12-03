@@ -30,8 +30,11 @@ This tool changes only `extendedConfigurationObject`; it does not change the roo
 `disable` drops the UUID from EDT's saved `.mdo` representation. The old UUID may remain in memory until
 restart; state `None` means the effective mapping is absent. `relink` uses the current base, never an old
 UUID lookup, and skips objects with no same-named counterpart (`missingInBase`).
-Objects for which EDT offers no mapping state remain visible as `skip` / `stateNotOffered`.
-The extension root is included and may be skipped by this rule. Own objects are never changed.
+`disable` clears any stored mapping state to `None` when the extension block has that control state,
+even if the current runtime rules no longer offer `Checked`; an existing `None` is unchanged.
+`relink` requires EDT to offer `Checked`. Rows without a control state, or without offered `Checked`
+for `relink`, remain visible as `skip` / `stateNotOffered`. The extension root is included and follows
+the same rules. Own objects are never changed.
 
 ## Preview and apply
 
