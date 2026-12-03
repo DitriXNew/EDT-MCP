@@ -580,6 +580,7 @@ public final class CommandInterfaceSection
             return error("'commands' is empty: pass at least one {command, visible?, roles?, group?, " //$NON-NLS-1$
                 + "after?, before?} entry."); //$NON-NLS-1$
         }
+        List<Item> planningOrder = new ArrayList<>();
         Map<Item, Group> groupOf = new IdentityHashMap<>();
         Map<Group, List<Item>> orderOf = new IdentityHashMap<>();
         Map<Item, Visibility> visibilityOf = new IdentityHashMap<>();
@@ -589,12 +590,14 @@ public final class CommandInterfaceSection
             for (Item item : group.items)
             {
                 groupOf.put(item, group);
+                planningOrder.add(item);
                 visibilityOf.put(item, item.visibility);
             }
         }
         Map<Item, Group> initialGroups = new IdentityHashMap<>(groupOf);
         for (Item candidate : mainSectionCandidates.keySet())
         {
+            planningOrder.add(candidate);
             visibilityOf.put(candidate, candidate.visibility);
         }
         Set<Item> membershipAsked = new LinkedHashSet<>();
@@ -618,8 +621,12 @@ public final class CommandInterfaceSection
         Plan plan = new Plan();
         plan.section = this;
         plan.mainSectionAsked.addAll(membershipAsked);
-        for (Item item : touched)
+        for (Item item : planningOrder)
         {
+            if (!touched.contains(item))
+            {
+                continue;
+            }
             Group initial = initialGroups.get(item);
             Group destination = groupOf.get(item);
             boolean wasPlaced = mainSectionPlacements.contains(item);
@@ -878,7 +885,9 @@ public final class CommandInterfaceSection
             {
                 for (Item candidate : groupOf.keySet())
                 {
-                    if (candidate.fqn.equalsIgnoreCase(normalizeCommandFqn(anchorRef)))
+                    if (candidate.fqn.equalsIgnoreCase(normalizeCommandFqn(anchorRef))
+                        || candidate.russianFqn != null
+                            && candidate.russianFqn.equalsIgnoreCase(normalizeCommandFqn(anchorRef)))
                     {
                         anchor = candidate;
                         break;

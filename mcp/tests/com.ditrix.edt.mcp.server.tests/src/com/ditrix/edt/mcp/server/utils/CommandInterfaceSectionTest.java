@@ -185,6 +185,31 @@ public class CommandInterfaceSectionTest
         assertFalse(rendered.contains("added explicitly")); //$NON-NLS-1$
     }
 
+    @Test
+    public void testWithoutMembershipThePlanKeepsOriginalGroupIterationOrder()
+    {
+        PlanResult result = section.plan(entries("[{command:'CommonCommand.Print', visible:false}, " //$NON-NLS-1$
+            + "{command:'Catalog.Products.StandardCommand.OpenList', visible:false}]"), ROLES); //$NON-NLS-1$
+        assertNull(result.error, result.error);
+        assertEquals(Arrays.asList(catalogOpenList, print), new ArrayList<>(result.plan.visibility().keySet()));
+    }
+
+    @Test
+    public void testAddedStandardCommandCanBeARussianAnchorLaterInTheBatch()
+    {
+        CommandInterfaceSection main = mainSection();
+        Item added = new Item("Report.Новый.StandardCommand.Open", //$NON-NLS-1$
+            "Report.Новый.StandardCommand.Открыть", //$NON-NLS-1$
+            new Object(), new Visibility(true, Collections.emptyMap()), false, false, true);
+        main.mainSectionCandidates.put(added, reports);
+        main.defaultGroups.put(added, reports);
+        PlanResult result = main.plan(entries("[{command:'Отчет.Новый.СтандартнаяКоманда.Открыть', " //$NON-NLS-1$
+            + "mainSection:'add'}, {command:'Report.Sales.StandardCommand.Open', " //$NON-NLS-1$
+            + "after:'Отчет.Новый.СтандартнаяКоманда.Открыть'}]"), ROLES); //$NON-NLS-1$
+        assertNull(result.error, result.error);
+        assertEquals(Arrays.asList(added, reportOpen), result.plan.order().get(reports));
+    }
+
     private CommandInterfaceSection mainSection()
     {
         CommandInterfaceSection main = new CommandInterfaceSection("Configuration", //$NON-NLS-1$
