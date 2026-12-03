@@ -37,12 +37,41 @@ Passing both is rejected; passing neither is rejected. `moduleType` is meaningfu
 | `formName` | moduleType=FormModule | except CommonForm. |
 | `commandName` | moduleType=CommandModule | except CommonCommand. |
 | `skipSyntaxCheck` | optional | default false. |
-| `normalizeInvalidCharacters` | optional | Normalize forbidden characters in supplied source only; default true. |
+| `normalizeInvalidCharacters` | optional | Code/comments only; default true. See Forbidden characters. |
 | `expectedSource` | mode=replace | lost-update guard. |
 | `overwrite` | mode=replace | force without expectedSource. |
 | `expectedHash` | any mode | cheap lost-update guard; REQUIRED for all method-targeted modes, deleteMethods and deleteModule. |
 | `awaitMarkers` | optional | default true: wait for EDT's validation and return the module's markers (see EDT markers of the written module); false returns at once without reading them. |
 | `rejectOnNewMarkers` | optional | `none`, `errors`, `major`, `all`: undo the write when it adds markers of that severity or higher (see Rejecting writes that add markers). Default `none`, or the Preferences setting. Needs `awaitMarkers`. |
+
+## Forbidden characters
+
+`normalizeInvalidCharacters=true` replaces forbidden dashes/typographic minus with `-`, no-break space with
+space, and drops soft hyphen. It changes only the `source` you supply:
+
+| Text position | Default true | false |
+|---|---|---|
+| Code, preprocessor lines and annotations | Normalize | Keep as sent |
+| `//` comments, including between multiline string parts | Normalize | Keep as sent |
+| Double-quoted strings, including `\|` continuations and escaped `""` | Keep as sent | Keep as sent |
+| Single-quoted date literals | Normalize | Keep as sent |
+| `oldSource`, other module text, methods from `fromModulePath` | Untouched; not reported | Untouched; not reported |
+
+This is the only automatic character edit; it preserves string data. EDT markers are never fixed
+automatically: call `apply_quick_fix` explicitly. The parameter's name, type and default remain unchanged.
+
+- `normalizedCharacters`: counts of replacements, present only when something was replaced.
+- `keptInvalidCharacters`: full counts of supplied forbidden characters kept in strings (or everywhere with
+  `false`); `keptInvalidCharacterLines`: at most 20 resulting-module line numbers, ascending.
+- A `warning` explains the retained data and lists its lines. Replace unintended no-break spaces yourself
+  with `Chars.NBSp` / `Символы.НПП` where appropriate. With `false`, the warning names that opt-out.
+- Every mode uses the resulting module's literal context, including existing text before an append/insert
+  and a method's attached documentation/annotations. Removed soft hyphens are accounted for when recognizing
+  comments and continuation pipes. Unclosed/uncertain strings are preserved through the supplied tail.
+  `replaceAll` refuses a final contextual no-op; equal raw fragments are allowed when
+  normalization changes code or comments. An unchanged code occurrence does not hide a changed string occurrence.
+- These fields concern supplied text only, preserve `status: success`, and do not affect marker rejection
+  or rollback. Line-ending normalization and the final newline follow Gotchas below.
 
 ## moduleType to path
 
@@ -51,7 +80,21 @@ Passing both is rejected; passing neither is rejected. `moduleType` is meaningfu
 ## Modes
 
 - `searchReplace` (default): finds `oldSource` and replaces it with `source`. `oldSource` is REQUIRED and must match EXACTLY ONE location — zero matches or multiple matches are rejected with a steer to read again / give a larger fragment. The match runs on the raw file content (trailing newline preserved), so a fragment ending at EOF including its final newline is found. The file must already exist.
-- `replaceAll`: replaces EVERY whole-word occurrence of `oldSource` with `source` (an empty `source` deletes them). The match is literal and case-sensitive on the same text `searchReplace` matches, so the spelling `search_in_code` finds is the spelling replaced; left to right, non-overlapping, and the replacement is never scanned again. Whole word: an occurrence counts only when no letter (any script), digit or `_` touches an edge of it that is itself such a character - `OldName` is replaced in `OldName.Run()`, `(OldName)` and `OldName;`, never in `OldNameX`, `XOldName` or `Old_Name1`; a fragment such as `Old.Run(` is checked on its identifier edge only. Comments and string literals are text like any other and ARE replaced. BSL ignores letter case, so a whole-word spelling that differs only by case is REPORTED in the `warning`, never replaced - repeat the call with that spelling when it is the same identifier. The response carries `replacements` (the count) and `replacedLines` (the lines of the text BEFORE the write where a replaced occurrence starts, ranges collapsed, at most 40 entries then `(+K more)` lines). No whole-word occurrence is an error, nothing written, naming occurrences inside longer identifiers and in another case. `oldSource` equal to `source` is refused, and so are `methodName`, `methodNames`, `fromModulePath`, `expectedSource` and `overwrite`; `expectedHash`, the syntax check and the repeated-method-name check apply as in every mode, so a replaceAll that turns one declaration into the name of another is refused. The file must already exist; the result is bounded at 10,000,000 characters.
+- `replaceAll`: replaces EVERY whole-word occurrence of `oldSource` with `source` (empty `source` deletes them).
+  Matching is literal and case-sensitive on the same text as `searchReplace` and `search_in_code`;
+  left to right, non-overlapping, and replacement text is never scanned again. At each identifier edge,
+  no letter (any script), digit or `_` may touch the match: `OldName` matches `OldName.Run()`, `(OldName)`
+  and `OldName;`, never `OldNameX`, `XOldName` or `Old_Name1`. `Old.Run(` checks only its identifier edge.
+  Comments and string literals ARE replaced. BSL ignores case, so other-case whole-word spellings are
+  REPORTED in `warning` and left unchanged; repeat the call with that spelling for the same identifier.
+  `replacements` counts matches; `replacedLines` lists their lines BEFORE the write, ranges collapsed,
+  at most 40 entries then `(+K more)` lines. No match is an error naming longer identifiers and other cases.
+  Equal fragments are refused only when the final contextual result is unchanged
+  (normalization and line endings included).
+  Equal raw `oldSource` and `source` are allowed when normalization changes an occurrence in code or comments.
+  `methodName`, `methodNames`, `fromModulePath`, `expectedSource` and `overwrite` are refused.
+  `expectedHash`, syntax and repeated-method-name checks apply as in every mode; creating a duplicate is refused.
+  The file must exist; the normalized result, including written line delimiters, is bounded at 10,000,000 characters.
 - `replace`: replaces the entire file. The ONLY mode that can CREATE a new module (creates parent folders). Over an EXISTING module it is guarded (see Lost-update guards).
 - `append`: adds `source` to the end. The file must already exist.
 - `replaceMethod`: replaces the complete `methodName` definition. Its span includes the contiguous `//` documentation and `&...` annotations/directives immediately above the declaration. `source` must declare exactly one complete procedure/function with the same name AND the same kind; a rename is rejected, and so is turning a Function into a Procedure or back - callers of a Function consume its return value, and the block-balance check cannot see the difference.
@@ -184,10 +227,22 @@ Insert a new method before an existing anchor:
 
 ## EDT markers of the written module
 
-After a successful write (every mode except `deleteModule`) the call waits for EDT to validate the written module and reports its markers. The wait is bounded: about 10 s in total for the workspace build and for all of the project's derived data (BSL checks are keyed by the module's file, not by a metadata object, so the wait covers the whole project's computations), plus at most one more bounded marker read. Before writing an existing module the call also reads its markers (one bounded read) and first lets a build or validation that an earlier save left behind finish (at most about 5 s more); none of it is done while the module file is locked for the write. The build wait covers the whole workspace's automatic build - Eclipse has no per-project build wait - so on a busy workspace it can run out the budget. Pass `awaitMarkers=false` to skip all of it: the call returns as soon as the write is done, nothing is read, and the frontmatter carries `markersSkipped: true` instead of the keys below.
+After a successful write (every mode except `deleteModule`) the call waits for EDT to validate the written module
+and reports its markers. The wait is bounded: about 10 s in total for the workspace build and for all of the
+project's derived data (BSL checks are keyed by the module's file, not by a metadata object, so the wait covers the
+whole project's computations), plus at most one more bounded marker read. Before writing an existing module the
+call also reads its markers (one bounded read) and first lets a build or validation that an earlier save left
+behind finish (at most about 5 s more); none of it is done while the module file is locked for the write. The build
+wait covers the whole workspace's automatic build - Eclipse has no per-project build wait - so on a busy workspace
+it can run out the budget. Pass `awaitMarkers=false` to skip all of it: the call returns as soon as the write is
+done, nothing is read, and the frontmatter carries `markersSkipped: true` instead of the keys below.
+`rejectOnNewMarkers=none` still waits for this bounded report; use `awaitMarkers=false` to skip it. The marker-wait
+budget does not grow with module size; reading, planning and writing the module take additional time.
 
 - Frontmatter: `markerCount` (all markers of the module after the write), `newMarkerCount` (markers the write added), `markersIncomplete` (`true` when EDT's validation was not confirmed finished) and, when incomplete, `markersIncompleteReason`: `validationPending` (not finished within the budget, the model was busy, or builds of other saves kept arriving while the markers were read), `validationUnobservable` (a build ended canceled or failed during the call, the module was saved again after the write, or the state could not be asked), `autoBuildDisabled` (Eclipse automatic build is off, so EDT has not seen the write yet), `checksDisabled`, `readFailed`, `uiThread` (the call came in on EDT's UI thread through the in-process bridge, so nothing was awaited or read).
-- Body: the sentence `EDT validation of the written module finished: N markers (M new).`, then a `New markers` table and a `Markers` table (Severity, Check, Line, Message; most severe first, at most 20 rows each).
+- Body: the sentence `EDT validation of the written module finished: N markers (M new).`, then a `New markers`
+  table and a `Markers` table (Severity, Check, Line, Message; most severe first, at most 20 rows each). Counts are
+  complete even when the tables are capped; use `get_project_errors` with `modulePaths` for the full list.
 - `New markers` are matched by `checkId` + `message` as a multiset against the module's markers read just before the write; the line number is not compared, because the edit shifts lines. Being a multiset, a marker the edit removed and a marker the edit added with the same `checkId` and `message` cancel each other: neither is reported. A marker the edit fixed is in neither table. A message that quotes a line or a name the edit changed reads as one fixed marker plus one new one.
 - `newMarkerCount` is absent and the sentence says the new ones are unknown whenever the markers before the write are not known for certain: they could not be read, EDT had not finished validating an earlier save (or that save's build was canceled or failed), automatic build is off, the module file is out of sync with the disk, or - after that earlier build was waited for - the module changed or anything else in the workspace was saved or built before the write. `Markers` is still reported.
 - `markersIncomplete: true` means an empty or short list is NOT clean: re-check with `get_project_errors` `modulePaths`.

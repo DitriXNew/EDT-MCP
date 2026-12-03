@@ -8,10 +8,13 @@ package com.ditrix.edt.mcp.server.preferences;
 
 import static org.junit.Assert.*;
 
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.Activator;
 
 import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings.ParameterDef;
 
@@ -195,6 +198,52 @@ public class ToolParameterSettingsTest
     }
 
     // === Key building ===
+
+    @Test
+    public void rejectChoiceIndicesAgreeWithEveryRejectLevel()
+    {
+        ParameterDef def = rejectOnNewMarkers();
+        for (com.ditrix.edt.mcp.server.utils.RejectLevel level
+            : com.ditrix.edt.mcp.server.utils.RejectLevel.values())
+        {
+            assertEquals(level.wire(), ToolParameterSettings.choiceAt(def, level.preferenceIndex()));
+        }
+    }
+
+    @Test
+    public void storedRejectChoiceUsesTheDefaultFlagAndClampsSavedIndices() throws Exception
+    {
+        // Substitute only the in-memory service; never open or write a real workspace preference store.
+        Field plugin = Activator.class.getDeclaredField("plugin"); //$NON-NLS-1$
+        plugin.setAccessible(true);
+        Object previous = plugin.get(null);
+        Activator activator = org.mockito.Mockito.mock(Activator.class);
+        org.eclipse.jface.preference.IPreferenceStore store =
+            org.mockito.Mockito.mock(org.eclipse.jface.preference.IPreferenceStore.class);
+        org.mockito.Mockito.when(activator.getPreferenceStore()).thenReturn(store);
+        String tool = "write_module_source"; //$NON-NLS-1$
+        String parameter = "rejectOnNewMarkers"; //$NON-NLS-1$
+        String key = ToolParameterSettings.buildKey(tool, parameter);
+        try
+        {
+            plugin.set(null, activator);
+            org.mockito.Mockito.when(store.isDefault(key)).thenReturn(true);
+            org.mockito.Mockito.when(store.getInt(key)).thenReturn(3);
+            assertEquals("none", settings.getChoiceValue(tool, parameter)); //$NON-NLS-1$
+            org.mockito.Mockito.verify(store, org.mockito.Mockito.never()).getInt(key);
+            org.mockito.Mockito.when(store.isDefault(key)).thenReturn(false);
+            for (int index : new int[] { -10, 0, 1, 2, 3, 99 })
+            {
+                org.mockito.Mockito.when(store.getInt(key)).thenReturn(index);
+                String expected = com.ditrix.edt.mcp.server.utils.RejectLevel.fromPreferenceIndex(index).wire();
+                assertEquals(expected, settings.getChoiceValue(tool, parameter));
+            }
+        }
+        finally
+        {
+            plugin.set(null, previous);
+        }
+    }
 
     @Test
     public void testBuildKey()

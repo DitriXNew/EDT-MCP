@@ -136,6 +136,23 @@ public final class FrontMatter
         return this;
     }
 
+    /** Adds an immutable YAML flow sequence of integers (for example resulting-module line numbers). */
+    public FrontMatter putIntegerList(String key, List<Integer> values)
+    {
+        validateKey(key);
+        fields.put(key, new IntegerSequence(List.copyOf(values)));
+        return this;
+    }
+
+    private record IntegerSequence(List<Integer> values)
+    {
+        @Override
+        public String toString()
+        {
+            return values.toString();
+        }
+    }
+
     /** A list value; {@link #toString()} is its YAML flow-sequence form. */
     private static final class FlowSequence
     {
@@ -284,7 +301,7 @@ public final class FrontMatter
             return ""; //$NON-NLS-1$
         }
         if (value instanceof Boolean || value instanceof Integer || value instanceof Long
-            || value instanceof FlowSequence)
+            || value instanceof FlowSequence || value instanceof IntegerSequence)
         {
             return value.toString();
         }

@@ -798,6 +798,150 @@ def test_genuinely_unbalanced_module_is_still_blocked():
 # assert the wrong character and still read as correct.
 # ──────────────────────────────────────────────────────────────────────────────
 
+
+def _normalization_bytes():
+    with open(os.path.join(PROJECT_DIR, "src", *MODULE.split("/")), "rb") as stream:
+        return stream.read()
+
+
+def _assert_kept_report(response, name, character, normalized=False):
+    assert_contains(response.text, "keptInvalidCharacters: %s" % name, "retained character named")
+    assert_contains(response.text, "\nwarning:", "retained data has a warning")
+    match = re.search(r"(?m)^keptInvalidCharacterLines: (\[[^\n]+\])$", response.text)
+    if not match:
+        raise E2EAssertion("retained line numbers are not a numeric sequence: %s" % response.text[:1200])
+    reported = json.loads(match.group(1))
+    text = _normalization_bytes().decode("utf-8-sig")
+    actual = [line for line, content in enumerate(text.splitlines(), 1) if character in content]
+    if not actual or reported != actual[:20]:
+        raise E2EAssertion("retained lines %s differ from disk lines %s" % (reported, actual))
+    if not normalized:
+        assert_not_contains(response.text, "normalizedCharacters:", "no character was normalized")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_soft_hyphen_removal_forms_a_comment_before_classifying_quoted_text():
+    source = '/\u00ad/ "x\u2014"\n'
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE,
+                                   "mode": "append", "source": source})
+    assert_ok(r, "normalize the emitted comment token")
+    _assert_module_disk_text('// "x-"\n', "the emitted comment is normalized on disk")
+    assert_contains(r.text, 'normalizedCharacters: "EM DASH (U+2014) x1, SOFT HYPHEN (U+00AD) x1"',
+                    "both characters were normalized in emitted code/comment context")
+    assert_not_contains(r.text, "keptInvalidCharacters:", "comment text is not string data")
+    assert_contains(_read_module_text(), '// "x-"', "independent read-back of the emitted comment")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_append_repairs_an_open_literal_using_its_incoming_state_and_emitted_pipe():
+    seed = 'Procedure E2eRepair() Export\n    T = "a\n'
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE,
+                                   "mode": "replace", "overwrite": True, "source": seed,
+                                   "skipSyntaxCheck": True, "awaitMarkers": False, "rejectOnNewMarkers": "none"})
+    assert_ok(r, "seed an intentionally incomplete multiline literal")
+    _assert_module_disk_text(seed, "open literal reached disk before its repair")
+    source = '\u00ad    |b\u2014"; // \u2014\nEndProcedure\n'
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE,
+                                   "mode": "append", "source": source, "rejectOnNewMarkers": "none"})
+    assert_ok(r, "repair without changing multiline string data")
+    expected = seed + '    |b\u2014"; // -\nEndProcedure\n'
+    _assert_module_disk_text(expected, "emitted continuation keeps data and normalizes the comment")
+    _assert_kept_report(r, "EM DASH (U+2014) x1", "\u2014", normalized=True)
+    assert_contains(r.text, 'normalizedCharacters: "EM DASH (U+2014) x1, SOFT HYPHEN (U+00AD) x1"',
+                    "the prefix removal and comment change are reported")
+    assert_contains(_read_module_text(), '|b\u2014"; // -', "read-back preserves the literal dash")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_replace_method_keeps_nbsp_string_data_and_normalizes_its_comment():
+    seed = "Function E2eClean(T) Export\n    Return T;\nEndFunction\n"
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE,
+                                   "mode": "replace", "overwrite": True, "source": seed})
+    assert_ok(r, "seed a method without forbidden characters")
+    _assert_module_disk_text(seed, "seeded method")
+    token = _read_content_hash()
+    source = ("// Remove group separators \u2014 data must survive.\nFunction E2eClean(T) Export\n"
+              "    Return StrReplace(T, \"\u00a0\", \"\");\nEndFunction\n")
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "replaceMethod",
+                                   "methodName": "E2eClean", "expectedHash": token, "source": source})
+    assert_ok(r, "replaceMethod preserves NBSP literal")
+    _assert_module_disk_text(source.replace("\u2014", "-"), "normalized comment, unchanged literal")
+    if '"\u00a0"'.encode("utf-8") not in _normalization_bytes():
+        raise E2EAssertion("the literal's NBSP bytes were changed")
+    _assert_kept_report(r, "NO-BREAK SPACE (U+00A0) x1", "\u00a0", normalized=True)
+    assert_contains(r.text, "normalizedCharacters: EM DASH (U+2014) x1", "only the comment was normalized")
+    assert_contains(_read_module_text(), 'StrReplace(T, "\u00a0", "")', "read-back preserves literal data")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_append_keeps_a_dash_inside_an_nstr_literal_and_reports_it():
+    source = ("Function E2eMessage() Export\n"
+              "    Return NStr(\"ru = 'Document \u2014 posted'\");\nEndFunction\n")
+    if "\u2014" in _read_module_text():
+        raise E2EAssertion("the empty fixture already contains an em dash")
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE,
+                                   "mode": "append", "source": source})
+    assert_ok(r, "append keeps NStr literal data")
+    _assert_module_disk_text(source, "NStr literal is unchanged on disk")
+    _assert_kept_report(r, "EM DASH (U+2014) x1", "\u2014")
+    assert_contains(_read_module_text(), "Document \u2014 posted", "NStr read-back")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_search_replace_inside_a_query_continuation_keeps_the_supplied_character():
+    seed = ('Function E2eQuery() Export\n    Text = "SELECT\n'
+            '    |before AS Value";\n    Return Text;\nEndFunction\n')
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE,
+                                   "mode": "replace", "overwrite": True, "source": seed})
+    assert_ok(r, "seed a multiline query literal")
+    _assert_module_disk_text(seed, "the query seed reached disk")
+    token = _read_content_hash()
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "searchReplace",
+                                   "expectedHash": token, "oldSource": "before", "source": "after\u00a0"})
+    assert_ok(r, "fragment inside query data")
+    _assert_module_disk_text(seed.replace("before", "after\u00a0"), "query fragment on disk")
+    _assert_kept_report(r, "NO-BREAK SPACE (U+00A0) x1", "\u00a0")
+    assert_contains(_read_module_text(), "after\u00a0 AS Value", "query read-back retained NBSP")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_normalization_opt_out_reports_the_comment_character_it_keeps():
+    source = "// intentionally kept \u2014\n"
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "append",
+                                   "normalizeInvalidCharacters": False, "source": source})
+    assert_ok(r, "opt out retains a forbidden comment character")
+    _assert_module_disk_text(source, "opted-out bytes on disk")
+    _assert_kept_report(r, "EM DASH (U+2014) x1", "\u2014")
+    assert_contains(r.text, "normalizeInvalidCharacters=false", "warning explains the opt-out")
+    assert_contains(_read_module_text(), "intentionally kept \u2014", "opt-out read-back")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_replace_all_normalizes_per_occurrence_and_refuses_only_a_total_no_op():
+    seed = 'Procedure E2eNormalize() Export\n    A = 1 - 2;\n    T = "-";\nEndProcedure\n'
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE,
+                                   "mode": "replace", "overwrite": True, "source": seed})
+    assert_ok(r, "seed mixed code and literal occurrences")
+    _assert_module_disk_text(seed, "mixed-context seed")
+    token = _read_content_hash()
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "replaceAll",
+                                   "expectedHash": token, "oldSource": "-", "source": "\u2013"})
+    assert_ok(r, "a code no-op must not hide a change inside a literal")
+    expected = seed.replace('"-"', '"\u2013"')
+    _assert_module_disk_text(expected, "per-occurrence normalization")
+    _assert_kept_report(r, "EN DASH (U+2013) x1", "\u2013", normalized=True)
+    assert_contains(r.text, "normalizedCharacters: EN DASH (U+2013) x1", "only the code occurrence normalized")
+    assert_contains(_read_module_text(), 'T = "\u2013";', "mixed-context read-back")
+    before = _normalization_bytes()
+    token = _read_content_hash()
+    # Only the code '-' remains: normalizing this second replacement changes nothing anywhere.
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "replaceAll",
+                                   "expectedHash": token, "oldSource": "-", "source": "\u2013"})
+    error = assert_error(r, "a total no-op must be refused")
+    assert_error_quality(error, names=["source", "oldSource"], suggests=["normalizeInvalidCharacters"])
+    if _normalization_bytes() != before or _read_content_hash() != token:
+        raise E2EAssertion("the no-op refusal changed the saved module")
+
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_forbidden_characters_are_normalized_and_reported():
     # A dash, a no-break space and a soft hyphen, all inside one comment line.

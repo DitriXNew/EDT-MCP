@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.List;
 
 /**
@@ -67,8 +68,42 @@ public final class BslWholeWordReplace
         return replace(content, oldText, newText, MAX_RESULT_LENGTH);
     }
 
+    /**
+     * The same replacement, recording positions supplied by the caller in the candidate module.
+     * This lets normalization inspect final literal context without touching old text. No offset list per match.
+     *
+     * @param supplied receives UTF-16 positions of replacement text, including identical occurrences
+     * @return the replacement outcome, with the usual counts and bounded result
+     */
+    public static Result replace(String content, String oldText, String newText, BitSet supplied)
+    {
+        return replace(content, oldText, newText, MAX_RESULT_LENGTH, supplied);
+    }
+
     /** {@link #replace(String, String, String)} with the result bound as a parameter. Package-visible for tests. */
     static Result replace(String content, String oldText, String newText, int maxResultLength)
+    {
+        return replace(content, oldText, newText, maxResultLength, null);
+    }
+
+    private static Result replace(String content, String oldText, String newText, int maxResultLength, BitSet supplied)
+    {
+        return replace(content, oldText, newText, maxResultLength, supplied, null);
+    }
+
+    /** Contextually normalize supplied text before applying the module result bound. */
+    public static Result replaceNormalized(String content, String oldText, String newText, boolean enabled)
+    {
+        return replaceNormalized(content, oldText, newText, enabled, MAX_RESULT_LENGTH);
+    }
+
+    static Result replaceNormalized(String content, String oldText, String newText, boolean enabled, int limit)
+    {
+        return replace(content, oldText, newText, limit, null, enabled);
+    }
+
+    private static Result replace(String content, String oldText, String newText, int maxResultLength,
+        BitSet supplied, Boolean normalize)
     {
         int width = oldText.length();
         boolean checkLeft = BslModuleUtils.isIdentifierCharacter(oldText.codePointAt(0));
@@ -94,6 +129,15 @@ public final class BslWholeWordReplace
         {
             return result;
         }
+        if (normalize != null && InvalidFileCharacters.contains(newText))
+        {
+            InvalidFileCharacters.Result characters = InvalidFileCharacters.normalize(
+                () -> replacementCursor(content, pattern, failure, checkLeft, checkRight, newText),
+                normalize.booleanValue(), maxResultLength);
+            result.characters = characters;
+            return characters.text() == null ? result.tooLarge(characters.length(), maxResultLength)
+                : result.withNewContent(characters.text());
+        }
         long resultLength = content.length() + (long) replacements * (newText.length() - width);
         if (resultLength > maxResultLength)
         {
@@ -105,11 +149,50 @@ public final class BslWholeWordReplace
         int copied = 0;
         for (int start = again.next(); start >= 0; start = again.next())
         {
-            sb.append(content, copied, start).append(newText);
+            sb.append(content, copied, start);
+            if (supplied != null)
+            {
+                supplied.set(sb.length(), sb.length() + newText.length());
+            }
+            sb.append(newText);
             copied = start + width;
         }
         sb.append(content, copied, content.length());
-        return result.withNewContent(sb.toString());
+        String rewritten = sb.toString();
+        if (normalize != null)
+        {
+            result.characters = InvalidFileCharacters.unchanged(rewritten);
+        }
+        return result.withNewContent(rewritten);
+    }
+
+    /** Replay exact matches without a raw candidate, a supplied-position bitset or an offset per match. */
+    private static BslLiteralScanner.Cursor replacementCursor(String content, char[] pattern, int[] failure,
+        boolean checkLeft, boolean checkRight, String source)
+    {
+        return new BslLiteralScanner.Cursor()
+        {
+            private final ExactScan matches = new ExactScan(content, pattern, failure, checkLeft, checkRight, null);
+            private int match = matches.next();
+            private int index;
+            private int incoming;
+
+            @Override
+            protected int read()
+            {
+                while (index == match)
+                {
+                    if (incoming < source.length())
+                    {
+                        return source.charAt(incoming++) | SUPPLIED;
+                    }
+                    index += pattern.length;
+                    incoming = 0;
+                    match = matches.next();
+                }
+                return index < content.length() ? content.charAt(index++) : -1;
+            }
+        };
     }
 
     /**
@@ -573,6 +656,7 @@ public final class BslWholeWordReplace
         private final int caseVariants;
         private final String caseVariantText;
         private String newContent;
+        private InvalidFileCharacters.Result characters;
         private long tooLargeLength = -1;
         private int maxResultLength;
 
@@ -611,6 +695,12 @@ public final class BslWholeWordReplace
         public String newContent()
         {
             return newContent;
+        }
+
+        /** Normalization report when the caller requested contextual normalization. */
+        public InvalidFileCharacters.Result characters()
+        {
+            return characters;
         }
 
         /** How many whole-word occurrences were (or, when too large, would have been) replaced. */

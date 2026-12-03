@@ -7,10 +7,12 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Replaces the characters the 1C standard forbids in a source file with their plain-ASCII
@@ -139,7 +141,7 @@ public final class InvalidFileCharacters
             return new Result(text, Collections.emptyMap());
         }
         StringBuilder out = new StringBuilder(text.length());
-        Map<Character, Integer> counts = new LinkedHashMap<>();
+        Map<Character, Long> counts = new LinkedHashMap<>();
         for (int i = 0; i < text.length(); i++)
         {
             char c = text.charAt(i);
@@ -149,7 +151,7 @@ public final class InvalidFileCharacters
                 out.append(c);
                 continue;
             }
-            counts.merge(c, 1, Integer::sum);
+            counts.merge(c, 1L, Long::sum);
             if (replacement.charValue() != REMOVE)
             {
                 out.append(replacement.charValue());
@@ -170,6 +172,105 @@ public final class InvalidFileCharacters
         return new Result(text, Collections.emptyMap());
     }
 
+    /** Normalize a complete supplied syntax unit, starting outside a literal. */
+    public static Result normalizeSource(String source, boolean enabled)
+    {
+        BitSet supplied = new BitSet();
+        supplied.set(0, source.length());
+        return normalizeSupplied(source, supplied, enabled);
+    }
+
+    /**
+     * Normalizes only supplied positions in a candidate module, preserving double-quoted string data.
+     * The shared scanner protects an ambiguous/unclosed literal's tail. Counts include every supplied
+     * occurrence; retained line numbers refer to the resulting module and are capped at twenty.
+     *
+     * @param text complete candidate module, with the original replacement text inserted
+     * @param supplied UTF-16 positions originating in source, never old or copied text
+     * @param enabled false keeps every supplied character and reports it
+     * @return module text and the normalization/retention report
+     */
+    public static Result normalizeSupplied(String text, BitSet supplied, boolean enabled)
+    {
+        boolean hasForbidden = false;
+        for (int i = supplied.nextSetBit(0); i >= 0 && i < text.length(); i = supplied.nextSetBit(i + 1))
+        {
+            if (REPLACEMENTS.containsKey(text.charAt(i)))
+            {
+                hasForbidden = true;
+                break;
+            }
+        }
+        if (!hasForbidden)
+        {
+            return unchanged(text);
+        }
+        return normalize(BslLiteralScanner.input(text, supplied), enabled, Integer.MAX_VALUE);
+    }
+
+    /** Two passes lex emitted tokens, with allocation bounded by the emitted result limit. */
+    static Result normalize(Supplier<BslLiteralScanner.Cursor> input, boolean enabled, int limit)
+    {
+        long tail = enabled ? BslLiteralScanner.uncertainTail(input, true) : Long.MAX_VALUE;
+        Emitted emitted = new Emitted(enabled, limit);
+        BslLiteralScanner.walk(input.get(), new BslLiteralScanner.State(), enabled, tail, enabled, emitted);
+        return new Result(emitted.length <= limit ? emitted.out.toString() : null, emitted.changed,
+            emitted.kept, emitted.lines, enabled, emitted.length);
+    }
+
+    private static final class Emitted implements BslLiteralScanner.Visitor
+    {
+        private final boolean enabled;
+        private final int limit;
+        private final StringBuilder out = new StringBuilder();
+        private final Map<Character, Long> changed = new LinkedHashMap<>();
+        private final Map<Character, Long> kept = new LinkedHashMap<>();
+        private final List<Integer> lines = new ArrayList<>();
+        private long length;
+        private int line = 1;
+        private char previous;
+
+        Emitted(boolean enabled, int limit)
+        {
+            this.enabled = enabled;
+            this.limit = limit;
+        }
+
+        @Override
+        public void character(BslLiteralScanner.Cursor input, char value, boolean literal, boolean hidden)
+        {
+            Character replacement = input.supplied() ? REPLACEMENTS.get(value) : null;
+            if (replacement != null && enabled && !literal)
+            {
+                changed.merge(value, 1L, Long::sum);
+                if (replacement.charValue() == REMOVE)
+                {
+                    return;
+                }
+                value = replacement.charValue();
+            }
+            else if (replacement != null)
+            {
+                kept.merge(value, 1L, Long::sum);
+                if (lines.size() < 20 && (lines.isEmpty() || lines.get(lines.size() - 1) != line))
+                {
+                    lines.add(line);
+                }
+            }
+            // Count only emitted separators: a removed character can join CR and LF across any splice.
+            if (value == '\r' || value == '\n' && previous != '\r')
+            {
+                line++;
+            }
+            previous = value;
+            length++;
+            if (length <= limit)
+            {
+                out.append(value);
+            }
+        }
+    }
+
     /**
      * What {@link #normalize(String)} did: the resulting text plus, per character, how many
      * occurrences were replaced.
@@ -177,12 +278,32 @@ public final class InvalidFileCharacters
     public static final class Result
     {
         private final String text;
-        private final Map<Character, Integer> counts;
+        private final Map<Character, Long> counts;
+        private final Map<Character, Long> kept;
+        private final List<Integer> keptLines;
+        private final boolean enabled;
+        private final long length;
 
-        Result(String text, Map<Character, Integer> counts)
+        Result(String text, Map<Character, Long> counts)
+        {
+            this(text, counts, Collections.emptyMap(), Collections.emptyList(), true);
+        }
+
+        private Result(String text, Map<Character, Long> counts, Map<Character, Long> kept,
+            List<Integer> keptLines, boolean enabled)
+        {
+            this(text, counts, kept, keptLines, enabled, text == null ? 0 : text.length());
+        }
+
+        private Result(String text, Map<Character, Long> counts, Map<Character, Long> kept,
+            List<Integer> keptLines, boolean enabled, long length)
         {
             this.text = text;
+            this.length = length;
             this.counts = counts;
+            this.kept = kept;
+            this.keptLines = List.copyOf(keptLines);
+            this.enabled = enabled;
         }
 
         /**
@@ -191,6 +312,12 @@ public final class InvalidFileCharacters
         public String text()
         {
             return text;
+        }
+
+        /** Emitted character count, even when the bounded result is too large to retain. */
+        long length()
+        {
+            return length;
         }
 
         /**
@@ -211,6 +338,50 @@ public final class InvalidFileCharacters
          */
         public String summary()
         {
+            return summary(counts);
+        }
+
+        /** @return full counts of supplied forbidden characters left as data, or null */
+        public String keptSummary()
+        {
+            return summary(kept);
+        }
+
+        /** @return at most twenty distinct resulting-module line numbers, in ascending order */
+        public List<Integer> keptLines()
+        {
+            return keptLines;
+        }
+
+        /** Translate source-relative retained lines after a whole-unit splice into a module. */
+        public Result shiftLines(int shift)
+        {
+            List<Integer> shifted = new ArrayList<>(keptLines.size());
+            for (int line : keptLines)
+            {
+                shifted.add(line + shift);
+            }
+            return new Result(text, counts, kept, shifted, enabled);
+        }
+
+        /** @return one warning about retained data, or null when every forbidden character was replaced */
+        public String warning()
+        {
+            if (kept.isEmpty())
+            {
+                return null;
+            }
+            String lines = keptLines.toString();
+            return enabled
+                ? "Forbidden characters were left in string literals as sent (lines " + lines //$NON-NLS-1$
+                    + "): they are data. Replace them yourself if they are not intended " //$NON-NLS-1$
+                    + "(Символы.НПП / Chars.NBSp for a no-break space)." //$NON-NLS-1$
+                : "Forbidden characters were written as sent (lines " + lines //$NON-NLS-1$
+                    + "): normalizeInvalidCharacters=false."; //$NON-NLS-1$
+        }
+
+        private static String summary(Map<Character, Long> counts)
+        {
             if (counts.isEmpty())
             {
                 return null;
@@ -220,7 +391,7 @@ public final class InvalidFileCharacters
             // for a given multiset of characters, whatever order they appear in the text.
             for (Map.Entry<Character, String> entry : NAMES.entrySet())
             {
-                Integer n = counts.get(entry.getKey());
+                Long n = counts.get(entry.getKey());
                 if (n != null)
                 {
                     parts.add(entry.getValue() + " x" + n); //$NON-NLS-1$
