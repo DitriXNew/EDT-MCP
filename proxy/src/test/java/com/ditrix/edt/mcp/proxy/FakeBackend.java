@@ -981,6 +981,13 @@ public final class FakeBackend
     private final AtomicInteger queuedListings = new AtomicInteger();
 
     /**
+     * A discovery timeout for a test in which a gate keeps one EDT from answering its listing in time and another EDT
+     * must answer its own: long enough for an EDT nothing holds to answer on a loaded machine, and shorter than any
+     * hold ({@link RequestGate#MAX_HOLD_SECONDS}; {@link Poller#PATIENCE_MS} for {@link #queueListings}).
+     */
+    static final int DISCOVERY_TIMEOUT_SECONDS = 3;
+
+    /**
      * Mirrors the plugin's {@code list_projects} lane with its slots all taken: from now on every listing waits in its
      * queue until its own session cancels it - it then leaves the queue at once - or for at most
      * {@link Poller#PATIENCE_MS}, and is then answered.

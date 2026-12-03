@@ -142,11 +142,12 @@ public class BackendRegistryTest
         backendOne.queueListings();
         backendOne.start();
         BackendRegistry registry = new BackendRegistry(scanningConfig(ports[0], ports[0]));
-        registry.discoveryTimeoutSeconds = 1;
+        registry.discoveryTimeoutSeconds = FakeBackend.DISCOVERY_TIMEOUT_SECONDS;
 
         registry.refresh();
 
         assertEquals(List.of(ports[0]), BackendRegistry.portsWith(registry.backendViews(), BackendRegistry.Listing.UNANSWERED));
+        Poller.waitUntil("the EDT has the poll", () -> !backendOne.toolCalls(ProjectRouter.TOOL_LIST_PROJECTS).isEmpty()); //$NON-NLS-1$
         FakeBackend.ToolCall poll = backendOne.toolCalls(ProjectRouter.TOOL_LIST_PROJECTS).get(0);
         Poller.waitUntil("the EDT is told the registry no longer waits for its poll, under its session", //$NON-NLS-1$
             () -> backendOne.cancellations().stream().anyMatch(cancellation -> poll.session().equals(
@@ -166,24 +167,25 @@ public class BackendRegistryTest
             port -> new FakeBackend(port, "Shared")); //$NON-NLS-1$
         backendOne = started.get(0);
         backendTwo = started.get(1);
-        backendTwo.setListProjectsDelayMillis(5_000L);
         int[] ports = { backendOne.getPort(), backendTwo.getPort() };
         BackendRegistry registry = new BackendRegistry(scanningConfig(ports[0], ports[1]));
-        registry.discoveryTimeoutSeconds = 1;
+        registry.discoveryTimeoutSeconds = FakeBackend.DISCOVERY_TIMEOUT_SECONDS;
         JsonObject request =
             McpTestClient.toolCall("1", FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs("Shared")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        registry.refresh();
+        try (FakeBackend.RequestGate silent = backendTwo.holdListings())
+        {
+            registry.refresh();
 
-        assertEquals("both are live", 2, registry.live().size()); //$NON-NLS-1$
-        assertEquals("the silent one's projects are unknown", List.of(ports[1]), BackendRegistry.portsWith(registry.backendViews(), BackendRegistry.Listing.UNANSWERED)); //$NON-NLS-1$
-        ProjectRouter.RouteResult refused = new ProjectRouter(registry).route(McpWire.METHOD_TOOLS_CALL, request);
-        assertEquals("not routed to the one backend known to hold the project", //$NON-NLS-1$
-            ProjectRouter.RouteResult.Kind.ERROR, refused.kind);
-        assertTrue(refused.message(true), refused.message(true).contains(McpWire.UNANSWERED_PROJECT_LISTING) //$NON-NLS-1$
-            && refused.message(true).contains(String.valueOf(ports[1])));
+            assertEquals("both are live", 2, registry.live().size()); //$NON-NLS-1$
+            assertEquals("the silent one's projects are unknown", List.of(ports[1]), BackendRegistry.portsWith(registry.backendViews(), BackendRegistry.Listing.UNANSWERED)); //$NON-NLS-1$
+            ProjectRouter.RouteResult refused = new ProjectRouter(registry).route(McpWire.METHOD_TOOLS_CALL, request);
+            assertEquals("not routed to the one backend known to hold the project", //$NON-NLS-1$
+                ProjectRouter.RouteResult.Kind.ERROR, refused.kind);
+            assertTrue(refused.message(true), refused.message(true).contains(McpWire.UNANSWERED_PROJECT_LISTING) //$NON-NLS-1$
+                && refused.message(true).contains(String.valueOf(ports[1])));
+        }
 
-        backendTwo.setListProjectsDelayMillis(0L);
         backendTwo.setProjects("Other"); //$NON-NLS-1$
         registry.refresh();
 

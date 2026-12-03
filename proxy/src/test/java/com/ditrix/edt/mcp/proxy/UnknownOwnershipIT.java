@@ -133,15 +133,17 @@ public class UnknownOwnershipIT
     @Test
     public void aListingThatTimesOutKeepsTheGuessThatWaitingHelps()
     {
-        proxy.registry().discoveryTimeoutSeconds = 1;
-        backendB.setListProjectsDelayMillis(3_000);
-        call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+        proxy.registry().discoveryTimeoutSeconds = FakeBackend.DISCOVERY_TIMEOUT_SECONDS;
+        try (FakeBackend.RequestGate silent = backendB.holdListings())
+        {
+            call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
 
-        String refused = call(FakeBackend.TOOL_ECHO_PORT, project(SHARED));
+            String refused = call(FakeBackend.TOOL_ECHO_PORT, project(SHARED));
 
-        assertTrue(refused, McpTestClient.isToolError(refused));
-        assertTrue("B said nothing: " + refused, refused.contains("busy, or still starting") //$NON-NLS-1$ //$NON-NLS-2$
-            && refused.contains(McpWire.RETRY_SAME_CALL_LATER));
+            assertTrue(refused, McpTestClient.isToolError(refused));
+            assertTrue("B said nothing: " + refused, refused.contains("busy, or still starting") //$NON-NLS-1$ //$NON-NLS-2$
+                && refused.contains(McpWire.RETRY_SAME_CALL_LATER));
+        }
     }
 
     @Test
@@ -215,23 +217,30 @@ public class UnknownOwnershipIT
     @Test
     public void anEdtThatDidNotAnswerItsListingIsAskedLast()
     {
-        // A, on the lower port, takes longer to list its projects than the scan waits.
-        proxy.registry().discoveryTimeoutSeconds = 1;
-        backendA.setListProjectsDelayMillis(3_000);
-        call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
-        int toolsListsOfA = backendA.toolsListCount();
+        // A, on the lower port, does not list its projects while the test runs.
+        proxy.registry().discoveryTimeoutSeconds = FakeBackend.DISCOVERY_TIMEOUT_SECONDS;
+        try (FakeBackend.RequestGate silent = backendA.holdListings())
+        {
+            call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+            int toolsListsOfA = backendA.toolsListCount();
 
-        RecordingExchange.post(session, McpTestClient.toolsListRequest("3")) //$NON-NLS-1$
-            .handledBy(handler);
-        String unscoped = call(FakeBackend.TOOL_ECHO_PORT, new JsonObject());
-        String listing = call(ProjectRouter.TOOL_LIST_PROJECTS, new JsonObject());
+            RecordingExchange.post(session, McpTestClient.toolsListRequest("3")) //$NON-NLS-1$
+                .handledBy(handler);
+            String unscoped = call(FakeBackend.TOOL_ECHO_PORT, new JsonObject());
+            long asked = System.nanoTime();
+            String listing = call(ProjectRouter.TOOL_LIST_PROJECTS, new JsonObject());
+            long waited = System.nanoTime() - asked;
 
-        assertEquals("tools/list went to the EDT that answered", toolsListsOfA, backendA.toolsListCount()); //$NON-NLS-1$
-        assertFalse(unscoped, McpTestClient.isToolError(unscoped));
-        assertEquals("a call that names no project went to the EDT that answered", 1, //$NON-NLS-1$
-            backendB.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size());
-        assertTrue("the fan-out asked A with the short discovery timeout, not the call timeout: " + listing, //$NON-NLS-1$
-            listing.contains(Backend.label(backendA.getPort()) + " " + McpWire.UNANSWERED_PROJECT_LISTING)); //$NON-NLS-1$
+            assertEquals("tools/list went to the EDT that answered", toolsListsOfA, backendA.toolsListCount()); //$NON-NLS-1$
+            assertFalse(unscoped, McpTestClient.isToolError(unscoped));
+            assertEquals("a call that names no project went to the EDT that answered", 1, //$NON-NLS-1$
+                backendB.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size());
+            assertTrue(listing, listing.contains(Backend.label(backendA.getPort()) + " " + McpWire.UNANSWERED_PROJECT_LISTING)); //$NON-NLS-1$
+            // The call timeout could not have ended the wait for A before it ran out.
+            assertTrue("the fan-out asked A with the short discovery timeout, not the call timeout: " //$NON-NLS-1$
+                + java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(waited) + " ms", //$NON-NLS-1$
+                waited < java.util.concurrent.TimeUnit.SECONDS.toNanos(proxy.config().backendTimeoutSeconds));
+        }
     }
 
     @Test

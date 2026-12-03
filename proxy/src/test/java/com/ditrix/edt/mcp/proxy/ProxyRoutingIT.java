@@ -529,6 +529,12 @@ public class ProxyRoutingIT
             registry.startPeriodicRefresh(scheduler);
         }
 
+        /** @return the configuration this fixture's proxy runs with */
+        ProxyConfig config()
+        {
+            return config;
+        }
+
         /**
          * The registry behind this fixture.
          *
