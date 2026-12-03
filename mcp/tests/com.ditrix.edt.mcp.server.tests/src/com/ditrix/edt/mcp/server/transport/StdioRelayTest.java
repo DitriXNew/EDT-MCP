@@ -160,13 +160,16 @@ public class StdioRelayTest extends StdioTestSupport
         }
     }
 
-    /** A registry the bridge's attach reaches only once the test lets it: {@code attaching} says it is waiting. */
+    /**
+     * A registry the bridge's attach reaches only once the test lets it: {@code attaching} says it is waiting. It waits
+     * longer than any wait of a test on what the attach holds back ({@link GatedDispatcher#RELEASE_TIMEOUT_S}).
+     */
     private static StdioBootstrap.RegistryProvider held(EndpointRegistry registry, CountDownLatch attaching,
         CountDownLatch attach)
     {
         return () -> {
             attaching.countDown();
-            try { assertTrue(attach.await(10, TimeUnit.SECONDS)); }
+            try { assertTrue(attach.await(GatedDispatcher.RELEASE_TIMEOUT_S, TimeUnit.SECONDS)); }
             catch (InterruptedException e) { throw new IOException(e); }
             return registry;
         };
