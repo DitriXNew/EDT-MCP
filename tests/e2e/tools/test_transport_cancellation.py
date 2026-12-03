@@ -29,7 +29,7 @@ import time
 import uuid
 
 from harness import (
-    EXECUTION_SLOTS, NOT_STARTED, QUEUE_WAIT_SECONDS, SLOT_HOLD_SECONDS, SLOT_WAIT_MARGIN_SECONDS, SLOW_TOOL,
+    EXECUTION_SLOTS, NOT_STARTED, QUEUE_WAIT_SECONDS, SLOT_HOLD_SECONDS, SLOW_TOOL,
     answered_while_every_slot_is_held, call, assert_ok, assert_no_diff, close_raw_session, e2e_test,
     every_slot_held, has_result, open_raw_session, quietly, raw_request, raw_tool_call, rpc_message,
     running_calls, wait_until, _fail,
@@ -146,15 +146,15 @@ def test_a_cancelled_http_call_ends_at_once_and_is_recorded_as_interrupted():
 @e2e_test(tool="_transport_cancellation", kind="read")
 def test_a_call_beyond_every_slot_waits_and_then_runs():
     """With all EXECUTION_SLOTS busy, one more tools/call is neither refused nor answered "not started": it
-    waits for a slot (no 503) and runs once one frees. The wait is measured by time, not by asking the
-    server: every ordinary tool call queues behind the holders."""
-    with every_slot_held(CLIENT_NAME) as (session, finish):
-        started = time.monotonic()
+    waits for a slot (no 503) and runs once one frees. What shows the wait is the order of the answers, not a
+    time: every ordinary tool call queues behind the holders, and this one, which runs for a second, is answered
+    only after a holder was."""
+    with every_slot_held(CLIENT_NAME) as (session, finish, ended):
         answer = raw_tool_call(
             "e2e-beyond-" + uuid.uuid4().hex, SLOW_TOOL,
             {"applicationId": "e2e-beyond-" + uuid.uuid4().hex, "timeout": 1},
             session=session, timeout=SLOT_HOLD_SECONDS + 60)
-        waited = time.monotonic() - started
+        ended_before = ended()
 
         if answer.status != 200:
             _fail("a call beyond the %d slots must wait, not get HTTP %s: %r"
@@ -164,9 +164,9 @@ def test_a_call_beyond_every_slot_waits_and_then_runs():
                   % (QUEUE_WAIT_SECONDS, answer.text))
         if not has_result(answer):
             _fail("the call beyond the slots must end with its tool result: %r" % answer.text)
-        if waited < SLOT_HOLD_SECONDS - SLOT_WAIT_MARGIN_SECONDS:
-            _fail("the call beyond the slots ran after %.1fs: it did not wait for a slot of the %ss holders"
-                  % (waited, SLOT_HOLD_SECONDS))
+        if not ended_before:
+            _fail("the call beyond the slots was answered while all %d holders still ran: it did not wait for a "
+                  "slot of the %ss holders" % (EXECUTION_SLOTS, SLOT_HOLD_SECONDS))
         finish()
     assert_no_diff("waiting reads must not change the project")
 

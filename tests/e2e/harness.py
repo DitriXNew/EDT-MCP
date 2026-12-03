@@ -1765,20 +1765,15 @@ def quietly(action):
 
 # How many tool operations the server runs at once: McpServer.EXECUTION_SLOTS.
 EXECUTION_SLOTS = declared("McpServer.java", "EXECUTION_SLOTS")
-# How long each holder of every_slot_held() keeps its slot, in s.
-SLOT_HOLD_SECONDS = 6
 # How long a call waits for a slot before it is answered "not started": McpServer.TOOL_QUEUE_WAIT_MS, in s.
 QUEUE_WAIT_SECONDS = declared("McpServer.java", "TOOL_QUEUE_WAIT_MS") // 1000
+# How long each holder of every_slot_held() keeps its slot, in s. No check measures a time against it - the tests
+# order what they see by whether a holder has its answer yet - so it only has to outlast getting the holders running
+# and the checks made while they run; half of QUEUE_WAIT_SECONDS, so a call queued behind them still gets a slot.
+SLOT_HOLD_SECONDS = QUEUE_WAIT_SECONDS // 2
 # What every answer of a call whose operation never began says - not started, not run, stopped before it started,
 # shutting down: McpConstants.NOTHING_RAN.
 NOT_STARTED = declared("protocol/McpConstants.java", "NOTHING_RAN")
-# How far from a holder's SLOT_HOLD_SECONDS a call counts as having waited for it, or not, in s.
-SLOT_WAIT_MARGIN_SECONDS = 2.5
-# How long every_slot_held() may take to get all its holders running, in s. A test counts a call that took more
-# than SLOT_HOLD_SECONDS - SLOT_WAIT_MARGIN_SECONDS as having waited for a slot, while a call queued behind the
-# holders waits only for what is left of their SLOT_HOLD_SECONDS: once getting ready took SLOT_WAIT_MARGIN_SECONDS
-# or more, no check can tell waiting from not waiting. This keeps half a second short of that.
-SLOT_READY_LIMIT_SECONDS = SLOT_WAIT_MARGIN_SECONDS - 0.5
 # A long call that changes nothing: wait_for_break with an applicationId no debug session can have blocks
 # for exactly its `timeout` and then answers {hit:false, reason:"timeout"} (see test_wait_for_break.py).
 SLOW_TOOL = "wait_for_break"
@@ -1787,11 +1782,11 @@ SLOW_TOOL = "wait_for_break"
 @contextlib.contextmanager
 def every_slot_held(client_name):
     """Holds all EXECUTION_SLOTS with read-only wait_for_break calls of SLOT_HOLD_SECONDS on made-up application
-    ids, and yields (session, finish): finish() waits for the holders and checks that each ended with its
-    own result. While they run every ordinary tool call queues; list_projects and the control tools
-    (McpServer.CONTROL_TOOLS, get_server_status among them) have slots of their own. It fails when getting the
-    holders running took longer than SLOT_READY_LIMIT_SECONDS: past that, the timing checks of a test mean
-    nothing."""
+    ids, and yields (session, finish, ended): finish() waits for the holders and checks that each ended with its
+    own result; ended() is how many holders have their answer so far. While they run every ordinary tool call
+    queues; list_projects and the control tools (McpServer.CONTROL_TOOLS, get_server_status among them) have slots
+    of their own. It fails when a holder had ended before all of them were running: the slots were never all held
+    at once."""
     sessions = []
     holders = []
     held = {}
@@ -1814,8 +1809,6 @@ def every_slot_held(client_name):
 
     try:
         session = open_raw_session(client_name, opened=sessions)
-        # The holders' SLOT_HOLD_SECONDS run from their start, so readiness is measured from before it.
-        began = time.monotonic()
         for i in range(EXECUTION_SLOTS):
             thread = threading.Thread(target=hold, args=(i, session), name="e2e-hold-%d" % i, daemon=True)
             thread.start()
@@ -1823,12 +1816,10 @@ def every_slot_held(client_name):
         # Nothing else holds a slot in a serial e2e run: the holders are running once that many are listed.
         wait_until("all %d holders running" % EXECUTION_SLOTS,
                    lambda: len(running_calls(SLOW_TOOL)) >= EXECUTION_SLOTS, 30)
-        ready = time.monotonic() - began
-        if ready > SLOT_READY_LIMIT_SECONDS:
-            _fail("getting all %d holders running took %.1fs, more than %.1fs: with only %.1fs of their %ss left, "
-                  "no timing check can tell a call that waited for a slot from one that did not"
-                  % (EXECUTION_SLOTS, ready, SLOT_READY_LIMIT_SECONDS, SLOT_HOLD_SECONDS - ready, SLOT_HOLD_SECONDS))
-        yield session, finish
+        if held:
+            _fail("%d of the %d holders had ended before all of them were running: getting them running took longer "
+                  "than their %ss" % (len(held), EXECUTION_SLOTS, SLOT_HOLD_SECONDS))
+        yield session, finish, lambda: len(held)
     finally:
         for thread in holders:
             quietly(lambda thread=thread: thread.join(SLOT_HOLD_SECONDS + 60))
@@ -1840,20 +1831,19 @@ def every_slot_held(client_name):
 def answered_while_every_slot_is_held(tool, client_name):
     """A tool with slots of its own (list_projects, the control tools) is answered at once while every_slot_held()
     holds all EXECUTION_SLOTS: with its result, not "not started", and before any holder ends."""
-    with every_slot_held(client_name) as (session, finish):
-        started = time.monotonic()
+    with every_slot_held(client_name) as (session, finish, ended):
         answer = raw_tool_call("e2e-own-slot-" + uuid.uuid4().hex, tool, {},
                                session=session, timeout=SLOT_HOLD_SECONDS + 60)
-        waited = time.monotonic() - started
+        ended_before = ended()
 
         if answer.status != 200 or not has_result(answer):
             _fail("%s must be answered while the %d slots are busy: %s %r"
                   % (tool, EXECUTION_SLOTS, answer.status, answer.text))
         if NOT_STARTED in answer.text:
             _fail("%s must run on its own slots, not be answered 'not started': %r" % (tool, answer.text))
-        if waited > SLOT_HOLD_SECONDS - SLOT_WAIT_MARGIN_SECONDS:
-            _fail("%s was answered after %.1fs: it waited for a slot of the %ss holders"
-                  % (tool, waited, SLOT_HOLD_SECONDS))
+        if ended_before:
+            _fail("%s was answered only after %d of the %d holders had ended: it waited for a slot one of them gave "
+                  "back" % (tool, ended_before, EXECUTION_SLOTS))
         # Answered while every holder still ran: it did not get a slot one of them gave back.
         still = len(running_calls(SLOW_TOOL))
         if still < EXECUTION_SLOTS:
