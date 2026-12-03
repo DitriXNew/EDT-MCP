@@ -99,6 +99,19 @@ class DeclaredTest(unittest.TestCase):
         self.assertTrue(HARNESS.declared("protocol/McpConstants.java", "NOTHING_RAN_RETRY_IS_SAFE")
                         .startswith(HARNESS.NOT_STARTED))
 
+    def test_no_e2e_check_holds_a_copy_of_the_argument_refusal(self):
+        # The validator's text is read from its source (INVALID_ARGUMENTS): a copy goes stale when the text changes,
+        # and only a live run would show it.
+        self.assertTrue(HARNESS.INVALID_ARGUMENTS.endswith(HARNESS.NOT_STARTED))
+        head = HARNESS.INVALID_ARGUMENTS.split("'%s'")[0]
+        tools = os.path.join(os.path.dirname(os.path.dirname(__file__)), "tools")
+        copies = []
+        for path in sorted(glob.glob(os.path.join(tools, "*.py"))):
+            with open(path, encoding="utf-8") as stream:
+                copies += ["%s:%d" % (os.path.basename(path), number) for number, line in enumerate(stream, 1)
+                           if re.search(r"""["']""" + re.escape(head), line)]
+        self.assertEqual([], copies)
+
 
 class ClusterProbeCleanupTest(unittest.TestCase):
     probe = "McpRegistrationProbe_0123456789abcdef"

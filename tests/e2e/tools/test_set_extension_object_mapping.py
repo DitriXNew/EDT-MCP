@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 
 from harness import (
     PROJECT, PROJECT_REL, TESTS_PROJECT, TESTS_PROJECT_REL, SUPPORTED_PROJECT, SUPPORTED_REL,
-    EXT_OBJECTS_PROJECT, REPO_ROOT, call, assert_ok, assert_error, assert_error_quality,
+    EXT_OBJECTS_PROJECT, INVALID_ARGUMENTS, REPO_ROOT, call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_no_diff, assert_no_diff_rel,
     read_fixture_file, restore_extension_fixture, split_markdown_row, e2e_test,
 )
@@ -81,7 +81,7 @@ def test_mapping_schema_refusal_changes_neither_fixture():
     error = assert_error(call(TOOL, {"projectName": TESTS_PROJECT, "operation": "bogus"}),
                          "schema-invalid operation")
     assert_error_quality(error, names=["operation", "bogus"], suggests=["disable", "relink", "inputSchema"])
-    assert_contains(error, "Invalid arguments for 'set_extension_object_mapping'; nothing was run:")
+    assert_contains(error, INVALID_ARGUMENTS % TOOL)
     _fixture_clean("schema refusal is read only")
 
 

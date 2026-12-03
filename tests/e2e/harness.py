@@ -1782,6 +1782,9 @@ SLOT_HOLD_SECONDS = QUEUE_WAIT_SECONDS // 2
 # What every answer of a call whose operation never began says - not started, not run, stopped before it started,
 # shutting down: McpConstants.NOTHING_RAN.
 NOT_STARTED = declared("protocol/McpConstants.java", "NOTHING_RAN")
+# The head of a refusal of arguments that do not match a tool's inputSchema, a format of the tool's name: it ends
+# with NOT_STARTED.
+INVALID_ARGUMENTS = declared("protocol/ToolArgumentValidator.java", "INVALID_ARGUMENTS")
 # A long call that changes nothing: wait_for_break with an applicationId no debug session can have blocks
 # for exactly its `timeout` and then answers {hit:false, reason:"timeout"} (see test_wait_for_break.py).
 SLOW_TOOL = "wait_for_break"
