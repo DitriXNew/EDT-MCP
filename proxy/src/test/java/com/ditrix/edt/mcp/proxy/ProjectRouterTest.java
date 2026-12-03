@@ -189,6 +189,28 @@ public class ProjectRouterTest
         McpTestClient.assertNotSent(result.message(true), true);
     }
 
+    /**
+     * A route miss whose rescan the proxy is marked as stopping under ({@link BackendRegistry#stop}) gets the stop's
+     * answer, not one to wait for an EDT: that scan noticed nothing.
+     */
+    @Test
+    public void aRouteMissWhoseRescanTheStopCatchesIsAnsweredWithTheStop()
+    {
+        BackendRegistry registry = newRegistry(20000, 20010);
+        registry.setRefreshForTest(registry::stop);
+        ProjectRouter router = new ProjectRouter(registry);
+
+        RouteResult result = router.route(McpWire.METHOD_TOOLS_CALL,
+            toolCall("1", "some_tool", projectArgs("Ghost"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+        assertEquals(RouteResult.Kind.ERROR, result.kind);
+        String message = result.message(true);
+        McpTestClient.assertNotSent(message, true);
+        assertTrue("it says why: " + message, //$NON-NLS-1$
+            message.toLowerCase(java.util.Locale.ROOT).contains(Backend.PROXY_STOPPING));
+        assertFalse("not a route miss to wait out: " + message, message.contains(ProjectRouter.NO_EDT_SERVES_PROJECT)); //$NON-NLS-1$
+    }
+
     // ---- one known owner, and a live backend whose projects are unknown ----
 
     /**

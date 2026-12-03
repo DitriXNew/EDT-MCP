@@ -147,8 +147,7 @@ public final class ProjectRouter
         }
         if (registry.stopping())
         {
-            // No EDT is noticed by a proxy that stops: the stop's answer, not one to wait for an EDT.
-            return RouteResult.error(McpWire.notSent(Backend.PROXY_STOPPING, true));
+            return stopped();
         }
         // On-miss rescan: the AI agent may have just started the EDT instance that
         // serves this project — notice it NOW instead of waiting for the periodic refresh.
@@ -160,6 +159,11 @@ public final class ProjectRouter
         {
             return rescanned;
         }
+        if (registry.stopping())
+        {
+            // Marked while it rescanned: that scan noticed nothing.
+            return stopped();
+        }
         return RouteResult.refused((project == null ? "No running EDT instance matches" //$NON-NLS-1$
             : NO_EDT_SERVES_PROJECT + " '" + project + "'") //$NON-NLS-1$ //$NON-NLS-2$
             + (workspace == null ? "" : " in workspacePath '" + workspace + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -169,6 +173,12 @@ public final class ProjectRouter
             + (workspace == null ? "" : ". Pass a workspacePath " + WorkspaceRouting.WHERE_TO_COPY //$NON-NLS-1$ //$NON-NLS-2$
                 + "; update plugins that do not report workspacePath"), //$NON-NLS-1$
             true, WAIT_FOR_EDT);
+    }
+
+    /** A route miss once the proxy stops: no EDT is noticed by it, so the stop's answer, not one to wait for an EDT. */
+    private static RouteResult stopped()
+    {
+        return RouteResult.error(McpWire.notSent(Backend.PROXY_STOPPING, true));
     }
 
     /** What a routing refusal says of a project no running EDT serves, before the project's name. */
