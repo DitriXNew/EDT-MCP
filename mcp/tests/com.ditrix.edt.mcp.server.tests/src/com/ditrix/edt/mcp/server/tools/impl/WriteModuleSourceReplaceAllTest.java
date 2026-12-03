@@ -364,6 +364,18 @@ public class WriteModuleSourceReplaceAllTest
         assertFalse(response, response.contains("normalizedCharacters:")); //$NON-NLS-1$
     }
 
+    @Test
+    public void equalRawFragmentsAreJudgedAfterEachOccurrencesNormalization() throws Exception
+    {
+        String text = "Procedure Run()\n    A = 1 \u2013 2;\n    T = \"\u2013\";\nEndProcedure\n"; //$NON-NLS-1$
+        IFile module = tree.module("src/" + MODULE, text); //$NON-NLS-1$
+        String response = write(Map.of("mode", "replaceAll", //$NON-NLS-1$ //$NON-NLS-2$
+            "oldSource", "\u2013", "source", "\u2013")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertFalse(response, response.startsWith("{")); //$NON-NLS-1$
+        assertEquals(text.replace("1 \u2013 2", "1 - 2"), tree.text(module)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(response, response.contains("keptInvalidCharacterLines: [3]")); //$NON-NLS-1$
+    }
+
     /** The same request with the normalization off writes the en dash as sent. */
     @Test
     public void withoutNormalizationTheCharacterIsWrittenAsSent() throws Exception

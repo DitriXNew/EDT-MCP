@@ -2019,7 +2019,10 @@ public class WriteModuleSourceTool implements IMcpTool
             return "expectedSource and overwrite apply only to mode=replace; mode=replaceAll is guarded by " //$NON-NLS-1$
                 + "expectedHash (the contentHash of your last read)."; //$NON-NLS-1$
         }
-        if (req.oldSource.replace("\r\n", "\n").equals(req.source.replace("\r\n", "\n"))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String oldText = req.oldSource.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        String newText = req.source.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        boolean equalSource = oldText.equals(newText);
+        if (equalSource && !(req.normalizeInvalidCharacters && InvalidFileCharacters.contains(req.source)))
         {
             return "oldSource and source are the same text: nothing to replace. Nothing was written."; //$NON-NLS-1$
         }

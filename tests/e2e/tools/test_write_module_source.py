@@ -882,6 +882,33 @@ def test_normalization_opt_out_reports_the_comment_character_it_keeps():
     assert_contains(r.text, "normalizeInvalidCharacters=false", "warning explains the opt-out")
     assert_contains(_read_module_text(), "intentionally kept \u2014", "opt-out read-back")
 
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_replace_all_normalizes_per_occurrence_and_refuses_only_a_total_no_op():
+    seed = 'Procedure E2eNormalize() Export\n    A = 1 - 2;\n    T = "-";\nEndProcedure\n'
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE,
+                                   "mode": "replace", "overwrite": True, "source": seed})
+    assert_ok(r, "seed mixed code and literal occurrences")
+    _assert_module_disk_text(seed, "mixed-context seed")
+    token = _read_content_hash()
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "replaceAll",
+                                   "expectedHash": token, "oldSource": "-", "source": "\u2013"})
+    assert_ok(r, "a code no-op must not hide a change inside a literal")
+    expected = seed.replace('"-"', '"\u2013"')
+    _assert_module_disk_text(expected, "per-occurrence normalization")
+    _assert_kept_report(r, "EN DASH (U+2013) x1", "\u2013", normalized=True)
+    assert_contains(r.text, "normalizedCharacters: EN DASH (U+2013) x1", "only the code occurrence normalized")
+    assert_contains(_read_module_text(), 'T = "\u2013";', "mixed-context read-back")
+    before = _normalization_bytes()
+    token = _read_content_hash()
+    # Only the code '-' remains: normalizing this second replacement changes nothing anywhere.
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "replaceAll",
+                                   "expectedHash": token, "oldSource": "-", "source": "\u2013"})
+    error = assert_error(r, "a total no-op must be refused")
+    assert_error_quality(error, names=["source", "oldSource"], suggests=["normalizeInvalidCharacters"])
+    if _normalization_bytes() != before or _read_content_hash() != token:
+        raise E2EAssertion("the no-op refusal changed the saved module")
+
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_forbidden_characters_are_normalized_and_reported():
     # A dash, a no-break space and a soft hyphen, all inside one comment line.

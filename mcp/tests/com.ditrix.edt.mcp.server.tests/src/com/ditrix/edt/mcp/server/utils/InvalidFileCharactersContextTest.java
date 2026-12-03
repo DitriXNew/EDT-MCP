@@ -122,4 +122,18 @@ public class InvalidFileCharactersContextTest
         assertEquals(List.of(14), result.keptLines());
         assertEquals("EM DASH (U+2014) x1", result.summary()); //$NON-NLS-1$
     }
+
+    @Test
+    public void equalRawFragmentsCanStillChangeCodeAfterContextualNormalization()
+    {
+        String text = "A = 1 \u2013 2; T = \"\u2013\";"; //$NON-NLS-1$
+        BitSet supplied = new BitSet();
+        BslWholeWordReplace.Result replacement =
+            BslWholeWordReplace.replace(text, "\u2013", "\u2013", supplied); //$NON-NLS-1$ //$NON-NLS-2$
+        InvalidFileCharacters.Result result =
+            InvalidFileCharacters.normalizeSupplied(replacement.newContent(), supplied, true);
+        assertEquals("A = 1 - 2; T = \"\u2013\";", result.text()); //$NON-NLS-1$
+        assertEquals("EN DASH (U+2013) x1", result.summary()); //$NON-NLS-1$
+        assertEquals("EN DASH (U+2013) x1", result.keptSummary()); //$NON-NLS-1$
+    }
 }
