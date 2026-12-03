@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import org.junit.Test;
 
@@ -538,12 +539,11 @@ public class ProxyCancellationIT extends ProxyRoutingIT.TwoEdts
         List<CompletableFuture<HttpResponse<String>>> onA = holdTheWholeBudget(session, backendA, PROJECT_A, 100);
         List<CompletableFuture<HttpResponse<String>>> onB = holdTheWholeBudget(session, backendB, PROJECT_B, 200);
 
-        long started = System.nanoTime();
         assertEquals(200, session.sendAsync(PING).get(5, TimeUnit.SECONDS).statusCode());
         assertEmpty202(session.sendAsync(cancellation(100)).get(5, TimeUnit.SECONDS));
         assertEmpty202(onA.get(0).get(5, TimeUnit.SECONDS));
-        assertTrue("served without waiting for the held calls",
-            Duration.ofNanos(System.nanoTime() - started).toMillis() < 3000);
+        assertTrue("served while the held calls still ran", //$NON-NLS-1$
+            Stream.concat(onA.subList(1, onA.size()).stream(), onB.stream()).noneMatch(CompletableFuture::isDone));
 
         endAll(session, onA.subList(1, onA.size()), 101);
         endAll(session, onB, 200);
@@ -567,12 +567,11 @@ public class ProxyCancellationIT extends ProxyRoutingIT.TwoEdts
         assertTrue("the refused call reached no backend", //$NON-NLS-1$
             backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty() && backendB.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$ //$NON-NLS-2$
 
-        long started = System.nanoTime();
         assertEquals(200, session.sendAsync(PING).get(5, TimeUnit.SECONDS).statusCode());
         assertEmpty202(session.sendAsync(cancellation(100)).get(5, TimeUnit.SECONDS));
         assertEmpty202(held.get(0).get(5, TimeUnit.SECONDS));
-        assertTrue("served without waiting for the held calls",
-            Duration.ofNanos(System.nanoTime() - started).toMillis() < 3000);
+        assertTrue("served while the held calls still ran", //$NON-NLS-1$
+            held.subList(1, held.size()).stream().noneMatch(CompletableFuture::isDone));
         endAll(session, held.subList(1, held.size()), 101);
 
         // Each slot came back once: all of them can be taken again.
@@ -762,7 +761,8 @@ public class ProxyCancellationIT extends ProxyRoutingIT.TwoEdts
         assertEquals(200, client.send(echoCall(1, PROJECT_A)).statusCode());
         Backend onA = backendOf(backendA);
         onA.deleteAttemptMillis = 100;
-        onA.deleteRetryMillis = 500;
+        // Twenty attempts' worth: the first attempt's timeout must end inside it for a second one to be sent.
+        onA.deleteRetryMillis = 2000;
         proxy.handler().closeWaitMillis = 1;
         try (FakeBackend.RequestGate held = backendA.holdDeletes())
         {

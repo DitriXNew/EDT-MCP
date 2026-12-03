@@ -126,7 +126,9 @@ public class BackendClientSessionIT
             gate.close();
         }
 
-        assertTrue("closing waited " + elapsedMillis + " ms for the backend's handshake", elapsedMillis < 2000);
+        // Waiting for the held handshake would take its whole timeout, the bound of a DELETE attempt.
+        assertTrue("closing waited " + elapsedMillis + " ms for the backend's handshake", //$NON-NLS-1$ //$NON-NLS-2$
+            elapsedMillis < Backend.DELETE_ATTEMPT_MILLIS / 2);
         assertTrue("the request is refused: " + failed.get(5, TimeUnit.SECONDS),
             failed.get(5, TimeUnit.SECONDS) instanceof Backend.ClientSessionClosedException);
         assertTrue("the call was never sent", fake.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty());
