@@ -97,7 +97,7 @@ public class PayloadMemberSchemaTest
         assertEquals("[\"Use\",\"DontUse\",\"Auto\"]", member(content, "use").get("enum").toString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         JsonObject commands = items(param("modify_metadata", "commands")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertMembers(commands, Set.of("command", "visible", "roles", "group", "after", "before"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertMembers(commands, Set.of("command", "visible", "roles", "group", "after", "before", "mainSection"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
             Set.of("command"), true); //$NON-NLS-1$
         assertMembers(items(member(commands, "roles")), Set.of("role", "visible"), Set.of("role", "visible"), true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
     }
