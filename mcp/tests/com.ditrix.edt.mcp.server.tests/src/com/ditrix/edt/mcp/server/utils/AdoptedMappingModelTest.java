@@ -98,6 +98,8 @@ public class AdoptedMappingModelTest
         assertEquals(snapshot(List.of("Language.English")).refs(), //$NON-NLS-1$
             snapshot(List.of("Язык.english")).refs()); //$NON-NLS-1$
         assertEquals(1, snapshot(List.of("Catalog.елка.Attribute.Код")).refs().size()); //$NON-NLS-1$
+        assertEquals(snapshot(List.of("Configuration")).refs(), snapshot(List //$NON-NLS-1$
+            .of("Конфигурация.Extension")).refs()); //$NON-NLS-1$
     }
 
     @Test
@@ -144,4 +146,86 @@ public class AdoptedMappingModelTest
             object -> "Configuration"); //$NON-NLS-1$
         assertTrue(snapshot.refs().stream().noneMatch(AdoptedMappingPlan.Ref::stateOffered));
     }
+    private static void guard(Runnable check, String value, String next)
+    {
+        RuntimeException failure = assertThrows(RuntimeException.class, check::run);
+        assertTrue(failure.getMessage(), failure.getMessage().contains(value));
+        assertTrue(failure.getMessage(), failure.getMessage().contains(next));
+    }
+
+    @Test
+    public void f2MissingAndClosedProjectNameTheProjectAndRecovery()
+    {
+        guard(() -> AdoptedMappingModel.requireProjectAccess("E", false, false), "E", //$NON-NLS-1$ //$NON-NLS-2$
+            "list_projects"); //$NON-NLS-1$
+        guard(() -> AdoptedMappingModel.requireProjectAccess("E", true, false), "E", //$NON-NLS-1$ //$NON-NLS-2$
+            "Open it"); //$NON-NLS-1$
+        AdoptedMappingModel.requireProjectAccess("E", true, true); //$NON-NLS-1$
+    }
+
+    @Test
+    public void f3ConfigurationExternalAndUnknownKindsAreRefused()
+    {
+        guard(() -> AdoptedMappingModel.requireExtensionKind("E", false, false, false), "E", //$NON-NLS-1$ //$NON-NLS-2$
+            "list_projects"); //$NON-NLS-1$
+        guard(() -> AdoptedMappingModel.requireExtensionKind("E", true, false, true), "E", //$NON-NLS-1$ //$NON-NLS-2$
+            "list_projects"); //$NON-NLS-1$
+        guard(() -> AdoptedMappingModel.requireExtensionKind("E", false, true, true), "E", //$NON-NLS-1$ //$NON-NLS-2$
+            "list_projects"); //$NON-NLS-1$
+        AdoptedMappingModel.requireExtensionKind("E", false, false, true); //$NON-NLS-1$
+    }
+
+    @Test
+    public void f7RuntimeAndDeclaredBasesMustAgreeInBothDirections()
+    {
+        for (String runtime : List.of("A", "B")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String manifest = runtime.equals("A") ? "B" : "A"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            var declared = new ExtensionOriginUtils.DeclaredBase(
+                ExtensionOriginUtils.DeclaredBaseProject.DECLARED, manifest);
+            guard(() -> AdoptedMappingModel.requireBase("relink", runtime, declared, true), runtime, //$NON-NLS-1$
+                "set_extension_base_project"); //$NON-NLS-1$
+            AdoptedMappingModel.requireBase("disable", runtime, declared, true); //$NON-NLS-1$
+        }
+        var unreadable = new ExtensionOriginUtils.DeclaredBase(
+            ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE, null);
+        guard(() -> AdoptedMappingModel.requireBase("relink", "B", unreadable, true), //$NON-NLS-1$ //$NON-NLS-2$
+            "B", "preview again"); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void f8ReservationPendingRestartAndChangedBaseAreRefused()
+    {
+        guard(() -> AdoptedMappingModel.requireStableBase("E", true, false, true), "E", //$NON-NLS-1$ //$NON-NLS-2$
+            "retry"); //$NON-NLS-1$
+        guard(() -> AdoptedMappingModel.requireStableBase("E", false, true, true), "E", //$NON-NLS-1$ //$NON-NLS-2$
+            "retry"); //$NON-NLS-1$
+        guard(() -> AdoptedMappingModel.requireStableBase("E", false, false, false), "E", //$NON-NLS-1$ //$NON-NLS-2$
+            "without confirm"); //$NON-NLS-1$
+        AdoptedMappingModel.requireStableBase("E", false, false, true); //$NON-NLS-1$
+    }
+
+    @Test
+    public void f9AndF14RefuseUnavailableReadinessAndServices()
+    {
+        guard(() -> AdoptedMappingModel.requireReady("E", "building"), "E", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "Retry"); //$NON-NLS-1$
+        guard(() -> AdoptedMappingModel.requireServices("E", false), "E", //$NON-NLS-1$ //$NON-NLS-2$
+            "Retry"); //$NON-NLS-1$
+        AdoptedMappingModel.requireReady("E", null); //$NON-NLS-1$
+        AdoptedMappingModel.requireServices("E", true); //$NON-NLS-1$
+    }
+
+    @Test
+    public void f13DirtyAndUnverifiedEditorsFailClosed()
+    {
+        guard(() -> AdoptedMappingModel.requireSaved("E", new UnsavedModelContexts.Result(List //$NON-NLS-1$
+            .of("E"), null)), //$NON-NLS-1$
+            "E", "Save"); //$NON-NLS-1$ //$NON-NLS-2$
+        guard(() -> AdoptedMappingModel.requireSaved("E", new UnsavedModelContexts.Result(List.of(), //$NON-NLS-1$
+            "E")), //$NON-NLS-1$
+            "E", "Save"); //$NON-NLS-1$ //$NON-NLS-2$
+        AdoptedMappingModel.requireSaved("E", new UnsavedModelContexts.Result(List.of(), null)); //$NON-NLS-1$
+    }
+
 }

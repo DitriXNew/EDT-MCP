@@ -376,4 +376,38 @@ public class SetExtensionObjectMappingToolTest
         JsonObject completed = json(tool.refreshAfterExportAwait(preview(), response, true));
         assertEquals("completed", completed.get("exported").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
     }
+    @Test
+    public void f12OversizedPlanRefusesWithoutWriting()
+    {
+        Fake fake = new Fake();
+        List<Ref> many = new ArrayList<>();
+        for (int i = 0; i <= AdoptedMappingPlan.CHANGE_LIMIT; i++)
+        {
+            many.add(new Ref("Language.L" + i, "Configuration", "Checked", ID, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                true));
+        }
+        fake.refs = many;
+        refusal(new Tool(fake).call(preview()), fake, "5001"); //$NON-NLS-1$
+    }
+
+    @Test
+    public void foreignHashAlsoRefusesAnUnchangedPlan()
+    {
+        Fake fake = new Fake();
+        fake.refs = List.of(new Ref("Language.A", "Configuration", "None", ID, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            true));
+        var params = confirm(fake);
+        params.put("expectedHash", "foreign"); //$NON-NLS-1$ //$NON-NLS-2$
+        refusal(new Tool(fake).call(params), fake, "plan changed"); //$NON-NLS-1$
+    }
+
+    @Test
+    public void preWriteErrorNeverBecomesCommittedAndResourcesAreClosed()
+    {
+        Fake fake = new Fake();
+        fake.failAt = "plan"; //$NON-NLS-1$
+        refusal(new Tool(fake).call(preview()), fake, "Injected plan failure"); //$NON-NLS-1$
+        assertTrue(fake.closed);
+    }
+
 }

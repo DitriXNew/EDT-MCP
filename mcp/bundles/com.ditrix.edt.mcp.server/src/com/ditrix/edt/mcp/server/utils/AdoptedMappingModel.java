@@ -53,34 +53,17 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
     public AdoptedMappingModel(String projectName, String operation, List<String> selectors)
     {
         ProjectContext context = ProjectContext.of(projectName);
-        if (!context.exists())
-        {
-            throw new IllegalArgumentException(ProjectContext.notFoundMessage(projectName));
-        }
         project = context.project();
-        if (!project.isOpen())
-        {
-            throw new IllegalArgumentException("Project '" + projectName //$NON-NLS-1$
-                + "' is closed. Open it in EDT first."); //$NON-NLS-1$
-        }
-        if (ExtensionOriginUtils.isExternalObjectsProject(project)
-            || ExtensionOriginUtils.isClassificationUnknown(project)
-            || !ExtensionOriginUtils.isExtensionProject(project))
-        {
-            throw new IllegalArgumentException("Project '" + projectName //$NON-NLS-1$
-                + "' is not a classified extension. Use list_projects to select an extension project."); //$NON-NLS-1$
-        }
+        requireProjectAccess(projectName, context.exists(), project != null && project.isOpen());
+        requireExtensionKind(projectName, ExtensionOriginUtils.isExternalObjectsProject(project),
+            ExtensionOriginUtils.isClassificationUnknown(project), ExtensionOriginUtils.isExtensionProject(project));
         this.operation = operation;
         this.selectors = List.copyOf(selectors);
         model = BmModelResolver.resolve(project).getModel();
         access = ExtensionServices.adoptedPropertyAccess();
         types = ExtensionServices.propertyTypeProvider();
         version = context.platformVersion();
-        if (model == null || access == null || types == null || version == null)
-        {
-            throw new IllegalStateException("EDT mapping services for '" + projectName //$NON-NLS-1$
-                + "' are unavailable. Retry once EDT has started."); //$NON-NLS-1$
-        }
+        requireServices(projectName, model != null && access != null && types != null && version != null);
         base = ExtensionOriginUtils.resolveBaseProject(project);
         baseModel = base != null && base.exists() && base.isOpen() ? BmModelResolver.resolve(base).getModel() : null;
         restart = ProjectRestartBarrier.prepare(project, base == null ? List.of() : List.of(base.getName()));
@@ -93,32 +76,84 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
 
     public void check()
     {
-        String ready = ProjectStateChecker.strictWriteErrorOrNull(project);
-        if (ready != null)
-        {
-            throw new IllegalStateException("Project '" + project.getName() + "': " //$NON-NLS-1$ //$NON-NLS-2$
-                + ready);
-        }
+        requireReady(project.getName(), ProjectStateChecker.strictWriteErrorOrNull(project));
         List<String> scope = base == null ? List.of(project.getName()) : List.of(project.getName(), base.getName());
-        if (PublicationAdmission.shared().reservedBy(scope) != null || restart.restartPending())
-        {
-            throw new IllegalStateException("A base project change is in progress for '" //$NON-NLS-1$
-                + project.getName()
-                + "'; retry after it ends."); //$NON-NLS-1$
-        }
-        if (!Objects.equals(base, ExtensionOriginUtils.resolveBaseProject(project)))
-        {
-            throw new IllegalStateException("The base changed for '" + project.getName() //$NON-NLS-1$
-                + "'; call without confirm to see the current plan."); //$NON-NLS-1$
-        }
+        requireStableBase(project.getName(), PublicationAdmission.shared().reservedBy(scope) != null,
+            restart.restartPending(), Objects.equals(base, ExtensionOriginUtils.resolveBaseProject(project)));
         if (HostKind.current() == HostKind.WINDOWED)
         {
-            UnsavedModelContexts.Result dirty = UnsavedModelContexts.inspect(List.of(project), ignored -> model);
-            if (!dirty.isVerified() || !dirty.dirtyProjects().isEmpty())
+            try
+            {
+                requireSaved(project.getName(), UnsavedModelContexts.inspect(List.of(project), ignored -> model));
+            }
+            catch (RuntimeException failure)
             {
                 throw new IllegalStateException("Unsaved model edits in '" + project.getName() //$NON-NLS-1$
-                    + "' could not be ruled out. Save its editors in EDT and retry."); //$NON-NLS-1$
+                    + "' could not be ruled out. Save its editors in EDT and retry.", failure); //$NON-NLS-1$
             }
+        }
+    }
+
+    static void requireProjectAccess(String name, boolean exists, boolean open)
+    {
+        if (!exists)
+        {
+            throw new IllegalArgumentException(ProjectContext.notFoundMessage(name));
+        }
+        if (!open)
+        {
+            throw new IllegalArgumentException("Project '" + name //$NON-NLS-1$
+                + "' is closed. Open it in EDT first."); //$NON-NLS-1$
+        }
+    }
+
+    static void requireExtensionKind(String name, boolean external, boolean unknown, boolean extension)
+    {
+        if (external || unknown || !extension)
+        {
+            throw new IllegalArgumentException("Project '" + name //$NON-NLS-1$
+                + "' is not a classified extension. Use list_projects to select an extension project."); //$NON-NLS-1$
+        }
+    }
+
+    static void requireServices(String name, boolean available)
+    {
+        if (!available)
+        {
+            throw new IllegalStateException("EDT mapping services for '" + name //$NON-NLS-1$
+                + "' are unavailable. Retry once EDT has started."); //$NON-NLS-1$
+        }
+    }
+
+    static void requireReady(String name, String refusal)
+    {
+        if (refusal != null)
+        {
+            throw new IllegalStateException("Project '" + name + "': " + refusal //$NON-NLS-1$ //$NON-NLS-2$
+                + ". Retry once EDT is ready."); //$NON-NLS-1$
+        }
+    }
+
+    static void requireStableBase(String name, boolean reserved, boolean pending, boolean sameBase)
+    {
+        if (reserved || pending)
+        {
+            throw new IllegalStateException("A base project change is in progress for '" + name //$NON-NLS-1$
+                + "'; retry after it ends."); //$NON-NLS-1$
+        }
+        if (!sameBase)
+        {
+            throw new IllegalStateException("The base changed for '" + name //$NON-NLS-1$
+                + "'; call without confirm to see the current plan."); //$NON-NLS-1$
+        }
+    }
+
+    static void requireSaved(String name, UnsavedModelContexts.Result dirty)
+    {
+        if (!dirty.isVerified() || !dirty.dirtyProjects().isEmpty())
+        {
+            throw new IllegalStateException("Unsaved model edits in '" + name //$NON-NLS-1$
+                + "' could not be ruled out. Save its editors in EDT and retry."); //$NON-NLS-1$
         }
     }
 
@@ -256,8 +291,10 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
     /** Address resolution is shared with metadata writers, including both dialects and yo fallback. */
     static MdObject resolve(Configuration root, String fqn)
     {
-        return ROOT.equalsIgnoreCase(fqn) ? root
-            : MetadataNodeResolver.resolveAddress(MetadataScope.ofConfiguration(root), fqn, true);
+        MetadataScope scope = MetadataScope.ofConfiguration(root);
+        ConfigurationRoot.Resolution configuration = ConfigurationRoot.resolve(scope, fqn);
+        return configuration == null ? MetadataNodeResolver.resolveAddress(scope, fqn, true)
+            : configuration.node == null ? null : configuration.node.object;
     }
 
     static Snapshot snapshot(Configuration root, List<String> selectors, IMdPropertyTypeProvider types,

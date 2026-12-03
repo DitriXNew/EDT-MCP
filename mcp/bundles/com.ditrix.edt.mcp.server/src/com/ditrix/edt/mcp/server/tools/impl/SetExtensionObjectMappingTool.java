@@ -146,14 +146,22 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
         }
         if (params.containsKey("objectFqns")) //$NON-NLS-1$
         {
-            var array = JsonParser.parseString(params.get("objectFqns")); //$NON-NLS-1$
-            if (!array.isJsonArray() || array.getAsJsonArray().isEmpty()
-                || array.getAsJsonArray().asList().stream().anyMatch(value -> !value.isJsonPrimitive()
-                    || !value.getAsJsonPrimitive().isString() || value.getAsString().isBlank()))
+            try
             {
-                throw new IllegalArgumentException("Invalid objectFqns; use a nonempty array of metadata " //$NON-NLS-1$
-                    + "FQNs, " //$NON-NLS-1$
-                    + "or omit objectFqns to cover all adopted objects."); //$NON-NLS-1$
+                var array = JsonParser.parseString(params.get("objectFqns")); //$NON-NLS-1$
+                if (!array.isJsonArray() || array.getAsJsonArray().isEmpty()
+                    || array.getAsJsonArray().asList().stream().anyMatch(value -> !value.isJsonPrimitive()
+                        || !value.getAsJsonPrimitive().isString() || value.getAsString().isBlank()))
+                {
+                    throw new IllegalArgumentException("Expected nonempty string array"); //$NON-NLS-1$
+                }
+            }
+            catch (RuntimeException failure)
+            {
+                throw new IllegalArgumentException("Invalid objectFqns='" + params //$NON-NLS-1$
+                    .get("objectFqns") //$NON-NLS-1$
+                    + "'. Pass a nonempty array of metadata FQNs, or omit " //$NON-NLS-1$
+                        + "objectFqns for all adopted objects.", failure); //$NON-NLS-1$
             }
         }
         return new Request(project, operation, fqns == null ? List.of() : fqns, confirm, expected, offset, limit);
