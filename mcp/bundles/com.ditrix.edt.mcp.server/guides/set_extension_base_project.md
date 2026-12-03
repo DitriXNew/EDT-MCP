@@ -32,6 +32,8 @@ Nothing is adopted, removed or re-linked, by the preview or by the change. After
 
 ## Fixing differences after the change
 
+For atomic batch relinking, use [set_extension_object_mapping](set_extension_object_mapping.md).
+
 - `missing`: delete the adopted object with `delete_metadata`, or add the same-named object to the new base.
 - `uuidDiffers` while `keepMappingByIds` is true: the platform refuses to apply the extension. `modify_metadata` with `name: "extendedConfigurationObject"` and `state: "Checked"` re-links the object to the new base object, `state: "None"` turns the link off; or set `keepMappingToExtendedConfigurationObjectsByIDs=false` on the configuration root.
 - After a re-link through `modify_metadata`, run `clean_project` on the extension (about 5 seconds) and only then read `get_project_errors` or preview again. The `markers` in the `modify_metadata` answer and `get_project_errors` right after the edit are stale; a `state: "None"` object still shows as `uuidDiffers` in a preview until the extension restarts.

@@ -83,6 +83,8 @@ The `name` must not already exist as a workspace project (the tool rejects dupli
 
 ## Extension root
 
+For existing adopted UUID links, use [set_extension_object_mapping](set_extension_object_mapping.md).
+
 The root of a new extension is the base configuration's root ADOPTED, the way EDT's own
 "New configuration extension" wizard builds it — not a fresh configuration:
 

@@ -384,6 +384,10 @@ public final class InputSchemaCompactor
         keep.put("rename_metadata_object", //$NON-NLS-1$
             asSet("expectedHash", "timeout", "waitSeconds", "textOccurrences")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // Omitting this token authorizes the current form-attribute scope, not the earlier preview.
+        // Omission covers the entire extension; confirmation requires the full-plan token.
+        keep.put("set_extension_object_mapping", //$NON-NLS-1$
+            asSet("objectFqns", "confirm", "expectedHash", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "offset", "limit")); //$NON-NLS-1$ //$NON-NLS-2$
         keep.put("delete_metadata", asSet("expectedHash")); //$NON-NLS-1$ //$NON-NLS-2$
         // An OPTIONAL parameter whose omission widens the blast radius to the whole
         // workspace: without projectName, clean_project rebuilds EVERY EDT project and
