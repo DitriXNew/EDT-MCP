@@ -90,7 +90,7 @@ The root of a new extension is the base configuration's root ADOPTED, the way ED
 
 - it carries the extension block with EDT's property states (`Checked` / `Extended`), and
   none of the properties only a configuration has;
-- it keeps mapping adopted objects to the base by IDs
+- by default it keeps mapping adopted objects to the base by IDs
   (`keepMappingToExtendedConfigurationObjectsByIDs`), which is what makes
   `adopt_metadata_object` link each adopted object to its base object by ID — on a
   platform version above 8.3.14 only: at 8.3.14 or lower EDT maps adopted objects by name
@@ -102,6 +102,11 @@ The root of a new extension is the base configuration's root ADOPTED, the way ED
   window — see Gotchas), and looked for on disk within the same check as the root file:
   `message` names a file that was not seen on disk, and a save of them EDT did not accept
   when a file was not seen or no check could run (they do not change `state`).
+
+`keepMappingToExtendedConfigurationObjectsByIDs` is optional, extension only, default `true`.
+Set it to `false` at creation to map subsequent adoptions by name. Other project kinds reject it.
+The root adopts its default language while EDT builds it; existing links are not retroactively cleared
+by the flag. Use `set_extension_object_mapping` with `operation:"disable"` for those links.
 
 Not replicated: EDT's wizard also creates a default role (named from the prefix in EDT's UI
 language, e.g. `Ext1_DefaultRole`; only over a base whose compatibility mode is above
