@@ -811,7 +811,7 @@ def test_command_interface_adds_an_own_command_to_the_extension_main_section():
                                 "visible": False}])
         assert_ok(combined, "combined main add")
         body = _structured(combined, "combined main add")
-        assert body.get("persisted") is True and body["stored"]["commands"][command]["visible"] is False, body
+        assert body.get("persisted") is True and body["stored"]["commands"][command]["visible"]["common"] is False, body
         # AdjustableBoolean.common defaults to false: <visible/> stores the same value as explicit false.
         disk = read_fixture_file(TESTS_PROJECT_REL, MAIN_CMI)
         assert _cmi_commands(disk, "Placement", "NavigationPanelOrdinary") == [command], disk
