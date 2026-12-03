@@ -5,13 +5,21 @@
  */
 package com.ditrix.edt.mcp.server.utils;
 
-import java.util.UUID;
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 import org.eclipse.emf.ecore.EAttribute;
 import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EcorePackage;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.core.resources.IFile;
@@ -20,6 +28,7 @@ import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.bm.index.emf.IBmEmfIndexManager;
+import com._1c.g5.v8.dt.common.FileUtil;
 import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupportProvider;
 import com._1c.g5.v8.dt.core.model.IModelObjectFactory;
 import com._1c.g5.v8.dt.core.naming.ISymbolicNameService;
@@ -47,6 +56,9 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
     private final boolean extensionProject;
     private Consumer<MdObject> onRootAttached = object -> { };
     private final Set<String> attachedTopFqns = new LinkedHashSet<>();
+    private final PrefixRename rename;
+    private final Map<String, String> rewrittenHashes = new LinkedHashMap<>();
+    private final List<String> writtenFiles = new ArrayList<>();
 
     /**
      * @param destination the configuration the clone is attached to; like EDT's configuration copier, the
@@ -56,6 +68,13 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
     NativeMetadataClone(Injector services, IBmTransaction tx, IBmModel model, Configuration destination,
         MdObject source, String newName)
     {
+        this(services, tx, model, destination, source, newName, PrefixRename.NONE);
+    }
+
+    /** @param rename the prefix swap of a set clone: member names, model strings and {@code .bsl} text */
+    NativeMetadataClone(Injector services, IBmTransaction tx, IBmModel model, Configuration destination,
+        MdObject source, String newName, PrefixRename rename)
+    {
         super(services.getInstance(IV8ProjectManager.class), services.getInstance(IModelObjectFactory.class),
             services.getInstance(IRuntimeVersionSupport.class), services.getInstance(IEditingLanguageManager.class),
             services.getInstance(ITopObjectFqnGenerator.class), services.getInstance(IQualifiedNameProvider.class),
@@ -64,6 +83,7 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
             services.getInstance(ISymbolicNameService.class), tx, model);
         this.source = source;
         this.newName = newName;
+        this.rename = rename == null ? PrefixRename.NONE : rename;
         IV8ProjectManager projects = services.getInstance(IV8ProjectManager.class);
         this.extensionProject = destination != null && projects != null
             && projects.getProject(destination) instanceof IExtensionProject;
@@ -77,6 +97,28 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
             destination, source, newName);
         copier.onRootAttached = onRootAttached;
         return copier;
+    }
+
+    /** A set member's copier: the member keeps {@code newName} and everything inside it follows {@code rename}. */
+    public static NativeMetadataClone create(IBmTransaction tx, IBmModel model, Configuration destination,
+        MdObject source, String newName, Consumer<MdObject> onRootAttached, PrefixRename rename)
+    {
+        NativeMetadataClone copier = new NativeMetadataClone(MdPlugin.getDefault().getInjector(), tx, model,
+            destination, source, newName, rename);
+        copier.onRootAttached = onRootAttached;
+        return copier;
+    }
+
+    /** Hashes of the rewritten {@code .bsl} files by destination project-relative path. */
+    public Map<String, String> rewrittenHashes()
+    {
+        return Collections.unmodifiableMap(rewrittenHashes);
+    }
+
+    /** Destination project-relative paths of every file this copier started to write, in order. */
+    public List<String> writtenFiles()
+    {
+        return List.copyOf(writtenFiles);
     }
 
     /** Whether the destination is an extension project (EDT's {@code extensionProject} copier flag). */
@@ -139,6 +181,15 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
             copyContext.addCreatedName(target.eClass(), newName);
             return newName;
         }
+        if (rename.active() && original != source)
+        {
+            String renamed = rename.name(original.getName());
+            if (renamed != null && !renamed.equals(original.getName()))
+            {
+                copyContext.addCreatedName(target.eClass(), renamed);
+                return renamed;
+            }
+        }
         return super.generateMdCopyName(original, target, parent, reference, copyContext);
     }
 
@@ -158,6 +209,41 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
             return;
         }
         super.copyAttribute(original, from, target, to, parent, reference, copyContext);
+    }
+
+    /** String attributes follow the prefix swap; synonyms and titles are map entries and stay as they are. */
+    @Override
+    protected void copyAttributeValue(EObject original, EAttribute attribute, Object value,
+        EStructuralFeature.Setting setting)
+    {
+        super.copyAttributeValue(original, attribute, renamedValue(attribute, value), setting);
+    }
+
+    private Object renamedValue(EAttribute attribute, Object value)
+    {
+        if (!rename.active() || attribute == null || !renamesStrings(attribute))
+        {
+            return value;
+        }
+        if (value instanceof String text)
+        {
+            return rename.text(text);
+        }
+        if (value instanceof List<?> items && !items.isEmpty() && items.stream().allMatch(String.class::isInstance))
+        {
+            List<Object> result = new ArrayList<>(items.size());
+            items.forEach(item -> result.add(rename.text((String)item)));
+            return result;
+        }
+        return value;
+    }
+
+    /** Whether a string attribute belongs to the set rename: model strings, not names (hooked) or map entries. */
+    static boolean renamesStrings(EAttribute attribute)
+    {
+        return attribute.getEAttributeType() == EcorePackage.Literals.ESTRING
+            && attribute != MdClassPackage.Literals.MD_OBJECT__NAME
+            && attribute.getEContainingClass().getInstanceClass() != java.util.Map.Entry.class;
     }
 
     // EDT's ConfigurationAwareModelObjectCopier drops the extension block and objectBelonging only outside an
@@ -187,6 +273,25 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
         {
             throw new IllegalStateException("Clone would overwrite '" + targetFile.getProjectRelativePath()
                 + "'. Inspect the destination files and choose an unused name.");
+        }
+        String path = targetFile.getProjectRelativePath().toPortableString();
+        writtenFiles.add(path);
+        if (rename.active() && "bsl".equalsIgnoreCase(targetFile.getFileExtension()) && sourceFile.exists())
+        {
+            // EDT's own copy only logs a failure; a half-rewritten module must stop the clone instead.
+            try (InputStream input = sourceFile.getContents(true))
+            {
+                byte[] bytes = rename.rewriteUtf8(input.readAllBytes());
+                FileUtil.createParentFolders(targetFile);
+                targetFile.create(new ByteArrayInputStream(bytes), true, null);
+                rewrittenHashes.put(path, MetadataClonePlan.bytesHash(bytes));
+            }
+            catch (Exception e)
+            {
+                throw new IllegalStateException("Cannot rewrite '" + path + "': " + e.getMessage()
+                    + ". Inspect the destination files before retrying.", e);
+            }
+            return;
         }
         super.copyResource(sourceFile, targetFile);
     }
