@@ -312,8 +312,10 @@ def _require_doc_type_check():
         if not isinstance(data, dict) or data.get("success") is not True:
             raise E2EAssertion("project_checks returned no check registry: %s" % data)
         rows, count = data.get("checks"), data.get("total")
-        if (not isinstance(rows, list) or not rows or type(count) is not int or count <= 0
-                or data.get("returned") != len(rows) or data.get("offset") != offset
+        if (not isinstance(rows, list) or type(count) is not int or count < 0
+                or type(data.get("returned")) is not int or data["returned"] != len(rows)
+                or type(data.get("offset")) is not int or data["offset"] != offset
+                or (not rows and count != 0)
                 or offset + len(rows) > count or (total is not None and total != count)):
             raise E2EAssertion("project_checks returned an incomplete/inconsistent registry page: %s" % data)
         if any(not isinstance(row, dict) or not isinstance(row.get("checkId"), str) or not row["checkId"]
