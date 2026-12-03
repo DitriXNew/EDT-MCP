@@ -168,8 +168,10 @@ Over HTTP at most 104 tool calls have an answer outstanding at once - the runnin
 delivery thread for each of those 104, so a client that does not read holds up no other
 client's answer. If EDT cannot create a thread for an answer, it closes that connection without a response
 instead of writing it from a thread that serves other requests. Over stdio what ends a call off its worker -
-a cancellation, a UI signal - is delivered in turn on a thread of that connection, and none is dropped: while
-128 of them wait for a client that does not read, that connection starts no new call.
+a cancellation, a UI signal, a call that could not be started - is delivered in turn on a thread of that
+connection, and none is dropped: while 128 of them wait for a client that does not read, that connection starts no
+new call. A call's result is not one of them: the call's own worker writes it, and waits while the client does not
+read.
 The proxy answers a cancellation and `ping` at once too. Its own rules are stated once, in its README: the
 [budgets, and the answer to a call past one, and what closing a session ends](../proxy/README.md#other-mcp-methods),
 [its `--timeout` against EDT's own deadline for an answer](../proxy/README.md#configuration), the answer to a call

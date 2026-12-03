@@ -1047,7 +1047,8 @@ public class McpServer
      * For {@link #deliveries} and {@link #deliveryCloser} that queue is the most that can be outstanding: every task
      * belongs to an HTTP call that holds one of the places until its delivery, or its close, has run. The calls of
      * an IPC connection hold no place and are not delivered here: the connection has a pool of its own, whose queue
-     * takes every outcome and whose reader holds new calls instead
+     * takes every outcome selected off a call's worker (a result is written by the worker itself) and whose reader
+     * holds new calls instead
      * ({@link com.ditrix.edt.mcp.server.transport.IpcConnection#UNDELIVERED_OUTCOMES}).
      *
      * @param threads how many tasks run at once
