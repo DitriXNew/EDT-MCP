@@ -27,7 +27,9 @@ import com.google.gson.JsonObject;
 /**
  * What the proxy tells an agent when a forwarded call fails. Before the call is handed to its EDT nothing ran and
  * repeating it is safe; after that its outcome is unknown, and a text that invites a retry would have the agent
- * repeat a write that may have happened. The proxy runs with a one-second timeout for forwarded calls.
+ * repeat a write that may have happened. A test whose EDT is meant not to answer in time restarts the proxy with a
+ * one-second timeout for forwarded calls ({@link #timeOutForwardedCallsAfterOneSecond}); the others keep the fixture's,
+ * which no answer of theirs comes near.
  */
 public class ProxyOutcomeUnknownIT
 {
@@ -45,6 +47,15 @@ public class ProxyOutcomeUnknownIT
     public void setUp() throws Exception
     {
         backend = FakeBackend.startedWithOwnSessions(0, PROJECT);
+        proxy = new ProxyRoutingIT.ProxyFixture(backend.getPort(), backend.getPort());
+        proxy.start();
+        handler = proxy.handler();
+    }
+
+    /** Restarts the proxy with a one-second timeout for forwarded calls, for a test whose EDT does not answer in time. */
+    private void timeOutForwardedCallsAfterOneSecond()
+    {
+        proxy.stop();
         int port = backend.getPort();
         proxy = new ProxyRoutingIT.ProxyFixture(ProxyConfig.parse(new String[] {
             "--port", "0", "--scan", port + "-" + port, "--refresh", "3600", "--timeout", "1" }, Map.of())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
@@ -65,6 +76,7 @@ public class ProxyOutcomeUnknownIT
     @Test
     public void aCallItsEdtDoesNotAnswerInTimeIsReportedAsOutcomeUnknownAndTheEdtIsNotRescanned()
     {
+        timeOutForwardedCallsAfterOneSecond();
         String session = RecordingExchange.openSession(handler);
         int scans = backend.listProjectsCount();
         // The backend takes the call and stays silent far longer than the proxy waits.
@@ -108,6 +120,7 @@ public class ProxyOutcomeUnknownIT
     @Test
     public void anOutcomeUnknownTextNamesTheWorkspaceWhoseHistoryHoldsTheCall()
     {
+        timeOutForwardedCallsAfterOneSecond();
         // Through the proxy get_mcp_history goes to whichever EDT its workspacePath selects, so the text must name it.
         backend.setWorkspacePath(WORKSPACE);
         proxy.registry().refresh();
@@ -142,22 +155,25 @@ public class ProxyOutcomeUnknownIT
     @Test
     public void aProjectListingItsEdtDoesNotAnswerInTimeNamesThatEdtAndRescansNothing()
     {
+        timeOutForwardedCallsAfterOneSecond();
         String session = RecordingExchange.openSession(handler);
-        // Longer than the proxy's one-second wait, shorter than the scan's: a busy EDT.
-        backend.setListProjectsDelayMillis(3_000);
         int scans = proxy.registry().scanCount();
+        // A busy EDT: it answers its health probe, and lists its projects only once the test is over.
+        try (FakeBackend.RequestGate busy = backend.holdListings())
+        {
+            RecordingExchange listing = RecordingExchange.post(session,
+                McpTestClient.toolCallRequest("61", ProjectRouter.TOOL_LIST_PROJECTS, null)).handledBy(handler); //$NON-NLS-1$
 
-        RecordingExchange listing = RecordingExchange.post(session,
-            McpTestClient.toolCallRequest("61", ProjectRouter.TOOL_LIST_PROJECTS, null)).handledBy(handler); //$NON-NLS-1$
-
-        String answer = McpTestClient.errorText(Json.parseObject(listing.body()));
-        assertTrue(answer, answer.contains(Backend.label(backend.getPort()) + " " + McpWire.UNANSWERED_PROJECT_LISTING)); //$NON-NLS-1$
-        assertEquals("a busy EDT is not a dead one: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
+            String answer = McpTestClient.errorText(Json.parseObject(listing.body()));
+            assertTrue(answer, answer.contains(Backend.label(backend.getPort()) + " " + McpWire.UNANSWERED_PROJECT_LISTING)); //$NON-NLS-1$
+            assertEquals("a busy EDT is not a dead one: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
+        }
     }
 
     @Test
     public void aToolListItsEdtDoesNotAnswerInTimeRescansNothing()
     {
+        timeOutForwardedCallsAfterOneSecond();
         String session = RecordingExchange.openSession(handler);
         int scans = proxy.registry().scanCount();
         try (FakeBackend.RequestGate held = backend.pauseNextRequest())
