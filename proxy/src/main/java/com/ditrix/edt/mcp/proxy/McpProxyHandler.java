@@ -1350,8 +1350,8 @@ public final class McpProxyHandler implements HttpHandler
         }
         catch (InterruptedException e)
         {
-            // Interrupted before the request was handed to the backend - a handshake, the workspace check: the proxy
-            // is stopping (ProxyServer.stop), and nothing ran. Once handed over, an interrupt is an
+            // Interrupted before the request was handed to the backend - a handshake, the workspace check, or before
+            // the send: the proxy is stopping (ProxyServer.stop), and nothing ran. Once handed over, an interrupt is an
             // OutcomeUnknownException instead.
             Thread.currentThread().interrupt();
             answerOnce(call, true, () -> writeBackendFailure(exchange,

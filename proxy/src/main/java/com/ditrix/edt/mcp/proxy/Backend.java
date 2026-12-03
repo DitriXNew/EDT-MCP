@@ -1304,6 +1304,12 @@ public final class Backend
             {
                 owner.requireOpen(client);
             }
+            if (Thread.currentThread().isInterrupted())
+            {
+                // The proxy stops before the request went out. The JDK's client would send nothing either, but its
+                // InterruptedException reads as a wait given up on: outcome unknown. The interrupt stays set.
+                throw new InterruptedException(PROXY_STOPPING);
+            }
             if (dispatch != null)
             {
                 dispatch.sending(session);

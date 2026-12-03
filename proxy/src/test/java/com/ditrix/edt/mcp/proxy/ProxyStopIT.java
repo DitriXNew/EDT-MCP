@@ -476,6 +476,40 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
             proxy.registry().live().stream().map(Backend::getPort).toList());
     }
 
+    /**
+     * A listing the stop catches after its EDT's session was in hand but before it went out is not sent: the JDK's
+     * client sends nothing on an interrupted thread, so this is the stop - nothing ran - and not a wait given up on,
+     * and the EDT is not told to cancel a listing it never got.
+     */
+    @Test
+    public void aListingTheStopCatchesBeforeItWentOutIsNeitherSentNorCancelled() throws Exception
+    {
+        Backend edt = proxy.registry().live().stream().filter(each -> each.getPort() == backendB.getPort()).findFirst()
+            .orElseThrow();
+        int listed = backendB.listProjectsCount();
+        Exception thrown = null;
+        boolean interrupted;
+        Thread.currentThread().interrupt();
+        try
+        {
+            edt.listProjects(-1, null);
+        }
+        catch (InterruptedException | java.io.IOException e)
+        {
+            thrown = e;
+        }
+        finally
+        {
+            interrupted = Thread.interrupted();
+        }
+
+        assertTrue("the interrupt stays set for whoever owns the thread", interrupted); //$NON-NLS-1$
+        assertTrue("the stop, before anything went out: " + thrown, thrown instanceof InterruptedException); //$NON-NLS-1$
+        FakeBackend.notificationsDone(List.of(edt));
+        assertEquals("never sent", listed, backendB.listProjectsCount()); //$NON-NLS-1$
+        assertTrue("nor cancelled", backendB.cancellations().isEmpty()); //$NON-NLS-1$
+    }
+
     @Test
     public void aProjectListingTheProxyStopsUnderBeforeItsFirstEdtAnsweredTheHandshakeNamesEveryEdt() throws Exception
     {
