@@ -33,9 +33,9 @@ public class TemplateContentMigrationTest
 
             ToolSettingsService.ensureMigratedForTest(store);
 
-            assertEquals(Set.of("owner_disabled", TOOL, "import_existing_project", "set_extension_base_project"), disabled(store));
+            assertEquals(Set.of("owner_disabled", TOOL, "import_existing_project", "set_extension_base_project", "clone_metadata_set"), disabled(store));
             assertEquals(preset.getId(), store.getString(PreferenceConstants.PREF_TOOL_PRESET_ID));
-            assertEquals(27, store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
+            assertEquals(28, store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
             assertEquals(List.of(PreferenceConstants.PREF_DISABLED_TOOLS,
                 PreferenceConstants.PREF_TOOL_PREFS_MIGRATION), writes);
 
@@ -60,7 +60,7 @@ public class TemplateContentMigrationTest
             ToolSettingsService.ensureMigratedForTest(explicitlyDisabled);
             assertEquals(preset, Set.of("owner_disabled", "modify_metadata", TOOL), disabled(explicitlyDisabled));
             assertEquals(preset, explicitlyDisabled.getString(PreferenceConstants.PREF_TOOL_PRESET_ID));
-            assertEquals(27, explicitlyDisabled.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
+            assertEquals(28, explicitlyDisabled.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
         }
         assertFalse(ToolPreset.DEVELOPMENT.getDisabledTools().contains(TOOL));
         assertFalse(ToolPreset.ALL_TOOLS.getDisabledTools().contains(TOOL));

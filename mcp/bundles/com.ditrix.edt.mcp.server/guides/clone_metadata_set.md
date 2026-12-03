@@ -1,0 +1,59 @@
+Clone a set of top objects (Catalog, Document, Report, DataProcessor, Constant, Enum, InformationRegister, ScheduledJob, non-global CommonModule, Role, CommonForm, ExchangePlan, CommonTemplate, CommonCommand, FunctionalOption, CommonPicture) from one configuration or extension project into ANOTHER one, in one operation, optionally swapping a name prefix (for example `Old_` to `New_`). It replaces export to XML, an external prefix-replacing script and import. Call it once WITHOUT `confirm` to preview the plan, then again with `confirm=true` and `expectedHash`. For one object, or a clone inside one project, use `clone_metadata_object`.
+
+## Why not clone_metadata_object per object
+
+EDT's native paste copies one object at a time and keeps a link between two copied objects pointing at the source (or at a same-named object that does not exist yet), and two objects that reference each other cannot be cloned one by one at all. This tool copies every member with EDT's copier, then retargets the links between the members to their clones and checks that no link or string still points at the source. Only the extension's own objects of a source extension are cloned; adopted objects, external-objects projects, global common modules and nested members are refused.
+
+## Parameters
+
+- **projectName**, **targetProjectName** (required): the source and a DIFFERENT destination project.
+- **fqns** (required): 1..100 top object FQNs. The TYPE token may be Russian or English; the name is the programmatic identifier, not a synonym. List candidates with `get_metadata_objects`.
+- **fromPrefix**, **toPrefix**: both or neither. Without them the objects keep their names (a plain set clone).
+- **confirm**, **expectedHash**: preview and apply; `expectedHash` is the preview's `contentHash`.
+
+```json
+{"projectName":"Source","targetProjectName":"NewExtension","fqns":["Catalog.Old_Items","CommonModule.Old_Utils","Role.Old_Users"],"fromPrefix":"Old_","toPrefix":"New_"}
+```
+
+## The rewrite rule
+
+A token is a run of letters, digits and underscores. EVERY token that starts with `fromPrefix` (compared without case, so Cyrillic works) is rewritten to start with `toPrefix`, in:
+
+- the names of the objects and of their members (attributes, tabular sections, dimensions, resources, forms, templates, commands, enum values, predefined items);
+- BSL module text (object, manager, form, command and common modules), including string literals, query texts and comments;
+- model strings of the objects: form item and attribute names, event handlers, data paths, dynamic list queries, `ScheduledJob.methodName`, RLS texts of roles.
+
+It is the same replacement an external script does, so it also renames a method, a variable or an attribute of a BORROWED object that merely carries the prefix. A token inside a longer word is not touched. A name without the prefix keeps its name.
+
+NOT rewritten: synonyms, titles and tooltips, spreadsheet templates (`.mxlx`), data composition schemas (`.dcs`, which are refused for a clone into another project anyway), help pages (`.html`), binary files, the command interface (`.cmi`). The picture files of a CommonPicture are copied through the model and only their presence is verified.
+
+## The preview
+
+`action: "preview"` and:
+
+- `objects[]`: `sourceFqn` and the `fqn` that will be created, `renamed`;
+- `renames`: counters of what the swap changes (`memberNames`, `modelStrings`, `moduleFiles`, `moduleTokens`);
+- `moduleRewrites[]`: each source module file with its replacement count;
+- `unmatchedPrefixedNames[]` (first 50, then `unmatchedTruncated:true`): prefixed tokens in text that are NOT the name of an object or member of the set - `name`, `newName`, `file`, `line`. Each must exist in the destination under the new name: it is an attribute added to a borrowed object, a method of another module, or an object you forgot. Read this list before confirming;
+- `contentHash`, `warning`.
+
+The preview writes and reserves nothing. The hash covers the members, the destination, the prefixes and the exact rewritten bytes; it is checked again inside the write.
+
+## Order of work
+
+1. Every object the set references (types, owners, register records, forms, rights rows) must exist in the destination, or be in the set. If not, the preview is refused with `missingReferences[]` and `addToSet[]`: source objects with the prefix that belong to the set - add them to `fqns` and preview again.
+2. For an extension destination, FIRST adopt the base objects the set references with `adopt_metadata_object`, THEN clone the set. In a configuration, create the missing ones first.
+3. Preview, read `unmatchedPrefixedNames`, confirm.
+
+Other refusals, all before any write: a new name that is taken in the destination or its base (or is a session parameter for a functional option), two members that would get the same name, a vendor-supported destination, an invalid prefix, more than 100 objects.
+
+## Apply, result and recovery
+
+The apply is one BM transaction on the destination; files (modules, templates) are written inside it and are not rolled back with it. The result has `action:"cloned"`, `objects[]`, `resources[]` (each `verified` after export; a rewritten module has `rewritten:true` and its hash is that of the rewritten text) and `persisted:true` only after the export barrier, file checks and the `Configuration.mdo` registration check. The markers of the written objects are reported like for other metadata writers (`markersIncomplete`, `markerCount`, `markers`): errors there usually mean an entry of `unmatchedPrefixedNames`.
+
+A failure carries `fqns` and one flag:
+
+- `mutationCommitted:true`: the model change is in, export or verification failed. Run `resync_to_disk`, or remove the set with `delete_metadata` on each FQN.
+- `mutationOutcomeUnknown:true`: BM may have rolled back but files may remain; `writtenFiles` lists them. Inspect `get_metadata_objects` and the project files, remove stray folders, and do NOT repeat `confirm`.
+
+Incoming relations of the sources (subsystems, other roles, exchange plans) stay in the source project: look them up with `find_references` and add the clones with `modify_metadata`. Run `get_project_errors` on the destination afterwards.

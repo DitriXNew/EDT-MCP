@@ -50,6 +50,7 @@ public final class ToolAnnotationClassifier
      */
     private static final Set<String> DESTRUCTIVE_TOOLS = Set.of(
         "clone_metadata_object",
+        "clone_metadata_set",
         "delete_metadata", //$NON-NLS-1$
         "update_database", //$NON-NLS-1$
         "infobase_sessions",

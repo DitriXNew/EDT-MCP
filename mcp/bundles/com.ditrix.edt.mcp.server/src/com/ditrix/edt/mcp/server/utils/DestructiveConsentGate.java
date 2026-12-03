@@ -160,6 +160,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         // Profiling exchange has its own write permission; the read tool never asks.
         "manage_profiling_results",
         "clone_metadata_object",
+        "clone_metadata_set",
         "delete_metadata", //$NON-NLS-1$
         "rename_metadata_object", //$NON-NLS-1$
         "delete_project", //$NON-NLS-1$

@@ -307,7 +307,7 @@ public class DestructiveConsentGateTest
     public void gatedToolsAreTheFrozenSet()
     {
         assertEquals("GATED_TOOLS must be exactly the frozen set", //$NON-NLS-1$
-            Set.of("clone_metadata_object", "delete_metadata", "rename_metadata_object", "delete_project", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Set.of("clone_metadata_object", "clone_metadata_set", "delete_metadata", "rename_metadata_object", "delete_project", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 "delete_infobase", "update_database", "infobase_sessions", "infobase_extensions", "standalone_server", "modify_metadata", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 "dcs", "git", "business_process_route_map", "project_checks", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 "merge_rules", "evaluate_expression", "manage_profiling_results", "manage_tech_log", //$NON-NLS-1$ //$NON-NLS-2$
