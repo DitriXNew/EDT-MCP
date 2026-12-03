@@ -239,7 +239,7 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
     }
 
     /** Whether a string attribute belongs to the set rename: model strings, not names (hooked) or map entries. */
-    static boolean renamesStrings(EAttribute attribute)
+    public static boolean renamesStrings(EAttribute attribute)
     {
         return attribute.getEAttributeType() == EcorePackage.Literals.ESTRING
             && attribute != MdClassPackage.Literals.MD_OBJECT__NAME

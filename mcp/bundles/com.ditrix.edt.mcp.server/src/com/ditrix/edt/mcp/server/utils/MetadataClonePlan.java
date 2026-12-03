@@ -45,6 +45,7 @@ import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonCommand;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
+import com._1c.g5.v8.dt.metadata.mdclass.CommonPicture;
 import com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.InformationRegister;
@@ -1171,6 +1172,10 @@ public final class MetadataClonePlan
             {
                 addFile(result, entry.getKey() + "@file", fs.getFile(node));
             }
+            if (entry.getKey().isEmpty() && node instanceof CommonPicture)
+            {
+                addPictureContent(result, fs.getFile(node), source);
+            }
             if (node instanceof FormPicture && PictureExtension.getType(node) != null)
             {
                 IFile file = fs.getFile(node);
@@ -1203,6 +1208,33 @@ public final class MetadataClonePlan
             }
         }
         return result;
+    }
+
+    /** Marker in a resource key of a picture content file: it is exported by EDT, not copied byte for byte. */
+    public static final String PICTURE_CONTENT_KEY = "@pictureContent:"; //$NON-NLS-1$
+
+    /** The files that hold a common picture's content next to its {@code .mdo}: variants zip or one image. */
+    static final List<String> PICTURE_CONTENT_FILES = List.of("Picture.zip", "Picture.png", "Picture.svg"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    /**
+     * A common picture's content lives in a file beside its {@code .mdo} that is not an external property of the
+     * model. EDT's copier moves the content through the model and the export writes it, so no copy call is made:
+     * the source files that exist are inventoried, and every candidate destination path is planned.
+     */
+    private static void addPictureContent(Map<String, IFile> files, IFile root, boolean source)
+    {
+        if (root == null || root.getParent() == null)
+        {
+            return;
+        }
+        for (String name : PICTURE_CONTENT_FILES)
+        {
+            IFile file = root.getParent().getFile(new org.eclipse.core.runtime.Path(name));
+            if (!source || file.exists())
+            {
+                files.put(PICTURE_CONTENT_KEY + name, file);
+            }
+        }
     }
 
     private static IFile externalFile(EObject owner, EReference ref, IProjectFileSystemSupport fs)
