@@ -165,6 +165,26 @@ public class CommandInterfaceSectionTest
         assertTrue(after.mainSection().isEmpty());
     }
 
+    @Test
+    public void testMainSectionStoredPlacementMarkerEscapesTheCommandAndDoesNotInventProvenance()
+    {
+        CommandInterfaceSection main = mainSection();
+        String before = main.render(null, false);
+        String old = section.render(null, false)
+            .replace("Subsystem.Sales", "Configuration"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(old.replace("Configuration.CommandInterface", //$NON-NLS-1$
+            "Configuration.MainSectionCommandInterface"), before); //$NON-NLS-1$
+        Item escaped = new Item("CommonCommand.Pipe|Line\nNext", null, new Object(), //$NON-NLS-1$
+            new Visibility(true, Collections.emptyMap()), false, false, true);
+        ordinary.items.add(escaped);
+        main.mainSectionPlacements.add(escaped);
+        String rendered = main.render(null, false);
+        assertTrue(rendered, rendered.contains("main-section placement")); //$NON-NLS-1$
+        assertTrue(rendered, rendered.contains(MarkdownUtils.escapeForTable(escaped.fqn())));
+        assertTrue(rendered, rendered.contains("automatically listed command remains")); //$NON-NLS-1$
+        assertFalse(rendered.contains("added explicitly")); //$NON-NLS-1$
+    }
+
     private CommandInterfaceSection mainSection()
     {
         CommandInterfaceSection main = new CommandInterfaceSection("Configuration", //$NON-NLS-1$

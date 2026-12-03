@@ -1168,6 +1168,12 @@ public final class CommandInterfaceSection
         {
             sb.append("> ").append(note).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        if (!mainSectionPlacements.isEmpty())
+        {
+            sb.append("Stored main-section placement can be removed with mainSection:'remove'; this also " //$NON-NLS-1$
+                + "clears that command's visibility/order overrides. Without included subsystems, an " //$NON-NLS-1$
+                + "automatically listed command remains in the section.\n\n"); //$NON-NLS-1$
+        }
         List<Item> unresolved = new ArrayList<>();
         for (Group group : groups)
         {
@@ -1237,9 +1243,13 @@ public final class CommandInterfaceSection
         return String.join(", ", parts); //$NON-NLS-1$
     }
 
-    private static String customizedCell(Item item)
+    private String customizedCell(Item item)
     {
         List<String> parts = new ArrayList<>();
+        if (mainSectionPlacements.contains(item))
+        {
+            parts.add("main-section placement"); //$NON-NLS-1$
+        }
         if (item.groupCustomized)
         {
             parts.add("placement"); //$NON-NLS-1$
