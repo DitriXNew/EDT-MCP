@@ -109,6 +109,31 @@ public class CommandInterfaceStaleViewTest
     }
 
     @Test
+    public void testAViewMatchingTheLastOrderFragmentIsWritten()
+    {
+        items(derivedTools, archive, print, export);
+        viewOrder(derivedTools, archive, print, export);
+        CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
+        storeOrder(stored, toolsGroup, print, export, archive);
+        storeOrder(stored, toolsGroup, archive, print, export);
+
+        assertNull(CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+    }
+
+    @Test
+    public void testAViewMatchingOnlyTheFirstOrderFragmentIsRefused()
+    {
+        items(derivedTools, print, export, archive);
+        viewOrder(derivedTools, print, export, archive);
+        CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
+        storeOrder(stored, toolsGroup, print, export, archive);
+        storeOrder(stored, toolsGroup, archive, print, export);
+
+        assertEquals(staleView("the order of " + TOOLS), //$NON-NLS-1$
+            CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+    }
+
+    @Test
     public void testASectionThatStoresNothingAgreesWithAnUncustomizedView()
     {
         items(derivedTools, print, export, archive);

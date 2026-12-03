@@ -36,8 +36,11 @@ import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceReference;
 
 import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.bm.core.BmObject;
 import com._1c.g5.v8.dt.cmi.model.CmiFactory;
 import com._1c.g5.v8.dt.cmi.model.CommandInterface;
+import com._1c.g5.v8.dt.cmi.model.CommandsOrderFragment;
+import com._1c.g5.v8.dt.cmi.model.CommandsPlacementFragment;
 import com._1c.g5.v8.dt.cmi.model.CommandsVisibilityFragment;
 import com._1c.g5.v8.dt.cmi.model.util.CmiModelUtil;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
@@ -173,6 +176,76 @@ public class CommandInterfaceMainSectionVisibilityTest
         assertTrue(loaded.getCommandsVisibility().getVisibilityFragments().get(0).getVisible().isCommon());
     }
 
+    @Test
+    public void testRegroupClearsEveryOccurrenceWithDefaultPlacementFirst() throws Exception
+    {
+        assertRegroupClearsAllFragments(true);
+    }
+
+    @Test
+    public void testRegroupToAutomaticDefaultClearsEveryOccurrence() throws Exception
+    {
+        config.getSubsystems().clear();
+        assertRegroupClearsAllFragments(false);
+    }
+
+    private void assertRegroupClearsAllFragments(boolean managed) throws Exception
+    {
+        // Native tasks compare BM ids, including the shared -1 of detached factory objects.
+        setBmId(command, 101L);
+        setBmId(tools, 102L);
+        setBmId(navigation, 103L);
+        apply(section(false), "{command:'CommonCommand.A',mainSection:'add',visible:false}"); //$NON-NLS-1$
+        CommonCommand other = MdClassFactory.eINSTANCE.createCommonCommand();
+        setBmId(other, 104L);
+        other.setName("B"); //$NON-NLS-1$
+        other.setGroup(tools);
+        config.getCommonCommands().add(other);
+        ci.getCommandsPlacement().getPlacementFragments().get(0).getCommands().add(other);
+        CommandsPlacementFragment later = CmiFactory.eINSTANCE.createCommandsPlacementFragment();
+        later.setGroup(navigation);
+        later.getCommands().add(command);
+        later.getCommands().add(other);
+        ci.getCommandsPlacement().getPlacementFragments().add(later);
+        for (CommandGroup group : Arrays.asList(tools, tools, navigation, navigation))
+        {
+            if (ci.getCommandsOrder() == null)
+            {
+                ci.setCommandsOrder(CmiFactory.eINSTANCE.createCommandsOrder());
+            }
+            CommandsOrderFragment order = CmiFactory.eINSTANCE.createCommandsOrderFragment();
+            order.setGroup(group);
+            order.getCommands().addAll(Arrays.asList(command, other));
+            ci.getCommandsOrder().getOrderFragments().add(order);
+        }
+        CommandInterfaceSection section = section(true);
+        // The later placement makes Navigation the effective source group.
+        Item item = section.groups().get(0).items.remove(0);
+        section.groups().get(1).items.add(item);
+
+        try (AutoCloseable service = configurationService())
+        {
+            apply(section, "{command:'CommonCommand.A',group:'CommandGroup.Tools'}"); //$NON-NLS-1$
+        }
+
+        for (CommandInterface stored : Arrays.asList(ci, roundTrip()))
+        {
+            assertEquals(2, stored.getCommandsPlacement().getPlacementFragments().size());
+            List<CommonCommand> target = managed ? Arrays.asList(other, command) : Collections.singletonList(other);
+            assertEquals(target, stored.getCommandsPlacement().getPlacementFragments().get(0).getCommands());
+            assertEquals(Collections.singletonList(other),
+                stored.getCommandsPlacement().getPlacementFragments().get(1).getCommands());
+            assertEquals(4, stored.getCommandsOrder().getOrderFragments().size());
+            for (CommandsOrderFragment order : stored.getCommandsOrder().getOrderFragments())
+            {
+                List<CommonCommand> expected = order.getGroup() == tools
+                    ? Arrays.asList(other, command) : Collections.singletonList(other);
+                assertEquals(expected, order.getCommands());
+            }
+            assertFalse(visible(stored).isCommon());
+        }
+    }
+
     private CommandInterfaceSection section(boolean present)
     {
         Group group = new Group("CommandGroup.Tools", null, Panel.ACTIONS, true, tools, false); //$NON-NLS-1$
@@ -289,5 +362,14 @@ public class CommandInterfaceMainSectionVisibilityTest
     private static <T> T proxy(Class<T> type, InvocationHandler handler)
     {
         return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, handler));
+    }
+
+    private static void setBmId(Object object, long id) throws Exception
+    {
+        ClassLoader loader = BmObject.class.getClassLoader();
+        Class<?> accessType = loader.loadClass("com._1c.g5.v8.bm.core.internal.IBmObjectAccess"); //$NON-NLS-1$
+        Class<?> secrets = loader.loadClass("com._1c.g5.v8.bm.core.internal.BmSecrets"); //$NON-NLS-1$
+        Object access = secrets.getMethod("getBmObjectAccess").invoke(null); //$NON-NLS-1$
+        accessType.getMethod("bmSetId", BmObject.class, long.class).invoke(access, object, id); //$NON-NLS-1$
     }
 }

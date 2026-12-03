@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
+import java.util.List;
 
 import com._1c.g5.v8.dt.cmi.model.CmiFactory;
 import com._1c.g5.v8.dt.cmi.model.CommandInterface;
@@ -18,7 +19,7 @@ import com._1c.g5.v8.dt.cmi.model.util.CommandInterfaceUtil;
 import com._1c.g5.v8.dt.mcore.Command;
 import com._1c.g5.v8.dt.mcore.CommandGroup;
 
-/** EDT main-section membership operations over exported model types. Call only inside a BM write. */
+/** Main-section membership and shared fragment edits over exported model types. Call only inside a BM write. */
 public final class CommandInterfaceMainSectionAddition
 {
     private CommandInterfaceMainSectionAddition()
@@ -30,26 +31,11 @@ public final class CommandInterfaceMainSectionAddition
     public static void add(CommandInterface ci, Command command)
     {
         CommandGroup group = CommandInterfaceUtil.getRealCommandGroup(CmiModelUtil.getDefaultCommandGroup(command));
-        CommandGroup oldGroup = group;
+        clearPlacement(ci, command);
         if (ci.getCommandsPlacement() == null)
         {
             ci.setCommandsPlacement(CmiFactory.eINSTANCE.createCommandsPlacement());
         }
-        for (CommandsPlacementFragment fragment :
-                new ArrayList<>(ci.getCommandsPlacement().getPlacementFragments()))
-        {
-            if (fragment.getCommands().stream().anyMatch(c -> CommandInterfaceSupport.sameObject(c, command)))
-            {
-                oldGroup = fragment.getGroup();
-                fragment.getCommands().removeIf(c -> CommandInterfaceSupport.sameObject(c, command));
-                if (fragment.getCommands().isEmpty())
-                {
-                    ci.getCommandsPlacement().getPlacementFragments().remove(fragment);
-                }
-                break;
-            }
-        }
-        removeOrder(ci, command, oldGroup);
         CommandsPlacementFragment target = null;
         for (CommandsPlacementFragment fragment : ci.getCommandsPlacement().getPlacementFragments())
         {
@@ -69,14 +55,20 @@ public final class CommandInterfaceMainSectionAddition
         {
             target.getCommands().add(command);
         }
+        appendOrder(ci, command, group);
+    }
+
+    /** Appends once to every existing target order, so no later fragment overrides the move. */
+    static void appendOrder(CommandInterface ci, Command command, CommandGroup group)
+    {
         if (ci.getCommandsOrder() != null)
         {
             for (CommandsOrderFragment fragment : ci.getCommandsOrder().getOrderFragments())
             {
-                if (CommandInterfaceSupport.sameGroup(fragment.getGroup(), group))
+                if (CommandInterfaceSupport.sameGroup(fragment.getGroup(), group)
+                    && fragment.getCommands().stream().noneMatch(c -> CommandInterfaceSupport.sameObject(c, command)))
                 {
                     fragment.getCommands().add(command);
-                    break;
                 }
             }
         }
@@ -85,25 +77,7 @@ public final class CommandInterfaceMainSectionAddition
     /** Removes placement and this command's visibility/order overrides, matching EDT's remove task. */
     public static void remove(CommandInterface ci, Command command)
     {
-        if (ci.getCommandsPlacement() != null)
-        {
-            for (CommandsPlacementFragment fragment :
-                new ArrayList<>(ci.getCommandsPlacement().getPlacementFragments()))
-            {
-                if (fragment.getCommands().removeIf(c -> CommandInterfaceSupport.sameObject(c, command)))
-                {
-                    removeOrder(ci, command, fragment.getGroup());
-                    if (fragment.getCommands().isEmpty())
-                    {
-                        ci.getCommandsPlacement().getPlacementFragments().remove(fragment);
-                    }
-                }
-            }
-            if (ci.getCommandsPlacement().getPlacementFragments().isEmpty())
-            {
-                ci.setCommandsPlacement(null);
-            }
-        }
+        clearPlacement(ci, command);
         if (ci.getCommandsVisibility() != null)
         {
             for (CommandsVisibilityFragment fragment :
@@ -121,7 +95,31 @@ public final class CommandInterfaceMainSectionAddition
         }
     }
 
-    private static void removeOrder(CommandInterface ci, Command command, CommandGroup group)
+    /** Clears all old placements and orders before add, remove or the native placement task. */
+    static void clearPlacement(CommandInterface ci, Command command)
+    {
+        if (ci.getCommandsPlacement() != null)
+        {
+            for (CommandsPlacementFragment fragment :
+                new ArrayList<>(ci.getCommandsPlacement().getPlacementFragments()))
+            {
+                if (fragment.getCommands().removeIf(c -> CommandInterfaceSupport.sameObject(c, command)))
+                {
+                    if (fragment.getCommands().isEmpty())
+                    {
+                        ci.getCommandsPlacement().getPlacementFragments().remove(fragment);
+                    }
+                }
+            }
+            if (ci.getCommandsPlacement().getPlacementFragments().isEmpty())
+            {
+                ci.setCommandsPlacement(null);
+            }
+        }
+        removeOrder(ci, command);
+    }
+
+    private static void removeOrder(CommandInterface ci, Command command)
     {
         if (ci.getCommandsOrder() == null)
         {
@@ -129,19 +127,43 @@ public final class CommandInterfaceMainSectionAddition
         }
         for (CommandsOrderFragment fragment : new ArrayList<>(ci.getCommandsOrder().getOrderFragments()))
         {
-            if (CommandInterfaceSupport.sameGroup(fragment.getGroup(), group))
+            if (fragment.getCommands().removeIf(c -> CommandInterfaceSupport.sameObject(c, command)))
             {
-                fragment.getCommands().removeIf(c -> CommandInterfaceSupport.sameObject(c, command));
                 if (fragment.getCommands().isEmpty())
                 {
                     ci.getCommandsOrder().getOrderFragments().remove(fragment);
                 }
-                break;
             }
         }
         if (ci.getCommandsOrder().getOrderFragments().isEmpty())
         {
             ci.setCommandsOrder(null);
+        }
+    }
+
+    /** Replaces all orders of this group; other groups keep their original contents and order. */
+    static void setOrder(CommandInterface ci, CommandGroup group, List<Command> commands)
+    {
+        if (ci.getCommandsOrder() == null)
+        {
+            ci.setCommandsOrder(CmiFactory.eINSTANCE.createCommandsOrder());
+        }
+        boolean found = false;
+        for (CommandsOrderFragment fragment : ci.getCommandsOrder().getOrderFragments())
+        {
+            if (CommandInterfaceSupport.sameGroup(fragment.getGroup(), group))
+            {
+                fragment.getCommands().clear();
+                fragment.getCommands().addAll(commands);
+                found = true;
+            }
+        }
+        if (!found)
+        {
+            CommandsOrderFragment fragment = CmiFactory.eINSTANCE.createCommandsOrderFragment();
+            fragment.setGroup(group);
+            fragment.getCommands().addAll(commands);
+            ci.getCommandsOrder().getOrderFragments().add(fragment);
         }
     }
 }

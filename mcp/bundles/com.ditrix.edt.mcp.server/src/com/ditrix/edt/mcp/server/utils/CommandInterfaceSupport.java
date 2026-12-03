@@ -42,7 +42,6 @@ import com._1c.g5.v8.dt.cmi.model.deriveddata.SubsystemCommandInterface;
 import com._1c.g5.v8.dt.cmi.model.deriveddata.UnresolvedCommand;
 import com._1c.g5.v8.dt.cmi.model.util.CmiModelUtil;
 import com._1c.g5.v8.dt.cmi.model.util.CommandInterfaceUtil;
-import com._1c.g5.v8.dt.cmi.tasks.SetCommandOrderTask;
 import com._1c.g5.v8.dt.cmi.tasks.SetCommandPlacementTask;
 import com._1c.g5.v8.dt.cmi.tasks.SetCommandVisibilityTask;
 import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
@@ -83,8 +82,8 @@ import com.google.gson.JsonPrimitive;
 
 /**
  * Reads and edits a section's command interface through EDT's own model: the effective state comes
- * from the platform-computed command interface, and every change runs the platform's customization
- * tasks - the ones the command interface editor runs - inside one BM write transaction.
+ * from the platform-computed command interface. Customization tasks and exported-model fragment
+ * edits run inside one BM write transaction.
  */
 public final class CommandInterfaceSupport
 {
@@ -1296,18 +1295,22 @@ public final class CommandInterfaceSupport
         }
         for (Map.Entry<Item, Group> e : plan.placement().entrySet())
         {
-            SetCommandPlacementTask.create(commandInterface, (Command)e.getKey().handle(),
-                (CommandGroup)e.getValue().handle()).execute(tx, pm);
+            Command command = tx.toTransactionObject((Command)e.getKey().handle());
+            CommandGroup group = tx.toTransactionObject((CommandGroup)e.getValue().handle());
+            // The native task only clears the first placement/order, so normalize every old occurrence first.
+            CommandInterfaceMainSectionAddition.clearPlacement(commandInterface, command);
+            SetCommandPlacementTask.create(commandInterface, command, group).execute(tx, pm);
+            CommandInterfaceMainSectionAddition.appendOrder(commandInterface, command, group);
         }
         for (Map.Entry<Group, List<Item>> e : plan.order().entrySet())
         {
             List<Command> commands = new ArrayList<>();
             for (Item item : e.getValue())
             {
-                commands.add((Command)item.handle());
+                commands.add(tx.toTransactionObject((Command)item.handle()));
             }
-            SetCommandOrderTask.create(commandInterface, (CommandGroup)e.getKey().handle(), commands)
-                .execute(tx, pm);
+            CommandInterfaceMainSectionAddition.setOrder(commandInterface,
+                tx.toTransactionObject((CommandGroup)e.getKey().handle()), commands);
         }
     }
 
@@ -1617,17 +1620,18 @@ public final class CommandInterfaceSupport
 
     private static CommandsOrderFragment orderFragment(CommandInterface stored, CommandGroup group)
     {
+        CommandsOrderFragment effective = null;
         if (stored != null && stored.getCommandsOrder() != null)
         {
             for (CommandsOrderFragment fragment : stored.getCommandsOrder().getOrderFragments())
             {
                 if (sameGroup(fragment.getGroup(), group))
                 {
-                    return fragment;
+                    effective = fragment; // EDT keeps the last processed fragment as the group's order copy.
                 }
             }
         }
-        return null;
+        return effective;
     }
 
     private static boolean sameCommands(CommandsOrderFragment a, CommandsOrderFragment b)
