@@ -6,6 +6,8 @@
 package com.ditrix.edt.mcp.server.protocol;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -156,9 +158,33 @@ public class AgentTextOwnersTest
         Path root = com.ditrix.edt.mcp.server.SourceTree.root();
         Path sources = root.resolve("mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server"); //$NON-NLS-1$
         Map<String, Set<String>> toolWords = toolWords(sources);
-        Sifted sifted = sift(AgentTextWordings.outsideTheOwner(sources, OWNER, Set.of(), toolWords), EXCLUDED, toolWords);
-        assertEquals("take these texts from " + OWNER, List.of(), sifted.found()); //$NON-NLS-1$
+        assertSettled(sift(AgentTextWordings.outsideTheOwner(sources, OWNER, Set.of(), toolWords), EXCLUDED, toolWords));
+    }
+
+    /** What the guard tells the author of a text it found. */
+    static final String SETTLE = "these texts say whether a call ran outside " + OWNER + ". Settle each one of two ways. " //$NON-NLS-1$ //$NON-NLS-2$
+        + "A fact about the call - nothing ran, retrying is safe, the outcome is unknown, retry later - is never " //$NON-NLS-1$
+        + "worded again: take it from " + OWNER + " or protocol/AgentTexts.java. What a tool says of its own " //$NON-NLS-1$ //$NON-NLS-2$
+        + "operation, in its own words (EDT did not start <what>: <why>.), stays, as a phrase of AgentTextOwnersTest" //$NON-NLS-1$
+        + ".EXCLUDED with its reason"; //$NON-NLS-1$
+
+    /** Fails with {@link #SETTLE} while a text is found, and while a phrase of the table names a source that lost it. */
+    private static void assertSettled(Sifted sifted)
+    {
+        assertEquals(SETTLE, List.of(), sifted.found());
         assertEquals("no text of these sources holds these phrases any more: drop them", List.of(), sifted.unused()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aTextTheGuardFindsIsToldBothWaysToSettleIt()
+    {
+        AssertionError failure = assertThrows(AssertionError.class, () -> assertSettled(sift(
+            List.of("tools/impl/NewTool.java: \"EDT did not start the dump: the project is building.\""), EXCLUDED, Map.of()))); //$NON-NLS-1$
+        String message = failure.getMessage();
+        assertTrue("a tool's own operation: a row of the table, with its reason - " + message, //$NON-NLS-1$
+            message.contains("EXCLUDED") && message.contains("reason")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("whether the call ran: the owner's text - " + message, //$NON-NLS-1$
+            message.contains(OWNER) && message.contains("protocol/AgentTexts.java")); //$NON-NLS-1$
     }
 
     @Test
