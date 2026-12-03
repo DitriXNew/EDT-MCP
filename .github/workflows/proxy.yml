@@ -26,11 +26,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Set up JDK 17
+      # The JDK current EDT ships and release.yml builds the proxy jar with;
+      # pom.xml's maven.compiler.release keeps the bytecode and API floor at Java 17.
+      - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 25
           cache: maven
 
       - name: Maven build
