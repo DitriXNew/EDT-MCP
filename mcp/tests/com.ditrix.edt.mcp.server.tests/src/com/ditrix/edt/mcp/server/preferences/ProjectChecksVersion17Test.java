@@ -20,7 +20,7 @@ public class ProjectChecksVersion17Test
     @Test
     public void version17IsRegisteredWithoutTakingTheVersion16Step()
     {
-        assertEquals(27, PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION);
+        assertEquals(28, PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION);
         for (var additions : List.of(ToolSettingsService.ANALYSIS_ONLY_MIGRATION_ADDITIONS_BY_VERSION,
             ToolSettingsService.CODE_REVIEW_MIGRATION_ADDITIONS_BY_VERSION))
         {
@@ -50,7 +50,14 @@ public class ProjectChecksVersion17Test
             PreferenceStore store = stored(id, 14);
             ToolSettingsService.ensureMigratedForTest(store);
             Set<String> expected = id.equals("analysis-only")
-                ? Set.of("owner_disabled", "get_form_screenshot", "business_process_route_map", "project_checks", "infobase_extensions", "clone_metadata_object", "sort_metadata", "open_editor", "edt_dialog", "standalone_server", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project")
+                ? Set.of("owner_disabled", "get_form_screenshot", //$NON-NLS-1$ //$NON-NLS-2$
+                    "business_process_route_map", "project_checks", //$NON-NLS-1$ //$NON-NLS-2$
+                    "infobase_extensions", "clone_metadata_object", //$NON-NLS-1$ //$NON-NLS-2$
+                    "sort_metadata", "open_editor", "edt_dialog", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    "standalone_server", "manage_profiling_results", //$NON-NLS-1$ //$NON-NLS-2$
+                    "manage_tech_log", "template_content", //$NON-NLS-1$ //$NON-NLS-2$
+                    "import_existing_project", "set_extension_base_project", //$NON-NLS-1$ //$NON-NLS-2$
+                    "set_extension_object_mapping") //$NON-NLS-1$
                 : Set.of("owner_disabled", "get_form_screenshot");
             assertEquals(expected, disabled(store));
             assertEquals(PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION,
@@ -65,8 +72,19 @@ public class ProjectChecksVersion17Test
             PreferenceStore store = stored(id, version);
             ToolSettingsService.ensureMigratedForTest(store);
             Set<String> expected = new HashSet<>(version < 16
-                ? Set.of("owner_disabled", "business_process_route_map", "project_checks", "infobase_extensions", "clone_metadata_object", "sort_metadata", "edt_dialog", "standalone_server", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project")
-                : Set.of("owner_disabled", "project_checks", "infobase_extensions", "clone_metadata_object", "sort_metadata", "edt_dialog", "standalone_server", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project"));
+                ? Set.of("owner_disabled", "business_process_route_map", //$NON-NLS-1$ //$NON-NLS-2$
+                    "project_checks", "infobase_extensions", //$NON-NLS-1$ //$NON-NLS-2$
+                    "clone_metadata_object", "sort_metadata", "edt_dialog", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    "standalone_server", "manage_profiling_results", //$NON-NLS-1$ //$NON-NLS-2$
+                    "manage_tech_log", "template_content", //$NON-NLS-1$ //$NON-NLS-2$
+                    "import_existing_project", "set_extension_base_project", //$NON-NLS-1$ //$NON-NLS-2$
+                    "set_extension_object_mapping") //$NON-NLS-1$
+                : Set.of("owner_disabled", "project_checks", //$NON-NLS-1$ //$NON-NLS-2$
+                    "infobase_extensions", "clone_metadata_object", //$NON-NLS-1$ //$NON-NLS-2$
+                    "sort_metadata", "edt_dialog", "standalone_server", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    "manage_profiling_results", "manage_tech_log", //$NON-NLS-1$ //$NON-NLS-2$
+                    "template_content", "import_existing_project", //$NON-NLS-1$ //$NON-NLS-2$
+                    "set_extension_base_project", "set_extension_object_mapping")); //$NON-NLS-1$ //$NON-NLS-2$
             if (id.equals("analysis-only"))
             {
                 expected.add("open_editor");
