@@ -53,7 +53,10 @@ public final class MetadataSetReferences
     }
 
     /**
-     * Points every reference of the clones that targets an object of the set to the clone of that object.
+     * Points every reference of the clones whose SOURCE reference targets an object of the set to the clone of
+     * that object. The decision is made on the corresponding reference of the original, never on the address the
+     * clone holds: EDT already redirects some references of a clone (the types it produces) to the clone itself, and
+     * such an address can be the source name of another member of the set.
      *
      * @param members every object of the set with its clone
      * @param sourceNamespace the BM namespace of the source project
@@ -66,62 +69,39 @@ public final class MetadataSetReferences
     public static int retarget(List<Member> members, String sourceNamespace, String targetNamespace,
         PrefixRename rename, Function<URI, EObject> resolve)
     {
-        Map<String, String> tops = tops(members);
-        Map<EObject, EObject> sourceToClone = new IdentityHashMap<>();
-        Map<EObject, Boolean> clones = new IdentityHashMap<>();
-        List<EObject> cloneNodes = new ArrayList<>();
-        for (Member member : members)
-        {
-            Map<String, EObject> originals = MetadataClonePlan.graph(member.source());
-            Map<String, EObject> copies = MetadataClonePlan.graph(member.copy());
-            for (Map.Entry<String, EObject> entry : originals.entrySet())
-            {
-                EObject copy = copies.get(entry.getKey());
-                if (copy == null)
-                {
-                    throw new IllegalStateException("Incomplete native copy of " + member.sourceTop() + " at '"
-                        + entry.getKey() + "'. Inspect the clone before retrying.");
-                }
-                sourceToClone.put(entry.getValue(), copy);
-            }
-            for (EObject copy : copies.values())
-            {
-                clones.put(copy, Boolean.TRUE);
-                cloneNodes.add(copy);
-            }
-        }
+        Links links = new Links(members, sourceNamespace, targetNamespace, rename, resolve);
         int changed = 0;
-        for (EObject node : cloneNodes)
+        for (Pair pair : links.pairs)
         {
-            for (EReference reference : node.eClass().getEAllReferences())
+            for (EReference reference : pair.copy.eClass().getEAllReferences())
             {
                 if (!ordinary(reference) || !reference.isChangeable())
                 {
                     continue;
                 }
-                Object value = node.eGet(reference, false);
-                if (value instanceof List<?>)
+                Object before = pair.original.eGet(reference, false);
+                Object after = pair.copy.eGet(reference, false);
+                if (after instanceof List<?>)
                 {
+                    List<?> originals = sameSize(pair, reference, before, after);
                     @SuppressWarnings("unchecked")
-                    List<Object> list = (List<Object>)value;
+                    List<Object> list = (List<Object>)after;
                     for (int i = 0; i < list.size(); i++)
                     {
-                        EObject replacement = replacement(list.get(i), reference, tops, sourceToClone, clones,
-                            sourceNamespace, targetNamespace, rename, resolve);
-                        if (replacement != null)
+                        EObject want = links.counterpart(originals.get(i), reference);
+                        if (want != null && list.get(i) != want)
                         {
-                            list.set(i, replacement);
+                            list.set(i, want);
                             changed++;
                         }
                     }
                 }
                 else
                 {
-                    EObject replacement = replacement(value, reference, tops, sourceToClone, clones,
-                        sourceNamespace, targetNamespace, rename, resolve);
-                    if (replacement != null)
+                    EObject want = links.counterpart(before, reference);
+                    if (want != null && after != want)
                     {
-                        node.eSet(reference, replacement);
+                        pair.copy.eSet(reference, want);
                         changed++;
                     }
                 }
@@ -130,39 +110,122 @@ public final class MetadataSetReferences
         return changed;
     }
 
+    private static List<?> sameSize(Pair pair, EReference reference, Object before, Object after)
+    {
+        List<?> originals = before instanceof List<?> list ? list : List.of();
+        if (originals.size() != ((List<?>)after).size())
+        {
+            throw new IllegalStateException("Native copy of " + pair.member.sourceTop() + " holds "
+                + ((List<?>)after).size() + " values in '" + reference.getName() + "' at '" + pair.key
+                + "' where the source holds " + originals.size() + ". Inspect the clone before retrying.");
+        }
+        return originals;
+    }
+
+    /** A node of a source object and its node in the clone. */
+    private record Pair(Member member, String key, EObject original, EObject copy)
+    {
+    }
+
+    /** The correspondence between the objects of the set and their clones, and the address rules that extend it. */
+    private static final class Links
+    {
+        final Map<String, String> tops;
+        final Map<EObject, EObject> sourceToClone = new IdentityHashMap<>();
+        final List<Pair> pairs = new ArrayList<>();
+        final Map<EObject, Boolean> originalNodes = new IdentityHashMap<>();
+        final String sourceNamespace;
+        final String targetNamespace;
+        final PrefixRename rename;
+        final Function<URI, EObject> resolve;
+
+        Links(List<Member> members, String sourceNamespace, String targetNamespace, PrefixRename rename,
+            Function<URI, EObject> resolve)
+        {
+            this.tops = tops(members);
+            this.sourceNamespace = sourceNamespace;
+            this.targetNamespace = targetNamespace;
+            this.rename = rename;
+            this.resolve = resolve;
+            for (Member member : members)
+            {
+                Map<String, EObject> originals = MetadataClonePlan.graph(member.source());
+                Map<String, EObject> copies = MetadataClonePlan.graph(member.copy());
+                for (Map.Entry<String, EObject> entry : originals.entrySet())
+                {
+                    EObject copy = copies.get(entry.getKey());
+                    if (copy == null || copy == entry.getValue())
+                    {
+                        throw new IllegalStateException("Incomplete native copy of " + member.sourceTop() + " at '"
+                            + entry.getKey() + "'. Inspect the clone before retrying.");
+                    }
+                    sourceToClone.put(entry.getValue(), copy);
+                    originalNodes.put(entry.getValue(), Boolean.TRUE);
+                    pairs.add(new Pair(member, entry.getKey(), entry.getValue(), copy));
+                }
+            }
+        }
+
+        /**
+         * The clone object that a SOURCE reference value must become, or {@code null} when it targets nothing of
+         * the set.
+         */
+        EObject counterpart(Object value, EReference reference)
+        {
+            if (!(value instanceof EObject target))
+            {
+                return null;
+            }
+            EObject direct = sourceToClone.get(target);
+            if (direct != null)
+            {
+                return direct;
+            }
+            URI uri = EcoreUtil.getURI(target);
+            if (uri == null || !BmUriUtil.isBmUri(uri) || !sourceNamespace.equals(BmUriUtil.extractNamespace(uri)))
+            {
+                return null;
+            }
+            String top = BmUriUtil.extractTopObjectFqn(uri);
+            String setTop = top == null ? null : setTopOf(top, tops);
+            if (setTop == null)
+            {
+                return null;
+            }
+            String path = BmUriUtil.isTopObjectUri(uri) ? null : BmUriUtil.extractContainmentPath(uri);
+            EObject original = resolve.apply(address(sourceNamespace, top, path));
+            EObject counterpart = original == null ? null : sourceToClone.get(original);
+            if (counterpart == null)
+            {
+                // A member EDT creates with the object, such as the types it produces, has no node in the graph.
+                String newTop = tops.get(setTop) + renamedTail(top.substring(setTop.length()), rename);
+                counterpart = resolve.apply(address(targetNamespace, newTop, path));
+            }
+            if (counterpart == null || !reference.getEReferenceType().isInstance(counterpart))
+            {
+                throw new IllegalStateException("The clone of '" + top + (path == null ? "" : "#" + path)
+                    + "' that '" + reference.getName() + "' must point to does not exist. Inspect the clones with "
+                    + "get_metadata_objects and do not repeat confirm.");
+            }
+            return counterpart;
+        }
+    }
+
     /**
-     * The postconditions of {@link #retarget}: no clone reference stays in the source namespace, on an original node
-     * or on the old address of a renamed object of the set, and every name and string of a clone is what the rename
-     * makes of the original.
+     * The postconditions of {@link #retarget}: a reference of a clone whose source reference targets the set points
+     * to the clone of that target, no other reference of a clone stays on an original node or in the source
+     * namespace, and every name and string of a clone is what the rename makes of the original.
      *
      * @throws IllegalStateException with the first violation found
      */
     public static void validateSet(List<Member> members, String sourceNamespace, String targetNamespace,
-        PrefixRename rename)
+        PrefixRename rename, Function<URI, EObject> resolve)
     {
-        Map<String, String> tops = tops(members);
-        Map<EObject, Boolean> originalNodes = new IdentityHashMap<>();
-        for (Member member : members)
+        Links links = new Links(members, sourceNamespace, targetNamespace, rename, resolve);
+        for (Pair pair : links.pairs)
         {
-            MetadataClonePlan.graph(member.source()).values().forEach(node -> originalNodes.put(node, Boolean.TRUE));
-        }
-        for (Member member : members)
-        {
-            Map<String, EObject> originals = MetadataClonePlan.graph(member.source());
-            Map<String, EObject> copies = MetadataClonePlan.graph(member.copy());
-            for (Map.Entry<String, EObject> entry : originals.entrySet())
-            {
-                EObject original = entry.getValue();
-                EObject copy = copies.get(entry.getKey());
-                if (copy == null || copy == original)
-                {
-                    throw new IllegalStateException("Incomplete native copy of " + member.sourceTop() + " at '"
-                        + entry.getKey() + "'. Inspect the clone before retrying.");
-                }
-                checkStrings(member, entry.getKey(), original, copy, rename);
-                checkReferences(member, entry.getKey(), copy, tops, originalNodes, sourceNamespace,
-                    targetNamespace);
-            }
+            checkStrings(pair.member, pair.key, pair.original, pair.copy, rename);
+            checkReferences(links, pair);
         }
     }
 
@@ -181,50 +244,6 @@ public final class MetadataSetReferences
     {
         return !(reference.isContainment() || reference.isContainer() || reference.isDerived()
             || reference.isTransient() || MetadataClonePlan.external(reference));
-    }
-
-    /** The clone object a reference value must be changed to, or {@code null} when it stays as it is. */
-    private static EObject replacement(Object value, EReference reference, Map<String, String> tops,
-        Map<EObject, EObject> sourceToClone, Map<EObject, Boolean> clones, String sourceNamespace,
-        String targetNamespace, PrefixRename rename, Function<URI, EObject> resolve)
-    {
-        if (!(value instanceof EObject target) || clones.containsKey(target))
-        {
-            return null;
-        }
-        EObject direct = sourceToClone.get(target);
-        if (direct != null)
-        {
-            return direct;
-        }
-        URI uri = EcoreUtil.getURI(target);
-        if (uri == null || !BmUriUtil.isBmUri(uri))
-        {
-            return null;
-        }
-        String top = BmUriUtil.extractTopObjectFqn(uri);
-        String setTop = top == null ? null : setTopOf(top, tops);
-        String namespace = BmUriUtil.extractNamespace(uri);
-        if (setTop == null || !(sourceNamespace.equals(namespace) || targetNamespace.equals(namespace)))
-        {
-            return null;
-        }
-        String path = BmUriUtil.isTopObjectUri(uri) ? null : BmUriUtil.extractContainmentPath(uri);
-        EObject original = resolve.apply(address(sourceNamespace, top, path));
-        EObject counterpart = original == null ? null : sourceToClone.get(original);
-        if (counterpart == null)
-        {
-            // A member EDT creates with the object, such as the types it produces, has no node in the graph.
-            String newTop = tops.get(setTop) + renamedTail(top.substring(setTop.length()), rename);
-            counterpart = resolve.apply(address(targetNamespace, newTop, path));
-        }
-        if (counterpart == null || !reference.getEReferenceType().isInstance(counterpart))
-        {
-            throw new IllegalStateException("The clone of '" + top + (path == null ? "" : "#" + path)
-                + "' that '" + reference.getName() + "' must point to does not exist. Inspect the clones with "
-                + "get_metadata_objects and do not repeat confirm.");
-        }
-        return counterpart;
     }
 
     /** The set member whose address is {@code top} or the address of one of its separate models. */
@@ -287,41 +306,60 @@ public final class MetadataSetReferences
         }
     }
 
-    private static void checkReferences(Member member, String key, EObject copy, Map<String, String> tops,
-        Map<EObject, Boolean> originalNodes, String sourceNamespace, String targetNamespace)
+    private static void checkReferences(Links links, Pair pair)
     {
-        for (EReference reference : copy.eClass().getEAllReferences())
+        for (EReference reference : pair.copy.eClass().getEAllReferences())
         {
             if (!ordinary(reference))
             {
                 continue;
             }
-            Object value = copy.eGet(reference, false);
-            Iterable<?> targets = value instanceof Iterable<?> ? (Iterable<?>)value : Collections.singletonList(value);
-            for (Object target : targets)
+            Object before = pair.original.eGet(reference, false);
+            Object after = pair.copy.eGet(reference, false);
+            List<?> originals;
+            List<?> targets;
+            if (after instanceof List<?> list)
             {
-                if (!(target instanceof EObject))
+                originals = sameSize(pair, reference, before, after);
+                targets = list;
+            }
+            else
+            {
+                originals = Collections.singletonList(before);
+                targets = Collections.singletonList(after);
+            }
+            for (int i = 0; i < targets.size(); i++)
+            {
+                Object target = targets.get(i);
+                EObject want = links.counterpart(originals.get(i), reference);
+                boolean stale;
+                if (want != null)
                 {
-                    continue;
+                    stale = target != want;
                 }
-                boolean stale = originalNodes.containsKey(target);
-                URI uri = EcoreUtil.getURI((EObject)target);
-                if (!stale && uri != null && BmUriUtil.isBmUri(uri))
+                else
                 {
-                    String namespace = BmUriUtil.extractNamespace(uri);
-                    String top = BmUriUtil.extractTopObjectFqn(uri);
-                    String setTop = top == null ? null : setTopOf(top, tops);
-                    stale = sourceNamespace.equals(namespace)
-                        || (targetNamespace.equals(namespace) && setTop != null && !tops.get(setTop).equals(setTop));
+                    stale = target instanceof EObject node && staleOutsideSet(links, node);
                 }
                 if (stale)
                 {
                     throw new IllegalStateException("Reference '" + reference.getName() + "' of the clone of "
-                        + member.sourceTop() + " at '" + key + "' still targets an original object or an old name. "
-                        + "Inspect the clones before retrying.");
+                        + pair.member.sourceTop() + " at '" + pair.key + "' still targets an original object or an "
+                        + "old name. Inspect the clones before retrying.");
                 }
             }
         }
+    }
+
+    /** A clone reference to something outside the set must not be an original node or an address in the source. */
+    private static boolean staleOutsideSet(Links links, EObject node)
+    {
+        if (links.originalNodes.containsKey(node))
+        {
+            return true;
+        }
+        URI uri = EcoreUtil.getURI(node);
+        return uri != null && BmUriUtil.isBmUri(uri) && links.sourceNamespace.equals(BmUriUtil.extractNamespace(uri));
     }
 
     /** The source top FQNs of the members: the set that {@code missingReferences} and {@code captureInto} take. */

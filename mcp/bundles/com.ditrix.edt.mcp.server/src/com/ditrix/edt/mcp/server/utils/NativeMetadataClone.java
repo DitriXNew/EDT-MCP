@@ -59,6 +59,18 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
     private final PrefixRename rename;
     private final Map<String, String> rewrittenHashes = new LinkedHashMap<>();
     private final List<String> writtenFiles = new ArrayList<>();
+    private Map<String, FilePlan> filePlans;
+
+    /**
+     * What the preview captured about one source {@code .bsl} file: its bytes before the rewrite and after it. The
+     * copier writes only what the preview approved.
+     *
+     * @param sourceHash hash of the source bytes at the preview
+     * @param outputHash hash of the rewritten bytes at the preview
+     */
+    public record FilePlan(String sourceHash, String outputHash)
+    {
+    }
 
     /**
      * @param destination the configuration the clone is attached to; like EDT's configuration copier, the
@@ -107,6 +119,42 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
             destination, source, newName, rename);
         copier.onRootAttached = onRootAttached;
         return copier;
+    }
+
+    /**
+     * Binds the copier to the files the preview captured, keyed by the source project-relative path. A {@code .bsl}
+     * that is not in the plan, or whose bytes differ from the plan, stops the copy before anything is written.
+     */
+    public NativeMetadataClone withFilePlans(Map<String, FilePlan> plans)
+    {
+        this.filePlans = plans == null ? null : Map.copyOf(plans);
+        return this;
+    }
+
+    /**
+     * Puts the synonyms of every object of the source back on its clone. EDT's copier rewrites a synonym that equals
+     * the object's name or its presentation to the text of the new name; a set clone leaves synonyms unchanged.
+     * Maps are keyed by language code and are replaced as a whole.
+     *
+     * @return how many objects got their synonyms back
+     */
+    public static int restoreSynonyms(MdObject source, MdObject copy)
+    {
+        Map<String, EObject> originals = MetadataClonePlan.graph(source);
+        Map<String, EObject> copies = MetadataClonePlan.graph(copy);
+        int restored = 0;
+        for (Map.Entry<String, EObject> entry : originals.entrySet())
+        {
+            if (entry.getValue() instanceof MdObject original && copies.get(entry.getKey()) instanceof MdObject target
+                && !new LinkedHashMap<>(original.getSynonym().map()).equals(new LinkedHashMap<>(target.getSynonym().map())))
+            {
+                Map<String, String> saved = new LinkedHashMap<>(original.getSynonym().map());
+                target.getSynonym().clear();
+                target.getSynonym().putAll(saved);
+                restored++;
+            }
+        }
+        return restored;
     }
 
     /** Hashes of the rewritten {@code .bsl} files by destination project-relative path. */
@@ -181,14 +229,12 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
             copyContext.addCreatedName(target.eClass(), newName);
             return newName;
         }
-        if (rename.active() && original != source)
+        if (rename.active() && original != source && original.getName() != null)
         {
-            String renamed = rename.name(original.getName());
-            if (renamed != null && !renamed.equals(original.getName()))
-            {
-                copyContext.addCreatedName(target.eClass(), renamed);
-                return renamed;
-            }
+            // The planned name of EVERY member, changed or not. EDT's registry of created names is scoped by EClass
+            // across the whole copy, so registering "New_Amount" for one tabular section would give the same name in
+            // another section a suffix; the preview already refused real collisions inside one owner.
+            return rename.name(original.getName());
         }
         return super.generateMdCopyName(original, target, parent, reference, copyContext);
     }
@@ -281,10 +327,18 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
             // EDT's own copy only logs a failure; a half-rewritten module must stop the clone instead.
             try (InputStream input = sourceFile.getContents(true))
             {
-                byte[] bytes = rename.rewriteUtf8(input.readAllBytes());
+                byte[] source = input.readAllBytes();
+                FilePlan plan = plannedFile(sourceFile, source);
+                byte[] bytes = rename.rewriteUtf8(source);
+                String hash = MetadataClonePlan.bytesHash(bytes);
+                if (plan != null && !plan.outputHash().equals(hash))
+                {
+                    throw new IllegalStateException("the rewrite of '" + sourceFile.getProjectRelativePath()
+                        + "' differs from the previewed one");
+                }
                 FileUtil.createParentFolders(targetFile);
                 targetFile.create(new ByteArrayInputStream(bytes), true, null);
-                rewrittenHashes.put(path, MetadataClonePlan.bytesHash(bytes));
+                rewrittenHashes.put(path, plan == null ? hash : plan.outputHash());
             }
             catch (Exception e)
             {
@@ -294,5 +348,25 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
             return;
         }
         super.copyResource(sourceFile, targetFile);
+    }
+
+    /** The preview's plan for a source file; refuses a file the preview did not see or one that changed since. */
+    private FilePlan plannedFile(IFile sourceFile, byte[] bytes)
+    {
+        if (filePlans == null)
+        {
+            return null;
+        }
+        String key = sourceFile.getProjectRelativePath().toPortableString();
+        FilePlan plan = filePlans.get(key);
+        if (plan == null)
+        {
+            throw new IllegalStateException("the module '" + key + "' was not part of the preview");
+        }
+        if (!plan.sourceHash().equals(MetadataClonePlan.bytesHash(bytes)))
+        {
+            throw new IllegalStateException("the source module '" + key + "' changed after the preview");
+        }
+        return plan;
     }
 }

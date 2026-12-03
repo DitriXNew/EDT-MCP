@@ -264,6 +264,7 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         final String sourceFqn;
         final String newName;
         final String newFqn;
+        final Map<String, NativeMetadataClone.FilePlan> filePlans = new LinkedHashMap<>();
         MetadataClonePlan plan;
 
         Item(MdObject source, PrefixRename rename)
@@ -487,7 +488,7 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
                 {
                     NativeMetadataClone copier = NativeMetadataClone.create(tx, s.model(), config, item.source,
                         item.newName, attached -> created.add(attached.eClass().getName() + "." + attached.getName()),
-                        rename);
+                        rename).withFilePlans(item.filePlans);
                     copiers.add(copier);
                     MdObject clone = (MdObject)copier.copy(item.source, config,
                         MetadataClonePlan.collection(config, item.source));
@@ -496,6 +497,7 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
                         throw new IllegalStateException("EDT native copy did not join this transaction. Inspect "
                             + "project '" + targetName + "' with get_metadata_objects before retrying.");
                     }
+                    NativeMetadataClone.restoreSynonyms(item.source, clone);
                     String top = clone.eClass().getName() + "." + clone.getName();
                     if (!created.contains(top))
                     {
@@ -516,7 +518,8 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
                 }
                 MetadataSetReferences.retarget(members, s.sourceNamespace(), s.targetNamespace(), rename,
                     tx::getObjectByUri);
-                MetadataSetReferences.validateSet(members, s.sourceNamespace(), s.targetNamespace(), rename);
+                MetadataSetReferences.validateSet(members, s.sourceNamespace(), s.targetNamespace(), rename,
+                    tx::getObjectByUri);
                 JsonArray resources = new JsonArray();
                 for (int i = 0; i < current.items.size(); i++)
                 {
@@ -742,6 +745,49 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
                     + member.getName() + " would both be named " + renamed + ".");
             }
         }
+        checkElementNames(item.sourceFqn, item.source, rename);
+    }
+
+    /**
+     * Named elements that are not metadata objects (form attributes, commands and items, and the like) have their
+     * name rewritten like any model string. Two of one uniqueness scope must not become the same name, compared
+     * case-insensitively: the items of a form share one scope whatever their nesting, every other element is unique
+     * among the elements of its owner's feature.
+     */
+    static void checkElementNames(String sourceFqn, EObject root, PrefixRename rename)
+    {
+        Map<String, String> seen = new LinkedHashMap<>();
+        Map<EObject, Integer> owners = new IdentityHashMap<>();
+        for (EObject node : MetadataClonePlan.graph(root).values())
+        {
+            if (!(node instanceof com._1c.g5.v8.dt.mcore.NamedElement element) || node instanceof MdObject
+                || element.getName() == null || element.eContainer() == null)
+            {
+                continue;
+            }
+            String renamed = rename.text(element.getName());
+            String scope;
+            if (node instanceof com._1c.g5.v8.dt.form.model.FormItem)
+            {
+                EObject form = element.eContainer();
+                while (form.eContainer() != null && !(form instanceof com._1c.g5.v8.dt.form.model.Form))
+                {
+                    form = form.eContainer();
+                }
+                scope = "items of " + owners.computeIfAbsent(form, owner -> owners.size());
+            }
+            else
+            {
+                scope = element.eContainmentFeature().getName() + " of "
+                    + owners.computeIfAbsent(element.eContainer(), owner -> owners.size());
+            }
+            String previous = seen.put(scope + ":" + renamed.toLowerCase(Locale.ROOT), element.getName());
+            if (previous != null && !previous.equals(element.getName()))
+            {
+                throw new MetadataClonePlan.Refusal(sourceFqn + ": " + element.eClass().getName() + " names "
+                    + previous + " and " + element.getName() + " would both become " + renamed + ".");
+            }
+        }
     }
 
     private static SetMissingReferences missingRefusal(Captured captured, Setup s, List<String> missing,
@@ -832,6 +878,11 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
             {
                 throw new IllegalStateException("Source file changed: '" + path + "'. Preview again.");
             }
+            // Every module is decoded strictly, also one without a prefixed token: apply rewrites each file and
+            // refuses invalid UTF-8, which would leave the earlier files of the set behind.
+            byte[] rewritten = rewriteStrictly(item.sourceFqn, path, bytes, rename);
+            String outputHash = MetadataClonePlan.bytesHash(rewritten);
+            item.filePlans.put(path, new NativeMetadataClone.FilePlan(file.getValue(), outputHash));
             List<PrefixRename.Occurrence> found = rename.scan(new String(bytes, StandardCharsets.UTF_8));
             if (found.isEmpty())
             {
@@ -843,9 +894,22 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
             entry.addProperty("file", path);
             entry.addProperty("tokens", found.size());
             captured.moduleRewrites.add(entry);
-            captured.fingerprint.append("rewrite:").append(path).append('=')
-                .append(MetadataClonePlan.bytesHash(rename.rewriteUtf8(bytes))).append('\n');
+            captured.fingerprint.append("rewrite:").append(path).append('=').append(outputHash).append('\n');
             addUnmatched(captured, found, knownNames, path, 1);
+        }
+    }
+
+    /** The rewritten bytes of a module; invalid UTF-8 is a refusal of the preview, not a failure of the apply. */
+    static byte[] rewriteStrictly(String sourceFqn, String path, byte[] bytes, PrefixRename rename)
+    {
+        try
+        {
+            return rename.rewriteUtf8(bytes);
+        }
+        catch (IllegalArgumentException e)
+        {
+            throw new MetadataClonePlan.Refusal(sourceFqn + ": the module '" + path + "' is not valid UTF-8 and "
+                + "cannot be rewritten safely. Convert it to UTF-8 and preview again.");
         }
     }
 
@@ -943,6 +1007,13 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
     {
         return ToolResult.error("expectedHash does not match the preview scope. Run clone_metadata_set without "
             + "confirm again with the same arguments, then use its contentHash.").toJson();
+    }
+
+    /** A barrier that fails after the commit keeps the created FQNs and the resource manifest of the apply. */
+    @Override
+    protected String awaitDiskExport(Map<String, String> params, String result, WriteScope scope)
+    {
+        return CloneMetadataObjectTool.keepInventory(result, scope, super::awaitDiskExport, params);
     }
 
     @Override

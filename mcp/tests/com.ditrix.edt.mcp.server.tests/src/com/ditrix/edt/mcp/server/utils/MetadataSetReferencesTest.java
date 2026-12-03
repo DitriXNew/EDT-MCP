@@ -57,6 +57,10 @@ public class MetadataSetReferencesTest
                 .add(proxy(McorePackage.Literals.TYPE, member(DST, "Catalog.set_B", TYPE_PATH)));
             cloneB.getOwners().add(proxy(top(SRC, "Catalog.set_A")));
             sourceA.getOwners().add(proxy(top(SRC, "Catalog.set_B")));
+            sourceA.getOwners().add(proxy(top(SRC, "Catalog.Other")));
+            sourceA.getAttributes().get(0).getType().getTypes()
+                .add(proxy(McorePackage.Literals.TYPE, member(SRC, "Catalog.set_B", TYPE_PATH)));
+            sourceB.getOwners().add(proxy(top(SRC, "Catalog.set_A")));
             known.put(top(SRC, "Catalog.set_A").toString(), sourceA);
             known.put(top(SRC, "Catalog.set_B").toString(), sourceB);
             known.put(member(SRC, "Catalog.set_B", TYPE_PATH).toString(), sourceProducedType);
@@ -76,6 +80,11 @@ public class MetadataSetReferencesTest
         int retarget()
         {
             return MetadataSetReferences.retarget(members(), SRC, DST, RENAME, resolve());
+        }
+
+        void validate()
+        {
+            MetadataSetReferences.validateSet(members(), SRC, DST, RENAME, resolve());
         }
     }
 
@@ -102,6 +111,8 @@ public class MetadataSetReferencesTest
     {
         Fixture fixture = new Fixture();
         Catalog form = MdClassFactory.eINSTANCE.createCatalog();
+        fixture.sourceA.getOwners().add(proxy(top(SRC, "Catalog.set_B.Form.set_F.Form")));
+        fixture.known.put(top(SRC, "Catalog.set_B.Form.set_F.Form").toString(), MdClassFactory.eINSTANCE.createCatalog());
         fixture.cloneA.getOwners().add(proxy(top(DST, "Catalog.set_B.Form.set_F.Form")));
         fixture.known.put(top(DST, "Catalog.tests_B.Form.tests_F.Form").toString(), form);
         assertEquals(4, fixture.retarget());
@@ -152,10 +163,10 @@ public class MetadataSetReferencesTest
     {
         Fixture fixture = new Fixture();
         IllegalStateException before = assertThrows(IllegalStateException.class,
-            () -> MetadataSetReferences.validateSet(fixture.members(), SRC, DST, RENAME));
+            fixture::validate);
         assertTrue(before.getMessage(), before.getMessage().contains("still targets"));
         fixture.retarget();
-        MetadataSetReferences.validateSet(fixture.members(), SRC, DST, RENAME);
+        fixture.validate();
     }
 
     @Test
@@ -163,9 +174,10 @@ public class MetadataSetReferencesTest
     {
         Fixture fixture = new Fixture();
         fixture.retarget();
+        fixture.sourceB.getOwners().add(proxy(top(SRC, "Catalog.Elsewhere")));
         fixture.cloneB.getOwners().add(proxy(top(SRC, "Catalog.Elsewhere")));
         assertThrows(IllegalStateException.class,
-            () -> MetadataSetReferences.validateSet(fixture.members(), SRC, DST, RENAME));
+            fixture::validate);
     }
 
     @Test
@@ -175,7 +187,7 @@ public class MetadataSetReferencesTest
         fixture.retarget();
         fixture.cloneB.getOwners().set(0, fixture.sourceA);
         assertThrows(IllegalStateException.class,
-            () -> MetadataSetReferences.validateSet(fixture.members(), SRC, DST, RENAME));
+            fixture::validate);
     }
 
     @Test
@@ -184,10 +196,16 @@ public class MetadataSetReferencesTest
         Fixture fixture = new Fixture();
         fixture.sourceB.setName("Plain");
         fixture.cloneB.setName("Plain");
+        fixture.sourceA.getOwners().set(0, proxy(top(SRC, "Catalog.Plain")));
+        fixture.known.put(top(SRC, "Catalog.Plain").toString(), fixture.sourceB);
         fixture.cloneA.getOwners().set(0, proxy(top(DST, "Catalog.Plain")));
+        fixture.sourceA.getAttributes().get(0).getType().getTypes().clear();
         fixture.cloneA.getAttributes().get(0).getType().getTypes().clear();
+        fixture.sourceB.getOwners().clear();
         fixture.cloneB.getOwners().clear();
-        MetadataSetReferences.validateSet(fixture.members(), SRC, DST, RENAME);
+        fixture.retarget();
+        fixture.validate();
+        assertSame(fixture.cloneB, fixture.cloneA.getOwners().get(0));
     }
 
     @Test
@@ -197,16 +215,76 @@ public class MetadataSetReferencesTest
         fixture.retarget();
         fixture.cloneA.getAttributes().get(0).setName("set_Link");
         IllegalStateException failure = assertThrows(IllegalStateException.class,
-            () -> MetadataSetReferences.validateSet(fixture.members(), SRC, DST, RENAME));
+            fixture::validate);
         assertTrue(failure.getMessage(), failure.getMessage().contains("set_Link"));
         fixture.cloneA.getAttributes().get(0).setName("tests_Link");
 
         fixture.sourceA.setComment("calls set_B.Run()");
         fixture.cloneA.setComment("calls set_B.Run()");
         assertThrows("A string that kept the prefix", IllegalStateException.class,
-            () -> MetadataSetReferences.validateSet(fixture.members(), SRC, DST, RENAME));
+            fixture::validate);
         fixture.cloneA.setComment("calls tests_B.Run()");
-        MetadataSetReferences.validateSet(fixture.members(), SRC, DST, RENAME);
+        fixture.validate();
+    }
+
+    /** Review 1 point 1: with Old_ -> Old_New_ the destination name of one member is the source name of another. */
+    @Test
+    public void aSetThatHoldsOldAAndOldNewAKeepsEveryReferenceOnItsOwnClone()
+    {
+        PrefixRename rename = new PrefixRename("Old_", "Old_New_");
+        Catalog sourceA = catalog("Old_A", "Value");
+        Catalog sourceNewA = catalog("Old_New_A", "Value");
+        Catalog cloneA = catalog("Old_New_A", "Value");
+        Catalog cloneNewA = catalog("Old_New_New_A", "Value");
+        EObject producedOfOldNewA = EcoreUtil.create(McorePackage.Literals.TYPE);
+        EObject producedOfOldNewNewA = EcoreUtil.create(McorePackage.Literals.TYPE);
+        Map<String, EObject> known = new HashMap<>();
+        known.put(top(SRC, "Catalog.Old_A").toString(), sourceA);
+        known.put(top(SRC, "Catalog.Old_New_A").toString(), sourceNewA);
+        known.put(member(DST, "Catalog.Old_New_A", TYPE_PATH).toString(), producedOfOldNewA);
+        known.put(member(DST, "Catalog.Old_New_New_A", TYPE_PATH).toString(), producedOfOldNewNewA);
+        // The SOURCE objects: a self reference each, and Old_A points to Old_New_A.
+        sourceA.getAttributes().get(0).getType().getTypes()
+            .add(proxy(McorePackage.Literals.TYPE, member(SRC, "Catalog.Old_A", TYPE_PATH)));
+        sourceNewA.getAttributes().get(0).getType().getTypes()
+            .add(proxy(McorePackage.Literals.TYPE, member(SRC, "Catalog.Old_New_A", TYPE_PATH)));
+        sourceA.getOwners().add(proxy(top(SRC, "Catalog.Old_New_A")));
+        known.put(member(SRC, "Catalog.Old_A", TYPE_PATH).toString(), EcoreUtil.create(McorePackage.Literals.TYPE));
+        known.put(member(SRC, "Catalog.Old_New_A", TYPE_PATH).toString(), EcoreUtil.create(McorePackage.Literals.TYPE));
+        // What EDT leaves: each clone's self reference already redirected to the clone's own produced type, and a
+        // verbatim address for the other member.
+        cloneA.getAttributes().get(0).getType().getTypes()
+            .add(proxy(McorePackage.Literals.TYPE, member(DST, "Catalog.Old_New_A", TYPE_PATH)));
+        cloneNewA.getAttributes().get(0).getType().getTypes()
+            .add(proxy(McorePackage.Literals.TYPE, member(DST, "Catalog.Old_New_New_A", TYPE_PATH)));
+        cloneA.getOwners().add(proxy(top(DST, "Catalog.Old_New_A")));
+        List<Member> members = List.of(new Member(sourceA, cloneA), new Member(sourceNewA, cloneNewA));
+        Function<URI, EObject> resolve = uri -> known.get(uri.toString());
+
+        MetadataSetReferences.retarget(members, SRC, DST, rename, resolve);
+
+        assertSame("The self reference stays on the clone's own type", producedOfOldNewA,
+            cloneA.getAttributes().get(0).getType().getTypes().get(0));
+        assertSame(producedOfOldNewNewA, cloneNewA.getAttributes().get(0).getType().getTypes().get(0));
+        assertSame("A reference to the member Old_New_A goes to ITS clone", cloneNewA, cloneA.getOwners().get(0));
+        MetadataSetReferences.validateSet(members, SRC, DST, rename, resolve);
+    }
+
+    @Test
+    public void aReferenceThatEdtAlreadyRedirectedIsNotCountedAsChanged()
+    {
+        Fixture fixture = new Fixture();
+        fixture.retarget();
+        assertEquals(0, fixture.retarget());
+    }
+
+    @Test
+    public void aCloneThatHoldsADifferentNumberOfValuesThanItsSourceIsRefused()
+    {
+        Fixture fixture = new Fixture();
+        fixture.cloneA.getOwners().add(proxy(top(DST, "Catalog.Extra")));
+        IllegalStateException failure = assertThrows(IllegalStateException.class, fixture::retarget);
+        assertTrue(failure.getMessage(), failure.getMessage().contains("owners"));
     }
 
     @Test

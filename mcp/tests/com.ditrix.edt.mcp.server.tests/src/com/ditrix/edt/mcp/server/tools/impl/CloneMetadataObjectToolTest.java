@@ -8,6 +8,8 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -17,6 +19,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneFilesFixture;
 import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneDiskVerifier;
@@ -137,6 +140,51 @@ public class CloneMetadataObjectToolTest
         assertFalse(response.contains(".."));
         assertFalse(response.contains("previewing again"));
         assertFalse(response.contains("refresh the source"));
+    }
+
+    private static final String APPLIED_SET = "{\"success\":true,\"action\":\"cloned\","
+        + "\"cloneModelHashes\":{\"Catalog.New_A\":\"h\",\"Role.New_B\":\"h2\"},"
+        + "\"resources\":[{\"file\":\"src/Catalogs/New_A/New_A.mdo\"}],\"warning\":\"w\"}";
+
+    /** Review 1 point 8: a failing export barrier keeps the created FQNs and the resource manifest. */
+    @Test
+    public void aBarrierErrorAfterTheCommitKeepsTheInventory()
+    {
+        String answered = ToolResult.error("The operation completed, but its export to disk was not confirmed").toJson();
+        JsonObject kept = JsonParser.parseString(CloneMetadataObjectTool.keepInventory(APPLIED_SET, null,
+            (params, result, scope) -> answered, new HashMap<>())).getAsJsonObject();
+        assertEquals(2, kept.getAsJsonArray("fqns").size());
+        assertEquals(1, kept.getAsJsonArray("resources").size());
+        assertTrue(kept.get("mutationCommitted").getAsBoolean());
+        assertEquals("w", kept.get("warning").getAsString());
+        assertTrue(kept.get("error").getAsString().contains("not confirmed"));
+    }
+
+    @Test
+    public void aBarrierExceptionAfterTheCommitKeepsTheInventoryToo()
+    {
+        WriteScope scope = new WriteScope();
+        JsonObject kept = JsonParser.parseString(CloneMetadataObjectTool.keepInventory(
+            APPLIED_SET.replace("\"cloneModelHashes\":{\"Catalog.New_A\":\"h\",\"Role.New_B\":\"h2\"},",
+                "\"fqn\":\"Catalog.Copy\","),
+            scope, (params, result, s) -> { throw new IllegalStateException("barrier broke"); },
+            new HashMap<>())).getAsJsonObject();
+        assertEquals("Catalog.Copy", kept.get("fqn").getAsString());
+        assertTrue(kept.get("error").getAsString().contains("barrier broke"));
+        assertTrue(kept.has("resources"));
+    }
+
+    @Test
+    public void aSuccessfulOrAlreadyPartialAnswerIsReturnedUnchanged()
+    {
+        String ok = "{\"success\":true,\"persisted\":true}";
+        assertEquals(ok, CloneMetadataObjectTool.keepInventory(APPLIED_SET, null, (p, r, s) -> ok, new HashMap<>()));
+        String partial = CloneMetadataObjectTool.partialSet(List.of("Catalog.New_A"), "x", null, true).toJson();
+        assertEquals(partial, CloneMetadataObjectTool.keepInventory(APPLIED_SET, null, (p, r, s) -> partial,
+            new HashMap<>()));
+        String preview = "{\"success\":true,\"action\":\"preview\"}";
+        String error = ToolResult.error("e").toJson();
+        assertEquals(error, CloneMetadataObjectTool.keepInventory(preview, null, (p, r, s) -> error, new HashMap<>()));
     }
 
     @Test

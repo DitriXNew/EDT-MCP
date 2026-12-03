@@ -14,6 +14,11 @@ import java.util.Map;
 
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.form.model.FormFactory;
+import com._1c.g5.v8.dt.form.model.Form;
+import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
+import com.ditrix.edt.mcp.server.utils.PrefixRename;
+
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.google.gson.JsonObject;
@@ -148,5 +153,86 @@ public class CloneMetadataSetToolTest
             List.of(), "boom", null, false).toJson()).getAsJsonObject();
         assertTrue(unknown.get("mutationOutcomeUnknown").getAsBoolean());
         assertTrue(unknown.get("error").getAsString().contains("Do not repeat confirm"));
+    }
+
+    private static final PrefixRename OLD_TO_NEW = new PrefixRename("Old_", "New_");
+
+    private static com._1c.g5.v8.dt.form.model.FormAttribute attribute(String name)
+    {
+        var result = FormFactory.eINSTANCE.createFormAttribute();
+        result.setName(name);
+        return result;
+    }
+
+    private static com._1c.g5.v8.dt.form.model.FormField field(String name)
+    {
+        var result = FormFactory.eINSTANCE.createFormField();
+        result.setName(name);
+        return result;
+    }
+
+    private static MetadataClonePlan.Refusal refused(Form form)
+    {
+        return assertThrows(MetadataClonePlan.Refusal.class,
+            () -> CloneMetadataSetTool.checkElementNames("CommonForm.Old_F", form, OLD_TO_NEW));
+    }
+
+    /** Review 1 point 3: renamed elements that are not metadata objects have their own uniqueness scopes. */
+    @Test
+    public void formAttributesThatBecomeOneNameAreRefusedCaseInsensitively()
+    {
+        Form form = FormFactory.eINSTANCE.createForm();
+        form.getAttributes().add(attribute("Old_Value"));
+        form.getAttributes().add(attribute("NEW_value"));
+        assertTrue(refused(form).getMessage().contains("Old_Value"));
+    }
+
+    @Test
+    public void formCommandsThatBecomeOneNameAreRefused()
+    {
+        Form form = FormFactory.eINSTANCE.createForm();
+        var first = FormFactory.eINSTANCE.createFormCommand();
+        first.setName("Old_Run");
+        var second = FormFactory.eINSTANCE.createFormCommand();
+        second.setName("New_Run");
+        form.getFormCommands().add(first);
+        form.getFormCommands().add(second);
+        refused(form);
+    }
+
+    @Test
+    public void itemsOfAFormShareOneScopeWhateverTheirNesting()
+    {
+        Form form = FormFactory.eINSTANCE.createForm();
+        var group = FormFactory.eINSTANCE.createFormGroup();
+        group.setName("Group");
+        group.getItems().add(field("Old_Field"));
+        form.getItems().add(group);
+        form.getItems().add(field("New_Field"));
+        assertTrue(refused(form).getMessage().contains("New_Field"));
+    }
+
+    @Test
+    public void anAttributeAndAnItemMayShareARenamedNameAndUnrelatedNamesPass()
+    {
+        Form form = FormFactory.eINSTANCE.createForm();
+        form.getAttributes().add(attribute("Old_Value"));
+        form.getItems().add(field("New_Value"));
+        form.getAttributes().add(attribute("Other"));
+        CloneMetadataSetTool.checkElementNames("CommonForm.Old_F", form, OLD_TO_NEW);
+        CloneMetadataSetTool.checkElementNames("CommonForm.Old_F", form, PrefixRename.NONE);
+    }
+
+    /** Review 1 point 6: a module that is not UTF-8 is refused by the preview whether or not it has a token. */
+    @Test
+    public void aModuleThatIsNotUtf8IsRefusedEvenWithoutAPrefixedToken()
+    {
+        byte[] invalid = {'a', (byte)0xFF, 'b'};
+        MetadataClonePlan.Refusal refusal = assertThrows(MetadataClonePlan.Refusal.class,
+            () -> CloneMetadataSetTool.rewriteStrictly("CommonModule.Old_M", "src/Module.bsl", invalid, OLD_TO_NEW));
+        assertTrue(refusal.getMessage(), refusal.getMessage().contains("src/Module.bsl"));
+        byte[] valid = "Old_Run();".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertArrayEquals("New_Run();".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            CloneMetadataSetTool.rewriteStrictly("CommonModule.Old_M", "src/Module.bsl", valid, OLD_TO_NEW));
     }
 }

@@ -253,4 +253,105 @@ public class NativeMetadataCloneTest
         assertThrows(IllegalStateException.class, () -> copier.copyResource(mock(IFile.class), target));
         assertTrue(copier.writtenFiles().isEmpty());
     }
+
+    /** Review 1 point 2: one CopyContext serves every owner of a copy, and its registry is scoped by EClass. */
+    @Test
+    public void everyMemberGetsItsPlannedNameSoTheSharedRegistryNeverAddsASuffix()
+    {
+        var source = MdClassFactory.eINSTANCE.createCatalog();
+        source.setName("Old_Root");
+        var copier = setCopier(source, "New_Root", new PrefixRename("Old_", "New_"));
+        CopyContext shared = new CopyContext();
+        var firstSection = MdClassFactory.eINSTANCE.createCatalogTabularSection();
+        var secondSection = MdClassFactory.eINSTANCE.createCatalogTabularSection();
+        String[][] pairs = {{"Old_Amount", "New_Amount"}, {"New_Amount", "New_Amount"}, {"Plain", "Plain"},
+            {"Old_Amount", "New_Amount"}};
+        for (String[] pair : pairs)
+        {
+            var member = MdClassFactory.eINSTANCE.createTabularSectionAttribute();
+            member.setName(pair[0]);
+            var target = MdClassFactory.eINSTANCE.createTabularSectionAttribute();
+            var owner = pair == pairs[1] ? secondSection : firstSection;
+            assertEquals(pair[0], pair[1], copier.generateMdCopyName(member, target, owner, null, shared));
+        }
+    }
+
+    @Test
+    public void synonymsOfTheSourceReplaceWhatTheNativeCopyDerivedFromTheNewName()
+    {
+        var source = MdClassFactory.eINSTANCE.createCatalog();
+        source.setName("Old_Items");
+        source.getSynonym().put("ru", "Old Items");
+        source.getSynonym().put("en", "Old_Items");
+        var attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
+        attribute.setName("Old_Value");
+        attribute.getSynonym().put("ru", "Old Value");
+        source.getAttributes().add(attribute);
+        var copy = MdClassFactory.eINSTANCE.createCatalog();
+        copy.setName("New_Items");
+        copy.getSynonym().put("ru", "New Items");
+        copy.getSynonym().put("de", "extra");
+        var copiedAttribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
+        copiedAttribute.setName("New_Value");
+        copiedAttribute.getSynonym().put("ru", "New Value");
+        copy.getAttributes().add(copiedAttribute);
+
+        assertEquals(2, NativeMetadataClone.restoreSynonyms(source, copy));
+        assertEquals(new java.util.LinkedHashMap<>(source.getSynonym().map()),
+            new java.util.LinkedHashMap<>(copy.getSynonym().map()));
+        assertEquals(new java.util.LinkedHashMap<>(attribute.getSynonym().map()),
+            new java.util.LinkedHashMap<>(copiedAttribute.getSynonym().map()));
+        assertEquals("A second run has nothing to restore", 0, NativeMetadataClone.restoreSynonyms(source, copy));
+    }
+
+    private static IFile bslSource(byte[] bytes, String path) throws Exception
+    {
+        IFile source = mock(IFile.class);
+        when(source.exists()).thenReturn(true);
+        when(source.getProjectRelativePath()).thenReturn(new Path(path));
+        when(source.getContents(true)).thenAnswer(call -> new ByteArrayInputStream(bytes));
+        return source;
+    }
+
+    private static IFile bslTarget()
+    {
+        IFile target = mock(IFile.class);
+        when(target.exists()).thenReturn(false);
+        when(target.getFileExtension()).thenReturn("bsl");
+        when(target.getProjectRelativePath()).thenReturn(new Path("src/CommonModules/tests_M/Module.bsl"));
+        IFolder parent = mock(IFolder.class);
+        when(parent.exists()).thenReturn(true);
+        when(target.getParent()).thenReturn(parent);
+        return target;
+    }
+
+    /** Review 1 point 7: the copier writes what the preview approved and records the approved hash. */
+    @Test
+    public void aModuleThatChangedAfterThePreviewIsNotWritten() throws Exception
+    {
+        PrefixRename rename = new PrefixRename("set_", "tests_");
+        byte[] previewed = "set_A();".getBytes(StandardCharsets.UTF_8);
+        byte[] changed = "set_B();".getBytes(StandardCharsets.UTF_8);
+        String key = "src/CommonModules/set_M/Module.bsl";
+        var plan = java.util.Map.of(key, new NativeMetadataClone.FilePlan(MetadataClonePlan.bytesHash(previewed),
+            MetadataClonePlan.bytesHash(rename.rewriteUtf8(previewed))));
+        IFile target = bslTarget();
+        var copier = setCopier(MdClassFactory.eINSTANCE.createCommonModule(), "tests_M", rename).withFilePlans(plan);
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+            () -> copier.copyResource(bslSource(changed, key), target));
+        assertTrue(failure.getMessage(), failure.getMessage().contains("changed after the preview"));
+        verify(target, never()).create(any(InputStream.class), anyBoolean(), any());
+        assertTrue(copier.rewrittenHashes().isEmpty());
+
+        var unplanned = setCopier(MdClassFactory.eINSTANCE.createCommonModule(), "tests_M", rename)
+            .withFilePlans(java.util.Map.of());
+        assertThrows(IllegalStateException.class, () -> unplanned.copyResource(bslSource(previewed, key), target));
+        verify(target, never()).create(any(InputStream.class), anyBoolean(), any());
+
+        var approved = setCopier(MdClassFactory.eINSTANCE.createCommonModule(), "tests_M", rename).withFilePlans(plan);
+        approved.copyResource(bslSource(previewed, key), target);
+        verify(target).create(any(InputStream.class), eq(true), any());
+        assertEquals(plan.get(key).outputHash(),
+            approved.rewrittenHashes().get("src/CommonModules/tests_M/Module.bsl"));
+    }
 }

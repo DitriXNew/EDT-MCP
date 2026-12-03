@@ -47,9 +47,11 @@ public class MetadataClonePicturePlanTest
         IFile root = mock(IFile.class);
         when(root.getParent()).thenReturn(folder);
         when(root.getProjectRelativePath()).thenReturn(new Path("src/CommonPictures/Pic/Pic.mdo"));
+        for (String name : MetadataClonePlan.pictureContentFiles())
+        {
+            file(folder, name, false);
+        }
         IFile zip = file(folder, "Picture.zip", true);
-        file(folder, "Picture.png", false);
-        file(folder, "Picture.svg", false);
         IProjectFileSystemSupport fs = mock(IProjectFileSystemSupport.class);
         when(fs.getFile(picture)).thenReturn(root);
 
@@ -68,9 +70,11 @@ public class MetadataClonePicturePlanTest
         IFolder folder = mock(IFolder.class);
         IFile root = mock(IFile.class);
         when(root.getParent()).thenReturn(folder);
-        file(folder, "Picture.zip", false);
+        for (String name : MetadataClonePlan.pictureContentFiles())
+        {
+            file(folder, name, false);
+        }
         IFile png = file(folder, "Picture.png", true);
-        file(folder, "Picture.svg", false);
         IProjectFileSystemSupport fs = mock(IProjectFileSystemSupport.class);
         when(fs.getFile(picture)).thenReturn(root);
 
@@ -88,18 +92,45 @@ public class MetadataClonePicturePlanTest
         IFolder folder = mock(IFolder.class);
         IFile root = mock(IFile.class);
         when(root.getParent()).thenReturn(folder);
-        file(folder, "Picture.zip", false);
-        file(folder, "Picture.png", false);
-        file(folder, "Picture.svg", false);
+        for (String name : MetadataClonePlan.pictureContentFiles())
+        {
+            file(folder, name, false);
+        }
         IProjectFileSystemSupport fs = mock(IProjectFileSystemSupport.class);
         when(fs.getFile(picture)).thenReturn(root);
 
         Map<String, IFile> planned = MetadataClonePlan.destinationResources(graph(picture), fs);
 
-        for (String name : MetadataClonePlan.PICTURE_CONTENT_FILES)
+        assertEquals("every extension of EDT's PictureManager", 7, MetadataClonePlan.pictureContentFiles().size());
+        for (String name : MetadataClonePlan.pictureContentFiles())
         {
             assertTrue(name, planned.containsKey(MetadataClonePlan.PICTURE_CONTENT_KEY + name));
         }
+        for (String extension : new String[] {"gif", "bmp", "png", "jpg", "jpeg", "zip", "svg"})
+        {
+            assertTrue(extension, MetadataClonePlan.pictureContentFiles().contains("Picture." + extension));
+        }
+    }
+
+    @Test
+    public void aJpegSourceIsInventoriedLikeAPng()
+    {
+        CommonPicture picture = MdClassFactory.eINSTANCE.createCommonPicture();
+        picture.setName("Copy");
+        IFolder folder = mock(IFolder.class);
+        IFile root = mock(IFile.class);
+        when(root.getParent()).thenReturn(folder);
+        for (String name : MetadataClonePlan.pictureContentFiles())
+        {
+            file(folder, name, "Picture.jpg".equals(name));
+        }
+        IProjectFileSystemSupport fs = mock(IProjectFileSystemSupport.class);
+        when(fs.getFile(picture)).thenReturn(root);
+
+        Map<String, IFile> owned = MetadataClonePlan.ownedResources(graph(picture), fs);
+
+        assertTrue(owned.containsKey(MetadataClonePlan.PICTURE_CONTENT_KEY + "Picture.jpg"));
+        assertFalse(owned.containsKey(MetadataClonePlan.PICTURE_CONTENT_KEY + "Picture.png"));
     }
 
     @Test

@@ -861,9 +861,9 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             resource.addProperty("copied", true);
             if (entry.getKey().startsWith(MetadataClonePlan.PICTURE_CONTENT_KEY))
             {
-                // EDT exports a picture's content from the model; the bytes may be re-encoded, so only
-                // presence is proved.
-                resource.addProperty("existsOnly", true);
+                // EDT copies the blob stream and the exporter writes it unchanged, so the bytes are verified like
+                // any copied file; only the scan for source-name references skips them.
+                resource.addProperty("pictureContent", true);
             }
             boolean modeled = entry.getKey().endsWith("@model")
                 || (resource.has("modeled") && resource.get("modeled").getAsBoolean());
@@ -1070,6 +1070,91 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
         return result;
     }
 
+    /** The export barrier of the base class, as a value. */
+    @FunctionalInterface
+    interface Barrier
+    {
+        String await(Map<String, String> params, String result, WriteScope scope);
+    }
+
+    /**
+     * Runs the export barrier of an apply and, when it fails after the commit (pending timeout, barrier exception),
+     * keeps what the apply knew: the created FQNs and the resource manifest. Shared by the clone tools, so every
+     * failure of the barrier has the same recovery inventory as a failure of the verification.
+     *
+     * @param result the apply result handed to the barrier
+     * @return the barrier's answer, an error enriched with {@code fqn}/{@code fqns} and {@code resources}
+     */
+    static String keepInventory(String result, WriteScope scope, Barrier barrier, Map<String, String> params)
+    {
+        String answered;
+        try
+        {
+            answered = barrier.await(params, result, scope);
+        }
+        catch (RuntimeException e)
+        {
+            answered = scope.markErrorAfterRecordedWrite(ToolResult.error(
+                e.getMessage() == null ? "The export barrier failed" : e.getMessage()).toJson());
+        }
+        JsonObject applied = ToolResult.isErrorPayload(result) ? null : parseObject(result);
+        if (applied == null || !"cloned".equals(resultString(applied, "action"))
+            || !ToolResult.isErrorPayload(answered))
+        {
+            return answered;
+        }
+        JsonObject error = parseObject(answered);
+        if (error == null || error.has("fqn") || error.has("fqns"))
+        {
+            return answered;
+        }
+        if (applied.has("cloneModelHashes"))
+        {
+            JsonArray fqns = new JsonArray();
+            applied.getAsJsonObject("cloneModelHashes").keySet().forEach(fqns::add);
+            error.add("fqns", fqns);
+        }
+        else if (applied.has("fqn"))
+        {
+            error.add("fqn", applied.get("fqn"));
+        }
+        if (applied.has("resources"))
+        {
+            error.add("resources", applied.get("resources"));
+        }
+        error.addProperty("mutationCommitted", true);
+        if (applied.has("warning"))
+        {
+            error.add("warning", applied.get("warning"));
+        }
+        if (error.has("error"))
+        {
+            error.addProperty("error", error.get("error").getAsString()
+                + " The created objects and the expected files are listed in fqn/fqns and resources; inspect them "
+                + "before any retry.");
+        }
+        return GsonProvider.toJson(error);
+    }
+
+    private static JsonObject parseObject(String json)
+    {
+        try
+        {
+            JsonElement element = JsonParser.parseString(json);
+            return element.isJsonObject() ? element.getAsJsonObject() : null;
+        }
+        catch (RuntimeException e)
+        {
+            return null;
+        }
+    }
+
+    @Override
+    protected String awaitDiskExport(Map<String, String> params, String result, WriteScope scope)
+    {
+        return keepInventory(result, scope, super::awaitDiskExport, params);
+    }
+
     @Override
     protected String refreshAfterExportAwait(Map<String, String> params, String result, boolean drainEstablished)
     {
@@ -1170,10 +1255,9 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             {
                 JsonObject resource = element.getAsJsonObject();
                 IFile file = project.getFile(resource.get("file").getAsString());
-                boolean existsOnly = resource.has("existsOnly") && resource.get("existsOnly").getAsBoolean();
+                boolean picture = resource.has("pictureContent") && resource.get("pictureContent").getAsBoolean();
                 byte[] bytes = MetadataCloneDiskVerifier.verifyCopiedFile(file,
-                    resource.get("modeled").getAsBoolean() || existsOnly ? null
-                        : resource.get("sourceHash").getAsString());
+                    resource.get("modeled").getAsBoolean() ? null : resource.get("sourceHash").getAsString());
                 if (resource.has("expectedRoot") && resource.get("expectedRoot").getAsBoolean())
                 {
                     org.w3c.dom.Element root = SecureXml.documentBuilderFactory().newDocumentBuilder()
@@ -1186,7 +1270,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                     }
                 }
                 String text = new String(bytes, StandardCharsets.UTF_8);
-                if (references != null && !existsOnly && resource.has("copied")
+                if (references != null && !picture && resource.has("copied")
                     && resource.get("copied").getAsBoolean()
                     && !(resource.has("expectedRoot") && resource.get("expectedRoot").getAsBoolean())
                     && text.indexOf('\0') < 0 && text.indexOf('\ufffd') < 0)

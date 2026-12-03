@@ -25,7 +25,7 @@ A token is a run of letters, digits and underscores. EVERY token that starts wit
 
 It is the same replacement an external script does, so it also renames a method, a variable or an attribute of a BORROWED object that merely carries the prefix. A token inside a longer word is not touched. A name without the prefix keeps its name.
 
-NOT rewritten: synonyms, titles and tooltips, spreadsheet templates (`.mxlx`), data composition schemas (`.dcs`, which are refused for a clone into another project anyway), help pages (`.html`), binary files, the command interface (`.cmi`). The picture files of a CommonPicture are copied through the model and only their presence is verified.
+NOT rewritten: synonyms, titles and tooltips (a clone keeps the synonyms of its source exactly, even where EDT's own paste would derive a new one from the new name), spreadsheet templates (`.mxlx`), data composition schemas (`.dcs`, which are refused for a clone into another project anyway), help pages (`.html`), binary files, the command interface (`.cmi`). The picture file of a CommonPicture (any of gif, bmp, png, jpg, jpeg, zip, svg) is copied through the model and its bytes are verified against the source after the export, like any other copied file.
 
 ## The preview
 
@@ -45,13 +45,13 @@ The preview writes and reserves nothing. The hash covers the members, the destin
 2. For an extension destination, FIRST adopt the base objects the set references with `adopt_metadata_object`, THEN clone the set. In a configuration, create the missing ones first.
 3. Preview, read `unmatchedPrefixedNames`, confirm.
 
-Other refusals, all before any write: a new name that is taken in the destination or its base (or is a session parameter for a functional option), two members that would get the same name, a vendor-supported destination, an invalid prefix, more than 100 objects.
+Other refusals, all before any write: a new name that is taken in the destination or its base (or is a session parameter for a functional option), two members that would get the same name, two form attributes, commands or items (all items of a form share one scope) that would get the same name (compared without case), a BSL module that is not valid UTF-8, a vendor-supported destination, an invalid prefix, more than 100 objects.
 
 ## Apply, result and recovery
 
 The apply is one BM transaction on the destination; files (modules, templates) are written inside it and are not rolled back with it. The result has `action:"cloned"`, `objects[]`, `resources[]` (each `verified` after export; a rewritten module has `rewritten:true` and its hash is that of the rewritten text) and `persisted:true` only after the export barrier, file checks and the `Configuration.mdo` registration check. The markers of the written objects are reported like for other metadata writers (`markersIncomplete`, `markerCount`, `markers`): errors there usually mean an entry of `unmatchedPrefixedNames`.
 
-A failure carries `fqns` and one flag:
+A failure carries `fqns` and one flag (also when the export is not confirmed in time: then the error text is the barrier's and `resources[]` lists the expected files):
 
 - `mutationCommitted:true`: the model change is in, export or verification failed. Run `resync_to_disk`, or remove the set with `delete_metadata` on each FQN.
 - `mutationOutcomeUnknown:true`: BM may have rolled back but files may remain; `writtenFiles` lists them. Inspect `get_metadata_objects` and the project files, remove stray folders, and do NOT repeat `confirm`.

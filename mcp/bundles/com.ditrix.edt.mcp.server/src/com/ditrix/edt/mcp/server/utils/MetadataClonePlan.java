@@ -1213,13 +1213,26 @@ public final class MetadataClonePlan
     /** Marker in a resource key of a picture content file: it is exported by EDT, not copied byte for byte. */
     public static final String PICTURE_CONTENT_KEY = "@pictureContent:"; //$NON-NLS-1$
 
-    /** The files that hold a common picture's content next to its {@code .mdo}: variants zip or one image. */
-    static final List<String> PICTURE_CONTENT_FILES = List.of("Picture.zip", "Picture.png", "Picture.svg"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    /**
+     * The files that hold a common picture's content next to its {@code .mdo}: {@code Picture.<ext>} for every
+     * extension of EDT's {@code PictureManager.PICTURE_EXTENSIONS} (gif, bmp, png, jpg, jpeg, zip, svg). The
+     * exporter writes the blob stream under the extension of the blob's type.
+     */
+    static List<String> pictureContentFiles()
+    {
+        List<String> names = new ArrayList<>();
+        for (String extension : com._1c.g5.v8.dt.md.resource.PictureManager.PICTURE_EXTENSIONS)
+        {
+            names.add("Picture." + extension); //$NON-NLS-1$
+        }
+        return names;
+    }
 
     /**
      * A common picture's content lives in a file beside its {@code .mdo} that is not an external property of the
-     * model. EDT's copier moves the content through the model and the export writes it, so no copy call is made:
-     * the source files that exist are inventoried, and every candidate destination path is planned.
+     * model. EDT's copier moves the blob through the model and the export writes the same bytes, so no copy call is
+     * made: the source files that exist are inventoried (their bytes are hashed and verified after the export), and
+     * every candidate destination path is planned.
      */
     private static void addPictureContent(Map<String, IFile> files, IFile root, boolean source)
     {
@@ -1227,7 +1240,7 @@ public final class MetadataClonePlan
         {
             return;
         }
-        for (String name : PICTURE_CONTENT_FILES)
+        for (String name : pictureContentFiles())
         {
             IFile file = root.getParent().getFile(new org.eclipse.core.runtime.Path(name));
             if (!source || file.exists())
