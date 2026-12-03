@@ -65,9 +65,10 @@ automatically: call `apply_quick_fix` explicitly. The parameter's name, type and
   `false`); `keptInvalidCharacterLines`: at most 20 resulting-module line numbers, ascending.
 - A `warning` explains the retained data and lists its lines. Replace unintended no-break spaces yourself
   with `Chars.NBSp` / `Символы.НПП` where appropriate. With `false`, the warning names that opt-out.
-- `searchReplace` and each `replaceAll` occurrence use their position in the resulting module, so a fragment
-  inside a multiline string remains data. Unclosed/uncertain strings are preserved conservatively through
-  the fragment's tail. `replaceAll` refuses a final contextual no-op; equal raw fragments are allowed when
+- Every mode uses the resulting module's literal context, including existing text before an append/insert
+  and a method's attached documentation/annotations. Removed soft hyphens are accounted for when recognizing
+  comments and continuation pipes. Unclosed/uncertain strings are preserved through the supplied tail.
+  `replaceAll` refuses a final contextual no-op; equal raw fragments are allowed when
   normalization changes code or comments. An unchanged code occurrence does not hide a changed string occurrence.
 - These fields concern supplied text only, preserve `status: success`, and do not affect marker rejection
   or rollback. Line-ending normalization and the final newline follow Gotchas below.

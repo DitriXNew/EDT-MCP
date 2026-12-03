@@ -139,7 +139,13 @@ public final class BslLiteralScanner
 
     static long uncertainTail(Supplier<Cursor> input)
     {
-        return walk(input.get(), new State(), true, Long.MAX_VALUE, (cursor, value, literal, hidden) -> { });
+        return uncertainTail(input, false);
+    }
+
+    static long uncertainTail(Supplier<Cursor> input, boolean normalize)
+    {
+        return walk(input.get(), new State(), true, Long.MAX_VALUE, normalize,
+            (cursor, value, literal, hidden) -> { });
     }
 
     /**
@@ -148,6 +154,16 @@ public final class BslLiteralScanner
      * and interposed comments are outside string data. The visitor runs before the cursor advances.
      */
     static long walk(Cursor input, State state, boolean conservative, long tail, Visitor visitor)
+    {
+        return walk(input, state, conservative, tail, false, visitor);
+    }
+
+    /**
+     * Normalization lexes the emitted tokens: a removed supplied soft hyphen can join slashes or reveal
+     * a continuation pipe. Only that removal changes lexing; NBSP is already lexer whitespace and dashes
+     * remain code. Report removals in raw order, retaining raw offsets for the conservative tail replay.
+     */
+    static long walk(Cursor input, State state, boolean conservative, long tail, boolean normalize, Visitor visitor)
     {
         boolean prefix = true;
         boolean comment = false;
@@ -159,6 +175,10 @@ public final class BslLiteralScanner
             {
                 visitor.character(input, value, true, true);
             }
+            else if (normalize && removable(input) && (prefix || !state.insideString || comment || date))
+            {
+                visitor.character(input, value, false, comment || date);
+            }
             else if (value == '\r' || value == '\n')
             {
                 visitor.character(input, value, false, false);
@@ -169,6 +189,27 @@ public final class BslLiteralScanner
             else if (prefix && isHorizontalWhitespace(value))
             {
                 visitor.character(input, value, false, false);
+            }
+            else if (normalize && value == '/' && !comment && !date && (prefix || !state.insideString))
+            {
+                // Consume this token before inspecting its emitted neighbour, without buffering a long run.
+                visitor.character(input, value, false, false);
+                input.advance();
+                while (removable(input))
+                {
+                    visitor.character(input, (char) input.peek(), false, false);
+                    input.advance();
+                }
+                if (input.peek() == '/')
+                {
+                    comment = true;
+                }
+                else if (prefix && state.insideString)
+                {
+                    return state.openedAt;
+                }
+                prefix = false;
+                continue;
             }
             else
             {
@@ -235,5 +276,10 @@ public final class BslLiteralScanner
             input.advance();
         }
         return conservative && state.insideString ? state.openedAt : Long.MAX_VALUE;
+    }
+
+    private static boolean removable(Cursor input)
+    {
+        return input.peek() == '\u00ad' && input.supplied();
     }
 }

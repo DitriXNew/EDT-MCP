@@ -138,4 +138,45 @@ public class WriteModuleSourceNormalizationTest
             assertFalse(text.contains("`oldSource` equal to `source` is refused")); //$NON-NLS-1$
         }
     }
+
+    @Test
+    public void appendRepairsAnOpenMultilineStringWithoutChangingItsData() throws Exception
+    {
+        Object result = plan(Map.of("mode", "append", //$NON-NLS-1$ //$NON-NLS-2$
+            "source", "|b\u2014\"; // \u2014"), "T = \"a\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(field(result, "error")); //$NON-NLS-1$
+        List<String> expected = List.of("T = \"a", "|b\u2014\"; // -"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(expected, field(result, "newLines")); //$NON-NLS-1$
+        InvalidFileCharacters.Result report =
+            (InvalidFileCharacters.Result) field(result, "characters"); //$NON-NLS-1$
+        assertEquals("EM DASH (U+2014) x1", report.summary()); //$NON-NLS-1$
+        assertEquals("EM DASH (U+2014) x1", report.keptSummary()); //$NON-NLS-1$
+        assertEquals(List.of(2), report.keptLines());
+    }
+
+    @Test
+    public void methodModesAndTheirFrontMatterUseTheIncomingModuleState() throws Exception
+    {
+        String[] modes = { "replaceMethod", "insertBefore", "insertAfter" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (String mode : modes)
+        {
+            String name = mode.equals("replaceMethod") //$NON-NLS-1$
+                ? "Anchor" : "Incoming"; //$NON-NLS-1$ //$NON-NLS-2$
+            String source = "// \u2014\n&AtServer\nProcedure " + name //$NON-NLS-1$
+                + "()\n// \u2014\nEndProcedure"; //$NON-NLS-1$
+            String current = "T = \"open\nProcedure Anchor()\nEndProcedure\n"; //$NON-NLS-1$
+            Map<String, String> params = Map.of("mode", mode, //$NON-NLS-1$
+                "methodName", "Anchor", "source", source); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Object result = plan(params, current);
+            assertNull(mode, field(result, "error")); //$NON-NLS-1$
+            InvalidFileCharacters.Result report =
+                (InvalidFileCharacters.Result) field(result, "characters"); //$NON-NLS-1$
+            assertNull(mode, report.summary());
+            assertEquals(mode, "EM DASH (U+2014) x2", report.keptSummary()); //$NON-NLS-1$
+            @SuppressWarnings("unchecked") //$NON-NLS-1$
+            List<String> lines = (List<String>) field(result, "newLines"); //$NON-NLS-1$
+            assertEquals(mode, "// \u2014", lines.get(report.keptLines().get(0) - 1)); //$NON-NLS-1$
+            assertEquals(mode, "// \u2014", lines.get(report.keptLines().get(1) - 1)); //$NON-NLS-1$
+        }
+    }
 }

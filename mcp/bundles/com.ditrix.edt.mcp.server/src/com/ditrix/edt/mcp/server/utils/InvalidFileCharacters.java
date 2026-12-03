@@ -208,12 +208,12 @@ public final class InvalidFileCharacters
         return normalize(BslLiteralScanner.input(text, supplied), enabled, Integer.MAX_VALUE);
     }
 
-    /** Two passes over a replayable candidate, with allocation bounded by the emitted result limit. */
+    /** Two passes lex emitted tokens, with allocation bounded by the emitted result limit. */
     static Result normalize(Supplier<BslLiteralScanner.Cursor> input, boolean enabled, int limit)
     {
-        long tail = enabled ? BslLiteralScanner.uncertainTail(input) : Long.MAX_VALUE;
+        long tail = enabled ? BslLiteralScanner.uncertainTail(input, true) : Long.MAX_VALUE;
         Emitted emitted = new Emitted(enabled, limit);
-        BslLiteralScanner.walk(input.get(), new BslLiteralScanner.State(), enabled, tail, emitted);
+        BslLiteralScanner.walk(input.get(), new BslLiteralScanner.State(), enabled, tail, enabled, emitted);
         return new Result(emitted.length <= limit ? emitted.out.toString() : null, emitted.changed,
             emitted.kept, emitted.lines, enabled, emitted.length);
     }

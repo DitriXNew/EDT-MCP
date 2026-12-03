@@ -2217,9 +2217,9 @@ public class WriteModuleSourceTool implements IMcpTool
 
             case MODE_APPEND:
             {
-                InvalidFileCharacters.Result characters =
-                    InvalidFileCharacters.normalizeSource(source, req.normalizeInvalidCharacters);
-                return sourceResult(appendLines(originalLines, characters.text()), characters, originalLines.size());
+                SourceNormalization fragment = normalizeSourceInModule(originalLines, originalLines.size(),
+                    originalLines.size(), source, req.normalizeInvalidCharacters);
+                return sourceResult(appendLines(originalLines, fragment.source), fragment.characters, 0);
             }
 
             case MODE_SEARCH_REPLACE:
@@ -2293,12 +2293,19 @@ public class WriteModuleSourceTool implements IMcpTool
                 // thread; marshalling it would add another unbounded wait on a thread a modal
                 // dialog can hold. Nothing is lost: the span the model produced was accepted only
                 // when it matched the text span line for line, so it could not change an outcome.
-                InvalidFileCharacters.Result characters =
-                    InvalidFileCharacters.normalizeSource(source, req.normalizeInvalidCharacters);
-                MethodEditResult edit = applyMethodTargetedEdit(originalLines, req.mode,
-                    req.methodName, characters.text());
+                Anchor anchor = findAnchor(originalLines, req.methodName);
+                if (anchor.error != null)
+                {
+                    return new NewLinesResult(anchor.error, null);
+                }
+                int start = MODE_INSERT_AFTER.equals(req.mode) ? anchor.target.endLine + 1 : anchor.target.startLine;
+                int end = MODE_REPLACE_METHOD.equals(req.mode) ? anchor.target.endLine + 1 : start;
+                SourceNormalization fragment = normalizeSourceInModule(originalLines, start, end, source,
+                    req.normalizeInvalidCharacters);
+                MethodEditResult edit = applyToAnchor(originalLines, req.mode, req.methodName, fragment.source,
+                    anchor.moduleSpans, anchor.target);
                 return edit.error != null ? new NewLinesResult(edit.error, null)
-                    : sourceResult(edit.newLines, characters, edit.sourceLineShift);
+                    : sourceResult(edit.newLines, fragment.characters, edit.sourceLineShift - start);
             }
 
             default:
@@ -2306,7 +2313,41 @@ public class WriteModuleSourceTool implements IMcpTool
         }
     }
 
-    /** Attach a standalone source report after its splice, translating source lines to module lines. */
+    /** The payload normalized with the module's incoming literal state and untouched surrounding text. */
+    private static final class SourceNormalization
+    {
+        final String source;
+        final InvalidFileCharacters.Result characters;
+
+        SourceNormalization(String source, InvalidFileCharacters.Result characters)
+        {
+            this.source = source;
+            this.characters = characters;
+        }
+    }
+
+    /**
+     * Splice raw source before classifying it, including its documentation/annotations. Keep raw separators
+     * until normalization, since a removal may form CRLF. The method splice later collapses only blank edge
+     * lines (which do not change literal context); its offset adjustment accounts for those removed lines.
+     */
+    private static SourceNormalization normalizeSourceInModule(List<String> original, int start, int end,
+        String source, boolean enabled)
+    {
+        String prefix = start == 0 ? "" //$NON-NLS-1$
+            : String.join("\n", original.subList(0, start)) + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        String suffix = end == original.size() ? "" : "\n" + String.join("\n", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            original.subList(end, original.size()));
+        BitSet supplied = new BitSet();
+        supplied.set(prefix.length(), prefix.length() + source.length());
+        InvalidFileCharacters.Result characters =
+            InvalidFileCharacters.normalizeSupplied(prefix + source + suffix, supplied, enabled);
+        String normalized = characters.text();
+        return new SourceNormalization(normalized.substring(prefix.length(), normalized.length() - suffix.length()),
+            characters);
+    }
+
+    /** Attach the report, adjusting only for blank lines collapsed by the method splice. */
     private static NewLinesResult sourceResult(List<String> lines, InvalidFileCharacters.Result characters, int shift)
     {
         NewLinesResult result = new NewLinesResult(null, lines);

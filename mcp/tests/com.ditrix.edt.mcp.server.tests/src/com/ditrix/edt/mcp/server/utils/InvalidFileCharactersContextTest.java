@@ -174,4 +174,48 @@ public class InvalidFileCharactersContextTest
         InvalidFileCharacters.Result result = InvalidFileCharacters.normalizeSupplied(text, supplied, true);
         assertEquals(List.of(2, 4, 5), result.keptLines());
     }
+
+    @Test
+    public void removedSoftHyphensFormCommentTokensBeforeQuotesAreClassified()
+    {
+        InvalidFileCharacters.Result result = all("/\u00ad/ \"x\u2014\"", true); //$NON-NLS-1$
+        assertEquals("// \"x-\"", result.text()); //$NON-NLS-1$
+        assertEquals("EM DASH (U+2014) x1, SOFT HYPHEN (U+00AD) x1", result.summary()); //$NON-NLS-1$
+        assertNull(result.keptSummary());
+    }
+
+    @Test
+    public void removedSoftHyphensRevealContinuationsAndInterposedComments()
+    {
+        String text = "T = \"a\n\u00ad/\u00ad/ \"\u2014\n\u00ad|b\u2014\"; // \u2014"; //$NON-NLS-1$
+        InvalidFileCharacters.Result result = all(text, true);
+        assertEquals("T = \"a\n// \"-\n|b\u2014\"; // -", result.text()); //$NON-NLS-1$
+        assertEquals("EM DASH (U+2014) x2, SOFT HYPHEN (U+00AD) x3", result.summary()); //$NON-NLS-1$
+        assertEquals("EM DASH (U+2014) x1", result.keptSummary()); //$NON-NLS-1$
+        assertEquals(List.of(3), result.keptLines());
+    }
+
+    @Test
+    public void aNewlyRevealedContinuationIsDataFromItsFirstEmittedCharacter()
+    {
+        InvalidFileCharacters.Result result = all("T = \"a\n\u00ad|b\u2014\"; // \u2014", true); //$NON-NLS-1$
+        assertEquals("T = \"a\n|b\u2014\"; // -", result.text()); //$NON-NLS-1$
+        assertEquals("EM DASH (U+2014) x1, SOFT HYPHEN (U+00AD) x1", result.summary()); //$NON-NLS-1$
+        assertEquals("EM DASH (U+2014) x1", result.keptSummary()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void emittedLexingStillPreservesUncertainTailsAndUnsuppliedSoftHyphens()
+    {
+        String text = "T = \"a\n\u00ad|b\u2014\nno continuation\u2014"; //$NON-NLS-1$
+        assertEquals(text, all(text, true).text());
+        String original = "/\u00ad/ \"x\u2014\""; //$NON-NLS-1$
+        BitSet supplied = new BitSet();
+        supplied.set(original.indexOf('\u2014'));
+        InvalidFileCharacters.Result result = InvalidFileCharacters.normalizeSupplied(original, supplied, true);
+        assertEquals(original, result.text());
+        assertNull(result.summary());
+        assertEquals("EM DASH (U+2014) x1", result.keptSummary()); //$NON-NLS-1$
+        assertEquals(original, all(original, false).text());
+    }
 }

@@ -96,4 +96,21 @@ public class BslWholeWordNormalizationTest
         assertEquals("EN DASH (U+2013) x1", result.characters().summary()); //$NON-NLS-1$
         assertEquals("EN DASH (U+2013) x1", result.characters().keptSummary()); //$NON-NLS-1$
     }
+
+    @Test
+    public void emittedCommentAndContinuationTokensCrossSuppliedOriginalSeams()
+    {
+        BslWholeWordReplace.Result comment = BslWholeWordReplace.replaceNormalized(
+            "X\n".repeat(2), "X", "/\u00ad/ \"x\u2014\"", true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("// \"x-\"\n".repeat(2), comment.newContent()); //$NON-NLS-1$
+        BslWholeWordReplace.Result seam = BslWholeWordReplace.replaceNormalized(
+            "/X\n", "X", "\u00ad/ \"x\u2014\"", true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("// \"x-\"\n", seam.newContent()); //$NON-NLS-1$
+        BslWholeWordReplace.Result joined = BslWholeWordReplace.replaceNormalized(
+            "/X/ \"x\u2014\"; // X\n", "X", "\u00ad", true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("// \"x\u2014\"; // \n", joined.newContent()); //$NON-NLS-1$
+        BslWholeWordReplace.Result continuation = BslWholeWordReplace.replaceNormalized(
+            "T = \"a\nX|bX\"; // X\n", "X", "\u00ad", true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("T = \"a\n|bX\"; // \n", continuation.newContent()); //$NON-NLS-1$
+    }
 }
