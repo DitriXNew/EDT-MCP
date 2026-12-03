@@ -207,16 +207,20 @@ public class StdioRelayTest extends StdioTestSupport
             bootstrap.accept(TestFrames.call("5", "read"));
             assertTrue("the call must begin the attach", parked.attaching.await(5, TimeUnit.SECONDS));
             bootstrap.accept(TestFrames.call("5", "read"));
-            assertEquals("the same id as a call parked for the attach", List.of(duplicate),
+            // Requests the bridge answers by itself are refused alike: of any method, the answer is the call's.
+            bootstrap.accept(TestFrames.ping("5"));
+            bootstrap.accept(TestFrames.toolsList("5"));
+            assertEquals("the same id as a call parked for the attach", List.of(duplicate, duplicate, duplicate),
                 frames(output).stream().filter(frame -> answers(frame, 5)).toList());
             parked.attach.countDown();
             assertTrue("the parked call is sent and runs", started.await(5, TimeUnit.SECONDS));
             bootstrap.accept(TestFrames.call("5", "read"));
-            assertEquals("the same id as a call EDT runs", List.of(duplicate, duplicate),
+            bootstrap.accept(TestFrames.ping("5"));
+            assertEquals("the same id as a call EDT runs", Collections.nCopies(5, duplicate),
                 frames(output).stream().filter(frame -> answers(frame, 5)).toList());
             release.countDown();
             awaitOutput(output, "slow-done");
-            assertEquals("the one call with that id still answers", 3,
+            assertEquals("the one call with that id still answers", 6,
                 frames(output).stream().filter(frame -> answers(frame, 5)).count());
         }
         finally { release.countDown(); }

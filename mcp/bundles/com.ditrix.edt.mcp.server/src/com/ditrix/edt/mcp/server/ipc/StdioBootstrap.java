@@ -307,11 +307,11 @@ public final class StdioBootstrap implements AutoCloseable
         // Answered here, the same whether or not EDT is attached: nothing is relayed for it. From here a message
         // without an id is a notification.
         String refused = head.answerBeforeDispatch();
-        if (refused != null) { answer(head.idToken(), McpConstants.NOTHING_RAN, refused); return; }
+        if (refused != null) { answerHere(head.idToken(), refused); return; }
         Handshake.Admission admission = handshake.admit(head);
         if (!admission.passes())
         {
-            if (admission.answer() != null) { answer(head.idToken(), McpConstants.NOTHING_RAN, admission.answer()); }
+            if (admission.answer() != null) { answerHere(head.idToken(), admission.answer()); }
             return;
         }
         // The message itself is passed on; a frame the reader accepted is a JSON object.
@@ -325,7 +325,7 @@ public final class StdioBootstrap implements AutoCloseable
             String version = head.getStringParam(McpKeys.PROTOCOL_VERSION);
             for (JsonElement supported : catalog.getAsJsonArray("versions"))
             { if (supported.getAsString().equals(version)) { result.addProperty(McpKeys.PROTOCOL_VERSION, version); } }
-            answer(id, McpConstants.NOTHING_RAN, JsonRpcResponse.resultEnvelope(id, result)); return;
+            answerHere(id, JsonRpcResponse.resultEnvelope(id, result)); return;
         }
         if (head.isNotification())
         {
@@ -334,7 +334,7 @@ public final class StdioBootstrap implements AutoCloseable
             if (current != null) { relay(current, request.toString()); }
             return;
         }
-        if (method.equals(McpConstants.METHOD_PING)) { answer(id, McpConstants.NOTHING_RAN, JsonRpcResponse.resultEnvelope(id, new JsonObject())); return; }
+        if (method.equals(McpConstants.METHOD_PING)) { answerHere(id, JsonRpcResponse.resultEnvelope(id, new JsonObject())); return; }
         JsonFrames.Socket current = connection.get();
         if (current != null) { forwardInOrder(request, id, current); return; }
         if (method.equals(McpConstants.METHOD_TOOLS_LIST))
@@ -351,24 +351,40 @@ public final class StdioBootstrap implements AutoCloseable
             }
             if (structuredOptOut())
             { for (JsonElement tool : result.getAsJsonArray(McpKeys.TOOLS)) { tool.getAsJsonObject().remove("outputSchema"); } }
-            answer(id, McpConstants.NOTHING_RAN, JsonRpcResponse.resultEnvelope(id, result)); return;
+            answerHere(id, JsonRpcResponse.resultEnvelope(id, result)); return;
         }
         if (!method.equals(McpConstants.METHOD_TOOLS_CALL))
-        { answer(id, McpConstants.NOTHING_RAN, JsonRpcResponse.notAttached(id)); return; }
+        { answerHere(id, JsonRpcResponse.notAttached(id)); return; }
         // Only a JSON string names a tool: the head's reading would print any other value as text.
         String name = head.getParams() != null && head.getParams().get(McpKeys.NAME) instanceof String ? head.getToolName() : null;
         if (name == null || name.isBlank())
-        { answer(id, McpConstants.NOTHING_RAN, JsonRpcResponse.noToolName(id)); return; }
+        { answerHere(id, JsonRpcResponse.noToolName(id)); return; }
         boolean known = "debug_launch".equals(name);
         for (var tool : catalog.getAsJsonObject("tools").getAsJsonArray(McpKeys.TOOLS))
         { known |= tool.getAsJsonObject().get("name").getAsString().equals(name); }
         if (!known)
         {
-            answer(id, McpConstants.NOTHING_RAN, JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_METHOD_NOT_FOUND,
+            answerHere(id, JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_METHOD_NOT_FOUND,
                 String.format(Locale.ROOT, McpConstants.REFUSAL_TOOL_NOT_FOUND, name)));
             return;
         }
         awaitAttach(request, id);
+    }
+
+    /**
+     * Answers a request here, never relayed - unless it repeats the id of one outstanding: then, whatever its method,
+     * it is refused as such ({@link #refusedRepeat}), since any other answer under that id would be read as the
+     * outstanding request's. A request that is sent or parked is checked where it is, by {@link #refusedOutstanding}.
+     *
+     * @param id the request's id
+     * @param answer its answer when its id is free
+     */
+    private void answerHere(JsonElement id, String answer) throws IOException
+    {
+        Reply repeated;
+        synchronized (waiting) { repeated = refusedRepeat(id); }
+        if (repeated != null) { answer(repeated); }
+        else { answer(id, McpConstants.NOTHING_RAN, answer); }
     }
 
     /**
@@ -506,9 +522,8 @@ public final class StdioBootstrap implements AutoCloseable
      */
     private Reply refusedOutstanding(JsonElement id, boolean toolCall)
     {
-        String key = WireIds.key(id);
-        if (parked(key) != null || sent(key) != null)
-        { return new Reply(id, false, McpConstants.NOTHING_RAN, JsonRpcResponse.duplicateId(id)); }
+        Reply repeated = refusedRepeat(id);
+        if (repeated != null) { return repeated; }
         if (pending.size() + waiting.size() + owed.get() >= MAX_OUTSTANDING)
         {
             return new Reply(id, toolCall, McpConstants.NOTHING_RAN, toolCall
@@ -516,6 +531,20 @@ public final class StdioBootstrap implements AutoCloseable
                 : JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_TOO_MANY_REQUESTS, McpConstants.REFUSAL_TOO_MANY_OUTSTANDING));
         }
         return null;
+    }
+
+    /**
+     * The refusal of a request whose id is the id of one outstanding - parked or sent; the caller holds
+     * {@link #waiting}.
+     *
+     * @param id the request's id; a notification's, JSON null, names none
+     * @return the refusal, or null
+     */
+    private Reply refusedRepeat(JsonElement id)
+    {
+        String key = WireIds.key(id);
+        return key != null && (parked(key) != null || sent(key) != null)
+            ? new Reply(id, false, McpConstants.NOTHING_RAN, JsonRpcResponse.duplicateId(id)) : null;
     }
 
     /** @return the parked call with this key of the client's id, or null; the caller holds {@link #waiting} */
