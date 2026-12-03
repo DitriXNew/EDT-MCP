@@ -6,6 +6,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -17,6 +19,7 @@ import com.ditrix.edt.mcp.server.utils.AdoptedMappingModel;
 import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan;
 import com.ditrix.edt.mcp.server.utils.AdoptedMappingWriter;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.google.gson.JsonNull;
@@ -27,6 +30,7 @@ import com.google.gson.JsonParser;
 public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
 {
     public static final String NAME = "set_extension_object_mapping"; //$NON-NLS-1$
+    private static final long VERIFICATION_BUDGET_MS = 5000L;
     private static final String NOTHING_CHANGED = " Nothing was changed."; //$NON-NLS-1$
 
     @Override
@@ -89,6 +93,8 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
             .booleanProperty("hasMore", "Whether another page exists.") //$NON-NLS-1$ //$NON-NLS-2$
             .objectProperty("written", //$NON-NLS-1$
                 "Changed objects and file owners; at most 50 owners plus truncated.") //$NON-NLS-1$
+            .stringProperty("verificationState", //$NON-NLS-1$
+                "verified, pending or failed after a commit.") //$NON-NLS-1$
             .stringProperty("exported", "completed after observed disk-export drain.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringArrayProperty("warnings", "Applicable consequences.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringArrayProperty("next", "Follow-up calls.") //$NON-NLS-1$ //$NON-NLS-2$
@@ -182,6 +188,11 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
 
         void verify(AdoptedMappingPlan plan);
 
+        default BuildUtils.DerivedDataState awaitVerification(long timeoutMs)
+        {
+            return BuildUtils.DerivedDataState.COMPUTED;
+        }
+
         default void report()
         {
         }
@@ -219,13 +230,40 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
             @Override
             public void verify(AdoptedMappingPlan plan)
             {
-                AdoptedMappingWriter.verify(plan, model::replan);
+                AdoptedMappingWriter.verify(plan, model::readback);
+            }
+
+            @Override
+            public BuildUtils.DerivedDataState awaitVerification(long timeoutMs)
+            {
+                return model.awaitVerification(timeoutMs);
             }
 
             @Override
             public void close()
             {
                 model.close();
+            }
+        };
+    }
+
+    @Override
+    protected Invocation invocation()
+    {
+        return new Invocation()
+        {
+            private AdoptedMappingPlan written;
+
+            @Override
+            public String execute(Map<String, String> params, BoundedJob.CallEvidence call)
+            {
+                return executeMapping(params, call, plan -> written = plan);
+            }
+
+            @Override
+            public String afterExport(Map<String, String> params, String result)
+            {
+                return written == null ? result : verifyAfterExport(request(params), written, result);
             }
         };
     }
@@ -238,6 +276,12 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
 
     @Override
     protected String executeOnUiThread(Map<String, String> params, BoundedJob.CallEvidence call)
+    {
+        return executeMapping(params, call, ignored -> { });
+    }
+
+    private String executeMapping(Map<String, String> params, BoundedJob.CallEvidence call,
+        Consumer<AdoptedMappingPlan> committedPlan)
     {
         String invalid = validateRequest(params);
         if (invalid != null)
@@ -268,13 +312,13 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
                 {
                     platform.apply(plan);
                     committed = true;
+                    committedPlan.accept(plan);
                 }
                 finally
                 {
                     call.returned();
                 }
                 platform.export(plan);
-                platform.verify(plan);
             }
             else
             {
@@ -304,6 +348,62 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
                 + detail + ". Inspect get_metadata_details and preview again before retrying.").toJson() //$NON-NLS-1$
                 : WriteScope.markCurrentErrorAfterRecordedWrite(refusal(detail));
         }
+    }
+
+    /** Runs off SWT and outside any BM transaction; delayed read jobs own and close their own services. */
+    protected String verifyAfterExport(Request request, AdoptedMappingPlan plan, String result)
+    {
+        if (ToolResult.isErrorPayload(result))
+        {
+            return result;
+        }
+        AtomicBoolean verified = new AtomicBoolean();
+        long budgetMs = Math.max(1L, verificationBudgetMs());
+        try
+        {
+            BoundedJob.Result read = BoundedJob.run(NAME + ": committed readback", budgetMs, //$NON-NLS-1$
+                monitor -> {
+                    try (Platform platform = platform(request))
+                    {
+                        if (platform.awaitVerification(Math.max(1L, budgetMs - budgetMs / 5L))
+                            == BuildUtils.DerivedDataState.COMPUTED)
+                        {
+                            platform.verify(plan);
+                            verified.set(true);
+                        }
+                    }
+                });
+            if (read.getFailure() != null)
+            {
+                return verificationFailure(PlatformFailures.describe(read.getFailure()));
+            }
+            if (read.getOutcome() != BoundedJob.Outcome.COMPLETED || !verified.get())
+            {
+                return ToolResult.errorAfterMutation("Mapping committed; verification is pending. " //$NON-NLS-1$
+                    + "Wait for EDT derived data, inspect get_metadata_details, " //$NON-NLS-1$
+                    + "then preview again before retrying.") //$NON-NLS-1$
+                    .put("verificationState", "pending").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            JsonObject response = JsonParser.parseString(result).getAsJsonObject();
+            response.addProperty("verificationState", "verified"); //$NON-NLS-1$ //$NON-NLS-2$
+            return GsonProvider.toJson(response);
+        }
+        catch (RuntimeException | Error failure)
+        {
+            return verificationFailure(PlatformFailures.describe(failure));
+        }
+    }
+
+    protected long verificationBudgetMs()
+    {
+        return VERIFICATION_BUDGET_MS;
+    }
+
+    private static String verificationFailure(String detail)
+    {
+        return ToolResult.errorAfterMutation("Mapping committed, but readback failed: " + detail //$NON-NLS-1$
+            + ". Inspect get_metadata_details and preview again before retrying.") //$NON-NLS-1$
+            .put("verificationState", "failed").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static String refusal(String message)

@@ -9,6 +9,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.Test;
 import org.eclipse.core.runtime.jobs.Job;
@@ -20,6 +22,7 @@ import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan.Context;
 import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan.Ref;
 import com.ditrix.edt.mcp.server.utils.AdoptedMappingWriter;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -39,6 +42,8 @@ public class SetExtensionObjectMappingToolTest
         boolean drift;
         boolean closed;
         int writes;
+        boolean busyAfterWrite;
+        BuildUtils.DerivedDataState verificationReadiness = BuildUtils.DerivedDataState.COMPUTED;
 
         private void event(String event)
         {
@@ -53,6 +58,10 @@ public class SetExtensionObjectMappingToolTest
         public AdoptedMappingPlan plan()
         {
             event("plan"); //$NON-NLS-1$
+            if (busyAfterWrite && writes > 0)
+            {
+                throw new IllegalStateException("Project 'E' is building; retry later."); //$NON-NLS-1$
+            }
             return current();
         }
 
@@ -114,6 +123,14 @@ public class SetExtensionObjectMappingToolTest
         }
 
         @Override
+        public BuildUtils.DerivedDataState awaitVerification(long timeoutMs)
+        {
+            assertTrue(timeoutMs > 0 && timeoutMs <= 5000L);
+            event("derived"); //$NON-NLS-1$
+            return verificationReadiness;
+        }
+
+        @Override
         public void verify(AdoptedMappingPlan plan)
         {
             event("readback"); //$NON-NLS-1$
@@ -157,7 +174,16 @@ public class SetExtensionObjectMappingToolTest
 
         JsonObject call(Map<String, String> params)
         {
-            return json(executeOnUiThread(params));
+            Invocation invocation = invocation();
+            try
+            {
+                String result = invocation.execute(params, new BoundedJob.CallEvidence());
+                return json(invocation.afterExport(params, result));
+            }
+            catch (Exception failure)
+            {
+                throw new AssertionError(failure);
+            }
         }
     }
 
@@ -303,7 +329,7 @@ public class SetExtensionObjectMappingToolTest
         assertTrue(changed.toString(), changed.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("changed", changed.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(List.of("plan", "write", "export", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "readback", "report"), fake.events); //$NON-NLS-1$ //$NON-NLS-2$
+            "report", "derived", "readback"), fake.events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals(1, fake.writes);
         fake.events.clear();
         assertEquals("unchanged", tool.call(confirm(fake)).get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -513,6 +539,109 @@ public class SetExtensionObjectMappingToolTest
         Tool tool = new Tool(fake);
         refusal(json(tool.executeOnUiThread(confirm(fake), evidence)), fake, "revoked"); //$NON-NLS-1$
         assertTrue(fake.closed);
+    }
+
+    @Test
+    public void busyWritePipelineDoesNotApplyWriteReadinessToReadback()
+    {
+        Fake fake = new Fake();
+        fake.busyAfterWrite = true;
+        JsonObject result = new Tool(fake).call(confirm(fake));
+        assertTrue(result.toString(), result.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("verified", result.get("verificationState").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, fake.writes);
+        assertEquals(1, fake.events.stream().filter("plan"::equals).count()); //$NON-NLS-1$
+        assertEquals("None", fake.refs.get(0).state()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void pendingDerivedDataReportsCommittedPendingWithoutClaimingRollbackOrSuccess()
+    {
+        for (var state : List.of(BuildUtils.DerivedDataState.PENDING, BuildUtils.DerivedDataState.UNOBSERVABLE))
+        {
+            Fake fake = new Fake();
+            fake.busyAfterWrite = true;
+            fake.verificationReadiness = state;
+            JsonObject result = new Tool(fake).call(confirm(fake));
+            assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
+            assertTrue(result.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$
+            assertEquals("pending", result.get("verificationState").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(result.has("mutationOutcomeUnknown")); //$NON-NLS-1$
+            assertFalse(fake.events.contains("readback")); //$NON-NLS-1$
+            assertEquals("None", fake.refs.get(0).state()); //$NON-NLS-1$
+            assertEquals(1, fake.writes);
+            assertTrue(fake.closed);
+        }
+    }
+
+    @Test
+    public void exportFailureIsPreservedAndDoesNotStartVerification()
+    {
+        Fake fake = new Fake();
+        fake.failAt = "export"; //$NON-NLS-1$
+        JsonObject result = new Tool(fake).call(confirm(fake));
+        assertTrue(result.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(fake.events.contains("derived")); //$NON-NLS-1$
+        assertFalse(fake.events.contains("readback")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void readbackTimeoutKeepsTheCommitAndClosesServicesWhenTheReadEventuallyEnds() throws Exception
+    {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch readClosed = new CountDownLatch(1);
+        Fake fake = new Fake()
+        {
+            @Override
+            public void verify(AdoptedMappingPlan plan)
+            {
+                started.countDown();
+                try
+                {
+                    assertTrue(release.await(5L, TimeUnit.SECONDS));
+                    super.verify(plan);
+                }
+                catch (InterruptedException failure)
+                {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(failure);
+                }
+            }
+
+            @Override
+            public void close()
+            {
+                if (started.getCount() == 0)
+                {
+                    readClosed.countDown();
+                }
+                super.close();
+            }
+        };
+        Tool tool = new Tool(fake)
+        {
+            @Override
+            protected long verificationBudgetMs()
+            {
+                return 100L;
+            }
+        };
+        try
+        {
+            JsonObject result = tool.call(confirm(fake));
+            assertTrue(started.await(5L, TimeUnit.SECONDS));
+            assertTrue(result.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$
+            assertEquals("pending", result.get("verificationState").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(1, fake.writes);
+            assertEquals(1, readClosed.getCount());
+        }
+        finally
+        {
+            release.countDown();
+            assertTrue(readClosed.await(5L, TimeUnit.SECONDS));
+        }
+        assertEquals(1, fake.writes);
     }
 
 }

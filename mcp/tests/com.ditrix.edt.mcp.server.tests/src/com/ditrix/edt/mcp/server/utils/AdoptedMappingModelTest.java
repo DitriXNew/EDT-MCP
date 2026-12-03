@@ -12,6 +12,7 @@ import org.junit.Test;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.bm.integration.IBmTask;
+import com._1c.g5.v8.bm.core.IBmTransaction;
 
 import com._1c.g5.v8.dt.md.extension.IMdPropertyTypeProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
@@ -370,6 +371,40 @@ public class AdoptedMappingModelTest
         assertThrows(MetadataNodeResolver.AmbiguousAddressException.class,
             () -> AdoptedMappingWriter.apply(environment, before));
         assertEquals(0, writes[0]);
+    }
+
+    @Test
+    public void committedReadbackUsesAReadTransactionWhileTheWriteGateRemainsBusy()
+    {
+        fixture();
+        var model = mock(IBmModel.class);
+        var tx = mock(IBmTransaction.class);
+        Configuration bmRoot = mock(Configuration.class, withSettings()
+            .extraInterfaces(com._1c.g5.v8.bm.core.IBmObject.class)
+            .defaultAnswer(org.mockito.AdditionalAnswers.delegatesTo(root)));
+        var bmObject = (com._1c.g5.v8.bm.core.IBmObject)bmRoot;
+        when(tx.getTopObjectByFqn("Configuration")).thenReturn(bmObject); //$NON-NLS-1$
+        when(model.executeReadonlyTask(any())).thenAnswer(invocation -> {
+            IBmTask<?> task = (IBmTask<?>)invocation.getArguments()[0];
+            return task.execute(tx, new NullProgressMonitor());
+        });
+        IMdPropertyTypeProvider provider = mock(IMdPropertyTypeProvider.class);
+        var offered = List.of(MdPropertyType.CHECKABLE);
+        when(provider.getPropertyTypes(any(), any(), any())).thenReturn(offered);
+        int[] probes = {0};
+        java.util.function.Supplier<String> busy = () -> {
+            probes[0]++;
+            return "Derived data is building"; //$NON-NLS-1$
+        };
+        assertThrows(IllegalStateException.class,
+            () -> AdoptedMappingModel.requireWriteReady(true, "E", busy)); //$NON-NLS-1$
+        AdoptedMappingModel.requireWriteReady(false, "E", busy); //$NON-NLS-1$
+        var read = AdoptedMappingModel.readSnapshot(model, List.of(), provider, Version.V8_3_27,
+            object -> "Configuration"); //$NON-NLS-1$
+        assertEquals(1, probes[0]);
+        assertEquals(5, read.refs().size());
+        verify(model).executeReadonlyTask(any());
+        verify(model, never()).execute(any());
     }
 
 }

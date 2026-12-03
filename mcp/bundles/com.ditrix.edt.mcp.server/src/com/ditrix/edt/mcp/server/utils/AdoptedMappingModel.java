@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
@@ -78,6 +79,11 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
 
     public void check()
     {
+        check(true);
+    }
+
+    private void check(boolean forWrite)
+    {
         requireProjectAccess(project.getName(), project.exists(), project.isOpen());
         requireExtensionKind(project.getName(), ExtensionOriginUtils.isExternalObjectsProject(project),
             ExtensionOriginUtils.isClassificationUnknown(project), ExtensionOriginUtils.isExtensionProject(project));
@@ -86,11 +92,11 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
             throw new IllegalStateException("Runtime version changed for '" + project.getName() //$NON-NLS-1$
                 + "'; call without confirm to see the current plan."); //$NON-NLS-1$
         }
-        requireReady(project.getName(), ProjectStateChecker.strictWriteErrorOrNull(project));
+        requireWriteReady(forWrite, project.getName(), () -> ProjectStateChecker.strictWriteErrorOrNull(project));
         List<String> scope = base == null ? List.of(project.getName()) : List.of(project.getName(), base.getName());
         requireStableBase(project.getName(), PublicationAdmission.shared().reservedBy(scope) != null,
             restart.restartPending(), Objects.equals(base, ExtensionOriginUtils.resolveBaseProject(project)));
-        if (HostKind.current() == HostKind.WINDOWED)
+        if (forWrite && HostKind.current() == HostKind.WINDOWED)
         {
             try
             {
@@ -135,6 +141,14 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
         }
     }
 
+    static void requireWriteReady(boolean forWrite, String name, Supplier<String> readiness)
+    {
+        if (forWrite)
+        {
+            requireReady(name, readiness.get());
+        }
+    }
+
     static void requireReady(String name, String refusal)
     {
         if (refusal != null)
@@ -171,19 +185,39 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
     @Override
     public AdoptedMappingPlan replan()
     {
-        check();
-        Snapshot snapshot = BmTransactions.read(model, "Read adopted mapping", (tx, monitor) -> { //$NON-NLS-1$
-            Configuration root = root(tx);
-            return snapshot(root, selectors, types, version, ReferencedTopObjects::fileOwnerFqn);
-        });
+        return readPlan(true);
+    }
+
+    /** A committed write is read under BM read transactions, without a new-write readiness gate. */
+    public AdoptedMappingPlan readback()
+    {
+        return readPlan(false);
+    }
+
+    public BuildUtils.DerivedDataState awaitVerification(long timeoutMs)
+    {
+        return BuildUtils.awaitDerivedDataWithin(project, timeoutMs);
+    }
+
+    private AdoptedMappingPlan readPlan(boolean forWrite)
+    {
+        check(forWrite);
+        Snapshot snapshot = readSnapshot(model, selectors, types, version, ReferencedTopObjects::fileOwnerFqn);
         BaseIndex index = baseIndex(snapshot.refs());
         String baseName = base == null ? null : base.getName();
         ExtensionOriginUtils.DeclaredBase declared = ExtensionOriginUtils.readDeclaredBaseAsEdt(project);
         requireBase(operation, baseName, declared, index.available());
         Context context = new Context(project.getName(), snapshot.uuid(), baseName, declared.name(),
             index.uuid(), index.available(), snapshot.keepMapping());
-        check();
+        check(forWrite);
         return AdoptedMappingPlan.build(operation, context, snapshot.refs(), index.uuids());
+    }
+
+    static Snapshot readSnapshot(IBmModel model, List<String> selectors, IMdPropertyTypeProvider types,
+        Version version, Function<MdObject, String> fileOwner)
+    {
+        return BmTransactions.read(model, "Read adopted mapping", (tx, monitor) -> //$NON-NLS-1$
+            snapshot(root(tx), selectors, types, version, fileOwner));
     }
 
     static void requireBase(String operation, String baseName, ExtensionOriginUtils.DeclaredBase declared,

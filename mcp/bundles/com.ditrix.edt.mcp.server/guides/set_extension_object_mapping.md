@@ -78,7 +78,13 @@ Missing project/operation, invalid selections, foreign hashes, excessive changes
 unsaved editors, a busy/restarting project, or a mismatching relink base are refused before any write.
 Save unsaved editors in EDT; retry after startup/restart, or preview again as directed by the error.
 An explicit selection reports all invalid entries together and never falls back to the whole extension.
+Case-insensitive duplicate Names at any object/member level are refused with the candidates and UUIDs;
+resolve those Names in EDT before previewing again. Exact case does not select one of several matches.
 
+- Successful changed calls report `verificationState:"verified"` after disk export and a separate BM read.
+- `mutationCommitted` with `verificationState:"pending"`: the write committed, but derived data or readback
+  did not finish within the bounded verification wait. Wait for EDT, inspect the model, then preview again.
+  The write is retained; do not repeat the previous confirm blindly.
 - `mutationCommitted`: the BM write committed but export/readback failed, or the base changed during the call.
   Inspect each reported object with `get_metadata_details`, the `.mdo` files and the current base;
   preview again before retrying. An unreadable readback is a failure, not a successful verification.

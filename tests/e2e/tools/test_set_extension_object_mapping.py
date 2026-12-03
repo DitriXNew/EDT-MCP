@@ -33,8 +33,11 @@ def _preview(project, operation, **extra):
 
 
 def _confirm(project, operation, preview, **extra):
-    return _json_call(TOOL, dict(projectName=project, operation=operation, confirm=True,
-                                 expectedHash=preview["contentHash"], **extra))
+    result = _json_call(TOOL, dict(projectName=project, operation=operation, confirm=True,
+                                  expectedHash=preview["contentHash"], **extra))
+    if result["action"] == "changed":
+        assert result["verificationState"] == "verified", result
+    return result
 
 
 def _rows(preview):

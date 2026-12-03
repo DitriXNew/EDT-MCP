@@ -269,6 +269,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         AtomicReference<String> resultRef = new AtomicReference<>();
         WriteScope scope = new WriteScope();
         BoundedJob.CallEvidence call = new BoundedJob.CallEvidence();
+        Invocation invocation = invocation();
         var display = ReadToolExecution.workbenchExecutor();
         try
         {
@@ -279,7 +280,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 try
                 {
                     resultRef.set(recheckedOnUiThread(() -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
-                        () -> executeOnUiThread(params, call)));
+                        () -> invocation.execute(params, call)));
                 }
                 catch (Exception e)
                 {
@@ -314,7 +315,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             // Deliberately AFTER syncExec returns, i.e. off the UI thread: the export runs on EDT's
             // derived-data pipeline, and waiting for it while holding the UI thread is how a
             // headless MCP call turns into a hung workbench.
-            return awaitDiskExport(params, resultRef.get(), scope);
+            return invocation.afterExport(params, awaitDiskExport(params, resultRef.get(), scope));
         }
         catch (RuntimeException e)
         {
@@ -328,6 +329,25 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         {
             call.revoke();
         }
+    }
+
+    /** Per-call continuation, so post-export work retains only this invocation's data. */
+    protected class Invocation
+    {
+        public String execute(Map<String, String> params, BoundedJob.CallEvidence call) throws Exception
+        {
+            return executeOnUiThread(params, call);
+        }
+
+        public String afterExport(Map<String, String> params, String result)
+        {
+            return result;
+        }
+    }
+
+    protected Invocation invocation()
+    {
+        return new Invocation();
     }
 
     /** Default admission surrounds the tool body; writers can narrow it to the model call. */
