@@ -21,7 +21,7 @@ not yet provide the complete zero-configuration workflow proposed in #468.
 
 ## Quick start
 
-Build (requires JDK 17+ and Maven):
+Build (requires JDK 17+ and Maven; CI and releases build and test it on JDK 25, the JDK current EDT ships):
 
 ```bash
 mvn -f proxy/pom.xml clean verify

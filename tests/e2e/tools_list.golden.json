@@ -1383,6 +1383,10 @@
           "description": "externalObjects only (REJECTED otherwise): the root to seed, 'ExternalDataProcessor.<Name>' or 'ExternalReport.<Name>' (type token English or Russian); omit for an empty project.",
           "type": "string"
         },
+        "keepMappingToExtendedConfigurationObjectsByIDs": {
+          "description": "Extension only; default true. false maps newly adopted objects by name.",
+          "type": "boolean"
+        },
         "name": {
           "type": "string"
         },
@@ -6367,6 +6371,143 @@
             "type": "string"
           },
           "type": "array"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Disable UUID checks or relink adopted extension objects and their members to the current base by name in one atomic call (Designer: disable check / keep name, change mapping). Call once WITHOUT confirm to preview, then with confirm=true and expectedHash=contentHash to apply. Full parameters and examples: call get_tool_guide('set_extension_object_mapping').",
+    "inputSchema": {
+      "properties": {
+        "confirm": {
+          "description": "Default false: preview only. true applies the preview.",
+          "type": "boolean"
+        },
+        "expectedHash": {
+          "description": "Required with confirm=true: contentHash from preview.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Page size; default 100, range 1..500.",
+          "type": "integer"
+        },
+        "objectFqns": {
+          "description": "Adopted objects and their members; omit for all. TYPE tokens: en/ru.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "offset": {
+          "description": "Rows to skip; default 0.",
+          "type": "integer"
+        },
+        "operation": {
+          "enum": [
+            "disable",
+            "relink"
+          ],
+          "type": "string"
+        },
+        "projectName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectName",
+        "operation"
+      ],
+      "type": "object"
+    },
+    "name": "set_extension_object_mapping",
+    "outputSchema": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "baseAvailable": {
+          "type": "boolean"
+        },
+        "baseProject": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "confirmationRequired": {
+          "type": "boolean"
+        },
+        "contentHash": {
+          "type": "string"
+        },
+        "exported": {
+          "type": "string"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "keepMappingByIds": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "type": "object"
+        },
+        "success": {
+          "type": "boolean"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "totals": {
+          "type": "object"
+        },
+        "verificationState": {
+          "type": "string"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "written": {
+          "type": "object"
         }
       },
       "required": [

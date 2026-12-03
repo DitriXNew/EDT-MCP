@@ -154,6 +154,7 @@ public class CreateProjectToolTest
         assertTrue("schema must declare scriptVariant", schema.contains("\"scriptVariant\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("schema must declare standardChecks", schema.contains("\"standardChecks\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("schema must declare commonChecks", schema.contains("\"commonChecks\"")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(schema.contains("keepMappingToExtendedConfigurationObjectsByIDs")); //$NON-NLS-1$
         assertFalse("schema must not declare autoSortTopObjects", schema.contains("\"autoSortTopObjects\"")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 

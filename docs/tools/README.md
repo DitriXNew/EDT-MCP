@@ -4,7 +4,7 @@ This reference provides generated descriptions, parameters and guides; [tool ove
 
 One page per tool: what it does, every parameter, and how it works. Generated from the live server by `docs/generate_tool_docs.py` (re-run to refresh; the source of truth is each tool's Java).
 
-**115 tools.**
+**116 tools.**
 
 ## Core
 
@@ -35,7 +35,6 @@ One page per tool: what it does, every parameter, and how it works. Generated fr
 | [`adopt_metadata_object`](adopt_metadata_object.md) | Add a base-configuration object or member to an extension for customization. Parameters and examples: get_tool_guide('adopt_metadata_object'). |
 | [`business_process_route_map`](business_process_route_map.md) | Read, replace or remove a BusinessProcess route map. Call action='get' before replacing; replace discards all existing items, preserving point identity only… |
 | [`clone_metadata_object`](clone_metadata_object.md) | Clone one metadata object with EDT's native paste semantics. Call once without confirm to preview, then repeat the same newName and transfer selection with c… |
-| [`clone_metadata_set`](clone_metadata_set.md) | Clone a set of metadata objects into another project with EDT's native copy, optionally swapping a name prefix. Call without confirm to preview the plan, the… |
 | [`create_launch_config`](create_launch_config.md) | Configure an EDT runtime client or attach to an existing 1C debug server. Parameters and examples: get_tool_guide('create_launch_config'). |
 | [`create_metadata`](create_metadata.md) | Add a new metadata object or member to a configuration. Autosort places governed objects; ask the user about manual order. Parameters and examples: get_tool_… |
 | [`dcs`](dcs.md) | Read, author, and losslessly XML-round-trip 1C DCS schemas, settings variants, form conditional appearance, and form dynamic lists. Call action='get' first;… |
@@ -50,6 +49,7 @@ One page per tool: what it does, every parameter, and how it works. Generated fr
 | [`modify_metadata`](modify_metadata.md) | Set properties of any metadata node, including managed-form roots, items, attributes, commands, and handlers, and edit a section's command interface. Paramet… |
 | [`rename_metadata_object`](rename_metadata_object.md) | Rename a metadata object or member and rewrite the references EDT RESOLVES for it. CASCADES ACROSS THE WHOLE CONFIGURATION - BSL, forms, roles, subsystems -… |
 | [`search_in_dcs`](search_in_dcs.md) | Literal/regex full-text search inside DCS schemas (*.dcs under src/); names the template FQN when the layout is recognised. Parameters and examples: get_tool… |
+| [`set_extension_object_mapping`](set_extension_object_mapping.md) | Disable UUID checks or relink adopted extension objects and their members to the current base by name in one atomic call (Designer: disable check / keep name… |
 | [`sort_metadata`](sort_metadata.md) | Inspect current metadata order with mode=list, or reorder by Name, explicit order, or one sibling move. Review order-sensitive changes: register DIMENSIONS d… |
 | [`template_content`](template_content.md) | Read a SpreadsheetDocument template's areas, cells, parameters, merges and drawings, or edit spreadsheet or text template content. Use method='read', 'modify… |
 

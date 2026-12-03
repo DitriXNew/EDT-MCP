@@ -55,6 +55,8 @@ public class WriteScopeInventoryTest
         "com.ditrix.edt.mcp.server.tools.impl.ModifyMetadataTool", //$NON-NLS-1$
         // DECLARES by exporting, plus an explicit statement for the branches that write without
         // submitting an export of their own, or that succeed while queuing nothing at all.
+        // Mapping declares every changed file owner through forceExport; preview/no-op queues nothing.
+        "com.ditrix.edt.mcp.server.tools.impl.SetExtensionObjectMappingTool", //$NON-NLS-1$
         "com.ditrix.edt.mcp.server.tools.impl.AdoptMetadataObjectTool", //$NON-NLS-1$
         // Clone exports its attached tops, Configuration and selected roles/subsystems in the requested project.
         // Explicit writes declare that project; preview queues nothing, partial native writes name that project.

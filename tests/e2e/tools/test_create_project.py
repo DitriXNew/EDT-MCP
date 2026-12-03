@@ -941,3 +941,47 @@ def test_create_external_objects_then_delete():
         _ensure_absent(NEW_EXT_OBJ)
 
     assert_no_diff("the fixture must be untouched after the round-trip")
+
+
+@e2e_test(tool="create_project", kind="action")
+def test_create_project_mapping_flag_is_extension_only():
+    key = "keepMappingToExtendedConfigurationObjectsByIDs"
+    for kind in ("configuration", "externalObjects"):
+        for value in (True, False):
+            result = call("create_project", {"projectKind": kind, "name": "Tmp1062FlagRefusal",
+                                             key: value})
+            error = assert_error(result, "mapping flag on " + kind)
+            assert_error_quality(error, names=[key, kind], suggests=["projectKind=extension"])
+            assert_no_diff("mapping flag refusal must not create a fixture change")
+
+
+@e2e_test(tool="create_project", kind="write-metadata")
+def test_create_project_false_mapping_flag_applies_before_subsequent_adoption():
+    name = "Tmp1062FlagFalse_e2e"
+    effective = PROJECT + "." + name
+    key = "keepMappingToExtendedConfigurationObjectsByIDs"
+    directory = None
+    try:
+        result, _ = _create_extension(name, **{key: False})
+        assert_ok(result, "create an extension with mapping explicitly disabled")
+        assert result.structured["state"] == "ready", result.structured
+        directory = _project_dir(effective)
+        with open(os.path.join(directory, ROOT_MDO), encoding="utf-8") as source:
+            root = source.read()
+        assert "<keepMappingToExtendedConfigurationObjectsByIDs>true</" not in root, root
+        adopted = _adopt_into(effective, "CommonModule.Calc", "adopt with the creation-time flag false")
+        with open(_adopted_copy_path(directory, "Calc"), encoding="utf-8") as source:
+            copy = source.read()
+        assert "<objectBelonging>Adopted</objectBelonging>" in copy, copy
+        assert "extendedConfigurationObject=" not in copy, copy
+        assert "<extendedConfigurationObject>Checked" not in copy, copy
+        assert_contains(adopted.structured["message"], "by NAME, not by ID", "EDT adoption respects false")
+        listed = call("get_metadata_objects", {"projectName": effective, "metadataType": "CommonModule"})
+        assert_ok(listed, "model readback of the newly adopted module")
+        assert_contains(listed.text, "Calc", "the adopted module is present in the extension model")
+    finally:
+        assert_ok(call("delete_project", {"projectName": effective, "deleteContent": True, "confirm": True}),
+                  "remove the temporary false-mapping extension")
+        if directory is not None:
+            assert not os.path.exists(directory), directory
+    assert_no_diff("create/adopt/delete round trip leaves the base fixture unchanged")

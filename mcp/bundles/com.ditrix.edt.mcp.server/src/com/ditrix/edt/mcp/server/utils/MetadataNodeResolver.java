@@ -548,6 +548,11 @@ public final class MetadataNodeResolver
      */
     public static MetadataNode resolveExisting(MetadataScope scope, String fqn)
     {
+        return resolveExisting(scope, fqn, false);
+    }
+
+    private static MetadataNode resolveExisting(MetadataScope scope, String fqn, boolean unique)
+    {
         if (scope == null || fqn == null || fqn.isEmpty() || malformedEdsAddress(fqn))
         {
             return null;
@@ -558,7 +563,8 @@ public final class MetadataNodeResolver
             return null;
         }
 
-        MdObject top = scope.findObject(parts[0], parts[1]);
+        MdObject top = unique ? uniqueNameMatch(scope.objects(parts[0]), parts[1], fqn)
+            : scope.findObject(parts[0], parts[1]);
         if (top == null)
         {
             return null;
@@ -581,11 +587,26 @@ public final class MetadataNodeResolver
         for (int i = 2; i + 1 < parts.length; i += 2)
         {
             EReference ref = childFeature(current, parts[i]);
+            if (ref == null && unique)
+            {
+                // Forms are addressable but deliberately excluded from the creation grammar.
+                String feature = current instanceof Subsystem
+                    && SubsystemUtils.parseSubsystemPath(fqn) != null ? "subsystems" //$NON-NLS-1$
+                    : i == parts.length - 2 && FormElementWriter.parseFormPath(fqn) != null
+                        ? "forms" : null; //$NON-NLS-1$
+                if (feature != null && current.eClass().getEStructuralFeature(feature) instanceof EReference member)
+                {
+                    ref = member;
+                }
+            }
             if (ref == null)
             {
                 return null;
             }
-            MdObject child = findInList(current, ref, parts[i + 1]);
+            MdObject child = unique && current.eGet(ref) instanceof List<?> members
+                ? uniqueNameMatch(members.stream().filter(MdObject.class::isInstance)
+                    .map(MdObject.class::cast).toList(), parts[i + 1], fqn)
+                : findInList(current, ref, parts[i + 1]);
             if (child == null)
             {
                 return null;
@@ -855,6 +876,52 @@ public final class MetadataNodeResolver
         MetadataNode node = yoFallback ? resolveExistingWithYoFallback(scope, fqn).node
             : resolveExisting(scope, fqn);
         return node == null ? null : node.object;
+    }
+
+    /** A write address must identify exactly one object at every level, even with an exact-case hit. */
+    public static MdObject resolveUniqueAddress(MetadataScope scope, String fqn, boolean yoFallback)
+    {
+        MetadataNode found = resolveExisting(scope, fqn, true);
+        if (found == null && yoFallback)
+        {
+            String retry = yoRetryFqn(fqn);
+            if (retry != null)
+            {
+                found = resolveExisting(scope, retry, true);
+            }
+        }
+        return found == null ? null : found.object;
+    }
+
+    /** Distinguishes ambiguous addresses from an unavailable base model. */
+    public static final class AmbiguousAddressException extends IllegalArgumentException
+    {
+        private static final long serialVersionUID = 1L;
+
+        private AmbiguousAddressException(String fqn, List<String> candidates)
+        {
+            super("Ambiguous metadata address '" + fqn + "'. Candidates: " //$NON-NLS-1$ //$NON-NLS-2$
+                + String.join("; ", candidates) //$NON-NLS-1$
+                + ". Resolve duplicate programmatic Names in EDT, then preview again."); //$NON-NLS-1$
+        }
+    }
+
+    private static MdObject uniqueNameMatch(List<? extends MdObject> candidates, String name, String fqn)
+    {
+        if (candidates == null || name == null)
+        {
+            return null;
+        }
+        List<? extends MdObject> matches = candidates.stream()
+            .filter(candidate -> name.equalsIgnoreCase(candidate.getName())).toList();
+        if (matches.size() > 1)
+        {
+            List<String> descriptions = matches.stream().map(candidate ->
+                candidate.getName() + " [UUID=" + candidate.getUuid() //$NON-NLS-1$
+                    + "]").sorted().toList(); //$NON-NLS-1$
+            throw new AmbiguousAddressException(fqn, descriptions);
+        }
+        return matches.isEmpty() ? null : matches.get(0);
     }
 
     /**

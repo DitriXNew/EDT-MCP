@@ -170,6 +170,26 @@ public class ExtensionRootBuilderTest
     }
 
     @Test
+    public void explicitFalseMappingIsBuiltAndConfirmedAsFalseOnDisk()
+    {
+        var requested = new ExtensionRootBuilder.Spec(BASE_PROJECT, "MyExt", "Ext1_", //$NON-NLS-1$ //$NON-NLS-2$
+            ConfigurationExtensionPurpose.ADD_ON, null, "A comment", "My extension", false); //$NON-NLS-1$ //$NON-NLS-2$
+        var result = ExtensionRootBuilder.build(adopter, base, VERSION, requested);
+        assertNull(result.error);
+        assertFalse(result.root.isKeepMappingToExtendedConfigurationObjectsByIDs());
+        assertFalse(result.identity.keepMappingByIds());
+        String explicitFalse = WIZARD_ROOT.replace(
+            ">true</keepMapping", ">false</keepMapping"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(ExtensionRootBuilder.missingOnDisk(explicitFalse, result.identity).isEmpty());
+        String omitted = WIZARD_ROOT.lines()
+            .filter(line -> !line.contains("<keepMappingToExtendedConfigurationObjectsByIDs>")) //$NON-NLS-1$
+            .collect(java.util.stream.Collectors.joining("\n")); //$NON-NLS-1$
+        assertTrue(ExtensionRootBuilder.missingOnDisk(omitted, result.identity).isEmpty());
+        assertFalse(ExtensionRootBuilder.missingOnDisk(WIZARD_ROOT, result.identity).isEmpty());
+        assertSame(adoptedLanguage, result.root.getDefaultLanguage());
+    }
+
+    @Test
     public void testNamePrefixCommentAndPurposeAreApplied()
     {
         ExtensionRootBuilder.Result result = ExtensionRootBuilder.build(adopter, base, VERSION, spec(null));

@@ -247,7 +247,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         String preUiError = beforeUiThreadOrError(params);
         if (preUiError != null)
         {
-            return ToolResult.error(preUiError).toJson();
+            return preMutationRefusal(preUiError);
         }
 
         // Refuse to mutate the model while the project's derived data is still building:
@@ -263,11 +263,13 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             () -> ProjectStateChecker.modelBuildingErrorOrNull(projectName));
         if (building != null)
         {
-            return ToolResult.error(building).toJson();
+            return preMutationRefusal(building);
         }
 
         AtomicReference<String> resultRef = new AtomicReference<>();
         WriteScope scope = new WriteScope();
+        BoundedJob.CallEvidence call = new BoundedJob.CallEvidence();
+        Invocation invocation = invocation();
         var display = ReadToolExecution.workbenchExecutor();
         try
         {
@@ -278,7 +280,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 try
                 {
                     resultRef.set(recheckedOnUiThread(() -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
-                        () -> executeOnUiThread(params)));
+                        () -> invocation.execute(params, call)));
                 }
                 catch (Exception e)
                 {
@@ -296,11 +298,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 {
                     // The caller is bounded, not SWT. The UI runnable may still record a commit or
                     // finish later, so never proceed to the export barrier and never claim rollback.
-                    boolean outcomeMayHaveMutated =
-                        uiThreadBoundOutcomeMayHaveMutated(params, bounded.getOutcome());
-                    return markUiThreadBoundOutcomeError(scope,
-                        uiThreadBoundError(params, boundMs, bounded.getOutcome()),
-                        outcomeMayHaveMutated);
+                    return boundedOutcomeError(params, boundMs, bounded.getOutcome(), scope, call);
                 }
                 if (bounded.getFailure() != null)
                 {
@@ -317,7 +315,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             // Deliberately AFTER syncExec returns, i.e. off the UI thread: the export runs on EDT's
             // derived-data pipeline, and waiting for it while holding the UI thread is how a
             // headless MCP call turns into a hung workbench.
-            return awaitDiskExport(params, resultRef.get(), scope);
+            return invocation.afterExport(params, awaitDiskExport(params, resultRef.get(), scope));
         }
         catch (RuntimeException e)
         {
@@ -327,6 +325,62 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             logExecutionFailure("Error finishing " + getName(), e); //$NON-NLS-1$
             return scope.markErrorAfterRecordedWrite(ToolResult.error(e.getMessage()).toJson());
         }
+        finally
+        {
+            call.revoke();
+        }
+    }
+
+    /** Per-call continuation, so post-export work retains only this invocation's data. */
+    protected class Invocation
+    {
+        public String execute(Map<String, String> params, BoundedJob.CallEvidence call) throws Exception
+        {
+            return executeOnUiThread(params, call);
+        }
+
+        public String afterExport(Map<String, String> params, String result)
+        {
+            return result;
+        }
+    }
+
+    protected Invocation invocation()
+    {
+        return new Invocation();
+    }
+
+    /** Default admission surrounds the tool body; writers can narrow it to the model call. */
+    protected String executeOnUiThread(Map<String, String> params, BoundedJob.CallEvidence call) throws Exception
+    {
+        if (!call.enter())
+        {
+            return preMutationRefusal("The call was revoked before entry; preview again."); //$NON-NLS-1$
+        }
+        try
+        {
+            return executeOnUiThread(params);
+        }
+        finally
+        {
+            call.returned();
+        }
+    }
+
+    /** Only revocation proves both that the call did not mutate and that it never will. */
+    protected final String boundedOutcomeError(Map<String, String> params, long timeoutMs,
+        BoundedJob.Outcome outcome, WriteScope scope, BoundedJob.CallEvidence call)
+    {
+        boolean revoked = call.revoke();
+        if (revoked)
+        {
+            return preMutationRefusal(getName() + " was revoked before model entry; retry the call."); //$NON-NLS-1$
+        }
+        BoundedJob.Outcome effective = (outcome == BoundedJob.Outcome.NOT_RUN
+            || outcome == BoundedJob.Outcome.TIMED_OUT_BEFORE_START) ? BoundedJob.Outcome.TIMED_OUT : outcome;
+        boolean mayHaveMutated = uiThreadBoundOutcomeMayHaveMutated(params, effective);
+        return markUiThreadBoundOutcomeError(scope,
+            uiThreadBoundError(params, timeoutMs, effective), mayHaveMutated);
     }
 
     /**
@@ -705,6 +759,12 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     protected IExportEnvironment exportEnvironment()
     {
         return WriteExportBarrier.PLATFORM::waitForDiskExport;
+    }
+
+    /** Formats a refusal observed before any UI-thread work starts; existing writers keep their contract. */
+    protected String preMutationRefusal(String message)
+    {
+        return ToolResult.error(message).toJson();
     }
 
     /**
