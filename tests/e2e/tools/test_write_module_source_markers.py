@@ -290,10 +290,11 @@ def _wait_checks(expected, module=MODULE, timeout=30):
         raise E2EAssertion("the module's markers did not return to %s within %ds (now %s)" % (expected, timeout, got))
 
 
-# Exact MINOR check, never a duplicate-method substitute. S-B1 must confirm the candidate on the stand;
-# the Mac cache lacks v8-code-style. The typo follows TypeDefinitionCheck's missing-type-scope branch.
+# Both EDT 2026.2 documentation parsers recognize the bracketed type; Strng is deliberately unknown.
+# The Code Style contributor must be installed and doc-comment-type enabled (coordinator S-B-DOC).
+# Keep the exact MINOR assertion: b74 reported zero markers, and no MINOR fallback was observed.
 DOC_CHECK = "doc-comment-type"
-DOC_TYPE = ("\n// A documented result.\n//\n// Returns:\n//  Strng - result\n//\n"
+DOC_TYPE = ("\n// A documented result.\n//\n// Returns:\n//  [Strng] - result\n//\n"
             "Function E2eDocType() Export\n    Return 0;\nEndFunction\n")
 SYNTAX_CHECK = "org.eclipse.xtext.diagnostics.Diagnostic.Syntax"
 ISSUE_1011 = ("\nFunction E2eDouble(Quantity) Export\n"
@@ -371,8 +372,8 @@ def test_a_doc_comment_type_marker_is_reported_as_new():
     before = _module_errors()
     r = _write("append", source=DOC_TYPE)
     _assert_new_row_matches_errors(r, DOC_CHECK, "MINOR", before)
-    assert_contains(_read()[1], "Strng - result", "the faulty type really landed")
-    if b"Strng - result" not in _raw():
+    assert_contains(_read()[1], "[Strng] - result", "the faulty type really landed")
+    if b"[Strng] - result" not in _raw():
         raise E2EAssertion("the documenting comment was not written to disk")
 
 
