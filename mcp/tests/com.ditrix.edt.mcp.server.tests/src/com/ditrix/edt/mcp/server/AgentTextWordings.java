@@ -37,15 +37,17 @@ public final class AgentTextWordings
         + "|ends the wait|refused the project listing|refused the proxy's session" //$NON-NLS-1$
         + "|did not answer the project listing|did not answer its health probe|reports through its health check" //$NON-NLS-1$
         + "|nothing was run|not started|outcome unknown" //$NON-NLS-1$
-        + "|nothing was changed; retry|nothing was changed. retry") //$NON-NLS-1$
+        + "|nothing was changed; retry|nothing was changed. retry" //$NON-NLS-1$
+        + "|not run|never ran|never run|never started|before it started|before it began|did not begin|never began" //$NON-NLS-1$
+        + "|not begun|not attempted|not executed|never executed|n't run|n't start|n't begin|n't execute") //$NON-NLS-1$
         .split("\\|")); //$NON-NLS-1$
 
     /**
-     * A comment, a character literal, a string literal (its text in group 1), a '+' or a parenthesis (group 2), or
-     * another token.
+     * A comment, a character literal (its text in group 1), a string literal (its text in group 2), a '+' or a
+     * parenthesis (group 3), or another token.
      */
     private static final Pattern TOKEN = Pattern.compile(
-        "//[^\\n]*|/\\*.*?\\*/|'(?:[^'\\\\]|\\\\.)*'|\"((?:[^\"\\\\]|\\\\.)*)\"|([+()])|\\S", Pattern.DOTALL); //$NON-NLS-1$
+        "//[^\\n]*|/\\*.*?\\*/|'((?:[^'\\\\]|\\\\.)*)'|\"((?:[^\"\\\\]|\\\\.)*)\"|([+()])|\\S", Pattern.DOTALL); //$NON-NLS-1$
 
     private AgentTextWordings()
     {
@@ -114,8 +116,9 @@ public final class AgentTextWordings
 
     /**
      * The runs of string literals of a source - literals joined by {@code +} make one run, and so do parentheses
-     * around some of them - that hold one of the {@link #WORDINGS} other than the allowed ones; comments and character
-     * literals are no part of a run. A {@code +} or a parenthesis goes on with a run that has begun.
+     * around some of them - that hold one of the {@link #WORDINGS} other than the allowed ones. A character literal is
+     * part of a run as Java joins it ({@code "Nothing" + ' ' + "ran."}); comments are not. A {@code +} or a parenthesis
+     * goes on with a run that has begun.
      *
      * @param name the source's name, for the findings
      * @param source its text
@@ -131,12 +134,12 @@ public final class AgentTextWordings
         do
         {
             more = token.find();
-            if (more && token.group(1) != null)
+            if (more && (token.group(1) != null || token.group(2) != null))
             {
-                run.append(token.group(1));
+                run.append(token.group(1) != null ? token.group(1) : token.group(2));
                 continue;
             }
-            if (more && (token.group(2) != null && !run.isEmpty() || token.group().startsWith("//") //$NON-NLS-1$
+            if (more && (token.group(3) != null && !run.isEmpty() || token.group().startsWith("//") //$NON-NLS-1$
                 || token.group().startsWith("/*"))) //$NON-NLS-1$
             {
                 continue;

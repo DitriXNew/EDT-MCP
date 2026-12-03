@@ -17,6 +17,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -48,9 +49,10 @@ public class AgentTextOwnersTest
 
     private static final String MASTER = "master tool text, not taken"; //$NON-NLS-1$
     private static final String OWN = "a process, job or message of the tool's own, not the call"; //$NON-NLS-1$
-    private static final String NOT_AN_ANSWER = "a log line or a parameter's description, not an answer"; //$NON-NLS-1$
+    private static final String NOT_AN_ANSWER = "a log line or the description of a parameter or result, not an answer"; //$NON-NLS-1$
     private static final String INPUT = "the in-process callTool API's advice to fix its own input, before anything is called"; //$NON-NLS-1$
-    private static final String STATE = "the state of an EDT project, plugin or 1C client, not of the call"; //$NON-NLS-1$
+    private static final String STATE = "the state of EDT, its projects, plugins and servers, or a 1C client, not of the call"; //$NON-NLS-1$
+    private static final String POLICY = "what a tool or EDT never runs, whatever the call"; //$NON-NLS-1$
     private static final String TOOL_STEP = "a step inside a tool's operation that may already have changed something, not the operation"; //$NON-NLS-1$
 
     /** A phrase, as written in the string literals of these sources, that holds such a word for this reason. */
@@ -115,7 +117,23 @@ public class AgentTextOwnersTest
             "tools/impl/SwitchGitBranchTool.java", "utils/git/BranchContexts.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "Nothing was changed. Retry once list_projects reports the project", //$NON-NLS-1$
             "utils/TypeChangeDefaults.java", "utils/VendorSupportGuard.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        // What became of a process, job, step or message of a tool's own, not of the call that asked for it.
+        excluded(MASTER, "was cancelled before it started", "tools/base/AbstractMetadataWriteTool.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/impl/CleanProjectTool.java", "tools/impl/RenameMetadataObjectTool.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/impl/UpdateDatabaseTool.java"), //$NON-NLS-1$
+        excluded(MASTER, "was cancelled before it began", "utils/ApplicationSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, " never ran: it left EDT's background job queue", "utils/ApplicationSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "` and has not begun it in ", "tools/impl/CompareConfigurationsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "EDT had accepted the launch but had not begun it", //$NON-NLS-1$
+            "utils/compare/ComparisonSessionRegistry.java"), //$NON-NLS-1$
+        excluded(MASTER, "never started (EDT's job queue did not run it)", //$NON-NLS-1$
+            "tools/impl/ExportConfigurationToFileTool.java"), //$NON-NLS-1$
+        excluded(MASTER, "to disk did not run", "tools/impl/ResyncToDiskTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "the call was interrupted before it started", "tools/impl/SetExtensionBaseProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "EDT's job manager did not run it", "tools/impl/SetExtensionBaseProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "job timed out before it started", "utils/InfobaseSessionSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "the workspace did not run the write", "tools/impl/WriteModuleSourceTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "' was not run", "utils/DcsTemplateWriter.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        // What became of a process, job or message of a tool's own, not of the call that asked for it.
         excluded(OWN, "was stopped before it", "tools/impl/CompareConfigurationsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, " did not finish within ", "tools/impl/CreateInfobaseTool.java", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         excluded(OWN, "could not start standalone-server bundle", "tools/impl/CreateInfobaseTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
@@ -144,6 +162,22 @@ public class AgentTextOwnersTest
         excluded(OWN, "it was NOT started again", "tools/impl/StandaloneServerTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "it was not started again: ", "tools/impl/StandaloneServerTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "' was not started: ", "tools/impl/StandaloneServerTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "' was not run: ", "tools/impl/GitTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "it never ran (", "utils/StandaloneServerStateRecovery.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, " never ran (", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "the bounded start timed out before it began", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "the standalone-server start did not run (", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        // What became of a step taken after the tool's operation had changed something: what the call changed is
+        // told beside it.
+        excluded(TOOL_STEP, "Recovery was not attempted", "tools/impl/CleanProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(TOOL_STEP, "' did not run: ", "tools/impl/CreateGitBranchTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(TOOL_STEP, "bounded store operation never ran (", "tools/impl/CreateInfobaseTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(TOOL_STEP, "EDT's job scheduler never ran it", "tools/impl/ImportConfigurationFromXmlTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(TOOL_STEP, "was not run: Eclipse automatic build is off", "utils/ModuleMarkers.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(TOOL_STEP, "the rollback must not run on the UI thread; nothing was attempted", //$NON-NLS-1$
+            "utils/ModuleRollback.java"), //$NON-NLS-1$
+        excluded(TOOL_STEP, "the rollback did not run", "utils/ModuleRollback.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(TOOL_STEP, " never ran", "utils/WrittenObjectMarkers.java"), //$NON-NLS-1$ //$NON-NLS-2$
         // What state something EDT runs is in, not what became of the call.
         excluded(STATE, "has not started", "tools/impl/CleanProjectTool.java", "utils/ProjectContext.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "utils/StandaloneServerStateRecovery.java", "utils/StartingLaunches.java"), //$NON-NLS-1$ //$NON-NLS-2$
@@ -152,11 +186,29 @@ public class AgentTextOwnersTest
         excluded(STATE, "the BSL UI plugin is not started", "tools/doc/PlatformHelpService.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "state: not started yet", "tools/impl/ImportExistingProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "project whose context is not started", "utils/ProjectStateChecker.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(STATE, "(EDT is still starting), so it cannot run", "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(STATE, "The standalone server is not running.", "tools/impl/StandaloneServerTool.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "utils/InfobaseSessionSupport.java"), //$NON-NLS-1$
+        excluded(STATE, "no application (or could not run)", "utils/ApplicationSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(STATE, "background job was cancelled before it began", "utils/compare/ComparisonFailures.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(STATE, "' is not running. It either never existed", "utils/compare/ComparisonFailures.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(STATE, "is not running it, so there was nothing to end", "utils/compare/SlotHandback.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(STATE, "EDT is not running comparison '", "utils/compare/SlotHandback.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(STATE, "the processor silently not running", "utils/LaunchOverrides.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(STATE, "type-change resets cannot run", "utils/TypeChangeDefaults.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(STATE, "EDT-MCP is not running in an active OSGi BundleContext", "utils/WorkmateGateway.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(POLICY, "this tool does not run arbitrary programs", "tools/impl/GitTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(POLICY, "a REMOTE thick client it cannot run (", "utils/ConfigurationFileExportSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, "(disconnected, server keeps running)", "tools/impl/TerminateLaunchTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, "auto-chain disconnected stale Attach launch", "utils/LaunchLifecycleUtils.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, "The workspace build did not finish within ", "utils/BuildUtils.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, "Failed to send error response, client disconnected", "transport/McpHttpHandler.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, "The handler note of the rename was not started", "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(NOT_AN_ANSWER, "the command is NOT run through a shell", "tools/impl/GitTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(NOT_AN_ANSWER, "so the deletion was deliberately not attempted", //$NON-NLS-1$
+            "tools/impl/DeleteInfobaseTool.java"), //$NON-NLS-1$
+        excluded(NOT_AN_ANSWER, "Pre-launch: recompute did not run for ", "utils/LaunchLifecycleUtils.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(NOT_AN_ANSWER, ": stopping it did not run (", "utils/StandaloneServerStateRecovery.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(INPUT, " and retry callTool.", "bridge/EdtMcpBridge.java")); //$NON-NLS-1$ //$NON-NLS-2$
 
     @Test
@@ -198,12 +250,32 @@ public class AgentTextOwnersTest
             message.contains(OWNER) && message.contains("protocol/AgentTexts.java")); //$NON-NLS-1$
     }
 
+    /** Other words for whether a call ran, as sources have written them or may: the list must hold a wording of each. */
+    private static final List<String> VARIANTS = List.of("Invalid arguments for 'x'; nothing was run:", //$NON-NLS-1$
+        "The call was not started.", "Its outcome unknown, check the project.", "Nothing was changed; retry.", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "The export did not run.", "The step was not run.", "The job never ran.", "The dump never started.", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        "It was never run.", "It was cancelled before it started.", "It was cancelled before it began.", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "EDT did not begin it.", "EDT never began it.", "EDT has not begun it.", "Recovery was not attempted.", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        "The query was not executed.", "It never executed.", "It didn't run.", "It wasn't started.", "It didn't begin.", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        "It wasn't executed."); //$NON-NLS-1$
+
     @Test
     public void everyWordingOfWhetherACallRanIsFound()
     {
         List<String> missed = new ArrayList<>();
-        for (String text : List.of("Invalid arguments for 'x'; nothing was run:", "The call was not started.", //$NON-NLS-1$ //$NON-NLS-2$
-            "Its outcome unknown, check the project.", "Nothing was changed; retry.")) //$NON-NLS-1$ //$NON-NLS-2$
+        // Each wording of the list, in capitals and split over two literals...
+        for (String wording : AgentTextWordings.WORDINGS)
+        {
+            int half = wording.length() / 2;
+            String source = "String a = \"It " + wording.substring(0, half).toUpperCase(Locale.ROOT) + "\" + \"" //$NON-NLS-1$ //$NON-NLS-2$
+                + wording.substring(half) + ".\";"; //$NON-NLS-1$
+            if (AgentTextWordings.wordings("A.java", source, Set.of()).isEmpty()) //$NON-NLS-1$
+            {
+                missed.add(wording);
+            }
+        }
+        // ...and each of its variants.
+        for (String text : VARIANTS)
         {
             if (AgentTextWordings.wordings("A.java", "String a = \"" + text + "\";", Set.of()).isEmpty()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             {
@@ -211,6 +283,14 @@ public class AgentTextOwnersTest
             }
         }
         assertEquals(List.of(), missed);
+    }
+
+    @Test
+    public void aWordingJoinedByACharacterLiteralIsFound()
+    {
+        String source = "String a = \"Nothing\" + ' ' + \"ran.\"; String b = \"Not\" + \" \" + \"sent\";"; //$NON-NLS-1$
+        assertEquals(List.of("A.java: \"Nothing ran.\"", "A.java: \"Not sent\""), //$NON-NLS-1$ //$NON-NLS-2$
+            AgentTextWordings.wordings("A.java", source, Set.of())); //$NON-NLS-1$
     }
 
     @Test
