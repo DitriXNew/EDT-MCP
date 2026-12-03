@@ -26,8 +26,8 @@ import java.util.concurrent.LinkedBlockingQueue;
  * set, and the body is closed. The proxy stops by interrupting the threads that read these bodies
  * ({@code ProxyServer.stop}), and each of them owes its client an answer before the server's stop closes that
  * client's connection. The JDK's own stream ({@link HttpResponse.BodyHandlers#ofInputStream()}) leaves on an interrupt
- * only from JDK 21 on: on JDK 17, the level the proxy is built to, it drops the interrupt and waits on, for bytes the
- * EDT may not send before the stop is over.
+ * on JDK 21 and 25, where that was checked; on JDK 17, the level the proxy is built to, it drops the interrupt and
+ * waits on, for bytes the EDT may not send before the stop is over.
  * <p>
  * One thread reads it; {@link #close} may come from any.
  */
