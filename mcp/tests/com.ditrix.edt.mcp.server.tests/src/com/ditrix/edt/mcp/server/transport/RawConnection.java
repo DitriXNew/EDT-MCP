@@ -66,8 +66,8 @@ public final class RawConnection implements AutoCloseable
     }
 
     /**
-     * Sends a body piece by piece, a pause after each, until the server starts to answer or the whole of it is sent:
-     * a client that is still uploading when its answer comes.
+     * Sends a body piece by piece, a pause after each, until the server starts to answer, stops taking it, or the whole
+     * of it is sent: a client that is still uploading when its answer comes.
      *
      * @param bytes the size of the whole body
      * @param pieceBytes the size of a piece
@@ -80,7 +80,16 @@ public final class RawConnection implements AutoCloseable
         long sent = 0;
         while (!answered() && sent < bytes)
         {
-            send(piece);
+            try
+            {
+                send(piece);
+            }
+            catch (IOException e)
+            {
+                // The server closed the connection with the body unread, which Linux answers with a reset: the
+                // upload is over, and what the server answered is left to read.
+                break;
+            }
             sent += piece.length;
             Thread.sleep(pauseMillis);
         }
