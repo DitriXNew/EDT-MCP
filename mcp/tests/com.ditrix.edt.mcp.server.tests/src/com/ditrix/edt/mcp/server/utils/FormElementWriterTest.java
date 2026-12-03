@@ -1125,6 +1125,25 @@ public class FormElementWriterTest
         assertEquals("PrintAgain", actionProcedureOf(command)); //$NON-NLS-1$
     }
 
+    /** The hint report reads both action shapes: a single handler and an extension's handlers list. */
+    @Test
+    public void testBoundHandlersReadsBothActionShapes()
+    {
+        EObject single = newPrintCommand();
+        assertNull(FormElementWriter.createHandler(single, "Action", "OnPrint", null, "en", null)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        List<String[]> one = FormElementWriter.boundHandlers(single);
+        assertEquals(1, one.size());
+        assertEquals("OnPrint", one.get(0)[1]); //$NON-NLS-1$
+
+        EObject extended = newPrintCommand();
+        interceptAction(extended, "BeforePrint", "AfterPrint"); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String[]> many = FormElementWriter.boundHandlers(extended);
+        assertEquals(2, many.size());
+        assertEquals("BeforePrint", many.get(0)[1]); //$NON-NLS-1$
+        assertEquals("AfterPrint", many.get(1)[1]); //$NON-NLS-1$
+        assertEquals(many.get(0)[0], one.get(0)[0]);
+    }
+
     /**
      * An extension's interception action holds a LIST of handlers, which modify_metadata cannot
      * rebind: its duplicate refusal names those handlers and offers only the removal, never the

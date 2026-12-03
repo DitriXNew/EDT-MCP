@@ -176,6 +176,49 @@ public class ResyncToDiskToolTest
     }
 
     @Test
+    public void testOutputSchemaDeclaresTheWrittenObjectMarkerFields()
+    {
+        String schema = new ResyncToDiskTool().getOutputSchema();
+        for (String key : Arrays.asList("markersIncomplete", "markersIncompleteReason", "markerCount", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "markers")) //$NON-NLS-1$
+        {
+            assertTrue(key + " declared", schema.contains('"' + key + '"')); //$NON-NLS-1$
+        }
+        assertFalse("a re-save changes no model, so there is no list of new markers", //$NON-NLS-1$
+            schema.contains("\"newMarkers\"")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testMarkersAreReportedOnlyForTheObjectsMode()
+    {
+        ResyncToDiskTool tool = new ResyncToDiskTool();
+        Map<String, String> objects = new HashMap<>();
+        objects.put("projectName", "P"); //$NON-NLS-1$ //$NON-NLS-2$
+        objects.put("objects", "[\"Catalog.Goods\"]"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(tool.reportsWrittenObjectMarkers(objects));
+        objects.put("objects", "[]"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("an empty list takes the same path as any objects call", //$NON-NLS-1$
+            tool.reportsWrittenObjectMarkers(objects));
+
+        assertFalse(tool.reportsWrittenObjectMarkers(new HashMap<>()));
+        Map<String, String> other = new HashMap<>();
+        other.put("projectName", "P"); //$NON-NLS-1$ //$NON-NLS-2$
+        other.put("fullExport", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        other.put("overwriteDiskEdits", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(tool.reportsWrittenObjectMarkers(other));
+        other.put("cleanDanglingReferences", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        other.put("cleanOrphanRoleRights", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(tool.reportsWrittenObjectMarkers(other));
+    }
+
+    @Test
+    public void testConfigurationNamedInObjectsStaysInTheMarkerSlice()
+    {
+        List<String> exported = Arrays.asList("Configuration", "Catalog.Goods", "Catalog.Goods.Form.ItemForm.Form"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(exported, new ResyncToDiskTool().writtenObjectSlice(new HashMap<>(), exported));
+    }
+
+    @Test
     public void testReportOnlyOutputFieldsAreNotInputParameters()
     {
         // The dangling-scan report fields are AUTO-COMPUTED outputs, never inputs. A future

@@ -58,6 +58,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataTopObjects;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.RoleRightsOrphans;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
+import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -210,7 +211,8 @@ public class ResyncToDiskTool extends AbstractMetadataWriteTool
             + "such as an enum literal EDT dropped on load, is lost for good - and removing dangling " //$NON-NLS-1$
             + "references rewrites Configuration.mdo. Role-rights entries whose object no longer exists are also REPORTED by " //$NON-NLS-1$
             + "default; call once to review them, then again with cleanOrphanRoleRights=true to remove " //$NON-NLS-1$
-            + "the proven-absent ones. Parameters and examples: get_tool_guide('resync_to_disk')."; //$NON-NLS-1$
+            + "the proven-absent ones. objects also reports the re-saved objects' EDT markers; with " //$NON-NLS-1$
+            + "revalidate=true the call takes about 6 s plus the marker wait. Parameters and examples: get_tool_guide('resync_to_disk')."; //$NON-NLS-1$
     }
 
     @Override
@@ -254,7 +256,7 @@ public class ResyncToDiskTool extends AbstractMetadataWriteTool
     @Override
     public String getOutputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return WrittenObjectMarkers.declareOutput(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the export succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.PROJECT_NAME, "The project that was re-synchronized") //$NON-NLS-1$
             .integerProperty("objectsExported", //$NON-NLS-1$
@@ -299,8 +301,22 @@ public class ResyncToDiskTool extends AbstractMetadataWriteTool
                     + "re-saved, its project-relative file, and state written | unchanged (not proven " //$NON-NLS-1$
                     + "rewritten: same time stamp and size) | missing | unknown (no file path known)") //$NON-NLS-1$
             .stringProperty(McpKeys.MESSAGE, "Human-readable summary of the outcome") //$NON-NLS-1$
-            .stringArrayProperty(WriteScope.RESULT_MEMBER, WriteScope.OUTPUT_SCHEMA_DESCRIPTION)
+            .stringArrayProperty(WriteScope.RESULT_MEMBER, WriteScope.OUTPUT_SCHEMA_DESCRIPTION))
             .build();
+    }
+
+    /** Markers are reported for the re-saved objects only; the other modes keep their reply unchanged. */
+    @Override
+    protected boolean reportsWrittenObjectMarkers(Map<String, String> params)
+    {
+        return params.get(KEY_OBJECTS) != null;
+    }
+
+    /** Every re-saved object is a target, {@code Configuration} included when named. */
+    @Override
+    protected List<String> writtenObjectSlice(Map<String, String> params, List<String> exportedFqns)
+    {
+        return exportedFqns;
     }
 
     /**

@@ -6086,6 +6086,59 @@ public final class FormElementWriter
         return event.isEmpty() ? procedure : event + " (" + procedure + ")"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
+    /**
+     * The event handlers bound to a form element, read-only: for a form command the procedures of its Action (a single handler or an extension's handlers list), for every
+     * other element the handlers of its own list and of its ext-info's. Call on the tx-bound form model.
+     *
+     * @param element the form item or command, may be {@code null}
+     * @return the bindings as {@code {event, procedure}} pairs (the first spelling of the event, the procedure
+     *         name); empty when there are none or the element binds no handlers
+     */
+    public static List<String[]> boundHandlers(EObject element)
+    {
+        List<String[]> bound = new ArrayList<>();
+        if (element == null)
+        {
+            return bound;
+        }
+        if (ECLASS_FORM_COMMAND.equals(element.eClass().getName()))
+        {
+            // Both action shapes: a single handler, or an extension's handlers list.
+            for (String procedure : FormStructureReader.actionHandlerNames(element))
+            {
+                if (procedure != null && !procedure.isEmpty())
+                {
+                    bound.add(new String[] { COMMAND_ACTION_EVENT, procedure });
+                }
+            }
+            return bound;
+        }
+        List<EObject> holders = new ArrayList<>();
+        holders.add(element);
+        EObject ext = singleReference(element, FEATURE_EXT_INFO);
+        if (ext != null)
+        {
+            holders.add(ext);
+        }
+        for (EObject holder : holders)
+        {
+            if (!holdsHandlerList(holder))
+            {
+                continue;
+            }
+            for (EObject handler : referenceList(holder, KEY_HANDLERS))
+            {
+                List<String> spellings = eventSpellings(singleReference(handler, FEATURE_EVENT));
+                String procedure = stringFeature(handler, FEATURE_NAME);
+                if (procedure != null && !procedure.isEmpty())
+                {
+                    bound.add(new String[] { spellings.isEmpty() ? "" : spellings.get(0), procedure }); //$NON-NLS-1$
+                }
+            }
+        }
+        return bound;
+    }
+
     /** Whether any spelling of the bound event is one the element still publishes. */
     private static boolean publishesAnyOf(Set<String> publishedSpellings, List<String> spellings)
     {

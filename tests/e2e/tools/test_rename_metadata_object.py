@@ -73,6 +73,7 @@ from harness import (
     settle_or_fail,
     split_markdown_row,
     e2e_test,
+    E2ESkip,
     PROJECT,
 )
 
@@ -1329,3 +1330,185 @@ def test_palette_color_rename_preserves_the_object():
     assert_ok(listed, "read back palette collection after rename")
     assert_contains(listed.text, "| " + new + " |", "new Name appears in the model")
     assert_not_contains(listed.text, "| " + old + " |", "old Name is gone from the model")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Markers after a confirm (#1067 part C): markersIncomplete / newMarkerCount / "New markers"
+# and "Handlers named after the old name"
+# ──────────────────────────────────────────────────────────────────────────────
+
+_MARKER_SEVERITIES = ("BLOCKER", "CRITICAL", "MAJOR", "MINOR", "TRIVIAL")
+
+
+def _fm_get(markdown, key):
+    """One scalar of the executed answer's front matter, or None when the key is absent."""
+    head = markdown.split("\n---\n", 1)[0]
+    prefix = key + ": "
+    for line in head.splitlines():
+        if line.startswith(prefix):
+            return line[len(prefix):].strip()
+    return None
+
+
+def _new_marker_rows(text):
+    """The rows of the "New markers" table: dicts of severity, check, location, line, message."""
+    rows = []
+    for line in text.split("## Validation", 1)[-1].splitlines():
+        cells = split_markdown_row(line)
+        if len(cells) == 5 and cells[0] in _MARKER_SEVERITIES:
+            rows.append({"severity": cells[0], "check": cells[1], "location": cells[2],
+                         "line": cells[3], "message": cells[4]})
+    return rows
+
+
+def _require_complete(text, what):
+    """Only validationPending (EDT validation did not finish in the budget) may skip; anything else fails."""
+    incomplete = _fm_get(text, "markersIncomplete")
+    if incomplete is None:
+        raise AssertionError("%s: the executed answer carries no markersIncomplete:\n%s" % (what, text[:800]))
+    if incomplete == "true":
+        reason = _fm_get(text, "markersIncompleteReason")
+        if reason == "validationPending":
+            # Only a timeout may skip; an observation that failed or could not be made is a failure.
+            raise E2ESkip("%s: EDT validation did not finish within the budget (%s)" % (what, reason))
+        raise AssertionError("%s: unexpected incomplete report (%s):\n%s" % (what, reason, text[:800]))
+
+
+def _project_errors_text(module_path=None):
+    args = {"projectName": PROJECT}
+    if module_path is not None:
+        args["modulePaths"] = [module_path]
+    r = call("get_project_errors", args)
+    assert_ok(r, "get_project_errors")
+    return r.text
+
+
+@e2e_test(tool="rename_metadata_object", kind="write-metadata")
+def test_confirm_reports_the_marker_the_renamed_object_gets():
+    # Why not "skip a reference and expect the marker on the old name": measured on a live EDT, a
+    # BSL module that merely references the renamed object (even one EDT itself rewrote) is NOT
+    # re-validated after a rename - the marker shows up only once something re-validates it
+    # (revalidate_objects, clean_project) - so no wait could see it. EDT does validate the renamed
+    # object itself at once: "Ref" is a standard attribute name, so the renamed attribute is invalid.
+    _settle_before_rename()  # executes a real rename - see the helper
+    before = _project_errors_text()
+    r = rename_call({"projectName": PROJECT, "objectFqn": "Catalog.Catalog.Attribute.Attribute",
+                     "newName": "Ref", "confirm": True})
+    assert_ok(r, "rename the attribute to a reserved standard-attribute name")
+    assert_contains(r.text, "action: executed", "the rename applied")
+    _require_complete(r.text, "reserved attribute name")
+    count = int(_fm_get(r.text, "newMarkerCount"))
+    assert count >= 1, "the renamed attribute must give a new marker:\n" + r.text[:1200]
+    assert_contains(r.text, "## Validation", "the answer carries the validation section")
+    rows = [row for row in _new_marker_rows(r.text) if row["location"].startswith("Catalog.Catalog")]
+    assert rows, "a new marker must be located on the renamed attribute's catalog:\n" + r.text[:1600]
+    assert_contains(rows[0]["message"], "Ref", "the marker names the reserved attribute name")
+    # Anti-cheat: the marker really stands in EDT, not only in the report, and was not there before.
+    errors = _project_errors_text()
+    assert_contains(errors, rows[0]["message"][:40], "get_project_errors must confirm the reported marker")
+    assert_not_contains(before, rows[0]["message"][:40], "the marker must be new, not a pre-existing one")
+
+
+@e2e_test(tool="rename_metadata_object", kind="write-metadata")
+def test_confirm_old_markers_of_a_renamed_module_are_not_new():
+    _settle_before_rename()  # executes a real rename - see the helper
+    old_path = "CommonModules/Error/Module.bsl"
+    before = _project_errors_text(old_path)
+    assert_not_contains(before, "# No Errors Found", "fixture precondition: CommonModule.Error carries markers")
+    r = rename_call({"projectName": PROJECT, "objectFqn": "CommonModule.Error",
+                     "newName": "ErrorMoved", "confirm": True})
+    assert_ok(r, "rename the module that already carries markers")
+    assert_contains(r.text, "action: executed", "the rename applied")
+    _require_complete(r.text, "renamed module with old markers")
+    # EDT does not carry a renamed module's markers to its new path until the module is revalidated (seen on the
+    # stand, 2026-12-02: get_project_errors on the new path is empty right after the rename): they stay on the OLD
+    # path meanwhile. The diff therefore compares both snapshots on the path after the rename, so the module's old
+    # markers must not be reported as new wherever EDT keeps them at the moment, and a row never shows the old
+    # path. The positive reader check is parked (.devtool card).
+    new_path = "CommonModules/ErrorMoved/Module.bsl"
+    count = int(_fm_get(r.text, "newMarkerCount"))
+    rows = _new_marker_rows(r.text)
+    assert len(rows) == min(count, 20), \
+        "the table lists the new markers (capped at 20): %d vs %d" % (len(rows), count)
+    for row in rows:
+        assert row["location"] != old_path, \
+            "a new-marker row shows the module path after the rename, never the old one: %r" % (row,)
+        if row["location"] == new_path:
+            # The same marker (same message) that Error had is the OLD marker, whichever path EDT has it on.
+            assert row["message"] not in before, \
+                "a marker the module already had before the rename must not be reported as new: %r" % (row,)
+
+
+@e2e_test(tool="rename_metadata_object", kind="write-metadata")
+def test_confirm_form_field_rename_lists_handlers_named_after_the_old_name():
+    attr, fld, proc = "EHAttr", "EHField", "EHFieldOnChange"
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": _form_fqn("Attribute", attr)}),
+              "seed form attribute")
+    settle_or_fail("the field seed")
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": _form_fqn("Field", fld),
+                                       "properties": [{"name": "dataPath", "value": attr}]}),
+              "seed the field")
+    settle_or_fail("the handler seed")
+    assert_ok(call("create_metadata", {"projectName": PROJECT,
+                                       "fqn": _form_fqn("Field", fld) + ".Handler.OnChange",
+                                       "properties": [{"name": "procedure", "value": proc}]}),
+              "bind the OnChange handler")
+    assert_ok(call("write_module_source", {
+        "projectName": PROJECT, "modulePath": _FORM_MODULE_SRC_REL, "mode": "replace", "overwrite": True,
+        "source": "&НаКлиенте\nПроцедура " + proc + "(Элемент)\nКонецПроцедуры\n"}),
+        "write the handler procedure")
+    _settle_before_rename()
+    errors = call("get_project_errors", {"projectName": PROJECT, "objects": ["Catalog.Catalog.Form.ItemForm"]})
+    assert_ok(errors, "form markers before the rename")
+    assert_not_contains(errors.text, "form-legacy-check-event-handler",
+                        "fixture precondition: the handler is bound to an existing procedure")
+    r = rename_call({"projectName": PROJECT, "objectFqn": _form_fqn("Field", fld),
+                     "newName": fld + "Renamed", "confirm": True})
+    assert_ok(r, "rename the field")
+    assert_contains(r.text, "action: executed", "the rename applied")
+    assert_contains(r.text, "## Handlers named after the old name", "the stale handler is reported")
+    assert_contains(r.text, proc, "the procedure that still carries the old name is listed")
+    # EDT leaves the binding alone, and so must we: the report changed nothing.
+    poll_disk_contains(_FORM, "<name>" + proc + "</name>", ctx="the binding stays on the old procedure")
+
+
+@e2e_test(tool="rename_metadata_object", kind="write-metadata")
+def test_confirm_clean_attribute_rename_has_a_consistent_marker_report():
+    _settle_before_rename()  # executes a real rename - see the helper
+    r = rename_call({"projectName": PROJECT, "objectFqn": "Catalog.Catalog.Attribute.Attribute",
+                     "newName": "AttributeMarked", "confirm": True})
+    assert_ok(r, "rename the attribute")
+    assert_contains(r.text, "action: executed", "the rename applied")
+    _require_complete(r.text, "attribute rename")
+    count = int(_fm_get(r.text, "newMarkerCount"))
+    rows = _new_marker_rows(r.text)
+    assert len(rows) == min(count, 20), "the table lists the new markers (capped at 20): %d vs %d" % (len(rows), count)
+    assert_not_contains(r.text, "markerCount:", "a rename reports only the new markers, not a full list")
+    if rows:
+        errors = _project_errors_text()
+        for row in rows[:3]:
+            assert_contains(errors, row["message"][:40], "a reported new marker must stand in get_project_errors")
+
+
+@e2e_test(tool="rename_metadata_object", kind="write-metadata")
+def test_confirm_await_markers_false_skips_the_report():
+    _settle_before_rename()  # executes a real rename - see the helper
+    r = rename_call({"projectName": PROJECT, "objectFqn": "Catalog.Catalog.Attribute.Attribute",
+                     "newName": "AttributeSkipped", "confirm": True, "awaitMarkers": False})
+    assert_ok(r, "rename with awaitMarkers=false")
+    assert_contains(r.text, "action: executed", "the rename applied")
+    assert _fm_get(r.text, "markersSkipped") == "true", "skipped must be said in the front matter:\n" + r.text[:600]
+    assert _fm_get(r.text, "newMarkerCount") is None, "nothing was read, so there is no count"
+    assert_not_contains(r.text, "New markers", "no table without a read")
+
+
+@e2e_test(tool="rename_metadata_object", kind="write-metadata")
+def test_preview_ignores_await_markers():
+    before = tree_snapshot()
+    r = rename_call({"projectName": PROJECT, "objectFqn": "Catalog.Catalog.Attribute.Attribute",
+                     "newName": "AttributePreview", "awaitMarkers": True})
+    assert_ok(r, "preview with awaitMarkers=true")
+    assert_contains(r.text, "action: preview", "still a preview")
+    for key in ("markersIncomplete", "newMarkerCount", "markersSkipped", "## Validation"):
+        assert_not_contains(r.text, key, "a preview carries no marker report (" + key + ")")
+    assert_tree_unchanged(before, "preview must not change the project")

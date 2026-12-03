@@ -5432,6 +5432,9 @@
     "description": "Rename a metadata object or member and rewrite the references EDT RESOLVES for it. CASCADES ACROSS THE WHOLE CONFIGURATION - BSL, forms, roles, subsystems - but a reference the refactoring cannot resolve (a dynamically built name) is left pointing at the old name. Two-phase: call once WITHOUT confirm to see the edit scope, then again with confirm=true to apply. A long preview continues as a background job - poll get_job_status. Parameters and examples: get_tool_guide('rename_metadata_object').",
     "inputSchema": {
       "properties": {
+        "awaitMarkers": {
+          "type": "boolean"
+        },
         "confirm": {
           "type": "boolean"
         },
@@ -5534,7 +5537,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Write the in-memory model back out to the on-disk src/ files and report model-to-disk desync; fixes 'object file does not exist' failures and dangling Configuration.mdo references, and re-saves named objects or forms (objects) from the model without changing them. Direction MODEL -> DISK, the opposite of clean_project. Dangling references are REPORTED by default, not removed. Three opt-in modes are DESTRUCTIVE: re-exporting every object or re-saving named ones overwrites on-disk edits - a value the model does not hold, such as an enum literal EDT dropped on load, is lost for good - and removing dangling references rewrites Configuration.mdo. Role-rights entries whose object no longer exists are also REPORTED by default; call once to review them, then again with cleanOrphanRoleRights=true to remove the proven-absent ones. Parameters and examples: get_tool_guide('resync_to_disk').",
+    "description": "Write the in-memory model back out to the on-disk src/ files and report model-to-disk desync; fixes 'object file does not exist' failures and dangling Configuration.mdo references, and re-saves named objects or forms (objects) from the model without changing them. Direction MODEL -> DISK, the opposite of clean_project. Dangling references are REPORTED by default, not removed. Three opt-in modes are DESTRUCTIVE: re-exporting every object or re-saving named ones overwrites on-disk edits - a value the model does not hold, such as an enum literal EDT dropped on load, is lost for good - and removing dangling references rewrites Configuration.mdo. Role-rights entries whose object no longer exists are also REPORTED by default; call once to review them, then again with cleanOrphanRoleRights=true to remove the proven-absent ones. objects also reports the re-saved objects' EDT markers; with revalidate=true the call takes about 6 s plus the marker wait. Parameters and examples: get_tool_guide('resync_to_disk').",
     "inputSchema": {
       "properties": {
         "cleanDanglingReferences": {
@@ -5601,6 +5604,28 @@
         },
         "fullExport": {
           "type": "boolean"
+        },
+        "markerCount": {
+          "type": "integer"
+        },
+        "markers": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "markersIncomplete": {
+          "type": "boolean"
+        },
+        "markersIncompleteReason": {
+          "enum": [
+            "readFailed",
+            "objectUnresolved",
+            "validationUnobservable",
+            "validationPending",
+            "checksDisabled"
+          ],
+          "type": "string"
         },
         "message": {
           "type": "string"

@@ -9,6 +9,7 @@ Rename a metadata object or member and rewrite the references EDT RESOLVES for i
 | objectFqn | yes | string | FQN of the rename target: an object ('Catalog.Products'), a member ('Document.SalesOrder.Attribute.Amount', 'DataProcessor.Import.Command.Open', 'Catalog.Products.Form.ItemForm'), a predefined item ('Catalog.Units.Predefined.Piece'), or a managed-form element ('Catalog.Products.Form.ItemForm.Field.Price', 'CommonForm.Settings.Group.Main', 'Catalog.Products.Form.ItemForm.Attribute.Rows.Column.Price'). Russian type and kind tokens are also accepted. |
 | newName | yes | string | New programmatic Name for the rename target (the object, member or form element addressed by objectFqn). |
 | confirm | — | boolean | true = apply the rename; default false = preview only. |
+| awaitMarkers | — | boolean | Confirm only: wait for EDT's validation and report the markers that appeared in the project since the rename began, plus the note on handlers of a renamed form element (default true); false returns at once and skips both. |
 | disableIndices | — | string | Comma-separated preview '#' indices of OPTIONAL change points to skip, e.g. '2,3,5'. Entries that cannot be an index at all - not whole numbers, or negative - are refused before anything runs; an index the current preview simply does not have is reported back as unknown instead. |
 | expectedHash | — | string | Optimistic-lock token from the preview's contentHash; required when confirm=true and disableIndices is non-empty. |
 | maxResults | — | integer | Max change points shown in the preview (default 20; 0 = no limit). |
@@ -82,6 +83,36 @@ A confirm applies the cascade on EDT's UI thread and cannot be preempted, so `ti
 - apply phase finished - the rename is in the model apart from any change point that failed or was skipped, and it is the report listing those that was lost; confirm rather than repeat it.
 
 For a confirm timeout verify the model before retrying: a retry against an already-renamed target fails with "Object not found" ("Form element not found" for a form element). The default is set above the worst measured legitimate wait (301s, EDT waiting out its own derived-data timeout inside the refactoring's batch session), so lowering it trades a hang for the riskier failure of reporting a rename that then lands anyway.
+
+## Validation after a confirm
+
+A confirm that applied the rename answers with a `## Validation` section and the frontmatter keys
+`markersIncomplete`, `markersIncompleteReason` (when incomplete) and `newMarkerCount`: the EDT markers that
+appeared in the project since the rename began, as a table (most severe first, 20 rows). Only a report: it never
+changes the rename or its outcome.
+
+- The scope is the whole project `projectName`; markers of extension projects that the rename cascades into are
+  not included. No full marker list is returned - use `get_project_errors` for that.
+- "New" is the multiset difference of the project's markers before and after, compared by module path, check and
+  message (the module paths of the renamed object, form or command are translated to the new names). A marker
+  whose message names the old name reads as one fixed marker plus one new one. Markers that a parallel edit
+  adds meanwhile are included too.
+- Modules that only REFERENCE the renamed object are not re-validated by EDT after a rename: their markers (for
+  example an undefined variable for a skipped reference) appear only after `revalidate_objects`, so the New
+  markers table does not show them.
+- `markersIncomplete: true` means the list is not confirmed complete (`validationPending`,
+  `validationUnobservable`, `readFailed`, `autoBuildDisabled`, `checksDisabled`, or `uiThread`): re-check with
+  `get_project_errors`. Never read "no `newMarkerCount`" as "no new markers".
+- `awaitMarkers=false` skips the wait, the read (`markersSkipped: true`) and the handlers note below; preview ignores it. The wait adds up
+  to about 10 s to a confirm, and the closing read after it up to about 4 s more (about 14 s at worst); the
+  rename's `timeout` does not cover it.
+
+## Handlers named after the old name
+
+Renaming a form element does not rename its event bindings or the module procedures they name, and EDT reports
+no marker for that. When the renamed element has handlers whose procedure name contains the old name
+(`PriceOnChange` for `Price`), the answer lists them in `## Handlers named after the old name`. Nothing is
+changed: rename the procedure in the form module, then rebind the event with `modify_metadata`.
 
 ## Bilingual notes (ru/en)
 - objectFqn resolves by the object's programmatic Name; in the FQN the TYPE token and the member KIND tokens may be bilingual (e.g. 'Catalog' or the Russian 'Справочник', 'Command' or 'Команда'). In a FORM FQN the form token and the element KIND token are bilingual too ('Form'/'Форма', 'Field'/'Поле', 'Group'/'Группа', ..., singular or plural). The synonym is never used to locate the target.

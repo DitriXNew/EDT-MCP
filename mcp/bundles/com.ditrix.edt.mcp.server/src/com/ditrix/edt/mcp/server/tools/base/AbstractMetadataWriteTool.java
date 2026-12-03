@@ -467,6 +467,20 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         return reportsWrittenObjectMarkers();
     }
 
+    /**
+     * The objects whose markers a successful write reports for one project. By default the exported top
+     * objects minus a {@code Configuration} that only owns a changed collection; a tool whose exported
+     * objects are exactly its targets keeps them all.
+     *
+     * @param params the call parameters
+     * @param exportedFqns the top FQNs the call exported in the project
+     * @return the slice, in export order
+     */
+    protected List<String> writtenObjectSlice(Map<String, String> params, List<String> exportedFqns)
+    {
+        return WrittenObjectMarkers.slice(exportedFqns, params.get(KEY_FQN));
+    }
+
     /** @return the validation budget of the marker report; overridden only by tests */
     protected long markerDeadlineMs()
     {
@@ -500,8 +514,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         Map<String, List<String>> slice = new LinkedHashMap<>();
         for (String projectName : verdict.written())
         {
-            List<String> fqns = WrittenObjectMarkers.slice(scope.exportedTopObjects(projectName),
-                params.get(KEY_FQN));
+            List<String> fqns = writtenObjectSlice(params, scope.exportedTopObjects(projectName));
             if (!fqns.isEmpty())
             {
                 slice.put(projectName, fqns);
