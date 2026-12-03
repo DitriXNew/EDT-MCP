@@ -1276,6 +1276,8 @@ public final class CommandInterfaceSupport
     static void applyCustomizations(IBmTransaction tx, IProgressMonitor pm, Configuration config,
         CommandInterface commandInterface, Plan plan)
     {
+        // Native setters select the first match; leave only EDT's last effective fragment for each key.
+        CommandInterfaceFragments.normalize(commandInterface);
         for (Item item : plan.removed)
         {
             CommandInterfaceMainSectionAddition.remove(commandInterface, (Command)item.handle());
@@ -1510,7 +1512,7 @@ public final class CommandInterfaceSupport
         // A command the stored section places here must not be shown in another group.
         if (stored != null && stored.getCommandsPlacement() != null)
         {
-            for (CommandsPlacementFragment fragment : stored.getCommandsPlacement().getPlacementFragments())
+            for (CommandsPlacementFragment fragment : CommandInterfaceFragments.placements(stored))
             {
                 if (!sameGroup(fragment.getGroup(), derived.getCommandGroup()))
                 {
@@ -1583,15 +1585,14 @@ public final class CommandInterfaceSupport
     }
 
     /**
-     * The fragment that decides where a command sits: EDT applies the fragments in stored order, each
-     * moving the command into its group, so the last one listing it wins.
+     * EDT keeps the last fragment per group, then the last effective fragment naming a command wins.
      */
     private static CommandsPlacementFragment effectivePlacement(CommandInterface stored, Command command)
     {
         CommandsPlacementFragment effective = null;
         if (stored != null && stored.getCommandsPlacement() != null)
         {
-            for (CommandsPlacementFragment fragment : stored.getCommandsPlacement().getPlacementFragments())
+            for (CommandsPlacementFragment fragment : CommandInterfaceFragments.placements(stored))
             {
                 if (containsObject(fragment.getCommands(), command))
                 {
@@ -1613,7 +1614,7 @@ public final class CommandInterfaceSupport
         Command command = storedCommand(item);
         if (stored != null && stored.getCommandsVisibility() != null)
         {
-            for (CommandsVisibilityFragment fragment : stored.getCommandsVisibility().getVisibilityFragments())
+            for (CommandsVisibilityFragment fragment : CommandInterfaceFragments.visibility(stored))
             {
                 if (sameObject(fragment.getCommand(), command))
                 {
@@ -1630,7 +1631,7 @@ public final class CommandInterfaceSupport
         CommandsOrderFragment effective = null;
         if (stored != null && stored.getCommandsOrder() != null)
         {
-            for (CommandsOrderFragment fragment : stored.getCommandsOrder().getOrderFragments())
+            for (CommandsOrderFragment fragment : CommandInterfaceFragments.orders(stored))
             {
                 if (sameGroup(fragment.getGroup(), group))
                 {
@@ -1826,8 +1827,7 @@ public final class CommandInterfaceSupport
     {
         if (commandInterface != null && commandInterface.getCommandsVisibility() != null)
         {
-            for (CommandsVisibilityFragment fragment : commandInterface.getCommandsVisibility()
-                .getVisibilityFragments())
+            for (CommandsVisibilityFragment fragment : CommandInterfaceFragments.visibility(commandInterface))
             {
                 if (sameObject(fragment.getCommand(), command))
                 {
@@ -1880,8 +1880,7 @@ public final class CommandInterfaceSupport
     {
         if (commandInterface != null && commandInterface.getCommandsVisibility() != null)
         {
-            for (CommandsVisibilityFragment fragment : commandInterface.getCommandsVisibility()
-                .getVisibilityFragments())
+            for (CommandsVisibilityFragment fragment : CommandInterfaceFragments.visibility(commandInterface))
             {
                 if (command.equals(nameOf(fragment.getCommand())))
                 {
@@ -1905,8 +1904,7 @@ public final class CommandInterfaceSupport
     {
         if (commandInterface != null && commandInterface.getCommandsPlacement() != null)
         {
-            for (CommandsPlacementFragment fragment : commandInterface.getCommandsPlacement()
-                .getPlacementFragments())
+            for (CommandsPlacementFragment fragment : CommandInterfaceFragments.placements(commandInterface))
             {
                 for (Command c : fragment.getCommands())
                 {
@@ -1926,7 +1924,7 @@ public final class CommandInterfaceSupport
         JsonArray order = new JsonArray();
         if (commandInterface != null && commandInterface.getCommandsOrder() != null)
         {
-            for (CommandsOrderFragment fragment : commandInterface.getCommandsOrder().getOrderFragments())
+            for (CommandsOrderFragment fragment : CommandInterfaceFragments.orders(commandInterface))
             {
                 if (groupId.equals(groupName(fragment.getGroup())))
                 {

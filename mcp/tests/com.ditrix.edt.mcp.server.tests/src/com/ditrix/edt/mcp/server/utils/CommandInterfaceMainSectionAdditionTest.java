@@ -102,7 +102,7 @@ public class CommandInterfaceMainSectionAdditionTest
     public void testAddClearsEveryPlacementEvenWithDefaultGroupFirst()
     {
         CommandsPlacementFragment target = placement(tools, a, b);
-        CommandsPlacementFragment keep = placement(other, b, a);
+        placement(other, b, a);
         placement(other, a);
         order(tools, a, b);
         order(tools, b, a);
@@ -116,10 +116,9 @@ public class CommandInterfaceMainSectionAdditionTest
         CommandInterfaceMainSectionAddition.add(ci, a);
         CommandInterfaceMainSectionAddition.add(ci, a);
 
-        assertEquals(Arrays.asList(target, keep), ci.getCommandsPlacement().getPlacementFragments());
+        assertEquals(Collections.singletonList(target), ci.getCommandsPlacement().getPlacementFragments());
         assertEquals(Arrays.asList(b, a), target.getCommands());
-        assertEquals(Collections.singletonList(b), keep.getCommands());
-        assertEquals(4, ci.getCommandsOrder().getOrderFragments().size());
+        assertEquals(2, ci.getCommandsOrder().getOrderFragments().size());
         for (CommandsOrderFragment fragment : ci.getCommandsOrder().getOrderFragments())
         {
             assertEquals(fragment.getGroup() == tools ? Arrays.asList(b, a) : Collections.singletonList(b),
@@ -129,7 +128,7 @@ public class CommandInterfaceMainSectionAdditionTest
     }
 
     @Test
-    public void testAddClearsOrphanOrdersAndAppendsToEveryTargetOrder()
+    public void testAddClearsOrphanOrdersAndAppendsToTheEffectiveTargetOrder()
     {
         order(other, a, b);
         order(tools, b);
@@ -139,7 +138,7 @@ public class CommandInterfaceMainSectionAdditionTest
 
         assertEquals(Collections.singletonList(b), ci.getCommandsOrder().getOrderFragments().get(0).getCommands());
         assertEquals(Arrays.asList(b, a), ci.getCommandsOrder().getOrderFragments().get(1).getCommands());
-        assertEquals(Arrays.asList(b, a), ci.getCommandsOrder().getOrderFragments().get(2).getCommands());
+        assertEquals(2, ci.getCommandsOrder().getOrderFragments().size());
     }
 
     @Test
@@ -161,7 +160,7 @@ public class CommandInterfaceMainSectionAdditionTest
         assertEquals(1, ci.getCommandsPlacement().getPlacementFragments().size());
         assertEquals(Collections.singletonList(b),
             ci.getCommandsPlacement().getPlacementFragments().get(0).getCommands());
-        assertEquals(3, ci.getCommandsOrder().getOrderFragments().size());
+        assertEquals(2, ci.getCommandsOrder().getOrderFragments().size());
         for (CommandsOrderFragment fragment : ci.getCommandsOrder().getOrderFragments())
         {
             assertEquals(Collections.singletonList(b), fragment.getCommands());
@@ -186,7 +185,7 @@ public class CommandInterfaceMainSectionAdditionTest
     }
 
     @Test
-    public void testProductionOrderReplacesEveryFragmentOfTheGroup()
+    public void testProductionOrderReplacesTheEffectiveFragmentAndCollapsesTheOthers()
     {
         order(tools, a, b);
         order(tools, a, b);
@@ -208,10 +207,9 @@ public class CommandInterfaceMainSectionAdditionTest
         CommandInterfaceSupport.applyCustomizations(tx, null, MdClassFactory.eINSTANCE.createConfiguration(),
             ci, planned.plan);
 
-        assertEquals(3, ci.getCommandsOrder().getOrderFragments().size());
+        assertEquals(2, ci.getCommandsOrder().getOrderFragments().size());
         assertEquals(Arrays.asList(b, a), ci.getCommandsOrder().getOrderFragments().get(0).getCommands());
-        assertEquals(Arrays.asList(b, a), ci.getCommandsOrder().getOrderFragments().get(1).getCommands());
-        assertEquals(Arrays.asList(a, b), ci.getCommandsOrder().getOrderFragments().get(2).getCommands());
+        assertEquals(Arrays.asList(a, b), ci.getCommandsOrder().getOrderFragments().get(1).getCommands());
     }
 
     @Test

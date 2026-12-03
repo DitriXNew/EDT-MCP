@@ -389,6 +389,36 @@ public class CommandInterfaceStaleViewTest
             CommandInterfaceSupport.staleReason(stored, plan));
     }
 
+    @Test
+    public void testAPlacementOverwrittenByTheLastGroupFragmentIsNotRequired()
+    {
+        items(derivedTools, print, export);
+        items(derivedOther, archive);
+        CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
+        storePlacement(stored, toolsGroup, archive);
+        storePlacement(stored, toolsGroup, print);
+
+        assertNull(CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+    }
+
+    @Test
+    public void testVisibilityGuardUsesTheLastFragmentInBothDirections()
+    {
+        CommandItem item = items(derivedTools, print, export).get(0);
+        item.setVisibility(visibility(false, null, false));
+        item.setVisibilityCustomized(true);
+        CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
+        storeVisibility(stored, print, visibility(true, null, false));
+        storeVisibility(stored, print, visibility(false, null, false));
+        Plan plan = plan("[{command:'CommonCommand.Print', visible:true}]"); //$NON-NLS-1$
+        assertNull(CommandInterfaceSupport.staleReason(stored, plan));
+
+        item.setVisibility(visibility(true, null, false));
+        plan = plan("[{command:'CommonCommand.Print', visible:false}]"); //$NON-NLS-1$
+        assertEquals(staleView("the visibility of " + PRINT), //$NON-NLS-1$
+            CommandInterfaceSupport.staleReason(stored, plan));
+    }
+
     // ===== fixtures =================================================================================
 
     private static String staleView(String what)

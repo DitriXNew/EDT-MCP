@@ -270,7 +270,7 @@ public class CommandInterfaceMainSectionVisibilityTest
             assertEquals(target, stored.getCommandsPlacement().getPlacementFragments().get(0).getCommands());
             assertEquals(Collections.singletonList(other),
                 stored.getCommandsPlacement().getPlacementFragments().get(1).getCommands());
-            assertEquals(4, stored.getCommandsOrder().getOrderFragments().size());
+            assertEquals(2, stored.getCommandsOrder().getOrderFragments().size());
             for (CommandsOrderFragment order : stored.getCommandsOrder().getOrderFragments())
             {
                 List<CommonCommand> expected = order.getGroup() == tools

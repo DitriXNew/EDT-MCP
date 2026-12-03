@@ -58,9 +58,10 @@ public final class CommandInterfaceMainSectionAddition
         appendOrder(ci, command, group);
     }
 
-    /** Appends once to every existing target order, so no later fragment overrides the move. */
+    /** Appends once to the effective target order. */
     static void appendOrder(CommandInterface ci, Command command, CommandGroup group)
     {
+        CommandInterfaceFragments.normalize(ci);
         if (ci.getCommandsOrder() != null)
         {
             for (CommandsOrderFragment fragment : ci.getCommandsOrder().getOrderFragments())
@@ -98,6 +99,8 @@ public final class CommandInterfaceMainSectionAddition
     /** Clears all old placements and orders before add, remove or the native placement task. */
     static void clearPlacement(CommandInterface ci, Command command)
     {
+        // Normalize before removal: deleting the last fragment must not revive an overwritten one.
+        CommandInterfaceFragments.normalize(ci);
         if (ci.getCommandsPlacement() != null)
         {
             for (CommandsPlacementFragment fragment :
@@ -141,9 +144,10 @@ public final class CommandInterfaceMainSectionAddition
         }
     }
 
-    /** Replaces all orders of this group; other groups keep their original contents and order. */
+    /** Replaces the effective order of this group and collapses obsolete fragments. */
     static void setOrder(CommandInterface ci, CommandGroup group, List<Command> commands)
     {
+        CommandInterfaceFragments.normalize(ci);
         if (ci.getCommandsOrder() == null)
         {
             ci.setCommandsOrder(CmiFactory.eINSTANCE.createCommandsOrder());
