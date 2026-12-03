@@ -95,8 +95,8 @@ automatically: call `apply_quick_fix` explicitly. The parameter's name, type and
   with `Chars.NBSp` / `Символы.НПП` where appropriate. With `false`, the warning names that opt-out.
 - `searchReplace` and each `replaceAll` occurrence use their position in the resulting module, so a fragment
   inside a multiline string remains data. Unclosed/uncertain strings are preserved conservatively through
-  the fragment's tail. An equal replacement in code does not hide a different replacement inside a string;
-  a replaceAll that changes nothing anywhere is refused.
+  the fragment's tail. `replaceAll` refuses a final contextual no-op; equal raw fragments are allowed when
+  normalization changes code or comments. An unchanged code occurrence does not hide a changed string occurrence.
 - These fields concern supplied text only, preserve `status: success`, and do not affect marker rejection
   or rollback. Line-ending normalization and the final newline follow Gotchas below.
 
@@ -107,7 +107,21 @@ automatically: call `apply_quick_fix` explicitly. The parameter's name, type and
 ## Modes
 
 - `searchReplace` (default): finds `oldSource` and replaces it with `source`. `oldSource` is REQUIRED and must match EXACTLY ONE location — zero matches or multiple matches are rejected with a steer to read again / give a larger fragment. The match runs on the raw file content (trailing newline preserved), so a fragment ending at EOF including its final newline is found. The file must already exist.
-- `replaceAll`: replaces EVERY whole-word occurrence of `oldSource` with `source` (an empty `source` deletes them). The match is literal and case-sensitive on the same text `searchReplace` matches, so the spelling `search_in_code` finds is the spelling replaced; left to right, non-overlapping, and the replacement is never scanned again. Whole word: an occurrence counts only when no letter (any script), digit or `_` touches an edge of it that is itself such a character - `OldName` is replaced in `OldName.Run()`, `(OldName)` and `OldName;`, never in `OldNameX`, `XOldName` or `Old_Name1`; a fragment such as `Old.Run(` is checked on its identifier edge only. Comments and string literals are text like any other and ARE replaced. BSL ignores letter case, so a whole-word spelling that differs only by case is REPORTED in the `warning`, never replaced - repeat the call with that spelling when it is the same identifier. The response carries `replacements` (the count) and `replacedLines` (the lines of the text BEFORE the write where a replaced occurrence starts, ranges collapsed, at most 40 entries then `(+K more)` lines). No whole-word occurrence is an error, nothing written, naming occurrences inside longer identifiers and in another case. `oldSource` equal to `source` is refused, and so are `methodName`, `methodNames`, `fromModulePath`, `expectedSource` and `overwrite`; `expectedHash`, the syntax check and the repeated-method-name check apply as in every mode, so a replaceAll that turns one declaration into the name of another is refused. The file must already exist; the result is bounded at 10,000,000 characters.
+- `replaceAll`: replaces EVERY whole-word occurrence of `oldSource` with `source` (empty `source` deletes them).
+  Matching is literal and case-sensitive on the same text as `searchReplace` and `search_in_code`;
+  left to right, non-overlapping, and replacement text is never scanned again. At each identifier edge,
+  no letter (any script), digit or `_` may touch the match: `OldName` matches `OldName.Run()`, `(OldName)`
+  and `OldName;`, never `OldNameX`, `XOldName` or `Old_Name1`. `Old.Run(` checks only its identifier edge.
+  Comments and string literals ARE replaced. BSL ignores case, so other-case whole-word spellings are
+  REPORTED in `warning` and left unchanged; repeat the call with that spelling for the same identifier.
+  `replacements` counts matches; `replacedLines` lists their lines BEFORE the write, ranges collapsed,
+  at most 40 entries then `(+K more)` lines. No match is an error naming longer identifiers and other cases.
+  Equal fragments are refused only when the final contextual result is unchanged
+  (normalization and line endings included).
+  Equal raw `oldSource` and `source` are allowed when normalization changes an occurrence in code or comments.
+  `methodName`, `methodNames`, `fromModulePath`, `expectedSource` and `overwrite` are refused.
+  `expectedHash`, syntax and repeated-method-name checks apply as in every mode; creating a duplicate is refused.
+  The file must exist; the normalized result, including written line delimiters, is bounded at 10,000,000 characters.
 - `replace`: replaces the entire file. The ONLY mode that can CREATE a new module (creates parent folders). Over an EXISTING module it is guarded (see Lost-update guards).
 - `append`: adds `source` to the end. The file must already exist.
 - `replaceMethod`: replaces the complete `methodName` definition. Its span includes the contiguous `//` documentation and `&...` annotations/directives immediately above the declaration. `source` must declare exactly one complete procedure/function with the same name AND the same kind; a rename is rejected, and so is turning a Function into a Procedure or back - callers of a Function consume its return value, and the block-balance check cannot see the difference.
