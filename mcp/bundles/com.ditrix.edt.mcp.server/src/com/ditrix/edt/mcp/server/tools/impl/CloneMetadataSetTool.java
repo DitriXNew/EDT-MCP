@@ -9,7 +9,6 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -632,14 +631,14 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         captured.items.sort(Comparator.comparing((Item item) -> item.source.eClass().getName())
             .thenComparing(item -> item.source.getName(), String.CASE_INSENSITIVE_ORDER));
         Set<String> setTops = new LinkedHashSet<>();
-        Map<String, String> newNames = new LinkedHashMap<>();
+        Map<String, String> newNames = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (Item item : captured.items)
         {
             if (!setTops.add(item.sourceFqn))
             {
                 throw new MetadataClonePlan.Refusal("fqns names " + item.sourceFqn + " more than once.");
             }
-            String previous = newNames.put(item.newFqn.toLowerCase(Locale.ROOT), item.sourceFqn);
+            String previous = newNames.put(item.newFqn, item.sourceFqn);
             if (previous != null)
             {
                 throw new MetadataClonePlan.Refusal(previous + " and " + item.sourceFqn + " would both be named "
@@ -652,7 +651,7 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         captured.fingerprint.append("set\nfrom=").append(rename.from()).append("\nto=").append(rename.to()).append('\n');
         for (Item item : captured.items)
         {
-            checkMemberNames(item, rename);
+            checkMemberNames(item, rename, captured.destination.configuration);
             MetadataClonePlan.graph(item.source).values().forEach(node -> {
                 if (node instanceof MdObject md && md.getName() != null)
                 {
@@ -738,72 +737,16 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
                 "Choose another toPrefix, or leave this object out of fqns.");
     }
 
-    /** Two members of one owner that the prefix swap would give the same name. */
-    private static void checkMemberNames(Item item, PrefixRename rename)
+    /** Shared preview scope checks cover metadata members and the separately stored models alike. */
+    private static void checkMemberNames(Item item, PrefixRename rename, Configuration destination)
     {
-        Map<EObject, Map<String, String>> byOwner = new IdentityHashMap<>();
-        for (EObject node : MetadataClonePlan.graph(item.source).values())
-        {
-            if (!(node instanceof MdObject member) || member.eContainer() == null || member.getName() == null
-                || member.eContainmentFeature() == null)
-            {
-                continue;
-            }
-            String renamed = rename.name(member.getName());
-            String key = member.eContainmentFeature().getName() + ":" + renamed.toLowerCase(Locale.ROOT);
-            String previous = byOwner.computeIfAbsent(member.eContainer(), owner -> new LinkedHashMap<>())
-                .put(key, member.getName());
-            if (previous != null && !previous.equals(member.getName()))
-            {
-                throw new MetadataClonePlan.Refusal(item.sourceFqn + ": members " + previous + " and "
-                    + member.getName() + " would both be named " + renamed + ". Rename one of them in the source, or choose "
-                    + "another toPrefix.");
-            }
-        }
-        checkElementNames(item.sourceFqn, item.source, rename);
+        com.ditrix.edt.mcp.server.utils.MetadataCloneNames.check(item.sourceFqn, item.source, rename,
+            destination.getCompatibilityMode());
     }
 
-    /**
-     * Named elements that are not metadata objects (form attributes, commands and items, and the like) have their
-     * name rewritten like any model string. Two of one uniqueness scope must not become the same name, compared
-     * case-insensitively: the items of a form share one scope whatever their nesting, every other element is unique
-     * among the elements of its owner's feature.
-     */
     static void checkElementNames(String sourceFqn, EObject root, PrefixRename rename)
     {
-        Map<String, String> seen = new LinkedHashMap<>();
-        Map<EObject, Integer> owners = new IdentityHashMap<>();
-        for (EObject node : MetadataClonePlan.graph(root).values())
-        {
-            if (!(node instanceof com._1c.g5.v8.dt.mcore.NamedElement element) || node instanceof MdObject
-                || element.getName() == null || element.eContainer() == null)
-            {
-                continue;
-            }
-            String renamed = rename.text(element.getName());
-            String scope;
-            if (node instanceof com._1c.g5.v8.dt.form.model.FormItem)
-            {
-                EObject form = element.eContainer();
-                while (form.eContainer() != null && !(form instanceof com._1c.g5.v8.dt.form.model.Form))
-                {
-                    form = form.eContainer();
-                }
-                scope = "items of " + owners.computeIfAbsent(form, owner -> owners.size());
-            }
-            else
-            {
-                scope = element.eContainmentFeature().getName() + " of "
-                    + owners.computeIfAbsent(element.eContainer(), owner -> owners.size());
-            }
-            String previous = seen.put(scope + ":" + renamed.toLowerCase(Locale.ROOT), element.getName());
-            if (previous != null && !previous.equals(element.getName()))
-            {
-                throw new MetadataClonePlan.Refusal(sourceFqn + ": " + element.eClass().getName() + " names "
-                    + previous + " and " + element.getName() + " would both become " + renamed + ". Rename one of them in the "
-                    + "source, or choose another toPrefix.");
-            }
-        }
+        com.ditrix.edt.mcp.server.utils.MetadataCloneNames.check(sourceFqn, root, rename);
     }
 
     private static SetMissingReferences missingRefusal(Captured captured, Setup s, List<String> missing,

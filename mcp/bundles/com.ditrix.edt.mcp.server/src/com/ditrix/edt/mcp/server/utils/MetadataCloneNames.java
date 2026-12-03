@@ -1,0 +1,151 @@
+/**
+ * MCP Server for EDT
+ * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+package com.ditrix.edt.mcp.server.utils;
+
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+import org.eclipse.emf.ecore.EAttribute;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EStructuralFeature;
+
+import com._1c.g5.v8.dt.form.model.Form;
+import com._1c.g5.v8.dt.form.model.FormItem;
+import com._1c.g5.v8.dt.mcore.FieldSource;
+import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
+import com._1c.g5.v8.dt.metadata.mdclass.impl.FixedFieldDescriptorProvider;
+
+/** Case-insensitive preview uniqueness, using the scopes of EDT 2026.2's name validators. */
+public final class MetadataCloneNames
+{
+    private static final Set<String> FIELDS = Set.of("attributes", "tabularSections", "dimensions", "resources",
+        "standardAttributes");
+
+    private MetadataCloneNames()
+    {
+    }
+
+    /** Requires a model read boundary. Runs before native copying can write any files. */
+    public static void check(String sourceFqn, EObject root, PrefixRename rename)
+    {
+        EObject configuration = root;
+        while (configuration.eContainer() != null)
+        {
+            configuration = configuration.eContainer();
+        }
+        check(sourceFqn, root, rename, configuration instanceof Configuration config ? config.getCompatibilityMode()
+            : (CompatibilityMode)MdClassPackage.Literals.CONFIGURATION__COMPATIBILITY_MODE.getDefaultValue());
+    }
+
+    /** The destination's compatibility mode governs its reserved names, including names absent from the source. */
+    public static void check(String sourceFqn, EObject root, PrefixRename rename, CompatibilityMode targetMode)
+    {
+        Map<EObject, Map<String, String>> scopes = new IdentityHashMap<>();
+        Map<EObject, Set<String>> fixed = new IdentityHashMap<>();
+        for (EObject node : MetadataClonePlan.graph(root).values())
+        {
+            EObject owner = node.eContainer();
+            if (owner == null || node == root || node.eContainmentFeature() == null)
+            {
+                continue;
+            }
+            EStructuralFeature identity = node.eClass().getEStructuralFeature("name");
+            if (!(identity instanceof EAttribute))
+            {
+                identity = MetadataCloneIdentity.feature(node.eContainmentFeature());
+            }
+            if (identity == null || identity.isMany() || identity.isTransient() || identity.isDerived()
+                || node.eGet(identity) == null)
+            {
+                continue;
+            }
+            if (identity instanceof EAttribute attribute && identity != MdClassPackage.Literals.MD_OBJECT__NAME
+                && !NativeMetadataClone.renamesStrings(attribute))
+            {
+                // Excluded map keys (language codes, property keys) never change and cannot acquire a collision.
+                continue;
+            }
+            String name = node.eGet(identity).toString();
+            if (name.isEmpty())
+            {
+                continue;
+            }
+            String renamed = MetadataCloneIdentity.renamed(identity, name, rename);
+            String scope = node.eContainmentFeature().getName();
+            if (node instanceof FormItem)
+            {
+                // NameUniquenessChecks/LowerCaseNamesCollector: all nested items of one form.
+                while (owner.eContainer() != null && !(owner instanceof Form))
+                {
+                    owner = owner.eContainer();
+                }
+                scope = "form items";
+                if (!name.equalsIgnoreCase(renamed)
+                    && ("Form".equalsIgnoreCase(renamed) || "Форма".equalsIgnoreCase(renamed)))
+                {
+                    throw collision(sourceFqn, scope, "Form/Форма", name, renamed);
+                }
+            }
+            else if (node instanceof PredefinedItem)
+            {
+                // PredefinedItemNameValidator walks every descendant of the predefined root.
+                while (owner instanceof PredefinedItem)
+                {
+                    owner = owner.eContainer();
+                }
+                scope = "predefined items";
+            }
+            else if (owner instanceof FieldSource && FIELDS.contains(scope))
+            {
+                // FieldSourceValidator + BasicRegisterChildrenUniqNameValidator merge these collections.
+                if (owner instanceof MdObject md && !"standardAttributes".equals(scope)
+                    && !name.equalsIgnoreCase(renamed)
+                    && fixed.computeIfAbsent(owner, ignored -> fixedNames(md, targetMode))
+                        .contains(renamed))
+                {
+                    throw collision(sourceFqn, "fields", "EDT fixed field", name, renamed);
+                }
+                scope = "fields";
+            }
+            // UniqueNameValidator: every other name is local to the owner's collection (forms, commands,
+            // templates, enum values, tabular-section attributes, form attributes/parameters/columns).
+            String previous = scopes.computeIfAbsent(owner, ignored -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER))
+                .put(scope + ":" + renamed, name);
+            if (previous != null)
+            {
+                throw collision(sourceFqn, scope, previous, name, renamed);
+            }
+        }
+    }
+
+    private static Set<String> fixedNames(MdObject owner, CompatibilityMode mode)
+    {
+        Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (var field : new FixedFieldDescriptorProvider().getFixedFields(owner, mode))
+        {
+            names.add(field.getName());
+            if (field.getNameRu() != null)
+            {
+                names.add(field.getNameRu());
+            }
+        }
+        return names;
+    }
+
+    private static MetadataClonePlan.Refusal collision(String fqn, String scope, String previous, String name,
+        String renamed)
+    {
+        return new MetadataClonePlan.Refusal(fqn + ": " + scope + " names " + previous + " and " + name
+            + " would both become " + renamed + ". Rename one of them in the source, or choose another toPrefix.");
+    }
+}
