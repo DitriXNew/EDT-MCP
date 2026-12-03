@@ -133,7 +133,7 @@ public class UnknownOwnershipIT
     @Test
     public void aListingThatTimesOutKeepsTheGuessThatWaitingHelps()
     {
-        proxy.registry().discoveryTimeoutSeconds = FakeBackend.DISCOVERY_TIMEOUT_SECONDS;
+        proxy.registry().discoveryTimeoutSeconds = FakeBackend.GATED_DISCOVERY_TIMEOUT_SECONDS;
         try (FakeBackend.RequestGate silent = backendB.holdListings())
         {
             call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
@@ -218,7 +218,7 @@ public class UnknownOwnershipIT
     public void anEdtThatDidNotAnswerItsListingIsAskedLast()
     {
         // A, on the lower port, does not list its projects while the test runs.
-        proxy.registry().discoveryTimeoutSeconds = FakeBackend.DISCOVERY_TIMEOUT_SECONDS;
+        proxy.registry().discoveryTimeoutSeconds = FakeBackend.GATED_DISCOVERY_TIMEOUT_SECONDS;
         try (FakeBackend.RequestGate silent = backendA.holdListings())
         {
             call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());

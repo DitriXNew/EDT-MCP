@@ -142,7 +142,7 @@ public class BackendRegistryTest
         backendOne.queueListings();
         backendOne.start();
         BackendRegistry registry = new BackendRegistry(scanningConfig(ports[0], ports[0]));
-        registry.discoveryTimeoutSeconds = FakeBackend.DISCOVERY_TIMEOUT_SECONDS;
+        registry.discoveryTimeoutSeconds = FakeBackend.GATED_DISCOVERY_TIMEOUT_SECONDS;
 
         registry.refresh();
 
@@ -169,7 +169,7 @@ public class BackendRegistryTest
         backendTwo = started.get(1);
         int[] ports = { backendOne.getPort(), backendTwo.getPort() };
         BackendRegistry registry = new BackendRegistry(scanningConfig(ports[0], ports[1]));
-        registry.discoveryTimeoutSeconds = FakeBackend.DISCOVERY_TIMEOUT_SECONDS;
+        registry.discoveryTimeoutSeconds = FakeBackend.GATED_DISCOVERY_TIMEOUT_SECONDS;
         JsonObject request =
             McpTestClient.toolCall("1", FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs("Shared")); //$NON-NLS-1$ //$NON-NLS-2$
 

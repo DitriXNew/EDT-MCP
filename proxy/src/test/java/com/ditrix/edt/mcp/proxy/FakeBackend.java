@@ -1030,7 +1030,7 @@ public final class FakeBackend
      * must answer its own: long enough for an EDT nothing holds to answer on a loaded machine, and shorter than any
      * hold ({@link RequestGate#MAX_HOLD_SECONDS}; {@link Poller#PATIENCE_MS} for {@link #queueListings}).
      */
-    static final int DISCOVERY_TIMEOUT_SECONDS = 3;
+    static final int GATED_DISCOVERY_TIMEOUT_SECONDS = 3;
 
     /**
      * Mirrors the plugin's {@code list_projects} lane with its slots all taken: from now on every listing waits in its
