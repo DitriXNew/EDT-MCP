@@ -432,14 +432,16 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             WriteScope.recordWrite(ctx.project);
             if (!BmTransactions.forceExportToDisk(ctx.project, dirty.get()))
             {
-                return partial(actualFqn.get(), "EDT did not accept all export requests", applyWarning);
+                return committedFailure(result.get(),
+                    partial(actualFqn.get(), "EDT did not accept all export requests", applyWarning));
             }
             return result.get();
         }
         catch (Exception e)
         {
-            return started.get() ? partial(actualFqn.get(), unwrapCauseMessage(e), applyWarning)
-                : ToolResult.error(unwrapCauseMessage(e)).toJson();
+            return committedFailure(result.get(), started.get()
+                ? partial(actualFqn.get(), unwrapCauseMessage(e), applyWarning)
+                : ToolResult.error(unwrapCauseMessage(e)).toJson());
         }
     }
 
@@ -669,7 +671,8 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             WriteScope.recordWrite(target.project);
             if (!BmTransactions.forceExportToDisk(target.project, dirty.get()))
             {
-                return partial(actualFqn.get(), "EDT did not accept all export requests", applyWarning);
+                return committedFailure(result.get(),
+                    partial(actualFqn.get(), "EDT did not accept all export requests", applyWarning));
             }
             return result.get();
         }
@@ -680,8 +683,9 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                 // The destination changed since the preview into a refusal (a new name, a removed object).
                 return previewError(fqn, new IllegalStateException(e));
             }
-            return started.get() ? partial(actualFqn.get(), unwrapCauseMessage(e), applyWarning)
-                : ToolResult.error(unwrapCauseMessage(e)).toJson();
+            return committedFailure(result.get(), started.get()
+                ? partial(actualFqn.get(), unwrapCauseMessage(e), applyWarning)
+                : ToolResult.error(unwrapCauseMessage(e)).toJson());
         }
     }
 
@@ -1097,14 +1101,20 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             answered = scope.markErrorAfterRecordedWrite(ToolResult.error(
                 e.getMessage() == null ? "The export barrier failed" : e.getMessage()).toJson());
         }
-        JsonObject applied = ToolResult.isErrorPayload(result) ? null : parseObject(result);
+        return committedFailure(result, answered);
+    }
+
+    /** Restores each part of the committed inventory independently, including export submission failures. */
+    static String committedFailure(String result, String answered)
+    {
+        JsonObject applied = result == null || ToolResult.isErrorPayload(result) ? null : parseObject(result);
         if (applied == null || !"cloned".equals(resultString(applied, "action"))
             || !ToolResult.isErrorPayload(answered))
         {
             return answered;
         }
         JsonObject error = parseObject(answered);
-        if (error == null || error.has("fqn") || error.has("fqns"))
+        if (error == null)
         {
             return answered;
         }
@@ -1122,6 +1132,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
         {
             error.add("resources", applied.get("resources"));
         }
+        error.remove("mutationOutcomeUnknown");
         error.addProperty("mutationCommitted", true);
         if (applied.has("warning"))
         {

@@ -571,8 +571,8 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
             WriteScope.recordWrite(s.target().project);
             if (!BmTransactions.forceExportToDisk(s.target().project, dirty.get()))
             {
-                return CloneMetadataObjectTool.partialSet(created, "EDT did not accept all export requests", warning,
-                    true).toJson();
+                return CloneMetadataObjectTool.committedFailure(result.get(), CloneMetadataObjectTool.partialSet(
+                    created, "EDT did not accept all export requests", warning, true).toJson());
             }
             return result.get();
         }
@@ -585,8 +585,9 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
             }
             List<String> written = new ArrayList<>();
             copiers.forEach(copier -> written.addAll(copier.writtenFiles()));
-            return CloneMetadataObjectTool.partialSet(created, unwrapCauseMessage(e), warning, false)
-                .put("writtenFiles", written).toJson();
+            return CloneMetadataObjectTool.committedFailure(result.get(),
+                CloneMetadataObjectTool.partialSet(created, unwrapCauseMessage(e), warning, false)
+                    .put("writtenFiles", written).toJson());
         }
     }
 

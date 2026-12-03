@@ -175,13 +175,15 @@ public class CloneMetadataObjectToolTest
     }
 
     @Test
-    public void aSuccessfulOrAlreadyPartialAnswerIsReturnedUnchanged()
+    public void aSuccessfulAnswerAndAPreviewErrorAreReturnedUnchanged()
     {
         String ok = "{\"success\":true,\"persisted\":true}";
         assertEquals(ok, CloneMetadataObjectTool.keepInventory(APPLIED_SET, null, (p, r, s) -> ok, new HashMap<>()));
         String partial = CloneMetadataObjectTool.partialSet(List.of("Catalog.New_A"), "x", null, true).toJson();
-        assertEquals(partial, CloneMetadataObjectTool.keepInventory(APPLIED_SET, null, (p, r, s) -> partial,
-            new HashMap<>()));
+        JsonObject enriched = JsonParser.parseString(CloneMetadataObjectTool.keepInventory(
+            APPLIED_SET, null, (p, r, s) -> partial, new HashMap<>())).getAsJsonObject();
+        assertEquals(2, enriched.getAsJsonArray("fqns").size());
+        assertEquals(1, enriched.getAsJsonArray("resources").size());
         String preview = "{\"success\":true,\"action\":\"preview\"}";
         String error = ToolResult.error("e").toJson();
         assertEquals(error, CloneMetadataObjectTool.keepInventory(preview, null, (p, r, s) -> error, new HashMap<>()));
