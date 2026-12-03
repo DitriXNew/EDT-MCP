@@ -210,6 +210,93 @@ public class CommandInterfaceSectionTest
         assertEquals(Arrays.asList(added, reportOpen), result.plan.order().get(reports));
     }
 
+    @Test
+    public void testRemovalRefusesLaterDependenciesOnTheSameCommand()
+    {
+        for (boolean managed : new boolean[] {false, true})
+        {
+            for (String dependent : new String[] {
+                "{command:'CommonCommand.Print', visible:false}", //$NON-NLS-1$
+                "{command:'CommonCommand.Print', group:'NavigationPanelImportant'}", //$NON-NLS-1$
+                "{command:'CommonCommand.Print', mainSection:'add'}", //$NON-NLS-1$
+                "{command:'CommonCommand.Print', mainSection:'remove'}", //$NON-NLS-1$
+                "{command:'Catalog.Products.Command.Recalculate', before:'ОбщаяКоманда.Print'}"}) //$NON-NLS-1$
+            {
+                CommandInterfaceSection main = mainSection();
+                main.managedMainSection = managed;
+                main.mainSectionPlacements.add(print);
+                PlanResult result = main.plan(entries(
+                    "[{command:'CommonCommand.Print', mainSection:'remove'}," //$NON-NLS-1$
+                    + dependent + "]"), ROLES); //$NON-NLS-1$
+                assertNull(result.plan);
+                assertTrue(result.error, result.error.contains("CommonCommand.Print")); //$NON-NLS-1$
+                assertTrue(result.error, result.error.contains("separate call")); //$NON-NLS-1$
+                assertTrue(result.error, result.error.contains("get_metadata_details")); //$NON-NLS-1$
+                assertSame(print, ordinary.items.get(0));
+            }
+        }
+    }
+
+    @Test
+    public void testRemovalRefusesOrderingAnAffectedAutomaticGroupInEitherEntryOrder()
+    {
+        String remove = "{command:'CommonCommand.Print', mainSection:'remove'}"; //$NON-NLS-1$
+        String order = "{command:'Catalog.Products.Command.Recalculate'," //$NON-NLS-1$
+            + "before:'Catalog.Gone.StandardCommand.OpenList'}"; //$NON-NLS-1$
+        for (String batch : new String[] {remove + "," + order, order + "," + remove}) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            CommandInterfaceSection main = mainSection();
+            main.managedMainSection = false;
+            main.mainSectionPlacements.add(print);
+            PlanResult result = main.plan(entries("[" + batch + "]"), ROLES); //$NON-NLS-1$ //$NON-NLS-2$
+            assertNull(result.plan);
+            assertTrue(result.error, result.error.contains("CommonCommand.Print")); //$NON-NLS-1$
+            assertTrue(result.error, result.error.contains("separate call")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testRemovalKeepsIndependentVisibilityAndOrderingAllowed()
+    {
+        CommandInterfaceSection main = mainSection();
+        main.managedMainSection = false;
+        main.mainSectionPlacements.add(print);
+        PlanResult result = main.plan(entries("[{command:'CommonCommand.Print',mainSection:'remove'}," //$NON-NLS-1$
+            + "{command:'Catalog.Products.Command.Recalculate',visible:false}," //$NON-NLS-1$
+            + "{command:'Document.Orders.StandardCommand.OpenList'," //$NON-NLS-1$
+            + "before:'Catalog.Products.StandardCommand.OpenList'}]"), ROLES); //$NON-NLS-1$
+        assertNull(result.error, result.error);
+        assertFalse(result.plan.isEmpty());
+        assertEquals(Arrays.asList(documentOpenList, catalogOpenList), result.plan.order().get(important));
+    }
+
+    @Test
+    public void testReturningToAutomaticPlacementAlsoDefersLaterDependencies()
+    {
+        for (String dependent : new String[] {
+            "{command:'CommonCommand.Print',visible:false}", //$NON-NLS-1$
+            "{command:'Catalog.Products.Command.Recalculate',before:'CommonCommand.Print'}"}) //$NON-NLS-1$
+        {
+            CommandInterfaceSection main = mainSection();
+            main.managedMainSection = false;
+            main.mainSectionPlacements.add(print);
+            ordinary.items.remove(print);
+            important.items.add(print);
+            try
+            {
+                PlanResult result = main.plan(entries("[{command:'CommonCommand.Print'," //$NON-NLS-1$
+                    + "group:'NavigationPanelOrdinary'}," + dependent + "]"), ROLES); //$NON-NLS-1$ //$NON-NLS-2$
+                assertNull(result.plan);
+                assertTrue(result.error, result.error.contains("separate call")); //$NON-NLS-1$
+            }
+            finally
+            {
+                important.items.remove(print);
+                ordinary.items.add(0, print);
+            }
+        }
+    }
+
     private CommandInterfaceSection mainSection()
     {
         CommandInterfaceSection main = new CommandInterfaceSection("Configuration", //$NON-NLS-1$

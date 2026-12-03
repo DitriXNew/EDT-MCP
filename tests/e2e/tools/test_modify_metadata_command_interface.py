@@ -41,6 +41,7 @@ from harness import (
     restore_extension_fixture,
     E2ECallTimeout,
     PROJECT,
+    PROJECT_REL,
     TESTS_PROJECT,
     TESTS_PROJECT_REL,
 )
@@ -889,3 +890,47 @@ def test_command_interface_adds_a_command_to_the_configuration_main_section():
     text = _ext_poll(MAIN_SECTION, lambda t: _row(_groups(t), command) is None,
                      "configuration main remove read-back", project=PROJECT)
     assert _row(_groups(text), command) is None, text
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_command_interface_removal_defers_dependent_edits_until_a_separate_call():
+    a, b = "CommonCommand.E2ECiRemovalA", "CommonCommand.E2ECiRemovalB"
+    for command in (a, b):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": command}), "seed automatic command")
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": "Subsystem.Subsystem",
+                                      "properties": [{"name": "includeInCommandInterface", "value": False}]}),
+              "use automatic main-section membership")
+    _ext_poll(MAIN_SECTION, lambda t: all(c in _commands_of(_groups(t), TOOLS) for c in (a, b)),
+              "automatic commands in the main section", project=PROJECT)
+    assert_ok(_modify([{"command": a, "group": "NavigationPanelOrdinary"}], MAIN_SECTION), "store placement")
+    disk = read_fixture_file(PROJECT_REL, MAIN_CMI)
+    assert a in _cmi_commands(disk, "Placement", "NavigationPanelOrdinary"), disk
+    before_text = _ext_poll(MAIN_SECTION, lambda t: a in _commands_of(_groups(t), "NavigationPanelOrdinary"),
+                            "placed command before refusal", project=PROJECT)
+    for dependent in ({"command": b, "before": a}, {"command": a, "visible": False}):
+        before = tree_snapshot()
+        error = assert_error(_modify([{"command": a, "mainSection": "remove"}, dependent], MAIN_SECTION),
+                             "removal and dependent edit refuse atomically")
+        assert_error_quality(error, names=[a], suggests=["separate call", "get_metadata_details"])
+        assert_tree_unchanged(before, "dependent batch writes nothing")
+        assert _groups(_read([MAIN_SECTION])) == _groups(before_text), "refusal changed the computed section"
+
+    removed = _modify([{"command": a, "mainSection": "remove"}], MAIN_SECTION)
+    assert_ok(removed, "remove placement separately")
+    assert _structured(removed, "separate removal").get("persisted") is True, removed
+    assert a not in read_fixture_file(PROJECT_REL, MAIN_CMI), "removal left a stored override"
+    text = _ext_poll(MAIN_SECTION, lambda t: a in _commands_of(_groups(t), TOOLS),
+                     "automatic membership recomputed after removal", project=PROJECT)
+    natural = _commands_of(_groups(text), TOOLS)
+    key = "after" if natural.index(b) < natural.index(a) else "before"
+    expected = [c for c in natural if c != b]
+    expected.insert(expected.index(a) + (key == "after"), b)
+    result = _modify([{"command": b, key: a}], MAIN_SECTION)
+    assert_ok(result, "apply ordering in a separate call after recomputation")
+    body = _structured(result, "separate ordering")
+    assert body.get("persisted") is True and body["stored"]["order"][TOOLS] == expected, body
+    disk = read_fixture_file(PROJECT_REL, MAIN_CMI)
+    assert _cmi_commands(disk, "Order", TOOLS) == expected, disk
+    text = _ext_poll(MAIN_SECTION, lambda t: _commands_of(_groups(t), TOOLS) == expected,
+                     "separate ordering read-back", project=PROJECT)
+    assert _commands_of(_groups(text), TOOLS) == expected, text

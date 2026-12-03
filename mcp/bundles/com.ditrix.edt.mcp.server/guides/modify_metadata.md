@@ -279,20 +279,20 @@ This applies to configurations and extensions; an extension's project contains i
   retain membership. Without an anchor a moved command takes automatic order.
 - `after` / `before`: one other command in the destination group after any group move in this/earlier entries.
   Stores the whole group's order (`order: custom`).
-- `mainSection`: `add` or `remove`, only on `Configuration.MainSectionCommandInterface` (also Russian spelling).
-  `add` puts an absent resolved project command in its own group, or the supplied `group`; it may accompany
-  `visible`, `roles` and permitted anchors. Adding an already listed command is a no-op for membership;
-  other fields still apply. `remove` accepts only `command` and `mainSection`: it removes stored placement and
-  that command's visibility/role/order overrides, like EDT. No placement means refusal; use `visible:false`
-  to hide an automatically listed command. Without included subsystems removal leaves automatic membership.
-  The read labels removable placement as `main-section placement`; storage cannot distinguish add from regroup.
+- `mainSection`: `add` or `remove`, only on `Configuration.MainSectionCommandInterface` (also Russian).
+  `add` puts an absent resolved project command in its own or supplied `group`; supports `visible`, `roles`
+  and permitted anchors. Already listed: membership is unchanged, other fields apply.
+  `remove` accepts only `command` and `mainSection`; clears stored placement and visibility/role/order overrides.
+  No placement: refusal; use `visible:false` to hide an automatic command. Without included subsystems it
+  remains automatic. The read labels removable storage `main-section placement`; add/regroup are indistinguishable.
 
-The whole batch validates before writing; later entries for a command win. Invalid command/group/anchor/role,
-address, combination or ownership refuses everything. Entries needing no change appear in `unchanged`;
-a no-op batch writes nothing (`action:'unchanged'`). `commands` counts visibility, placement and ordered groups;
-`commands.mainSection` additionally counts membership changes when requested, including zero for a no-op add.
-`stored` reports per-command visibility/group and group orders. Changes share one BM transaction and export
-`CommandInterface.cmi` (main section: `MainSectionCommandInterface.cmi`). Unresolved commands are refused.
+The batch validates before writing; later entries win. After removal or return to automatic placement,
+apply dependent edits in a separate call after `get_metadata_details` shows recomputed membership/order.
+Ordering an affected automatic group in the same batch is refused. Invalid entries refuse everything.
+No-change entries appear in `unchanged`; a no-op writes nothing (`action:'unchanged'`). `commands` counts
+visibility, placement and ordered groups; `commands.mainSection` counts requested membership changes, even zero.
+`stored` reports effective visibility/group/order. One BM transaction exports `CommandInterface.cmi`
+(main: `MainSectionCommandInterface.cmi`). Unresolved commands are refused.
 
 An extension's OWN subsystem, including one under an adopted parent, supports all ordinary edits and anchors.
 An ADOPTED subsystem and the extension's main section accept only OWN commands (`Origin: extension`):

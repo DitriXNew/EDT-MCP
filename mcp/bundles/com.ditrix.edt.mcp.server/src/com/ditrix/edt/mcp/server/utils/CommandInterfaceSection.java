@@ -601,6 +601,8 @@ public final class CommandInterfaceSection
             visibilityOf.put(candidate, candidate.visibility);
         }
         Set<Item> membershipAsked = new LinkedHashSet<>();
+        Set<Item> membershipPending = new LinkedHashSet<>();
+        Map<Group, Item> pendingOrderGroups = new IdentityHashMap<>();
         Set<Item> placements = new LinkedHashSet<>(mainSectionPlacements);
         Set<Item> removed = new LinkedHashSet<>();
         Set<Group> ordered = new LinkedHashSet<>();
@@ -611,10 +613,21 @@ public final class CommandInterfaceSection
         for (int i = 0; i < entries.size(); i++)
         {
             String err = applyEntry(i, entries.get(i), roleResolver, policy, groupOf, orderOf, visibilityOf, ordered,
-                touched, visibilityAsked, layoutAsked, placements, removed, membershipAsked);
+                touched, visibilityAsked, layoutAsked, placements, removed, membershipAsked,
+                membershipPending, pendingOrderGroups);
             if (err != null)
             {
                 return error(err);
+            }
+        }
+
+        for (Group group : ordered)
+        {
+            Item pending = pendingOrderGroups.get(group);
+            if (pending != null)
+            {
+                return error(membershipPendingError("Ordering group '" + group.id + "'", //$NON-NLS-1$ //$NON-NLS-2$
+                    pending));
             }
         }
 
@@ -703,7 +716,8 @@ public final class CommandInterfaceSection
     private String applyEntry(int index, JsonObject entry, UnaryOperator<String> roleResolver, // NOSONAR one simulation step
         Policy policy, Map<Item, Group> groupOf, Map<Group, List<Item>> orderOf, Map<Item, Visibility> visibilityOf,
         Set<Group> ordered, Set<Item> touched, Set<Item> visibilityAsked, Set<Item> layoutAsked,
-        Set<Item> placements, Set<Item> removed, Set<Item> membershipAsked)
+        Set<Item> placements, Set<Item> removed, Set<Item> membershipAsked,
+        Set<Item> membershipPending, Map<Group, Item> pendingOrderGroups)
     {
         String at = "commands[" + index + "]"; //$NON-NLS-1$ //$NON-NLS-2$
         if (entry == null)
@@ -751,6 +765,10 @@ public final class CommandInterfaceSection
                     break;
                 }
             }
+        }
+        if (item != null && membershipPending.contains(item))
+        {
+            return membershipPendingError(at, item);
         }
         if (item == null || membership == null && !groupOf.containsKey(item))
         {
@@ -804,6 +822,7 @@ public final class CommandInterfaceSection
                     + "use visible:false to hide an automatically listed command."; //$NON-NLS-1$
             }
             removed.add(item);
+            membershipPending.add(item);
             Group current = groupOf.remove(item);
             if (current != null)
             {
@@ -812,10 +831,12 @@ public final class CommandInterfaceSection
             if (!managedMainSection)
             {
                 Group natural = defaultGroups.get(item);
+                pendingOrderGroups.put(current, item);
                 if (natural != null)
                 {
                     groupOf.put(item, natural);
-                    orderOf.get(natural).add(item);
+                    // Membership is known, but its automatic position requires EDT recomputation.
+                    pendingOrderGroups.put(natural, item);
                 }
             }
             visibilityOf.put(item, naturalVisibility(item));
@@ -866,13 +887,21 @@ public final class CommandInterfaceSection
                 }
                 else
                 {
-                    placements.remove(item);
+                    if (placements.remove(item))
+                    {
+                        membershipPending.add(item);
+                        pendingOrderGroups.put(current, item);
+                        pendingOrderGroups.put(target, item);
+                    }
                 }
             }
             if (current != target)
             {
                 orderOf.get(current).remove(item);
-                orderOf.get(target).add(item);
+                if (!membershipPending.contains(item))
+                {
+                    orderOf.get(target).add(item);
+                }
                 groupOf.put(item, target);
             }
         }
@@ -893,6 +922,10 @@ public final class CommandInterfaceSection
                         break;
                     }
                 }
+            }
+            if (anchor != null && membershipPending.contains(anchor))
+            {
+                return membershipPendingError(at + "." + key, anchor); //$NON-NLS-1$
             }
             if (anchor == null || !groupOf.containsKey(anchor))
             {
@@ -919,6 +952,14 @@ public final class CommandInterfaceSection
             ordered.add(target);
         }
         return null;
+    }
+
+    private static String membershipPendingError(String at, Item item)
+    {
+        return at + " depends on '" + item.fqn //$NON-NLS-1$
+            + "' after its stored placement was removed in this batch. " //$NON-NLS-1$
+            + "Submit the removal separately, then read the recomputed section with get_metadata_details " //$NON-NLS-1$
+            + "and apply dependent edits in a separate call."; //$NON-NLS-1$
     }
 
     private static String applyVisibility(String at, JsonObject entry, Item item, boolean hasVisible,
