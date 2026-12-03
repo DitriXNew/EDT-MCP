@@ -683,6 +683,24 @@ def _cmi_commands(text, kind, group):
     return [] if not matches else [c.text for c in matches[0].findall("commands")]
 
 
+def _cmi_visibility(text, command):
+    """Read the command's stored override; EMF omits false boolean defaults, never the visible child."""
+    fragments = ET.fromstring(text).findall("./commandsVisibility/visibilityFragments")
+    matches = [f for f in fragments if f.findtext("command") == command]
+    assert len(matches) <= 1, "duplicate visibility fragments for %s: %s" % (command, text)
+    if not matches or matches[0].find("visible") is None:
+        return None
+    visible = matches[0].find("visible")
+    common = visible.findtext("common", "false")
+    assert common in ("true", "false"), text
+    roles = {}
+    for override in visible.findall("for"):
+        role, value = override.findtext("role"), override.findtext("value", "false")
+        assert role and role not in roles and value in ("true", "false"), text
+        roles[role] = value == "true"
+    return common == "true", roles
+
+
 def _ext_seed_own_section(name, command_names):
     subsystem = "Subsystem." + name
     assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": subsystem}), "seed own subsystem")
@@ -789,11 +807,15 @@ def test_command_interface_adds_an_own_command_to_the_extension_main_section():
         _ext_poll(MAIN_SECTION, lambda t: _row(_groups(t), command) is None, "main command removed")
 
         # Combined add+group+visibility, then moving BACK to default must retain membership.
-        assert_ok(_ext_modify([{"command": command, "mainSection": "add", "group": "NavigationPanelOrdinary",
-                               "visible": False}]), "combined main add")
-        poll_disk_contains_all(MAIN_CMI, ["<common>false</common>"], fixture_rel=TESTS_PROJECT_REL,
-                               ctx="combined add disk",
-                               check=lambda t: command in _cmi_commands(t, "Placement", "NavigationPanelOrdinary"))
+        combined = _ext_modify([{"command": command, "mainSection": "add", "group": "NavigationPanelOrdinary",
+                                "visible": False}])
+        assert_ok(combined, "combined main add")
+        body = _structured(combined, "combined main add")
+        assert body.get("persisted") is True and body["stored"]["commands"][command]["visible"] is False, body
+        # AdjustableBoolean.common defaults to false: <visible/> stores the same value as explicit false.
+        disk = read_fixture_file(TESTS_PROJECT_REL, MAIN_CMI)
+        assert _cmi_commands(disk, "Placement", "NavigationPanelOrdinary") == [command], disk
+        assert _cmi_visibility(disk, command) == (False, {}), disk
         _ext_poll(MAIN_SECTION, lambda t: command in _commands_of(_groups(t), "NavigationPanelOrdinary")
                   and (_row(_groups(t), command) or ("", ""))[1] == "no", "combined add read-back")
         assert_ok(_ext_modify([{"command": command, "group": TOOLS}]), "return added command to its default group")
@@ -802,6 +824,11 @@ def test_command_interface_adds_an_own_command_to_the_extension_main_section():
                                check=lambda t: command in _cmi_commands(t, "Placement", TOOLS))
         _ext_poll(MAIN_SECTION, lambda t: command in _commands_of(_groups(t), TOOLS)
                   and (_row(_groups(t), command) or ("", ""))[1] == "no", "default group read-back")
+        # Remove must clear the visibility override as well as placement, after the combined add.
+        assert_ok(_ext_modify([{"command": command, "mainSection": "remove"}]), "remove hidden main command")
+        disk = read_fixture_file(TESTS_PROJECT_REL, MAIN_CMI)
+        assert command not in disk, disk
+        _ext_poll(MAIN_SECTION, lambda t: _row(_groups(t), command) is None, "hidden main command removed")
     except E2ECallTimeout:
         raise
     except BaseException:
