@@ -22,6 +22,13 @@ public final class MetadataCloneDiskVerifier
     /** Called after export has drained; pending destination files never use source-readiness checks. */
     public static byte[] verifyCopiedFile(IFile file, String expectedHash)
     {
+        return verifyCopiedFile(file, expectedHash,
+            MetadataCloneContent.classify(file.getProjectRelativePath().toPortableString(), null));
+    }
+
+    /** Binary resources are verified by a streaming hash and never returned for text parsing. */
+    public static byte[] verifyCopiedFile(IFile file, String expectedHash, MetadataCloneContent content)
+    {
         if (!file.exists())
         {
             throw new IllegalStateException("Missing clone file '" + file.getProjectRelativePath()
@@ -29,8 +36,9 @@ public final class MetadataCloneDiskVerifier
         }
         try (InputStream input = file.getContents(true))
         {
-            byte[] bytes = input.readAllBytes();
-            if (expectedHash != null && !expectedHash.equals(MetadataClonePlan.bytesHash(bytes)))
+            byte[] bytes = content == MetadataCloneContent.TEXT ? input.readAllBytes() : null;
+            String hash = bytes == null ? content.hash(input) : MetadataClonePlan.bytesHash(bytes);
+            if (expectedHash != null && !expectedHash.equals(hash))
             {
                 throw new IllegalStateException("Copied bytes differ in '" + file.getProjectRelativePath() + "'");
             }

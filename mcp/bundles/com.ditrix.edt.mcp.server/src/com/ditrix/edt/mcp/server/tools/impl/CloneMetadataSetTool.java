@@ -55,6 +55,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataCloneEditors;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneIdentities;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneNames;
 import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
+import com.ditrix.edt.mcp.server.utils.MetadataCloneContent;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataSetReferences;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
@@ -841,15 +842,26 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
                 }
             }
         }
-        for (Map.Entry<String, String> file : item.plan.files.entrySet())
+        planFileRewrites(captured, item.plan, item.filePlans, s.source(), knownNames, rename);
+    }
+
+    /** Reads only planned text modules; the same classification reaches the native apply copier. */
+    static void planFileRewrites(Captured captured, MetadataClonePlan plan,
+        Map<String, NativeMetadataClone.FilePlan> filePlans, IProject source, Set<String> knownNames,
+        PrefixRename rename)
+    {
+        for (Map.Entry<String, MetadataClonePlan.Resource> file : plan.files.entrySet())
         {
-            if (!file.getKey().toLowerCase(Locale.ROOT).endsWith(".bsl"))
+            String path = plan.folder + "/" + file.getKey();
+            MetadataClonePlan.Resource planned = file.getValue();
+            filePlans.put(path, new NativeMetadataClone.FilePlan(planned, planned.hash()));
+            if (planned.content() != MetadataCloneContent.TEXT
+                || !file.getKey().toLowerCase(Locale.ROOT).endsWith(".bsl"))
             {
                 continue;
             }
-            String path = item.plan.folder + "/" + file.getKey();
             byte[] bytes;
-            try (InputStream input = s.source().getFile(path).getContents(true))
+            try (InputStream input = source.getFile(path).getContents(true))
             {
                 bytes = input.readAllBytes();
             }
@@ -858,15 +870,15 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
                 throw new IllegalStateException("Cannot read '" + path + "'. Save and refresh the source, then "
                     + "preview again.", e);
             }
-            if (!file.getValue().equals(MetadataClonePlan.bytesHash(bytes)))
+            if (!planned.hash().equals(MetadataClonePlan.bytesHash(bytes)))
             {
                 throw new IllegalStateException("Source file changed: '" + path + "'. Preview again.");
             }
             // Every module is decoded strictly, also one without a prefixed token: apply rewrites each file and
             // refuses invalid UTF-8, which would leave the earlier files of the set behind.
-            byte[] rewritten = rewriteStrictly(item.sourceFqn, path, bytes, rename);
+            byte[] rewritten = rewriteStrictly(plan.sourceFqn, path, bytes, rename);
             String outputHash = MetadataClonePlan.bytesHash(rewritten);
-            item.filePlans.put(path, new NativeMetadataClone.FilePlan(file.getValue(), outputHash));
+            filePlans.put(path, new NativeMetadataClone.FilePlan(planned, outputHash));
             List<PrefixRename.Occurrence> found = rename.scan(new String(bytes, StandardCharsets.UTF_8));
             if (found.isEmpty())
             {

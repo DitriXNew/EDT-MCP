@@ -52,6 +52,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataCloneEditors;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneDestination;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneDiskVerifier;
 import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
+import com.ditrix.edt.mcp.server.utils.MetadataCloneContent;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.NativeMetadataClone;
@@ -846,15 +847,16 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
             }
             String relative = entry.getValue().getProjectRelativePath().makeRelativeTo(
                 sourceFile.getParent().getProjectRelativePath()).toPortableString();
-            String hash = plan.files.get(relative);
-            if (hash == null)
+            MetadataClonePlan.Resource planned = plan.files.get(relative);
+            if (planned == null)
             {
                 throw new IllegalStateException("Source resource inventory changed. Inspect the clone before retrying.");
             }
             String path = target.getProjectRelativePath().toPortableString();
             JsonObject resource = files.computeIfAbsent(path, key -> new JsonObject());
             resource.addProperty("file", path);
-            resource.addProperty("sourceHash", hash);
+            resource.addProperty("sourceHash", planned.hash());
+            planned.content().put(resource);
             resource.addProperty("copied", true);
             if (entry.getKey().startsWith(MetadataClonePlan.PICTURE_CONTENT_KEY)
                 || entry.getKey().endsWith("@picture"))
@@ -908,6 +910,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
             resource.addProperty("file", path);
             resources.add(resource);
         }
+        if (!resource.has("contentKind")) MetadataCloneContent.classify(path, null).put(resource);
         resource.addProperty("modeled", true);
         resource.addProperty("modelFqn", ((IBmObject)object).bmGetFqn());
         resource.addProperty("modelHash", ContentHash.of(MetadataClonePlan.modelFingerprint(object)));
@@ -952,29 +955,30 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
     private static JsonArray sourceResources(MetadataClonePlan preview)
     {
         JsonArray result = new JsonArray();
-        preview.files.forEach((path, hash) -> {
+        preview.files.forEach((path, planned) -> {
             JsonObject file = new JsonObject();
             file.addProperty("file", preview.folder + "/" + path);
-            file.addProperty("sourceHash", hash);
+            file.addProperty("sourceHash", planned.hash());
+            planned.content().put(file);
             result.add(file);
         });
         return result;
     }
 
-    private static JsonArray sourceTextReferences(IProject project, MetadataClonePlan preview) throws Exception
+    static JsonArray sourceTextReferences(IProject project, MetadataClonePlan preview) throws Exception
     {
         JsonArray result = new JsonArray();
-        for (Map.Entry<String, String> entry : preview.files.entrySet())
+        for (Map.Entry<String, MetadataClonePlan.Resource> entry : preview.files.entrySet())
         {
             String path = preview.folder + "/" + entry.getKey();
-            if (path.equals(preview.sourceFile))
+            if (path.equals(preview.sourceFile) || entry.getValue().content() != MetadataCloneContent.TEXT)
             {
                 continue;
             }
             try (InputStream input = project.getFile(path).getContents(true))
             {
                 byte[] bytes = input.readAllBytes();
-                if (!entry.getValue().equals(MetadataClonePlan.bytesHash(bytes)))
+                if (!entry.getValue().hash().equals(MetadataClonePlan.bytesHash(bytes)))
                 {
                     throw new IllegalStateException("Source file changed: '" + path + "'. Preview again.");
                 }
@@ -1192,10 +1196,15 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
             {
                 JsonObject resource = element.getAsJsonObject();
                 IFile file = verification.file(resource.get("file").getAsString());
+                MetadataCloneContent content = MetadataCloneContent.of(resource);
                 byte[] bytes = MetadataCloneDiskVerifier.verifyCopiedFile(file,
-                    resource.get("modeled").getAsBoolean() ? null : resource.get("sourceHash").getAsString());
+                    resource.get("modeled").getAsBoolean() ? null : resource.get("sourceHash").getAsString(), content);
                 if (resource.has("expectedRoot") && resource.get("expectedRoot").getAsBoolean())
                 {
+                    if (content != MetadataCloneContent.TEXT)
+                    {
+                        throw new IllegalStateException("An exported root was planned as binary: " + file);
+                    }
                     org.w3c.dom.Element root = SecureXml.documentBuilderFactory().newDocumentBuilder()
                         .parse(new java.io.ByteArrayInputStream(bytes)).getDocumentElement();
                     if (!resource.get("uuid").getAsString().equals(root.getAttribute("uuid"))
@@ -1230,18 +1239,11 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
     static void scanResourceReferences(JsonObject resource, byte[] bytes, String sourceFqn, JsonArray references,
         java.util.function.Function<byte[], String> decode) throws javax.xml.stream.XMLStreamException
     {
-        if (references == null || (resource.has("pictureContent") && resource.get("pictureContent").getAsBoolean()))
+        if (references == null || MetadataCloneContent.of(resource) != MetadataCloneContent.TEXT)
         {
             return;
         }
         String path = resource.get("file").getAsString();
-        String extension = path.substring(path.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT);
-        boolean textFile = switch (extension)
-        {
-            case "bsl", "mdo", "form", "dcs", "xml", "html", "htm", "txt", "rights" -> true;
-            default -> false;
-        };
-        if (!textFile) return;
         boolean copied = resource.has("copied") && resource.get("copied").getAsBoolean()
             && !(resource.has("expectedRoot") && resource.get("expectedRoot").getAsBoolean());
         boolean rls = resource.has("rlsObject");

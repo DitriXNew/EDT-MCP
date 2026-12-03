@@ -62,13 +62,13 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
     private Map<String, FilePlan> filePlans;
 
     /**
-     * What the preview captured about one source {@code .bsl} file: its bytes before the rewrite and after it. The
-     * copier writes only what the preview approved.
+     * The captured resource policy and output hash; only text {@code .bsl} files are rewritten. The copier writes
+     * only what the preview approved.
      *
-     * @param sourceHash hash of the source bytes at the preview
+     * @param resource source hash and content policy captured by the preview
      * @param outputHash hash of the rewritten bytes at the preview
      */
-    public record FilePlan(String sourceHash, String outputHash)
+    public record FilePlan(MetadataClonePlan.Resource resource, String outputHash)
     {
     }
 
@@ -324,11 +324,24 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
         writtenFiles.add(path);
         if (rename.active() && "bsl".equalsIgnoreCase(targetFile.getFileExtension()) && sourceFile.exists())
         {
+            FilePlan plan = plannedFile(sourceFile);
+            MetadataCloneContent content = plan == null
+                ? MetadataCloneContent.classify(sourceFile.getProjectRelativePath().toPortableString(), null)
+                : plan.resource().content();
+            if (content != MetadataCloneContent.TEXT)
+            {
+                super.copyResource(sourceFile, targetFile);
+                return;
+            }
             // EDT's own copy only logs a failure; a half-rewritten module must stop the clone instead.
             try (InputStream input = sourceFile.getContents(true))
             {
                 byte[] source = input.readAllBytes();
-                FilePlan plan = plannedFile(sourceFile, source);
+                if (plan != null && !plan.resource().hash().equals(MetadataClonePlan.bytesHash(source)))
+                {
+                    throw new IllegalStateException("the source module '" + sourceFile.getProjectRelativePath()
+                        + "' changed after the preview");
+                }
                 byte[] bytes = rename.rewriteUtf8(source);
                 String hash = MetadataClonePlan.bytesHash(bytes);
                 if (plan != null && !plan.outputHash().equals(hash))
@@ -350,8 +363,8 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
         super.copyResource(sourceFile, targetFile);
     }
 
-    /** The preview's plan for a source file; refuses a file the preview did not see or one that changed since. */
-    private FilePlan plannedFile(IFile sourceFile, byte[] bytes)
+    /** The preview's resource policy; refuses a module the preview did not see before opening its bytes. */
+    private FilePlan plannedFile(IFile sourceFile)
     {
         if (filePlans == null)
         {
@@ -362,10 +375,6 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
         if (plan == null)
         {
             throw new IllegalStateException("the module '" + key + "' was not part of the preview");
-        }
-        if (!plan.sourceHash().equals(MetadataClonePlan.bytesHash(bytes)))
-        {
-            throw new IllegalStateException("the source module '" + key + "' changed after the preview");
         }
         return plan;
     }

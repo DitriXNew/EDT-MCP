@@ -17,6 +17,9 @@ import org.junit.Test;
 import com._1c.g5.v8.dt.form.model.FormFactory;
 import com._1c.g5.v8.dt.form.model.Form;
 import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
+import com.ditrix.edt.mcp.server.utils.MetadataCloneContent;
+import com.ditrix.edt.mcp.server.utils.MetadataCloneFilesFixture;
+import com.ditrix.edt.mcp.server.utils.NativeMetadataClone;
 import com.ditrix.edt.mcp.server.utils.PrefixRename;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -44,6 +47,44 @@ public class CloneMetadataSetToolTest
         String result = new CloneMetadataSetTool().execute(params);
         assertTrue(result, ToolResult.isErrorPayload(result));
         return result;
+    }
+
+    @Test
+    public void rewritePreviewConsultsTheCapturedContentPolicyAndKeepsItForApply() throws Exception
+    {
+        var fixture = new MetadataCloneFilesFixture();
+        org.mockito.Mockito.when(fixture.managerModule.exists()).thenReturn(true);
+        org.mockito.Mockito.when(fixture.project.getFile("src/Catalogs/Source/ManagerModule.bsl"))
+            .thenReturn(fixture.managerModule);
+        var captured = new CloneMetadataSetTool.Captured();
+        var files = new java.util.LinkedHashMap<String, NativeMetadataClone.FilePlan>();
+        var plan = fixture.preview();
+        var rename = new PrefixRename("set_", "tests_");
+        CloneMetadataSetTool.planFileRewrites(captured, plan, files, fixture.project, java.util.Set.of(), rename);
+        assertEquals(MetadataCloneContent.TEXT,
+            files.get("src/Catalogs/Source/ManagerModule.bsl").resource().content());
+        assertEquals("No token still has an approved rewrite hash", 2, files.size());
+        assertSame(plan.files.get("ManagerModule.bsl"),
+            files.get("src/Catalogs/Source/ManagerModule.bsl").resource());
+        org.mockito.Mockito.verify(fixture.project, org.mockito.Mockito.never())
+            .getFile("src/Catalogs/Source/Source.mdo");
+    }
+
+    @Test
+    public void binaryResourceWithAModuleExtensionIsNeverOpenedByRewritePreview() throws Exception
+    {
+        var fixture = new MetadataCloneFilesFixture();
+        var captured = new CloneMetadataSetTool.Captured();
+        var files = new java.util.LinkedHashMap<String, NativeMetadataClone.FilePlan>();
+        var binary = new MetadataClonePlan.Resource("binary hash", MetadataCloneContent.BINARY);
+        var plan = MetadataCloneFilesFixture.withFiles(fixture.preview(), Map.of("Picture.bsl", binary));
+        CloneMetadataSetTool.planFileRewrites(captured, plan, files, fixture.project, java.util.Set.of(),
+            new PrefixRename("set_", "tests_"));
+        org.mockito.Mockito.verify(fixture.project, org.mockito.Mockito.never()).getFile(plan.folder + "/Picture.bsl");
+        assertSame(binary, files.get(plan.folder + "/Picture.bsl").resource());
+        assertEquals(binary.hash(), files.get(plan.folder + "/Picture.bsl").outputHash());
+        assertEquals(0, captured.moduleFiles);
+        assertTrue(captured.moduleRewrites.isEmpty());
     }
 
     @Test

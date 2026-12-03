@@ -85,7 +85,7 @@ public final class MetadataClonePlan
     public final String fingerprint;
     public final JsonArray incoming;
     public final boolean referenceScanComplete;
-    public final Map<String, String> files;
+    public final Map<String, Resource> files;
     public final List<String> topFqns;
     public final String folder;
     public final String sourceFile;
@@ -94,7 +94,7 @@ public final class MetadataClonePlan
     public final List<String> kindWarnings;
 
     private MetadataClonePlan(String sourceFqn, String fingerprint, JsonArray incoming,
-        boolean referenceScanComplete, Map<String, String> files, List<String> topFqns,
+        boolean referenceScanComplete, Map<String, Resource> files, List<String> topFqns,
         String folder, String sourceFile, String uuid, int modelObjects, List<String> kindWarnings)
     {
         this.sourceFqn = sourceFqn;
@@ -108,6 +108,11 @@ public final class MetadataClonePlan
         this.uuid = uuid;
         this.modelObjects = modelObjects;
         this.kindWarnings = List.copyOf(kindWarnings);
+    }
+
+    /** Raw-byte hash and content policy captured together; neither is inferred again by readers. */
+    public record Resource(String hash, MetadataCloneContent content)
+    {
     }
 
     public String hash()
@@ -675,7 +680,7 @@ public final class MetadataClonePlan
             }
             destination.appendFingerprint(content, source, missing);
         }
-        Map<String, String> files = ownedFileHashes(graph, fs, rootFile);
+        Map<String, Resource> files = ownedFileHashes(graph, fs, rootFile);
         content.append(files).append('\n');
         List<String> topFqns = collectTopFqns(graph);
         for (MdObject sibling : MetadataTypeUtils.getObjects(config, source.eClass().getName()))
@@ -1308,22 +1313,30 @@ public final class MetadataClonePlan
         }
     }
 
-    private static Map<String, String> ownedFileHashes(Map<String, EObject> graph,
+    private static Map<String, Resource> ownedFileHashes(Map<String, EObject> graph,
         IProjectFileSystemSupport fs, IFile root)
     {
-        Map<String, String> result = new TreeMap<>();
-        for (IFile file : ownedResources(graph, fs).values())
+        Map<String, Resource> result = new TreeMap<>();
+        for (Map.Entry<String, IFile> entry : ownedResources(graph, fs).entrySet())
         {
+            IFile file = entry.getValue();
             if (!root.getParent().getProjectRelativePath().isPrefixOf(file.getProjectRelativePath()))
             {
                 throw new IllegalArgumentException("Owned resource '" + file.getProjectRelativePath()
                     + "' is outside the object's folder. Use EDT native paste for this source.");
             }
             requireFile(file, "owned resource");
+            String path = file.getProjectRelativePath().makeRelativeTo(root.getParent().getProjectRelativePath())
+                .toPortableString();
+            MetadataCloneContent content = MetadataCloneContent.classify(path, entry.getKey());
+            Resource previous = result.get(path);
+            if (previous != null && previous.content() == MetadataCloneContent.BINARY)
+            {
+                content = MetadataCloneContent.BINARY;
+            }
             try (InputStream input = file.getContents(true))
             {
-                result.put(file.getProjectRelativePath().makeRelativeTo(root.getParent().getProjectRelativePath())
-                    .toPortableString(), bytesHash(input.readAllBytes()));
+                result.put(path, new Resource(content.hash(input), content));
             }
             catch (Exception e)
             {

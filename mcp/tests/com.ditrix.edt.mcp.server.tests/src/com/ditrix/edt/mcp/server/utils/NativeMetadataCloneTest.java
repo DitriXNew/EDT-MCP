@@ -199,6 +199,7 @@ public class NativeMetadataCloneTest
         System.arraycopy(body, 0, original, bom.length, body.length);
         IFile source = mock(IFile.class);
         when(source.exists()).thenReturn(true);
+        when(source.getProjectRelativePath()).thenReturn(new Path("Module.bsl"));
         when(source.getContents(true)).thenAnswer(call -> new ByteArrayInputStream(original));
         IFile target = mock(IFile.class);
         when(target.exists()).thenReturn(false);
@@ -228,6 +229,7 @@ public class NativeMetadataCloneTest
     {
         IFile source = mock(IFile.class);
         when(source.exists()).thenReturn(true);
+        when(source.getProjectRelativePath()).thenReturn(new Path("Module.bsl"));
         when(source.getContents(true)).thenAnswer(call -> new ByteArrayInputStream(new byte[] {'a', (byte)0xFF}));
         IFile target = mock(IFile.class);
         when(target.exists()).thenReturn(false);
@@ -325,6 +327,23 @@ public class NativeMetadataCloneTest
         return target;
     }
 
+    @Test
+    public void aPictureMarkedAsBinaryIsNeverReadOrRewrittenEvenWithABslExtension() throws Exception
+    {
+        IFile source = bslSource(new byte[] {(byte)0xff}, "src/Picture.bsl");
+        when(source.getContents(true)).thenThrow(new AssertionError("Binary picture read for BSL rewrite"));
+        IFile target = bslTarget();
+        var resource = new MetadataClonePlan.Resource("raw hash", MetadataCloneContent.BINARY);
+        var copier = setCopier(MdClassFactory.eINSTANCE.createCommonModule(), "tests_M",
+            new PrefixRename("set_", "tests_")).withFilePlans(java.util.Map.of("src/Picture.bsl",
+                new NativeMetadataClone.FilePlan(resource, resource.hash())));
+        copier.copyResource(source, target);
+        verify(source, never()).getContents(true);
+        verify(source).copy(target.getFullPath(), true, null);
+        verify(target, never()).create(any(InputStream.class), anyBoolean(), any());
+        assertTrue(copier.rewrittenHashes().isEmpty());
+    }
+
     /** Review 1 point 7: the copier writes what the preview approved and records the approved hash. */
     @Test
     public void aModuleThatChangedAfterThePreviewIsNotWritten() throws Exception
@@ -333,7 +352,8 @@ public class NativeMetadataCloneTest
         byte[] previewed = "set_A();".getBytes(StandardCharsets.UTF_8);
         byte[] changed = "set_B();".getBytes(StandardCharsets.UTF_8);
         String key = "src/CommonModules/set_M/Module.bsl";
-        var plan = java.util.Map.of(key, new NativeMetadataClone.FilePlan(MetadataClonePlan.bytesHash(previewed),
+        var plan = java.util.Map.of(key, new NativeMetadataClone.FilePlan(
+            new MetadataClonePlan.Resource(MetadataClonePlan.bytesHash(previewed), MetadataCloneContent.TEXT),
             MetadataClonePlan.bytesHash(rename.rewriteUtf8(previewed))));
         IFile target = bslTarget();
         var copier = setCopier(MdClassFactory.eINSTANCE.createCommonModule(), "tests_M", rename).withFilePlans(plan);
