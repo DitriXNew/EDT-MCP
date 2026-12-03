@@ -52,6 +52,66 @@ import com.ditrix.edt.mcp.server.Activator;
  */
 public final class BoundedJob
 {
+    /**
+     * Evidence around a platform call, shared with set_extension_base_project (#1091).
+     * Entry and revocation each use one CAS: a revoked queued job cannot mutate later.
+     */
+    public static class CallEvidence
+    {
+        private enum Stage
+        {
+            /** The platform has not been called; it still can be. */
+            NOT_ENTERED,
+            /** The platform was not called and never will be. */
+            REVOKED,
+            /** The platform was called and has not returned. */
+            ENTERED,
+            /** The platform returned or raised. */
+            RETURNED
+        }
+
+        private final AtomicReference<Stage> stage = new AtomicReference<>(Stage.NOT_ENTERED);
+        /**
+         * The job, immediately before it calls the platform.
+         *
+         * @return false when the call was revoked: the platform must not be called
+         */
+        public boolean enter()
+        {
+            return stage.compareAndSet(Stage.NOT_ENTERED, Stage.ENTERED);
+        }
+
+        /** Records that the platform call returned or raised. */
+        public void returned()
+        {
+            stage.set(Stage.RETURNED);
+        }
+
+        /**
+         * The caller, when it stops waiting: a call that has not entered the platform must not enter it later.
+         *
+         * @return true when the platform was not entered and now never will be
+         */
+        public boolean revoke()
+        {
+            stage.compareAndSet(Stage.NOT_ENTERED, Stage.REVOKED);
+            return stage.get() == Stage.REVOKED;
+        }
+
+        /** Whether the call was given up before the platform was entered. */
+        public boolean isRevoked()
+        {
+            return stage.get() == Stage.REVOKED;
+        }
+
+        /** Whether the platform call has ended (returned or raised). */
+        public boolean hasReturned()
+        {
+            return stage.get() == Stage.RETURNED;
+        }
+
+    }
+
     /** How a bounded run ended. */
     public enum Outcome
     {

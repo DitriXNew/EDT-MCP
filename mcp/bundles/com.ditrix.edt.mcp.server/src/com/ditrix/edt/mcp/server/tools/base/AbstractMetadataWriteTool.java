@@ -268,6 +268,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
 
         AtomicReference<String> resultRef = new AtomicReference<>();
         WriteScope scope = new WriteScope();
+        BoundedJob.CallEvidence call = new BoundedJob.CallEvidence();
         var display = ReadToolExecution.workbenchExecutor();
         try
         {
@@ -278,7 +279,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 try
                 {
                     resultRef.set(recheckedOnUiThread(() -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
-                        () -> executeOnUiThread(params)));
+                        () -> executeOnUiThread(params, call)));
                 }
                 catch (Exception e)
                 {
@@ -296,11 +297,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 {
                     // The caller is bounded, not SWT. The UI runnable may still record a commit or
                     // finish later, so never proceed to the export barrier and never claim rollback.
-                    boolean outcomeMayHaveMutated =
-                        uiThreadBoundOutcomeMayHaveMutated(params, bounded.getOutcome());
-                    return markUiThreadBoundOutcomeError(scope,
-                        uiThreadBoundError(params, boundMs, bounded.getOutcome()),
-                        outcomeMayHaveMutated);
+                    return boundedOutcomeError(params, boundMs, bounded.getOutcome(), scope, call);
                 }
                 if (bounded.getFailure() != null)
                 {
@@ -327,6 +324,43 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             logExecutionFailure("Error finishing " + getName(), e); //$NON-NLS-1$
             return scope.markErrorAfterRecordedWrite(ToolResult.error(e.getMessage()).toJson());
         }
+        finally
+        {
+            call.revoke();
+        }
+    }
+
+    /** Default admission surrounds the tool body; writers can narrow it to the model call. */
+    protected String executeOnUiThread(Map<String, String> params, BoundedJob.CallEvidence call) throws Exception
+    {
+        if (!call.enter())
+        {
+            return preMutationRefusal("The call was revoked before entry; preview again."); //$NON-NLS-1$
+        }
+        try
+        {
+            return executeOnUiThread(params);
+        }
+        finally
+        {
+            call.returned();
+        }
+    }
+
+    /** Only revocation proves both that the call did not mutate and that it never will. */
+    protected final String boundedOutcomeError(Map<String, String> params, long timeoutMs,
+        BoundedJob.Outcome outcome, WriteScope scope, BoundedJob.CallEvidence call)
+    {
+        boolean revoked = call.revoke();
+        if (revoked)
+        {
+            return preMutationRefusal(getName() + " was revoked before model entry; retry the call."); //$NON-NLS-1$
+        }
+        BoundedJob.Outcome effective = (outcome == BoundedJob.Outcome.NOT_RUN
+            || outcome == BoundedJob.Outcome.TIMED_OUT_BEFORE_START) ? BoundedJob.Outcome.TIMED_OUT : outcome;
+        boolean mayHaveMutated = uiThreadBoundOutcomeMayHaveMutated(params, effective);
+        return markUiThreadBoundOutcomeError(scope,
+            uiThreadBoundError(params, timeoutMs, effective), mayHaveMutated);
     }
 
     /**

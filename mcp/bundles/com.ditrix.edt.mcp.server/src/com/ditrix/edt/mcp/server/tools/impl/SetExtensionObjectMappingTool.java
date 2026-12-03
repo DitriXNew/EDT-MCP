@@ -233,6 +233,12 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
     @Override
     protected String executeOnUiThread(Map<String, String> params)
     {
+        return executeOnUiThread(params, new BoundedJob.CallEvidence());
+    }
+
+    @Override
+    protected String executeOnUiThread(Map<String, String> params, BoundedJob.CallEvidence call)
+    {
         String invalid = validateRequest(params);
         if (invalid != null)
         {
@@ -254,8 +260,19 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
                 : "preview"; //$NON-NLS-1$
             if (request.confirm() && !unchanged)
             {
-                platform.apply(plan);
-                committed = true;
+                if (!call.enter())
+                {
+                    return refusal("The call was revoked before the mapping write; preview again."); //$NON-NLS-1$
+                }
+                try
+                {
+                    platform.apply(plan);
+                    committed = true;
+                }
+                finally
+                {
+                    call.returned();
+                }
                 platform.export(plan);
                 platform.verify(plan);
             }

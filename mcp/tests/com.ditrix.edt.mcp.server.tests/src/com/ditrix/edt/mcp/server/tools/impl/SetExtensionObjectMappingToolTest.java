@@ -11,6 +11,8 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.junit.Test;
+import org.eclipse.core.runtime.jobs.Job;
+import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan;
@@ -145,6 +147,12 @@ public class SetExtensionObjectMappingToolTest
         {
             fake.operation = request.operation();
             return fake;
+        }
+
+        JsonObject stopped(Map<String, String> params, BoundedJob.Outcome outcome,
+            BoundedJob.CallEvidence evidence)
+        {
+            return json(boundedOutcomeError(params, 100L, outcome, new WriteScope(), evidence));
         }
 
         JsonObject call(Map<String, String> params)
@@ -437,6 +445,73 @@ public class SetExtensionObjectMappingToolTest
         assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
         assertFalse(result.has("mutationCommitted")); //$NON-NLS-1$
         assertFalse(result.get("error").getAsString().endsWith("Nothing was changed.")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(fake.closed);
+    }
+
+    @Test
+    public void suspendedConfirmationCannotMutateAfterMutationFreeAnswer() throws Exception
+    {
+        Tool tool = new Tool(new Fake());
+        var params = confirm(tool.fake);
+        var evidence = new BoundedJob.CallEvidence();
+        var manager = Job.getJobManager();
+        Job[] held = new Job[1];
+        manager.suspend();
+        try
+        {
+            BoundedJob.Result result = BoundedJob.run("test: suspended mapping", 100L, //$NON-NLS-1$
+                monitor -> tool.executeOnUiThread(params, evidence), null, job -> {
+                    held[0] = job;
+                    job.schedule();
+                });
+            assertEquals(BoundedJob.Outcome.NOT_RUN, result.getOutcome());
+            refusal(tool.stopped(params, result.getOutcome(), evidence), tool.fake, "revoked"); //$NON-NLS-1$
+        }
+        finally
+        {
+            manager.resume();
+        }
+        assertTrue(held[0].join(5000L, null));
+        assertEquals(0, tool.fake.writes);
+        assertTrue(evidence.isRevoked());
+    }
+
+    @Test
+    public void everyAbandonedWaitRevokesEntryOrReportsUnknownOutcome()
+    {
+        for (var outcome : List.of(BoundedJob.Outcome.NOT_RUN, BoundedJob.Outcome.TIMED_OUT_BEFORE_START,
+            BoundedJob.Outcome.TIMED_OUT, BoundedJob.Outcome.INTERRUPTED))
+        {
+            Tool tool = new Tool(new Fake());
+            var params = confirm(tool.fake);
+            var evidence = new BoundedJob.CallEvidence();
+            refusal(tool.stopped(params, outcome, evidence), tool.fake, "revoked"); //$NON-NLS-1$
+            refusal(json(tool.executeOnUiThread(params, evidence)), tool.fake, "revoked"); //$NON-NLS-1$
+            var entered = new BoundedJob.CallEvidence();
+            assertTrue(entered.enter());
+            JsonObject unknown = tool.stopped(params, outcome, entered);
+            assertTrue(unknown.toString(), unknown.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+            assertFalse(unknown.get("error").getAsString() //$NON-NLS-1$
+                .endsWith("Nothing was changed.")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void revocationDuringPlanningPreventsTheModelCall()
+    {
+        var evidence = new BoundedJob.CallEvidence();
+        Fake fake = new Fake()
+        {
+            @Override
+            public AdoptedMappingPlan plan()
+            {
+                AdoptedMappingPlan plan = super.plan();
+                assertTrue(evidence.revoke());
+                return plan;
+            }
+        };
+        Tool tool = new Tool(fake);
+        refusal(json(tool.executeOnUiThread(confirm(fake), evidence)), fake, "revoked"); //$NON-NLS-1$
         assertTrue(fake.closed);
     }
 
