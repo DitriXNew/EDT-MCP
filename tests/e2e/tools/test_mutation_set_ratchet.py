@@ -37,7 +37,7 @@ moment the offending tool is written.
 import os
 import re
 
-from harness import MODEL_MUTATION_TOOLS, REPO_ROOT, SERVER_SOURCES, declared, e2e_test, _fail
+from harness import MODEL_MUTATION_TOOLS, REPO_ROOT, declared, e2e_test, _fail
 
 _TOOLS_IMPL_DIR = os.path.join(
     REPO_ROOT, "mcp", "bundles", "com.ditrix.edt.mcp.server", "src", "com", "ditrix", "edt",
@@ -77,7 +77,7 @@ _REFLECTIVE_WRITERS = ("generate_translation_strings", "translate_configuration"
 def _tool_name(path):
     """The wire name the tool in `path` publishes as NAME, or None when it cannot be evaluated."""
     try:
-        name = declared(os.path.relpath(path, SERVER_SOURCES), "NAME")
+        name = declared(path, "NAME")
     except AssertionError:
         return None
     return name if isinstance(name, str) and _WIRE_NAME_RE.fullmatch(name) else None

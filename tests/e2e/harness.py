@@ -34,13 +34,16 @@ SERVER_SOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os
 _JAVA_TOKENS = re.compile(r'\s+|//[^\n]*|/\*.*?\*/|"((?:[^"\\\n]|\\.)*)"|([0-9][0-9_]*)[lL]?|([A-Za-z_][\w.]*)|(.)',
                           re.S)
 _JAVA_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "0": "\0", "s": " "}
+# A string or a character literal, kept; or a comment (group 1), which declared() reads past.
+_JAVA_COMMENTS = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|(//[^\n]*|/\*.*?\*/)', re.S)
 
 
 def declared(path, name):
-    """The value of the static final constant `name` that SERVER_SOURCES/`path` declares: an int, a long or a String,
-    written as a literal or built from literals and other constants (`NAME`, `Type.NAME`) with + - * / and
-    String.format. A missing file or declaration, or a form this does not evaluate, raises AssertionError: the e2e must
-    not go on with a stale number or text."""
+    """The value of the static final constant `name` that SERVER_SOURCES/`path` (or `path`, when absolute) declares: an
+    int, a long or a String, written as a literal or built from literals and other constants (`NAME`, `Type.NAME`) with
+    + - * / and String.format. A declaration in a comment is none. A missing file or declaration, one declared more than
+    once in the file (a nested type's beside its own), or a form this does not evaluate, raises AssertionError: the e2e
+    must not go on with a stale number or text."""
     return _java_constant(os.path.normpath(os.path.join(SERVER_SOURCES, path)), name, ())
 
 
@@ -52,10 +55,15 @@ def _java_constant(file, name, seen):
             source = stream.read()
     except OSError as error:
         raise AssertionError("cannot read %s: %s" % (file, error)) from None
-    match = re.search(r"\bstatic\s+final\s+[\w.<>\[\]]+\s+" + re.escape(name)
-                      + r'\s*=\s*((?:"(?:[^"\\\n]|\\.)*"|//[^\n]*|[^;"])*);', source)
-    if match is None:
+    source = _JAVA_COMMENTS.sub(lambda token: " " if token.group(1) else token.group(0), source)
+    found = list(re.finditer(r"\bstatic\s+final\s+[\w.<>\[\]]+\s+" + re.escape(name)
+                             + r'\s*=\s*((?:"(?:[^"\\\n]|\\.)*"|[^;"])*);', source))
+    if not found:
         raise AssertionError("%s declares no constant %s" % (file, name))
+    if len(found) > 1:
+        raise AssertionError("%s declares %s %d times - a nested type's beside its own? - so which one is meant is "
+                             "unknown" % (file, name, len(found)))
+    match = found[0]
     tokens = []
     for token in _JAVA_TOKENS.finditer(match.group(1)):
         text, number, word, other = token.groups()

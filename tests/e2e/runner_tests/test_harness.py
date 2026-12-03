@@ -68,6 +68,31 @@ class DeclaredTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             HARNESS.declared("Absent.java", "ANY")
 
+    def test_a_declaration_in_a_comment_is_none(self):
+        # A rename leaves the old declaration behind in a comment: reading it would keep the old name alive.
+        self.sources({"RenamedTool.java": "public class RenamedTool {\n"
+                                          "    // public static final String NAME = \"old_line\";\n"
+                                          "    /** Was: {@code public static final String NAME = \"old_block\";} */\n"
+                                          "    public static final String NAME = \"new_name\"; // \"not; this\"\n"
+                                          "    static final String URL = \"http://host/*not a comment*/\";\n"
+                                          "}\n"})
+        self.assertEqual("new_name", HARNESS.declared("RenamedTool.java", "NAME"))
+        self.assertEqual("http://host/*not a comment*/", HARNESS.declared("RenamedTool.java", "URL"))
+
+    def test_a_constant_declared_twice_in_a_file_fails_instead_of_reading_the_first(self):
+        # A nested type with a NAME of its own above the tool's: which one the tool publishes is not for a scan to guess.
+        self.sources({"OuterTool.java": "public class OuterTool {\n"
+                                        "    static final class Inner { static final String NAME = \"inner\"; }\n"
+                                        "    public static final String NAME = \"outer\";\n"
+                                        "}\n"})
+        with self.assertRaisesRegex(AssertionError, "NAME 2 times"):
+            HARNESS.declared("OuterTool.java", "NAME")
+
+    def test_an_absolute_path_is_read_as_it_is(self):
+        # The ratchet passes the path of each tool it lists; one on another drive than SERVER_SOURCES has no relative path.
+        self.sources({"Server.java": "class Server { static final int SLOTS = 7; }\n"})
+        self.assertEqual(7, HARNESS.declared(os.path.join(HARNESS.SERVER_SOURCES, "Server.java"), "SLOTS"))
+
     def test_not_started_is_the_head_of_every_nothing_ran_answer(self):
         # Every answer of a call whose operation never began - not started, not run, stopped before it started,
         # shutting down - carries McpConstants.NOTHING_RAN, alone or as the head of NOTHING_RAN_RETRY_IS_SAFE.
