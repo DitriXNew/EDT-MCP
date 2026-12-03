@@ -679,6 +679,69 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         assertTrue("nor cancelled", backendB.cancellations().isEmpty()); //$NON-NLS-1$
     }
 
+    /**
+     * A call that names its workspace, whose handshake the proxy is marked as stopping under
+     * ({@link BackendRegistry#stop}) - no thread interrupted: neither the workspace check nor the call goes out once
+     * the handshake is done, and the EDT is not told to cancel a listing it never got.
+     */
+    @Test
+    public void aWorkspaceCheckAMarkedStopCatchesBeforeItWentOutIsNeitherSentNorCancelled() throws Exception
+    {
+        Backend edt = backendOf(backendB);
+        int listed = backendB.listProjectsCount();
+        CompletableFuture<Object> forwarded;
+        // A client the EDT has no session for yet: the call opens one first, and that handshake is held.
+        try (FakeBackend.RequestGate handshake = backendB.pauseNextInitialize())
+        {
+            forwarded = CompletableFuture.supplyAsync(() -> forwardForANewClient(edt, "/the/workspace/of/b")); //$NON-NLS-1$
+            assertTrue("the EDT is asked for the session", //$NON-NLS-1$
+                handshake.entered.await(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
+
+            proxy.registry().stop();
+        }
+        Object thrown = forwarded.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
+
+        assertTrue("the stop, before anything went out: " + thrown, thrown instanceof InterruptedException); //$NON-NLS-1$
+        FakeBackend.notificationsDone(List.of(edt));
+        assertEquals("no workspace check was sent", listed, backendB.listProjectsCount()); //$NON-NLS-1$
+        assertTrue("nor cancelled", backendB.cancellations().isEmpty()); //$NON-NLS-1$
+        assertTrue("nor the call", backendB.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+    }
+
+    /** A call the proxy, marked as stopping, has not begun is not begun: no session is opened at its EDT for it. */
+    @Test
+    public void aCallAMarkedStopFindsBeforeItsHandshakeOpensNoSession() throws Exception
+    {
+        Backend edt = backendOf(backendB);
+        int handshakes = backendB.getInitializeCount();
+        proxy.registry().stop();
+
+        Object thrown = forwardForANewClient(edt, null);
+
+        assertTrue("the stop, before anything went out: " + thrown, thrown instanceof InterruptedException); //$NON-NLS-1$
+        assertEquals("no session was opened", handshakes, backendB.getInitializeCount()); //$NON-NLS-1$
+        assertTrue("nor the call sent", backendB.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+    }
+
+    /**
+     * Forwards a call to {@code edt} for a client it has no session for yet, on this thread.
+     *
+     * @param workspacePath the workspace the EDT must confirm first, or {@code null}
+     * @return what the forward threw, or its answer when it threw nothing
+     */
+    private static Object forwardForANewClient(Backend edt, String workspacePath)
+    {
+        try
+        {
+            return edt.forward(McpTestClient.toolCallRequest(17, FakeBackend.TOOL_ECHO_PORT, ProxyRoutingIT.PROJECT_B),
+                null, workspacePath, null, new Backend.Client("test-client", () -> true)); //$NON-NLS-1$
+        }
+        catch (Exception e)
+        {
+            return e;
+        }
+    }
+
     @Test
     public void aProjectListingTheProxyStopsUnderBeforeItsFirstEdtAnsweredTheHandshakeNamesEveryEdt() throws Exception
     {

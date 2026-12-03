@@ -1371,6 +1371,8 @@ public final class Backend
                 // Before the handshake, and before the retry after a stale session: a closed client gets neither.
                 owner.requireOpen(client);
             }
+            // Nor does a proxy that stops: a session it opens now, it would never close.
+            stopBeforeSend();
             String session = state.ensure();
             if (workspacePath != null && !verifyWorkspace(session, workspacePath))
             {
@@ -1428,9 +1430,10 @@ public final class Backend
     }
 
     /**
-     * Before a request of an attempt goes out: a proxy that stops sends none. The JDK's client would send nothing on an
-     * interrupted thread either, but its InterruptedException reads as a wait given up on - outcome unknown - and a
-     * stop that reached no thread is no interrupt at all.
+     * Before each request of an attempt goes out - its handshake, its workspace check, then the request itself: a
+     * proxy that stops sends none. The JDK's client would send nothing on an interrupted thread either, but its
+     * InterruptedException reads as a wait given up on - outcome unknown, a listing to cancel - and a stop that reached
+     * no thread is no interrupt at all.
      *
      * @throws InterruptedException the stop, before the request went out; an interrupt the thread had stays set
      */
@@ -1456,7 +1459,8 @@ public final class Backend
                 + " Update its EDT-MCP plugin and call " + ProjectRouter.TOOL_ROUTER_REFRESH + "."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         // Sent here, not through listProjects: it must go out under exactly this session, inside the attempt that
-        // is about to use it.
+        // is about to use it - and not once the proxy stops, as a listing never sent is never cancelled.
+        stopBeforeSend();
         String id = internalId();
         HttpResponse<InputStream> response;
         try
