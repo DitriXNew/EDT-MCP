@@ -38,7 +38,8 @@ public final class AgentTextWordings
         + "|not replayed|then retry|and retry|retry the tool call|ask the user|did not finish|stopped before" //$NON-NLS-1$
         + "|ends the wait|refused the project listing|refused the proxy's session" //$NON-NLS-1$
         + "|did not answer the project listing|did not answer its health probe|reports through its health check" //$NON-NLS-1$
-        + "|nothing was run|not started|outcome unknown") //$NON-NLS-1$
+        + "|nothing was run|not started|outcome unknown" //$NON-NLS-1$
+        + "|nothing was changed; retry|nothing was changed. retry") //$NON-NLS-1$
         .split("\\|")); //$NON-NLS-1$
 
     /**

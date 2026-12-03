@@ -51,6 +51,7 @@ public class AgentTextOwnersTest
     private static final String NOT_AN_ANSWER = "a log line or a parameter's description, not an answer"; //$NON-NLS-1$
     private static final String INPUT = "the in-process callTool API's advice to fix its own input, before anything is called"; //$NON-NLS-1$
     private static final String STATE = "the state of an EDT project, plugin or 1C client, not of the call"; //$NON-NLS-1$
+    private static final String TOOL_STEP = "a step inside a tool's operation that may already have changed something, not the operation"; //$NON-NLS-1$
 
     /** A phrase, as written in the string literals of these sources, that holds such a word for this reason. */
     private record Excluded(String reason, String phrase, List<String> sources) { }
@@ -65,9 +66,10 @@ public class AgentTextOwnersTest
      * too.
      */
     private static final List<Excluded> EXCLUDED = List.of(
-        // What a tool says of its own operation - it did not start or finish, nothing was done, retrying is safe, retry
-        // the same call - in its own words beside McpConstants.EDT_DID_NOT_START, OPERATION_DID_NOT_FINISH,
-        // NOTHING_RAN_RETRY_IS_SAFE and RETRY_SAME_CALL.
+        // What master's tools say of their own operation - it did not start or finish, nothing was done or changed,
+        // retrying is safe, retry the same call - in their own words beside McpConstants.EDT_DID_NOT_START,
+        // OPERATION_DID_NOT_FINISH, NOTHING_RAN_RETRY_IS_SAFE and RETRY_SAME_CALL: kept as master wrote them, and no
+        // pattern for a new tool (SETTLE).
         excluded(MASTER, "did not start within ", "tools/base/AbstractMetadataWriteTool.java", "utils/ApplicationSupport.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "tools/impl/SetExtensionBaseProjectTool.java"), //$NON-NLS-1$
         excluded(MASTER, "did not finish within ", "tools/base/AbstractMetadataWriteTool.java", //$NON-NLS-1$ //$NON-NLS-2$
@@ -108,6 +110,11 @@ public class AgentTextOwnersTest
         excluded(MASTER, "cascade had not started rewriting the model", "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, " was not started: the caller had no time left to wait for it", "utils/ApplicationSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "Infobase operation was not started: ", "utils/InfobaseBindings.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "Nothing was changed; retry", "tools/impl/GitTool.java", "tools/impl/ModifyMetadataTool.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "tools/impl/SetBranchInfobaseTool.java", "tools/impl/SetExtensionBaseProjectTool.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/impl/SwitchGitBranchTool.java", "utils/git/BranchContexts.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "Nothing was changed. Retry once list_projects reports the project", //$NON-NLS-1$
+            "utils/TypeChangeDefaults.java", "utils/VendorSupportGuard.java"), //$NON-NLS-1$ //$NON-NLS-2$
         // What became of a process, job, step or message of a tool's own, not of the call that asked for it.
         excluded(OWN, "was stopped before it", "tools/impl/CompareConfigurationsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, " did not finish within ", "tools/impl/CreateInfobaseTool.java", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -162,11 +169,12 @@ public class AgentTextOwnersTest
     }
 
     /** What the guard tells the author of a text it found. */
-    static final String SETTLE = "these texts say whether a call ran outside " + OWNER + ". Settle each one of two ways. " //$NON-NLS-1$ //$NON-NLS-2$
-        + "A fact about the call - nothing ran, retrying is safe, the outcome is unknown, retry later - is never " //$NON-NLS-1$
-        + "worded again: take it from " + OWNER + " or protocol/AgentTexts.java. What a tool says of its own " //$NON-NLS-1$ //$NON-NLS-2$
-        + "operation, in its own words (EDT did not start <what>: <why>.), stays, as a phrase of AgentTextOwnersTest" //$NON-NLS-1$
-        + ".EXCLUDED with its reason"; //$NON-NLS-1$
+    static final String SETTLE = "these texts say whether a call ran outside " + OWNER + ". A fact about the call - " //$NON-NLS-1$ //$NON-NLS-2$
+        + "nothing ran, retrying is safe, the outcome is unknown, retry later - is never worded again: take it from " //$NON-NLS-1$
+        + OWNER + " or protocol/AgentTexts.java. An operation EDT did not begin is String.format(Locale.ROOT, " //$NON-NLS-1$
+        + "McpConstants.EDT_DID_NOT_START, what, why) + \" \" + McpConstants.NOTHING_RAN_RETRY_IS_SAFE, with no row " //$NON-NLS-1$
+        + "here. Only a step inside an operation that may already have changed something keeps the tool's own words, " //$NON-NLS-1$
+        + "as a phrase of AgentTextOwnersTest.EXCLUDED with the reason TOOL_STEP (" + TOOL_STEP + ")"; //$NON-NLS-1$ //$NON-NLS-2$
 
     /** Fails with {@link #SETTLE} while a text is found, and while a phrase of the table names a source that lost it. */
     private static void assertSettled(Sifted sifted)
@@ -181,8 +189,11 @@ public class AgentTextOwnersTest
         AssertionError failure = assertThrows(AssertionError.class, () -> assertSettled(sift(
             List.of("tools/impl/NewTool.java: \"EDT did not start the dump: the project is building.\""), EXCLUDED, Map.of()))); //$NON-NLS-1$
         String message = failure.getMessage();
-        assertTrue("a tool's own operation: a row of the table, with its reason - " + message, //$NON-NLS-1$
-            message.contains("EXCLUDED") && message.contains("reason")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("an operation EDT did not begin: the owner's template, not a row - " + message, //$NON-NLS-1$
+            message.contains("McpConstants.EDT_DID_NOT_START") //$NON-NLS-1$
+                && message.contains("McpConstants.NOTHING_RAN_RETRY_IS_SAFE, with no row")); //$NON-NLS-1$
+        assertTrue("only a step of an operation: a row of the table, for its own reason - " + message, //$NON-NLS-1$
+            message.contains("EXCLUDED with the reason TOOL_STEP") && !message.contains(MASTER)); //$NON-NLS-1$
         assertTrue("whether the call ran: the owner's text - " + message, //$NON-NLS-1$
             message.contains(OWNER) && message.contains("protocol/AgentTexts.java")); //$NON-NLS-1$
     }
@@ -192,7 +203,7 @@ public class AgentTextOwnersTest
     {
         List<String> missed = new ArrayList<>();
         for (String text : List.of("Invalid arguments for 'x'; nothing was run:", "The call was not started.", //$NON-NLS-1$ //$NON-NLS-2$
-            "Its outcome unknown, check the project.")) //$NON-NLS-1$
+            "Its outcome unknown, check the project.", "Nothing was changed; retry.")) //$NON-NLS-1$ //$NON-NLS-2$
         {
             if (AgentTextWordings.wordings("A.java", "String a = \"" + text + "\";", Set.of()).isEmpty()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             {
