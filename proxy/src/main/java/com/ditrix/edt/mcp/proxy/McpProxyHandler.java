@@ -614,15 +614,19 @@ public final class McpProxyHandler implements HttpHandler
     }
 
     /**
-     * Takes one of the {@link #FAN_OUTS}, waiting for one up to {@link #fanOutWaitMillis}. An interrupted thread - a
-     * proxy that stops - still takes one that is free; one interrupted while it waits takes none, and stays
-     * interrupted, and one whose place came free only once the proxy was marked as stopping
-     * ({@link BackendRegistry#stop}) gives it back: either is the stop's ({@link #refuseFanOut}).
+     * Takes one of the {@link #FAN_OUTS}, waiting for one up to {@link #fanOutWaitMillis}. A proxy that stops
+     * ({@link BackendRegistry#stopping()}) gives none: not to a request that comes once it stops, nor to one
+     * interrupted while it waits, which stays interrupted, nor to one whose place came free only then, which gives it
+     * back: each is the stop's ({@link #refuseFanOut}).
      *
      * @return {@code null} when one was taken, else why not, as {@link #notStarted} says it
      */
     private String takeFanOut()
     {
+        if (registry.stopping())
+        {
+            return Backend.PROXY_STOPPING;
+        }
         if (fanOuts.tryAcquire())
         {
             return null;

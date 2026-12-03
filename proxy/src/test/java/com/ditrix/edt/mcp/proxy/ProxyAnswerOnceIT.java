@@ -262,6 +262,10 @@ public class ProxyAnswerOnceIT extends ProxyRoutingIT.TwoEdts
         assertTrue("the call never reached the backend", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
     }
 
+    /**
+     * A tools/list whose worker is interrupted - the proxy stops - before it took a place among the requests to every
+     * EDT, its handshake included, gets the stop's answer in a JSON-RPC error: why and that nothing ran, naming no EDT.
+     */
     @Test
     public void aToolListWhoseWorkerIsInterruptedBeforeItsHandshakeIsAnsweredWithAJsonRpcError()
     {
@@ -271,6 +275,7 @@ public class ProxyAnswerOnceIT extends ProxyRoutingIT.TwoEdts
             List.of(FakeBackend.handleAt(backendA.getPort())),
             java.util.Map.of(), java.util.Map.of(), java.util.Map.of());
         RecordingExchange list = RecordingExchange.post(session, McpTestClient.toolsListRequest("45")); //$NON-NLS-1$
+        int handshakes = backendA.getInitializeCount();
         // tools/list is served on the thread that took the request.
         Thread.currentThread().interrupt();
         try
@@ -283,8 +288,9 @@ public class ProxyAnswerOnceIT extends ProxyRoutingIT.TwoEdts
         }
 
         assertEquals("a JSON-RPC answer, not a bare 500", List.of(200), list.headerWrites()); //$NON-NLS-1$
-        McpTestClient.assertError(McpWire.ERROR_INTERNAL, McpProxyHandler.toolsListStopped(backendA.getPort()),
-            "45", list.body()); //$NON-NLS-1$
+        McpTestClient.assertError(McpWire.ERROR_BACKEND_UNREACHABLE,
+            McpWire.notSent(Backend.PROXY_STOPPING, true, false), "45", list.body()); //$NON-NLS-1$
+        assertEquals("no EDT was asked", handshakes, backendA.getInitializeCount()); //$NON-NLS-1$
     }
 
     @Test

@@ -437,7 +437,8 @@ Discovery): then the call needs `workspacePath`.
   answered with HTTP `200`, naming that EDT and saying the proxy is stopping: a `tools/call` in that one form, with
   `McpWire.NOT_SENT` and `McpWire.NOTHING_RAN_RETRY_IS_SAFE` and no time to retry in; any other method in a JSON-RPC
   error (`McpWire.ERROR_BACKEND_UNREACHABLE`) that says why and `McpWire.NOTHING_RAN`. A request that waits for a
-  place among the requests to every EDT when the proxy stops gets the same answer, naming no EDT. A backend keeps at most
+  place among the requests to every EDT when the proxy stops, or comes for one once it stops, gets the same answer,
+  naming no EDT. A backend keeps at most
   256 client sessions: past that, the least recently used idle one is closed, and its client simply
   opens a new one on its next request.
 - Any other method — forwarded raw to the first live backend.

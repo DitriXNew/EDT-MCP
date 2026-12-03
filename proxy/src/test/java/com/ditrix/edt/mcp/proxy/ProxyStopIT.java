@@ -860,6 +860,29 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
             McpWire.notSent(Backend.PROXY_STOPPING, true, true), McpTestClient.toolErrorText(call.body()).strip());
     }
 
+    /**
+     * A request to every EDT that comes once the proxy is marked as stopping ({@link BackendRegistry#stop}), while
+     * places for it are free, gets the stop's answer, as one that waited for a place does, and asks no EDT.
+     */
+    @Test
+    public void aProjectListingThatComesOnceTheProxyIsMarkedAsStoppingIsTheStops() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        int listedByA = backendA.listProjectsCount();
+        int listedByB = backendB.listProjectsCount();
+        proxy.registry().stop();
+
+        HttpResponse<String> call = client.sendAsync(McpTestClient.toolCallRequest("90", ProjectRouter.TOOL_LIST_PROJECTS, //$NON-NLS-1$
+            null)).get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
+
+        assertEquals("a tool result the agent reads: " + call.body(), 200, call.statusCode()); //$NON-NLS-1$
+        assertEquals("why, and that nothing ran - no time to come back in", //$NON-NLS-1$
+            McpWire.notSent(Backend.PROXY_STOPPING, true, true), McpTestClient.toolErrorText(call.body()).strip());
+        assertEquals("no EDT is asked", List.of(listedByA, listedByB), //$NON-NLS-1$
+            List.of(backendA.listProjectsCount(), backendB.listProjectsCount()));
+    }
+
     /** @return an EDT's threads whose {@code shutdownNow} interrupts none: a stop's interrupt that is lost */
     private static ThreadPoolExecutor threadsTheStopDoesNotInterrupt()
     {
