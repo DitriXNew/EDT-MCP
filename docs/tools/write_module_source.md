@@ -18,7 +18,7 @@ Create or edit BSL source, or remove a blank object/manager module. Returns the 
 | formName | — | string | Form name; required when moduleType=FormModule (e.g. 'ItemForm'). |
 | commandName | — | string | Command name; required when moduleType=CommandModule (e.g. 'FillByTemplate'). |
 | skipSyntaxCheck | — | boolean | Skip the BSL syntax check (default false). |
-| normalizeInvalidCharacters | — | boolean | Replace the characters the 1C standard InvalidCharacterInFile forbids in the SOURCE you supply - en/em/figure dash, horizontal bar and typographic minus become '-', a no-break space becomes a space, a soft hyphen is dropped (default true). They are invisible in a diff and read exactly like their ASCII twins, so they otherwise land in the module as a marker. Set false to write the source byte-for-byte. |
+| normalizeInvalidCharacters | — | boolean | Replace forbidden dashes/minus with '-', no-break space with space and drop soft hyphen in supplied code/comments (default true). String literals are never changed; retained characters are reported in keptInvalidCharacters. false writes source as sent. |
 | expectedSource | — | string | Lost-update guard for mode=replace: the module content you last read; mismatch rejects. |
 | overwrite | — | boolean | Force mode=replace over an existing module without an expectedSource check (default false). |
 | expectedHash | — | string | Lost-update guard: the hash from the read that produced your edit. The write is rejected if the module changed since; required for every method-targeted mode and deleteMethods/deleteModule. |
@@ -65,12 +65,40 @@ Passing both is rejected; passing neither is rejected. `moduleType` is meaningfu
 | `formName` | moduleType=FormModule | except CommonForm. |
 | `commandName` | moduleType=CommandModule | except CommonCommand. |
 | `skipSyntaxCheck` | optional | default false. |
-| `normalizeInvalidCharacters` | optional | Normalize forbidden characters in supplied source only; default true. |
+| `normalizeInvalidCharacters` | optional | Code/comments only; default true. See Forbidden characters. |
 | `expectedSource` | mode=replace | lost-update guard. |
 | `overwrite` | mode=replace | force without expectedSource. |
 | `expectedHash` | any mode | cheap lost-update guard; REQUIRED for all method-targeted modes, deleteMethods and deleteModule. |
 | `awaitMarkers` | optional | default true: wait for EDT's validation and return the module's markers (see EDT markers of the written module); false returns at once without reading them. |
 | `rejectOnNewMarkers` | optional | `none`, `errors`, `major`, `all`: undo the write when it adds markers of that severity or higher (see Rejecting writes that add markers). Default `none`, or the Preferences setting. Needs `awaitMarkers`. |
+
+## Forbidden characters
+
+`normalizeInvalidCharacters=true` replaces forbidden dashes/typographic minus with `-`, no-break space with
+space, and drops soft hyphen. It changes only the `source` you supply:
+
+| Text position | Default true | false |
+|---|---|---|
+| Code, preprocessor lines and annotations | Normalize | Keep as sent |
+| `//` comments, including between multiline string parts | Normalize | Keep as sent |
+| Double-quoted strings, including `\|` continuations and escaped `""` | Keep as sent | Keep as sent |
+| Single-quoted date literals | Normalize | Keep as sent |
+| `oldSource`, other module text, methods from `fromModulePath` | Untouched; not reported | Untouched; not reported |
+
+This is the only automatic character edit; it preserves string data. EDT markers are never fixed
+automatically: call `apply_quick_fix` explicitly. The parameter's name, type and default remain unchanged.
+
+- `normalizedCharacters`: counts of replacements, present only when something was replaced.
+- `keptInvalidCharacters`: full counts of supplied forbidden characters kept in strings (or everywhere with
+  `false`); `keptInvalidCharacterLines`: at most 20 resulting-module line numbers, ascending.
+- A `warning` explains the retained data and lists its lines. Replace unintended no-break spaces yourself
+  with `Chars.NBSp` / `Символы.НПП` where appropriate. With `false`, the warning names that opt-out.
+- `searchReplace` and each `replaceAll` occurrence use their position in the resulting module, so a fragment
+  inside a multiline string remains data. Unclosed/uncertain strings are preserved conservatively through
+  the fragment's tail. An equal replacement in code does not hide a different replacement inside a string;
+  a replaceAll that changes nothing anywhere is refused.
+- These fields concern supplied text only, preserve `status: success`, and do not affect marker rejection
+  or rollback. Line-ending normalization and the final newline follow Gotchas below.
 
 ## moduleType to path
 
@@ -212,10 +240,22 @@ Insert a new method before an existing anchor:
 
 ## EDT markers of the written module
 
-After a successful write (every mode except `deleteModule`) the call waits for EDT to validate the written module and reports its markers. The wait is bounded: about 10 s in total for the workspace build and for all of the project's derived data (BSL checks are keyed by the module's file, not by a metadata object, so the wait covers the whole project's computations), plus at most one more bounded marker read. Before writing an existing module the call also reads its markers (one bounded read) and first lets a build or validation that an earlier save left behind finish (at most about 5 s more); none of it is done while the module file is locked for the write. The build wait covers the whole workspace's automatic build - Eclipse has no per-project build wait - so on a busy workspace it can run out the budget. Pass `awaitMarkers=false` to skip all of it: the call returns as soon as the write is done, nothing is read, and the frontmatter carries `markersSkipped: true` instead of the keys below.
+After a successful write (every mode except `deleteModule`) the call waits for EDT to validate the written module
+and reports its markers. The wait is bounded: about 10 s in total for the workspace build and for all of the
+project's derived data (BSL checks are keyed by the module's file, not by a metadata object, so the wait covers the
+whole project's computations), plus at most one more bounded marker read. Before writing an existing module the
+call also reads its markers (one bounded read) and first lets a build or validation that an earlier save left
+behind finish (at most about 5 s more); none of it is done while the module file is locked for the write. The build
+wait covers the whole workspace's automatic build - Eclipse has no per-project build wait - so on a busy workspace
+it can run out the budget. Pass `awaitMarkers=false` to skip all of it: the call returns as soon as the write is
+done, nothing is read, and the frontmatter carries `markersSkipped: true` instead of the keys below.
+`rejectOnNewMarkers=none` still waits for this bounded report; use `awaitMarkers=false` to skip it. The marker-wait
+budget does not grow with module size; reading, planning and writing the module take additional time.
 
 - Frontmatter: `markerCount` (all markers of the module after the write), `newMarkerCount` (markers the write added), `markersIncomplete` (`true` when EDT's validation was not confirmed finished) and, when incomplete, `markersIncompleteReason`: `validationPending` (not finished within the budget, the model was busy, or builds of other saves kept arriving while the markers were read), `validationUnobservable` (a build ended canceled or failed during the call, the module was saved again after the write, or the state could not be asked), `autoBuildDisabled` (Eclipse automatic build is off, so EDT has not seen the write yet), `checksDisabled`, `readFailed`, `uiThread` (the call came in on EDT's UI thread through the in-process bridge, so nothing was awaited or read).
-- Body: the sentence `EDT validation of the written module finished: N markers (M new).`, then a `New markers` table and a `Markers` table (Severity, Check, Line, Message; most severe first, at most 20 rows each).
+- Body: the sentence `EDT validation of the written module finished: N markers (M new).`, then a `New markers`
+  table and a `Markers` table (Severity, Check, Line, Message; most severe first, at most 20 rows each). Counts are
+  complete even when the tables are capped; use `get_project_errors` with `modulePaths` for the full list.
 - `New markers` are matched by `checkId` + `message` as a multiset against the module's markers read just before the write; the line number is not compared, because the edit shifts lines. Being a multiset, a marker the edit removed and a marker the edit added with the same `checkId` and `message` cancel each other: neither is reported. A marker the edit fixed is in neither table. A message that quotes a line or a name the edit changed reads as one fixed marker plus one new one.
 - `newMarkerCount` is absent and the sentence says the new ones are unknown whenever the markers before the write are not known for certain: they could not be read, EDT had not finished validating an earlier save (or that save's build was canceled or failed), automatic build is off, the module file is out of sync with the disk, or - after that earlier build was waited for - the module changed or anything else in the workspace was saved or built before the write. `Markers` is still reported.
 - `markersIncomplete: true` means an empty or short list is NOT clean: re-check with `get_project_errors` `modulePaths`.
