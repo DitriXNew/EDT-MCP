@@ -178,6 +178,65 @@ public class ProxyAnswerOnceIT extends ProxyRoutingIT.TwoEdts
     }
 
     @Test
+    public void aCallNoThreadCanBeStartedForIsAnsweredAndGivesItsSlotAndBytesBack()
+    {
+        String session = openSession();
+        Backend onA = proxy.registry().live().stream().filter(backend -> backend.getPort() == backendA.getPort())
+            .findFirst().orElseThrow();
+        // What Thread.start throws when the system has no thread left to give.
+        Error noThread = new OutOfMemoryError("unable to create native thread"); //$NON-NLS-1$
+        onA.calls = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>())
+        {
+            @Override
+            public void execute(Runnable command)
+            {
+                throw noThread;
+            }
+        };
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(46, FakeBackend.TOOL_ECHO_PORT, PROJECT_A));
+
+        handle(call);
+
+        assertEquals("answered, not dropped", List.of(200), call.headerWrites()); //$NON-NLS-1$
+        assertTrue(call.body(), McpTestClient.isToolError(call.body()));
+        McpTestClient.assertNotSent(call.body(), true);
+        assertEquals("its slot is back", 0, onA.callsInUse()); //$NON-NLS-1$
+        assertEquals("its bytes are back", McpProxyHandler.HELD_BYTES, handler.heldBytes.availablePermits()); //$NON-NLS-1$
+        assertTrue("never sent", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+    }
+
+    /**
+     * A pool that queues the call and still fails to start a thread for it: the call runs or is answered as not run,
+     * not both - its slot and bytes come back once.
+     */
+    @Test
+    public void aCallQueuedThoughNoThreadCouldBeStartedEndsOnce() throws InterruptedException
+    {
+        String session = openSession();
+        Backend onA = proxy.registry().live().stream().filter(backend -> backend.getPort() == backendA.getPort())
+            .findFirst().orElseThrow();
+        ThreadPoolExecutor queuedAndFailing = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>())
+        {
+            @Override
+            public void execute(Runnable command)
+            {
+                super.execute(command);
+                throw new OutOfMemoryError("unable to create native thread"); //$NON-NLS-1$
+            }
+        };
+        onA.calls = queuedAndFailing;
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(47, FakeBackend.TOOL_ECHO_PORT, PROJECT_A));
+
+        handle(call);
+        queuedAndFailing.shutdown();
+        assertTrue(queuedAndFailing.awaitTermination(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
+
+        assertEquals("one answer", List.of(200), call.headerWrites()); //$NON-NLS-1$
+        assertEquals("its slot came back once", 0, onA.callsInUse()); //$NON-NLS-1$
+        assertEquals("its bytes came back once", McpProxyHandler.HELD_BYTES, handler.heldBytes.availablePermits()); //$NON-NLS-1$
+    }
+
+    @Test
     public void aCallWhoseWorkerIsInterruptedWhileItForwardsIsAnsweredOnce()
     {
         String session = openSession();

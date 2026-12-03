@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -487,10 +488,15 @@ public final class Backend
     /** What a call is told when the proxy stops before it ran. */
     static final String PROXY_STOPPING = "the proxy is stopping"; //$NON-NLS-1$
 
+    /** What a call is told when no thread could be started for it. */
+    private static final String NO_THREAD = "the proxy has no thread to run it on"; //$NON-NLS-1$
+
     /** A handed call and its slot, which it gives back once, however it ends. */
     private final class Slot implements Runnable
     {
         private final HandedCall call;
+        /** Whether it ran or was answered as not run: one of the two happens, once. */
+        private final AtomicBoolean ended = new AtomicBoolean();
 
         Slot(HandedCall call)
         {
@@ -500,6 +506,10 @@ public final class Backend
         @Override
         public void run()
         {
+            if (!ended.compareAndSet(false, true))
+            {
+                return;
+            }
             try
             {
                 call.run();
@@ -512,6 +522,10 @@ public final class Backend
 
         void notRun(String why)
         {
+            if (!ended.compareAndSet(false, true))
+            {
+                return;
+            }
             try
             {
                 call.notRun(why);
@@ -547,7 +561,15 @@ public final class Backend
             {
                 LOG.log(java.util.logging.Level.WARNING, "No thread could be started for a call to the " + label(port), e); //$NON-NLS-1$
             }
-            slot.notRun(calls.isShutdown() ? PROXY_STOPPING : "the proxy has no thread to run it on"); //$NON-NLS-1$
+            slot.notRun(calls.isShutdown() ? PROXY_STOPPING : NO_THREAD);
+        }
+        catch (Error e)
+        {
+            // Thread.start found no thread to give ("unable to create native thread"): as a refused call, it is
+            // answered and gives its slot and bytes back. Should the pool have queued it all the same, whichever of
+            // this and its run comes first is the one that happens.
+            LOG.log(java.util.logging.Level.SEVERE, "No thread could be started for a call to the " + label(port), e); //$NON-NLS-1$
+            slot.notRun(NO_THREAD);
         }
         return true;
     }
