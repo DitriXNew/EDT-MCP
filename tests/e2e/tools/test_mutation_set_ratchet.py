@@ -37,7 +37,7 @@ moment the offending tool is written.
 import os
 import re
 
-from harness import MODEL_MUTATION_TOOLS, REPO_ROOT, e2e_test, _fail
+from harness import MODEL_MUTATION_TOOLS, REPO_ROOT, SERVER_SOURCES, declared, e2e_test, _fail
 
 _TOOLS_IMPL_DIR = os.path.join(
     REPO_ROOT, "mcp", "bundles", "com.ditrix.edt.mcp.server", "src", "com", "ditrix", "edt",
@@ -58,8 +58,10 @@ _WRITE_MARKERS = (
     "forceExportToDisk(",
 )
 
-# Each tool publishes its wire name as a NAME constant; that is the string the harness sees.
-_NAME_RE = re.compile(r'String\s+NAME\s*=\s*"([a-z_0-9]+)"')
+# Each tool publishes its wire name as a NAME constant; that is the string the harness sees. The constant is a
+# literal or a reference to another one (EdtDialogTool.NAME = McpConstants.TOOL_EDT_DIALOG), so it is evaluated, not
+# matched: a literal-only scan reads no name at all for the second form.
+_WIRE_NAME_RE = re.compile(r"[a-z_0-9]+")
 
 # Writers the markers above CANNOT see, and never will: these call LanguageTool through reflection
 # (`Method.invoke` on `com.e1c.langtool...`), so the write happens in code this repository does not
@@ -70,6 +72,15 @@ _NAME_RE = re.compile(r'String\s+NAME\s*=\s*"([a-z_0-9]+)"')
 # that a test asserts is a different thing from one that only exists in a reviewer's memory, which
 # is what let apply_quick_fix and build_external_objects slip through in the first place.
 _REFLECTIVE_WRITERS = ("generate_translation_strings", "translate_configuration")
+
+
+def _tool_name(path):
+    """The wire name the tool in `path` publishes as NAME, or None when it cannot be evaluated."""
+    try:
+        name = declared(os.path.relpath(path, SERVER_SOURCES), "NAME")
+    except AssertionError:
+        return None
+    return name if isinstance(name, str) and _WIRE_NAME_RE.fullmatch(name) else None
 
 
 def _write_tools():
@@ -83,26 +94,27 @@ def _write_tools():
             source = f.read()
         if not any(marker in source for marker in _WRITE_MARKERS):
             continue
-        match = _NAME_RE.search(source)
-        if match:
-            found.append((match.group(1), entry))
-        else:
-            # A writer whose wire name cannot be read is not a pass - it is a tool this
-            # ratchet cannot vouch for, which is the state it exists to prevent.
-            found.append((None, entry))
+        # A writer whose wire name cannot be read (None) is not a pass - it is a tool this
+        # ratchet cannot vouch for, which is the state it exists to prevent.
+        found.append((_tool_name(path), entry))
     return found
 
 
 def _published_tools():
     """Every Java tool wire name currently published by a NAME constant."""
-    published = set()
-    for entry in os.listdir(_TOOLS_IMPL_DIR):
+    published, unread = set(), []
+    for entry in sorted(os.listdir(_TOOLS_IMPL_DIR)):
         if not entry.endswith("Tool.java"):
             continue
-        with open(os.path.join(_TOOLS_IMPL_DIR, entry), encoding="utf-8") as f:
-            match = _NAME_RE.search(f.read())
-        if match:
-            published.add(match.group(1))
+        name = _tool_name(os.path.join(_TOOLS_IMPL_DIR, entry))
+        if name is None:
+            unread.append(entry)
+        else:
+            published.add(name)
+    if unread:
+        # Skipping a tool whose name cannot be read would report its classified name as a ghost, or hide a real one.
+        _fail("cannot read the NAME constant of tool(s): %s. Without every published wire name this ratchet cannot "
+              "tell a ghost entry from a live one, so it refuses to report a pass." % ", ".join(unread))
     return published
 
 
