@@ -92,6 +92,41 @@ public class MetadataCloneDestinationTest
             MetadataCloneDestination.missingReferences(source, SRC, DST, resolver(resolvable)));
     }
 
+    /** #1057 part 2: an object cloned together with the source is copied, so it is not missing. */
+    @Test
+    public void membersOfTheSetAreNotMissingAndTheRestIsReportedAsBefore()
+    {
+        Catalog source = MdClassFactory.eINSTANCE.createCatalog();
+        source.setName("Source");
+        source.getOwners().add(proxy(MdClassPackage.Literals.CATALOG, top(SRC, "Catalog.Peer")));
+        source.getOwners().add(proxy(MdClassPackage.Literals.CATALOG, top(SRC, "Catalog.Peer.Form.Item.Form")));
+        source.getOwners().add(proxy(MdClassPackage.Literals.CATALOG, top(SRC, "Catalog.PeerExtra")));
+        source.getOwners().add(proxy(MdClassPackage.Literals.CATALOG, top(SRC, "Catalog.Gone")));
+        CatalogAttribute attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
+        attribute.setName("Link");
+        TypeDescription type = McoreFactory.eINSTANCE.createTypeDescription();
+        type.getTypes().add(proxy(com._1c.g5.v8.dt.mcore.McorePackage.Literals.TYPE,
+            member(SRC, "Catalog.Peer", "/producedTypes/refType/type")));
+        attribute.setType(type);
+        source.getAttributes().add(attribute);
+        Set<String> resolvable = new HashSet<>(List.of(
+            top(SRC, "Catalog.Peer").toString(), top(SRC, "Catalog.Peer.Form.Item.Form").toString(),
+            top(SRC, "Catalog.PeerExtra").toString(), top(SRC, "Catalog.Gone").toString(),
+            member(SRC, "Catalog.Peer", "/producedTypes/refType/type").toString()));
+
+        assertEquals("Without a set every other object is missing",
+            List.of("Catalog.Gone", "Catalog.Peer", "Catalog.Peer.Form.Item.Form", "Catalog.PeerExtra"),
+            MetadataCloneDestination.missingReferences(source, SRC, DST, resolver(resolvable)));
+        assertEquals(List.of("Catalog.Gone", "Catalog.PeerExtra"),
+            MetadataCloneDestination.missingReferences(source, SRC, DST, resolver(resolvable),
+                Set.of("Catalog.Peer")));
+        assertEquals(List.of(), MetadataCloneDestination.missingReferences(source, SRC, DST, resolver(resolvable),
+            Set.of("Catalog.Peer", "Catalog.PeerExtra", "Catalog.Gone")));
+        assertEquals("An empty set is the old behaviour",
+            MetadataCloneDestination.missingReferences(source, SRC, DST, resolver(resolvable)),
+            MetadataCloneDestination.missingReferences(source, SRC, DST, resolver(resolvable), Set.of()));
+    }
+
     /** The label of a missing member is its metadata FQN, which adopt_metadata_object accepts as it is. */
     @Test
     public void aMissingMemberOfAnExistingObjectIsNamedByItsMetadataAddress()
@@ -569,6 +604,25 @@ public class MetadataCloneDestinationTest
         assertFalse(create.getMessage(), create.getMessage().contains("Catalog.C" + MetadataCloneDestination.MESSAGE_LIMIT
             + ","));
         assertEquals(many, create.references);
+    }
+
+    /** #1057 part 2: a capture for a member of a set does not refuse the other members of the set. */
+    @Test
+    public void aCrossCaptureOfASetMemberDoesNotRefuseTheOtherMembers() throws Exception
+    {
+        MetadataCloneFilesFixture fixture = new MetadataCloneFilesFixture();
+        fixture.source.getOwners().add(proxy(MdClassPackage.Literals.CATALOG, top(SRC, "Catalog.Peer")));
+        fixture.source.getOwners().add(proxy(MdClassPackage.Literals.CATALOG, top(SRC, "Catalog.Gone")));
+        MetadataCloneDestination destination = destination(MdClassFactory.eINSTANCE.createConfiguration(), false, null,
+            resolver(Set.of(top(SRC, "Catalog.Peer").toString(), top(SRC, "Catalog.Gone").toString())));
+        MetadataCloneDestination.MissingReferences refused = assertThrows(
+            MetadataCloneDestination.MissingReferences.class, () -> MetadataClonePlan.captureInto(destination,
+                fixture.project, fixture.model, fixture.config, fixture.source, "Copy", fixture.fs, false,
+                Set.of("Catalog.Peer")));
+        assertEquals(List.of("Catalog.Gone"), refused.references);
+        MetadataClonePlan plan = MetadataClonePlan.captureInto(destination, fixture.project, fixture.model,
+            fixture.config, fixture.source, "Copy", fixture.fs, false, Set.of("Catalog.Peer", "Catalog.Gone"));
+        assertNotNull(plan.fingerprint);
     }
 
     @Test

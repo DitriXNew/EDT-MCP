@@ -582,14 +582,37 @@ public final class MetadataClonePlan
         IBmModel model, Configuration config, MdObject source, String newName, IProjectFileSystemSupport fs,
         boolean scanReferences)
     {
+        return captureInto(destination, project, model, config, source, newName, fs, scanReferences, Set.of());
+    }
+
+    /**
+     * {@link #captureInto(MetadataCloneDestination, IProject, IBmModel, Configuration, MdObject, String,
+     * IProjectFileSystemSupport, boolean)} for a member of a set cloned together: references to the other objects of
+     * the set are not missing.
+     *
+     * @param setTops the top FQNs ({@code Kind.Name}, source names) of every object of the set
+     */
+    public static MetadataClonePlan captureInto(MetadataCloneDestination destination, IProject project,
+        IBmModel model, Configuration config, MdObject source, String newName, IProjectFileSystemSupport fs,
+        boolean scanReferences, Set<String> setTops)
+    {
         return capture(project, model, config, source, newName, List.of(), fs, scanReferences,
-            destination.extension, destination, null, null);
+            destination.extension, destination, null, null, setTops);
     }
 
     private static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
         MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
         boolean scanReferences, boolean extensionProject, MetadataCloneDestination destination,
         Configuration base, String baseProjectName)
+    {
+        return capture(project, model, config, source, newName, transfer, fs, scanReferences, extensionProject,
+            destination, base, baseProjectName, Set.of());
+    }
+
+    private static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
+        MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
+        boolean scanReferences, boolean extensionProject, MetadataCloneDestination destination,
+        Configuration base, String baseProjectName, Set<String> setTops)
     {
         String fqn = source.eClass().getName() + "." + source.getName();
         List<String> missing = List.of();
@@ -600,7 +623,7 @@ public final class MetadataClonePlan
         else
         {
             destination.checkName(source, newName);
-            missing = destination.missingReferences(source);
+            missing = destination.missingReferences(source, setTops);
             if (!missing.isEmpty())
             {
                 throw destination.missing(fqn, missing);
