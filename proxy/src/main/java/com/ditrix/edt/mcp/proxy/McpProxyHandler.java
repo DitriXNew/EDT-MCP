@@ -616,7 +616,8 @@ public final class McpProxyHandler implements HttpHandler
     /**
      * Takes one of the {@link #FAN_OUTS}, waiting for one up to {@link #fanOutWaitMillis}. An interrupted thread - a
      * proxy that stops - still takes one that is free; one interrupted while it waits takes none, and stays
-     * interrupted ({@link #refuseFanOut}).
+     * interrupted, and one whose place came free only once the proxy was marked as stopping
+     * ({@link BackendRegistry#stop}) gives it back: either is the stop's ({@link #refuseFanOut}).
      *
      * @return {@code null} when one was taken, else why not, as {@link #notStarted} says it
      */
@@ -630,7 +631,12 @@ public final class McpProxyHandler implements HttpHandler
         {
             if (fanOuts.tryAcquire(fanOutWaitMillis, TimeUnit.MILLISECONDS))
             {
-                return null;
+                if (!registry.stopping())
+                {
+                    return null;
+                }
+                fanOuts.release();
+                return Backend.PROXY_STOPPING;
             }
         }
         catch (InterruptedException e)
@@ -654,7 +660,7 @@ public final class McpProxyHandler implements HttpHandler
     private void refuseFanOut(HttpExchange exchange, String jsonRpcMethod, Object requestId, String why,
         ForwardedCalls.Call local) throws IOException
     {
-        if (!Thread.currentThread().isInterrupted())
+        if (!Backend.PROXY_STOPPING.equals(why))
         {
             refuseForLoad(exchange, jsonRpcMethod, requestId, why, local);
             return;

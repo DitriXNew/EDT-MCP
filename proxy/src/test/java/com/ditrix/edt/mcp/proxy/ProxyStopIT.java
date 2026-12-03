@@ -716,6 +716,38 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         }
     }
 
+    /**
+     * As above, when the place comes free once the proxy is marked as stopping ({@link BackendRegistry#stop}) and
+     * before its thread is interrupted: the request that waited for it is the stop's all the same, and asks no EDT.
+     */
+    @Test
+    public void aRequestWhosePlaceToAskEveryEdtComesFreeOnceTheProxyIsMarkedAsStoppingIsTheStops() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        proxy.handler().fanOutWaitMillis = TimeUnit.SECONDS.toMillis(30);
+        CompletableFuture<HttpResponse<String>> listing;
+        try (FakeBackend.RequestGate listings = backendA.holdListings())
+        {
+            for (int i = 0; i < McpProxyHandler.FAN_OUTS; i++)
+            {
+                client.sendAsync(McpTestClient.toolCallRequest(Integer.toString(70 + i), ProjectRouter.TOOL_LIST_PROJECTS,
+                    null));
+            }
+            Poller.waitUntil("the requests to every EDT wait on backend A", //$NON-NLS-1$
+                () -> listings.held() == McpProxyHandler.FAN_OUTS);
+            listing = client.sendAsync(McpTestClient.toolCallRequest("80", ProjectRouter.TOOL_LIST_PROJECTS, null)); //$NON-NLS-1$
+            Poller.waitUntil("it waits for a place", () -> proxy.handler().fanOutsWaiting() == 1); //$NON-NLS-1$
+
+            proxy.registry().stop();
+        }
+
+        HttpResponse<String> call = listing.get(5, TimeUnit.SECONDS);
+        assertEquals("a tool result the agent reads: " + call.body(), 200, call.statusCode()); //$NON-NLS-1$
+        assertEquals("why, and that nothing ran - no time to come back in", //$NON-NLS-1$
+            McpWire.notSent(Backend.PROXY_STOPPING, true, true), McpTestClient.toolErrorText(call.body()).strip());
+    }
+
     /** @return whether some thread is inside that method of the proxy's handler now */
     private static boolean aThreadRuns(String method)
     {
