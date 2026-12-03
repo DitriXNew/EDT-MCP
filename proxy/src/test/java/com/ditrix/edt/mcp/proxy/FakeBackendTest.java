@@ -8,13 +8,15 @@ package com.ditrix.edt.mcp.proxy;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.Test;
 
-/** The fake EDT's own support: {@link FakeBackend#startAdjacent}. */
+/** The fake EDT's own support: {@link FakeBackend#startAdjacent}, and the timeouts its holds are measured against. */
 public class FakeBackendTest
 {
     /**
@@ -43,5 +45,18 @@ public class FakeBackendTest
         {
             started.forEach(FakeBackend::stop);
         }
+    }
+
+    /**
+     * A test that holds an EDT's listing waits for {@link FakeBackend#GATED_DISCOVERY_TIMEOUT_SECONDS} to give up on it,
+     * while another EDT answers its own: that timeout ends before any hold does - a gate's, and a listing queue's.
+     */
+    @Test
+    public void theDiscoveryTimeoutOfATestThatHoldsAListingEndsBeforeAnyHold()
+    {
+        long timeoutMs = TimeUnit.SECONDS.toMillis(FakeBackend.GATED_DISCOVERY_TIMEOUT_SECONDS);
+        assertTrue("before a gate lets the listing go", //$NON-NLS-1$
+            timeoutMs < TimeUnit.SECONDS.toMillis(FakeBackend.RequestGate.MAX_HOLD_SECONDS));
+        assertTrue("before a queued listing is answered", timeoutMs < Poller.PATIENCE_MS); //$NON-NLS-1$
     }
 }

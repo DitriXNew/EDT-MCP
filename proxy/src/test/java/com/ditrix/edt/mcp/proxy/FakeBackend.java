@@ -139,7 +139,7 @@ public final class FakeBackend
     static final class RequestGate implements AutoCloseable
     {
         /** Longer than any wait a test makes on what a hold delays. */
-        private static final long MAX_HOLD_SECONDS = 30;
+        static final long MAX_HOLD_SECONDS = 30;
 
         /** Counted down when the gate holds its first request. */
         final CountDownLatch entered = new CountDownLatch(1);
@@ -1028,7 +1028,8 @@ public final class FakeBackend
     /**
      * A discovery timeout for a test in which a gate keeps one EDT from answering its listing in time and another EDT
      * must answer its own: long enough for an EDT nothing holds to answer on a loaded machine, and shorter than any
-     * hold ({@link RequestGate#MAX_HOLD_SECONDS}; {@link Poller#PATIENCE_MS} for {@link #queueListings}).
+     * hold ({@link RequestGate#MAX_HOLD_SECONDS}; {@link Poller#PATIENCE_MS} for {@link #queueListings}), as
+     * {@link FakeBackendTest} pins.
      */
     static final int GATED_DISCOVERY_TIMEOUT_SECONDS = 3;
 
