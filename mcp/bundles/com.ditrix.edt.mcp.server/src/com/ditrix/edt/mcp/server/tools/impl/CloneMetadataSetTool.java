@@ -715,13 +715,26 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         MetadataClonePlan.Refusal refusal = MetadataClonePlan.Refusal.in(e);
         if (refusal != null)
         {
-            return new MetadataClonePlan.Refusal(fqn + ": " + refusal.getMessage());
+            return new MetadataClonePlan.Refusal(fqn + ": " + setAdvice(refusal.getMessage()));
         }
         if (e instanceof IllegalArgumentException)
         {
-            return new IllegalArgumentException(fqn + ": " + e.getMessage(), e);
+            return new IllegalArgumentException(fqn + ": " + setAdvice(e.getMessage()), e);
         }
         return e;
+    }
+
+    /** The shared clone refusals advise a newName, which this tool does not have: say what to change here. */
+    static String setAdvice(String message)
+    {
+        if (message == null)
+        {
+            return null;
+        }
+        return message.replace("Choose another newName.", "Choose another toPrefix, or leave this object out of fqns.")
+            .replace("Pass a newName that is unused there.", "Choose another toPrefix, or leave this object out of fqns.")
+            .replace("Pass a newName that is not a session parameter name.",
+                "Choose another toPrefix, or leave this object out of fqns.");
     }
 
     /** Two members of one owner that the prefix swap would give the same name. */
@@ -742,7 +755,8 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
             if (previous != null && !previous.equals(member.getName()))
             {
                 throw new MetadataClonePlan.Refusal(item.sourceFqn + ": members " + previous + " and "
-                    + member.getName() + " would both be named " + renamed + ".");
+                    + member.getName() + " would both be named " + renamed + ". Rename one of them in the source, or choose "
+                    + "another toPrefix.");
             }
         }
         checkElementNames(item.sourceFqn, item.source, rename);
@@ -785,7 +799,8 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
             if (previous != null && !previous.equals(element.getName()))
             {
                 throw new MetadataClonePlan.Refusal(sourceFqn + ": " + element.eClass().getName() + " names "
-                    + previous + " and " + element.getName() + " would both become " + renamed + ".");
+                    + previous + " and " + element.getName() + " would both become " + renamed + ". Rename one of them in the "
+                    + "source, or choose another toPrefix.");
             }
         }
     }

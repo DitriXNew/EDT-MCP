@@ -235,4 +235,16 @@ public class CloneMetadataSetToolTest
         assertArrayEquals("New_Run();".getBytes(java.nio.charset.StandardCharsets.UTF_8),
             CloneMetadataSetTool.rewriteStrictly("CommonModule.Old_M", "src/Module.bsl", valid, OLD_TO_NEW));
     }
+
+    /** A shared clone refusal advises a newName; this tool has none, so its refusals name toPrefix and fqns. */
+    @Test
+    public void aSharedNameRefusalAdvisesThisToolsParametersNotNewName()
+    {
+        String taken = CloneMetadataSetTool.setAdvice("Catalog.New_A already exists in project 'T' (case-insensitive). "
+            + "Choose another newName.");
+        assertTrue(taken, taken.contains("toPrefix") && taken.contains("fqns") && !taken.contains("newName"));
+        String generated = CloneMetadataSetTool.setAdvice("x. Pass a newName that is unused there.");
+        assertFalse(generated, generated.contains("newName"));
+        assertNull(CloneMetadataSetTool.setAdvice(null));
+    }
 }

@@ -16,7 +16,7 @@ The MCP server is a **local developer tool** and is secured for that model:
 
 On a **windowed EDT host**, before a destructive operation the server can ask **you** (the human at the EDT
 workbench) to confirm — so the AI cannot silently delete data or terminate live sessions.
-The gated tools are `clone_metadata_object`, `delete_metadata`, `rename_metadata_object`, `delete_project`,
+The gated tools are `clone_metadata_object`, `clone_metadata_set`, `delete_metadata`, `rename_metadata_object`, `delete_project`,
 `delete_infobase`, `update_database`, `infobase_sessions`, `evaluate_expression` (arbitrary BSL in the running 1C app —
 its effect cannot be classified from the call, so it always asks), `git` **for its write-capable
 subcommands**, `dcs` **only for a destructive retype**, `modify_metadata` **only when it changes
