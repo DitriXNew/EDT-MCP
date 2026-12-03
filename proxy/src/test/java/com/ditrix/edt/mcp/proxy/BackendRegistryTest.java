@@ -76,6 +76,43 @@ public class BackendRegistryTest
         assertTrue("a completed refresh must record a timestamp", registry.lastRefreshMillis() > 0); //$NON-NLS-1$
     }
 
+    /**
+     * A scan on a thread the proxy's stop interrupted ({@code ProxyServer.stop} interrupts its workers) is cut short
+     * before it reaches every EDT: it knows less than the snapshot it would replace, so it publishes nothing - and
+     * {@code router_refresh}, which a stop can catch the same way, answers with the snapshot before it.
+     */
+    @Test
+    public void aScanTheStopCutsShortPublishesNothing() throws IOException
+    {
+        int[] ports = reserveFreePorts(2);
+        backendOne = new FakeBackend(ports[0], "ProjectA"); //$NON-NLS-1$
+        backendTwo = new FakeBackend(ports[1], "ProjectB"); //$NON-NLS-1$
+        backendOne.start();
+        backendTwo.start();
+        BackendRegistry registry = new BackendRegistry(scanningConfig(ports[0], ports[1]));
+        registry.refresh();
+        List<Backend> live = registry.live();
+        assertEquals(2, live.size());
+        long refreshed = registry.lastRefreshMillis();
+
+        String status;
+        Thread.currentThread().interrupt();
+        try
+        {
+            registry.refresh();
+            status = RouterTools.routerRefresh(registry, 1, true);
+        }
+        finally
+        {
+            assertTrue("the interrupt stays set for whoever owns the thread", Thread.interrupted()); //$NON-NLS-1$
+        }
+
+        assertEquals("the EDTs of the scan before", live, registry.live()); //$NON-NLS-1$
+        assertEquals(List.of("ProjectA", "ProjectB"), knownProjects(registry)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("and its time", refreshed, registry.lastRefreshMillis()); //$NON-NLS-1$
+        assertTrue(status, status.contains("OK - backends: 2")); //$NON-NLS-1$
+    }
+
     // ---- duplicateProjects() with overlapping projects ----
 
     @Test

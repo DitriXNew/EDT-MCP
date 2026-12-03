@@ -207,7 +207,8 @@ public final class RouterTools
 
     /**
      * Handles {@code router_refresh}: rescans the port range (rebuilding the routing table) and returns the fresh
-     * {@link #routerStatus} payload.
+     * {@link #routerStatus} payload. A scan the proxy's stop cuts short publishes nothing: the status is then the one
+     * of the scan before, with its time.
      *
      * @param registry the backend registry to refresh
      * @param requestId the id to write into the envelope

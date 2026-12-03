@@ -179,9 +179,10 @@ public final class BackendRegistry
 
     /**
      * Performs one real scan (or runs the test override) and swaps in the resulting
-     * snapshot. Always called with {@link #scanLock} held, so at most one invocation runs at
-     * a time; {@link #scanCount} is incremented exactly once per call, regardless of whether
-     * the scan finds anything.
+     * snapshot - unless its thread is interrupted (the proxy stops): a scan cut short publishes
+     * nothing, and the snapshot before it stays. Always called with {@link #scanLock} held, so at
+     * most one invocation runs at a time; {@link #scanCount} is incremented exactly once per
+     * call, regardless of whether the scan finds anything.
      */
     private void doScan()
     {
@@ -250,6 +251,11 @@ public final class BackendRegistry
             {
                 holders.computeIfAbsent(project, k -> new ArrayList<>()).add(backend);
             }
+        }
+        if (Thread.currentThread().isInterrupted())
+        {
+            // A scan the stop cut short knows less than the snapshot it would replace: nothing is published.
+            return;
         }
 
         snapshot = Snapshot.build(live, holders, unknown, workspaces);
