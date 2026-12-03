@@ -35,6 +35,40 @@ public final class MetadataCloneNames
     {
     }
 
+    /** Source names the copier will rename, including named nodes in separately persisted models. */
+    public static Set<String> renamedNames(EObject root, PrefixRename rename)
+    {
+        Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (EObject node : MetadataClonePlan.graph(root).values())
+        {
+            String name = renamedName(node, rename);
+            if (name != null)
+            {
+                names.add(name);
+            }
+        }
+        return names;
+    }
+
+    /** The old scalar name if its persisted attribute follows the copier's rename rules; otherwise null. */
+    public static String renamedName(EObject node, PrefixRename rename)
+    {
+        EStructuralFeature feature = node.eClass().getEStructuralFeature("name");
+        if (!(feature instanceof EAttribute attribute) || feature.isMany() || feature.isDerived()
+            || feature.isTransient() || (feature != MdClassPackage.Literals.MD_OBJECT__NAME
+                && !NativeMetadataClone.renamesStrings(attribute)))
+        {
+            return null;
+        }
+        Object value = node.eGet(feature);
+        if (value instanceof String name)
+        {
+            String planned = feature == MdClassPackage.Literals.MD_OBJECT__NAME ? rename.name(name) : rename.text(name);
+            return planned.equals(name) ? null : name;
+        }
+        return null;
+    }
+
     /** Requires a model read boundary. Runs before native copying can write any files. */
     public static void check(String sourceFqn, EObject root, PrefixRename rename)
     {

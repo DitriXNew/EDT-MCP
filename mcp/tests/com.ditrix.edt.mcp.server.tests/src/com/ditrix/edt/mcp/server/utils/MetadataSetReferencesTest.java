@@ -7,6 +7,7 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.*;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,7 +54,7 @@ public class MetadataSetReferencesTest
         final Catalog cloneA = catalog("tests_A", "tests_Link");
         final Catalog cloneB = catalog("tests_B", "tests_Link");
         final EObject producedType = EcoreUtil.create(McorePackage.Literals.TYPE);
-        final EObject sourceProducedType = EcoreUtil.create(McorePackage.Literals.TYPE);
+        final EObject sourceProducedType = refType(sourceB);
         final Map<String, EObject> known = new HashMap<>();
 
         Fixture()
@@ -322,6 +323,8 @@ public class MetadataSetReferencesTest
     {
         Fixture fixture = new Fixture();
         String code = "/fields:StandardAttribute:Code";
+        sourceField(fixture, "Catalog.set_A", code);
+        sourceField(fixture, "Catalog.set_B", code);
         fixture.sourceA.getInputByString().add(derived(top(SRC, "Catalog.set_A"), code));
         fixture.cloneA.getInputByString().add(derived(top(DST, "Catalog.set_A"), code));
         fixture.sourceB.getInputByString().add(derived(top(SRC, "Catalog.set_B"), code));
@@ -340,6 +343,7 @@ public class MetadataSetReferencesTest
     {
         Fixture fixture = new Fixture();
         String path = "/tabularSections:set_Rows/fields:StandardAttribute:LineNumber";
+        sourceField(fixture, "Catalog.set_B", path);
         fixture.sourceA.getDataLockFields().add(derived(top(SRC, "Catalog.set_B"), path));
         fixture.cloneA.getDataLockFields().add(derived(top(DST, "Catalog.set_B"), path));
         fixture.retarget();
@@ -448,10 +452,8 @@ public class MetadataSetReferencesTest
         Produced set = new Produced();
         String sourcePath = "/tabularSections:set_Rows" + ROW_PATH;
         URI expected = member(DST, "Catalog.tests_B", "/tabularSections:tests_Rows" + ROW_PATH);
-        // Once with a source object the address resolves to, once with an address nothing resolves.
+        // Only an existing source member may get a not-yet-materialized clone address.
         set.link(type(member(SRC, "Catalog.set_B", sourcePath)), type(member(DST, "Catalog.set_B", sourcePath)));
-        set.link(type(member(SRC, "Catalog.set_B", "/tabularSections:set_Gone" + ROW_PATH)),
-            type(member(DST, "Catalog.set_B", "/tabularSections:set_Gone" + ROW_PATH)));
         set.fixture.known.put(member(SRC, "Catalog.set_B", sourcePath).toString(),
             set.sourceRows.getProducedTypes().getRowType().getType());
         // The clone has not produced the types of its tabular section yet.
@@ -459,8 +461,6 @@ public class MetadataSetReferencesTest
         set.fixture.retarget();
         set.fixture.validate();
         assertEquals(expected, ((InternalEObject)set.cloneTypes.get(0)).eProxyURI());
-        assertEquals(member(DST, "Catalog.tests_B", "/tabularSections:tests_Gone" + ROW_PATH),
-            ((InternalEObject)set.cloneTypes.get(1)).eProxyURI());
     }
 
     @Test
@@ -468,6 +468,7 @@ public class MetadataSetReferencesTest
     {
         Produced set = new Produced();
         String path = "/fields:set_Kind:Code";
+        sourceField(set.fixture, "Catalog.set_B", path);
         set.fixture.sourceA.getInputByString().add(derived(top(SRC, "Catalog.set_B"), path));
         set.fixture.cloneA.getInputByString().add(derived(top(DST, "Catalog.set_B"), path));
         set.fixture.retarget();
@@ -496,6 +497,7 @@ public class MetadataSetReferencesTest
         Fixture fixture = new Fixture();
         String oldPath = "/fields:Attribute:set_Link";
         String newPath = "/fields:Attribute:tests_Link";
+        sourceField(fixture, "Catalog.set_B", oldPath);
         fixture.sourceA.getInputByString().add(derived(top(SRC, "Catalog.set_B"), oldPath));
         fixture.sourceA.getDataLockFields().add(derived(top(SRC, "Catalog.set_B"), oldPath));
         fixture.cloneA.getInputByString().add(derived(top(DST, "Catalog.tests_B"), oldPath));
@@ -514,6 +516,7 @@ public class MetadataSetReferencesTest
     {
         Fixture fixture = new Fixture();
         String path = "/tabularSections:set_Rows/fields:Attribute:set_Amount";
+        sourceField(fixture, "Catalog.set_B", path);
         fixture.sourceA.getDataLockFields().add(derived(top(SRC, "Catalog.set_B"), path));
         fixture.cloneA.getDataLockFields().add(derived(top(DST, "Catalog.set_B"), path));
         fixture.retarget();
@@ -533,14 +536,20 @@ public class MetadataSetReferencesTest
         Catalog holder = catalog("set_Holder", "set_Link");
         Catalog clonedHolder = catalog("tests_Holder", "tests_Link");
         List<Member> members = List.of(new Member(source, copy), new Member(holder, clonedHolder));
+        Map<String, EObject> known = new HashMap<>();
         for (String kind : List.of("Dimension", "Resource", "Attribute"))
         {
             String path = "/fields:" + kind + ":set_Value";
+            var field = McoreFactory.eINSTANCE.createField();
+            field.setName("set_Value");
+            field.setFieldIdPrefix(kind);
+            source.getFields().add(field);
+            known.put(member(SRC, "InformationRegister.set_Register", path).toString(), field);
             holder.getDataLockFields().add(derived(top(SRC, "InformationRegister.set_Register"), path));
             clonedHolder.getDataLockFields().add(derived(top(DST, "InformationRegister.set_Register"), path));
         }
-        MetadataSetReferences.retarget(members, SRC, DST, RENAME, uri -> null);
-        MetadataSetReferences.validateSet(members, SRC, DST, RENAME, uri -> null);
+        MetadataSetReferences.retarget(members, SRC, DST, RENAME, uri -> known.get(uri.toString()));
+        MetadataSetReferences.validateSet(members, SRC, DST, RENAME, uri -> known.get(uri.toString()));
         for (int i = 0; i < 3; i++)
         {
             String kind = List.of("Dimension", "Resource", "Attribute").get(i);
@@ -602,11 +611,14 @@ public class MetadataSetReferencesTest
         }
         Catalog data = catalog("set_Data", "set_Value");
         Catalog clonedData = catalog("tests_Data", "tests_Value");
-        rows(data, "set_Rows");
+        var sourceRows = rows(data, "set_Rows");
         var clonedRows = rows(clonedData, "tests_Rows");
+        clonedRows.setProducedTypes(null);
         List<Member> members = List.of(new Member(source, copy), new Member(data, clonedData));
-        MetadataSetReferences.retarget(members, SRC, DST, RENAME, uri -> null);
-        MetadataSetReferences.validateSet(members, SRC, DST, RENAME, uri -> null);
+        MetadataSetReferences.retarget(members, SRC, DST, RENAME, uri -> uri.equals(member(SRC, "Catalog.set_Data",
+            "/tabularSections:set_Rows" + ROW_PATH)) ? sourceRows.getProducedTypes().getRowType().getType() : null);
+        MetadataSetReferences.validateSet(members, SRC, DST, RENAME, uri -> uri.equals(member(SRC, "Catalog.set_Data",
+            "/tabularSections:set_Rows" + ROW_PATH)) ? sourceRows.getProducedTypes().getRowType().getType() : null);
         assertEquals(member(DST, "Catalog.tests_Data", "/tabularSections:tests_Rows" + ROW_PATH),
             EcoreUtil.getURI(clonedForm.getAttributes().get(0).getValueType().getTypes().get(0)));
         assertEquals("tests_Rows", clonedRows.getName());
@@ -679,14 +691,13 @@ public class MetadataSetReferencesTest
             owner.getItems().add(button);
         }
         List<Member> members = List.of(new Member(source, copy));
-        Function<URI, EObject> resolve = uri -> uri.equals(top(SRC, "CommonForm.set_Form.Form")) ? form : null;
+        Function<URI, EObject> resolve = uri -> uri.equals(member(SRC, "CommonForm.set_Form.Form",
+            "/@findByNameInSubtree:set_Run")) ? form.getFormCommands().get(0) : null;
         MetadataSetReferences.retarget(members, SRC, DST, RENAME, resolve);
         MetadataSetReferences.validateSet(members, SRC, DST, RENAME, resolve);
         var button = (com._1c.g5.v8.dt.form.model.Button)clonedForm.getItems().get(0);
-        URI rewritten = EcoreUtil.getURI(button.getCommandName());
-        assertEquals(member(DST, "CommonForm.tests_Form.Form", "/@findByNameInSubtree:tests_Run"), rewritten);
-        assertEquals(member(DST, "CommonForm." + copy.getName() + ".Form", "/@findByNameInSubtree:"
-            + clonedForm.getFormCommands().get(0).getName()), rewritten);
+        assertSame(clonedForm.getFormCommands().get(0), button.getCommandName());
+        assertEquals("tests_Run", ((com._1c.g5.v8.dt.form.model.FormCommand)button.getCommandName()).getName());
     }
 
     @Test
@@ -698,6 +709,105 @@ public class MetadataSetReferencesTest
         fixture.cloneA.getInputByString().add(derived(top(DST, "Catalog.set_B"), path));
         assertThrows(IllegalStateException.class, fixture::retarget);
         assertThrows(IllegalStateException.class, fixture::validate);
+    }
+
+    /** A successful derived fallback must resolve a real source field, not infer one from path syntax. */
+    private static void sourceField(Fixture fixture, String top, String path)
+    {
+        Catalog source = top.endsWith("set_A") ? fixture.sourceA : fixture.sourceB;
+        Catalog copy = source == fixture.sourceA ? fixture.cloneA : fixture.cloneB;
+        com._1c.g5.v8.dt.mcore.FieldSource owner = source;
+        if (path.startsWith("/tabularSections:"))
+        {
+            String section = path.substring("/tabularSections:".length(), path.indexOf('/', 1));
+            owner = rows(source, section);
+            rows(copy, RENAME.name(section));
+        }
+        String id = path.substring(path.lastIndexOf("/fields:") + "/fields:".length());
+        var field = McoreFactory.eINSTANCE.createField();
+        field.setName(id.substring(id.indexOf(':') + 1));
+        field.setFieldIdPrefix(id.substring(0, id.indexOf(':')));
+        owner.getFields().add(field);
+        fixture.known.put(member(SRC, top, path).toString(), field);
+    }
+
+    @Test
+    public void anUnresolvedPersistedMemberIsRefusedEvenIfADestinationExists()
+    {
+        Fixture fixture = new Fixture();
+        // A type reference under a nonexistent persisted member must not acquire a clone proxy.
+        String dangling = "/tabularSections:set_Gone" + ROW_PATH;
+        fixture.sourceA.getAttributes().get(0).getType().getTypes().add(type(member(SRC, "Catalog.set_B", dangling)));
+        fixture.cloneA.getAttributes().get(0).getType().getTypes().add(type(member(DST, "Catalog.tests_B", dangling)));
+        fixture.known.put(member(DST, "Catalog.tests_B", dangling).toString(), McoreFactory.eINSTANCE.createType());
+        for (Runnable operation : List.<Runnable>of(fixture::retarget, fixture::validate))
+        {
+            var error = assertThrows(IllegalStateException.class, operation::run);
+            assertTrue(error.getMessage(), error.getMessage().contains("Catalog.set_B#"));
+            assertTrue(error.getMessage(), error.getMessage().contains("set_Gone"));
+        }
+    }
+
+    @Test
+    public void aMissingPersistedAttributeCannotBecomeAProxyInFunctionalOptionContent()
+    {
+        Fixture fixture = new Fixture();
+        var source = MdClassFactory.eINSTANCE.createFunctionalOption();
+        source.setName("set_Option");
+        var copy = MdClassFactory.eINSTANCE.createFunctionalOption();
+        copy.setName("tests_Option");
+        URI sourceAddress = member(SRC, "Catalog.set_B", "/attributes:set_Gone");
+        URI destinationAddress = member(DST, "Catalog.tests_B", "/attributes:tests_Gone");
+        source.getContent().add(proxy(MdClassPackage.Literals.CATALOG_ATTRIBUTE, sourceAddress));
+        copy.getContent().add(proxy(MdClassPackage.Literals.CATALOG_ATTRIBUTE, destinationAddress));
+        List<Member> members = new ArrayList<>(fixture.members());
+        members.add(new Member(source, copy));
+        fixture.known.put(destinationAddress.toString(), MdClassFactory.eINSTANCE.createCatalogAttribute());
+        for (Runnable operation : List.<Runnable>of(
+            () -> MetadataSetReferences.retarget(members, SRC, DST, RENAME, fixture.resolve()),
+            () -> MetadataSetReferences.validateSet(members, SRC, DST, RENAME, fixture.resolve())))
+        {
+            var error = assertThrows(IllegalStateException.class, operation::run);
+            assertTrue(error.getMessage(), error.getMessage().contains("Catalog.set_B#/attributes:set_Gone"));
+            assertTrue(error.getMessage(), error.getMessage().contains("content"));
+        }
+    }
+
+    @Test
+    public void aResolverReturningAnUnresolvedProxyIsRefused()
+    {
+        Fixture fixture = new Fixture();
+        URI uri = member(SRC, "Catalog.set_B", TYPE_PATH);
+        fixture.known.put(uri.toString(), type(uri));
+        assertThrows(IllegalStateException.class, fixture::retarget);
+        assertThrows(IllegalStateException.class, fixture::validate);
+    }
+
+    @Test
+    public void sourceResolutionExceptionsKeepTheSourceAddress()
+    {
+        Fixture fixture = new Fixture();
+        URI broken = member(SRC, "Catalog.set_B", TYPE_PATH);
+        var cause = new IllegalStateException("source address unavailable");
+        var error = assertThrows(IllegalStateException.class, () -> MetadataSetReferences.retarget(fixture.members(),
+            SRC, DST, RENAME, uri -> {
+                if (uri.equals(broken)) throw cause;
+                return fixture.known.get(uri.toString());
+            }));
+        assertSame(cause, error.getCause());
+        assertTrue(error.getMessage(), error.getMessage().contains("Catalog.set_B#" + TYPE_PATH));
+    }
+
+    @Test
+    public void aResolvedPersistedMemberWithoutItsCloneCannotGetAnInventedProxy()
+    {
+        Fixture fixture = new Fixture();
+        URI uri = member(SRC, "Catalog.set_B", "/attributes:set_Gone/type");
+        var unattached = McoreFactory.eINSTANCE.createType();
+        fixture.known.put(uri.toString(), unattached);
+        fixture.sourceA.getAttributes().get(0).getType().getTypes().add(type(uri));
+        fixture.cloneA.getAttributes().get(0).getType().getTypes().add(type(uri));
+        assertThrows(IllegalStateException.class, fixture::retarget);
     }
 
     private static Type refType(Catalog owner)

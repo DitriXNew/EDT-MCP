@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 DitriX
+package com.ditrix.edt.mcp.server.tools.impl;
+
+import static org.junit.Assert.*;
+import static org.mockito.Mockito.*;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.eclipse.core.resources.IFolder;
+import org.eclipse.core.resources.IProject;
+import org.eclipse.emf.common.util.URI;
+import org.junit.Test;
+
+import com._1c.g5.v8.bm.core.BmUriUtil;
+import com._1c.g5.v8.bm.core.IBmObject;
+import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.bm.integration.IBmTask;
+import com._1c.g5.v8.dt.core.model.IModelEditingSupport;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com.ditrix.edt.mcp.server.utils.BmTransactions;
+import com.ditrix.edt.mcp.server.utils.MetadataCloneFilesFixture;
+import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
+import com.ditrix.edt.mcp.server.utils.PrefixRename;
+import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
+
+/** Roots can reload between preview and apply; only plain values may outlive a transaction. */
+public class CloneMetadataSetTransactionsTest
+{
+    private static Configuration guarded(Configuration data, AtomicBoolean active)
+    {
+        return mock(Configuration.class, withSettings().extraInterfaces(IBmObject.class).defaultAnswer(call -> {
+            assertTrue("Live root read outside the target transaction: " + call.getMethod(), active.get());
+            return delegatesTo(data).answer(call);
+        }));
+    }
+
+    @Test
+    public void rootsAreResolvedTogetherAndPreviewSurvivesTheirInvalidation() throws Exception
+    {
+        var files = new MetadataCloneFilesFixture();
+        var destination = MdClassFactory.eINSTANCE.createConfiguration();
+        var base = MdClassFactory.eINSTANCE.createConfiguration();
+        AtomicBoolean active = new AtomicBoolean();
+        Map<URI, IBmObject> roots = Map.of(
+            BmUriUtil.createTopBmObjectUri("source", "Configuration"), (IBmObject)guarded(files.config, active),
+            BmUriUtil.createTopBmObjectUri("target", "Configuration"), (IBmObject)guarded(destination, active),
+            BmUriUtil.createTopBmObjectUri("base", "Configuration"), (IBmObject)guarded(base, active));
+        IBmTransaction tx = mock(IBmTransaction.class);
+        when(tx.getObjectByUri(any())).thenAnswer(call -> {
+            assertTrue(active.get());
+            return roots.get(call.getArgument(0));
+        });
+        IBmModel model = mock(IBmModel.class);
+        when(model.executeReadonlyTask(any())).thenAnswer(call -> {
+            active.set(true);
+            try { return ((IBmTask<?>)call.getArgument(0)).execute(tx, null); }
+            finally { active.set(false); }
+        });
+        IProject target = mock(IProject.class);
+        IFolder absent = mock(IFolder.class);
+        when(target.getFolder(any(org.eclipse.core.runtime.IPath.class))).thenReturn(absent);
+        var setup = new CloneMetadataSetTool.Setup(files.project, target, files.model, model, "source", "target",
+            true, "Base", "base", null, files.fs, null, null);
+        var request = new CloneMetadataSetTool.Request(List.of("Catalog.Source"), PrefixRename.NONE, false, null);
+        IModelEditingSupport support = mock(IModelEditingSupport.class);
+        when(support.canEdit(any(), any())).thenReturn(true);
+        VendorSupportGuard.setServiceForTests(() -> support);
+        try
+        {
+            var preview = BmTransactions.read(model, "preview", (t, pm) ->
+                CloneMetadataSetTool.preview(t, setup, "Source", "Target", request));
+            assertFalse(active.get());
+            assertEquals(List.of("Catalog.Source"), preview.sourceFqns());
+            assertTrue(preview.result(), preview.result().contains("Catalog.Source"));
+            assertTrue(preview.applyWarning().contains("Target"));
+            for (URI root : roots.keySet()) verify(tx).getObjectByUri(root);
+            // A later model version is read afresh and changes the preview; the old preview stays detached.
+            files.source.setUuid(UUID.randomUUID());
+            var newer = BmTransactions.read(model, "recapture", (t, pm) ->
+                CloneMetadataSetTool.preview(t, setup, "Source", "Target", request));
+            assertNotEquals(preview.fingerprint(), newer.fingerprint());
+            assertNotEquals(preview.result(), newer.result());
+            var collision = MdClassFactory.eINSTANCE.createCatalog();
+            collision.setName("Source");
+            base.getCatalogs().add(collision);
+            assertThrows(MetadataClonePlan.Refusal.class, () -> BmTransactions.read(model, "recapture base",
+                (t, pm) -> CloneMetadataSetTool.preview(t, setup, "Source", "Target", request)));
+            assertFalse(active.get());
+            assertEquals(List.of("Catalog.Source"), preview.sourceFqns());
+            assertThrows(UnsupportedOperationException.class, () -> preview.sourceFqns().add("Role.Unsafe"));
+            // Pin the boundary's type contract as well as its behavior: no hidden EObject or resolver fields.
+            for (var component : CloneMetadataSetTool.Preview.class.getRecordComponents())
+                assertTrue(component.toString(), component.getType() == String.class || component.getType() == List.class);
+        }
+        finally
+        {
+            VendorSupportGuard.setServiceForTests(null);
+        }
+    }
+
+    @Test
+    public void projectClassificationUsesWorkspaceMetadataWithoutLoadingARoot()
+    {
+        IProject project = mock(IProject.class);
+        when(project.exists()).thenReturn(true);
+        when(project.isOpen()).thenReturn(true);
+        assertNull(CloneMetadataSetTool.projectError(project, "Target"));
+        when(project.isOpen()).thenReturn(false);
+        assertTrue(CloneMetadataSetTool.projectError(project, "Target").contains("closed"));
+        when(project.exists()).thenReturn(false);
+        assertTrue(CloneMetadataSetTool.projectError(project, "Target").contains("not found"));
+    }
+}

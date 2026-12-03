@@ -198,7 +198,19 @@ public final class MetadataSetReferences
             EObject node = target;
             if (target.eIsProxy())
             {
-                node = setTop == null ? null : resolve.apply(address(sourceNamespace, top, path));
+                try
+                {
+                    node = setTop == null ? null : resolve.apply(address(sourceNamespace, top, path));
+                }
+                catch (RuntimeException e)
+                {
+                    throw new IllegalStateException(missing(top + (path == null ? "" : "#" + path), reference)
+                        .getMessage(), e);
+                }
+            }
+            if (setTop != null && (node == null || node.eIsProxy()))
+            {
+                throw missing(top + (path == null ? "" : "#" + path), reference);
             }
             EObject counterpart = node == null ? null : sourceToClone.get(node);
             List<Step> steps = node == null || counterpart != null ? List.of() : steps(node);
@@ -224,9 +236,10 @@ public final class MetadataSetReferences
                 String newTop = tops.get(setTop) + renamedTail(top.substring(setTop.length()), rename);
                 URI address = address(targetNamespace, newTop, path == null ? null : renamedPath(top, path, steps));
                 counterpart = resolve.apply(address);
-                if (counterpart == null && path != null)
+                if (counterpart == null && path != null && anchor >= 0
+                    && steps.stream().anyMatch(step -> step.feature().isDerived() || step.feature().isTransient()))
                 {
-                    counterpart = proxy((node == null ? target : node).eClass(), address);
+                    counterpart = proxy(node.eClass(), address);
                 }
             }
             if (counterpart == null || !reference.getEReferenceType().isInstance(counterpart))

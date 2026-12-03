@@ -19,7 +19,6 @@ import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EAttribute;
 import org.eclipse.emf.ecore.EObject;
@@ -52,6 +51,8 @@ import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneDestination;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneEditors;
+import com.ditrix.edt.mcp.server.utils.MetadataCloneIdentities;
+import com.ditrix.edt.mcp.server.utils.MetadataCloneNames;
 import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataSetReferences;
@@ -275,8 +276,8 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         }
     }
 
-    /** What a read of the source and the destination produced: live objects plus the plain-data plan. */
-    private static final class Captured
+    /** Transaction-local state. Only detach() may pass its preview to a later phase. */
+    static final class Captured
     {
         final List<Item> items = new ArrayList<>();
         final StringBuilder fingerprint = new StringBuilder();
@@ -291,6 +292,18 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         final Set<String> warnings = new LinkedHashSet<>();
         Configuration sourceConfig;
         MetadataCloneDestination destination;
+
+        Preview detach(String projectName, String targetName, PrefixRename rename)
+        {
+            return new Preview(fingerprint.toString(), items.stream().map(item -> item.sourceFqn).toList(),
+                previewResult(this, projectName, targetName, rename).toJson(),
+                warningOf(this, targetName, projectName, true));
+        }
+    }
+
+    /** No model objects, resolvers or transactions can escape the preview boundary. */
+    record Preview(String fingerprint, List<String> sourceFqns, String result, String applyWarning)
+    {
     }
 
     /** The refusal for references the destination lacks, with the source objects that would close the gap. */
@@ -310,14 +323,14 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
     }
 
     /** The projects, models and file systems of one call. */
-    private record Setup(com.ditrix.edt.mcp.server.utils.ProjectContext source, ProjectContext target,
+    record Setup(IProject source, IProject target,
         IBmModel sourceModel, IBmModel model, String sourceNamespace, String targetNamespace, boolean extension,
         String baseName, String baseNamespace, String sourceBaseNamespace, IProjectFileSystemSupport sourceFs,
         IProjectFileSystemSupport targetFs, ITopObjectFqnGenerator generator)
     {
     }
 
-    private record Request(List<String> fqns, PrefixRename rename, boolean confirm, String expectedHash)
+    record Request(List<String> fqns, PrefixRename rename, boolean confirm, String expectedHash)
     {
     }
 
@@ -347,36 +360,27 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
     /** The resolved call context, or the JSON error to return. */
     private Object setup(String projectName, String targetName)
     {
-        ProjectContext source = resolveProjectAndScope(projectName);
-        if (source.hasError())
+        var source = com.ditrix.edt.mcp.server.utils.ProjectContext.of(projectName);
+        var target = com.ditrix.edt.mcp.server.utils.ProjectContext.of(targetName);
+        for (var context : List.of(source, target))
         {
-            return source.error;
+            String error = projectError(context.project(), context.name());
+            if (error != null)
+            {
+                return error;
+            }
         }
         String reload = com.ditrix.edt.mcp.server.utils.ProjectStateChecker.checkoutReloadErrorOrNull(targetName);
         if (reload != null)
         {
             return ToolResult.error(reload).toJson();
         }
-        ProjectContext target = resolveProjectAndScope(targetName);
-        if (target.hasError())
-        {
-            return target.error;
-        }
-        for (ProjectContext context : List.of(source, target))
-        {
-            if (context.scope.isExternalObjects())
-            {
-                return ToolResult.error("Project '" + context.project.getName() + "' is an external-objects project. "
-                    + "Pass configuration or extension projects; external-objects projects are unsupported by "
-                    + NAME + ".").toJson();
-            }
-        }
         if (Activator.getDefault().getV8ProjectManager() == null)
         {
             return ToolResult.error("EDT's project manager is unavailable. Wait for the project to load "
                 + "or restart EDT, then preview again.").toJson();
         }
-        IV8Project destinationProject = Activator.getDefault().getV8ProjectManager().getProject(target.project);
+        IV8Project destinationProject = Activator.getDefault().getV8ProjectManager().getProject(target.project());
         boolean extension = destinationProject instanceof IExtensionProject;
         IProject baseProject = extension ? ((IExtensionProject)destinationProject).getParentProject() : null;
         if (extension && baseProject == null)
@@ -384,8 +388,8 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
             return ToolResult.error("Extension '" + targetName + "' has no loaded base configuration project. Import "
                 + "or open its base project, wait for list_projects to report it ready, then preview again.").toJson();
         }
-        BmModelResolver.Resolution sourceResolution = BmModelResolver.resolve(source.project);
-        BmModelResolver.Resolution targetResolution = BmModelResolver.resolve(target.project);
+        BmModelResolver.Resolution sourceResolution = BmModelResolver.resolve(source.project());
+        BmModelResolver.Resolution targetResolution = BmModelResolver.resolve(target.project());
         BmModelResolver.Resolution baseResolution = extension ? BmModelResolver.resolve(baseProject) : null;
         for (BmModelResolver.Resolution resolution : java.util.Arrays.asList(sourceResolution, targetResolution,
             baseResolution))
@@ -402,8 +406,8 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
             return ToolResult.error("EDT native metadata-copy/filesystem services are unavailable. "
                 + "Wait for the projects to load or restart EDT, then preview again.").toJson();
         }
-        IProjectFileSystemSupport sourceFs = provider.getProjectFileSystemSupport(source.project);
-        IProjectFileSystemSupport targetFs = provider.getProjectFileSystemSupport(target.project);
+        IProjectFileSystemSupport sourceFs = provider.getProjectFileSystemSupport(source.project());
+        IProjectFileSystemSupport targetFs = provider.getProjectFileSystemSupport(target.project());
         if (sourceFs == null || targetFs == null)
         {
             return ToolResult.error("Project filesystem is unavailable for '" + (sourceFs == null ? projectName
@@ -413,26 +417,51 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         IBmModel model = targetResolution.getModel();
         String targetNamespace = model.getEngine().getId();
         String baseNamespace = baseResolution == null ? null : baseResolution.getModel().getEngine().getId();
-        IV8Project sourceProject = Activator.getDefault().getV8ProjectManager().getProject(source.project);
+        IV8Project sourceProject = Activator.getDefault().getV8ProjectManager().getProject(source.project());
         String sourceBaseNamespace = CloneMetadataObjectTool.sourceBaseNamespace(
             sourceProject instanceof IExtensionProject ? ((IExtensionProject)sourceProject).getParentProject() : null,
-            target.project, targetNamespace, baseProject, baseNamespace);
-        return new Setup(com.ditrix.edt.mcp.server.utils.ProjectContext.of(projectName), target, sourceModel, model,
+            target.project(), targetNamespace, baseProject, baseNamespace);
+        return new Setup(source.project(), target.project(), sourceModel, model,
             sourceModel.getEngine().getId(), targetNamespace, extension,
             baseProject == null ? null : baseProject.getName(), baseNamespace, sourceBaseNamespace, sourceFs,
             targetFs, generator);
     }
 
+    /** Workspace classification only; Configuration roots are resolved later through capture's transaction. */
+    static String projectError(IProject project, String name)
+    {
+        if (project == null || !project.exists())
+        {
+            return ToolResult.error(com.ditrix.edt.mcp.server.utils.ProjectContext.notFoundMessage(name)).toJson();
+        }
+        if (!project.isOpen())
+        {
+            return ToolResult.error("Project '" + name + "' is closed. Open it and preview again.").toJson();
+        }
+        if (MetadataScope.of(project, null).isExternalObjects())
+        {
+            return ToolResult.error("Project '" + name + "' is an external-objects project. Pass configuration or "
+                + "extension projects; external-objects projects are unsupported by " + NAME + ".").toJson();
+        }
+        return null;
+    }
+
+    static Preview preview(com._1c.g5.v8.bm.core.IBmTransaction tx, Setup setup, String projectName,
+        String targetName, Request request)
+    {
+        return capture(tx, setup, projectName, targetName, request).detach(projectName, targetName, request.rename());
+    }
+
     private String run(Setup s, String projectName, String targetName, Request request) throws Exception
     {
         PrefixRename rename = request.rename();
-        MetadataCloneEditors.requireClean(s.source().project());
-        MetadataCloneEditors.requireClean(s.target().project);
-        Captured preview;
+        MetadataCloneEditors.requireClean(s.source());
+        MetadataCloneEditors.requireClean(s.target());
+        Preview preview;
         try
         {
-            preview = BmTransactions.read(s.model(), NAME + ": preview", (tx, monitor) -> capture(
-                tx, s, projectName, targetName, request, true));
+            preview = BmTransactions.read(s.model(), NAME + ": preview", (tx, monitor) -> preview(
+                tx, s, projectName, targetName, request));
         }
         catch (RuntimeException e)
         {
@@ -441,14 +470,13 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         if (!request.confirm())
         {
             WriteScope.recordNothingQueued();
-            return previewResult(preview, projectName, targetName, rename).toJson();
+            return preview.result();
         }
-        if (!ContentHash.matches(preview.fingerprint.toString(), request.expectedHash()))
+        if (!ContentHash.matches(preview.fingerprint(), request.expectedHash()))
         {
             return drift();
         }
-        List<String> sourceFqns = new ArrayList<>();
-        preview.items.forEach(item -> sourceFqns.add(item.sourceFqn));
+        List<String> sourceFqns = preview.sourceFqns();
         ConsentDecision decision = DestructiveConsentGate.getInstance().requireConsent(NAME,
             new ConsentPreview("Clone metadata set", sourceFqns.size()
                 + " objects: " + projectName + " -> " + targetName, sourceFqns.size(), sourceFqns));
@@ -456,119 +484,128 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         {
             return ToolResult.error(DestructiveConsentGate.consentDeniedMessage(decision, NAME)).toJson();
         }
-        MetadataCloneEditors.requireClean(s.source().project());
-        MetadataCloneEditors.requireClean(s.target().project);
-        String warning = warningOf(preview, targetName, projectName, true);
+        MetadataCloneEditors.requireClean(s.source());
+        MetadataCloneEditors.requireClean(s.target());
+        String warning = preview.applyWarning();
         List<String> created = new ArrayList<>();
-        List<NativeMetadataClone> copiers = new ArrayList<>();
+        List<String> written = new ArrayList<>();
         AtomicReference<List<String>> dirty = new AtomicReference<>(List.of());
         AtomicReference<String> result = new AtomicReference<>();
         AtomicBoolean started = new AtomicBoolean();
         try
         {
-            result.set(WorkspaceModelWrite.run(s.target().project.getWorkspace(), s.model(), NAME,
+            WorkspaceModelWrite.run(s.target().getWorkspace(), s.model(), NAME,
                 () -> BmTransactions.writeInGlobalContext(s.model(), NAME, (tx, progress) -> {
-                Captured current = capture(tx, s, projectName, targetName, request, false);
-                if (!ContentHash.matches(current.fingerprint.toString(), request.expectedHash()))
+                List<NativeMetadataClone> copiers = new ArrayList<>();
+                try
                 {
-                    throw new IllegalArgumentException("Preview scope changed. Run clone_metadata_set without "
-                        + "confirm again with the same arguments, then use its new contentHash.");
-                }
-                WriteScope.recordUndeterminable("native copy may write external files before failure",
-                    List.of(targetName));
-                started.set(true);
-                Configuration config = current.destination.configuration;
-                List<MetadataSetReferences.Member> members = new ArrayList<>();
-                Map<String, String> cloneHashes = new LinkedHashMap<>();
-                JsonArray objects = new JsonArray();
-                Set<String> exports = new LinkedHashSet<>();
-                List<MdObject> clones = new ArrayList<>();
-                for (Item item : current.items)
-                {
-                    NativeMetadataClone copier = NativeMetadataClone.create(tx, s.model(), config, item.source,
-                        item.newName, attached -> created.add(attached.eClass().getName() + "." + attached.getName()),
-                        rename).withFilePlans(item.filePlans);
-                    copiers.add(copier);
-                    MdObject clone = (MdObject)copier.copy(item.source, config,
-                        MetadataClonePlan.collection(config, item.source));
-                    if (!(clone instanceof IBmObject) || s.model().getEngine().getCurrentTransaction() != tx)
+                    Captured current = capture(tx, s, projectName, targetName, request);
+                    if (!ContentHash.matches(current.fingerprint.toString(), request.expectedHash()))
                     {
-                        throw new IllegalStateException("EDT native copy did not join this transaction. Inspect "
-                            + "project '" + targetName + "' with get_metadata_objects before retrying.");
+                        throw new IllegalArgumentException("Preview scope changed. Run clone_metadata_set without "
+                            + "confirm again with the same arguments, then use its new contentHash.");
                     }
-                    NativeMetadataClone.restoreSynonyms(item.source, clone);
-                    String top = clone.eClass().getName() + "." + clone.getName();
-                    if (!created.contains(top))
+                    WriteScope.recordUndeterminable("native copy may write external files before failure",
+                        List.of(targetName));
+                    started.set(true);
+                    Configuration config = current.destination.configuration;
+                    List<MetadataSetReferences.Member> members = new ArrayList<>();
+                    Map<String, String> cloneHashes = new LinkedHashMap<>();
+                    JsonArray objects = new JsonArray();
+                    Set<String> exports = new LinkedHashSet<>();
+                    List<MdObject> clones = new ArrayList<>();
+                    for (Item item : current.items)
                     {
-                        created.add(top);
-                    }
-                    if (!top.equals(item.newFqn))
-                    {
-                        throw new IllegalStateException("EDT named the clone of " + item.sourceFqn + " '" + top
-                            + "' instead of '" + item.newFqn + "'. Inspect the destination before retrying.");
-                    }
-                    if (s.targetFs().getFile(clone).exists())
-                    {
-                        throw new IllegalStateException("Clone metadata file already exists for '" + top + "' in '"
-                            + targetName + "'. Inspect the destination and choose another prefix.");
-                    }
-                    members.add(new MetadataSetReferences.Member(item.source, clone));
-                    clones.add(clone);
-                }
-                MetadataSetReferences.retarget(members, s.sourceNamespace(), s.targetNamespace(), rename,
-                    tx::getObjectByUri);
-                MetadataSetReferences.validateSet(members, s.sourceNamespace(), s.targetNamespace(), rename,
-                    tx::getObjectByUri);
-                JsonArray resources = new JsonArray();
-                for (int i = 0; i < current.items.size(); i++)
-                {
-                    Item item = current.items.get(i);
-                    MdObject clone = clones.get(i);
-                    NativeMetadataClone copier = copiers.get(i);
-                    exports.addAll(copier.attachedTopFqns());
-                    exports.add(item.newFqn);
-                    exports.addAll(MetadataClonePlan.collectTopFqns(MetadataClonePlan.graph(clone)));
-                    cloneHashes.put(item.newFqn, ContentHash.of(MetadataClonePlan.modelFingerprint(clone)));
-                    JsonObject entry = new JsonObject();
-                    entry.addProperty("sourceFqn", item.sourceFqn);
-                    entry.addProperty("fqn", item.newFqn);
-                    entry.addProperty("renamed", !item.newName.equals(item.source.getName()));
-                    objects.add(entry);
-                    for (JsonElement element : CloneMetadataObjectTool.resourceManifest(item.plan, item.source, clone,
-                        s.sourceFs(), s.targetFs()))
-                    {
-                        JsonObject resource = element.getAsJsonObject();
-                        String rewritten = copier.rewrittenHashes().get(resource.get("file").getAsString());
-                        if (rewritten != null)
+                        NativeMetadataClone copier = NativeMetadataClone.create(tx, s.model(), config, item.source,
+                            item.newName, attached -> created.add(attached.eClass().getName() + "." + attached.getName()),
+                            rename).withFilePlans(item.filePlans);
+                        copiers.add(copier);
+                        MdObject clone = (MdObject)copier.copy(item.source, config,
+                            MetadataClonePlan.collection(config, item.source));
+                        if (!(clone instanceof IBmObject) || s.model().getEngine().getCurrentTransaction() != tx)
                         {
-                            resource.addProperty("sourceHash", rewritten);
-                            resource.addProperty("rewritten", true);
+                            throw new IllegalStateException("EDT native copy did not join this transaction. Inspect "
+                                + "project '" + targetName + "' with get_metadata_objects before retrying.");
                         }
-                        addResource(resources, resource);
+                        NativeMetadataClone.restoreSynonyms(item.source, clone);
+                        String top = clone.eClass().getName() + "." + clone.getName();
+                        if (!created.contains(top))
+                        {
+                            created.add(top);
+                        }
+                        if (!top.equals(item.newFqn))
+                        {
+                            throw new IllegalStateException("EDT named the clone of " + item.sourceFqn + " '" + top
+                                + "' instead of '" + item.newFqn + "'. Inspect the destination before retrying.");
+                        }
+                        if (s.targetFs().getFile(clone).exists())
+                        {
+                            throw new IllegalStateException("Clone metadata file already exists for '" + top + "' in '"
+                                + targetName + "'. Inspect the destination and choose another prefix.");
+                        }
+                        members.add(new MetadataSetReferences.Member(item.source, clone));
+                        clones.add(clone);
                     }
-                    for (String attachedFqn : copier.attachedTopFqns())
+                    MetadataSetReferences.retarget(members, s.sourceNamespace(), s.targetNamespace(), rename,
+                        tx::getObjectByUri);
+                    MetadataCloneIdentities.validate(members);
+                    MetadataSetReferences.validateSet(members, s.sourceNamespace(), s.targetNamespace(), rename,
+                        tx::getObjectByUri);
+                    JsonArray resources = new JsonArray();
+                    for (int i = 0; i < current.items.size(); i++)
                     {
-                        CloneMetadataObjectTool.addModelResource(resources, tx.getTopObjectByFqn(attachedFqn),
-                            s.targetFs());
+                        Item item = current.items.get(i);
+                        MdObject clone = clones.get(i);
+                        NativeMetadataClone copier = copiers.get(i);
+                        exports.addAll(copier.attachedTopFqns());
+                        exports.add(item.newFqn);
+                        exports.addAll(MetadataClonePlan.collectTopFqns(MetadataClonePlan.graph(clone)));
+                        cloneHashes.put(item.newFqn, ContentHash.of(MetadataClonePlan.modelFingerprint(clone)));
+                        JsonObject entry = new JsonObject();
+                        entry.addProperty("sourceFqn", item.sourceFqn);
+                        entry.addProperty("fqn", item.newFqn);
+                        entry.addProperty("renamed", !item.newName.equals(item.source.getName()));
+                        objects.add(entry);
+                        for (JsonElement element : CloneMetadataObjectTool.resourceManifest(item.plan, item.source, clone,
+                            s.sourceFs(), s.targetFs()))
+                        {
+                            JsonObject resource = element.getAsJsonObject();
+                            String rewritten = copier.rewrittenHashes().get(resource.get("file").getAsString());
+                            if (rewritten != null)
+                            {
+                                resource.addProperty("sourceHash", rewritten);
+                                resource.addProperty("rewritten", true);
+                            }
+                            addResource(resources, resource);
+                        }
+                        for (String attachedFqn : copier.attachedTopFqns())
+                        {
+                            CloneMetadataObjectTool.addModelResource(resources, tx.getTopObjectByFqn(attachedFqn),
+                                s.targetFs());
+                        }
                     }
+                    exports.add(((IBmObject)config).bmGetFqn());
+                    dirty.set(new ArrayList<>(exports));
+                    CloneMetadataObjectTool.addModelResource(resources, config, s.targetFs());
+                    ToolResult answer = ToolResult.success().put("action", "cloned")
+                        .put(McpKeys.PROJECT_NAME, projectName).put(TARGET_PROJECT_NAME, targetName);
+                    if (rename.active())
+                    {
+                        answer.put(FROM_PREFIX, rename.from()).put(TO_PREFIX, rename.to());
+                    }
+                    JsonObject hashes = new JsonObject();
+                    cloneHashes.forEach(hashes::addProperty);
+                    return answer.put("objects", objects).put("cloneModelHashes", hashes)
+                        .put("configurationFile", s.targetFs().getFile(config).getProjectRelativePath().toPortableString())
+                        .put("resources", resources).put("persisted", false).put("warning", warning).toJson();
                 }
-                exports.add(((IBmObject)config).bmGetFqn());
-                dirty.set(new ArrayList<>(exports));
-                CloneMetadataObjectTool.addModelResource(resources, config, s.targetFs());
-                ToolResult answer = ToolResult.success().put("action", "cloned")
-                    .put(McpKeys.PROJECT_NAME, projectName).put(TARGET_PROJECT_NAME, targetName);
-                if (rename.active())
+                finally
                 {
-                    answer.put(FROM_PREFIX, rename.from()).put(TO_PREFIX, rename.to());
+                    copiers.forEach(copier -> written.addAll(copier.writtenFiles()));
                 }
-                JsonObject hashes = new JsonObject();
-                cloneHashes.forEach(hashes::addProperty);
-                return answer.put("objects", objects).put("cloneModelHashes", hashes)
-                    .put("configurationFile", s.targetFs().getFile(config).getProjectRelativePath().toPortableString())
-                    .put("resources", resources).put("persisted", false).put("warning", warning).toJson();
-            })));
-            WriteScope.recordWrite(s.target().project);
-            if (!BmTransactions.forceExportToDisk(s.target().project, dirty.get()))
+            }), result::set);
+            WriteScope.recordWrite(s.target());
+            if (!BmTransactions.forceExportToDisk(s.target(), dirty.get()))
             {
                 return CloneMetadataObjectTool.committedFailure(result.get(), CloneMetadataObjectTool.partialSet(
                     created, "EDT did not accept all export requests", warning, true).toJson());
@@ -582,8 +619,6 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
                 return MetadataClonePlan.Refusal.in(e) != null
                     ? previewError(new IllegalStateException(e)) : ToolResult.error(unwrapCauseMessage(e)).toJson();
             }
-            List<String> written = new ArrayList<>();
-            copiers.forEach(copier -> written.addAll(copier.writtenFiles()));
             return CloneMetadataObjectTool.committedFailure(result.get(),
                 CloneMetadataObjectTool.partialSet(created, unwrapCauseMessage(e), warning, false)
                     .put("writtenFiles", written).toJson());
@@ -608,10 +643,10 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
      * rewrite. The fingerprint covers every member, the destination state, the prefixes and the rewritten bytes.
      */
     private static Captured capture(com._1c.g5.v8.bm.core.IBmTransaction tx, Setup s, String projectName,
-        String targetName, Request request, boolean preview)
+        String targetName, Request request)
     {
         PrefixRename rename = request.rename();
-        IProject destinationHandle = s.target().project;
+        IProject destinationHandle = s.target();
         Captured captured = new Captured();
         captured.sourceConfig = MetadataCloneDestination.source(tx, s.sourceNamespace(), projectName);
         captured.destination = MetadataCloneDestination.read(tx, targetName, s.targetNamespace(), s.extension(),
@@ -645,23 +680,18 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
                     + item.newFqn + ".");
             }
         }
-        Set<String> knownNames = new TreeSet<>();
+        Set<String> knownNames = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         Set<String> missing = new TreeSet<>();
         String missingMessage = null;
         captured.fingerprint.append("set\nfrom=").append(rename.from()).append("\nto=").append(rename.to()).append('\n');
         for (Item item : captured.items)
         {
             checkMemberNames(item, rename, captured.destination.configuration);
-            MetadataClonePlan.graph(item.source).values().forEach(node -> {
-                if (node instanceof MdObject md && md.getName() != null)
-                {
-                    knownNames.add(md.getName().toLowerCase(Locale.ROOT));
-                }
-            });
+            knownNames.addAll(MetadataCloneNames.renamedNames(item.source, rename));
             try
             {
                 vendorCheck(captured.destination.configuration, item.source, item.newName);
-                item.plan = MetadataClonePlan.captureInto(captured.destination, s.source().project(), s.sourceModel(),
+                item.plan = MetadataClonePlan.captureInto(captured.destination, s.source(), s.sourceModel(),
                     captured.sourceConfig, item.source, item.newName, s.sourceFs(), false, setTops);
             }
             catch (MetadataCloneDestination.MissingReferences e)
@@ -788,8 +818,7 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         }
         for (EObject node : MetadataClonePlan.graph(item.source).values())
         {
-            if (node instanceof MdObject member && member.getName() != null
-                && !rename.name(member.getName()).equals(member.getName()))
+            if (MetadataCloneNames.renamedName(node, rename) != null)
             {
                 captured.memberNames++;
             }
@@ -824,7 +853,7 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
             }
             String path = item.plan.folder + "/" + file.getKey();
             byte[] bytes;
-            try (InputStream input = s.source().project().getFile(path).getContents(true))
+            try (InputStream input = s.source().getFile(path).getContents(true))
             {
                 bytes = input.readAllBytes();
             }
@@ -872,12 +901,12 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         }
     }
 
-    private static void addUnmatched(Captured captured, List<PrefixRename.Occurrence> found, Set<String> knownNames,
+    static void addUnmatched(Captured captured, List<PrefixRename.Occurrence> found, Set<String> knownNames,
         String where, int lineBase)
     {
         for (PrefixRename.Occurrence occurrence : found)
         {
-            if (knownNames.contains(occurrence.token().toLowerCase(Locale.ROOT)))
+            if (knownNames.contains(occurrence.token()))
             {
                 continue;
             }

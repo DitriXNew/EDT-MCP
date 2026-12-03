@@ -247,4 +247,35 @@ public class CloneMetadataSetToolTest
         assertFalse(generated, generated.contains("newName"));
         assertNull(CloneMetadataSetTool.setAdvice(null));
     }
+
+    @Test
+    public void formItemsAttributesAndCommandsMatchPrefixedTokensInModulesAndModelStrings()
+    {
+        var source = com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory.eINSTANCE.createCommonForm();
+        source.setName("Old_Form");
+        Form form = FormFactory.eINSTANCE.createForm();
+        source.setForm(form);
+        form.getAttributes().add(attribute("Old_Value"));
+        var command = FormFactory.eINSTANCE.createFormCommand();
+        command.setName("Old_Run");
+        form.getFormCommands().add(command);
+        var group = FormFactory.eINSTANCE.createFormGroup();
+        group.setName("Old_Group");
+        group.getItems().add(field("Old_Field"));
+        form.getItems().add(group);
+        source.getSynonym().put("en", "Old_Title");
+        var known = com.ditrix.edt.mcp.server.utils.MetadataCloneNames.renamedNames(source, OLD_TO_NEW);
+        assertEquals(5, known.size());
+        var capture = new CloneMetadataSetTool.Captured();
+        var tokens = OLD_TO_NEW.scan("old_value Old_Run Old_Field Old_Group Old_Form Old_Outside Old_Title");
+        CloneMetadataSetTool.addUnmatched(capture, tokens, known, "Form/Module.bsl", 1);
+        CloneMetadataSetTool.addUnmatched(capture, tokens, known, "CommonForm.Old_Form handler", 0);
+        assertEquals(4, capture.unmatched.size());
+        for (var entry : capture.unmatched)
+        {
+            String name = entry.getAsJsonObject().get("name").getAsString();
+            assertTrue(name, name.equals("Old_Outside") || name.equals("Old_Title"));
+        }
+        assertTrue(com.ditrix.edt.mcp.server.utils.MetadataCloneNames.renamedNames(source, PrefixRename.NONE).isEmpty());
+    }
 }

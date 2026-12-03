@@ -29,7 +29,6 @@ import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
 import com._1c.g5.v8.dt.core.platform.IExtensionProject;
 import com._1c.g5.v8.dt.md.copy.IModelObjectCopySupport;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
-import com._1c.g5.v8.dt.metadata.mdclass.ExchangePlan;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.wiring.ServiceAccess;
 import com.ditrix.edt.mcp.server.Activator;
@@ -356,7 +355,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             + "item ids follow EDT native paste semantics.", preview);
         try
         {
-            result.set(WorkspaceModelWrite.run(ctx.project.getWorkspace(), model, NAME,
+            WorkspaceModelWrite.run(ctx.project.getWorkspace(), model, NAME,
                 () -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
                 Configuration config = (Configuration)tx.getTopObjectByFqn("Configuration");
                 MdObject source = MetadataClonePlan.source(config, fqn);
@@ -428,7 +427,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                     .put("collection", MetadataClonePlan.collection(config, source).getName())
                     .put("resources", resources).put("transferred", transfer).put("persisted", false)
                     .put("warning", applyWarning).toJson();
-            })));
+            }), result::set);
             WriteScope.recordWrite(ctx.project);
             if (!BmTransactions.forceExportToDisk(ctx.project, dirty.get()))
             {
@@ -613,7 +612,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             + "' first.", preview);
         try
         {
-            result.set(WorkspaceModelWrite.run(target.project.getWorkspace(), model, NAME,
+            WorkspaceModelWrite.run(target.project.getWorkspace(), model, NAME,
                 () -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
                 CrossState state = read.apply(tx);
                 MetadataCloneDestination destination = state.destination();
@@ -667,7 +666,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                     .put("collection", MetadataClonePlan.collection(config, object).getName())
                     .put("resources", resources).put("transferred", List.of()).put("persisted", false)
                     .put("warning", applyWarning).toJson();
-            })));
+            }), result::set);
             WriteScope.recordWrite(target.project);
             if (!BmTransactions.forceExportToDisk(target.project, dirty.get()))
             {
@@ -743,18 +742,14 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
      */
     static void validateClone(MdObject source, MdObject clone, String newName, String sourceNamespace)
     {
-        if (source == clone || source.getUuid().equals(clone.getUuid())
+        if (source == clone || java.util.Objects.equals(source.getUuid(), clone.getUuid())
             || (newName != null && !newName.equals(clone.getName())))
         {
             throw new IllegalStateException("EDT did not create a new identity under the requested name. "
                 + "Inspect get_metadata_objects and do not repeat confirm.");
         }
-        if (source instanceof ExchangePlan original && clone instanceof ExchangePlan copy
-            && (copy.getThisNode() == null || copy.getThisNode().equals(original.getThisNode())))
-        {
-            throw new IllegalStateException("ExchangePlan." + copy.getName() + " has no fresh thisNode UUID. "
-                + "Inspect the clone in EDT before retrying.");
-        }
+        com.ditrix.edt.mcp.server.utils.MetadataCloneIdentities.validate(
+            List.of(new com.ditrix.edt.mcp.server.utils.MetadataSetReferences.Member(source, clone)));
         Map<String, EObject> originals = MetadataClonePlan.graph(source);
         Map<String, EObject> copies = MetadataClonePlan.graph(clone);
         for (Map.Entry<String, EObject> entry : originals.entrySet())
@@ -764,12 +759,6 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
             {
                 throw new IllegalStateException("Incomplete native copy at '" + entry.getKey()
                     + "'. Inspect the clone before retrying.");
-            }
-            if (counterpart instanceof MdObject
-                && ((MdObject)counterpart).getUuid().equals(((MdObject)entry.getValue()).getUuid()))
-            {
-                throw new IllegalStateException("A copied metadata node kept the source UUID at '"
-                    + entry.getKey() + "'. Inspect the clone before retrying.");
             }
             for (org.eclipse.emf.ecore.EReference reference : counterpart.eClass().getEAllReferences())
             {

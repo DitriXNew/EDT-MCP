@@ -271,7 +271,7 @@ public class CloneMetadataObjectToolTest
             clone.setThisNode(invalid);
             var error = assertThrows(IllegalStateException.class,
                 () -> CloneMetadataObjectTool.validateClone(source, clone, "Copy"));
-            assertTrue(error.getMessage(), error.getMessage().contains("ExchangePlan.Copy has no fresh thisNode UUID"));
+            assertTrue(error.getMessage(), error.getMessage().contains("has no fresh thisNode UUID"));
         }
         clone.setThisNode(UUID.randomUUID());
         CloneMetadataObjectTool.validateClone(source, clone, "Copy");
