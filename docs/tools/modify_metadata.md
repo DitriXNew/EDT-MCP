@@ -175,7 +175,20 @@ A managed form's own `form:Form` model root is addressed by the same FQN used to
 The same FQN is also the form's metadata object, kept in the owner's `.mdo` (a common form's own `.mdo`). A call with any property of that object - `synonym`, `comment`, `usePurposes` - goes wholly to it (an owned form's `formType` is refused: it would not convert `Form.form`); only a call with none goes to the content root. A call mixing both is refused before any write: send each part in its own call. If a property of an all-content call is absent from the content root too, the error lists the root's assignable properties and points to both tables returned by `get_metadata_details(assignable:true)` on the same FQN. Form-root changes accept only `properties`, have none of the member-only structural operations below, and are persisted by exporting the content form itself.
 
 ## Control state of adopted properties (state)
-In an EXTENSION project, `properties` entries of the form `{name, state}` - `state` is exactly one of `None`, `Checked`, `Extended` or `Notify` (use these exact names, as the schema lists them), with no `value` or `language` - set the control state of an adopted property of `Configuration` (the extension's root) or of any adopted object, the way EDT's property editor does (`IMdAdoptedPropertyAccess.setPropertyState`). The object is addressed as for a value write: a top object (`Catalog.Products`), its member at any depth (`Catalog.Products.Attribute.Weight`, `...TabularSection.Lines.Attribute.Qty`, `...Command.Print`, `...Template.Label`), an adopted form's metadata object (`Catalog.Products.Form.ItemForm`, `CommonForm.Shared`), a nested subsystem by its chain, or `Configuration`. An address that names no metadata object is refused with its reason, not as "not found": a form member (`...Form.F.Item.X`) and an XDTO package member live in content that has no extension block, and a predefined item (`...Predefined.X`) keeps one state of the whole item, not a state per property - the state of the list is the owner's `predefined`. They cannot be mixed with value entries or other payloads in one call, and each property may be listed once. Read the current states first: `get_metadata_details` with `objectFqns:["Configuration"]` and `controlledMismatches:true` lists every property of the root whose state is not `None`, with the extension's value, the base value and `MATCH` / `MISMATCH` / `UNCHECKED`.
+In an EXTENSION project, `properties` entries of the form `{name, state}` - `state` is exactly one of `None`,
+`Checked`, `Extended` or `Notify` (use these exact names, as the schema lists them), with no `value` or `language`
+- set the control state of an adopted property of `Configuration` (the extension's root) or of any adopted object,
+the way EDT's property editor does (`IMdAdoptedPropertyAccess.setPropertyState`). The object is addressed as for a
+value write: a top object (`Catalog.Products`), its member at any depth (`Catalog.Products.Attribute.Weight`,
+`...TabularSection.Lines.Attribute.Qty`, `...Command.Print`, `...Template.Label`), an adopted form's metadata
+object (`Catalog.Products.Form.ItemForm`, `CommonForm.Shared`), a nested subsystem by its chain, or
+`Configuration`. An address that names no metadata object is refused with its reason, not as "not found": a form
+member (`...Form.F.Item.X`) and an XDTO package member live in content that has no extension block, and a
+predefined item (`...Predefined.X`) keeps one state of the whole item, not a state per property - the state of the
+list is the owner's `predefined`. They cannot be mixed with value entries or other payloads in one call, and each
+property may be listed once. Read non-None states and extension/base values with `get_metadata_details`
+(`objectFqns:["Configuration"]`, `controlledMismatches:true`): `MATCH` / `MISMATCH` / `UNCHECKED`.
+For atomic batch mapping, use [set_extension_object_mapping](set_extension_object_mapping.md).
 - `None` - the extension stops controlling the property. EDT's writer then drops the property's value from the `.mdo` together with the state line (the root's `<compatibilityMode>8.3.27</compatibilityMode>` and `<compatibilityMode>Checked</compatibilityMode>` both disappear). For most properties the object then follows the base configuration; for the root's `compatibilityMode` the extension's own `configurationExtensionCompatibilityMode` applies instead (the answer names its current value). `None` is accepted for any property that has one state of its own, whatever else EDT offers for it. This is also what Designer calls "disable check" for an adopted object's `extendedConfigurationObject`: `{name:'extendedConfigurationObject', state:'None'}` stops the mapping from being compared with the base's.
 - `Checked` - the extension's value is checked against the base's. The base configuration's value is COPIED into the extension first (the answer says so); a Checked value that differs from the base's would be a CRITICAL_DATA_INTEGRITY error of EDT's extension validator. For an adopted object's `extendedConfigurationObject` the value copied and compared is the UUID of the base object, which restores the by-ID mapping after `None`. A many-valued property (`usePurposes`, `defaultRoles`) is compared as a list and shown joined with `, `; where EDT offers Checked for it, a list of plain values (`usePurposes`) is copied from the base like a single value, and a list of references (`defaultRoles`) is accepted only when it already names the same objects as the base's. A property that refers to another object (default language) is accepted only when it already refers to an object of the same name as the base's.
 - `Extended` / `Notify` - the extension keeps its own value / EDT notifies when the base value changes. The value is not touched.
@@ -297,20 +310,20 @@ This applies to configurations and extensions; an extension's project contains i
   retain membership. Without an anchor a moved command takes automatic order.
 - `after` / `before`: one other command in the destination group after any group move in this/earlier entries.
   Stores the whole group's order (`order: custom`).
-- `mainSection`: `add` or `remove`, only on `Configuration.MainSectionCommandInterface` (also Russian spelling).
-  `add` puts an absent resolved project command in its own group, or the supplied `group`; it may accompany
-  `visible`, `roles` and permitted anchors. Adding an already listed command is a no-op for membership;
-  other fields still apply. `remove` accepts only `command` and `mainSection`: it removes stored placement and
-  that command's visibility/role/order overrides, like EDT. No placement means refusal; use `visible:false`
-  to hide an automatically listed command. Without included subsystems removal leaves automatic membership.
-  The read labels removable placement as `main-section placement`; storage cannot distinguish add from regroup.
+- `mainSection`: `add` or `remove`, only on `Configuration.MainSectionCommandInterface` (also Russian).
+  `add` puts an absent resolved project command in its own or supplied `group`; supports `visible`, `roles`
+  and permitted anchors. Already listed: membership is unchanged, other fields apply.
+  `remove` accepts only `command` and `mainSection`; clears stored placement and visibility/role/order overrides.
+  No placement: refusal; use `visible:false` to hide an automatic command. Without included subsystems it
+  remains automatic. The read labels removable storage `main-section placement`; add/regroup are indistinguishable.
 
-The whole batch validates before writing; later entries for a command win. Invalid command/group/anchor/role,
-address, combination or ownership refuses everything. Entries needing no change appear in `unchanged`;
-a no-op batch writes nothing (`action:'unchanged'`). `commands` counts visibility, placement and ordered groups;
-`commands.mainSection` additionally counts membership changes when requested, including zero for a no-op add.
-`stored` reports per-command visibility/group and group orders. Changes share one BM transaction and export
-`CommandInterface.cmi` (main section: `MainSectionCommandInterface.cmi`). Unresolved commands are refused.
+The batch validates before writing; later entries win. After removal or return to automatic placement,
+apply dependent edits in a separate call after `get_metadata_details` shows recomputed membership/order.
+Ordering an affected automatic group in the same batch is refused. Invalid entries refuse everything.
+No-change entries appear in `unchanged`; a no-op writes nothing (`action:'unchanged'`). `commands` counts
+visibility, placement and ordered groups; `commands.mainSection` counts requested membership changes, even zero.
+`stored` reports effective visibility/group/order. One BM transaction exports `CommandInterface.cmi`
+(main: `MainSectionCommandInterface.cmi`). Unresolved commands are refused.
 
 An extension's OWN subsystem, including one under an adopted parent, supports all ordinary edits and anchors.
 An ADOPTED subsystem and the extension's main section accept only OWN commands (`Origin: extension`):
