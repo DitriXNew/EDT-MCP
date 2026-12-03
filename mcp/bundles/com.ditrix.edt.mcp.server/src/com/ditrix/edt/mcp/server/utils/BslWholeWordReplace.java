@@ -88,6 +88,23 @@ public final class BslWholeWordReplace
 
     private static Result replace(String content, String oldText, String newText, int maxResultLength, BitSet supplied)
     {
+        return replace(content, oldText, newText, maxResultLength, supplied, null);
+    }
+
+    /** Contextually normalize supplied text before applying the module result bound. */
+    public static Result replaceNormalized(String content, String oldText, String newText, boolean enabled)
+    {
+        return replaceNormalized(content, oldText, newText, enabled, MAX_RESULT_LENGTH);
+    }
+
+    static Result replaceNormalized(String content, String oldText, String newText, boolean enabled, int limit)
+    {
+        return replace(content, oldText, newText, limit, null, enabled);
+    }
+
+    private static Result replace(String content, String oldText, String newText, int maxResultLength,
+        BitSet supplied, Boolean normalize)
+    {
         int width = oldText.length();
         boolean checkLeft = BslModuleUtils.isIdentifierCharacter(oldText.codePointAt(0));
         boolean checkRight = BslModuleUtils.isIdentifierCharacter(oldText.codePointBefore(width));
@@ -112,6 +129,15 @@ public final class BslWholeWordReplace
         {
             return result;
         }
+        if (normalize != null && InvalidFileCharacters.contains(newText))
+        {
+            InvalidFileCharacters.Result characters = InvalidFileCharacters.normalize(
+                () -> replacementCursor(content, pattern, failure, checkLeft, checkRight, newText),
+                normalize.booleanValue(), maxResultLength);
+            result.characters = characters;
+            return characters.text() == null ? result.tooLarge(characters.length(), maxResultLength)
+                : result.withNewContent(characters.text());
+        }
         long resultLength = content.length() + (long) replacements * (newText.length() - width);
         if (resultLength > maxResultLength)
         {
@@ -132,7 +158,41 @@ public final class BslWholeWordReplace
             copied = start + width;
         }
         sb.append(content, copied, content.length());
-        return result.withNewContent(sb.toString());
+        String rewritten = sb.toString();
+        if (normalize != null)
+        {
+            result.characters = InvalidFileCharacters.unchanged(rewritten);
+        }
+        return result.withNewContent(rewritten);
+    }
+
+    /** Replay exact matches without a raw candidate, a supplied-position bitset or an offset per match. */
+    private static BslLiteralScanner.Cursor replacementCursor(String content, char[] pattern, int[] failure,
+        boolean checkLeft, boolean checkRight, String source)
+    {
+        return new BslLiteralScanner.Cursor()
+        {
+            private final ExactScan matches = new ExactScan(content, pattern, failure, checkLeft, checkRight, null);
+            private int match = matches.next();
+            private int index;
+            private int incoming;
+
+            @Override
+            protected int read()
+            {
+                while (index == match)
+                {
+                    if (incoming < source.length())
+                    {
+                        return source.charAt(incoming++) | SUPPLIED;
+                    }
+                    index += pattern.length;
+                    incoming = 0;
+                    match = matches.next();
+                }
+                return index < content.length() ? content.charAt(index++) : -1;
+            }
+        };
     }
 
     /**
@@ -596,6 +656,7 @@ public final class BslWholeWordReplace
         private final int caseVariants;
         private final String caseVariantText;
         private String newContent;
+        private InvalidFileCharacters.Result characters;
         private long tooLargeLength = -1;
         private int maxResultLength;
 
@@ -634,6 +695,12 @@ public final class BslWholeWordReplace
         public String newContent()
         {
             return newContent;
+        }
+
+        /** Normalization report when the caller requested contextual normalization. */
+        public InvalidFileCharacters.Result characters()
+        {
+            return characters;
         }
 
         /** How many whole-word occurrences were (or, when too large, would have been) replaced. */

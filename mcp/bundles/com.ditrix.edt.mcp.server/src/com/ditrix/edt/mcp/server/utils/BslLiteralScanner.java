@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.BitSet;
+import java.util.function.Supplier;
 
 /** Shared BSL literal/comment walk for block checks and conservative source normalization. */
 public final class BslLiteralScanner
@@ -15,145 +16,224 @@ public final class BslLiteralScanner
     static class State
     {
         boolean insideString;
-        int openedAt;
+        long openedAt;
+    }
+
+    /** A replayable character stream needs only two units of lookahead, even for a huge raw expansion. */
+    static abstract class Cursor
+    {
+        static final int SUPPLIED = 1 << 16;
+        private int current = -2;
+        private int next;
+        private long position;
+
+        /** @return the next UTF-16 unit, ORed with SUPPLIED for incoming source, or -1 at EOF */
+        protected abstract int read();
+
+        int peek()
+        {
+            if (current == -2)
+            {
+                current = read();
+                next = read();
+            }
+            return current < 0 ? -1 : current & 0xffff;
+        }
+
+        int peekNext()
+        {
+            peek();
+            return next < 0 ? -1 : next & 0xffff;
+        }
+
+        boolean supplied()
+        {
+            peek();
+            return current >= 0 && (current & SUPPLIED) != 0;
+        }
+
+        void advance()
+        {
+            peek();
+            current = next;
+            next = read();
+            position++;
+        }
+    }
+
+    @FunctionalInterface
+    interface Visitor
+    {
+        void character(Cursor input, char value, boolean literal, boolean hidden);
     }
 
     private BslLiteralScanner()
     {
     }
 
-    /** The syntax check's historical line mask; comments are truncated, dates and strings blanked. */
+    /** The EDT 2026.2 lexer WS set without the physical line separators CR and LF. */
+    static boolean isHorizontalWhitespace(char value)
+    {
+        return value == ' ' || value == '\t' || value == '\u00a0';
+    }
+
+    /** First non-whitespace character of a physical line, shared by both syntax-check paths. */
+    static String withoutIndent(String line)
+    {
+        int start = 0;
+        while (start < line.length() && isHorizontalWhitespace(line.charAt(start)))
+        {
+            start++;
+        }
+        return line.substring(start);
+    }
+
+    static Supplier<Cursor> input(String text, BitSet supplied)
+    {
+        return () -> new Cursor()
+        {
+            private int index;
+
+            @Override
+            protected int read()
+            {
+                if (index == text.length())
+                {
+                    return -1;
+                }
+                int value = text.charAt(index);
+                if (supplied != null && supplied.get(index))
+                {
+                    value |= SUPPLIED;
+                }
+                index++;
+                return value;
+            }
+        };
+    }
+
+    /** The syntax check masks strings, dates and comments, preserving columns. */
     static String maskLine(String line, State state)
     {
-        return scanLine(line, state, new BitSet(), 0);
-    }
-
-    /**
-     * Positions in double-quoted literals. Comments between continuation lines are outside literals.
-     * An invalid continuation or unclosed quote protects the uncertain tail from its opening quote.
-     *
-     * @param text complete candidate module text
-     * @return protected UTF-16 positions; never includes date literals
-     */
-    public static BitSet protectedCharacters(String text)
-    {
-        BitSet strings = new BitSet(text.length());
-        State state = new State();
-        int start = 0;
-        while (start < text.length())
-        {
-            int end = start;
-            while (end < text.length() && text.charAt(end) != '\n' && text.charAt(end) != '\r')
-            {
-                end++;
-            }
-            String line = text.substring(start, end);
-            String trimmed = line.trim();
-            boolean trivia = trimmed.isEmpty() || trimmed.startsWith("//"); //$NON-NLS-1$
-            if (state.insideString && !trivia && !trimmed.startsWith("|")) //$NON-NLS-1$
-            {
-                strings.set(state.openedAt, text.length());
-                return strings;
-            }
-            if (!(state.insideString && trivia))
-            {
-                scanLine(line, state, strings, start);
-            }
-            start = end + 1;
-            if (end < text.length() && text.charAt(end) == '\r'
-                && start < text.length() && text.charAt(start) == '\n')
-            {
-                start++;
-            }
-        }
-        if (state.insideString)
-        {
-            strings.set(state.openedAt, text.length());
-        }
-        return strings;
-    }
-
-    private static String scanLine(String line, State state, BitSet strings, int offset)
-    {
-        int len = line.length();
-        StringBuilder masked = new StringBuilder(len);
-        boolean insideString = state.insideString; // double-quote "..." string, CARRIED across lines
-        boolean insideDate = false;                 // single-quote '...' date literal, intra-line only
-
-        for (int i = 0; i < len; i++)
-        {
-            char c = line.charAt(i);
-            if (insideString)
-            {
-                if (c == '"' && i + 1 < len && line.charAt(i + 1) == '"')
-                {
-                    // Doubled quote: an escaped quote inside the literal, string stays open
-                    strings.set(offset + i, offset + i + 2);
-                    masked.append(' ').append(' ');
-                    i++;
-                    continue;
-                }
-                strings.set(offset + i);
-                if (c == '"')
-                {
-                    insideString = false;
-                }
-                masked.append(' ');
-                continue;
-            }
-            if (insideDate)
-            {
-                // A single-quote '...' date literal. A double-quote inside it is CONTENT, not a
-                // string toggle - masking it here is what stops a stray '"' inside a date/'...'
-                // token from flipping insideString and swallowing the rest of the module.
-                if (c == '\'')
-                {
-                    insideDate = false;
-                }
-                masked.append(' ');
-                continue;
-            }
-            if (c == '"')
-            {
-                insideString = true;
-                state.openedAt = offset + i;
-                strings.set(offset + i);
-                masked.append(' ');
-                continue;
-            }
-            if (c == '\'')
-            {
-                insideDate = true;
-                masked.append(' ');
-                continue;
-            }
-            if (c == '/' && i + 1 < len && line.charAt(i + 1) == '/')
-            {
-                // An inline comment runs to the end of the LINE - and a bare carriage return is
-                // a line end too. Source that mixes separators can pack several physical lines
-                // into one element, and dropping everything after the slashes would hide the
-                // code that follows the CR from this gate.
-                int carriageReturn = line.indexOf('\r', i);
-                if (carriageReturn < 0)
-                {
-                    break;
-                }
-                while (i < carriageReturn)
-                {
-                    masked.append(' ');
-                    i++;
-                }
-                masked.append('\r');
-                continue;
-            }
-            masked.append(c);
-        }
-
-        // A single-quote date literal never spans physical lines, so insideDate is intentionally
-        // NOT persisted; only the double-quote string carries (via the '|'-continuation rule the
-        // caller applies before the next line - see check()).
-        state.insideString = insideString;
+        StringBuilder masked = new StringBuilder(line.length());
+        walk(input(line, null).get(), state, false, Long.MAX_VALUE,
+            (cursor, value, literal, hidden) -> masked.append(hidden ? ' ' : value));
         return masked.toString();
     }
 
+    /** Positions in string data, including an ambiguous/unclosed literal's uncertain tail. */
+    public static BitSet protectedCharacters(String text)
+    {
+        BitSet strings = new BitSet(text.length());
+        Supplier<Cursor> input = input(text, null);
+        long tail = uncertainTail(input);
+        walk(input.get(), new State(), true, tail, (cursor, value, literal, hidden) ->
+        {
+            if (literal)
+            {
+                strings.set((int) cursor.position);
+            }
+        });
+        return strings;
+    }
+
+    static long uncertainTail(Supplier<Cursor> input)
+    {
+        return walk(input.get(), new State(), true, Long.MAX_VALUE, (cursor, value, literal, hidden) -> { });
+    }
+
+    /**
+     * One lexical walk for masking, context detection and streaming normalization. A first conservative
+     * pass locates an uncertain tail; replay then preserves it without buffering it. Indentation, pipes
+     * and interposed comments are outside string data. The visitor runs before the cursor advances.
+     */
+    static long walk(Cursor input, State state, boolean conservative, long tail, Visitor visitor)
+    {
+        boolean prefix = true;
+        boolean comment = false;
+        boolean date = false;
+        while (input.peek() >= 0)
+        {
+            char value = (char) input.peek();
+            if (input.position >= tail)
+            {
+                visitor.character(input, value, true, true);
+            }
+            else if (value == '\r' || value == '\n')
+            {
+                visitor.character(input, value, false, false);
+                prefix = true;
+                comment = false;
+                date = false;
+            }
+            else if (prefix && isHorizontalWhitespace(value))
+            {
+                visitor.character(input, value, false, false);
+            }
+            else
+            {
+                if (prefix && state.insideString)
+                {
+                    if (value == '/' && input.peekNext() == '/')
+                    {
+                        comment = true;
+                    }
+                    else if (value == '|')
+                    {
+                        prefix = false;
+                        visitor.character(input, value, false, true);
+                        input.advance();
+                        continue;
+                    }
+                    else if (conservative)
+                    {
+                        return state.openedAt;
+                    }
+                    else
+                    {
+                        state.insideString = false;
+                    }
+                }
+                prefix = false;
+                if (comment)
+                {
+                    visitor.character(input, value, false, true);
+                }
+                else if (state.insideString)
+                {
+                    visitor.character(input, value, true, true);
+                    if (value == '"' && input.peekNext() == '"')
+                    {
+                        input.advance();
+                        visitor.character(input, '"', true, true);
+                    }
+                    else if (value == '"')
+                    {
+                        state.insideString = false;
+                    }
+                }
+                else if (date)
+                {
+                    visitor.character(input, value, false, true);
+                    if (value == '\'')
+                    {
+                        date = false;
+                    }
+                }
+                else
+                {
+                    comment = value == '/' && input.peekNext() == '/';
+                    date = value == '\'';
+                    if (value == '"')
+                    {
+                        state.insideString = true;
+                        state.openedAt = input.position;
+                    }
+                    visitor.character(input, value, state.insideString, comment || date || state.insideString);
+                }
+            }
+            input.advance();
+        }
+        return conservative && state.insideString ? state.openedAt : Long.MAX_VALUE;
+    }
 }

@@ -22,6 +22,19 @@ import com.ditrix.edt.mcp.server.utils.BslSyntaxChecker;
  */
 public class BslSyntaxCheckerTest
 {
+    @Test
+    public void nbspTriviaCarriesStringStateInBothSyntaxPaths()
+    {
+        List<String> lines = List.of("Procedure P()", "T = \"a", //$NON-NLS-1$ //$NON-NLS-2$
+            "\u00a0// \" If", "\u00a0|If\"; If True Then EndIf;", //$NON-NLS-1$ //$NON-NLS-2$
+            "EndProcedure"); //$NON-NLS-1$
+        assertTrue(BslSyntaxChecker.check(lines).getErrors().toString(), BslSyntaxChecker.check(lines).isValid());
+        List<String> masked = BslSyntaxChecker.maskLiteralsAndComments(lines);
+        assertFalse(masked.get(2).contains("If")); //$NON-NLS-1$
+        assertEquals(1, masked.get(3).split("If True", -1).length - 1); //$NON-NLS-1$
+        assertFalse(masked.get(3).contains("|If")); //$NON-NLS-1$
+    }
+
     // ==================== Valid code ====================
 
     @Test

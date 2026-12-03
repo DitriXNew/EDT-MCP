@@ -12,6 +12,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Replaces the characters the 1C standard forbids in a source file with their plain-ASCII
@@ -140,7 +141,7 @@ public final class InvalidFileCharacters
             return new Result(text, Collections.emptyMap());
         }
         StringBuilder out = new StringBuilder(text.length());
-        Map<Character, Integer> counts = new LinkedHashMap<>();
+        Map<Character, Long> counts = new LinkedHashMap<>();
         for (int i = 0; i < text.length(); i++)
         {
             char c = text.charAt(i);
@@ -150,7 +151,7 @@ public final class InvalidFileCharacters
                 out.append(c);
                 continue;
             }
-            counts.merge(c, 1, Integer::sum);
+            counts.merge(c, 1L, Long::sum);
             if (replacement.charValue() != REMOVE)
             {
                 out.append(replacement.charValue());
@@ -204,42 +205,70 @@ public final class InvalidFileCharacters
         {
             return unchanged(text);
         }
-        BitSet literals = enabled ? BslLiteralScanner.protectedCharacters(text) : new BitSet();
-        Map<Character, Integer> changed = new LinkedHashMap<>();
-        Map<Character, Integer> kept = new LinkedHashMap<>();
-        List<Integer> lines = new ArrayList<>();
-        StringBuilder out = new StringBuilder(text.length());
-        int line = 1;
-        for (int i = 0; i < text.length(); i++)
+        return normalize(BslLiteralScanner.input(text, supplied), enabled, Integer.MAX_VALUE);
+    }
+
+    /** Two passes over a replayable candidate, with allocation bounded by the emitted result limit. */
+    static Result normalize(Supplier<BslLiteralScanner.Cursor> input, boolean enabled, int limit)
+    {
+        long tail = enabled ? BslLiteralScanner.uncertainTail(input) : Long.MAX_VALUE;
+        Emitted emitted = new Emitted(enabled, limit);
+        BslLiteralScanner.walk(input.get(), new BslLiteralScanner.State(), enabled, tail, emitted);
+        return new Result(emitted.length <= limit ? emitted.out.toString() : null, emitted.changed,
+            emitted.kept, emitted.lines, enabled, emitted.length);
+    }
+
+    private static final class Emitted implements BslLiteralScanner.Visitor
+    {
+        private final boolean enabled;
+        private final int limit;
+        private final StringBuilder out = new StringBuilder();
+        private final Map<Character, Long> changed = new LinkedHashMap<>();
+        private final Map<Character, Long> kept = new LinkedHashMap<>();
+        private final List<Integer> lines = new ArrayList<>();
+        private long length;
+        private int line = 1;
+        private char previous;
+
+        Emitted(boolean enabled, int limit)
         {
-            char c = text.charAt(i);
-            Character replacement = supplied.get(i) ? REPLACEMENTS.get(c) : null;
-            if (replacement == null || !enabled || literals.get(i))
+            this.enabled = enabled;
+            this.limit = limit;
+        }
+
+        @Override
+        public void character(BslLiteralScanner.Cursor input, char value, boolean literal, boolean hidden)
+        {
+            Character replacement = input.supplied() ? REPLACEMENTS.get(value) : null;
+            if (replacement != null && enabled && !literal)
             {
-                out.append(c);
-                if (replacement != null)
+                changed.merge(value, 1L, Long::sum);
+                if (replacement.charValue() == REMOVE)
                 {
-                    kept.merge(c, 1, Integer::sum);
-                    if (lines.size() < 20 && (lines.isEmpty() || lines.get(lines.size() - 1) != line))
-                    {
-                        lines.add(line);
-                    }
+                    return;
+                }
+                value = replacement.charValue();
+            }
+            else if (replacement != null)
+            {
+                kept.merge(value, 1L, Long::sum);
+                if (lines.size() < 20 && (lines.isEmpty() || lines.get(lines.size() - 1) != line))
+                {
+                    lines.add(line);
                 }
             }
-            else
-            {
-                changed.merge(c, 1, Integer::sum);
-                if (replacement.charValue() != REMOVE)
-                {
-                    out.append(replacement.charValue());
-                }
-            }
-            if (c == '\n' || c == '\r' && (i + 1 == text.length() || text.charAt(i + 1) != '\n'))
+            // Count only emitted separators: a removed character can join CR and LF across any splice.
+            if (value == '\r' || value == '\n' && previous != '\r')
             {
                 line++;
             }
+            previous = value;
+            length++;
+            if (length <= limit)
+            {
+                out.append(value);
+            }
         }
-        return new Result(out.toString(), changed, kept, lines, enabled);
     }
 
     /**
@@ -249,20 +278,28 @@ public final class InvalidFileCharacters
     public static final class Result
     {
         private final String text;
-        private final Map<Character, Integer> counts;
-        private final Map<Character, Integer> kept;
+        private final Map<Character, Long> counts;
+        private final Map<Character, Long> kept;
         private final List<Integer> keptLines;
         private final boolean enabled;
+        private final long length;
 
-        Result(String text, Map<Character, Integer> counts)
+        Result(String text, Map<Character, Long> counts)
         {
             this(text, counts, Collections.emptyMap(), Collections.emptyList(), true);
         }
 
-        private Result(String text, Map<Character, Integer> counts, Map<Character, Integer> kept,
+        private Result(String text, Map<Character, Long> counts, Map<Character, Long> kept,
             List<Integer> keptLines, boolean enabled)
         {
+            this(text, counts, kept, keptLines, enabled, text == null ? 0 : text.length());
+        }
+
+        private Result(String text, Map<Character, Long> counts, Map<Character, Long> kept,
+            List<Integer> keptLines, boolean enabled, long length)
+        {
             this.text = text;
+            this.length = length;
             this.counts = counts;
             this.kept = kept;
             this.keptLines = List.copyOf(keptLines);
@@ -275,6 +312,12 @@ public final class InvalidFileCharacters
         public String text()
         {
             return text;
+        }
+
+        /** Emitted character count, even when the bounded result is too large to retain. */
+        long length()
+        {
+            return length;
         }
 
         /**
@@ -337,7 +380,7 @@ public final class InvalidFileCharacters
                     + "): normalizeInvalidCharacters=false."; //$NON-NLS-1$
         }
 
-        private static String summary(Map<Character, Integer> counts)
+        private static String summary(Map<Character, Long> counts)
         {
             if (counts.isEmpty())
             {
@@ -348,7 +391,7 @@ public final class InvalidFileCharacters
             // for a given multiset of characters, whatever order they appear in the text.
             for (Map.Entry<Character, String> entry : NAMES.entrySet())
             {
-                Integer n = counts.get(entry.getKey());
+                Long n = counts.get(entry.getKey());
                 if (n != null)
                 {
                     parts.add(entry.getValue() + " x" + n); //$NON-NLS-1$

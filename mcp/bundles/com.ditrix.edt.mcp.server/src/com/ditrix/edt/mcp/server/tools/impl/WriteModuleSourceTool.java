@@ -2264,15 +2264,15 @@ public class WriteModuleSourceTool implements IMcpTool
                 // The text planWrite read (local review of #999): the match and the "nothing would change" verdict
                 // are judged on ONE read, never on two reads another writer could save between.
                 String currentContent = currentText.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
-                BitSet supplied = new BitSet();
                 BslWholeWordReplace.Result replaced =
-                    BslWholeWordReplace.replace(currentContent, oldText, source, supplied);
+                    BslWholeWordReplace.replaceNormalized(currentContent, oldText, source,
+                        req.normalizeInvalidCharacters);
                 if (!replaced.replaced())
                 {
                     return new NewLinesResult(ToolResult.error(replaced.failureMessage()).toJson(), null);
                 }
                 NewLinesResult result =
-                    normalizedResult(replaced.newContent(), supplied, req.normalizeInvalidCharacters, replaced);
+                    normalizedResult(replaced.characters(), replaced);
                 if (currentContent.equals(result.characters.text()))
                 {
                     return new NewLinesResult(ToolResult.error("source equals oldSource once " //$NON-NLS-1$
@@ -2318,6 +2318,12 @@ public class WriteModuleSourceTool implements IMcpTool
         BslWholeWordReplace.Result replaceAll)
     {
         InvalidFileCharacters.Result characters = InvalidFileCharacters.normalizeSupplied(text, supplied, enabled);
+        return normalizedResult(characters, replaceAll);
+    }
+
+    private static NewLinesResult normalizedResult(InvalidFileCharacters.Result characters,
+        BslWholeWordReplace.Result replaceAll)
+    {
         List<String> lines = splitSourceLines(characters.text());
         NewLinesResult result = new NewLinesResult(null, lines, null, null, replaceAll);
         result.characters = characters;

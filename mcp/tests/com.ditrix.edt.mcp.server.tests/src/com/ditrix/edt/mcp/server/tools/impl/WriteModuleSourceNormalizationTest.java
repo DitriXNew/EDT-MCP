@@ -7,10 +7,16 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.BitSet;
 import java.util.List;
+import java.util.Map;
+
+import org.eclipse.core.resources.IFile;
 
 import org.junit.Test;
 
@@ -47,5 +53,89 @@ public class WriteModuleSourceNormalizationTest
     {
         assertTrue(BslSyntaxChecker.check(List.of("Function Double(Quantity) Export", //$NON-NLS-1$
             "    Return Quantity * ;", "EndFunction")).isValid()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** Invoke the actual read-only planner without entering SWT/OSGi's execute path. */
+    private static Object plan(Map<String, String> params, String current) throws Exception
+    {
+        Class<?> request = Class.forName(WriteModuleSourceTool.class.getName() + "$WriteRequest"); //$NON-NLS-1$
+        Method from = request.getDeclaredMethod("from", Map.class); //$NON-NLS-1$
+        from.setAccessible(true);
+        Method compute = WriteModuleSourceTool.class.getDeclaredMethod("computeNewLines", request, //$NON-NLS-1$
+            IFile.class, boolean.class, List.class, String.class);
+        compute.setAccessible(true);
+        return compute.invoke(new WriteModuleSourceTool(), from.invoke(null, params), null, false,
+            WriteModuleSourceTool.splitSourceLines(current), current);
+    }
+
+    private static Object field(Object result, String name) throws Exception
+    {
+        Field field = result.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(result);
+    }
+
+    @Test
+    public void theActualReplaceAllPlannerAcceptsTheReviewExpansion() throws Exception
+    {
+        String source = "Y" + "\u00ad".repeat(499999); //$NON-NLS-1$ //$NON-NLS-2$
+        Object result = plan(Map.of("mode", "replaceAll", //$NON-NLS-1$ //$NON-NLS-2$
+            "oldSource", "X", "source", source), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "// X\n".repeat(21)); //$NON-NLS-1$
+        assertNull(field(result, "error")); //$NON-NLS-1$
+        assertEquals(java.util.Collections.nCopies(21, "// Y"), field(result, "newLines")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void everyPlanningModeReportsEmittedLinesAfterSoftHyphenRemoval() throws Exception
+    {
+        String source = "Procedure Anchor()\n//before\r\u00ad\nA = \"\u00a0\";\nEndProcedure\n"; //$NON-NLS-1$
+        String current = "Procedure Anchor()\nEndProcedure\n"; //$NON-NLS-1$
+        String[] modes = { "replace", "append", "replaceMethod", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "insertBefore", "insertAfter" }; //$NON-NLS-1$ //$NON-NLS-2$
+        int[] expected = { 3, 5, 3, 3, 6 };
+        for (int i = 0; i < modes.length; i++)
+        {
+            boolean insert = modes[i].startsWith("insert"); //$NON-NLS-1$
+            String incoming = insert ? source.replace("Anchor", "Incoming") : source; //$NON-NLS-1$ //$NON-NLS-2$
+            Object result = plan(Map.of("mode", modes[i], "source", incoming, //$NON-NLS-1$ //$NON-NLS-2$
+                "methodName", "Anchor"), current); //$NON-NLS-1$ //$NON-NLS-2$
+            assertNull(modes[i], field(result, "error")); //$NON-NLS-1$
+            InvalidFileCharacters.Result report =
+                (InvalidFileCharacters.Result) field(result, "characters"); //$NON-NLS-1$
+            assertEquals(modes[i], List.of(expected[i]), report.keptLines());
+        }
+        Object searched = plan(Map.of("mode", "searchReplace", //$NON-NLS-1$ //$NON-NLS-2$
+            "oldSource", "EndProcedure", //$NON-NLS-1$ //$NON-NLS-2$
+            "source", "//before\r\u00ad\nA = \"\u00a0\";\nEndProcedure"), current); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(field(searched, "error")); //$NON-NLS-1$
+        InvalidFileCharacters.Result report =
+            (InvalidFileCharacters.Result) field(searched, "characters"); //$NON-NLS-1$
+        assertEquals(List.of(3), report.keptLines());
+    }
+
+    @Test
+    public void equalRawEnDashesAreRefusedOnlyForAFinalContextualNoOp() throws Exception
+    {
+        Map<String, String> params = Map.of("mode", "replaceAll", //$NON-NLS-1$ //$NON-NLS-2$
+            "oldSource", "\u2013", "source", "\u2013"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        Object mixed = plan(params, "A = 1 \u2013 2; T = \"\u2013\";\n"); //$NON-NLS-1$
+        assertNull(field(mixed, "error")); //$NON-NLS-1$
+        assertEquals(List.of("A = 1 - 2; T = \"\u2013\";"), field(mixed, "newLines")); //$NON-NLS-1$ //$NON-NLS-2$
+        Object literalOnly = plan(params, "T = \"\u2013\";\n"); //$NON-NLS-1$
+        String refusal = (String) field(literalOnly, "error"); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("nothing to replace")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theGuideDescribesContextualNoOpsInsteadOfRefusingRawEquality() throws Exception
+    {
+        try (java.io.InputStream guide = getClass().getResourceAsStream("/guides/write_module_source.md")) //$NON-NLS-1$
+        {
+            String text = new String(guide.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(text.contains("Equal raw `oldSource` and `source` are allowed")); //$NON-NLS-1$
+            assertTrue(text.contains("final contextual result is unchanged")); //$NON-NLS-1$
+            assertFalse(text.contains("`oldSource` equal to `source` is refused")); //$NON-NLS-1$
+        }
     }
 }

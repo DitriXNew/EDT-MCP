@@ -136,4 +136,42 @@ public class InvalidFileCharactersContextTest
         assertEquals("EN DASH (U+2013) x1", result.summary()); //$NON-NLS-1$
         assertEquals("EN DASH (U+2013) x1", result.keptSummary()); //$NON-NLS-1$
     }
+
+    @Test
+    public void nbspBeforeAnInterposedCommentDoesNotProtectLaterComments()
+    {
+        InvalidFileCharacters.Result result = all("T = \"a\n\u00a0// \u2014\n|b\"; // \u2014", true); //$NON-NLS-1$
+        assertEquals("T = \"a\n // -\n|b\"; // -", result.text()); //$NON-NLS-1$
+        assertEquals("EM DASH (U+2014) x2, NO-BREAK SPACE (U+00A0) x1", result.summary()); //$NON-NLS-1$
+        assertNull(result.keptSummary());
+    }
+
+    @Test
+    public void nbspBlankLinesAndContinuationIndentationAreOutsideStringData()
+    {
+        InvalidFileCharacters.Result result = all("T = \"a\n\u00a0\n\u00a0|\u00a0\"; // \u2014", true); //$NON-NLS-1$
+        assertEquals("T = \"a\n \n |\u00a0\"; // -", result.text()); //$NON-NLS-1$
+        assertEquals("EM DASH (U+2014) x1, NO-BREAK SPACE (U+00A0) x2", result.summary()); //$NON-NLS-1$
+        assertEquals("NO-BREAK SPACE (U+00A0) x1", result.keptSummary()); //$NON-NLS-1$
+        assertEquals(List.of(3), result.keptLines());
+    }
+
+    @Test
+    public void retainedLinesCountCrlfFormedByRemovingSoftHyphens()
+    {
+        InvalidFileCharacters.Result result = all("//before\r\u00ad\nA = \"\u00a0\";\n", true); //$NON-NLS-1$
+        assertEquals("//before\r\nA = \"\u00a0\";\n", result.text()); //$NON-NLS-1$
+        assertEquals(List.of(2), result.keptLines());
+        assertEquals(List.of(9), result.shiftLines(7).keptLines());
+    }
+
+    @Test
+    public void emittedLinesSpanSuppliedAndOriginalTextAndKeepRealEmptyLines()
+    {
+        String text = "//old\r\u00ad\nA = \"\u00a0\";\r\u00ad\n\nB = \"\u2014\";\rC = \"\u2013\";"; //$NON-NLS-1$
+        BitSet supplied = new BitSet();
+        supplied.set(6, text.length());
+        InvalidFileCharacters.Result result = InvalidFileCharacters.normalizeSupplied(text, supplied, true);
+        assertEquals(List.of(2, 4, 5), result.keptLines());
+    }
 }
