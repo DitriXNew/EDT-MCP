@@ -36,4 +36,24 @@ public final class CommandInterfaceTestSections
         return new CommandInterfaceSection("Subsystem.Sales", "Subsystem.Sales.CommandInterface", //$NON-NLS-1$ //$NON-NLS-2$
             Arrays.asList(important, ordinary));
     }
+    /** @return a main section with Print present or available as a resolved model candidate */
+    public static CommandInterfaceSection mainSection(boolean present)
+    {
+        Group group = new Group("ActionsPanelTools", null, Panel.ACTIONS, false, new Object(), false); //$NON-NLS-1$
+        Item item = new Item("CommonCommand.Print", null, new Object(), //$NON-NLS-1$
+            new Visibility(true, Collections.emptyMap()), false, false, true);
+        CommandInterfaceSection section = new CommandInterfaceSection("Configuration", //$NON-NLS-1$
+            "Configuration.MainSectionCommandInterface", Collections.singletonList(group)); //$NON-NLS-1$
+        if (present)
+        {
+            group.items.add(item);
+        }
+        else
+        {
+            section.mainSectionCandidates.put(item, group);
+        }
+        section.defaultGroups.put(item, group);
+        return section;
+    }
+
 }

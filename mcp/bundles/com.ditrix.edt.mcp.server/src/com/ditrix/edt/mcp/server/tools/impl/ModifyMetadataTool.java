@@ -327,6 +327,8 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         + "\"role\":{\"type\":\"string\"}," //$NON-NLS-1$
         + "\"visible\":{\"type\":[\"boolean\",\"string\",\"null\"],\"enum\":[true,false,\"default\"]}}," //$NON-NLS-1$
         + "\"required\":[\"role\",\"visible\"],\"additionalProperties\":false}}," //$NON-NLS-1$
+        + "\"mainSection\":{\"type\":\"string\",\"enum\":[\"add\",\"remove\"]," //$NON-NLS-1$
+        + "\"description\":\"Main section only: add or remove stored placement/overrides.\"}," //$NON-NLS-1$
         + "\"group\":{\"type\":\"string\"},\"after\":{\"type\":\"string\"},\"before\":{\"type\":\"string\"}}," //$NON-NLS-1$
         + "\"required\":[\"command\"],\"additionalProperties\":false}}"; //$NON-NLS-1$
 
@@ -496,7 +498,8 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                 + "reference list, no per-entry flag) reports {added, removed}") //$NON-NLS-1$
             .objectProperty(KEY_COMMANDS, "For a command-interface change: how many commands changed " //$NON-NLS-1$
                 + "visibility / group, and how many groups got an explicit order {visibility, placement, " //$NON-NLS-1$
-                + "order}; all zero for 'unchanged', and also given by the error of a committed write whose " //$NON-NLS-1$
+                + "order, mainSection?}; mainSection counts requested membership changes. All zero for " //$NON-NLS-1$
+                + "'unchanged'; also given by a committed write whose " //$NON-NLS-1$
                 + "read-back failed (mutationCommitted)") //$NON-NLS-1$
             .objectProperty(KEY_STORED, "For a command-interface change: what the section now stores - " //$NON-NLS-1$
                 + "{commands: {<command>: {visible: 'default' | {common, roles}, group: 'default' | " //$NON-NLS-1$
@@ -1883,6 +1886,12 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                 return ToolResult.error("commands[" + i + "] must be an object {command, visible?, roles?, " //$NON-NLS-1$ //$NON-NLS-2$
                     + "group?, after? | before?}, got " + entry + ".").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
             }
+            String invalid = CommandInterfaceSection.validateMainSectionEntry(entry.getAsJsonObject(),
+                "commands[" + i + "]"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (invalid != null)
+            {
+                return ToolResult.error(invalid).toJson();
+            }
             into.add(entry.getAsJsonObject());
         }
         return null;
@@ -1964,6 +1973,10 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         counts.addProperty("visibility", plan.visibility().size()); //$NON-NLS-1$
         counts.addProperty("placement", plan.placement().size()); //$NON-NLS-1$
         counts.addProperty("order", plan.order().size()); //$NON-NLS-1$
+        if (plan.hasMainSectionRequests())
+        {
+            counts.addProperty("mainSection", plan.mainSection().size()); //$NON-NLS-1$
+        }
         result.put("fqn", canonicalFqn) //$NON-NLS-1$
             .put(KEY_COMMANDS, counts)
             .put(KEY_PERSISTED, persisted);

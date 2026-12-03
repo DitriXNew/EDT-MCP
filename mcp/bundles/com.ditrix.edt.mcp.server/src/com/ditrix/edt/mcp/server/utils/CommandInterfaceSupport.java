@@ -40,7 +40,8 @@ import com._1c.g5.v8.dt.cmi.model.deriveddata.CustomCommandItemGroup;
 import com._1c.g5.v8.dt.cmi.model.deriveddata.NavigationPanel;
 import com._1c.g5.v8.dt.cmi.model.deriveddata.SubsystemCommandInterface;
 import com._1c.g5.v8.dt.cmi.model.deriveddata.UnresolvedCommand;
-import com._1c.g5.v8.dt.cmi.tasks.SetCommandOrderTask;
+import com._1c.g5.v8.dt.cmi.model.util.CmiModelUtil;
+import com._1c.g5.v8.dt.cmi.model.util.CommandInterfaceUtil;
 import com._1c.g5.v8.dt.cmi.tasks.SetCommandPlacementTask;
 import com._1c.g5.v8.dt.cmi.tasks.SetCommandVisibilityTask;
 import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
@@ -51,6 +52,7 @@ import com._1c.g5.v8.dt.md.extension.IMdAdoptedPropertyAccess;
 import com._1c.g5.v8.dt.md.extension.IMdPropertyTypeProvider;
 import com._1c.g5.v8.dt.mcore.Command;
 import com._1c.g5.v8.dt.mcore.CommandGroup;
+import com._1c.g5.v8.dt.mcore.CommandGroupCategory;
 import com._1c.g5.v8.dt.mcore.StandardCommandGroup;
 import com._1c.g5.v8.dt.metadata.mdclass.AdjustableBoolean;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
@@ -59,11 +61,13 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
 import com._1c.g5.v8.dt.metadata.mdclass.StandardCommand;
+import com._1c.g5.v8.dt.metadata.mdclass.StandardCommandSource;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyType;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver.MetadataNode;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Group;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Item;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Panel;
@@ -78,8 +82,8 @@ import com.google.gson.JsonPrimitive;
 
 /**
  * Reads and edits a section's command interface through EDT's own model: the effective state comes
- * from the platform-computed command interface, and every change runs the platform's customization
- * tasks - the ones the command interface editor runs - inside one BM write transaction.
+ * from the platform-computed command interface. Customization tasks and exported-model fragment
+ * edits run inside one BM write transaction.
  */
 public final class CommandInterfaceSupport
 {
@@ -469,8 +473,135 @@ public final class CommandInterfaceSupport
                 + "few seconds, once list_projects reports the project ready."); //$NON-NLS-1$
         }
         SectionOwnership ownership = classify(address, config, subsystem);
-        return new Snapshot(buildSection(container, address), null, ownership,
+        CommandInterfaceSection section = buildSection(container, address);
+        if (address.kind() == CommandInterfaceAddress.Kind.MAIN_SECTION)
+        {
+            prepareMainSection(section, config, storedInTx(tx, address));
+        }
+        return new Snapshot(section, null, ownership,
             ownership == SectionOwnership.ADOPTED ? stateName(ownerOf(config, subsystem, address), address) : null);
+    }
+
+    /** Captures stored placement independently of derived's group-customized flag. In the caller's read/write. */
+    static void prepareMainSection(CommandInterfaceSection section, Configuration config, CommandInterface stored)
+    {
+        section.managedMainSection = config.getSubsystems().stream().anyMatch(Subsystem::isIncludeInCommandInterface);
+        for (Group group : section.groups())
+        {
+            for (Item item : group.items())
+            {
+                if (!item.resolved)
+                {
+                    continue;
+                }
+                Command command = (Command)item.handle();
+                section.defaultGroups.put(item, section.findGroup(groupName(defaultGroup(command))));
+                section.defaultVisibility.put(item, visibilityOf(CmiModelUtil.getDefaultCommandVisible(command)));
+                if (effectivePlacement(stored, command) != null)
+                {
+                    section.mainSectionPlacements.add(item);
+                }
+            }
+        }
+    }
+
+    /** Resolves only requested missing candidates through this project's metadata, never through another project. */
+    static void addMainSectionCandidates(CommandInterfaceSection section, Configuration config,
+        List<JsonObject> entries)
+    {
+        addMainSectionCandidates(section, config, entries, null);
+    }
+
+    private static void addMainSectionCandidates(CommandInterfaceSection section, Configuration config,
+        List<JsonObject> entries, CommandInterface stored)
+    {
+        if (entries == null)
+        {
+            return;
+        }
+        for (JsonObject entry : entries)
+        {
+            if (entry == null || !entry.has(CommandInterfaceSection.KEY_MAIN_SECTION))
+            {
+                continue;
+            }
+            String ref = CommandInterfaceSection.stringValue(entry, CommandInterfaceSection.KEY_COMMAND);
+            if (section.findItem(ref) != null)
+            {
+                continue;
+            }
+            Command command = resolveMainSectionCommand(config, ref);
+            String[] names = command instanceof MdObject
+                ? new String[] { MetadataNodeResolver.resolvableAddressOf((MdObject)command), null }
+                : commandNames(command);
+            if (names == null || names[0] == null
+                || section.mainSectionCandidates.keySet().stream().anyMatch(i -> i.fqn.equals(names[0])))
+            {
+                continue;
+            }
+            CommandGroup modelGroup = defaultGroup(command);
+            CommandGroupCategory category = CmiModelUtil.getCommandGroupCategory(modelGroup);
+            if (modelGroup == null || modelGroup.eIsProxy()
+                || category != CommandGroupCategory.NAVIGATION_PANEL && category != CommandGroupCategory.ACTIONS_PANEL)
+            {
+                continue; // form-panel commands and unresolved groups are not section candidates
+            }
+            Group group = section.findGroup(groupName(modelGroup));
+            if (group == null)
+            {
+                boolean custom = modelGroup instanceof com._1c.g5.v8.dt.metadata.mdclass.CommandGroup;
+                group = new Group(groupName(modelGroup), null,
+                    category == CommandGroupCategory.NAVIGATION_PANEL ? Panel.NAVIGATION : Panel.ACTIONS,
+                    custom, modelGroup, false);
+                section.addCandidateGroup(group);
+            }
+            AdjustableBoolean visible = storedVisible(stored, command);
+            Visibility natural = visibilityOf(CmiModelUtil.getDefaultCommandVisible(command));
+            Item item = new Item(names[0], names[1], command,
+                visible == null ? natural : visibilityOf(visible), visible != null, false, true,
+                ownedByExtension(command));
+            if (effectivePlacement(stored, command) != null)
+            {
+                section.mainSectionPlacements.add(item);
+            }
+            section.mainSectionCandidates.put(item, group);
+            section.defaultGroups.put(item, group);
+            section.defaultVisibility.put(item, natural);
+        }
+    }
+
+    static Command resolveMainSectionCommand(Configuration config, String ref)
+    {
+        String canonical = CommandInterfaceSection.normalizeCommandFqn(ref);
+        if (canonical == null)
+        {
+            return null;
+        }
+        int standard = canonical.lastIndexOf(STANDARD_COMMAND_INFIX);
+        if (standard > 0)
+        {
+            MetadataNode node = MetadataNodeResolver.resolveExisting(config, canonical.substring(0, standard));
+            if (node != null && node.object instanceof StandardCommandSource)
+            {
+                String name = canonical.substring(standard + STANDARD_COMMAND_INFIX.length());
+                for (StandardCommand command : ((StandardCommandSource)node.object).getStandardCommands())
+                {
+                    if (name.equalsIgnoreCase(command.getName()) || name.equalsIgnoreCase(command.getNameRu()))
+                    {
+                        return command.eIsProxy() ? null : command;
+                    }
+                }
+            }
+            return null;
+        }
+        MetadataNode node = MetadataNodeResolver.resolveExisting(config, canonical);
+        return node != null && node.object instanceof Command && !node.object.eIsProxy()
+            ? (Command)node.object : null;
+    }
+
+    private static CommandGroup defaultGroup(Command command)
+    {
+        return CommandInterfaceUtil.getRealCommandGroup(CmiModelUtil.getDefaultCommandGroup(command));
     }
 
     private static EObject ownerOf(Configuration config, Subsystem subsystem, CommandInterfaceAddress address)
@@ -926,6 +1057,10 @@ public final class CommandInterfaceSupport
             return CommandInterfaceSection.failed(snapshot.error);
         }
         Configuration config = (Configuration)tx.getTopObjectByFqn(CONFIGURATION_FQN);
+        if (address.kind() == CommandInterfaceAddress.Kind.MAIN_SECTION)
+        {
+            addMainSectionCandidates(snapshot.section, config, entries, storedInTx(tx, address));
+        }
         if (snapshot.ownership != SectionOwnership.ADOPTED)
         {
             return snapshot.section.plan(entries, ref -> canonicalRole(config, ref));
@@ -981,7 +1116,7 @@ public final class CommandInterfaceSupport
         String hint = address.kind() == CommandInterfaceAddress.Kind.MAIN_SECTION
             ? "In an extension, the main section lists the commands of all the extension's objects only while " //$NON-NLS-1$
                 + "the extension has no subsystem included in the command interface; with one, it lists only " //$NON-NLS-1$
-                + "commands added to it explicitly, and adding a command to the main section is not supported." //$NON-NLS-1$
+                + "commands with stored placement. Use mainSection:'add' to add an own command." //$NON-NLS-1$
             : "In an extension a section lists only the extension's objects: add the object to the section's " //$NON-NLS-1$
                 + "content in this project first (modify_metadata content)."; //$NON-NLS-1$
         return Policy.extensionChanges(address.canonicalFqn(), hint);
@@ -1133,6 +1268,27 @@ public final class CommandInterfaceSupport
         Target target = commandInterfaceInTx(tx, config, address);
         String writtenFqn = exportFqn(target.fqn, "its command interface", address.canonicalFqn()); //$NON-NLS-1$
         CommandInterface commandInterface = target.commandInterface;
+        applyCustomizations(tx, pm, config, commandInterface, plan);
+        return new Applied(writtenFqn, step);
+    }
+
+    /** Membership must precede setters; order must follow placement, which edits order fragments itself. */
+    static void applyCustomizations(IBmTransaction tx, IProgressMonitor pm, Configuration config,
+        CommandInterface commandInterface, Plan plan)
+    {
+        // Native setters select the first match; leave only EDT's last effective fragment for each key.
+        CommandInterfaceFragments.normalize(commandInterface);
+        for (Item item : plan.removed)
+        {
+            CommandInterfaceMainSectionAddition.remove(commandInterface, (Command)item.handle());
+        }
+        for (Map.Entry<Item, Boolean> entry : plan.mainSection().entrySet())
+        {
+            if (entry.getValue())
+            {
+                CommandInterfaceMainSectionAddition.add(commandInterface, (Command)entry.getKey().handle());
+            }
+        }
         for (Map.Entry<Item, Visibility> e : plan.visibility().entrySet())
         {
             SetCommandVisibilityTask.create(commandInterface, (Command)e.getKey().handle(),
@@ -1141,20 +1297,30 @@ public final class CommandInterfaceSupport
         }
         for (Map.Entry<Item, Group> e : plan.placement().entrySet())
         {
-            SetCommandPlacementTask.create(commandInterface, (Command)e.getKey().handle(),
-                (CommandGroup)e.getValue().handle()).execute(tx, pm);
+            Command command = customizationObject(tx, (Command)e.getKey().handle());
+            CommandGroup group = customizationObject(tx, (CommandGroup)e.getValue().handle());
+            // The native task only clears the first placement/order, so normalize every old occurrence first.
+            CommandInterfaceMainSectionAddition.clearPlacement(commandInterface, command);
+            SetCommandPlacementTask.create(commandInterface, command, group).execute(tx, pm);
+            CommandInterfaceMainSectionAddition.appendOrder(commandInterface, command, group);
         }
         for (Map.Entry<Group, List<Item>> e : plan.order().entrySet())
         {
             List<Command> commands = new ArrayList<>();
             for (Item item : e.getValue())
             {
-                commands.add((Command)item.handle());
+                commands.add(customizationObject(tx, (Command)item.handle()));
             }
-            SetCommandOrderTask.create(commandInterface, (CommandGroup)e.getKey().handle(), commands)
-                .execute(tx, pm);
+            CommandInterfaceMainSectionAddition.setOrder(commandInterface,
+                customizationObject(tx, (CommandGroup)e.getKey().handle()), commands);
         }
-        return new Applied(writtenFqn, step);
+    }
+
+    private static <T extends EObject> T customizationObject(IBmTransaction tx, T object)
+    {
+        // Match BasicCICustomizationTask: standard groups and transient commands may have no BM namespace.
+        return object instanceof IBmObject && ((IBmObject)object).bmGetEngine() != null
+            ? tx.toTransactionObject(object) : object;
     }
 
     /**
@@ -1266,6 +1432,16 @@ public final class CommandInterfaceSupport
      */
     static String staleReason(CommandInterface stored, Plan plan)
     {
+        for (Item item : plan.mainSectionAsked)
+        {
+            CommandsPlacementFragment placement = effectivePlacement(stored, (Command)item.handle());
+            if (item.derived == null && placement != null
+                || item.derived != null && plan.section.managedMainSection && placement == null
+                || !placementAgrees(stored, item.derived))
+            {
+                return staleView("the main-section placement of " + item.fqn()); //$NON-NLS-1$
+            }
+        }
         for (Group group : plan.order().keySet())
         {
             String reason = staleOrder(stored, plan, group);
@@ -1336,7 +1512,7 @@ public final class CommandInterfaceSupport
         // A command the stored section places here must not be shown in another group.
         if (stored != null && stored.getCommandsPlacement() != null)
         {
-            for (CommandsPlacementFragment fragment : stored.getCommandsPlacement().getPlacementFragments())
+            for (CommandsPlacementFragment fragment : CommandInterfaceFragments.placements(stored))
             {
                 if (!sameGroup(fragment.getGroup(), derived.getCommandGroup()))
                 {
@@ -1409,15 +1585,14 @@ public final class CommandInterfaceSupport
     }
 
     /**
-     * The fragment that decides where a command sits: EDT applies the fragments in stored order, each
-     * moving the command into its group, so the last one listing it wins.
+     * EDT keeps the last fragment per group, then the last effective fragment naming a command wins.
      */
     private static CommandsPlacementFragment effectivePlacement(CommandInterface stored, Command command)
     {
         CommandsPlacementFragment effective = null;
         if (stored != null && stored.getCommandsPlacement() != null)
         {
-            for (CommandsPlacementFragment fragment : stored.getCommandsPlacement().getPlacementFragments())
+            for (CommandsPlacementFragment fragment : CommandInterfaceFragments.placements(stored))
             {
                 if (containsObject(fragment.getCommands(), command))
                 {
@@ -1439,7 +1614,7 @@ public final class CommandInterfaceSupport
         Command command = storedCommand(item);
         if (stored != null && stored.getCommandsVisibility() != null)
         {
-            for (CommandsVisibilityFragment fragment : stored.getCommandsVisibility().getVisibilityFragments())
+            for (CommandsVisibilityFragment fragment : CommandInterfaceFragments.visibility(stored))
             {
                 if (sameObject(fragment.getCommand(), command))
                 {
@@ -1453,17 +1628,18 @@ public final class CommandInterfaceSupport
 
     private static CommandsOrderFragment orderFragment(CommandInterface stored, CommandGroup group)
     {
+        CommandsOrderFragment effective = null;
         if (stored != null && stored.getCommandsOrder() != null)
         {
-            for (CommandsOrderFragment fragment : stored.getCommandsOrder().getOrderFragments())
+            for (CommandsOrderFragment fragment : CommandInterfaceFragments.orders(stored))
             {
                 if (sameGroup(fragment.getGroup(), group))
                 {
-                    return fragment;
+                    effective = fragment; // EDT keeps the last processed fragment as the group's order copy.
                 }
             }
         }
-        return null;
+        return effective;
     }
 
     private static boolean sameCommands(CommandsOrderFragment a, CommandsOrderFragment b)
@@ -1651,8 +1827,7 @@ public final class CommandInterfaceSupport
     {
         if (commandInterface != null && commandInterface.getCommandsVisibility() != null)
         {
-            for (CommandsVisibilityFragment fragment : commandInterface.getCommandsVisibility()
-                .getVisibilityFragments())
+            for (CommandsVisibilityFragment fragment : CommandInterfaceFragments.visibility(commandInterface))
             {
                 if (sameObject(fragment.getCommand(), command))
                 {
@@ -1705,8 +1880,7 @@ public final class CommandInterfaceSupport
     {
         if (commandInterface != null && commandInterface.getCommandsVisibility() != null)
         {
-            for (CommandsVisibilityFragment fragment : commandInterface.getCommandsVisibility()
-                .getVisibilityFragments())
+            for (CommandsVisibilityFragment fragment : CommandInterfaceFragments.visibility(commandInterface))
             {
                 if (command.equals(nameOf(fragment.getCommand())))
                 {
@@ -1730,8 +1904,7 @@ public final class CommandInterfaceSupport
     {
         if (commandInterface != null && commandInterface.getCommandsPlacement() != null)
         {
-            for (CommandsPlacementFragment fragment : commandInterface.getCommandsPlacement()
-                .getPlacementFragments())
+            for (CommandsPlacementFragment fragment : CommandInterfaceFragments.placements(commandInterface))
             {
                 for (Command c : fragment.getCommands())
                 {
@@ -1751,7 +1924,7 @@ public final class CommandInterfaceSupport
         JsonArray order = new JsonArray();
         if (commandInterface != null && commandInterface.getCommandsOrder() != null)
         {
-            for (CommandsOrderFragment fragment : commandInterface.getCommandsOrder().getOrderFragments())
+            for (CommandsOrderFragment fragment : CommandInterfaceFragments.orders(commandInterface))
             {
                 if (groupId.equals(groupName(fragment.getGroup())))
                 {

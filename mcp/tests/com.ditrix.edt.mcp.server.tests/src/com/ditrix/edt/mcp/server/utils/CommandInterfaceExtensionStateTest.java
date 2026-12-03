@@ -304,4 +304,37 @@ public class CommandInterfaceExtensionStateTest
         assertFalse(result.stateWrite);
         verifyZeroInteractions(access);
     }
+    @Test
+    public void testMainSectionAdditionUsesTheRootStateGate()
+    {
+        Configuration root = MdClassFactory.eINSTANCE.createConfiguration();
+        root.setObjectBelonging(ObjectBelonging.ADOPTED);
+        root.setExtension(MdClassExtensionFactory.eINSTANCE.createConfigurationExtension());
+        EReference feature = MdClassPackage.Literals.CONFIGURATION__MAIN_SECTION_COMMAND_INTERFACE;
+        String main = "Configuration.MainSectionCommandInterface"; //$NON-NLS-1$
+        CommandInterfaceSection.Group group = new CommandInterfaceSection.Group("ActionsPanelTools", null, //$NON-NLS-1$
+            CommandInterfaceSection.Panel.ACTIONS, false, new Object(), false);
+        CommandInterfaceSection.Item candidate = new CommandInterfaceSection.Item(
+            "CommonCommand.Mine", null, //$NON-NLS-1$
+            new Object(), new CommandInterfaceSection.Visibility(true, Collections.emptyMap()), false, false, true);
+        CommandInterfaceSection section = new CommandInterfaceSection("Configuration", main, //$NON-NLS-1$
+            Collections.singletonList(group));
+        section.mainSectionCandidates.put(candidate, group);
+        section.defaultGroups.put(candidate, group);
+        JsonObject entry = JsonParser.parseString(
+            "{command:'CommonCommand.Mine', mainSection:'add'}").getAsJsonObject(); //$NON-NLS-1$
+        PlanResult plan = section.plan(Collections.singletonList(entry), ref -> null);
+        assertNull(plan.error, plan.error);
+        when(access.hasPropertyState(root, feature, MdPropertyState.NONE)).thenReturn(true);
+        assertEquals(AdoptedModuleState.Verdict.Kind.SWITCH,
+            AdoptedModuleState.decide(root, feature, access).kind);
+        assertTrue(CommandInterfaceSupport.adoptedPlanResult(plan, root, feature, ext, main).needsWrite());
+        when(access.hasPropertyState(root, feature, MdPropertyState.NONE)).thenReturn(false);
+        when(access.hasPropertyState(root, feature, MdPropertyState.CHECKED)).thenReturn(true);
+        PlanResult refused = CommandInterfaceSupport.adoptedPlanResult(plan, root, feature, ext, main);
+        assertTrue(refused.error, refused.error.contains("Checked")); //$NON-NLS-1$
+        assertNull(refused.plan);
+        verify(access, never()).setPropertyState(any(), any(), any());
+    }
+
 }

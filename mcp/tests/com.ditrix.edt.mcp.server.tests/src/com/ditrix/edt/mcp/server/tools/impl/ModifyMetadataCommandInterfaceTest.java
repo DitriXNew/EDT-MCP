@@ -47,6 +47,47 @@ public class ModifyMetadataCommandInterfaceTest
     private static final String[] STATE_MEMBERS = { "extensionState", "stateSwitched" }; //$NON-NLS-1$ //$NON-NLS-2$
 
     @Test
+    public void testMainSectionSchemaAndPayloadValidation()
+    {
+        JsonObject commands = JsonParser.parseString(new ModifyMetadataTool().getInputSchema()).getAsJsonObject()
+            .getAsJsonObject("properties").getAsJsonObject("commands"); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject field = commands.getAsJsonObject("items").getAsJsonObject("properties") //$NON-NLS-1$ //$NON-NLS-2$
+            .getAsJsonObject("mainSection"); //$NON-NLS-1$
+        assertEquals(JsonParser.parseString("['add','remove']"), field.get("enum")); //$NON-NLS-1$ //$NON-NLS-2$
+        List<JsonObject> entries = new ArrayList<>();
+        String refused = ModifyMetadataTool.parseCommandsArg(Map.of("commands", //$NON-NLS-1$
+            "[{command:'CommonCommand.Print', mainSection:'replace'}]"), entries); //$NON-NLS-1$
+        assertTrue(refused, refused.contains("replace")); //$NON-NLS-1$
+        assertTrue(refused, refused.contains("'add' or 'remove'")); //$NON-NLS-1$
+        assertTrue(entries.isEmpty());
+    }
+
+    @Test
+    public void testMainSectionCounterIncludesAnUnchangedAddAndLeavesOldResponsesAlone()
+    {
+        for (boolean present : new boolean[] { false, true })
+        {
+            List<JsonObject> entries = new ArrayList<>();
+            assertNull(ModifyMetadataTool.parseCommandsArg(Map.of("commands", //$NON-NLS-1$
+                "[{command:'CommonCommand.Print', mainSection:'add'}]"), entries)); //$NON-NLS-1$
+            CommandInterfaceSupport.EditResult edit = new CommandInterfaceSupport.EditResult();
+            edit.plan = CommandInterfaceTestSections.mainSection(present).plan(entries, ref -> null).plan;
+            JsonObject result = JsonParser.parseString(ModifyMetadataTool.buildCommandInterfaceResult(
+                "Configuration.MainSectionCommandInterface", edit, !present)).getAsJsonObject(); //$NON-NLS-1$
+            assertEquals(present ? 0 : 1,
+                result.getAsJsonObject("commands").get("mainSection").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(present ? "unchanged" : "modified", //$NON-NLS-1$ //$NON-NLS-2$
+                result.get("action").getAsString()); //$NON-NLS-1$
+        }
+        CommandInterfaceSupport.EditResult edit = new CommandInterfaceSupport.EditResult();
+        edit.plan = plan("[{command:'CommonCommand.Print', visible:false}]"); //$NON-NLS-1$
+        JsonObject old = JsonParser.parseString(ModifyMetadataTool.buildCommandInterfaceResult(SECTION, edit, true))
+            .getAsJsonObject();
+        assertEquals(JsonParser.parseString("{visibility:1, placement:0, order:0}"), //$NON-NLS-1$
+            old.get("commands")); //$NON-NLS-1$
+    }
+
+    @Test
     public void testSchemaDeclaresCommandsAsAnOptionalPayload()
     {
         JsonObject schema = JsonParser.parseString(new ModifyMetadataTool().getInputSchema()).getAsJsonObject();

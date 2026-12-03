@@ -8,8 +8,10 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Arrays;
 import java.util.List;
 
@@ -104,6 +106,31 @@ public class CommandInterfaceStaleViewTest
         storeOrder(stored, toolsGroup, archive, print, export);
 
         assertNull(CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+    }
+
+    @Test
+    public void testAViewMatchingTheLastOrderFragmentIsWritten()
+    {
+        items(derivedTools, archive, print, export);
+        viewOrder(derivedTools, archive, print, export);
+        CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
+        storeOrder(stored, toolsGroup, print, export, archive);
+        storeOrder(stored, toolsGroup, archive, print, export);
+
+        assertNull(CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+    }
+
+    @Test
+    public void testAViewMatchingOnlyTheFirstOrderFragmentIsRefused()
+    {
+        items(derivedTools, print, export, archive);
+        viewOrder(derivedTools, print, export, archive);
+        CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
+        storeOrder(stored, toolsGroup, print, export, archive);
+        storeOrder(stored, toolsGroup, archive, print, export);
+
+        assertEquals(staleView("the order of " + TOOLS), //$NON-NLS-1$
+            CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
     }
 
     @Test
@@ -326,6 +353,70 @@ public class CommandInterfaceStaleViewTest
     {
         assertEquals(false, CommandInterfaceSupport.sameObject(print, export));
         assertEquals(true, CommandInterfaceSupport.sameObject(print, print));
+    }
+
+    @Test
+    public void testManagedMainSectionAddCannotAcceptAVisibleRowAfterItsPlacementWasRemoved()
+    {
+        items(derivedTools, print);
+        CommandInterfaceSection main = new CommandInterfaceSection("Configuration", //$NON-NLS-1$
+            "Configuration.MainSectionCommandInterface", //$NON-NLS-1$
+            Collections.singletonList(sectionGroup(TOOLS, toolsGroup, derivedTools)));
+        JsonObject entry = JsonParser.parseString(
+            "{command:'CommonCommand.Print', mainSection:'add'}").getAsJsonObject(); //$NON-NLS-1$
+        Plan plan = main.plan(Collections.singletonList(entry), ref -> null).plan;
+        assertTrue(plan.isEmpty());
+        assertEquals(staleView("the main-section placement of " + PRINT), //$NON-NLS-1$
+            CommandInterfaceSupport.staleReason(null, plan));
+    }
+
+    @Test
+    public void testManagedMainSectionAddWaitsForAnAlreadyStoredCandidateToAppear()
+    {
+        Group group = sectionGroup(TOOLS, toolsGroup, derivedTools);
+        CommandInterfaceSection main = new CommandInterfaceSection("Configuration", //$NON-NLS-1$
+            "Configuration.MainSectionCommandInterface", Collections.singletonList(group)); //$NON-NLS-1$
+        Item candidate = new Item(PRINT, null, print, new CommandInterfaceSection.Visibility(true,
+            Collections.emptyMap()), false, false, true);
+        main.mainSectionCandidates.put(candidate, group);
+        main.defaultGroups.put(candidate, group);
+        JsonObject entry = JsonParser.parseString(
+            "{command:'CommonCommand.Print', mainSection:'add'}").getAsJsonObject(); //$NON-NLS-1$
+        Plan plan = main.plan(Collections.singletonList(entry), ref -> null).plan;
+        CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
+        storePlacement(stored, toolsGroup, print);
+        assertEquals(staleView("the main-section placement of " + PRINT), //$NON-NLS-1$
+            CommandInterfaceSupport.staleReason(stored, plan));
+    }
+
+    @Test
+    public void testAPlacementOverwrittenByTheLastGroupFragmentIsNotRequired()
+    {
+        items(derivedTools, print, export);
+        items(derivedOther, archive);
+        CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
+        storePlacement(stored, toolsGroup, archive);
+        storePlacement(stored, toolsGroup, print);
+
+        assertNull(CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+    }
+
+    @Test
+    public void testVisibilityGuardUsesTheLastFragmentInBothDirections()
+    {
+        CommandItem item = items(derivedTools, print, export).get(0);
+        item.setVisibility(visibility(false, null, false));
+        item.setVisibilityCustomized(true);
+        CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
+        storeVisibility(stored, print, visibility(true, null, false));
+        storeVisibility(stored, print, visibility(false, null, false));
+        Plan plan = plan("[{command:'CommonCommand.Print', visible:true}]"); //$NON-NLS-1$
+        assertNull(CommandInterfaceSupport.staleReason(stored, plan));
+
+        item.setVisibility(visibility(true, null, false));
+        plan = plan("[{command:'CommonCommand.Print', visible:false}]"); //$NON-NLS-1$
+        assertEquals(staleView("the visibility of " + PRINT), //$NON-NLS-1$
+            CommandInterfaceSupport.staleReason(stored, plan));
     }
 
     // ===== fixtures =================================================================================

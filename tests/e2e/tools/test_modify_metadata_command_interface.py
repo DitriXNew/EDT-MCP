@@ -23,6 +23,7 @@ reset: kind="write-metadata" -> reset_fixture()+reset_model() after each test.
 
 import re
 import time
+import xml.etree.ElementTree as ET
 
 from harness import (
     call,
@@ -33,12 +34,14 @@ from harness import (
     assert_tree_unchanged,
     tree_snapshot,
     poll_disk_contains_all,
+    read_fixture_file,
     split_markdown_row,
     wait_for_project_ready,
     e2e_test,
     restore_extension_fixture,
     E2ECallTimeout,
     PROJECT,
+    PROJECT_REL,
     TESTS_PROJECT,
     TESTS_PROJECT_REL,
 )
@@ -372,9 +375,9 @@ ADOPTED_MDO = "src/Subsystems/Subsystem/Subsystem.mdo"
 MAIN_SECTION = "Configuration.MainSectionCommandInterface"
 
 
-def _ext_read(fqn):
-    r = call("get_metadata_details", {"projectName": TESTS_PROJECT, "objectFqns": [fqn]})
-    assert_ok(r, "read %s in the extension" % fqn)
+def _ext_read(fqn, project=TESTS_PROJECT):
+    r = call("get_metadata_details", {"projectName": project, "objectFqns": [fqn]})
+    assert_ok(r, "read %s in %s" % (fqn, project))
     return r.text or ""
 
 
@@ -431,12 +434,12 @@ def test_command_interface_of_an_extension_own_subsystem():
         restore_extension_fixture("command interface of an extension's own subsystem")
 
 
-def _ext_poll(fqn, predicate, what, timeout=60):
-    """Re-read an extension's section until predicate(text) holds: EDT recomputes it asynchronously."""
+def _ext_poll(fqn, predicate, what, timeout=60, project=TESTS_PROJECT):
+    """Re-read a project section until predicate(text) holds: EDT recomputes it asynchronously."""
     deadline = time.time() + timeout
     text = ""
     while time.time() < deadline:
-        text = _ext_read(fqn)
+        text = _ext_read(fqn, project)
         if predicate(text):
             return text
         time.sleep(1.0)
@@ -544,22 +547,40 @@ def test_command_interface_of_the_extension_main_section_own_command():
 
 
 @e2e_test(tool="modify_metadata", kind="write-metadata")
-def test_command_interface_main_section_without_the_command_explains_why():
-    # With an adopted subsystem included in the command interface the main section lists only commands
-    # added to it explicitly, which this tool cannot do: the refusal says so, and nothing is written.
-    command = "CommonCommand.tests_E2ECiMainCmd2"
-    ctx = "refused main section command"
+def test_command_interface_main_section_add_refusals_write_nothing():
+    command = "CommonCommand.tests_E2ECiMainRefuse"
+    ctx = "main section membership refusals"
     try:
-        _ext_seed_adopted_section("tests_E2ECiMainCmd2")
-        before = tree_snapshot(fixture_rel=TESTS_PROJECT_REL)
-        err = assert_error(call("modify_metadata", {
-            "projectName": TESTS_PROJECT, "fqn": MAIN_SECTION,
-            "commands": [{"command": command, "visible": False}]}), "a command the main section does not list")
-        assert_error_quality(err, names=[command],
-                             suggests=["adding a command to the main section is not supported"],
-                             ctx="own command absent from the main section")
-        assert_tree_unchanged(before, "a refused main-section write must not touch the disk",
-                              fixture_rel=TESTS_PROJECT_REL)
+        _ext_seed_adopted_section("tests_E2ECiMainRefuse")
+        _ext_poll(ADOPTED_SECTION, lambda t: _row(_groups(t), command) is not None,
+                  "the command in the included adopted section")
+        _ext_poll(MAIN_SECTION, lambda t: _row(_groups(t), command) is None,
+                  "the command absent from the managed main section")
+        cases = [
+            (MAIN_SECTION, [{"command": "CommonCommand.tests_NoSuchMain1049", "mainSection": "add"}],
+             ["CommonCommand.tests_NoSuchMain1049"], ["resolved", "mainSection"]),
+            (MAIN_SECTION, [{"command": command, "visible": False}], [command], ["mainSection:'add'"]),
+            (MAIN_SECTION, [{"command": OPEN_LIST, "mainSection": "add"}],
+             ["Catalog.Catalog", "adopted from the base"], ["own commands"]),
+            (ADOPTED_SECTION, [{"command": command, "mainSection": "add"}],
+             ["mainSection", ADOPTED_SECTION], [MAIN_SECTION]),
+            (MAIN_SECTION, [{"command": command, "mainSection": "remove"}],
+             [command, "no stored main-section placement"], ["visible:false"]),
+            (MAIN_SECTION, [{"command": command, "mainSection": "replace"}],
+             ["mainSection", "replace"], ["'add', 'remove'"]),
+            (MAIN_SECTION, [{"command": command, "mainSection": "remove", "visible": False}],
+             ["mainSection", "remove"], ["pass only command"]),
+            (MAIN_SECTION, [{"command": command, "mainSection": "add", "before": OPEN_LIST}],
+             ["before", MAIN_SECTION], ["'visible', 'roles' or 'group'"]),
+            (MAIN_SECTION, [{"command": command, "mainSection": "add"},
+                            {"command": command, "group": "NoSuch1049Group"}],
+             ["NoSuch1049Group"], ["group"]),
+        ]
+        for fqn, commands, names, suggestions in cases:
+            before = tree_snapshot(fixture_rel=TESTS_PROJECT_REL)
+            err = assert_error(_ext_modify(commands, fqn), ctx)
+            assert_error_quality(err, names=names, suggests=suggestions, ctx=ctx)
+            assert_tree_unchanged(before, ctx, fixture_rel=TESTS_PROJECT_REL)
     except E2ECallTimeout:
         raise
     except BaseException:
@@ -643,3 +664,335 @@ def test_command_interface_own_subsystem_under_an_adopted_parent():
         raise
     else:
         restore_extension_fixture(ctx)
+
+
+# Closing #1049: real membership and order, independently verified in stored XML and derived reads.
+MAIN_CMI = "src/Configuration/MainSectionCommandInterface.cmi"
+TOOLS = "ActionsPanelTools"
+
+
+def _ext_modify(commands, fqn=MAIN_SECTION):
+    return call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": fqn, "commands": commands})
+
+
+def _cmi_commands(text, kind, group):
+    """Exact command sequence from one stored placement/order fragment of the named group."""
+    root = ET.fromstring(text)
+    fragments = root.findall("./commands%s/%sFragments" % (kind, kind.lower()))
+    matches = [f for f in fragments if f.findtext("group") == group]
+    assert len(matches) <= 1, "duplicate %s fragments for %s: %s" % (kind, group, text)
+    return [] if not matches else [c.text for c in matches[0].findall("commands")]
+
+
+def _cmi_visibility(text, command):
+    """Read the command's stored override; EMF omits false boolean defaults, never the visible child."""
+    fragments = ET.fromstring(text).findall("./commandsVisibility/visibilityFragments")
+    matches = [f for f in fragments if f.findtext("command") == command]
+    assert len(matches) <= 1, "duplicate visibility fragments for %s: %s" % (command, text)
+    if not matches or matches[0].find("visible") is None:
+        return None
+    visible = matches[0].find("visible")
+    common = visible.findtext("common", "false")
+    assert common in ("true", "false"), text
+    roles = {}
+    for override in visible.findall("for"):
+        role, value = override.findtext("role"), override.findtext("value", "false")
+        assert role and role not in roles and value in ("true", "false"), text
+        roles[role] = value == "true"
+    return common == "true", roles
+
+
+def _ext_seed_own_section(name, command_names):
+    subsystem = "Subsystem." + name
+    assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": subsystem}), "seed own subsystem")
+    mdo = "src/Subsystems/%s/%s.mdo" % (name, name)
+    poll_disk_contains_all(mdo, ["<name>%s</name>" % name], fixture_rel=TESTS_PROJECT_REL,
+                           ctx="the new subsystem is exported")
+    # EDT omits the default (true) from the .mdo; the subsystem is included unless it says false.
+    stored = read_fixture_file(TESTS_PROJECT_REL, mdo)
+    assert "<includeInCommandInterface>false</includeInCommandInterface>" not in stored, stored
+    commands = ["CommonCommand." + name for name in command_names]
+    for command in commands:
+        assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": command}), "seed own command")
+    assert_ok(call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": subsystem,
+                                      "content": [{"op": "add", "metadata": c} for c in commands]}),
+              "put own commands in the own section")
+    section = subsystem + ".CommandInterface"
+    text = _ext_poll(section, lambda t: all(_row(_groups(t), c) is not None for c in commands),
+                     "both own content commands in the included section")
+    return section, commands, text
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_command_interface_orders_own_commands_of_an_extension_own_subsystem():
+    ctx = "own extension command order"
+    name = "tests_E2ECiOrder"
+    try:
+        section, commands, text = _ext_seed_own_section(name, [name + "A", name + "B"])
+        if any(c not in _commands_of(_groups(text), TOOLS) for c in commands):
+            assert_ok(_ext_modify([{"command": c, "group": TOOLS} for c in commands], section),
+                      "put both commands in ActionsPanelTools")
+            text = _ext_poll(section, lambda t: all(c in _commands_of(_groups(t), TOOLS) for c in commands),
+                             "both commands in ActionsPanelTools")
+        initial = [c for c in _commands_of(_groups(text), TOOLS) if c in commands]
+        assert len(initial) == 2 and len(set(initial)) == 2, initial
+        a, b = initial  # Before/after each changes the independently observed initial order.
+        path = "src/Subsystems/%s/CommandInterface.cmi" % name
+        for key, expected in [("before", [b, a]), ("after", [a, b])]:
+            result = _ext_modify([{"command": b, key: a}], section)
+            assert_ok(result, "order own commands with " + key)
+            body = _structured(result, key)
+            assert body.get("persisted") is True and body["commands"]["order"] == 1, body
+            disk = poll_disk_contains_all(path, ["<commandsOrder>", "<orderFragments>",
+                                                "<group>ActionsPanelTools</group>"],
+                                          fixture_rel=TESTS_PROJECT_REL, ctx=key,
+                                          check=lambda t: _cmi_commands(t, "Order", TOOLS) == expected)
+            assert _cmi_commands(disk, "Order", TOOLS) == expected, disk
+            assert body["stored"]["order"][TOOLS] == expected, body
+            text = _ext_poll(section, lambda t: _commands_of(_groups(t), TOOLS) == expected,
+                             "read-back ordered " + key)
+            assert _commands_of(_groups(text), TOOLS) == expected, text
+        before = tree_snapshot(fixture_rel=TESTS_PROJECT_REL)
+        again = _ext_modify([{"command": b, "after": a}], section)
+        assert_ok(again, "repeat own order")
+        body = _structured(again, "repeat own order")
+        assert body.get("action") == "unchanged" and body.get("persisted") is False, body
+        assert_tree_unchanged(before, "repeated own order", fixture_rel=TESTS_PROJECT_REL)
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture(ctx)
+        raise
+    else:
+        restore_extension_fixture(ctx)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_command_interface_adds_an_own_command_to_the_extension_main_section():
+    ctx = "own command added to extension main section"
+    try:
+        _, commands, _ = _ext_seed_own_section("tests_E2ECiAddSection", ["tests_E2ECiAddMain"])
+        command = commands[0]
+        before_text = _ext_poll(MAIN_SECTION, lambda t: _row(_groups(t), command) is None,
+                                "own command absent from the main section before add")
+        assert _row(_groups(before_text), command) is None, before_text
+        added = _ext_modify([{"command": command, "mainSection": "add"}])
+        assert_ok(added, "add own command to extension main section")
+        body = _structured(added, "main add")
+        assert body.get("persisted") is True and body.get("extensionState") == "Extended", body
+        assert body["commands"]["mainSection"] == 1, body
+        disk = poll_disk_contains_all(MAIN_CMI, ["<commandsPlacement>", "<placementFragments>"],
+                                      fixture_rel=TESTS_PROJECT_REL, ctx="main add placement",
+                                      check=lambda t: command in _cmi_commands(t, "Placement", TOOLS))
+        assert _cmi_commands(disk, "Placement", TOOLS) == [command], disk
+        poll_disk_contains_all("src/Configuration/Configuration.mdo",
+                               ["<mainSectionCommandInterface>Extended</mainSectionCommandInterface>"],
+                               fixture_rel=TESTS_PROJECT_REL, ctx="root main section Extended")
+        assert body["stored"]["commands"][command]["group"] == TOOLS, body
+        text = _ext_poll(MAIN_SECTION, lambda t: command in _commands_of(_groups(t), TOOLS), "added main command")
+        assert _origins(text).get(command) == "extension", text
+        assert "main-section placement" in _row(_groups(text), command)[3], text
+        before = tree_snapshot(fixture_rel=TESTS_PROJECT_REL)
+        again = _ext_modify([{"command": command, "mainSection": "add"}])
+        assert_ok(again, "repeat main add")
+        same = _structured(again, "repeat main add")
+        assert same.get("action") == "unchanged" and same.get("persisted") is False, same
+        assert same["commands"]["mainSection"] == 0 and same.get("unchanged") == [command], same
+        assert_tree_unchanged(before, "repeated main add", fixture_rel=TESTS_PROJECT_REL)
+        removed = _ext_modify([{"command": command, "mainSection": "remove"}])
+        assert_ok(removed, "remove own command from main section")
+        body = _structured(removed, "main remove")
+        assert body.get("persisted") is True and body["commands"]["mainSection"] == 1, body
+        poll_disk_contains_all(MAIN_CMI, [], fixture_rel=TESTS_PROJECT_REL, ctx="removed from main cmi",
+                               check=lambda t: command not in t)
+        _ext_poll(MAIN_SECTION, lambda t: _row(_groups(t), command) is None, "main command removed")
+
+        # Combined add+group+visibility, then moving BACK to default must retain membership.
+        combined = _ext_modify([{"command": command, "mainSection": "add", "group": "NavigationPanelOrdinary",
+                                "visible": False}])
+        assert_ok(combined, "combined main add")
+        body = _structured(combined, "combined main add")
+        assert body.get("persisted") is True and body["stored"]["commands"][command]["visible"]["common"] is False, body
+        # AdjustableBoolean.common defaults to false: <visible/> stores the same value as explicit false.
+        disk = read_fixture_file(TESTS_PROJECT_REL, MAIN_CMI)
+        assert _cmi_commands(disk, "Placement", "NavigationPanelOrdinary") == [command], disk
+        assert _cmi_visibility(disk, command) == (False, {}), disk
+        _ext_poll(MAIN_SECTION, lambda t: command in _commands_of(_groups(t), "NavigationPanelOrdinary")
+                  and (_row(_groups(t), command) or ("", ""))[1] == "no", "combined add read-back")
+        assert_ok(_ext_modify([{"command": command, "group": TOOLS}]), "return added command to its default group")
+        poll_disk_contains_all(MAIN_CMI, ["<placementFragments>"], fixture_rel=TESTS_PROJECT_REL,
+                               ctx="default group retains explicit membership",
+                               check=lambda t: command in _cmi_commands(t, "Placement", TOOLS))
+        _ext_poll(MAIN_SECTION, lambda t: command in _commands_of(_groups(t), TOOLS)
+                  and (_row(_groups(t), command) or ("", ""))[1] == "no", "default group read-back")
+        # Remove must clear the visibility override as well as placement, after the combined add.
+        assert_ok(_ext_modify([{"command": command, "mainSection": "remove"}]), "remove hidden main command")
+        disk = read_fixture_file(TESTS_PROJECT_REL, MAIN_CMI)
+        assert command not in disk, disk
+        _ext_poll(MAIN_SECTION, lambda t: _row(_groups(t), command) is None, "hidden main command removed")
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture(ctx)
+        raise
+    else:
+        restore_extension_fixture(ctx)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_command_interface_regroups_an_own_command_in_the_extension_main_section():
+    command = "CommonCommand.tests_E2ECiRegroupMain"
+    ctx = "regroup automatically listed extension command"
+    try:
+        assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": command}), "seed own command")
+        before = _ext_poll(MAIN_SECTION, lambda t: command in _commands_of(_groups(t), TOOLS),
+                           "own command initially in default tools group")
+        assert command not in _commands_of(_groups(before), "NavigationPanelOrdinary"), before
+        result = _ext_modify([{"command": command, "group": "NavigationPanelOrdinary"}])
+        assert_ok(result, ctx)
+        body = _structured(result, ctx)
+        assert body.get("persisted") is True and body["commands"]["placement"] == 1, body
+        poll_disk_contains_all(MAIN_CMI, ["<placementFragments>"], fixture_rel=TESTS_PROJECT_REL, ctx=ctx,
+                               check=lambda t: command in _cmi_commands(t, "Placement", "NavigationPanelOrdinary"))
+        _ext_poll(MAIN_SECTION, lambda t: command in _commands_of(_groups(t), "NavigationPanelOrdinary"), ctx)
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture(ctx)
+        raise
+    else:
+        restore_extension_fixture(ctx)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_command_interface_default_group_clears_an_unmanaged_default_placement():
+    a, b = "CommonCommand.E2ECiDefaultA", "CommonCommand.E2ECiDefaultB"
+    for command in (a, b):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": command}), "seed default-group command")
+    added = _modify([{"command": a, "mainSection": "add", "visible": False}], MAIN_SECTION)
+    assert_ok(added, "store a default-group placement in the managed main section")
+    disk = read_fixture_file(PROJECT_REL, MAIN_CMI)
+    assert a in _cmi_commands(disk, "Placement", TOOLS), disk
+    assert _cmi_visibility(disk, a) == (False, {}), disk
+    _ext_poll(MAIN_SECTION, lambda t: a in _commands_of(_groups(t), TOOLS),
+              "managed default placement read-back", project=PROJECT)
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": "Subsystem.Subsystem",
+                                      "properties": [{"name": "includeInCommandInterface", "value": False}]}),
+              "switch to automatic main-section membership while retaining the placement")
+    text = _ext_poll(MAIN_SECTION, lambda t: all(c in _commands_of(_groups(t), TOOLS) for c in (a, b)),
+                     "unmanaged default placement before restoration", project=PROJECT)
+    assert "main-section placement" in _row(_groups(text), a)[3], text
+    assert _row(_groups(text), a)[1] == "no", text
+    assert a in _cmi_commands(read_fixture_file(PROJECT_REL, MAIN_CMI), "Placement", TOOLS)
+
+    before = tree_snapshot()
+    error = assert_error(_modify([{"command": a, "group": TOOLS}, {"command": b, "before": a}], MAIN_SECTION),
+                         "default restoration and dependent order refuse atomically")
+    assert_error_quality(error, names=[a], suggests=["separate call", "get_metadata_details"])
+    assert_tree_unchanged(before, "refused default restoration writes nothing")
+
+    result = _modify([{"command": a, "group": TOOLS}], MAIN_SECTION)
+    assert_ok(result, "clear stored placement even though the displayed default group is unchanged")
+    body = _structured(result, "return to automatic placement")
+    assert body.get("persisted") is True and body["commands"]["placement"] == 1, body
+    stored = body["stored"]["commands"][a]
+    assert stored["group"] == "default" and stored["visible"]["common"] is False, body
+    disk = read_fixture_file(PROJECT_REL, MAIN_CMI)
+    placements = ET.fromstring(disk).findall("./commandsPlacement/placementFragments/commands")
+    assert a not in [node.text for node in placements], disk
+    assert _cmi_visibility(disk, a) == (False, {}), disk
+    text = _ext_poll(MAIN_SECTION, lambda t: (_row(_groups(t), a) is not None
+                     and "main-section placement" not in _row(_groups(t), a)[3]),
+                     "default placement marker removed", project=PROJECT)
+    assert a in _commands_of(_groups(text), TOOLS) and _row(_groups(text), a)[1] == "no", text
+    before = tree_snapshot()
+    again = _modify([{"command": a, "group": TOOLS}], MAIN_SECTION)
+    assert_ok(again, "repeat automatic default placement")
+    same = _structured(again, "repeat default placement")
+    assert same.get("action") == "unchanged" and same.get("persisted") is False, same
+    assert_tree_unchanged(before, "repeating automatic placement writes nothing")
+
+    natural = _commands_of(_groups(text), TOOLS)
+    key = "after" if natural.index(b) < natural.index(a) else "before"
+    expected = [c for c in natural if c != b]
+    expected.insert(expected.index(a) + (key == "after"), b)
+    ordered = _modify([{"command": b, key: a}], MAIN_SECTION)
+    assert_ok(ordered, "order after default restoration and recomputation")
+    assert _structured(ordered, "order after default restoration")["stored"]["order"][TOOLS] == expected, ordered
+    disk = read_fixture_file(PROJECT_REL, MAIN_CMI)
+    assert _cmi_commands(disk, "Order", TOOLS) == expected, disk
+    text = _ext_poll(MAIN_SECTION, lambda t: _commands_of(_groups(t), TOOLS) == expected,
+                     "order after default restoration read-back", project=PROJECT)
+    assert _commands_of(_groups(text), TOOLS) == expected, text
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_command_interface_adds_a_command_to_the_configuration_main_section():
+    command = "CommonCommand.E2ECiAddMain"
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": command}), "seed configuration command")
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": "Subsystem.Subsystem",
+                                      "content": [{"op": "add", "metadata": command}]}), "include command in subsystem")
+    _poll_section(lambda g: _row(g, command) is not None, "command in included configuration subsystem")
+    before = _read([MAIN_SECTION])
+    assert _row(_groups(before), command) is None, before
+    added = _modify([{"command": command, "mainSection": "add"}], MAIN_SECTION)
+    assert_ok(added, "configuration main add")
+    body = _structured(added, "configuration main add")
+    assert body.get("persisted") is True and body["commands"]["mainSection"] == 1, body
+    poll_disk_contains_all(MAIN_CMI, ["<commandsPlacement>", "<placementFragments>"], ctx="configuration main add",
+                           check=lambda t: command in _cmi_commands(t, "Placement", TOOLS))
+    text = _ext_poll(MAIN_SECTION, lambda t: command in _commands_of(_groups(t), TOOLS),
+                     "configuration main add read-back", project=PROJECT)
+    assert command in _commands_of(_groups(text), TOOLS), text
+    removed = _modify([{"command": command, "mainSection": "remove"}], MAIN_SECTION)
+    assert_ok(removed, "configuration main remove")
+    body = _structured(removed, "configuration main remove")
+    assert body.get("persisted") is True and body["commands"]["mainSection"] == 1, body
+    poll_disk_contains_all(MAIN_CMI, [], ctx="configuration removed from main cmi", check=lambda t: command not in t)
+    text = _ext_poll(MAIN_SECTION, lambda t: _row(_groups(t), command) is None,
+                     "configuration main remove read-back", project=PROJECT)
+    assert _row(_groups(text), command) is None, text
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_command_interface_removal_defers_dependent_edits_until_a_separate_call():
+    a, b = "CommonCommand.E2ECiRemovalA", "CommonCommand.E2ECiRemovalB"
+    for command in (a, b):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": command}), "seed automatic command")
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": "Subsystem.Subsystem",
+                                      "properties": [{"name": "includeInCommandInterface", "value": False}]}),
+              "use automatic main-section membership")
+    _ext_poll(MAIN_SECTION, lambda t: all(c in _commands_of(_groups(t), TOOLS) for c in (a, b)),
+              "automatic commands in the main section", project=PROJECT)
+    assert_ok(_modify([{"command": a, "group": "NavigationPanelOrdinary"}], MAIN_SECTION), "store placement")
+    disk = read_fixture_file(PROJECT_REL, MAIN_CMI)
+    assert a in _cmi_commands(disk, "Placement", "NavigationPanelOrdinary"), disk
+    before_text = _ext_poll(MAIN_SECTION, lambda t: a in _commands_of(_groups(t), "NavigationPanelOrdinary"),
+                            "placed command before refusal", project=PROJECT)
+    for dependent in ({"command": b, "before": a}, {"command": a, "visible": False}):
+        before = tree_snapshot()
+        error = assert_error(_modify([{"command": a, "mainSection": "remove"}, dependent], MAIN_SECTION),
+                             "removal and dependent edit refuse atomically")
+        assert_error_quality(error, names=[a], suggests=["separate call", "get_metadata_details"])
+        assert_tree_unchanged(before, "dependent batch writes nothing")
+        assert _groups(_read([MAIN_SECTION])) == _groups(before_text), "refusal changed the computed section"
+
+    removed = _modify([{"command": a, "mainSection": "remove"}], MAIN_SECTION)
+    assert_ok(removed, "remove placement separately")
+    assert _structured(removed, "separate removal").get("persisted") is True, removed
+    assert a not in read_fixture_file(PROJECT_REL, MAIN_CMI), "removal left a stored override"
+    text = _ext_poll(MAIN_SECTION, lambda t: a in _commands_of(_groups(t), TOOLS),
+                     "automatic membership recomputed after removal", project=PROJECT)
+    natural = _commands_of(_groups(text), TOOLS)
+    key = "after" if natural.index(b) < natural.index(a) else "before"
+    expected = [c for c in natural if c != b]
+    expected.insert(expected.index(a) + (key == "after"), b)
+    result = _modify([{"command": b, key: a}], MAIN_SECTION)
+    assert_ok(result, "apply ordering in a separate call after recomputation")
+    body = _structured(result, "separate ordering")
+    assert body.get("persisted") is True and body["stored"]["order"][TOOLS] == expected, body
+    disk = read_fixture_file(PROJECT_REL, MAIN_CMI)
+    assert _cmi_commands(disk, "Order", TOOLS) == expected, disk
+    text = _ext_poll(MAIN_SECTION, lambda t: _commands_of(_groups(t), TOOLS) == expected,
+                     "separate ordering read-back", project=PROJECT)
+    assert _commands_of(_groups(text), TOOLS) == expected, text
