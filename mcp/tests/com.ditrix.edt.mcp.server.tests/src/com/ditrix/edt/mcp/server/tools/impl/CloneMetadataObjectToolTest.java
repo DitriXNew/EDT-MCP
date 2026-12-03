@@ -12,23 +12,107 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 
 import org.junit.Test;
+import org.eclipse.core.resources.IFile;
+
+import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.bm.integration.IBmTask;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneFilesFixture;
 import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneDiskVerifier;
+import com.ditrix.edt.mcp.server.utils.MetadataRegistration;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 public class CloneMetadataObjectToolTest
 {
+    @Test
+    public void largeBinaryResourceWithNoReferenceScanIsVerifiedWithoutDecoding() throws Exception
+    {
+        byte[] binary = new byte[8 * 1024 * 1024];
+        binary[0] = 'P';
+        binary[1] = 'K';
+        IFile file = MetadataCloneFilesFixture.file("Copy/Picture.zip", true, "unused");
+        when(file.getContents(true)).thenAnswer(call -> new ByteArrayInputStream(binary));
+        IBmModel model = mock(IBmModel.class);
+        when(model.executeReadonlyTask(any())).thenAnswer(call ->
+            ((IBmTask<?>)call.getArgument(0)).execute(null, null));
+        CloneMetadataObjectTool.Verification verification = new CloneMetadataObjectTool.Verification()
+        {
+            @Override public IBmModel model() { return model; }
+            @Override public IFile file(String path) { return file; }
+            @Override public MetadataRegistration.State registration(String path, String fqn)
+            { throw new AssertionError("There are no clone registrations in this byte-verification fixture"); }
+            @Override public String decode(byte[] bytes) { throw new AssertionError("Binary resource decoded"); }
+        };
+        for (boolean picture : List.of(false, true))
+        {
+            JsonObject resource = new JsonObject();
+            resource.addProperty("file", "Copy/Picture.zip");
+            resource.addProperty("modeled", false);
+            resource.addProperty("copied", true);
+            resource.addProperty("pictureContent", picture);
+            resource.addProperty("sourceHash", MetadataClonePlan.bytesHash(binary));
+            JsonArray resources = new JsonArray();
+            resources.add(resource);
+            JsonObject response = new JsonObject();
+            response.add("resources", resources);
+            assertNull(CloneMetadataObjectTool.verifyCommittedClone(response, Map.of(), null, null, null,
+                reason -> { throw new AssertionError(reason); }, verification));
+            assertTrue(resource.get("verified").getAsBoolean());
+            // Binary formats also skip decoding when the caller does request references.
+            assertNull(CloneMetadataObjectTool.verifyCommittedClone(response, Map.of(), null, null, new JsonArray(),
+                reason -> { throw new AssertionError(reason); }, verification));
+        }
+    }
+
+    @Test
+    public void textDecodingIsLimitedToConsumedCopiedTextAndRlsBranches() throws Exception
+    {
+        JsonObject resource = JsonParser.parseString(
+            "{\"file\":\"Module.bsl\",\"copied\":true}").getAsJsonObject();
+        byte[] bytes = "// Catalog.Source".getBytes(StandardCharsets.UTF_8);
+        java.util.concurrent.atomic.AtomicInteger decodes = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.function.Function<byte[], String> decode = content -> {
+            decodes.incrementAndGet();
+            return new String(content, StandardCharsets.UTF_8);
+        };
+        JsonArray references = new JsonArray();
+        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", null, decode);
+        assertEquals(0, decodes.get());
+        resource.addProperty("pictureContent", true);
+        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
+        assertEquals(0, decodes.get());
+        resource.remove("pictureContent");
+        resource.addProperty("expectedRoot", true);
+        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
+        assertEquals(0, decodes.get());
+        resource.remove("expectedRoot");
+        resource.addProperty("copied", false);
+        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
+        assertEquals(0, decodes.get());
+        resource.addProperty("copied", true);
+        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
+        assertEquals(1, decodes.get());
+        assertFalse(references.isEmpty());
+        resource.addProperty("copied", false);
+        resource.addProperty("file", "Role.rights");
+        resource.addProperty("rlsObject", "Catalog.Copy");
+        byte[] rights = "<Rights><object><name>Catalog.Copy</name></object></Rights>".getBytes(StandardCharsets.UTF_8);
+        CloneMetadataObjectTool.scanResourceReferences(resource, rights, "Catalog.Source", references, decode);
+        assertEquals(2, decodes.get());
+        assertFalse(resource.has("rlsObject"));
+    }
+
     @Test
     public void confirmManifestAcceptsMetadataOnlySource() throws Exception
     {
@@ -140,53 +224,6 @@ public class CloneMetadataObjectToolTest
         assertFalse(response.contains(".."));
         assertFalse(response.contains("previewing again"));
         assertFalse(response.contains("refresh the source"));
-    }
-
-    private static final String APPLIED_SET = "{\"success\":true,\"action\":\"cloned\","
-        + "\"cloneModelHashes\":{\"Catalog.New_A\":\"h\",\"Role.New_B\":\"h2\"},"
-        + "\"resources\":[{\"file\":\"src/Catalogs/New_A/New_A.mdo\"}],\"warning\":\"w\"}";
-
-    /** Review 1 point 8: a failing export barrier keeps the created FQNs and the resource manifest. */
-    @Test
-    public void aBarrierErrorAfterTheCommitKeepsTheInventory()
-    {
-        String answered = ToolResult.error("The operation completed, but its export to disk was not confirmed").toJson();
-        JsonObject kept = JsonParser.parseString(CloneMetadataObjectTool.keepInventory(APPLIED_SET, null,
-            (params, result, scope) -> answered, new HashMap<>())).getAsJsonObject();
-        assertEquals(2, kept.getAsJsonArray("fqns").size());
-        assertEquals(1, kept.getAsJsonArray("resources").size());
-        assertTrue(kept.get("mutationCommitted").getAsBoolean());
-        assertEquals("w", kept.get("warning").getAsString());
-        assertTrue(kept.get("error").getAsString().contains("not confirmed"));
-    }
-
-    @Test
-    public void aBarrierExceptionAfterTheCommitKeepsTheInventoryToo()
-    {
-        WriteScope scope = new WriteScope();
-        JsonObject kept = JsonParser.parseString(CloneMetadataObjectTool.keepInventory(
-            APPLIED_SET.replace("\"cloneModelHashes\":{\"Catalog.New_A\":\"h\",\"Role.New_B\":\"h2\"},",
-                "\"fqn\":\"Catalog.Copy\","),
-            scope, (params, result, s) -> { throw new IllegalStateException("barrier broke"); },
-            new HashMap<>())).getAsJsonObject();
-        assertEquals("Catalog.Copy", kept.get("fqn").getAsString());
-        assertTrue(kept.get("error").getAsString().contains("barrier broke"));
-        assertTrue(kept.has("resources"));
-    }
-
-    @Test
-    public void aSuccessfulAnswerAndAPreviewErrorAreReturnedUnchanged()
-    {
-        String ok = "{\"success\":true,\"persisted\":true}";
-        assertEquals(ok, CloneMetadataObjectTool.keepInventory(APPLIED_SET, null, (p, r, s) -> ok, new HashMap<>()));
-        String partial = CloneMetadataObjectTool.partialSet(List.of("Catalog.New_A"), "x", null, true).toJson();
-        JsonObject enriched = JsonParser.parseString(CloneMetadataObjectTool.keepInventory(
-            APPLIED_SET, null, (p, r, s) -> partial, new HashMap<>())).getAsJsonObject();
-        assertEquals(2, enriched.getAsJsonArray("fqns").size());
-        assertEquals(1, enriched.getAsJsonArray("resources").size());
-        String preview = "{\"success\":true,\"action\":\"preview\"}";
-        String error = ToolResult.error("e").toJson();
-        assertEquals(error, CloneMetadataObjectTool.keepInventory(preview, null, (p, r, s) -> error, new HashMap<>()));
     }
 
     @Test

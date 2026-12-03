@@ -270,9 +270,15 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         WriteScope scope = new WriteScope();
         BoundedJob.CallEvidence call = new BoundedJob.CallEvidence();
         Invocation invocation = invocation();
-        var display = ReadToolExecution.workbenchExecutor();
+        return invocation.complete(scope, () -> executeInvocation(params, projectName, resultRef, scope, call, invocation));
+    }
+
+    private String executeInvocation(Map<String, String> params, String projectName, AtomicReference<String> resultRef,
+        WriteScope scope, BoundedJob.CallEvidence call, Invocation invocation)
+    {
         try
         {
+            var display = ReadToolExecution.workbenchExecutor();
             Runnable uiThreadWork = () -> WriteScope.runWithScope(scope, () -> {
                 // Bound around the tool's own work so that submitting an export IS declaring one:
                 // the single place this plugin hands save tasks to the platform records into
@@ -317,14 +323,6 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             // headless MCP call turns into a hung workbench.
             return invocation.afterExport(params, awaitDiskExport(params, resultRef.get(), scope));
         }
-        catch (RuntimeException e)
-        {
-            // Covers failures in the UI hand-off itself and in every post-commit export/refresh
-            // step. The scope, not this catch's position or wording, decides whether the mutation
-            // marker belongs on the answer.
-            logExecutionFailure("Error finishing " + getName(), e); //$NON-NLS-1$
-            return scope.markErrorAfterRecordedWrite(ToolResult.error(e.getMessage()).toJson());
-        }
         finally
         {
             call.revoke();
@@ -334,6 +332,28 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     /** Per-call continuation, so post-export work retains only this invocation's data. */
     protected class Invocation
     {
+        /** Every exit after invocation entry, including a wrapper exception, passes this boundary. */
+        public final String complete(WriteScope scope, java.util.function.Supplier<String> work)
+        {
+            String result;
+            try
+            {
+                result = work.get();
+            }
+            catch (RuntimeException e)
+            {
+                logExecutionFailure("Error finishing " + getName(), e); //$NON-NLS-1$
+                result = scope.markErrorAfterRecordedWrite(ToolResult.error(e.getMessage()).toJson());
+            }
+            return finish(result);
+        }
+
+        /** Per-call result assembly after all callbacks, catches and export wrappers have returned. */
+        protected String finish(String result)
+        {
+            return result;
+        }
+
         public String execute(Map<String, String> params, BoundedJob.CallEvidence call) throws Exception
         {
             return executeOnUiThread(params, call);

@@ -41,7 +41,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
+import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataCloneTool;
 import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
@@ -71,7 +71,7 @@ import com.google.gson.JsonParser;
  * prefix swap. The copier of EDT moves one object at a time and keeps links between the objects pointing at the
  * source, so this tool copies every member with a rename hook and then retargets the links inside the set.
  */
-public class CloneMetadataSetTool extends AbstractMetadataWriteTool
+public class CloneMetadataSetTool extends AbstractMetadataCloneTool
 {
     public static final String NAME = "clone_metadata_set";
 
@@ -335,7 +335,8 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
     }
 
     @Override
-    protected String executeOnUiThread(Map<String, String> params) throws Exception
+    protected String executeClone(Map<String, String> params, java.util.function.Consumer<String> onCommitted)
+        throws Exception
     {
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String targetName = JsonUtils.extractStringArgument(params, TARGET_PROJECT_NAME);
@@ -354,7 +355,7 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         {
             return error;
         }
-        return run((Setup)setup, projectName, targetName, request);
+        return run((Setup)setup, projectName, targetName, request, onCommitted);
     }
 
     /** The resolved call context, or the JSON error to return. */
@@ -452,7 +453,8 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         return capture(tx, setup, projectName, targetName, request).detach(projectName, targetName, request.rename());
     }
 
-    private String run(Setup s, String projectName, String targetName, Request request) throws Exception
+    private String run(Setup s, String projectName, String targetName, Request request,
+        java.util.function.Consumer<String> onCommitted) throws Exception
     {
         PrefixRename rename = request.rename();
         MetadataCloneEditors.requireClean(s.source());
@@ -603,12 +605,15 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
                 {
                     copiers.forEach(copier -> written.addAll(copier.writtenFiles()));
                 }
-            }), result::set);
+            }), committed -> {
+                onCommitted.accept(committed);
+                result.set(committed);
+            });
             WriteScope.recordWrite(s.target());
             if (!BmTransactions.forceExportToDisk(s.target(), dirty.get()))
             {
-                return CloneMetadataObjectTool.committedFailure(result.get(), CloneMetadataObjectTool.partialSet(
-                    created, "EDT did not accept all export requests", warning, true).toJson());
+                return CloneMetadataObjectTool.partialSet(
+                    created, "EDT did not accept all export requests", warning, true).toJson();
             }
             return result.get();
         }
@@ -619,9 +624,8 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
                 return MetadataClonePlan.Refusal.in(e) != null
                     ? previewError(new IllegalStateException(e)) : ToolResult.error(unwrapCauseMessage(e)).toJson();
             }
-            return CloneMetadataObjectTool.committedFailure(result.get(),
-                CloneMetadataObjectTool.partialSet(created, unwrapCauseMessage(e), warning, false)
-                    .put("writtenFiles", written).toJson());
+            return CloneMetadataObjectTool.partialSet(created, unwrapCauseMessage(e), warning, false)
+                .put("writtenFiles", written).toJson();
         }
     }
 
@@ -989,13 +993,6 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
             + "confirm again with the same arguments, then use its contentHash.").toJson();
     }
 
-    /** A barrier that fails after the commit keeps the created FQNs and the resource manifest of the apply. */
-    @Override
-    protected String awaitDiskExport(Map<String, String> params, String result, WriteScope scope)
-    {
-        return CloneMetadataObjectTool.keepInventory(result, scope, super::awaitDiskExport, params);
-    }
-
     @Override
     protected String refreshAfterExportAwait(Map<String, String> params, String result, boolean drainEstablished)
     {
@@ -1014,11 +1011,10 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
             return CloneMetadataObjectTool.partialSet(fqns, "export completion is unobservable", warning, true)
                 .toJson();
         }
-        IProject project = com.ditrix.edt.mcp.server.utils.ProjectContext.of(
-            resultString(response, TARGET_PROJECT_NAME)).project();
-        String failure = CloneMetadataObjectTool.verifyCommittedClone(project, response, hashes,
+        String failure = CloneMetadataObjectTool.verifyCommittedClone(response, hashes,
             resultString(response, "configurationFile"), null, null,
-            reason -> CloneMetadataObjectTool.partialSet(fqns, reason, warning, true).toJson());
+            reason -> CloneMetadataObjectTool.partialSet(fqns, reason, warning, true).toJson(),
+            cloneVerification(resultString(response, TARGET_PROJECT_NAME)));
         if (failure != null)
         {
             return failure;
@@ -1027,5 +1023,11 @@ public class CloneMetadataSetTool extends AbstractMetadataWriteTool
         response.remove("configurationFile");
         response.addProperty("persisted", true);
         return GsonProvider.toJson(response);
+    }
+
+    protected CloneMetadataObjectTool.Verification cloneVerification(String projectName)
+    {
+        return CloneMetadataObjectTool.verificationForProject(
+            com.ditrix.edt.mcp.server.utils.ProjectContext.of(projectName).project());
     }
 }
