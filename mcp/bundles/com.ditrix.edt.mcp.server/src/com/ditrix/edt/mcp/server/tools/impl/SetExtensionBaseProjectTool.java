@@ -371,34 +371,11 @@ public class SetExtensionBaseProjectTool implements IMcpTool
      * So "not entered" is a fact about the past AND the future, and it does not depend on when EDT reports the
      * job done.
      */
-    static final class SetParentCall
+    static final class SetParentCall extends BoundedJob.CallEvidence
     {
-        private enum Stage
-        {
-            /** The manager has not been called; it still can be. */
-            NOT_ENTERED,
-            /** The manager was not called and never will be. */
-            REVOKED,
-            /** The manager was called and has not returned. */
-            ENTERED,
-            /** The manager returned or raised. */
-            RETURNED
-        }
-
-        private final AtomicReference<Stage> stage = new AtomicReference<>(Stage.NOT_ENTERED);
         private volatile boolean failed;
         private volatile String failure;
         private volatile BoundedJob.Outcome wait;
-
-        /**
-         * The job, immediately before it calls the manager.
-         *
-         * @return false when the call was revoked: the manager must not be called
-         */
-        boolean enter()
-        {
-            return stage.compareAndSet(Stage.NOT_ENTERED, Stage.ENTERED);
-        }
 
         /** The job, immediately after the manager returned ({@code raised} null) or raised. */
         void returned(Throwable raised)
@@ -408,36 +385,13 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                 failure = PlatformFailures.describe(raised);
                 failed = true;
             }
-            stage.set(Stage.RETURNED);
+            super.returned();
         }
 
         /** Why the manager was not reached (the job was not scheduled, or failed before the call). */
         void notReached(Throwable why)
         {
             failure = PlatformFailures.describe(why);
-        }
-
-        /**
-         * The caller, when it stops waiting: a call that has not entered the manager must not enter it later.
-         *
-         * @return true when the manager was not entered and now never will be
-         */
-        boolean revoke()
-        {
-            stage.compareAndSet(Stage.NOT_ENTERED, Stage.REVOKED);
-            return stage.get() == Stage.REVOKED;
-        }
-
-        /** Whether the call was given up before the manager was entered. */
-        boolean isRevoked()
-        {
-            return stage.get() == Stage.REVOKED;
-        }
-
-        /** Whether the manager call has ended (returned or raised). */
-        boolean hasReturned()
-        {
-            return stage.get() == Stage.RETURNED;
         }
 
         /** Whether the manager call ended by raising; meaningful once {@link #hasReturned()}. */

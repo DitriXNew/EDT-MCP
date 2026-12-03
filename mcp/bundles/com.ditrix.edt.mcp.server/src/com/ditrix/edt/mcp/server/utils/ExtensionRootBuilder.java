@@ -40,7 +40,8 @@ import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
  * root: it ADOPTS the base configuration's root through the exported
  * {@link IModelObjectAdopter#adopt(org.eclipse.emf.ecore.EObject, Version, org.eclipse.core.runtime.IProgressMonitor)}
  * and then overrides exactly the name, the comment, the synonym (cleared, then filled), the name prefix and
- * {@code keepMappingToExtendedConfigurationObjectsByIDs = true} (it also copies a wizard-generated uuid, which
+ * {@code keepMappingToExtendedConfigurationObjectsByIDs = true} by default (the flag can be overridden). It also
+ * copies a wizard-generated uuid, which
  * is cosmetic and not copied here). Everything else comes from the adopter's participant for a configuration
  * root ({@code ConfigurationAdopterParticipant}): the {@code ConfigurationExtension} block with the property
  * states EDT expects (default run mode, purposes, interface and platform compatibility modes Checked, both
@@ -108,6 +109,7 @@ public final class ExtensionRootBuilder
         final CompatibilityMode compatibilityMode;
         final String comment;
         final String synonym;
+        final boolean keepMappingByIds;
 
         /**
          * @param baseProjectName the base project, named by every refusal
@@ -122,6 +124,14 @@ public final class ExtensionRootBuilder
         public Spec(String baseProjectName, String name, String prefix, ConfigurationExtensionPurpose purpose, // NOSONAR the wizard's overrides plus this tool's two parameters, one each
             CompatibilityMode compatibilityMode, String comment, String synonym)
         {
+            this(baseProjectName, name, prefix, purpose, compatibilityMode, comment, synonym, true);
+        }
+
+        /** Builds a root with an explicit mapping policy; the wizard-compatible default is true. */
+        public Spec(String baseProjectName, String name, String prefix, ConfigurationExtensionPurpose purpose,
+            CompatibilityMode compatibilityMode, String comment, String synonym, boolean keepMappingByIds)
+        {
+            this.keepMappingByIds = keepMappingByIds;
             this.baseProjectName = baseProjectName;
             this.name = name;
             this.prefix = prefix;
@@ -259,7 +269,7 @@ public final class ExtensionRootBuilder
         root.setComment(spec.comment != null && !spec.comment.isEmpty() ? spec.comment : null);
         boolean synonymApplied = applySynonym(root, languageCode, spec);
         root.setNamePrefix(spec.prefix);
-        root.setKeepMappingToExtendedConfigurationObjectsByIDs(true);
+        root.setKeepMappingToExtendedConfigurationObjectsByIDs(spec.keepMappingByIds);
 
         // This tool's own parameters.
         if (spec.purpose != null)
@@ -411,6 +421,7 @@ public final class ExtensionRootBuilder
         final String prefix;
         final ConfigurationExtensionPurpose purpose;
         final CompatibilityMode compatibilityMode;
+        private final boolean keepMappingByIds;
 
         /**
          * @param name the root's name
@@ -421,10 +432,22 @@ public final class ExtensionRootBuilder
         public RootIdentity(String name, String prefix, ConfigurationExtensionPurpose purpose,
             CompatibilityMode compatibilityMode)
         {
+            this(name, prefix, purpose, compatibilityMode, true);
+        }
+
+        public RootIdentity(String name, String prefix, ConfigurationExtensionPurpose purpose,
+            CompatibilityMode compatibilityMode, boolean keepMappingByIds)
+        {
+            this.keepMappingByIds = keepMappingByIds;
             this.name = name;
             this.prefix = prefix;
             this.purpose = purpose;
             this.compatibilityMode = compatibilityMode;
+        }
+
+        public boolean keepMappingByIds()
+        {
+            return keepMappingByIds;
         }
 
         /**
@@ -434,7 +457,8 @@ public final class ExtensionRootBuilder
         public static RootIdentity of(Configuration root)
         {
             return new RootIdentity(root.getName(), root.getNamePrefix(), root.getConfigurationExtensionPurpose(),
-                root.getConfigurationExtensionCompatibilityMode());
+                root.getConfigurationExtensionCompatibilityMode(), root
+                    .isKeepMappingToExtendedConfigurationObjectsByIDs());
         }
     }
 
@@ -466,9 +490,12 @@ public final class ExtensionRootBuilder
         {
             missing.add("the ConfigurationExtension block"); //$NON-NLS-1$
         }
-        if (!text.contains(KEEP_MAPPING_MARK))
+        boolean keepMapping = expected == null || expected.keepMappingByIds();
+        String mapping = elementText(text, "keepMappingToExtendedConfigurationObjectsByIDs"); //$NON-NLS-1$
+        if (keepMapping ? !"true".equals(mapping) : mapping != null && !"false" //$NON-NLS-1$ //$NON-NLS-2$
+            .equals(mapping))
         {
-            missing.add("keepMappingToExtendedConfigurationObjectsByIDs=true"); //$NON-NLS-1$
+            missing.add("keepMappingToExtendedConfigurationObjectsByIDs=" + keepMapping); //$NON-NLS-1$
         }
         if (expected == null)
         {
@@ -605,11 +632,13 @@ public final class ExtensionRootBuilder
          * empty when all were seen or none was asked.
          */
         public final List<String> missingFiles;
+        private final boolean keepMappingByIds;
 
         private RootOnDisk(boolean confirmed, List<String> missing, boolean fileFound, DiskExportState exportState, // NOSONAR one immutable value per field
             String readFailure, boolean readInTime, boolean lastReadCompleted, long budgetMs,
-            List<String> missingFiles)
+            List<String> missingFiles, boolean keepMappingByIds)
         {
+            this.keepMappingByIds = keepMappingByIds;
             this.confirmed = confirmed;
             this.missing = Collections.unmodifiableList(missing);
             this.fileFound = fileFound;
@@ -627,7 +656,8 @@ public final class ExtensionRootBuilder
             if (confirmed)
             {
                 return ROOT_FILE + " shows the ConfigurationExtension block, " //$NON-NLS-1$
-                    + "keepMappingToExtendedConfigurationObjectsByIDs=true and the name and namePrefix this create set"; //$NON-NLS-1$
+                    + "keepMappingToExtendedConfigurationObjectsByIDs=" + keepMappingByIds //$NON-NLS-1$
+                    + " and the name and namePrefix this create set"; //$NON-NLS-1$
             }
             if (!readInTime)
             {
@@ -767,13 +797,14 @@ public final class ExtensionRootBuilder
             lookForFiles(runner, projectName, notSeen, fileExists, deadline);
             if (rootConfirmed && notSeen.isEmpty())
             {
-                return new RootOnDisk(true, missing, true, exportState, null, true, true, budgetMs, notSeen);
+                return new RootOnDisk(true, missing, true, exportState, null, true, true, budgetMs, notSeen,
+                    expected == null || expected.keepMappingByIds());
             }
             long remainingNanos = deadline - System.nanoTime();
             if (remainingNanos <= 0)
             {
                 return new RootOnDisk(rootConfirmed, missing, fileFound, exportState, failure, readInTime,
-                    lastReadCompleted, budgetMs, notSeen);
+                    lastReadCompleted, budgetMs, notSeen, expected == null || expected.keepMappingByIds());
             }
             try
             {
@@ -783,14 +814,14 @@ public final class ExtensionRootBuilder
             {
                 Thread.currentThread().interrupt();
                 return new RootOnDisk(rootConfirmed, missing, fileFound, exportState, failure, readInTime,
-                    lastReadCompleted, budgetMs, notSeen);
+                    lastReadCompleted, budgetMs, notSeen, expected == null || expected.keepMappingByIds());
             }
             rootShareMs = millisLeft(deadline);
             if (rootShareMs <= 0)
             {
                 // The pause used what was left: no round starts with nothing left of the budget.
                 return new RootOnDisk(rootConfirmed, missing, fileFound, exportState, failure, readInTime,
-                    lastReadCompleted, budgetMs, notSeen);
+                    lastReadCompleted, budgetMs, notSeen, expected == null || expected.keepMappingByIds());
             }
         }
     }

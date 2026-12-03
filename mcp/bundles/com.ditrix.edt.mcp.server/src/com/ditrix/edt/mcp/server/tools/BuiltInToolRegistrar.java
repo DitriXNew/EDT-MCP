@@ -11,6 +11,7 @@ import java.util.List;
 
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.tools.impl.AdoptMetadataObjectTool;
+import com.ditrix.edt.mcp.server.tools.impl.SetExtensionObjectMappingTool;
 import com.ditrix.edt.mcp.server.tools.impl.CloneMetadataObjectTool;
 import com.ditrix.edt.mcp.server.tools.impl.ApplyQuickFixTool;
 import com.ditrix.edt.mcp.server.tools.impl.AskWorkmateTool;
@@ -275,6 +276,7 @@ public final class BuiltInToolRegistrar
         catalogue.add(new ModifyMetadataTool());
         catalogue.add(new TemplateContentTool());
         catalogue.add(new AdoptMetadataObjectTool());
+        catalogue.add(new SetExtensionObjectMappingTool());
         catalogue.add(new CloneMetadataObjectTool());
         catalogue.add(new ValidateXdtoPackageTool());
 

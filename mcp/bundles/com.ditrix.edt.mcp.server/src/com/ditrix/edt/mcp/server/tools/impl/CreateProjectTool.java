@@ -189,6 +189,8 @@ public class CreateProjectTool implements IMcpTool
     /** Parameter/output key: extension name prefix. */
     private static final String KEY_PREFIX = "prefix"; //$NON-NLS-1$
 
+    private static final String KEY_KEEP_MAPPING = "keepMappingToExtendedConfigurationObjectsByIDs"; //$NON-NLS-1$
+
     /** Parameter/output key: extension purpose. */
     private static final String KEY_PURPOSE = "purpose"; //$NON-NLS-1$
 
@@ -321,6 +323,8 @@ public class CreateProjectTool implements IMcpTool
                 + "externalObjects: applied after creation (a failure there does not fail the create); " //$NON-NLS-1$
                 + "extension: REJECTED (inherited from the base).", //$NON-NLS-1$
                 SCRIPT_RUSSIAN, SCRIPT_ENGLISH)
+            .booleanProperty(KEY_KEEP_MAPPING,
+                "Extension only; default true. false maps newly adopted objects by name.") //$NON-NLS-1$
             .booleanProperty(PREF_STANDARD_CHECKS,
                 "Enable 1C:Standards BSL checks for the new project (default true). " //$NON-NLS-1$
                     + "Applied to all kinds only when com.e1c.v8codestyle is installed; ignored otherwise.") //$NON-NLS-1$
@@ -401,6 +405,7 @@ public class CreateProjectTool implements IMcpTool
         String purposeStr = JsonUtils.extractStringArgument(params, KEY_PURPOSE);
         String compatModeStr = JsonUtils.extractStringArgument(params, KEY_COMPATIBILITY_MODE);
         String scriptVariantStr = JsonUtils.extractStringArgument(params, KEY_SCRIPT_VARIANT);
+        boolean keepMappingByIds = JsonUtils.extractBooleanArgument(params, KEY_KEEP_MAPPING, true);
         boolean normalizeYo = JsonUtils.extractBooleanArgument(params, KEY_NORMALIZE_YO, true);
         boolean standardChecks = JsonUtils.extractBooleanArgument(params, PREF_STANDARD_CHECKS, true);
         boolean commonChecks = JsonUtils.extractBooleanArgument(params, PREF_COMMON_CHECKS, true);
@@ -414,6 +419,23 @@ public class CreateProjectTool implements IMcpTool
         {
             return ToolResult.error("Unknown projectKind: '" + projectKind //$NON-NLS-1$
                 + "'. Allowed values: configuration, extension, externalObjects.").toJson(); //$NON-NLS-1$
+        }
+
+        if (params.containsKey(KEY_KEEP_MAPPING))
+        {
+            if (!isExtension)
+            {
+                return ToolResult.error("'" + KEY_KEEP_MAPPING //$NON-NLS-1$
+                    + "' is only valid for projectKind=extension. " //$NON-NLS-1$
+                    + "Remove it for projectKind='" + projectKind //$NON-NLS-1$
+                        + "'. Nothing was created.").toJson(); //$NON-NLS-1$
+            }
+            String mapping = params.get(KEY_KEEP_MAPPING);
+            if (!"true".equalsIgnoreCase(mapping) && !"false".equalsIgnoreCase(mapping)) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                return ToolResult.error("Invalid " + KEY_KEEP_MAPPING + "='" + mapping //$NON-NLS-1$ //$NON-NLS-2$
+                    + "'. Pass true or false. Nothing was created.").toJson(); //$NON-NLS-1$
+            }
         }
 
         // 3. Validate kind-specific parameter constraints
@@ -466,7 +488,7 @@ public class CreateProjectTool implements IMcpTool
         // Dispatch to kind-specific handler
         CreateRequest request = new CreateRequest(configName, projectName, versionStr, baseProjectName, prefix,
             synonym, comment, purposeStr, compatModeStr, scriptVariantStr, externalObject, standardChecks,
-            commonChecks);
+            commonChecks, keepMappingByIds);
         if (isExtension)
         {
             return executeExtension(request);
@@ -764,7 +786,7 @@ public class CreateProjectTool implements IMcpTool
         // transaction of the base's model), then the wizard's overrides. A refusal creates nothing.
         ExtensionRootBuilder.Result built = ExtensionRootBuilder.buildFromBase(services.baseModel, services.adopter,
             version, new ExtensionRootBuilder.Spec(baseProjectName, configName, prefix, purpose, compatMode,
-                req.comment, req.synonym));
+                req.comment, req.synonym, req.keepMappingByIds));
         if (built.error != null)
         {
             return ToolResult.error(built.error).toJson();
@@ -2101,10 +2123,12 @@ public class CreateProjectTool implements IMcpTool
         final ExternalObjectSpec externalObject;
         final boolean standardChecks;
         final boolean commonChecks;
+        final boolean keepMappingByIds;
 
         private CreateRequest(String configName, String projectName, String versionStr, String baseProjectName, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
             String prefix, String synonym, String comment, String purposeStr, String compatModeStr,
-            String scriptVariantStr, ExternalObjectSpec externalObject, boolean standardChecks, boolean commonChecks)
+            String scriptVariantStr, ExternalObjectSpec externalObject, boolean standardChecks, boolean commonChecks,
+                boolean keepMappingByIds)
         {
             this.configName = configName;
             this.projectName = projectName;
@@ -2119,6 +2143,7 @@ public class CreateProjectTool implements IMcpTool
             this.externalObject = externalObject;
             this.standardChecks = standardChecks;
             this.commonChecks = commonChecks;
+            this.keepMappingByIds = keepMappingByIds;
         }
     }
 
@@ -2699,7 +2724,8 @@ public class CreateProjectTool implements IMcpTool
         parts.add("Extension project '" + data.effectiveProjectName + "' created and bound to '" //$NON-NLS-1$ //$NON-NLS-2$
             + data.baseProjectName + "'."); //$NON-NLS-1$
         parts.add("Its root was adopted from the root of '" + data.baseProjectName //$NON-NLS-1$
-            + "' the way EDT's new-extension wizard builds it: " + mappingClause(data.version) //$NON-NLS-1$
+            + "' the way EDT's new-extension wizard builds it: " + mappingClause(data.version, //$NON-NLS-1$
+                facts.root == null || facts.root.keepMappingByIds())
             + ", and its compatibility mode is " + modeClause(facts) + "."); //$NON-NLS-1$ //$NON-NLS-2$
         if (!facts.lifecycleStarted)
         {
@@ -2798,8 +2824,13 @@ public class CreateProjectTool implements IMcpTool
      * ({@link ExtensionRootBuilder#versionMapsByNameOnly}),
      * whatever the flag says.
      */
-    private static String mappingClause(Version version)
+    private static String mappingClause(Version version, boolean keepMappingByIds)
     {
+        if (!keepMappingByIds)
+        {
+            return "it maps newly adopted objects by name " //$NON-NLS-1$
+                + "(keepMappingToExtendedConfigurationObjectsByIDs=false)"; //$NON-NLS-1$
+        }
         if (ExtensionRootBuilder.versionMapsByNameOnly(version))
         {
             return "it keeps the flag that maps adopted objects to the base by IDs, but at platform version " //$NON-NLS-1$
