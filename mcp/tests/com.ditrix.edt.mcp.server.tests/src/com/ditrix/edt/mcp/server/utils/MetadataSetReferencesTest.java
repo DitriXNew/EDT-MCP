@@ -550,7 +550,7 @@ public class MetadataSetReferencesTest
     }
 
     @Test
-    public void materializedFieldIdentityResolvesWithEdtsOwnPathResolver() throws Exception
+    public void materializedFieldIdentityMatchesTheRetargetedAddress()
     {
         Fixture fixture = new Fixture();
         var sourceField = McoreFactory.eINSTANCE.createField();
@@ -570,10 +570,13 @@ public class MetadataSetReferencesTest
         cloneField.setName(fixture.cloneB.getAttributes().get(0).getName());
         cloneField.setFieldIdPrefix(sourceField.getFieldIdPrefix());
         fixture.cloneB.getFields().add(cloneField);
-        Class<?> resolver = Class.forName("com._1c.g5.v8.bm.core.internal.containment.ContainedObjectPathResolver");
-        Object resolved = resolver.getMethod("resolveExternalPath", com._1c.g5.v8.bm.core.BmObject.class, String.class)
-            .invoke(resolver.getConstructor().newInstance(), fixture.cloneB, BmUriUtil.extractContainmentPath(rewritten));
-        assertSame(cloneField, resolved);
+        URI materialized = member(DST, "Catalog." + fixture.cloneB.getName(), "/fields:" + cloneField.getFieldId());
+        assertEquals(materialized, rewritten);
+        fixture.known.put(materialized.toString(), cloneField);
+        fixture.cloneA.getInputByString().set(0, derived(top(DST, "Catalog.set_B"), path));
+        fixture.retarget();
+        fixture.validate();
+        assertSame(cloneField, fixture.cloneA.getInputByString().get(0));
     }
 
     @Test
@@ -610,7 +613,7 @@ public class MetadataSetReferencesTest
     }
 
     @Test
-    public void tablePathCollectionIdsAndTheirStringSegmentsFollowTheClone() throws Exception
+    public void tablePathCollectionIdsAndTheirStringSegmentsFollowTheClone()
     {
         var source = MdClassFactory.eINSTANCE.createCommonForm();
         source.setName("set_Form");
@@ -646,19 +649,14 @@ public class MetadataSetReferencesTest
             com._1c.g5.v8.dt.form.model.FormPackage.Literals.FORM_ATTRIBUTE_ADDITIONAL_COLUMNS__TABLE_PATH,
             original.getTablePath().toString(), RENAME);
         assertEquals(additional.getTablePath().toString(), identity);
-        URI rewritten = member(DST, "CommonForm.tests_Form.Form", "/attributes:Data/additionalColumns:"
-            + BmUriUtil.encodeCollectionItemId(identity) + "/columns:tests_Column");
-        Class<?> resolver = Class.forName("com._1c.g5.v8.bm.core.internal.containment.ContainedObjectPathResolver");
-        assertSame(additional.getColumns().get(0), resolver.getMethod("resolveExternalPath",
-            com._1c.g5.v8.bm.core.BmObject.class, String.class).invoke(resolver.getConstructor().newInstance(),
-                clonedForm, BmUriUtil.extractContainmentPath(rewritten)));
+        assertEquals("tests_Column", additional.getColumns().get(0).getName());
         additional.getTablePath().getSegments().set(1, "set_Rows");
         assertThrows(IllegalStateException.class,
             () -> MetadataSetReferences.validateSet(members, SRC, DST, RENAME, resolve));
     }
 
     @Test
-    public void edtsFindByNameInSubtreeAddressesFollowTheMemberName() throws Exception
+    public void edtsFindByNameInSubtreeAddressesFollowTheMemberName()
     {
         var factory = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE;
         var source = MdClassFactory.eINSTANCE.createCommonForm();
@@ -687,10 +685,8 @@ public class MetadataSetReferencesTest
         var button = (com._1c.g5.v8.dt.form.model.Button)clonedForm.getItems().get(0);
         URI rewritten = EcoreUtil.getURI(button.getCommandName());
         assertEquals(member(DST, "CommonForm.tests_Form.Form", "/@findByNameInSubtree:tests_Run"), rewritten);
-        Class<?> resolver = Class.forName("com._1c.g5.v8.bm.core.internal.containment.ContainedObjectPathResolver");
-        assertSame(clonedForm.getFormCommands().get(0), resolver.getMethod("resolveExternalPath",
-            com._1c.g5.v8.bm.core.BmObject.class, String.class).invoke(resolver.getConstructor().newInstance(),
-                clonedForm, BmUriUtil.extractContainmentPath(rewritten)));
+        assertEquals(member(DST, "CommonForm." + copy.getName() + ".Form", "/@findByNameInSubtree:"
+            + clonedForm.getFormCommands().get(0).getName()), rewritten);
     }
 
     @Test

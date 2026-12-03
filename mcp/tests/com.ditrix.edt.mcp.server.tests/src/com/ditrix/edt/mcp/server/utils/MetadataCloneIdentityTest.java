@@ -17,24 +17,25 @@ import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EPackage;
 
 import com._1c.g5.v8.dt.form.model.FormPackage;
+import com._1c.g5.v8.dt.htmldocument.model.HtmlDocumentPackage;
 import com._1c.g5.v8.dt.mcore.McorePackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdtype.MdTypePackage;
+import com._1c.g5.v8.dt.rights.model.RightsPackage;
+import com._1c.g5.v8.dt.style.model.StylePackage;
 import org.junit.Test;
 
 public class MetadataCloneIdentityTest
 {
-    /** A new derived/composed identity must be audited before a platform upgrade can pass. */
+    /** Audits imported model roots and their EReference dependencies, including derived/composed identities. */
     @Test
-    public void allCollectionIdentitiesInTheReferencedModelPackagesAreAccountedFor() throws Exception
+    public void allCollectionIdentitiesInTheReferencedModelPackagesAreAccountedFor()
     {
         Set<String> names = new TreeSet<>();
         Set<EPackage> seen = new LinkedHashSet<>();
         var pending = new ArrayDeque<EPackage>(List.of(McorePackage.eINSTANCE, MdClassPackage.eINSTANCE,
-            MdTypePackage.eINSTANCE, FormPackage.eINSTANCE));
-        for (String external : List.of("com._1c.g5.v8.dt.rights.model.RightsPackage",
-            "com._1c.g5.v8.dt.style.model.StylePackage", "com._1c.g5.v8.dt.htmldocument.model.HtmlDocumentPackage"))
-            pending.add((EPackage)Class.forName(external).getField("eINSTANCE").get(null));
+            MdTypePackage.eINSTANCE, FormPackage.eINSTANCE, RightsPackage.eINSTANCE, StylePackage.eINSTANCE,
+            HtmlDocumentPackage.eINSTANCE));
         while (!pending.isEmpty())
         {
             EPackage pack = pending.remove();

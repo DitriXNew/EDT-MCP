@@ -10,6 +10,7 @@ Automatic-Module-Name: com.ditrix.edt.mcp.server.tests
 Import-Package: com._1c.g5.v8.dt.bsl,
  com._1c.g5.v8.dt.dcs.typedvalue,
  com._1c.g5.v8.dt.metadata.mdclass.extension,
+ com._1c.g5.v8.dt.style.model;version="[1.0.2300,2.0.0)",
  com.jcraft.jsch,
  org.junit;version="4.13.0",
  org.junit.function;version="4.13.0",
