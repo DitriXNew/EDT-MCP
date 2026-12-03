@@ -8,8 +8,10 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Arrays;
 import java.util.List;
 
@@ -326,6 +328,40 @@ public class CommandInterfaceStaleViewTest
     {
         assertEquals(false, CommandInterfaceSupport.sameObject(print, export));
         assertEquals(true, CommandInterfaceSupport.sameObject(print, print));
+    }
+
+    @Test
+    public void testManagedMainSectionAddCannotAcceptAVisibleRowAfterItsPlacementWasRemoved()
+    {
+        items(derivedTools, print);
+        CommandInterfaceSection main = new CommandInterfaceSection("Configuration", //$NON-NLS-1$
+            "Configuration.MainSectionCommandInterface", //$NON-NLS-1$
+            Collections.singletonList(sectionGroup(TOOLS, toolsGroup, derivedTools)));
+        JsonObject entry = JsonParser.parseString(
+            "{command:'CommonCommand.Print', mainSection:'add'}").getAsJsonObject(); //$NON-NLS-1$
+        Plan plan = main.plan(Collections.singletonList(entry), ref -> null).plan;
+        assertTrue(plan.isEmpty());
+        assertEquals(staleView("the main-section placement of " + PRINT), //$NON-NLS-1$
+            CommandInterfaceSupport.staleReason(null, plan));
+    }
+
+    @Test
+    public void testManagedMainSectionAddWaitsForAnAlreadyStoredCandidateToAppear()
+    {
+        Group group = sectionGroup(TOOLS, toolsGroup, derivedTools);
+        CommandInterfaceSection main = new CommandInterfaceSection("Configuration", //$NON-NLS-1$
+            "Configuration.MainSectionCommandInterface", Collections.singletonList(group)); //$NON-NLS-1$
+        Item candidate = new Item(PRINT, null, print, new CommandInterfaceSection.Visibility(true,
+            Collections.emptyMap()), false, false, true);
+        main.mainSectionCandidates.put(candidate, group);
+        main.defaultGroups.put(candidate, group);
+        JsonObject entry = JsonParser.parseString(
+            "{command:'CommonCommand.Print', mainSection:'add'}").getAsJsonObject(); //$NON-NLS-1$
+        Plan plan = main.plan(Collections.singletonList(entry), ref -> null).plan;
+        CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
+        storePlacement(stored, toolsGroup, print);
+        assertEquals(staleView("the main-section placement of " + PRINT), //$NON-NLS-1$
+            CommandInterfaceSupport.staleReason(stored, plan));
     }
 
     // ===== fixtures =================================================================================

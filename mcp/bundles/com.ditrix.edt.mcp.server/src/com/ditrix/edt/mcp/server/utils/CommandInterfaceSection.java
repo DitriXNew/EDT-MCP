@@ -263,6 +263,7 @@ public final class CommandInterfaceSection
         final Map<Item, Visibility> visibility = new LinkedHashMap<>();
         final Map<Item, Boolean> mainSection = new LinkedHashMap<>();
         final Set<Item> removed = new LinkedHashSet<>();
+        final Set<Item> mainSectionAsked = new LinkedHashSet<>();
         final Map<Item, Group> placement = new LinkedHashMap<>();
         final Map<Group, List<Item>> order = new LinkedHashMap<>();
         final List<String> unchanged = new ArrayList<>();
@@ -400,6 +401,7 @@ public final class CommandInterfaceSection
     private final List<Group> groups;
     final Map<Item, Group> mainSectionCandidates = new LinkedHashMap<>();
     final Map<Item, Group> defaultGroups = new LinkedHashMap<>();
+    final Map<Item, Visibility> defaultVisibility = new LinkedHashMap<>();
     final Set<Item> mainSectionPlacements = new LinkedHashSet<>();
     boolean managedMainSection = true;
 
@@ -425,6 +427,11 @@ public final class CommandInterfaceSection
     public List<Group> groups()
     {
         return Collections.unmodifiableList(groups);
+    }
+
+    void addCandidateGroup(Group group)
+    {
+        groups.add(group);
     }
 
     // ===== lookup ===================================================================================
@@ -584,6 +591,7 @@ public final class CommandInterfaceSection
         {
             visibilityOf.put(candidate, candidate.visibility);
         }
+        Set<Item> membershipAsked = new LinkedHashSet<>();
         Set<Item> placements = new LinkedHashSet<>(mainSectionPlacements);
         Set<Item> removed = new LinkedHashSet<>();
         Set<Group> ordered = new LinkedHashSet<>();
@@ -594,7 +602,7 @@ public final class CommandInterfaceSection
         for (int i = 0; i < entries.size(); i++)
         {
             String err = applyEntry(i, entries.get(i), roleResolver, policy, groupOf, orderOf, visibilityOf, ordered,
-                touched, visibilityAsked, layoutAsked, placements, removed);
+                touched, visibilityAsked, layoutAsked, placements, removed, membershipAsked);
             if (err != null)
             {
                 return error(err);
@@ -603,13 +611,14 @@ public final class CommandInterfaceSection
 
         Plan plan = new Plan();
         plan.section = this;
+        plan.mainSectionAsked.addAll(membershipAsked);
         for (Item item : touched)
         {
             Group initial = initialGroups.get(item);
             Group destination = groupOf.get(item);
             boolean wasPlaced = mainSectionPlacements.contains(item);
             boolean isPlaced = placements.contains(item);
-            if (removed.contains(item) && wasPlaced)
+            if (removed.contains(item) && (wasPlaced || item.visibilityCustomized))
             {
                 plan.removed.add(item);
                 plan.mainSection.put(item, false);
@@ -623,7 +632,7 @@ public final class CommandInterfaceSection
                 continue;
             }
             boolean reset = plan.removed.contains(item);
-            if (!visibilityOf.get(item).equals(reset ? new Visibility(true, Collections.emptyMap()) : item.visibility))
+            if (!visibilityOf.get(item).equals(reset ? naturalVisibility(item) : item.visibility))
             {
                 plan.visibility.put(item, visibilityOf.get(item));
             }
@@ -667,6 +676,11 @@ public final class CommandInterfaceSection
         return new PlanResult(plan, null);
     }
 
+    private Visibility naturalVisibility(Item item)
+    {
+        return defaultVisibility.getOrDefault(item, new Visibility(true, Collections.emptyMap()));
+    }
+
     private static boolean orderedGroupMoved(Plan plan, Item item, Map<Item, Group> groupOf)
     {
         List<Item> order = plan.order.get(groupOf.get(item));
@@ -676,7 +690,7 @@ public final class CommandInterfaceSection
     private String applyEntry(int index, JsonObject entry, UnaryOperator<String> roleResolver, // NOSONAR one simulation step
         Policy policy, Map<Item, Group> groupOf, Map<Group, List<Item>> orderOf, Map<Item, Visibility> visibilityOf,
         Set<Group> ordered, Set<Item> touched, Set<Item> visibilityAsked, Set<Item> layoutAsked,
-        Set<Item> placements, Set<Item> removed)
+        Set<Item> placements, Set<Item> removed, Set<Item> membershipAsked)
     {
         String at = "commands[" + index + "]"; //$NON-NLS-1$ //$NON-NLS-2$
         if (entry == null)
@@ -769,6 +783,10 @@ public final class CommandInterfaceSection
         {
             return at + " sets both 'after' and 'before': pass only one anchor command."; //$NON-NLS-1$
         }
+        if (membership != null)
+        {
+            membershipAsked.add(item);
+        }
         if ("remove".equals(membership)) //$NON-NLS-1$
         {
             if (!placements.remove(item))
@@ -792,7 +810,7 @@ public final class CommandInterfaceSection
                     orderOf.get(natural).add(item);
                 }
             }
-            visibilityOf.put(item, new Visibility(true, Collections.emptyMap()));
+            visibilityOf.put(item, naturalVisibility(item));
         }
         else if ("add".equals(membership) && !groupOf.containsKey(item)) //$NON-NLS-1$
         {
@@ -1076,7 +1094,7 @@ public final class CommandInterfaceSection
         return error(message);
     }
 
-    private static String stringValue(JsonObject obj, String key)
+    static String stringValue(JsonObject obj, String key)
     {
         JsonElement el = obj.get(key);
         if (el == null || el.isJsonNull() || !el.isJsonPrimitive())

@@ -106,6 +106,17 @@ public class CommandInterfaceSupportEditTest
     }
 
     @Test
+    public void testMainSectionFieldRefusalNeverOpensAWrite()
+    {
+        CommandInterfaceSupport.EditResult result = edit(section(PRINT), section(PRINT),
+            "[{command:'CommonCommand.Print', mainSection:'add'}]"); //$NON-NLS-1$
+        assertTrue(result.error, result.error.contains("mainSection")); //$NON-NLS-1$
+        verify(model, never()).execute(any());
+        assertTrue(applied.isEmpty());
+        assertTrue(exported.isEmpty());
+    }
+
+    @Test
     public void testABatchTheWriteNoLongerValidatesRollsBackAndSaysSo()
     {
         WriteScope scope = new WriteScope();
