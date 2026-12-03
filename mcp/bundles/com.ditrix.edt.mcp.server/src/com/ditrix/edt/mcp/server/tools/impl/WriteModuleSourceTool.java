@@ -13,6 +13,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -214,12 +215,9 @@ public class WriteModuleSourceTool implements IMcpTool
             .booleanProperty("skipSyntaxCheck", //$NON-NLS-1$
                 "Skip the BSL syntax check (default false).") //$NON-NLS-1$
             .booleanProperty("normalizeInvalidCharacters", //$NON-NLS-1$
-                "Replace the characters the 1C standard InvalidCharacterInFile forbids in the " //$NON-NLS-1$
-                + "SOURCE you supply - en/em/figure dash, horizontal bar and typographic minus " //$NON-NLS-1$
-                + "become '-', a no-break space becomes a space, a soft hyphen is dropped " //$NON-NLS-1$
-                + "(default true). They are invisible in a diff and read exactly like their ASCII " //$NON-NLS-1$
-                + "twins, so they otherwise land in the module as a marker. Set false to write the " //$NON-NLS-1$
-                + "source byte-for-byte.") //$NON-NLS-1$
+                "Replace forbidden dashes/minus with '-', no-break space with space and drop soft hyphen " //$NON-NLS-1$
+                + "in supplied code/comments (default true). String literals are never changed; retained " //$NON-NLS-1$
+                + "characters are reported in keptInvalidCharacters. false writes source as sent.") //$NON-NLS-1$
             .stringProperty("expectedSource", //$NON-NLS-1$
                 "Lost-update guard for mode=replace: the module content you last read; mismatch rejects.") //$NON-NLS-1$
             .booleanProperty("overwrite", //$NON-NLS-1$
@@ -720,16 +718,7 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         req.source = req.source.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        // Normalize the forbidden look-alike characters in the INCOMING source only (#161).
-        // Deliberately not applied to oldSource: that fragment is matched against what is
-        // already in the file, and normalizing it would stop it matching. It is also not
-        // applied to the untouched rest of the file - a write must change the lines the caller
-        // asked to change, not silently rewrite the ones it did not.
-        InvalidFileCharacters.Result charFix = req.normalizeInvalidCharacters
-            ? InvalidFileCharacters.normalize(req.source)
-            : InvalidFileCharacters.unchanged(req.source);
-        req.source = charFix.text();
-
+        // Character normalization is part of planning: fragment context depends on the module revision.
         // Read the module, check the guards and compute the new lines. For a guarded write this is done once
         // more under the file's modify rule below; this first pass answers every refusal before any lock is taken.
         WritePlan plan = planWrite(req, file, fileExists);
@@ -747,7 +736,7 @@ public class WriteModuleSourceTool implements IMcpTool
         // watched, read or waited for at all.
         markers.takeBaseline(req.projectName, req.modulePath, fileExists, () -> synchronizedStamp(file));
         return writePlanned(req, file, fileExists, scope, mutationEntered, mutationCommitted, writtenHash, plan,
-            charFix.summary(), markers);
+            markers);
     }
 
     /**
@@ -755,13 +744,12 @@ public class WriteModuleSourceTool implements IMcpTool
      * write itself - for an existing module a compare-and-write under the file's modify rule - and the response.
      *
      * @param firstPlan the plan computed before any lock was taken
-     * @param normalizedCharacters the summary of the look-alike characters normalized in the incoming source
      * @param markers the open marker observation with its baseline taken, or the unobserved one
      * @return what {@link #writeModule} returns
      */
     private String writePlanned(WriteRequest req, IFile file, boolean fileExists, MetadataScope scope, // NOSONAR the facts of writeModule, passed on unchanged
         AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash,
-        WritePlan firstPlan, String normalizedCharacters, ModuleMarkers.Observation markers) throws Exception
+        WritePlan firstPlan, ModuleMarkers.Observation markers) throws Exception
     {
         boolean guarded = req.rejectLevel != RejectLevel.NONE;
         // The folders THIS call makes for a new module, deepest first (collected for a guarded creation only): all
@@ -811,9 +799,11 @@ public class WriteModuleSourceTool implements IMcpTool
                     NewMarkerGate.Decision decision)
                 {
                     return buildSuccessResponse(req.projectName, req.modulePath, req.mode, req.skipSyntaxCheck,
-                        newLines, fileExists, totalOriginal, contentHash, normalizedCharacters, moduleState,
+                        newLines, fileExists, totalOriginal, contentHash,
+                        plan.characters == null ? null : plan.characters.summary(), moduleState,
                         methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll), markerReport,
-                        setting.level == RejectLevel.NONE ? null : new Guard(setting, decision, req.modulePath));
+                        setting.level == RejectLevel.NONE ? null : new Guard(setting, decision, req.modulePath),
+                        plan.characters);
                 }
 
                 @Override
@@ -1434,6 +1424,8 @@ public class WriteModuleSourceTool implements IMcpTool
         private String snapshot;
         /** The {@code contentHash} of the text this plan was built from (an existing module), else {@code null}. */
         private String readHash;
+        /** Character report computed for exactly the module revision this plan writes. */
+        private InvalidFileCharacters.Result characters;
 
         WritePlan(String error, List<String> newLines, boolean hasBom, String lineDelimiter, int totalOriginal,
             List<String> stillCalled, List<String> deletedMethods)
@@ -1556,10 +1548,13 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return WritePlan.refused(duplicates.error);
         }
-        return new WritePlan(null, newLines, hasBom, lineDelimiter, totalOriginal, stillCalled, deletedMethods)
+        WritePlan plan =
+            new WritePlan(null, newLines, hasBom, lineDelimiter, totalOriginal, stillCalled, deletedMethods)
             .withDuplicateWarning(duplicates.warning).withReplaceAll(computed.replaceAll)
             .withSnapshot(computed.replaceAll == null ? null : currentText)
             .withReadHash(currentText == null ? null : ContentHash.of(currentText));
+        plan.characters = computed.characters;
+        return plan;
     }
 
     /**
@@ -2133,6 +2128,7 @@ public class WriteModuleSourceTool implements IMcpTool
         final List<String> stillCalled;
         /** mode=replaceAll: how many occurrences were replaced, where, and what was left (#996). */
         final BslWholeWordReplace.Result replaceAll;
+        private InvalidFileCharacters.Result characters;
 
         private NewLinesResult(String error, List<String> newLines)
         {
@@ -2211,12 +2207,16 @@ public class WriteModuleSourceTool implements IMcpTool
                         return new NewLinesResult(preconditionError, null);
                     }
                 }
-                return new NewLinesResult(null, splitSourceLines(source));
+                InvalidFileCharacters.Result characters =
+                    InvalidFileCharacters.normalizeSource(source, req.normalizeInvalidCharacters);
+                return sourceResult(splitSourceLines(characters.text()), characters, 0);
             }
 
             case MODE_APPEND:
             {
-                return new NewLinesResult(null, appendLines(originalLines, source));
+                InvalidFileCharacters.Result characters =
+                    InvalidFileCharacters.normalizeSource(source, req.normalizeInvalidCharacters);
+                return sourceResult(appendLines(originalLines, characters.text()), characters, originalLines.size());
             }
 
             case MODE_SEARCH_REPLACE:
@@ -2229,7 +2229,7 @@ public class WriteModuleSourceTool implements IMcpTool
                 // String.join dropped that final newline, so an oldSource fragment
                 // that ended at EOF (including the final newline) was reported
                 // "not found".
-                String currentContent = BslModuleUtils.readFileText(file).replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                String currentContent = currentText.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
                 SearchReplaceResult sr = applySearchReplace(currentContent, oldSource, source);
                 if (sr.occurrences == 0)
@@ -2246,7 +2246,10 @@ public class WriteModuleSourceTool implements IMcpTool
                         "that matches exactly one location.").toJson(), null); //$NON-NLS-1$
                 }
 
-                return new NewLinesResult(null, splitSourceLines(sr.newContent));
+                BitSet supplied = new BitSet();
+                int start = currentContent.indexOf(oldSource);
+                supplied.set(start, start + source.length());
+                return normalizedResult(sr.newContent, supplied, req.normalizeInvalidCharacters, null);
             }
 
             case MODE_REPLACE_ALL:
@@ -2255,24 +2258,27 @@ public class WriteModuleSourceTool implements IMcpTool
                 // finds is the spelling replaced. Under the modify rule this runs on the text the file holds then,
                 // and the count it reports is the count of that text.
                 String oldText = req.oldSource.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
-                // source is normalized by now (writeModule): an en dash sent for a hyphen is a hyphen again, and
-                // replacing a text with itself would report replacements and rewrite nothing (#999 review).
-                if (oldText.equals(source))
-                {
-                    return new NewLinesResult(ToolResult.error("source equals oldSource once " //$NON-NLS-1$
-                        + "normalizeInvalidCharacters replaced the forbidden characters in source (the dashes, the " //$NON-NLS-1$
-                        + "no-break space and the soft hyphen): nothing to replace. Nothing was written. Pass " //$NON-NLS-1$
-                        + "normalizeInvalidCharacters=false to write the characters as sent.").toJson(), null); //$NON-NLS-1$
-                }
                 // The text planWrite read (local review of #999): the match and the "nothing would change" verdict
                 // are judged on ONE read, never on two reads another writer could save between.
                 String currentContent = currentText.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
-                BslWholeWordReplace.Result replaced = BslWholeWordReplace.replace(currentContent, oldText, source);
+                BitSet supplied = new BitSet();
+                BslWholeWordReplace.Result replaced =
+                    BslWholeWordReplace.replace(currentContent, oldText, source, supplied);
                 if (!replaced.replaced())
                 {
                     return new NewLinesResult(ToolResult.error(replaced.failureMessage()).toJson(), null);
                 }
-                return NewLinesResult.replacedAll(replaced);
+                NewLinesResult result =
+                    normalizedResult(replaced.newContent(), supplied, req.normalizeInvalidCharacters, replaced);
+                if (currentContent.equals(result.characters.text()))
+                {
+                    return new NewLinesResult(ToolResult.error("source equals oldSource once " //$NON-NLS-1$
+                        + "normalizeInvalidCharacters replaced forbidden characters in source: " //$NON-NLS-1$
+                        + "nothing to " //$NON-NLS-1$
+                        + "replace. Nothing was written. Pass normalizeInvalidCharacters=false to write " //$NON-NLS-1$
+                        + "the characters as sent.").toJson(), null); //$NON-NLS-1$
+                }
+                return result;
             }
 
             case MODE_REPLACE_METHOD:
@@ -2284,9 +2290,12 @@ public class WriteModuleSourceTool implements IMcpTool
                 // thread; marshalling it would add another unbounded wait on a thread a modal
                 // dialog can hold. Nothing is lost: the span the model produced was accepted only
                 // when it matched the text span line for line, so it could not change an outcome.
+                InvalidFileCharacters.Result characters =
+                    InvalidFileCharacters.normalizeSource(source, req.normalizeInvalidCharacters);
                 MethodEditResult edit = applyMethodTargetedEdit(originalLines, req.mode,
-                    req.methodName, source);
-                return new NewLinesResult(edit.error, edit.newLines);
+                    req.methodName, characters.text());
+                return edit.error != null ? new NewLinesResult(edit.error, null)
+                    : sourceResult(edit.newLines, characters, edit.sourceLineShift);
             }
 
             default:
@@ -2294,11 +2303,30 @@ public class WriteModuleSourceTool implements IMcpTool
         }
     }
 
+    /** Attach a standalone source report after its splice, translating source lines to module lines. */
+    private static NewLinesResult sourceResult(List<String> lines, InvalidFileCharacters.Result characters, int shift)
+    {
+        NewLinesResult result = new NewLinesResult(null, lines);
+        result.characters = characters.shiftLines(shift);
+        return result;
+    }
+
+    private static NewLinesResult normalizedResult(String text, BitSet supplied, boolean enabled,
+        BslWholeWordReplace.Result replaceAll)
+    {
+        InvalidFileCharacters.Result characters = InvalidFileCharacters.normalizeSupplied(text, supplied, enabled);
+        List<String> lines = splitSourceLines(characters.text());
+        NewLinesResult result = new NewLinesResult(null, lines, null, null, replaceAll);
+        result.characters = characters;
+        return result;
+    }
+
     /** Result of a pure method-targeted validation and splice. */
     static final class MethodEditResult
     {
         final String error;
         final List<String> newLines;
+        private int sourceLineShift;
 
         MethodEditResult(String error, List<String> newLines)
         {
@@ -2540,7 +2568,27 @@ public class WriteModuleSourceTool implements IMcpTool
             int insertionLine = MODE_INSERT_BEFORE.equals(mode) ? target.startLine : target.endLine + 1;
             result = BslModuleUtils.insertMethodLines(originalLines, insertionLine, sourceLines);
         }
-        return new MethodEditResult(null, result);
+        MethodEditResult edit = new MethodEditResult(null, result);
+        if (MODE_REPLACE_METHOD.equals(mode))
+        {
+            edit.sourceLineShift = target.startLine;
+        }
+        else
+        {
+            int left = MODE_INSERT_BEFORE.equals(mode) ? target.startLine : target.endLine + 1;
+            while (left > 0 && originalLines.get(left - 1).isBlank())
+            {
+                left--;
+            }
+            int first = 0;
+            int last = sourceLines.size();
+            while (first < last && sourceLines.get(first).isBlank())
+            {
+                first++;
+            }
+            edit.sourceLineShift = left + (left > 0 ? 1 : 0) - first;
+        }
+        return edit;
     }
 
     private static MethodEditResult methodEditError(String message)
@@ -2649,6 +2697,16 @@ public class WriteModuleSourceTool implements IMcpTool
         String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts,
         ModuleMarkers.Report markers, Guard guard)
     {
+        return buildSuccessResponse(projectName, modulePath, mode, skipSyntaxCheck, newLines, fileExists,
+            totalOriginal, contentHash, normalizedCharacters, moduleState, facts, markers, guard, null);
+    }
+
+    /** Adds the character report of the plan actually written, after any replan under the modify rule. */
+    static String buildSuccessResponse(String projectName, String modulePath, String mode,
+        boolean skipSyntaxCheck, List<String> newLines, boolean fileExists, int totalOriginal,
+        String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts,
+        ModuleMarkers.Report markers, Guard guard, InvalidFileCharacters.Result characters)
+    {
         FrontMatter fm = FrontMatter.create()
             .put("tool", NAME) //$NON-NLS-1$
             .put(PROJECT_NAME, projectName)
@@ -2724,6 +2782,12 @@ public class WriteModuleSourceTool implements IMcpTool
         if (guardWarning != null)
         {
             warnings.add(guardWarning);
+        }
+        if (characters != null && characters.keptSummary() != null)
+        {
+            fm.put("keptInvalidCharacters", characters.keptSummary()) //$NON-NLS-1$
+                .putIntegerList("keptInvalidCharacterLines", characters.keptLines()); //$NON-NLS-1$
+            warnings.add(characters.warning());
         }
         if (!warnings.isEmpty())
         {

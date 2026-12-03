@@ -580,9 +580,8 @@ public final class BslSyntaxChecker
      * open when the next line starts. BSL string literals can span several lines,
      * each continuation line starting with a leading {@code |}.
      */
-    private static final class StringLiteralState
+    private static final class StringLiteralState extends BslLiteralScanner.State
     {
-        private boolean insideString;
     }
 
     /**
@@ -676,81 +675,7 @@ public final class BslSyntaxChecker
      */
     private static String maskStringLiterals(String line, StringLiteralState state)
     {
-        int len = line.length();
-        StringBuilder masked = new StringBuilder(len);
-        boolean insideString = state.insideString; // double-quote "..." string, CARRIED across lines
-        boolean insideDate = false;                 // single-quote '...' date literal, intra-line only
-
-        for (int i = 0; i < len; i++)
-        {
-            char c = line.charAt(i);
-            if (insideString)
-            {
-                if (c == '"' && i + 1 < len && line.charAt(i + 1) == '"')
-                {
-                    // Doubled quote: an escaped quote inside the literal, string stays open
-                    masked.append(' ').append(' ');
-                    i++;
-                    continue;
-                }
-                if (c == '"')
-                {
-                    insideString = false;
-                }
-                masked.append(' ');
-                continue;
-            }
-            if (insideDate)
-            {
-                // A single-quote '...' date literal. A double-quote inside it is CONTENT, not a
-                // string toggle - masking it here is what stops a stray '"' inside a date/'...'
-                // token from flipping insideString and swallowing the rest of the module.
-                if (c == '\'')
-                {
-                    insideDate = false;
-                }
-                masked.append(' ');
-                continue;
-            }
-            if (c == '"')
-            {
-                insideString = true;
-                masked.append(' ');
-                continue;
-            }
-            if (c == '\'')
-            {
-                insideDate = true;
-                masked.append(' ');
-                continue;
-            }
-            if (c == '/' && i + 1 < len && line.charAt(i + 1) == '/')
-            {
-                // An inline comment runs to the end of the LINE - and a bare carriage return is
-                // a line end too. Source that mixes separators can pack several physical lines
-                // into one element, and dropping everything after the slashes would hide the
-                // code that follows the CR from this gate.
-                int carriageReturn = line.indexOf('\r', i);
-                if (carriageReturn < 0)
-                {
-                    break;
-                }
-                while (i < carriageReturn)
-                {
-                    masked.append(' ');
-                    i++;
-                }
-                masked.append('\r');
-                continue;
-            }
-            masked.append(c);
-        }
-
-        // A single-quote date literal never spans physical lines, so insideDate is intentionally
-        // NOT persisted; only the double-quote string carries (via the '|'-continuation rule the
-        // caller applies before the next line - see check()).
-        state.insideString = insideString;
-        return masked.toString();
+        return BslLiteralScanner.maskLine(line, state);
     }
 
     /**

@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.List;
 
 /**
@@ -67,8 +68,25 @@ public final class BslWholeWordReplace
         return replace(content, oldText, newText, MAX_RESULT_LENGTH);
     }
 
+    /**
+     * The same replacement, recording positions supplied by the caller in the candidate module.
+     * This lets normalization inspect final literal context without touching old text. No offset list per match.
+     *
+     * @param supplied receives UTF-16 positions of replacement text, including identical occurrences
+     * @return the replacement outcome, with the usual counts and bounded result
+     */
+    public static Result replace(String content, String oldText, String newText, BitSet supplied)
+    {
+        return replace(content, oldText, newText, MAX_RESULT_LENGTH, supplied);
+    }
+
     /** {@link #replace(String, String, String)} with the result bound as a parameter. Package-visible for tests. */
     static Result replace(String content, String oldText, String newText, int maxResultLength)
+    {
+        return replace(content, oldText, newText, maxResultLength, null);
+    }
+
+    private static Result replace(String content, String oldText, String newText, int maxResultLength, BitSet supplied)
     {
         int width = oldText.length();
         boolean checkLeft = BslModuleUtils.isIdentifierCharacter(oldText.codePointAt(0));
@@ -105,7 +123,12 @@ public final class BslWholeWordReplace
         int copied = 0;
         for (int start = again.next(); start >= 0; start = again.next())
         {
-            sb.append(content, copied, start).append(newText);
+            sb.append(content, copied, start);
+            if (supplied != null)
+            {
+                supplied.set(sb.length(), sb.length() + newText.length());
+            }
+            sb.append(newText);
             copied = start + width;
         }
         sb.append(content, copied, content.length());

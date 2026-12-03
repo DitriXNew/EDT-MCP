@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -170,6 +171,77 @@ public final class InvalidFileCharacters
         return new Result(text, Collections.emptyMap());
     }
 
+    /** Normalize a complete supplied syntax unit, starting outside a literal. */
+    public static Result normalizeSource(String source, boolean enabled)
+    {
+        BitSet supplied = new BitSet();
+        supplied.set(0, source.length());
+        return normalizeSupplied(source, supplied, enabled);
+    }
+
+    /**
+     * Normalizes only supplied positions in a candidate module, preserving double-quoted string data.
+     * The shared scanner protects an ambiguous/unclosed literal's tail. Counts include every supplied
+     * occurrence; retained line numbers refer to the resulting module and are capped at twenty.
+     *
+     * @param text complete candidate module, with the original replacement text inserted
+     * @param supplied UTF-16 positions originating in source, never old or copied text
+     * @param enabled false keeps every supplied character and reports it
+     * @return module text and the normalization/retention report
+     */
+    public static Result normalizeSupplied(String text, BitSet supplied, boolean enabled)
+    {
+        boolean hasForbidden = false;
+        for (int i = supplied.nextSetBit(0); i >= 0 && i < text.length(); i = supplied.nextSetBit(i + 1))
+        {
+            if (REPLACEMENTS.containsKey(text.charAt(i)))
+            {
+                hasForbidden = true;
+                break;
+            }
+        }
+        if (!hasForbidden)
+        {
+            return unchanged(text);
+        }
+        BitSet literals = enabled ? BslLiteralScanner.protectedCharacters(text) : new BitSet();
+        Map<Character, Integer> changed = new LinkedHashMap<>();
+        Map<Character, Integer> kept = new LinkedHashMap<>();
+        List<Integer> lines = new ArrayList<>();
+        StringBuilder out = new StringBuilder(text.length());
+        int line = 1;
+        for (int i = 0; i < text.length(); i++)
+        {
+            char c = text.charAt(i);
+            Character replacement = supplied.get(i) ? REPLACEMENTS.get(c) : null;
+            if (replacement == null || !enabled || literals.get(i))
+            {
+                out.append(c);
+                if (replacement != null)
+                {
+                    kept.merge(c, 1, Integer::sum);
+                    if (lines.size() < 20 && (lines.isEmpty() || lines.get(lines.size() - 1) != line))
+                    {
+                        lines.add(line);
+                    }
+                }
+            }
+            else
+            {
+                changed.merge(c, 1, Integer::sum);
+                if (replacement.charValue() != REMOVE)
+                {
+                    out.append(replacement.charValue());
+                }
+            }
+            if (c == '\n' || c == '\r' && (i + 1 == text.length() || text.charAt(i + 1) != '\n'))
+            {
+                line++;
+            }
+        }
+        return new Result(out.toString(), changed, kept, lines, enabled);
+    }
+
     /**
      * What {@link #normalize(String)} did: the resulting text plus, per character, how many
      * occurrences were replaced.
@@ -178,11 +250,23 @@ public final class InvalidFileCharacters
     {
         private final String text;
         private final Map<Character, Integer> counts;
+        private final Map<Character, Integer> kept;
+        private final List<Integer> keptLines;
+        private final boolean enabled;
 
         Result(String text, Map<Character, Integer> counts)
         {
+            this(text, counts, Collections.emptyMap(), Collections.emptyList(), true);
+        }
+
+        private Result(String text, Map<Character, Integer> counts, Map<Character, Integer> kept,
+            List<Integer> keptLines, boolean enabled)
+        {
             this.text = text;
             this.counts = counts;
+            this.kept = kept;
+            this.keptLines = List.copyOf(keptLines);
+            this.enabled = enabled;
         }
 
         /**
@@ -210,6 +294,50 @@ public final class InvalidFileCharacters
          * @return the summary, or {@code null} when nothing changed
          */
         public String summary()
+        {
+            return summary(counts);
+        }
+
+        /** @return full counts of supplied forbidden characters left as data, or null */
+        public String keptSummary()
+        {
+            return summary(kept);
+        }
+
+        /** @return at most twenty distinct resulting-module line numbers, in ascending order */
+        public List<Integer> keptLines()
+        {
+            return keptLines;
+        }
+
+        /** Translate source-relative retained lines after a whole-unit splice into a module. */
+        public Result shiftLines(int shift)
+        {
+            List<Integer> shifted = new ArrayList<>(keptLines.size());
+            for (int line : keptLines)
+            {
+                shifted.add(line + shift);
+            }
+            return new Result(text, counts, kept, shifted, enabled);
+        }
+
+        /** @return one warning about retained data, or null when every forbidden character was replaced */
+        public String warning()
+        {
+            if (kept.isEmpty())
+            {
+                return null;
+            }
+            String lines = keptLines.toString();
+            return enabled
+                ? "Forbidden characters were left in string literals as sent (lines " + lines //$NON-NLS-1$
+                    + "): they are data. Replace them yourself if they are not intended " //$NON-NLS-1$
+                    + "(Символы.НПП / Chars.NBSp for a no-break space)." //$NON-NLS-1$
+                : "Forbidden characters were written as sent (lines " + lines //$NON-NLS-1$
+                    + "): normalizeInvalidCharacters=false."; //$NON-NLS-1$
+        }
+
+        private static String summary(Map<Character, Integer> counts)
         {
             if (counts.isEmpty())
             {
