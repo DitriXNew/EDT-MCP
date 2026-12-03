@@ -162,8 +162,9 @@ public final class CommandInterfaceMainSectionAddition
         {
             CommandsOrderFragment fragment = CmiFactory.eINSTANCE.createCommandsOrderFragment();
             fragment.setGroup(group);
-            fragment.getCommands().addAll(commands);
             ci.getCommandsOrder().getOrderFragments().add(fragment);
+            // Match SetCommandOrderTask: attach the fragment before populating its command references.
+            fragment.getCommands().addAll(commands);
         }
     }
 }

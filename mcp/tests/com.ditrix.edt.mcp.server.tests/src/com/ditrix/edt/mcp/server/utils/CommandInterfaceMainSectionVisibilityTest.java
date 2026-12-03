@@ -44,6 +44,8 @@ import com._1c.g5.v8.dt.cmi.model.CommandsPlacementFragment;
 import com._1c.g5.v8.dt.cmi.model.CommandsVisibilityFragment;
 import com._1c.g5.v8.dt.cmi.model.util.CmiModelUtil;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
+import com._1c.g5.v8.dt.mcore.McoreFactory;
+import com._1c.g5.v8.dt.mcore.StandardCommandGroup;
 import com._1c.g5.v8.dt.metadata.mdclass.AdjustableBoolean;
 import com._1c.g5.v8.dt.metadata.mdclass.CommandGroup;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonCommand;
@@ -187,6 +189,39 @@ public class CommandInterfaceMainSectionVisibilityTest
     {
         config.getSubsystems().clear();
         assertRegroupClearsAllFragments(false);
+    }
+
+    @Test
+    public void testRegroupToNamespaceLessStandardGroup() throws Exception
+    {
+        StandardCommandGroup target = McoreFactory.eINSTANCE.createStandardCommandGroup();
+        target.setName("NavigationPanelOrdinary"); //$NON-NLS-1$
+        IBmTransaction realTx = CommandInterfaceBmReferencesTest.namespaceCheckingTransaction();
+        when(tx.toTransactionObject(any())).thenAnswer(inv -> {
+            Object object = inv.getArgument(0);
+            return object instanceof StandardCommandGroup
+                ? realTx.toTransactionObject((StandardCommandGroup)object) : object;
+        });
+        Group targetGroup = new Group("NavigationPanelOrdinary", null, //$NON-NLS-1$
+            Panel.NAVIGATION, true, target, false);
+        CommandInterfaceSection original = section(false);
+        CommandInterfaceSection section = new CommandInterfaceSection("Configuration", MAIN, //$NON-NLS-1$
+            Arrays.asList(original.groups().get(0), targetGroup));
+        section.mainSectionCandidates.putAll(original.mainSectionCandidates);
+        section.defaultGroups.putAll(original.defaultGroups);
+        section.defaultVisibility.putAll(original.defaultVisibility);
+
+        try (AutoCloseable service = configurationService())
+        {
+            apply(section, "{command:'CommonCommand.A',mainSection:'add'," //$NON-NLS-1$
+                + "group:'NavigationPanelOrdinary',visible:false}"); //$NON-NLS-1$
+        }
+
+        assertEquals(1, ci.getCommandsPlacement().getPlacementFragments().size());
+        CommandsPlacementFragment fragment = ci.getCommandsPlacement().getPlacementFragments().get(0);
+        assertSame(target, fragment.getGroup());
+        assertEquals(Collections.singletonList(command), fragment.getCommands());
+        assertFalse(visible(ci).isCommon());
     }
 
     private void assertRegroupClearsAllFragments(boolean managed) throws Exception

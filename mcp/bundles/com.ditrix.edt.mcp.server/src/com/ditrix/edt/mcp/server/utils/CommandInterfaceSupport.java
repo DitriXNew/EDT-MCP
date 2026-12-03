@@ -1295,8 +1295,8 @@ public final class CommandInterfaceSupport
         }
         for (Map.Entry<Item, Group> e : plan.placement().entrySet())
         {
-            Command command = tx.toTransactionObject((Command)e.getKey().handle());
-            CommandGroup group = tx.toTransactionObject((CommandGroup)e.getValue().handle());
+            Command command = customizationObject(tx, (Command)e.getKey().handle());
+            CommandGroup group = customizationObject(tx, (CommandGroup)e.getValue().handle());
             // The native task only clears the first placement/order, so normalize every old occurrence first.
             CommandInterfaceMainSectionAddition.clearPlacement(commandInterface, command);
             SetCommandPlacementTask.create(commandInterface, command, group).execute(tx, pm);
@@ -1307,11 +1307,18 @@ public final class CommandInterfaceSupport
             List<Command> commands = new ArrayList<>();
             for (Item item : e.getValue())
             {
-                commands.add(tx.toTransactionObject((Command)item.handle()));
+                commands.add(customizationObject(tx, (Command)item.handle()));
             }
             CommandInterfaceMainSectionAddition.setOrder(commandInterface,
-                tx.toTransactionObject((CommandGroup)e.getKey().handle()), commands);
+                customizationObject(tx, (CommandGroup)e.getKey().handle()), commands);
         }
+    }
+
+    private static <T extends EObject> T customizationObject(IBmTransaction tx, T object)
+    {
+        // Match BasicCICustomizationTask: standard groups and transient commands may have no BM namespace.
+        return object instanceof IBmObject && ((IBmObject)object).bmGetEngine() != null
+            ? tx.toTransactionObject(object) : object;
     }
 
     /**
