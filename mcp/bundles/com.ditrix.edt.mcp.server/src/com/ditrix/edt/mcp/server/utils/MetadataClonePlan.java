@@ -625,9 +625,9 @@ public final class MetadataClonePlan
         Configuration base, String baseProjectName, Set<String> setTops, PrefixRename rename)
     {
         String fqn = source.eClass().getName() + "." + source.getName();
-        // Final field names use the destination's mode and script even when no prefix matches.
+        // Final field names use the destination's compatibility mode even when no prefix matches.
         Configuration targetConfig = destination == null ? config : destination.configuration;
-        MetadataCloneNames.check(fqn, source, rename, targetConfig.getCompatibilityMode(), targetConfig.getScriptVariant());
+        MetadataCloneNames.check(fqn, source, rename, targetConfig.getCompatibilityMode());
         List<String> missing = List.of();
         if (destination == null)
         {

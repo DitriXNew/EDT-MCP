@@ -370,12 +370,12 @@ _PAIR_B = "tests_PairB"
 def _extension_pair_seeds():
     """Two own objects of the EXTENSION that reference each other. Their names are free in its base, so they can
     be cloned into the base unchanged (a clone into the extension with the same names would repeat the base's)."""
-    pairs = ((_PAIR_A, _PAIR_B), (_PAIR_B, _PAIR_A))
+    pairs = ((_PAIR_A, _PAIR_B, "LinkB"), (_PAIR_B, _PAIR_A, "LinkA"))
     # Both objects first: a reference type resolves its target when it is set.
-    steps = [_create("Catalog." + name) for name, _other in pairs]
-    for name, other in pairs:
-        steps += [_create("Catalog.%s.Attribute.Ref" % name),
-                  _ref_type("Catalog.%s.Attribute.Ref" % name, "Catalog." + other, name + " references " + other)]
+    steps = [_create("Catalog." + name) for name, _other, _link in pairs]
+    for name, other, link in pairs:
+        fqn = "Catalog.%s.Attribute.%s" % (name, link)
+        steps += [_create(fqn), _ref_type(fqn, "Catalog." + other, name + " references " + other)]
     return steps
 
 
@@ -400,15 +400,19 @@ def test_clone_set_without_prefixes_keeps_the_names():
         data = _apply(preview, _from=TESTS_PROJECT, _to=PROJECT, **scope)
         assert {row["fqn"] for row in data["objects"]} == {"Catalog." + _PAIR_A, "Catalog." + _PAIR_B}, data["objects"]
         assert _ext_state() == extension_before, "the clone out of the extension must not touch it"
-        for name, other in ((_PAIR_A, _PAIR_B), (_PAIR_B, _PAIR_A)):
+        for name, other, link in ((_PAIR_A, _PAIR_B, "LinkB"), (_PAIR_B, _PAIR_A, "LinkA")):
             root = _base_xml("src/Catalogs/%s/%s.mdo" % (name, name))
             assert root.findtext("name") == name
             assert root.find("objectBelonging") is None, "a plain object of the base, not an own one of the extension"
-            assert root.find("attributes").findtext("type/types") == "CatalogRef." + other
+            attributes = {node.findtext("name"): node for node in root.findall("attributes")}
+            assert set(attributes) == {link}, attributes
+            assert attributes[link].findtext("type/types") == "CatalogRef." + other
             configuration = [node.text for node in _base_xml(_EXT_CONFIGURATION).findall("catalogs")]
             assert "Catalog." + name in configuration, name + " is not registered in the base's Configuration.mdo"
-        details = _attribute_row("Catalog." + _PAIR_A, "Ref", PROJECT)
+        details = _attribute_row("Catalog." + _PAIR_A, "LinkB", PROJECT)
         assert_contains(details, "CatalogRef." + _PAIR_B, "the link between the unrenamed clones")
+        assert_contains(_attribute_row("Catalog." + _PAIR_B, "LinkA", PROJECT),
+                        "CatalogRef." + _PAIR_A, "the reverse link between the unrenamed clones")
     _restoring_extension("a set clone without a rename", body)
 
 

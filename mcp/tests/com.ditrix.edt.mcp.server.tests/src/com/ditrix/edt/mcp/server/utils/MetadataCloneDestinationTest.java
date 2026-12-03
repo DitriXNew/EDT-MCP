@@ -50,7 +50,7 @@ public class MetadataCloneDestinationTest
     private static final String BASE = "BaseNs";
 
     @Test
-    public void customRefNamesUseTheDestinationScriptEvenWithStandardAttributeSettings() throws Exception
+    public void customRefNamesReserveBothSpellingsEvenWithStandardAttributeSettings() throws Exception
     {
         for (ScriptVariant script : ScriptVariant.VALUES)
         {
@@ -58,9 +58,6 @@ public class MetadataCloneDestinationTest
             fixture.config.setScriptVariant(script == ScriptVariant.RUSSIAN ? ScriptVariant.ENGLISH
                 : ScriptVariant.RUSSIAN);
             var attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
-            String free = script == ScriptVariant.RUSSIAN ? "Ref" : "Ссылка";
-            String reserved = script == ScriptVariant.RUSSIAN ? "сСыЛкА" : "rEf";
-            attribute.setName(free);
             fixture.source.getAttributes().add(attribute);
             // Persisted standard-attribute settings use canonical keys, independent of the script variant.
             var standard = MdClassFactory.eINSTANCE.createStandardAttribute();
@@ -71,14 +68,17 @@ public class MetadataCloneDestinationTest
             var destination = destination(target, false, null, uri -> null);
             for (PrefixRename rename : List.of(PrefixRename.NONE, new PrefixRename("Old_", "New_")))
             {
+                attribute.setName("LinkB");
                 MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
                     fixture.source, "Copy", fixture.fs, false, Set.of(), rename);
-                attribute.setName(reserved);
-                var failure = assertThrows(MetadataClonePlan.Refusal.class, () ->
-                    MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
-                        fixture.source, "Copy", fixture.fs, false, Set.of(), rename));
-                assertTrue(failure.getMessage(), failure.getMessage().contains(reserved));
-                attribute.setName(free);
+                for (String reserved : List.of("Ref", "Ссылка", "rEf", "сСыЛкА"))
+                {
+                    attribute.setName(reserved);
+                    var failure = assertThrows(MetadataClonePlan.Refusal.class, () ->
+                        MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
+                            fixture.source, "Copy", fixture.fs, false, Set.of(), rename));
+                    assertTrue(failure.getMessage(), failure.getMessage().contains(reserved));
+                }
             }
         }
     }
@@ -87,31 +87,32 @@ public class MetadataCloneDestinationTest
     public void singleObjectCaptureChecksUnchangedMembersUsingTheTargetMode() throws Exception
     {
         for (String name : List.of("Ref", "Ссылка"))
-        {
-            var fixture = new MetadataCloneFilesFixture();
-            fixture.config.setCompatibilityMode(CompatibilityMode.VERSION8_32);
-            var section = MdClassFactory.eINSTANCE.createCatalogTabularSection();
-            section.setName("Rows");
-            fixture.source.getTabularSections().add(section);
-            var attribute = MdClassFactory.eINSTANCE.createTabularSectionAttribute();
-            attribute.setName(name);
-            section.getAttributes().add(attribute);
-            var target = MdClassFactory.eINSTANCE.createConfiguration();
-            target.setScriptVariant(name.equals("Ref") ? ScriptVariant.ENGLISH : ScriptVariant.RUSSIAN);
-            target.setCompatibilityMode(CompatibilityMode.VERSION8_32);
-            var destination = destination(target, false, null, uri -> null);
-            for (String newName : java.util.Arrays.asList(null, "Copy"))
+            for (ScriptVariant script : ScriptVariant.VALUES)
             {
-                MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
-                    fixture.source, newName, fixture.fs, false);
-                target.setCompatibilityMode(CompatibilityMode.VERSION8_33);
-                var failure = assertThrows(MetadataClonePlan.Refusal.class, () ->
-                    MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
-                        fixture.source, newName, fixture.fs, false));
-                assertTrue(failure.getMessage(), failure.getMessage().contains(name));
+                var fixture = new MetadataCloneFilesFixture();
+                fixture.config.setCompatibilityMode(CompatibilityMode.VERSION8_32);
+                var section = MdClassFactory.eINSTANCE.createCatalogTabularSection();
+                section.setName("Rows");
+                fixture.source.getTabularSections().add(section);
+                var attribute = MdClassFactory.eINSTANCE.createTabularSectionAttribute();
+                attribute.setName(name);
+                section.getAttributes().add(attribute);
+                var target = MdClassFactory.eINSTANCE.createConfiguration();
+                target.setScriptVariant(script);
                 target.setCompatibilityMode(CompatibilityMode.VERSION8_32);
+                var destination = destination(target, false, null, uri -> null);
+                for (String newName : java.util.Arrays.asList(null, "Copy"))
+                {
+                    MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
+                        fixture.source, newName, fixture.fs, false);
+                    target.setCompatibilityMode(CompatibilityMode.VERSION8_33);
+                    var failure = assertThrows(MetadataClonePlan.Refusal.class, () ->
+                        MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
+                            fixture.source, newName, fixture.fs, false));
+                    assertTrue(failure.getMessage(), failure.getMessage().contains(name));
+                    target.setCompatibilityMode(CompatibilityMode.VERSION8_32);
+                }
             }
-        }
     }
 
     @Test

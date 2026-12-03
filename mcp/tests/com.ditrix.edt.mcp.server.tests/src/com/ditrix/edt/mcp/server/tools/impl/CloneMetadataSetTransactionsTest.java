@@ -66,17 +66,22 @@ public class CloneMetadataSetTransactionsTest
         VendorSupportGuard.setServiceForTests(() -> support);
         try
         {
-            for (PrefixRename rename : List.of(PrefixRename.NONE, new PrefixRename("Old_", "New_")))
-            {
-                var request = new CloneMetadataSetTool.Request(List.of("Catalog.Source"), rename, false, null);
-                CloneMetadataSetTool.preview(tx, setup, "Source", "Target", request);
-                destination.setCompatibilityMode(CompatibilityMode.VERSION8_33);
-                var failure = assertThrows(MetadataClonePlan.Refusal.class,
-                    () -> CloneMetadataSetTool.preview(tx, setup, "Source", "Target", request));
-                assertTrue(failure.getMessage(), failure.getMessage().contains("Ref"));
-                destination.setCompatibilityMode(CompatibilityMode.VERSION8_32);
-            }
+            for (ScriptVariant script : ScriptVariant.VALUES)
+                for (String name : List.of("Ref", "Ссылка"))
+                    for (PrefixRename rename : List.of(PrefixRename.NONE, new PrefixRename("Old_", "New_")))
+                    {
+                        destination.setScriptVariant(script);
+                        field.setName(name);
+                        var request = new CloneMetadataSetTool.Request(List.of("Catalog.Source"), rename, false, null);
+                        CloneMetadataSetTool.preview(tx, setup, "Source", "Target", request);
+                        destination.setCompatibilityMode(CompatibilityMode.VERSION8_33);
+                        var failure = assertThrows(MetadataClonePlan.Refusal.class,
+                            () -> CloneMetadataSetTool.preview(tx, setup, "Source", "Target", request));
+                        assertTrue(failure.getMessage(), failure.getMessage().contains(name));
+                        destination.setCompatibilityMode(CompatibilityMode.VERSION8_32);
+                    }
             destination.setCompatibilityMode(CompatibilityMode.VERSION8_33);
+            field.setName("Ref");
             var renamed = new CloneMetadataSetTool.Request(List.of("Catalog.Source"),
                 new PrefixRename("Ref", "New_"), false, null);
             CloneMetadataSetTool.preview(tx, setup, "Source", "Target", renamed);
@@ -88,17 +93,18 @@ public class CloneMetadataSetTransactionsTest
                 destination.setScriptVariant(script);
                 files.config.setScriptVariant(script == ScriptVariant.RUSSIAN ? ScriptVariant.ENGLISH
                     : ScriptVariant.RUSSIAN);
-                String free = script == ScriptVariant.RUSSIAN ? "Ref" : "Ссылка";
-                String reserved = script == ScriptVariant.RUSSIAN ? "Ссылка" : "Ref";
                 for (PrefixRename rename : List.of(PrefixRename.NONE, new PrefixRename("Old_", "New_")))
                 {
                     var request = new CloneMetadataSetTool.Request(List.of("Catalog.Source"), rename, false, null);
-                    attribute.setName(free);
+                    attribute.setName("LinkB");
                     CloneMetadataSetTool.preview(tx, setup, "Source", "Target", request);
-                    attribute.setName(reserved);
-                    var failure = assertThrows(MetadataClonePlan.Refusal.class,
-                        () -> CloneMetadataSetTool.preview(tx, setup, "Source", "Target", request));
-                    assertTrue(failure.getMessage(), failure.getMessage().contains(reserved));
+                    for (String reserved : List.of("Ref", "Ссылка", "rEf", "сСыЛкА"))
+                    {
+                        attribute.setName(reserved);
+                        var failure = assertThrows(MetadataClonePlan.Refusal.class,
+                            () -> CloneMetadataSetTool.preview(tx, setup, "Source", "Target", request));
+                        assertTrue(failure.getMessage(), failure.getMessage().contains(reserved));
+                    }
                 }
             }
         }

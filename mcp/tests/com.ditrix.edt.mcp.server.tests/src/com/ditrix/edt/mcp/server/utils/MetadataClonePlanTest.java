@@ -39,25 +39,26 @@ import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupport;
 public class MetadataClonePlanTest
 {
     @Test
-    public void sameProjectCloneReservesOnlyItsScriptVariantOfRef() throws Exception
+    public void sameProjectCloneReservesBothRefSpellingsInEitherScriptVariant() throws Exception
     {
         for (ScriptVariant script : ScriptVariant.VALUES)
         {
             var fixture = new MetadataCloneFilesFixture();
             fixture.config.setScriptVariant(script);
             var attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
-            String free = script == ScriptVariant.RUSSIAN ? "Ref" : "Ссылка";
-            String reserved = script == ScriptVariant.RUSSIAN ? "Ссылка" : "Ref";
             fixture.source.getAttributes().add(attribute);
             for (String newName : java.util.Arrays.asList(null, "Copy"))
             {
-                attribute.setName(free);
+                attribute.setName("LinkB");
                 MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config, fixture.source,
                     newName, List.of(), fixture.fs, false);
-                attribute.setName(reserved);
-                var failure = assertThrows(MetadataClonePlan.Refusal.class, () -> MetadataClonePlan.capture(
-                    fixture.project, fixture.model, fixture.config, fixture.source, newName, List.of(), fixture.fs, false));
-                assertTrue(failure.getMessage(), failure.getMessage().contains(reserved));
+                for (String reserved : List.of("Ref", "Ссылка", "rEf", "сСыЛкА"))
+                {
+                    attribute.setName(reserved);
+                    var failure = assertThrows(MetadataClonePlan.Refusal.class, () -> MetadataClonePlan.capture(
+                        fixture.project, fixture.model, fixture.config, fixture.source, newName, List.of(), fixture.fs, false));
+                    assertTrue(failure.getMessage(), failure.getMessage().contains(reserved));
+                }
             }
         }
     }
