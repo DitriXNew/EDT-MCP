@@ -11,6 +11,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.UUID;
+
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.mcore.CommandGroupCategory;
@@ -36,6 +38,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Method;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.TabularSectionAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.URLTemplate;
 
@@ -499,6 +502,25 @@ public class UniversalMetadataFormatterTest
             md.contains("| Name | Products |")); //$NON-NLS-1$
         assertFalse("full mode replaces the Basic Properties section", //$NON-NLS-1$
             md.contains("### Basic Properties")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testFullModeReadsAdoptedLanguageMappingUuid()
+    {
+        var language = MdClassFactory.eINSTANCE.createLanguage();
+        language.setName("English"); //$NON-NLS-1$
+        language.setObjectBelonging(ObjectBelonging.ADOPTED);
+        UUID previousBase = UUID.fromString("38ecdf43-3c5f-49b7-b0aa-26d365a57ee6"); //$NON-NLS-1$
+        UUID currentBase = UUID.fromString("fcade6ac-9a21-5f43-93ca-546559fe6f92"); //$NON-NLS-1$
+        language.setExtendedConfigurationObject(previousBase);
+        String previousRow = "| Extended Configuration Object | " + previousBase + " |"; //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(f.format(language, true, EN).contains(previousRow));
+
+        language.setExtendedConfigurationObject(currentBase);
+        String md = f.format(language, true, EN);
+        String currentRow = "| Extended Configuration Object | " + currentBase + " |"; //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(md, md.contains(currentRow));
+        assertFalse(md, md.contains(previousRow));
     }
 
     // ==================== HTTP service URL templates (issue #1054) ====================

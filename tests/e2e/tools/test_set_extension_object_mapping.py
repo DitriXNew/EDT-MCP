@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 from harness import (
     PROJECT, PROJECT_REL, TESTS_PROJECT, TESTS_PROJECT_REL, SUPPORTED_PROJECT, SUPPORTED_REL,
     EXT_OBJECTS_PROJECT, REPO_ROOT, call, assert_ok, assert_error, assert_error_quality,
-    assert_contains, assert_not_contains, assert_no_diff, assert_no_diff_rel,
+    assert_contains, assert_no_diff, assert_no_diff_rel,
     read_fixture_file, restore_extension_fixture, split_markdown_row, e2e_test,
 )
 
@@ -77,13 +77,21 @@ def _fixture_clean(context):
 
 
 @e2e_test(tool=TOOL, kind="action")
+def test_mapping_schema_refusal_changes_neither_fixture():
+    error = assert_error(call(TOOL, {"projectName": TESTS_PROJECT, "operation": "bogus"}),
+                         "schema-invalid operation")
+    assert_error_quality(error, names=["operation", "bogus"], suggests=["disable", "relink", "inputSchema"])
+    assert_contains(error, "Invalid arguments for 'set_extension_object_mapping'; nothing was run:")
+    _fixture_clean("schema refusal is read only")
+
+
+@e2e_test(tool=TOOL, kind="action")
 def test_mapping_refusals_change_neither_fixture():
     cases = [
         ({}, ["projectName"], ["Pass"]),
         ({"projectName": PROJECT, "operation": "disable"}, [PROJECT], ["list_projects"]),
         ({"projectName": EXT_OBJECTS_PROJECT, "operation": "disable"},
          [EXT_OBJECTS_PROJECT], ["list_projects"]),
-        ({"projectName": TESTS_PROJECT, "operation": "bogus"}, ["bogus"], ["disable", "relink"]),
         ({"projectName": TESTS_PROJECT, "operation": "disable", "objectFqns": ["Catalog.tests_ExtOnly"]},
          ["Catalog.tests_ExtOnly"], ["get_metadata_objects"]),
         ({"projectName": TESTS_PROJECT, "operation": "disable", "objectFqns": ["Catalog.DoesNotExist"]},
@@ -92,6 +100,7 @@ def test_mapping_refusals_change_neither_fixture():
          ["expectedHash"], ["preview"]),
         ({"projectName": TESTS_PROJECT, "operation": "disable", "confirm": True, "expectedHash": "foreign"},
          ["expectedHash"], ["preview"]),
+        ({"projectName": TESTS_PROJECT, "operation": "disable", "limit": 0}, ["limit", "0"], ["1..500"]),
     ]
     root_before = read_fixture_file(TESTS_PROJECT_REL, ROOT_MDO)
     catalog_before = read_fixture_file(TESTS_PROJECT_REL, CATALOG_MDO)
@@ -152,12 +161,10 @@ def test_mapping_disable_xml_round_trip_and_relink_to_another_base():
         assert changed["action"] == "changed" and changed["exported"] == "completed", changed
         unchanged = _preview(TESTS_PROJECT, "disable")
         assert unchanged["totals"]["change"] == 0, unchanged
+        disabled_rows = _rows(unchanged)
+        for fqn in ("Language.English", "Catalog.Catalog", "Catalog.Catalog.Form.ItemForm", "CommonModule.Calc"):
+            assert disabled_rows[fqn]["state"] == "None", disabled_rows[fqn]
         assert _confirm(TESTS_PROJECT, "disable", unchanged)["action"] == "unchanged"
-        details = call("get_metadata_details", {"projectName": TESTS_PROJECT,
-                                                "objectFqns": ["Language.English", "Catalog.Catalog"],
-                                                "controlledMismatches": True})
-        assert_ok(details, "disabled states read through a different tool")
-        assert_not_contains(details.text, "extendedConfigurationObject", "None has no controlled mapping row")
         assert_ok(call("clean_project", {"projectName": TESTS_PROJECT}), "refresh EDT validation before XML export")
         output = directory / "mapping-xml"
         assert_ok(call("export_configuration_to_xml", {"projectName": TESTS_PROJECT,
@@ -198,12 +205,16 @@ def test_mapping_disable_xml_round_trip_and_relink_to_another_base():
         assert catalog_path.read_bytes() == missing_before, "missing counterpart must not be written"
         target_language = _language(ET.fromstring(read_fixture_file(SUPPORTED_REL, ROOT_MDO)))
         expected_uuid = target_language.attrib["uuid"]
-        assert _language(root_after).attrib["extendedConfigurationObject"] == expected_uuid
+        stored_language = _language(root_after)
+        assert stored_language.attrib["extendedConfigurationObject"] == expected_uuid, ET.tostring(stored_language)
+        assert stored_language.findtext("extension/extendedConfigurationObject") == "Checked", (
+            ET.tostring(stored_language))
+        # The mismatch audit omits UUID mappings; full mode reads the stored model property itself.
         model = call("get_metadata_details", {"projectName": project, "objectFqns": ["Language.English"],
-                                              "controlledMismatches": True})
+                                              "full": True})
         assert_ok(model, "S2 readback through metadata details")
-        assert_contains(model.text, expected_uuid, "the checked value is the new base UUID")
-        assert_contains(model.text, "MATCH", "EDT compares the checked UUID with the new base")
+        assert_contains(model.text, "| Extended Configuration Object | " + expected_uuid + " |",
+                        "the model mapping property is the new base UUID")
     finally:
         try:
             if attempted:
