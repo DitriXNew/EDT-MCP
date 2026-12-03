@@ -89,6 +89,93 @@ public class CommandInterfaceSectionTest
             Arrays.asList(important, ordinary, seeAlso, service, create, reports));
     }
 
+    @Test
+    public void testMainSectionAddsAbsentCommandAndSimulatesItsGroupBeforeOrdering()
+    {
+        CommandInterfaceSection main = mainSection();
+        PlanResult result = main.plan(entries("[{command:'CommonCommand.New', mainSection:'add', " //$NON-NLS-1$
+            + "group:'NavigationPanelImportant', visible:false, " //$NON-NLS-1$
+            + "before:'Catalog.Products.StandardCommand.OpenList'}]"), //$NON-NLS-1$
+            ROLES);
+        assertNull(result.error, result.error);
+        Item added = main.mainSectionCandidates.keySet().iterator().next();
+        assertEquals(Boolean.TRUE, result.plan.mainSection().get(added));
+        assertSame(important, result.plan.placement().get(added));
+        assertFalse(result.plan.visibility().get(added).common());
+        assertSame(added, result.plan.order().get(important).get(0));
+        assertNull(main.findItem(added.fqn()));
+        assertTrue(result.plan.unchanged().isEmpty());
+    }
+
+    @Test
+    public void testMainSectionAddOfPresentCommandIsNoOp()
+    {
+        PlanResult result = mainSection().plan(entries(
+            "[{command:'CommonCommand.Print', mainSection:'add'}]"), ROLES); //$NON-NLS-1$
+        assertNull(result.error, result.error);
+        assertTrue(result.plan.isEmpty());
+        assertEquals(Collections.singletonList(COMMON_PRINT), result.plan.unchanged());
+    }
+
+    @Test
+    public void testMainSectionRemovesStoredPlacement()
+    {
+        CommandInterfaceSection main = mainSection();
+        main.mainSectionPlacements.add(print);
+        PlanResult result = main.plan(entries(
+            "[{command:'CommonCommand.Print', mainSection:'remove'}]"), ROLES); //$NON-NLS-1$
+        assertNull(result.error, result.error);
+        assertEquals(Boolean.FALSE, result.plan.mainSection().get(print));
+        assertTrue(result.plan.removed.contains(print));
+        assertFalse(result.plan.isEmpty());
+    }
+
+    @Test
+    public void testMainSectionInvalidEntriesRefuseTheWholeBatch()
+    {
+        for (String bad : new String[] {
+            "{command:'CommonCommand.Print', mainSection:'remove'}", //$NON-NLS-1$
+            "{command:'CommonCommand.Print', mainSection:'remove', visible:false}", //$NON-NLS-1$
+            "{command:'CommonCommand.Print', mainSection:'replace'}", //$NON-NLS-1$
+            "{command:'CommonCommand.Print', mainSection:null}" }) //$NON-NLS-1$
+        {
+            PlanResult result = mainSection().plan(entries(
+                "[{command:'CommonCommand.New', mainSection:'add'}," + bad + "]"), ROLES); //$NON-NLS-1$ //$NON-NLS-2$
+            assertNull(result.plan);
+            assertTrue(result.error, result.error.contains("commands[1].mainSection")); //$NON-NLS-1$
+            assertTrue(ordinary.items.contains(print));
+        }
+        PlanResult wrongAddress = section.plan(entries(
+            "[{command:'CommonCommand.Print', mainSection:'add'}]"), ROLES); //$NON-NLS-1$
+        assertNull(wrongAddress.plan);
+        assertTrue(wrongAddress.error, wrongAddress.error.contains("Subsystem.Sales.CommandInterface")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testMainSectionWithoutNewFieldKeepsTheOldPlan()
+    {
+        List<JsonObject> payload = entries("[{command:'CommonCommand.Print', visible:false}]"); //$NON-NLS-1$
+        Plan before = section.plan(payload, ROLES).plan;
+        Plan after = mainSection().plan(payload, ROLES).plan;
+        assertEquals(before.visibility(), after.visibility());
+        assertEquals(before.placement(), after.placement());
+        assertEquals(before.order(), after.order());
+        assertEquals(before.touched(), after.touched());
+        assertEquals(before.unchanged(), after.unchanged());
+        assertTrue(after.mainSection().isEmpty());
+    }
+
+    private CommandInterfaceSection mainSection()
+    {
+        CommandInterfaceSection main = new CommandInterfaceSection("Configuration", //$NON-NLS-1$
+            "Configuration.MainSectionCommandInterface", section.groups()); //$NON-NLS-1$
+        Item candidate = item("CommonCommand.New", null, true); //$NON-NLS-1$
+        main.mainSectionCandidates.put(candidate, ordinary);
+        main.defaultGroups.put(candidate, ordinary);
+        main.defaultGroups.put(print, ordinary);
+        return main;
+    }
+
     // ===== lookup ===================================================================================
 
     @Test

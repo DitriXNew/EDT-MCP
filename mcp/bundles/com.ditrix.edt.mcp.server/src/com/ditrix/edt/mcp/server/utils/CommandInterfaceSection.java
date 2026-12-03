@@ -261,6 +261,8 @@ public final class CommandInterfaceSection
     public static final class Plan
     {
         final Map<Item, Visibility> visibility = new LinkedHashMap<>();
+        final Map<Item, Boolean> mainSection = new LinkedHashMap<>();
+        final Set<Item> removed = new LinkedHashSet<>();
         final Map<Item, Group> placement = new LinkedHashMap<>();
         final Map<Group, List<Item>> order = new LinkedHashMap<>();
         final List<String> unchanged = new ArrayList<>();
@@ -271,6 +273,12 @@ public final class CommandInterfaceSection
         final Map<Item, Group> layoutAsked = new LinkedHashMap<>();
         /** The section this plan was computed from. */
         CommandInterfaceSection section;
+
+        /** @return command -&gt; add (true) or remove (false) stored main-section placement */
+        public Map<Item, Boolean> mainSection()
+        {
+            return Collections.unmodifiableMap(mainSection);
+        }
 
         /** @return command -&gt; final visibility, for commands whose visibility changes */
         public Map<Item, Visibility> visibility()
@@ -305,7 +313,7 @@ public final class CommandInterfaceSection
         /** @return whether the plan changes nothing */
         public boolean isEmpty()
         {
-            return visibility.isEmpty() && placement.isEmpty() && order.isEmpty();
+            return mainSection.isEmpty() && visibility.isEmpty() && placement.isEmpty() && order.isEmpty();
         }
     }
 
@@ -368,10 +376,12 @@ public final class CommandInterfaceSection
     static final String KEY_ROLE = "role"; //$NON-NLS-1$
     static final String KEY_GROUP = "group"; //$NON-NLS-1$
     static final String KEY_AFTER = "after"; //$NON-NLS-1$
+    static final String KEY_MAIN_SECTION = "mainSection"; //$NON-NLS-1$
     static final String KEY_BEFORE = "before"; //$NON-NLS-1$
 
     private static final Set<String> ENTRY_KEYS = new LinkedHashSet<>(
-        java.util.Arrays.asList(KEY_COMMAND, KEY_VISIBLE, KEY_ROLES, KEY_GROUP, KEY_AFTER, KEY_BEFORE));
+        java.util.Arrays.asList(KEY_COMMAND, KEY_VISIBLE, KEY_ROLES, KEY_GROUP, KEY_AFTER, KEY_BEFORE,
+            KEY_MAIN_SECTION));
 
     /** How many section commands an unknown-command error lists. */
     private static final int LISTED_COMMANDS = 40;
@@ -388,6 +398,10 @@ public final class CommandInterfaceSection
     private final String ownerFqn;
     private final String addressFqn;
     private final List<Group> groups;
+    final Map<Item, Group> mainSectionCandidates = new LinkedHashMap<>();
+    final Map<Item, Group> defaultGroups = new LinkedHashMap<>();
+    final Set<Item> mainSectionPlacements = new LinkedHashSet<>();
+    boolean managedMainSection = true;
 
     /**
      * @param ownerFqn the section owner, e.g. {@code Subsystem.Sales} or {@code Configuration}
@@ -565,6 +579,13 @@ public final class CommandInterfaceSection
                 visibilityOf.put(item, item.visibility);
             }
         }
+        Map<Item, Group> initialGroups = new IdentityHashMap<>(groupOf);
+        for (Item candidate : mainSectionCandidates.keySet())
+        {
+            visibilityOf.put(candidate, candidate.visibility);
+        }
+        Set<Item> placements = new LinkedHashSet<>(mainSectionPlacements);
+        Set<Item> removed = new LinkedHashSet<>();
         Set<Group> ordered = new LinkedHashSet<>();
         Set<Item> touched = new LinkedHashSet<>();
         Set<Item> visibilityAsked = new LinkedHashSet<>();
@@ -573,7 +594,7 @@ public final class CommandInterfaceSection
         for (int i = 0; i < entries.size(); i++)
         {
             String err = applyEntry(i, entries.get(i), roleResolver, policy, groupOf, orderOf, visibilityOf, ordered,
-                touched, visibilityAsked, layoutAsked);
+                touched, visibilityAsked, layoutAsked, placements, removed);
             if (err != null)
             {
                 return error(err);
@@ -582,22 +603,34 @@ public final class CommandInterfaceSection
 
         Plan plan = new Plan();
         plan.section = this;
-        for (Group group : groups)
+        for (Item item : touched)
         {
-            for (Item item : group.items)
+            Group initial = initialGroups.get(item);
+            Group destination = groupOf.get(item);
+            boolean wasPlaced = mainSectionPlacements.contains(item);
+            boolean isPlaced = placements.contains(item);
+            if (removed.contains(item) && wasPlaced)
             {
-                if (!touched.contains(item))
-                {
-                    continue;
-                }
-                if (!visibilityOf.get(item).equals(item.visibility))
-                {
-                    plan.visibility.put(item, visibilityOf.get(item));
-                }
-                if (groupOf.get(item) != group)
-                {
-                    plan.placement.put(item, groupOf.get(item));
-                }
+                plan.removed.add(item);
+                plan.mainSection.put(item, false);
+            }
+            if (destination != null && isPlaced && (initial == null || plan.removed.contains(item)))
+            {
+                plan.mainSection.put(item, true);
+            }
+            if (destination == null)
+            {
+                continue;
+            }
+            boolean reset = plan.removed.contains(item);
+            if (!visibilityOf.get(item).equals(reset ? new Visibility(true, Collections.emptyMap()) : item.visibility))
+            {
+                plan.visibility.put(item, visibilityOf.get(item));
+            }
+            Group baseline = initial == null || reset ? defaultGroups.get(item) : initial;
+            if (destination != baseline)
+            {
+                plan.placement.put(item, destination);
             }
         }
         for (Group group : ordered)
@@ -616,12 +649,16 @@ public final class CommandInterfaceSection
         plan.visibilityAsked.addAll(visibilityAsked);
         for (Item item : layoutAsked)
         {
-            plan.layoutAsked.put(item, groupOf.get(item));
+            if (groupOf.get(item) != null)
+            {
+                plan.layoutAsked.put(item, groupOf.get(item));
+            }
         }
         for (Item item : touched)
         {
             plan.touched.add(item.fqn);
-            if (!plan.visibility.containsKey(item) && !plan.placement.containsKey(item)
+            if (!plan.mainSection.containsKey(item) && !plan.visibility.containsKey(item)
+                && !plan.placement.containsKey(item)
                 && !orderedGroupMoved(plan, item, groupOf))
             {
                 plan.unchanged.add(item.fqn);
@@ -638,7 +675,8 @@ public final class CommandInterfaceSection
 
     private String applyEntry(int index, JsonObject entry, UnaryOperator<String> roleResolver, // NOSONAR one simulation step
         Policy policy, Map<Item, Group> groupOf, Map<Group, List<Item>> orderOf, Map<Item, Visibility> visibilityOf,
-        Set<Group> ordered, Set<Item> touched, Set<Item> visibilityAsked, Set<Item> layoutAsked)
+        Set<Group> ordered, Set<Item> touched, Set<Item> visibilityAsked, Set<Item> layoutAsked,
+        Set<Item> placements, Set<Item> removed)
     {
         String at = "commands[" + index + "]"; //$NON-NLS-1$ //$NON-NLS-2$
         if (entry == null)
@@ -659,8 +697,40 @@ public final class CommandInterfaceSection
             return at + ".command is required: the command FQN, e.g. 'Report.Sales.StandardCommand.Open' " //$NON-NLS-1$
                 + "or 'CommonCommand.Print'."; //$NON-NLS-1$
         }
+        String membership = stringValue(entry, KEY_MAIN_SECTION);
+        if (entry.has(KEY_MAIN_SECTION))
+        {
+            if (!"Configuration.MainSectionCommandInterface".equals(addressFqn)) //$NON-NLS-1$
+            {
+                return at + ".mainSection requires Configuration.MainSectionCommandInterface, not " //$NON-NLS-1$
+                    + addressFqn + "; omit mainSection for this address."; //$NON-NLS-1$
+            }
+            if (!"add".equals(membership) && !"remove".equals(membership)) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                return at + ".mainSection must be 'add' or 'remove', got " + entry.get(KEY_MAIN_SECTION) //$NON-NLS-1$
+                    + "; use one of those values or omit mainSection."; //$NON-NLS-1$
+            }
+            if ("remove".equals(membership) && entry.size() != 2) //$NON-NLS-1$
+            {
+                return at + ".mainSection:'remove' rejects other fields; pass only command " //$NON-NLS-1$
+                    + "and mainSection, then edit other settings in a separate call."; //$NON-NLS-1$
+            }
+        }
         Item item = findItem(commandRef);
         if (item == null)
+        {
+            String wanted = normalizeCommandFqn(commandRef);
+            for (Item candidate : mainSectionCandidates.keySet())
+            {
+                if (candidate.resolved && (candidate.fqn.equalsIgnoreCase(wanted)
+                    || candidate.russianFqn != null && candidate.russianFqn.equalsIgnoreCase(wanted)))
+                {
+                    item = candidate;
+                    break;
+                }
+            }
+        }
+        if (item == null || membership == null && !groupOf.containsKey(item))
         {
             return unknownCommandError(at + ".command", commandRef, policy); //$NON-NLS-1$
         }
@@ -684,7 +754,7 @@ public final class CommandInterfaceSection
         String groupRef = stringValue(entry, KEY_GROUP);
         String after = stringValue(entry, KEY_AFTER);
         String before = stringValue(entry, KEY_BEFORE);
-        if (!hasVisible && !hasRoles && groupRef == null && after == null && before == null)
+        if (membership == null && !hasVisible && !hasRoles && groupRef == null && after == null && before == null)
         {
             return at + " ('" + commandRef + "') changes nothing: set 'visible', 'roles', 'group', " //$NON-NLS-1$ //$NON-NLS-2$
                 + "'after' or 'before'."; //$NON-NLS-1$
@@ -698,6 +768,43 @@ public final class CommandInterfaceSection
         if (after != null && before != null)
         {
             return at + " sets both 'after' and 'before': pass only one anchor command."; //$NON-NLS-1$
+        }
+        if ("remove".equals(membership)) //$NON-NLS-1$
+        {
+            if (!placements.remove(item))
+            {
+                return at + ".mainSection:'remove': '" + item.fqn //$NON-NLS-1$
+                    + "' has no stored main-section placement; " //$NON-NLS-1$
+                    + "use visible:false to hide an automatically listed command."; //$NON-NLS-1$
+            }
+            removed.add(item);
+            Group current = groupOf.remove(item);
+            if (current != null)
+            {
+                orderOf.get(current).remove(item);
+            }
+            if (!managedMainSection)
+            {
+                Group natural = defaultGroups.get(item);
+                if (natural != null)
+                {
+                    groupOf.put(item, natural);
+                    orderOf.get(natural).add(item);
+                }
+            }
+            visibilityOf.put(item, new Visibility(true, Collections.emptyMap()));
+        }
+        else if ("add".equals(membership) && !groupOf.containsKey(item)) //$NON-NLS-1$
+        {
+            Group natural = defaultGroups.get(item);
+            if (natural == null)
+            {
+                return at + ".command '" + item.fqn + "' has no section group; " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "choose a navigation/actions command with get_metadata_details."; //$NON-NLS-1$
+            }
+            groupOf.put(item, natural);
+            orderOf.get(natural).add(item);
+            placements.add(item);
         }
         touched.add(item);
         if (hasVisible || hasRoles)
@@ -725,6 +832,17 @@ public final class CommandInterfaceSection
                 return unknownGroupError(at + ".group", groupRef); //$NON-NLS-1$
             }
             Group current = groupOf.get(item);
+            if (defaultGroups.containsKey(item))
+            {
+                if (managedMainSection || target != defaultGroups.get(item))
+                {
+                    placements.add(item);
+                }
+                else
+                {
+                    placements.remove(item);
+                }
+            }
             if (current != target)
             {
                 orderOf.get(current).remove(item);
@@ -738,6 +856,17 @@ public final class CommandInterfaceSection
             String key = after != null ? KEY_AFTER : KEY_BEFORE;
             Item anchor = findItem(anchorRef);
             if (anchor == null)
+            {
+                for (Item candidate : groupOf.keySet())
+                {
+                    if (candidate.fqn.equalsIgnoreCase(normalizeCommandFqn(anchorRef)))
+                    {
+                        anchor = candidate;
+                        break;
+                    }
+                }
+            }
+            if (anchor == null || !groupOf.containsKey(anchor))
             {
                 return unknownCommandError(at + "." + key, anchorRef, policy); //$NON-NLS-1$
             }
@@ -868,6 +997,13 @@ public final class CommandInterfaceSection
 
     private String unknownCommandError(String at, String commandRef, Policy policy)
     {
+        if ("Configuration.MainSectionCommandInterface".equals(addressFqn)) //$NON-NLS-1$
+        {
+            return at + " '" + MetadataTypeUtils.toCanonicalEnglishFqn(commandRef) //$NON-NLS-1$
+                + "' is not in the command interface of Configuration. With included subsystems, the " //$NON-NLS-1$
+                + "main section lists stored placements. Use mainSection:'add' with a resolved " //$NON-NLS-1$
+                + "command of this project (only an extension's own commands in an extension)."; //$NON-NLS-1$
+        }
         List<String> listed = new ArrayList<>();
         int total = 0;
         for (Group group : groups)
