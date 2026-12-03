@@ -102,7 +102,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataWriteTool
                 + "clone inside projectName. No transfer; references missing there are refused")
             .stringProperty("fqn", "Top Catalog, Document, Report, DataProcessor, Constant, Enum, InformationRegister, "
                 + "ScheduledJob, non-global CommonModule, Role, CommonForm, ExchangePlan, CommonTemplate, "
-                + "CommonCommand or FunctionalOption FQN. "
+                + "CommonCommand, FunctionalOption or CommonPicture FQN. "
                 + "Only the TYPE token may be Russian/English; "
                 + "Name is a programmatic identifier, not a synonym", true)
             .stringProperty("newName", "Unused 1C identifier; omit for EDT's automatic free name")

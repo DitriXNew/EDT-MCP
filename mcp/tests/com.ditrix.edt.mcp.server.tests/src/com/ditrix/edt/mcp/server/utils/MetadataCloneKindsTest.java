@@ -139,7 +139,7 @@ public class MetadataCloneKindsTest
         assertNotNull(error);
         for (String kind : List.of("Catalog", "Document", "Report", "DataProcessor", "Constant", "Enum",
             "InformationRegister", "ScheduledJob", "CommonModule", "Role", "CommonForm", "ExchangePlan",
-            "CommonTemplate", "CommonCommand", "FunctionalOption"))
+            "CommonTemplate", "CommonCommand", "FunctionalOption", "CommonPicture"))
         {
             assertTrue(kind + " missing from: " + error, error.contains(kind));
         }
@@ -460,6 +460,20 @@ public class MetadataCloneKindsTest
         List<Integer> result = new java.util.ArrayList<>();
         refs.forEach(ref -> result.add(ref.getAsJsonObject().get("line").getAsInt()));
         return result;
+    }
+
+    @Test
+    public void commonPictureHasItsOwnCollectionAndResolvesBilingually()
+    {
+        assertCollection(MdClassPackage.Literals.COMMON_PICTURE, "commonPictures");
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        var picture = MdClassFactory.eINSTANCE.createCommonPicture();
+        picture.setName("Logo");
+        config.getCommonPictures().add(picture);
+        assertSame(picture, MetadataClonePlan.source(config, "CommonPicture.Logo"));
+        assertSame(picture, MetadataClonePlan.source(config, "\u041e\u0431\u0449\u0430\u044f\u041a\u0430\u0440\u0442\u0438\u043d\u043a\u0430.Logo"));
+        assertSame("The picture is the object itself: no external properties to hash",
+            picture, MetadataClonePlan.graph(picture).get(""));
     }
 
     private static void assertCollection(EClass type, String expected)
