@@ -55,6 +55,17 @@ class MutationSetRatchetNamesTest(unittest.TestCase):
                 with self.assertRaisesRegex(self.failure, "UnresolvedTool.java"):
                     self.ratchet._published_tools()
 
+    def test_a_name_the_scan_cannot_read_is_reported_with_why(self):
+        with tempfile.TemporaryDirectory() as tools:
+            self._java(tools, "TwiceTool.java", 'public static final String NAME = "twice_tool";\n'
+                       'static class Inner { static final String NAME = "inner"; }')
+            self._java(tools, "UpperTool.java", 'public static final String NAME = "Upper";')
+            with mock.patch.object(self.ratchet, "_TOOLS_IMPL_DIR", tools):
+                with self.assertRaises(self.failure) as published:
+                    self.ratchet._published_tools()
+        self.assertIn("declares NAME 2 times", str(published.exception))
+        self.assertIn("UpperTool.java (NAME is 'Upper', not a wire name)", str(published.exception))
+
     @staticmethod
     def _java(directory, name, body):
         with open(os.path.join(directory, name), "w", encoding="utf-8") as stream:

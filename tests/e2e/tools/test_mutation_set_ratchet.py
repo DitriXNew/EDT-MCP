@@ -83,6 +83,18 @@ def _tool_name(path):
     return name if isinstance(name, str) and _WIRE_NAME_RE.fullmatch(name) else None
 
 
+def _unread(java_files):
+    """Each tool file whose wire name `_tool_name` cannot read, with why: what declared() refused, or the value."""
+    described = []
+    for java in java_files:
+        try:
+            why = "NAME is %r, not a wire name" % (declared(os.path.join(_TOOLS_IMPL_DIR, java), "NAME"),)
+        except AssertionError as refusal:
+            why = str(refusal)
+        described.append("%s (%s)" % (java, why))
+    return "; ".join(described)
+
+
 def _write_tools():
     """(tool name, java file) for every tool declaring itself a metadata writer."""
     found = []
@@ -114,7 +126,7 @@ def _published_tools():
     if unread:
         # Skipping a tool whose name cannot be read would report its classified name as a ghost, or hide a real one.
         _fail("cannot read the NAME constant of tool(s): %s. Without every published wire name this ratchet cannot "
-              "tell a ghost entry from a live one, so it refuses to report a pass." % ", ".join(unread))
+              "tell a ghost entry from a live one, so it refuses to report a pass." % _unread(unread))
     return published
 
 
@@ -132,7 +144,7 @@ def test_every_metadata_write_tool_is_a_known_mutation():
     if unnamed:
         _fail("cannot read the NAME constant of metadata-write tool(s): %s. Without the wire "
               "name this ratchet cannot check them, so it refuses to report a pass."
-              % ", ".join(sorted(unnamed)))
+              % _unread(sorted(unnamed)))
 
     missing = sorted("%s (%s)" % (name, java) for name, java in writers
                      if name not in MODEL_MUTATION_TOOLS)
