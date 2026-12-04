@@ -78,6 +78,35 @@ public class GetMethodCallHierarchyResolutionTest
     }
 
     @Test
+    public void headlessCallerSlicesUseTheCallerThreadWithoutAWorkbench() throws Exception
+    {
+        String saved = System.getProperty("eclipse.application");
+        try
+        {
+            System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.HostKind.APPLICATION_ID);
+            // An absent project skips BM lookup; this isolates the real host dispatcher from OSGi/SWT.
+            @SuppressWarnings("unchecked")
+            var executor = (java.util.function.Consumer<Runnable>)invoke(
+                tool(new BslCallTargetResolver((access, expired) -> List.of())), "transitiveExecutor", "");
+            Thread caller = Thread.currentThread();
+            AtomicInteger slices = new AtomicInteger();
+            for (int i = 0; i < 2; i++)
+            {
+                executor.accept(() -> {
+                    assertSame(caller, Thread.currentThread());
+                    slices.incrementAndGet();
+                });
+            }
+            assertEquals(2, slices.get());
+        }
+        finally
+        {
+            if (saved == null) { System.clearProperty("eclipse.application"); }
+            else { System.setProperty("eclipse.application", saved); }
+        }
+    }
+
+    @Test
     public void singleHopManagerFormsDoNotLeakIntoObjectModule() throws Exception
     {
         for (String collection : List.of("Documents", "Документы"))

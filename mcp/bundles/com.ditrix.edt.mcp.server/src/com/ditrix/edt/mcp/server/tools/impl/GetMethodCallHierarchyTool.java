@@ -940,7 +940,6 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
             }
 
-            var readExecutor = transitiveExecutor(projectName);
             RootResolution root = new RootResolution();
             // Only the root resolution is retried on an EDT context restart (the same settle,
             // pause and answer as every other read tool): it runs before the traversal budget
@@ -958,6 +957,8 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 return rootFailure;
             }
 
+            // Capture the host-aware slice executor only after the root has passed validation.
+            var readExecutor = transitiveExecutor(projectName);
             TransitiveContext context =
                 new TransitiveContext(ctx.project(), projectName, root.resourceSet, readExecutor);
             long deadline = transitiveDeadlineNanos(callStartedNanos);
