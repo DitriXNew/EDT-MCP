@@ -24,10 +24,6 @@ import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
-import com._1c.g5.v8.dt.metadata.mdclass.util.MdClassUtil;
-import com._1c.g5.v8.dt.metadata.mdtype.MdType;
-import com._1c.g5.v8.dt.metadata.mdtype.MdTypeSet;
-import com._1c.g5.v8.dt.metadata.mdtype.MdTypes;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult;
 
@@ -244,48 +240,9 @@ public final class AdoptedReferenceTargets
             return Resolution.complete(targetURIs);
         }
 
-        targetURIs.add(EcoreUtil.getURI((EObject)adoptedOwner));
-        boolean hasProducedTypes =
-            adoptedOwner.eClass().getEStructuralFeature("producedTypes") != null; //$NON-NLS-1$
-        MdTypes producedTypes = MdClassUtil.getProducedTypes(adoptedOwner);
-        if (producedTypes == null)
-        {
-            return hasProducedTypes
-                ? Resolution.incomplete(targetURIs, "produced types are unavailable") //$NON-NLS-1$
-                : Resolution.complete(targetURIs);
-        }
-
-        String firstFailure = null;
-        for (EObject type : producedTypes.eContents())
-        {
-            if (type instanceof MdType)
-            {
-                if (((MdType)type).getType() == null)
-                {
-                    firstFailure = firstFailure(firstFailure,
-                        "a produced type is unavailable"); //$NON-NLS-1$
-                    continue;
-                }
-            }
-            else if (type instanceof MdTypeSet)
-            {
-                if (((MdTypeSet)type).getTypeSet() == null)
-                {
-                    firstFailure = firstFailure(firstFailure,
-                        "a produced type set is unavailable"); //$NON-NLS-1$
-                    continue;
-                }
-            }
-            else
-            {
-                firstFailure = firstFailure(firstFailure,
-                    "an indexed produced type could not be classified"); //$NON-NLS-1$
-                continue;
-            }
-            targetURIs.add(EcoreUtil.getURI(type));
-        }
-        return firstFailure == null ? Resolution.complete(targetURIs)
-            : Resolution.incomplete(targetURIs, firstFailure);
+        BslReferenceTargets.Resolution result = BslReferenceTargets.resolve((IBmObject)adoptedOwner);
+        return result.complete() ? Resolution.complete(result.targetURIs())
+            : Resolution.incomplete(result.targetURIs(), result.failureReason());
     }
 
     static MdObject findOwningMdObject(PredefinedItem item)

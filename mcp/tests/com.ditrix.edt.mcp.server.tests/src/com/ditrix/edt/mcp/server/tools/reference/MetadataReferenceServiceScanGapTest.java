@@ -127,7 +127,8 @@ public class MetadataReferenceServiceScanGapTest
     public void zeroReferencesStillCarryTheNoteBeforeTheEarlyReturn() throws Exception
     {
         assertEquals("# References to CommonModule.Calc\n\n**Total references found:** 0\n\n"
-            + NOT_READY + "\n\nNo references found.\n", MetadataReferenceService.renderReport(
+            + NOT_READY + "\n\n" + MetadataReferenceService.indexCoverageNote() //$NON-NLS-1$
+            + "\n\nNo references found.\n", MetadataReferenceService.renderReport( //$NON-NLS-1$
                 FQN, List.of(), MetadataReferenceService.incompleteScanNote(FQN, gap())));
     }
 
@@ -135,7 +136,8 @@ public class MetadataReferenceServiceScanGapTest
     public void noGapPreservesTheReportWithoutACaveat()
     {
         assertNull(MetadataReferenceService.incompleteScanNote(FQN, null));
-        assertEquals("# References to CommonModule.Calc\n\n**Total references found:** 0\n\nNo references found.\n",
+        assertEquals("# References to CommonModule.Calc\n\n**Total references found:** 0\n\n" //$NON-NLS-1$
+            + MetadataReferenceService.indexCoverageNote() + "\n\nNo references found.\n", //$NON-NLS-1$
             MetadataReferenceService.renderReport(FQN, List.of(), null));
         assertFalse(MetadataReferenceService.renderReport(FQN,
             List.of(new ReferenceInfo("BSL modules", "A.bsl", 1)), null).contains("**Scan incomplete:**"));

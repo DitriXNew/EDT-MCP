@@ -10,7 +10,9 @@ Discover where a metadata object is used throughout the configuration and BSL co
 | limit | — | integer | Max references to collect (default 100, max 500), overall, not per category; the search itself stops one past it and says that more exist. |
 
 ## Guide
-Locates every reference to one metadata object across the whole configuration: BSL code modules (with line numbers), other metadata objects (forms, roles, subsystems, attributes that type-reference it), predefined-item usages and field references. Results are grouped by category and returned as Markdown.
+Locates references to one metadata object using the metadata model and available semantic index: BSL code modules
+(with line numbers), other metadata objects (forms, roles, subsystems, attributes that type-reference it),
+predefined-item usages and field references. Results are grouped by category and returned as Markdown.
 
 ## When to use
 - Before renaming or deleting an object, to assess the blast radius.
@@ -35,6 +37,10 @@ References are grouped by where they were found, e.g.:
 - Wider budget: `{projectName, objectFqn: "Document.SalesOrder", limit: 500}`.
 
 ## Notes & gotchas
+- BSL results reflect the available semantic index. A stable project snapshot and a completed finder call do not
+  prove that every usage was indexed; a missing source description can be skipped without an exception. The count
+  is of references found, not a completeness guarantee. Verify known call sites before relying on absence.
+  Unavailable produced-type targets also trigger `**Scan incomplete:**`, retaining known references.
 - Before scanning, the tool waits up to 10 s for search-scope projects to become ready (not for an unknown, closed or non-EDT project, which errors at once, and not when called on the EDT UI thread). If adopted copies or the code index still cannot be searched, a `**Scan incomplete:**` paragraph after the count explains the gap and how to retry; the count may be low.
 - An unknown or malformed `objectFqn` (no `Type.Name`, or a type/name that does not exist) returns an error - check the type token and the programmatic name.
 - Resolution is by the object's `Name`, NOT by its synonym; passing a synonym will not match.
