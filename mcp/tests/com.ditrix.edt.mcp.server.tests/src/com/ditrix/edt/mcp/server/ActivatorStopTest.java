@@ -10,27 +10,51 @@ import static org.junit.Assert.assertThrows;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
 
 import org.junit.Test;
 import org.osgi.framework.BundleContext;
 
-/** Exercises the public stop path with named actions, without mocking OSGi or starting SWT. */
+/** Exercises the production shutdown plan through public stop(), without mocking OSGi or starting SWT. */
 public class ActivatorStopTest
 {
+    private static final List<String> STEP_NAMES = List.of(
+        "QueryValidationJobs.shutdownShared", "StdioPluginSupport.stop", //$NON-NLS-1$ //$NON-NLS-2$
+        "HeadlessLifetime.close", "bridgeRegistration.unregister", //$NON-NLS-1$ //$NON-NLS-2$
+        "BackgroundJobs.shutdownShared", "McpServer.stop", //$NON-NLS-1$ //$NON-NLS-2$
+        "McpCallHistoryFileLog.shutdown", "ListenerDisposables.disposeAll", //$NON-NLS-1$ //$NON-NLS-2$
+        "RestartEvidenceSource.close", "EdtServices.dispose", //$NON-NLS-1$ //$NON-NLS-2$
+        "StartupOrchestrator.stop", "log stopped"); //$NON-NLS-1$ //$NON-NLS-2$
+
     @Test
     public void firstStepFailureStillRunsEveryLaterStepAndFrameworkStop() throws Exception
     {
         var visits = new ArrayList<String>();
         var first = new Exception("first"); //$NON-NLS-1$
-        var probe = new Probe(visits, null, List.of(
-            step(visits, "query", first), step(visits, "transport", null), //$NON-NLS-1$ //$NON-NLS-2$
-            step(visits, "listeners", null), step(visits, "services", null))); //$NON-NLS-1$ //$NON-NLS-2$
+        var probe = new Probe(visits, null, Map.of("QueryValidationJobs.shutdownShared", first)); //$NON-NLS-1$
 
         assertSame(first, stopFailure(probe));
-        assertEquals(List.of("query", "transport", //$NON-NLS-1$ //$NON-NLS-2$
-            "listeners", "services", "super.stop"), visits); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertCompleteStop(visits);
         assertEquals(0, first.getSuppressed().length);
+    }
+
+    @Test
+    public void failureInEachProductionActionStillRunsEveryOtherActionExactlyOnce() throws Exception
+    {
+        for (String name : STEP_NAMES)
+        {
+            var visits = new ArrayList<String>();
+            var failure = new Exception(name);
+            var probe = new Probe(visits, null, Map.of(name, failure));
+
+            assertSame(name, failure, stopFailure(probe));
+            assertCompleteStop(visits);
+            assertEquals(name, 0, failure.getSuppressed().length);
+        }
     }
 
     @Test
@@ -41,16 +65,31 @@ public class ActivatorStopTest
         var second = new AssertionError("second"); //$NON-NLS-1$
         var third = new IllegalStateException("third"); //$NON-NLS-1$
         var framework = new Exception("framework"); //$NON-NLS-1$
-        var probe = new Probe(visits, framework, List.of(
-            step(visits, "query", first), step(visits, "transport", second), //$NON-NLS-1$ //$NON-NLS-2$
-            step(visits, "history", null), step(visits, "services", third), //$NON-NLS-1$ //$NON-NLS-2$
-            step(visits, "orchestrator", null))); //$NON-NLS-1$
+        var probe = new Probe(visits, framework, Map.of(
+            "QueryValidationJobs.shutdownShared", first, //$NON-NLS-1$
+            "StdioPluginSupport.stop", second, "EdtServices.dispose", third)); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertSame(first, stopFailure(probe));
-        assertEquals(List.of("query", "transport", "history", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "services", "orchestrator", //$NON-NLS-1$ //$NON-NLS-2$
-            "super.stop"), visits); //$NON-NLS-1$
+        assertCompleteStop(visits);
         assertArrayEquals(new Throwable[] {second, third, framework}, first.getSuppressed());
+    }
+
+    @Test
+    public void failuresFromAllProductionActionsAndFrameworkAreRetainedInOrder() throws Exception
+    {
+        var visits = new ArrayList<String>();
+        var failures = new LinkedHashMap<String, Throwable>();
+        for (String name : STEP_NAMES) { failures.put(name, new Exception(name)); }
+        var framework = new Exception("framework"); //$NON-NLS-1$
+        var probe = new Probe(visits, framework, failures);
+        Throwable first = failures.get(STEP_NAMES.get(0));
+        var later = new ArrayList<>(failures.values());
+        later.remove(0);
+        later.add(framework);
+
+        assertSame(first, stopFailure(probe));
+        assertCompleteStop(visits);
+        assertArrayEquals(later.toArray(Throwable[]::new), first.getSuppressed());
     }
 
     @Test
@@ -58,10 +97,10 @@ public class ActivatorStopTest
     {
         var visits = new ArrayList<String>();
         var framework = new Exception("framework"); //$NON-NLS-1$
-        var probe = new Probe(visits, framework, List.of(step(visits, "services", null))); //$NON-NLS-1$
+        var probe = new Probe(visits, framework, Map.of());
 
         assertSame(framework, stopFailure(probe));
-        assertEquals(List.of("services", "super.stop"), visits); //$NON-NLS-1$ //$NON-NLS-2$
+        assertCompleteStop(visits);
         assertEquals(0, framework.getSuppressed().length);
     }
 
@@ -71,11 +110,11 @@ public class ActivatorStopTest
         var visits = new ArrayList<String>();
         var first = new LinkageError("first"); //$NON-NLS-1$
         var later = new Exception("later"); //$NON-NLS-1$
-        var probe = new Probe(visits, null, List.of(
-            step(visits, "transport", first), step(visits, "services", later))); //$NON-NLS-1$ //$NON-NLS-2$
+        var probe = new Probe(visits, null, Map.of(
+            "StdioPluginSupport.stop", first, "EdtServices.dispose", later)); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertSame(first, stopFailure(probe));
-        assertEquals(List.of("transport", "services", "super.stop"), visits); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertCompleteStop(visits);
         assertArrayEquals(new Throwable[] {later}, first.getSuppressed());
     }
 
@@ -84,52 +123,36 @@ public class ActivatorStopTest
     {
         var visits = new ArrayList<String>();
         var repeated = new IllegalStateException("same instance"); //$NON-NLS-1$
-        var probe = new Probe(visits, repeated, List.of(
-            step(visits, "transport", repeated), step(visits, "services", repeated), //$NON-NLS-1$ //$NON-NLS-2$
-            step(visits, "orchestrator", null))); //$NON-NLS-1$
+        var probe = new Probe(visits, repeated, Map.of(
+            "StdioPluginSupport.stop", repeated, "EdtServices.dispose", repeated)); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertSame(repeated, stopFailure(probe));
-        assertEquals(List.of("transport", "services", //$NON-NLS-1$ //$NON-NLS-2$
-            "orchestrator", "super.stop"), visits); //$NON-NLS-1$ //$NON-NLS-2$
+        assertCompleteStop(visits);
         assertEquals(0, repeated.getSuppressed().length);
     }
 
     @Test
-    public void successfulStopKeepsOrderAndClearsSingleton() throws Exception
+    public void successfulStopRunsTheLazyProductionPlanInOrderAndClearsSingleton() throws Exception
     {
         var visits = new ArrayList<String>();
-        var probe = new Probe(visits, null, List.of(
-            step(visits, "transport", null), step(visits, "services", null))); //$NON-NLS-1$ //$NON-NLS-2$
+        var probe = new Probe(visits, null, Map.of());
+        assertEquals(STEP_NAMES, probe.shutdownSteps().stream().map(LifecycleCleanup.Step::name).toList());
+        assertEquals(List.of(), visits);
         withSingleton(probe, () -> probe.stop(null));
-        assertEquals(List.of("transport", "services", "super.stop"), visits); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertCompleteStop(visits);
     }
 
     @Test
-    public void failurePreparingTheStepsStillClearsSingletonAndStopsFramework() throws Exception
+    public void failurePreparingTheActionsStillClearsSingletonAndStopsFramework() throws Exception
     {
         var visits = new ArrayList<String>();
         var preparation = new IllegalStateException("preparation"); //$NON-NLS-1$
         var framework = new Exception("framework"); //$NON-NLS-1$
-        var probe = new Probe(visits, framework, List.of()) {
-            @Override List<LifecycleCleanup.Step> shutdownSteps() { throw preparation; }
-        };
+        var probe = new Probe(visits, framework, () -> { throw preparation; });
 
         assertSame(preparation, stopFailure(probe));
         assertEquals(List.of("super.stop"), visits); //$NON-NLS-1$
         assertArrayEquals(new Throwable[] {framework}, preparation.getSuppressed());
-    }
-
-    @Test
-    public void productionStepOrderMatchesTheExistingOwnershipBoundaries()
-    {
-        assertEquals(List.of(
-            "QueryValidationJobs.shutdownShared", "StdioPluginSupport.stop", //$NON-NLS-1$ //$NON-NLS-2$
-            "HeadlessLifetime.close", "bridgeRegistration.unregister", //$NON-NLS-1$ //$NON-NLS-2$
-            "BackgroundJobs.shutdownShared", "McpServer.stop", //$NON-NLS-1$ //$NON-NLS-2$
-            "McpCallHistoryFileLog.shutdown", "ListenerDisposables.disposeAll", //$NON-NLS-1$ //$NON-NLS-2$
-            "RestartEvidenceSource.close", "EdtServices.dispose", //$NON-NLS-1$ //$NON-NLS-2$
-            "StartupOrchestrator.stop", "log stopped"), //$NON-NLS-1$ //$NON-NLS-2$
-            new Activator().shutdownSteps().stream().map(LifecycleCleanup.Step::name).toList());
     }
 
     @Test
@@ -171,19 +194,58 @@ public class ActivatorStopTest
     {
         var visits = new ArrayList<String>();
         var first = new Throwable("direct throwable"); //$NON-NLS-1$
-        var probe = new Probe(visits, null, List.of(
-            step(visits, "transport", first), step(visits, "services", null))); //$NON-NLS-1$ //$NON-NLS-2$
+        var probe = new Probe(visits, null, Map.of("StdioPluginSupport.stop", first)); //$NON-NLS-1$
 
         assertSame(first, stopFailure(probe));
-        assertEquals(List.of("transport", "services", "super.stop"), visits); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertCompleteStop(visits);
     }
 
     private static LifecycleCleanup.Step step(List<String> visits, String name, Throwable failure)
     {
-        return new LifecycleCleanup.Step(name, () -> {
+        return new LifecycleCleanup.Step(name, action(visits, name, failure));
+    }
+
+    private static com.ditrix.edt.mcp.server.utils.RestartEvidenceSource.Step<Exception> action(
+        List<String> visits, String name, Throwable failure)
+    {
+        return () -> {
             visits.add(name);
             if (failure != null) { ActivatorStopTest.<Exception>throwUnchanged(failure); }
-        });
+        };
+    }
+
+    private static Activator.ShutdownActions actions(List<String> visits, Map<String, Throwable> failures)
+    {
+        return new Activator.ShutdownActions(
+            action(visits, "QueryValidationJobs.shutdownShared", //$NON-NLS-1$
+                failures.get("QueryValidationJobs.shutdownShared")), //$NON-NLS-1$
+            action(visits, "StdioPluginSupport.stop", //$NON-NLS-1$
+                failures.get("StdioPluginSupport.stop")), //$NON-NLS-1$
+            action(visits, "HeadlessLifetime.close", //$NON-NLS-1$
+                failures.get("HeadlessLifetime.close")), //$NON-NLS-1$
+            action(visits, "bridgeRegistration.unregister", //$NON-NLS-1$
+                failures.get("bridgeRegistration.unregister")), //$NON-NLS-1$
+            action(visits, "BackgroundJobs.shutdownShared", //$NON-NLS-1$
+                failures.get("BackgroundJobs.shutdownShared")), //$NON-NLS-1$
+            action(visits, "McpServer.stop", failures.get("McpServer.stop")), //$NON-NLS-1$ //$NON-NLS-2$
+            action(visits, "McpCallHistoryFileLog.shutdown", //$NON-NLS-1$
+                failures.get("McpCallHistoryFileLog.shutdown")), //$NON-NLS-1$
+            action(visits, "ListenerDisposables.disposeAll", //$NON-NLS-1$
+                failures.get("ListenerDisposables.disposeAll")), //$NON-NLS-1$
+            action(visits, "RestartEvidenceSource.close", //$NON-NLS-1$
+                failures.get("RestartEvidenceSource.close")), //$NON-NLS-1$
+            action(visits, "EdtServices.dispose", failures.get("EdtServices.dispose")), //$NON-NLS-1$ //$NON-NLS-2$
+            action(visits, "StartupOrchestrator.stop", //$NON-NLS-1$
+                failures.get("StartupOrchestrator.stop")), //$NON-NLS-1$
+            action(visits, "log stopped", failures.get("log stopped"))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static void assertCompleteStop(List<String> visits)
+    {
+        var expected = new ArrayList<>(STEP_NAMES);
+        expected.add("super.stop"); //$NON-NLS-1$
+        assertEquals(expected, visits);
+        assertEquals(1, Collections.frequency(visits, "RestartEvidenceSource.close")); //$NON-NLS-1$
     }
 
     private static Throwable stopFailure(Probe probe) throws Exception
@@ -221,16 +283,18 @@ public class ActivatorStopTest
     {
         private final List<String> visits;
         private final Throwable frameworkFailure;
-        private final List<LifecycleCleanup.Step> steps;
 
-        Probe(List<String> visits, Throwable frameworkFailure, List<LifecycleCleanup.Step> steps)
+        Probe(List<String> visits, Throwable frameworkFailure, Map<String, Throwable> failures)
         {
-            this.visits = visits;
-            this.frameworkFailure = frameworkFailure;
-            this.steps = steps;
+            this(visits, frameworkFailure, () -> actions(visits, failures));
         }
 
-        @Override List<LifecycleCleanup.Step> shutdownSteps() { return steps; }
+        Probe(List<String> visits, Throwable frameworkFailure, Supplier<ShutdownActions> actions)
+        {
+            super(actions);
+            this.visits = visits;
+            this.frameworkFailure = frameworkFailure;
+        }
 
         @Override void stopFramework(BundleContext context) throws Exception
         {

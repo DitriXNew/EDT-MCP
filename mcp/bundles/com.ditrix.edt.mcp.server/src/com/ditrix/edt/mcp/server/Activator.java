@@ -100,6 +100,51 @@ public class Activator extends AbstractUIPlugin
      */
     private final StartupOrchestrator orchestrator = new StartupOrchestrator();
 
+    /** Dependencies of the production shutdown plan; tests replace actions, never the plan. */
+    record ShutdownActions(RestartEvidenceSource.Step<Exception> shutdownQueries,
+        RestartEvidenceSource.Step<Exception> stopStdio,
+        RestartEvidenceSource.Step<Exception> closeHeadless,
+        RestartEvidenceSource.Step<Exception> unregisterBridge,
+        RestartEvidenceSource.Step<Exception> shutdownBackgroundJobs,
+        RestartEvidenceSource.Step<Exception> stopServer,
+        RestartEvidenceSource.Step<Exception> shutdownHistory,
+        RestartEvidenceSource.Step<Exception> disposeListeners,
+        RestartEvidenceSource.Step<Exception> closeRestartEvidence,
+        RestartEvidenceSource.Step<Exception> disposeServices,
+        RestartEvidenceSource.Step<Exception> stopOrchestrator,
+        RestartEvidenceSource.Step<Exception> logStopped) { }
+
+    private final Supplier<ShutdownActions> shutdownActions;
+
+    /** Framework entry point: defer action binding until shutdown, as with the original plan. */
+    public Activator()
+    {
+        shutdownActions = this::defaultShutdownActions;
+    }
+
+    /** Native-free dependency seam; stop() still executes the production ordering and failure handling. */
+    Activator(Supplier<ShutdownActions> shutdownActions)
+    {
+        this.shutdownActions = shutdownActions;
+    }
+
+    private ShutdownActions defaultShutdownActions()
+    {
+        return new ShutdownActions(
+            QueryValidationJobs::shutdownShared,
+            com.ditrix.edt.mcp.server.transport.StdioPluginSupport::stop,
+            this::closeHeadlessLifetime,
+            this::unregisterBridge,
+            BackgroundJobs::shutdownShared,
+            () -> { if (mcpServer != null && mcpServer.isRunning()) { mcpServer.stop(); } },
+            McpCallHistoryFileLog::shutdown,
+            com.ditrix.edt.mcp.server.utils.ListenerDisposables::disposeAll,
+            restartEvidence::close,
+            services::dispose,
+            () -> orchestrator.stop(isHeadless()),
+            () -> logInfo("EDT MCP Server plugin stopped")); //$NON-NLS-1$
+    }
+
     @Override
     public void start(BundleContext context) throws Exception
     {
@@ -211,31 +256,29 @@ public class Activator extends AbstractUIPlugin
         cleanup.rethrow();
     }
 
-    /** Ordered resource seam: acquiring the step list performs no teardown or platform lookups. */
-    List<LifecycleCleanup.Step> shutdownSteps()
+    /** Acquiring the production plan performs no teardown or platform lookups. */
+    final List<LifecycleCleanup.Step> shutdownSteps()
     {
+        ShutdownActions actions = shutdownActions.get();
         // Stop query admission before clearing the lease source. A racing HTTP call must
         // not mistake a shutting-down headless host for a windowed host with no lease.
         return List.of(
             new LifecycleCleanup.Step("QueryValidationJobs.shutdownShared", //$NON-NLS-1$
-                QueryValidationJobs::shutdownShared),
+                actions.shutdownQueries()),
             new LifecycleCleanup.Step("StdioPluginSupport.stop", //$NON-NLS-1$
-                com.ditrix.edt.mcp.server.transport.StdioPluginSupport::stop),
-            new LifecycleCleanup.Step("HeadlessLifetime.close", this::closeHeadlessLifetime), //$NON-NLS-1$
-            new LifecycleCleanup.Step("bridgeRegistration.unregister", this::unregisterBridge), //$NON-NLS-1$
+                actions.stopStdio()),
+            new LifecycleCleanup.Step("HeadlessLifetime.close", actions.closeHeadless()), //$NON-NLS-1$
+            new LifecycleCleanup.Step("bridgeRegistration.unregister", actions.unregisterBridge()), //$NON-NLS-1$
             // Cancel conversations before disposing the services and class loader they use.
-            new LifecycleCleanup.Step("BackgroundJobs.shutdownShared", BackgroundJobs::shutdownShared), //$NON-NLS-1$
-            new LifecycleCleanup.Step("McpServer.stop", () -> { //$NON-NLS-1$
-                if (mcpServer != null && mcpServer.isRunning()) { mcpServer.stop(); }
-            }),
-            new LifecycleCleanup.Step("McpCallHistoryFileLog.shutdown", McpCallHistoryFileLog::shutdown), //$NON-NLS-1$
+            new LifecycleCleanup.Step("BackgroundJobs.shutdownShared", actions.shutdownBackgroundJobs()), //$NON-NLS-1$
+            new LifecycleCleanup.Step("McpServer.stop", actions.stopServer()), //$NON-NLS-1$
+            new LifecycleCleanup.Step("McpCallHistoryFileLog.shutdown", actions.shutdownHistory()), //$NON-NLS-1$
             new LifecycleCleanup.Step("ListenerDisposables.disposeAll", //$NON-NLS-1$
-                com.ditrix.edt.mcp.server.utils.ListenerDisposables::disposeAll),
-            new LifecycleCleanup.Step("RestartEvidenceSource.close", restartEvidence::close), //$NON-NLS-1$
-            new LifecycleCleanup.Step("EdtServices.dispose", services::dispose), //$NON-NLS-1$
-            new LifecycleCleanup.Step("StartupOrchestrator.stop", () -> orchestrator.stop(isHeadless())), //$NON-NLS-1$
-            new LifecycleCleanup.Step("log stopped", //$NON-NLS-1$
-                () -> logInfo("EDT MCP Server plugin stopped"))); //$NON-NLS-1$
+                actions.disposeListeners()),
+            new LifecycleCleanup.Step("RestartEvidenceSource.close", actions.closeRestartEvidence()), //$NON-NLS-1$
+            new LifecycleCleanup.Step("EdtServices.dispose", actions.disposeServices()), //$NON-NLS-1$
+            new LifecycleCleanup.Step("StartupOrchestrator.stop", actions.stopOrchestrator()), //$NON-NLS-1$
+            new LifecycleCleanup.Step("log stopped", actions.logStopped())); //$NON-NLS-1$
     }
 
     /** Framework seam for failure tests without an OSGi runtime. */
