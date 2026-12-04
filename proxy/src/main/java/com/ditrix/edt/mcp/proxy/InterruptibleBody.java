@@ -34,7 +34,8 @@ import java.util.concurrent.LinkedBlockingQueue;
  * <p>
  * A body that breaks off is read to the last byte the EDT sent before its failure is thrown: whether an answer broke
  * off past what the proxy holds depends on what the EDT sent, not on how far its reader got when the break-off came.
- * A closed body throws at once.
+ * A closed body throws once its reader has read the rest of the buffer it is on - one of the JDK's
+ * ({@code jdk.httpclient.bufsize}, 16 KiB by default); nothing after that buffer is read.
  * <p>
  * One thread reads it; {@link #close} may come from any.
  */
