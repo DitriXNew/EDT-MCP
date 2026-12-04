@@ -140,6 +140,23 @@ def test_common_form_spreadsheet_values_survive_reload():
 
 
 @e2e_test(tool="template_content", kind="write-metadata")
+def test_form_spreadsheet_is_created_without_a_preliminary_read_or_editor():
+    attr, path = _seed("CommonForm.E2EDirectSheet1092", "src/CommonForms/E2EDirectSheet1092")
+    _modify(attr, {"cells": [{"row": 0, "col": 0, "containsValue": True,
+                             "valueType": FIXED, "protection": False}]})
+    xml = read_disk(path)
+    _assert_number_on_disk(xml, 0, 2, "Any", "false")
+    assert_ok(call("clean_project", {"projectName": PROJECT}), "reload directly created spreadsheet")
+    wait_for_project_ready()
+    before = tree_snapshot()
+    cell = _read(attr)["cells"][0]
+    assert cell["valueType"] == FIXED and cell["containsValue"] is True, cell
+    assert cell["protection"] is False, cell
+    assert read_disk(path) == xml, "read must preserve the directly created resource"
+    assert_tree_unchanged(before, "directly created SpreadsheetData read must change nothing")
+
+
+@e2e_test(tool="template_content", kind="write-metadata")
 def test_extension_local_and_adopted_forms_keep_the_base_unchanged():
     base = tree_snapshot()
     try:
@@ -238,7 +255,13 @@ def test_invalid_value_properties_are_atomic():
             template={"cells": [{"row": 0, "col": 0, "text": "must rollback"},
                                 dict(row=0, col=1, **bad)]})), "refuse invalid value properties")
         qualified = bad.get("valueType", {}).get("types", [{}])[0].get("kind") in ("Number", "String", "Date")
-        assert_error_quality(error, names=["cells[1]"], suggests=["Expected" if qualified else "use"])
+        schema_rejected = "containsValue" in bad or "protection" in bad
+        # The wire validator names the allowed shape and the inputSchema recovery step before execution.
+        # The contract requires an actionable correction, not the literal word "use".
+        advice = "inputSchema" if schema_rejected else "Expected" if qualified else "use"
+        assert_error_quality(error, names=["cells[1]"], suggests=[advice])
+        if "containsValue" in bad or "protection" in bad:
+            assert "true or false" in error, error
         assert_tree_unchanged(before, "refusal must roll back resource creation and all cells")
 
 

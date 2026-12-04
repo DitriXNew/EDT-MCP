@@ -4,10 +4,13 @@ package com.ditrix.edt.mcp.server.utils;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EcoreFactory;
 import org.eclipse.emf.ecore.InternalEObject;
 import org.junit.Test;
 
+import com._1c.g5.v8.bm.core.BmUriUtil;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
@@ -81,7 +84,8 @@ public class SpreadsheetContentTargetTest
         form.getAttributes().get(0).setAdopted(true);
         var before = org.eclipse.emf.ecore.util.EcoreUtil.copy(form);
         var info = SpreadsheetContentTarget.attribute(form, target(), false);
-        assertNull(SpreadsheetContentTarget.document(info, FQN));
+        assertNull(SpreadsheetContentTarget.document(info, mock(IBmTransaction.class), names(info), FQN,
+            SpreadsheetContentTargetTest::absentFile));
         assertTrue(org.eclipse.emf.ecore.util.EcoreUtil.equals(before, form));
         assertThrows(IllegalArgumentException.class, () -> SpreadsheetContentTarget.attribute(form, target(), true));
     }
@@ -121,11 +125,15 @@ public class SpreadsheetContentTargetTest
     public void unresolvedResourceIsNeverOverwritten()
     {
         var info = FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
-        var proxy = MoxelFactory.eINSTANCE.createSpreadsheetDocument();
-        ((InternalEObject)proxy).eSetProxyURI(URI.createURI("bm:/missing")); //$NON-NLS-1$
+        var proxy = absentProxy();
         info.setSpreadsheetData(proxy);
         var tx = mock(IBmTransaction.class);
-        assertThrows(IllegalArgumentException.class, () -> SpreadsheetContentTarget.create(info, tx, null, null, FQN));
+        var file = mock(IFile.class);
+        when(file.exists()).thenReturn(true);
+        var error = assertThrows(IllegalStateException.class, () -> SpreadsheetContentTarget.create(info, tx,
+            mock(IDtProject.class), names(info), FQN, p -> { throw new AssertionError(); }, () -> file));
+        assertTrue(error.getMessage(), error.getMessage().contains("get_project_errors")); //$NON-NLS-1$
+        assertTrue(error.getMessage(), error.getMessage().contains(FQN));
         assertSame(proxy, info.getSpreadsheetData());
         verify(tx, never()).attachTopObject(any(), anyString());
     }
@@ -141,12 +149,151 @@ public class SpreadsheetContentTargetTest
             withSettings().extraInterfaces(IBmObject.class, InternalEObject.class));
         when(names.generateExternalPropertyFqn(info,
             FormPackage.Literals.SPREADSHEET_DOCUMENT_EXT_INFO__SPREADSHEET_DATA)).thenReturn("Sheet.resource"); //$NON-NLS-1$
-        assertSame(document, SpreadsheetContentTarget.create(info, tx, project, names, FQN, p -> document));
+        assertSame(document, SpreadsheetContentTarget.create(info, tx, project, names, FQN, p -> document,
+            SpreadsheetContentTargetTest::absentFile));
         assertSame(document, info.getSpreadsheetData());
         assertSame(document, SpreadsheetContentTarget.create(info, tx, project, names, FQN,
-            p -> { throw new AssertionError("must not recreate"); })); //$NON-NLS-1$
+            p -> { throw new AssertionError("must not recreate"); }, () -> null)); //$NON-NLS-1$
         verify(tx, times(1)).attachTopObject((IBmObject)document, "Sheet.resource"); //$NON-NLS-1$
         verify(document, never()).setTemplateMode(anyBoolean());
+    }
+
+    private static org.eclipse.emf.ecore.EObject absentProxy()
+    {
+        var proxy = EcoreFactory.eINSTANCE.createEObject();
+        ((InternalEObject)proxy).eSetProxyURI(BmUriUtil.createTopBmObjectUri("test", "Sheet.resource")); //$NON-NLS-1$ //$NON-NLS-2$
+        return proxy;
+    }
+
+    private static ITopObjectFqnGenerator names(com._1c.g5.v8.dt.form.model.SpreadsheetDocumentExtInfo info)
+    {
+        var names = mock(ITopObjectFqnGenerator.class);
+        when(names.generateExternalPropertyFqn(info,
+            FormPackage.Literals.SPREADSHEET_DOCUMENT_EXT_INFO__SPREADSHEET_DATA)).thenReturn("Sheet.resource"); //$NON-NLS-1$
+        return names;
+    }
+
+    private static IFile absentFile()
+    {
+        var file = mock(IFile.class);
+        var path = mock(org.eclipse.core.runtime.IPath.class);
+        var diskFile = mock(java.io.File.class);
+        when(file.getLocation()).thenReturn(path);
+        when(path.toFile()).thenReturn(diskFile);
+        return file;
+    }
+
+    @Test
+    public void inferredGenericProxyIsEmptyOnlyWhenBmAndNativeFileAreAbsent()
+    {
+        var info = FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var proxy = absentProxy();
+        info.setSpreadsheetData(proxy);
+        var tx = mock(IBmTransaction.class);
+        var file = absentFile();
+        assertNull(SpreadsheetContentTarget.document(info, tx, names(info), FQN, () -> file));
+        assertSame(proxy, info.getSpreadsheetData());
+        verify(tx).getTopObjectByFqn("Sheet.resource"); //$NON-NLS-1$
+        verify(tx, never()).attachTopObject(any(), anyString());
+        verify(tx, never()).commit();
+    }
+
+    @Test
+    public void inferredGenericProxyCanBeMaterializedOnceWithoutOpeningAnEditor()
+    {
+        var info = FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        info.setSpreadsheetData(absentProxy());
+        var tx = mock(IBmTransaction.class);
+        var names = names(info);
+        var file = absentFile();
+        var document = mock(SpreadsheetDocument.class,
+            withSettings().extraInterfaces(IBmObject.class, InternalEObject.class));
+        var project = mock(IDtProject.class);
+        assertSame(document, SpreadsheetContentTarget.create(info, tx, project, names, FQN,
+            p -> document, () -> file));
+        assertSame(document, SpreadsheetContentTarget.create(info, tx, project, names, FQN,
+            p -> { throw new AssertionError(); }, () -> file));
+        assertSame(document, info.getSpreadsheetData());
+        verify(tx, times(1)).attachTopObject((IBmObject)document, "Sheet.resource"); //$NON-NLS-1$
+        verify(document, never()).setTemplateMode(anyBoolean());
+    }
+
+    @Test
+    public void lazyRegisteredDocumentLoadsByNativeFqnWithoutChangingTheReference()
+    {
+        var info = FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var proxy = absentProxy();
+        info.setSpreadsheetData(proxy);
+        var tx = mock(IBmTransaction.class);
+        var document = mock(SpreadsheetDocument.class, withSettings().extraInterfaces(IBmObject.class));
+        when(tx.getTopObjectByFqn("Sheet.resource")).thenReturn((IBmObject)document); //$NON-NLS-1$
+        assertSame(document, SpreadsheetContentTarget.document(info, tx, names(info), FQN,
+            () -> { throw new AssertionError("BM content does not require a file probe"); })); //$NON-NLS-1$
+        assertSame(proxy, info.getSpreadsheetData());
+        assertSame(document, SpreadsheetContentTarget.create(info, tx, mock(IDtProject.class), names(info), FQN,
+            p -> { throw new AssertionError(); }, () -> null));
+        info.setSpreadsheetData(null);
+        assertSame(document, SpreadsheetContentTarget.document(info, tx, names(info), FQN,
+            () -> { throw new AssertionError(); }));
+        assertNull(info.getSpreadsheetData());
+        verify(tx, never()).attachTopObject(any(), anyString());
+    }
+
+    @Test
+    public void unavailableLookupOrUnexpectedProxyCannotBeTreatedAsAbsence()
+    {
+        var info = FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var proxy = absentProxy();
+        info.setSpreadsheetData(proxy);
+        var tx = mock(IBmTransaction.class);
+        assertThrows(IllegalStateException.class,
+            () -> SpreadsheetContentTarget.document(info, tx, null, FQN, () -> null));
+        assertThrows(IllegalStateException.class,
+            () -> SpreadsheetContentTarget.document(info, tx, names(info), FQN, () -> null));
+        assertThrows(IllegalStateException.class,
+            () -> SpreadsheetContentTarget.document(info, tx, names(info), FQN, () -> mock(IFile.class)));
+        ((InternalEObject)proxy).eSetProxyURI(URI.createURI("bm:/missing")); //$NON-NLS-1$
+        assertThrows(IllegalStateException.class,
+            () -> SpreadsheetContentTarget.document(info, tx, names(info), FQN, () -> mock(IFile.class)));
+        ((InternalEObject)proxy).eSetProxyURI(BmUriUtil.createTopBmObjectUri("test", "Other.resource")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertThrows(IllegalStateException.class,
+            () -> SpreadsheetContentTarget.document(info, tx, names(info), FQN, () -> mock(IFile.class)));
+        assertSame(proxy, info.getSpreadsheetData());
+        verify(tx, never()).attachTopObject(any(), anyString());
+    }
+
+    @Test
+    public void unimportedFileIsProtectedEvenWhenWorkspaceDoesNotSeeIt()
+    {
+        var info = FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        info.setSpreadsheetData(absentProxy());
+        var tx = mock(IBmTransaction.class);
+        var file = absentFile();
+        when(file.getLocation().toFile().exists()).thenReturn(true);
+        assertFalse(file.exists());
+        var error = assertThrows(IllegalStateException.class,
+            () -> SpreadsheetContentTarget.create(info, tx, mock(IDtProject.class), names(info), FQN,
+                p -> { throw new AssertionError(); }, () -> file));
+        assertTrue(error.getMessage(), error.getMessage().contains("clean_project")); //$NON-NLS-1$
+        assertTrue(info.getSpreadsheetData().eIsProxy());
+        verify(tx, never()).attachTopObject(any(), anyString());
+    }
+
+    @Test
+    public void registeredProxyOrWrongResourceTypeCannotBeOverwritten()
+    {
+        var info = FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        info.setSpreadsheetData(absentProxy());
+        var tx = mock(IBmTransaction.class);
+        var wrong = mock(IBmObject.class);
+        when(tx.getTopObjectByFqn("Sheet.resource")).thenReturn(wrong); //$NON-NLS-1$
+        assertThrows(IllegalStateException.class,
+            () -> SpreadsheetContentTarget.document(info, tx, names(info), FQN, () -> mock(IFile.class)));
+        when(wrong.eIsProxy()).thenReturn(true);
+        assertThrows(IllegalStateException.class,
+            () -> SpreadsheetContentTarget.create(info, tx, mock(IDtProject.class), names(info), FQN,
+                p -> { throw new AssertionError(); }, () -> mock(IFile.class)));
+        verify(tx, never()).attachTopObject(any(), anyString());
     }
 
     @Test

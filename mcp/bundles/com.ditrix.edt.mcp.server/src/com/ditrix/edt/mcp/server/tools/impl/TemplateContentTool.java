@@ -382,13 +382,13 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
             if (manager == null) return ToolResult.error(ERR_NO_BM_MANAGER).toJson();
             IBmModel model = BmModelResolver.resolve(ctx.project, manager).getModel();
             if (model == null) return ToolResult.error(ERR_NO_BM_MODEL + projectName).toJson();
-            if (read)
-            {
-                return readFormSpreadsheetContent(model, target, params);
-            }
             IDtProjectManager projects = Activator.getDefault().getDtProjectManager();
             IDtProject project = projects == null ? null : projects.getDtProject(ctx.project);
             ITopObjectFqnGenerator names = Activator.getDefault().getTopObjectFqnGenerator();
+            if (read)
+            {
+                return readFormSpreadsheetContent(model, target, params, project, names);
+            }
             Version version = com.ditrix.edt.mcp.server.utils.ProjectContext.platformVersion(ctx.project);
             List<String> languages = TemplateContentSupport.spreadsheetLanguageCodes(
                 Activator.getDefault().getV8ProjectManager(), ctx.project);
@@ -429,14 +429,14 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
     }
 
     static String readFormSpreadsheetContent(IBmModel model, SpreadsheetContentTarget.Identity target,
-        Map<String, String> params)
+        Map<String, String> params, IDtProject project, ITopObjectFqnGenerator names)
     {
         String fqn = target.fqn();
         return BmTransactions.executeAndRollback(model, "Inspect form spreadsheet", (tx, monitor) -> { //$NON-NLS-1$
             MdObject form = SpreadsheetContentTarget.formInTransaction(tx, target);
             EObject content = SpreadsheetContentTarget.contentForm(form, fqn);
             var info = SpreadsheetContentTarget.attribute(content, target, false);
-            var document = SpreadsheetContentTarget.document(info, fqn);
+            var document = SpreadsheetContentTarget.document(info, tx, project, names, fqn);
             JsonObject data = SpreadsheetTemplateReader.read(document,
                 JsonUtils.extractStringArgument(params, KEY_AREA_NAME), readOffset(params), readLimit(params));
             return ToolResult.success().put(KEY_METHOD, READ).put(KEY_FQN, target.fqn())

@@ -1,10 +1,16 @@
 /** Copyright (c) 2026 DitriX */
 package com.ditrix.edt.mcp.server.utils;
 
-import org.eclipse.emf.ecore.EObject;
+import java.util.function.Supplier;
 
+import org.eclipse.core.resources.IFile;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.InternalEObject;
+
+import com._1c.g5.v8.bm.core.BmUriUtil;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupportProvider;
 import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.form.model.FormAttribute;
@@ -15,8 +21,9 @@ import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.moxel.SpreadsheetDocument;
 import com._1c.g5.v8.dt.moxel.sheet.SheetFactory;
+import com._1c.g5.wiring.ServiceAccess;
 
-/** Form-attribute spreadsheet identity and native external-property attachment, without file IO. */
+/** Form-attribute spreadsheet identity, native BM loading and external-property attachment. */
 public final class SpreadsheetContentTarget
 {
     private SpreadsheetContentTarget() { }
@@ -79,37 +86,95 @@ public final class SpreadsheetContentTarget
         return info;
     }
 
-    /** A missing resource stays absent on reads. A proxy is never replaced with an empty document. */
-    public static SpreadsheetDocument document(SpreadsheetDocumentExtInfo info, String fqn)
+    /** Resolve in the caller's BM boundary; an absent external property stays absent on reads. */
+    public static SpreadsheetDocument document(SpreadsheetDocumentExtInfo info, IBmTransaction tx,
+        IDtProject project, ITopObjectFqnGenerator names, String fqn)
+    {
+        return document(info, tx, names, fqn, () -> spreadsheetFile(info, project, fqn));
+    }
+
+    static SpreadsheetDocument document(SpreadsheetDocumentExtInfo info, IBmTransaction tx,
+        ITopObjectFqnGenerator names, String fqn, Supplier<IFile> fileLookup)
     {
         EObject content = info.getSpreadsheetData();
-        if (content == null) return null;
-        if (content.eIsProxy() || !(content instanceof SpreadsheetDocument document))
-            throw Refusals.argument("SpreadsheetData of '" + fqn //$NON-NLS-1$
-                + "' could not be loaded; open the attribute's spreadsheet in EDT and retry."); //$NON-NLS-1$
-        return document;
+        if (content != null && !content.eIsProxy()) return requireDocument(content, fqn);
+
+        // FormImplicitRefInferrer installs an EObject proxy even when SpreadsheetData does not exist.
+        // Resolve by EDT's generated identity before distinguishing absence from a failed import.
+        String contentFqn = contentFqn(info, names, fqn);
+        if (content != null)
+        {
+            var uri = ((InternalEObject)content).eProxyURI();
+            if (uri == null || uri.fragment() == null || !BmUriUtil.isTopObjectUri(uri)
+                || !contentFqn.equals(BmUriUtil.extractTopObjectFqn(uri))
+                || info.bmGetEngine() != null
+                    && !info.bmGetEngine().getId().equals(BmUriUtil.extractNamespace(uri)))
+                throw Refusals.state("SpreadsheetData of '" + fqn //$NON-NLS-1$
+                    + "' has an unexpected resource reference; reload its project with clean_project and retry."); //$NON-NLS-1$
+        }
+        EObject registered = tx.getTopObjectByFqn(contentFqn);
+        if (registered != null) return requireDocument(registered, fqn);
+        IFile file = fileLookup.get();
+        if (file == null)
+            throw Refusals.state("Cannot locate SpreadsheetData of '" + fqn //$NON-NLS-1$
+                + "'; wait for project initialization, then use clean_project and retry."); //$NON-NLS-1$
+        // A file not imported into BM must never be replaced with an empty spreadsheet.
+        var location = file.getLocation();
+        if (file.exists() || location != null && location.toFile().exists())
+            throw Refusals.state("SpreadsheetData resource '" + file.getFullPath() + "' of '" + fqn //$NON-NLS-1$ //$NON-NLS-2$
+                + "' exists but could not be loaded; use get_project_errors to diagnose its import, " //$NON-NLS-1$
+                + "fix the resource, then reload with clean_project and retry."); //$NON-NLS-1$
+        if (location == null)
+            throw Refusals.state("Cannot verify absence of SpreadsheetData of '" + fqn //$NON-NLS-1$
+                + "'; use a loaded local project, then reload with clean_project and retry."); //$NON-NLS-1$
+        return null;
+    }
+
+    private static SpreadsheetDocument requireDocument(EObject content, String fqn)
+    {
+        if (!content.eIsProxy() && content instanceof SpreadsheetDocument document) return document;
+        throw Refusals.state("SpreadsheetData of '" + fqn //$NON-NLS-1$
+            + "' is not a loaded SpreadsheetDocument; use get_project_errors, " //$NON-NLS-1$
+            + "then reload the project with clean_project and retry."); //$NON-NLS-1$
+    }
+
+    private static IFile spreadsheetFile(SpreadsheetDocumentExtInfo info, IDtProject project, String fqn)
+    {
+        var provider = ServiceAccess.get(IProjectFileSystemSupportProvider.class);
+        var files = project == null || provider == null ? null : provider.getProjectFileSystemSupport(project);
+        if (files == null)
+            throw Refusals.state("Cannot locate SpreadsheetData of '" + fqn //$NON-NLS-1$
+                + "': EDT file-system services are unavailable; wait for project initialization and retry."); //$NON-NLS-1$
+        return files.getFile(info, FormPackage.Literals.SPREADSHEET_DOCUMENT_EXT_INFO__SPREADSHEET_DATA);
+    }
+
+    private static String contentFqn(SpreadsheetDocumentExtInfo info, ITopObjectFqnGenerator names, String fqn)
+    {
+        String contentFqn = names == null ? null : names.generateExternalPropertyFqn(info,
+            FormPackage.Literals.SPREADSHEET_DOCUMENT_EXT_INFO__SPREADSHEET_DATA);
+        if (contentFqn == null || contentFqn.isBlank())
+            throw Refusals.state("Cannot generate SpreadsheetData FQN for '" + fqn //$NON-NLS-1$
+                + "'; wait for EDT initialization and retry."); //$NON-NLS-1$
+        return contentFqn;
     }
 
     public static SpreadsheetDocument create(SpreadsheetDocumentExtInfo info, IBmTransaction tx,
         IDtProject project, ITopObjectFqnGenerator names, String fqn)
     {
-        return create(info, tx, project, names, fqn, SheetFactory::createInteractiveSpreadsheetDocument);
+        return create(info, tx, project, names, fqn, SheetFactory::createInteractiveSpreadsheetDocument,
+            () -> spreadsheetFile(info, project, fqn));
     }
 
     static SpreadsheetDocument create(SpreadsheetDocumentExtInfo info, IBmTransaction tx,
         IDtProject project, ITopObjectFqnGenerator names, String fqn,
-        java.util.function.Function<IDtProject, SpreadsheetDocument> factory)
+        java.util.function.Function<IDtProject, SpreadsheetDocument> factory, Supplier<IFile> fileLookup)
     {
-        SpreadsheetDocument existing = document(info, fqn);
+        SpreadsheetDocument existing = document(info, tx, names, fqn, fileLookup);
         if (existing != null) return existing;
         if (project == null || names == null)
             throw Refusals.state("Cannot create SpreadsheetData for '" + fqn //$NON-NLS-1$
                 + "': project/FQN services are unavailable; wait for EDT initialization and retry."); //$NON-NLS-1$
-        String contentFqn = names.generateExternalPropertyFqn(info,
-            FormPackage.Literals.SPREADSHEET_DOCUMENT_EXT_INFO__SPREADSHEET_DATA);
-        if (contentFqn == null || contentFqn.isBlank())
-            throw Refusals.state("Cannot generate SpreadsheetData FQN for '" + fqn //$NON-NLS-1$
-                + "'; wait for EDT initialization and retry."); //$NON-NLS-1$
+        String contentFqn = contentFqn(info, names, fqn);
         // Same as OpenMoxelEditorByLinkComponent: interactive document, no templateMode override.
         SpreadsheetDocument document = factory.apply(project);
         tx.attachTopObject((IBmObject)document, contentFqn);

@@ -13,6 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -26,6 +27,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.CommonTemplate;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 import com._1c.g5.v8.dt.moxel.MoxelFactory;
+import com.ditrix.edt.mcp.server.protocol.ToolArgumentValidator;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
@@ -36,6 +38,25 @@ import com.google.gson.JsonParser;
 public class TemplateContentToolTest
 {
     private final TemplateContentTool tool = new TemplateContentTool();
+
+    @Test
+    public void wireValueRefusalsNameThePathAllowedShapeAndRecovery()
+    {
+        for (var bad : List.of(Map.<String, Object>of("containsValue", "yes"), //$NON-NLS-1$ //$NON-NLS-2$
+            Map.<String, Object>of("protection", 1))) //$NON-NLS-1$
+        {
+            var cell = new java.util.LinkedHashMap<String, Object>(bad);
+            cell.put("row", 0); //$NON-NLS-1$
+            cell.put("col", 1); //$NON-NLS-1$
+            var cells = List.of(Map.of("row", 0, "col", 0), cell); //$NON-NLS-1$ //$NON-NLS-2$
+            var args = Map.<String, Object>of("template", Map.of("cells", cells)); //$NON-NLS-1$ //$NON-NLS-2$
+            String error = ToolArgumentValidator.validate(tool.getName(), tool.getInputSchema(), args);
+            assertNotNull(error);
+            assertTrue(error, error.contains("cells[1]." + bad.keySet().iterator().next())); //$NON-NLS-1$
+            assertTrue(error, error.contains("inputSchema")); //$NON-NLS-1$
+            assertTrue(error, error.contains("true or false")); //$NON-NLS-1$
+        }
+    }
 
     @Test
     public void testContract()
@@ -271,7 +292,7 @@ public class TemplateContentToolTest
         var target = new com.ditrix.edt.mcp.server.utils.SpreadsheetContentTarget.Identity(17L,
             com.ditrix.edt.mcp.server.utils.FormElementWriter.parse("CommonForm.F.Attribute.Sheet"), //$NON-NLS-1$
             "CommonForm.F.Attribute.Sheet"); //$NON-NLS-1$
-        var result = json(TemplateContentTool.readFormSpreadsheetContent(model, target, Map.of()));
+        var result = json(TemplateContentTool.readFormSpreadsheetContent(model, target, Map.of(), null, null));
         assertTrue(result.get("success").getAsBoolean()); //$NON-NLS-1$
         var cell = result.getAsJsonObject("template").getAsJsonArray("cells").get(0).getAsJsonObject(); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(cell.get("containsValue").getAsBoolean()); //$NON-NLS-1$
