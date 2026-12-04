@@ -53,7 +53,10 @@ Return the detailed properties of one or more 1C metadata objects. By default yo
 - An **ExchangePlan**'s `### Content` table lists each member as `Object | AutoRecord`: the member's address (`Catalog.X`, `CalculationRegister.R.Recalculation.Y`) and its `Allow` / `Deny` flag - what `modify_metadata`'s `content[]` writes - in both views. It shows the first 200 members; a `[truncated]` row then counts the rest by flag. A member that no longer resolves is marked `[unresolved metadata]`, followed by the address its reference still carries.
 - A predefined ITEM FQN (`Catalog.X.Predefined.ItemName`) renders that single item's properties instead of an mdclass object section, headed `## Predefined item: <fqn>`.
 - Per-object failures (malformed FQN or object not found) do NOT fail the whole call. They are collected into a dedicated `## Errors` table at the end with an `ERROR` status row carrying the FQN and reason, so a client can tell a failed object from data.
-- Other member/deeper addresses produce an `ERROR` row instead of the owner's details, in both basic and `full` views. An existing member (e.g. `Catalog.X.Attribute.Weight`) points to `assignable: true` for its properties and `Catalog.X` for the owner; a missing member says `Object not found`. XDTO member addresses point to the package's content view, not an assignable view.
+- Other member/deeper addresses produce an `ERROR` row instead of the owner's details, in both basic and `full` views.
+  An existing member (e.g. `Catalog.X.Attribute.Weight`) points to `assignable: true` for its properties and `Catalog.X`
+  for the owner; a missing member says `Object not found`. XDTO member addresses read the member's content,
+  not an assignable view.
 
 ## Form standard command exclusions
 
@@ -111,7 +114,14 @@ cover XDTO members. These read addresses do not extend the writers' address gram
 ObjectType, global Property, ValueType order; imports remain visible. For one ObjectType
 they page its properties; for one ValueType, its enumerations. A single Property ignores
 paging. `full:true` keeps these bounds. The total and next offset precede the rows.
-If a package page is too large, reduce `limit` or read a member directly.
+Package pages summarize each type (Name, flags/base type and property/enumeration count)
+without expanding its nested collections. Each summary gives exact JSON `objectFqns`
+arguments for a separate member read, with quoted Names to avoid address collisions.
+For example, `{"objectFqns":["XDTOPackage.P.ObjectType.\"T\""],"limit":100,"offset":0}`
+reads the first property page of T; keep the same `projectName`.
+If a response is size-truncated, reduce `limit` and retry the same `offset` before
+advancing, or request fewer `objectFqns`. The notice includes a concrete XDTO member
+address when available. Very large scalar values or imports can still reach the size cap.
 
 ## External data source members
 

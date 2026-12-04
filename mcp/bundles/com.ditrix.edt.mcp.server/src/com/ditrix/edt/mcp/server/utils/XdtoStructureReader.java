@@ -17,12 +17,15 @@ import com._1c.g5.v8.dt.xdto.model.ObjectType;
 import com._1c.g5.v8.dt.xdto.model.Package;
 import com._1c.g5.v8.dt.xdto.model.Property;
 import com._1c.g5.v8.dt.xdto.model.ValueType;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 
 /**
  * Shared READER that renders an XDTO Package's CONTENT (issue #183 stream 1) - the model behind an
  * {@code XDTOPackage}'s lazy {@code Package} content - to a Markdown section: the package's namespace /
- * form-qualification attributes, its ObjectTypes (each with its own properties), its package-global
- * properties, its value types (with their nested enumerations), and its imported-package dependencies.
+ * form-qualification attributes, summaries of its ObjectTypes and value types, its package-global
+ * properties, and its imported-package dependencies. Direct member reads page properties/enumerations.
  * Mirrors {@link DcsStructureReader}: a pure typed-API render (the xdto.model package is NOT Tycho
  * access-restricted, unlike the DCS "default settings" subtree or the form content model, so no EMF
  * reflection is needed here), wired into {@code GetMetadataDetailsTool} the same way.
@@ -47,9 +50,7 @@ public final class XdtoStructureReader
     }
 
     /**
-     * Renders the FULL package structure to a Markdown section: attributes, object types (with their
-     * properties), package-global properties, value types (with enumerations) and dependencies. Every
-     * subsection is skipped when its underlying collection is empty.
+     * Renders the default package page, with type summaries rather than nested collection expansion.
      *
      * @param fqn the (normalized) XDTOPackage FQN, for the heading
      * @param pkg the resolved package content (must still be inside the caller's read/rollback
@@ -58,23 +59,14 @@ public final class XdtoStructureReader
      */
     public static String render(String fqn, Package pkg)
     {
-        StringBuilder sb = new StringBuilder();
-        sb.append("\n## XDTO content: ").append(fqn).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        if (pkg == null)
-        {
-            sb.append("_(no package content)_\n"); //$NON-NLS-1$
-            return sb.toString();
-        }
-        renderPackageAttributes(sb, pkg);
-        renderObjectTypes(sb, pkg.getObjects());
-        renderPackageProperties(sb, pkg.getProperties());
-        renderValueTypes(sb, pkg.getTypes());
-        renderDependencies(sb, pkg);
-        return sb.toString();
+        return render(fqn, pkg, Pagination.DEFAULT_LIMIT, 0);
     }
 
     /** Detached result; no lazy XDTO objects escape the caller's rollback transaction. */
-    public record MemberResult(String text, String error) { }
+    public record MemberResult(String text, String error, String readAddress)
+    {
+        public MemberResult(String text, String error) { this(text, error, null); }
+    }
 
     /** Returns a member address's owning package, preserving XML Names after its first two segments. */
     public static String memberPackageFqn(String fqn)
@@ -212,23 +204,70 @@ public final class XdtoStructureReader
     /** Pages top-level members in object-type, global-property, value-type order; imports stay visible. */
     public static String render(String fqn, Package pkg, int limit, int offset)
     {
-        if (pkg == null) { return render(fqn, null); }
         StringBuilder sb = new StringBuilder("\n## XDTO content: ").append(fqn) //$NON-NLS-1$
             .append("\n\n"); //$NON-NLS-1$
+        if (pkg == null)
+        {
+            return sb.append("_(no package content)_\n").toString(); //$NON-NLS-1$
+        }
         List<Object> members = new ArrayList<>();
         members.addAll(pkg.getObjects());
         members.addAll(pkg.getProperties());
         members.addAll(pkg.getTypes());
         List<Object> selected = page(sb, members, limit, offset);
         renderPackageAttributes(sb, pkg);
-        renderObjectTypes(sb, selected.stream().filter(ObjectType.class::isInstance)
+        renderObjectTypeSummaries(sb, fqn, selected.stream().filter(ObjectType.class::isInstance)
             .map(ObjectType.class::cast).toList());
         renderPackageProperties(sb, selected.stream().filter(Property.class::isInstance)
             .map(Property.class::cast).toList());
-        renderValueTypes(sb, selected.stream().filter(ValueType.class::isInstance)
+        renderValueTypeSummaries(sb, fqn, selected.stream().filter(ValueType.class::isInstance)
             .map(ValueType.class::cast).toList());
         renderDependencies(sb, pkg);
         return sb.toString();
+    }
+
+    /** Exact follow-up for the first selected member; computed while the lazy package is still valid. */
+    public static String firstMemberAddress(String fqn, Package pkg, int offset)
+    {
+        if (pkg == null) { return null; }
+        int index = Math.max(0, offset);
+        if (index < pkg.getObjects().size())
+        {
+            return memberAddress(fqn, "ObjectType", pkg.getObjects().get(index).getName()); //$NON-NLS-1$
+        }
+        index -= pkg.getObjects().size();
+        if (index < pkg.getProperties().size())
+        {
+            return memberAddress(fqn, "Property", pkg.getProperties().get(index).getName()); //$NON-NLS-1$
+        }
+        index -= pkg.getProperties().size();
+        return index < pkg.getTypes().size()
+            ? memberAddress(fqn, "ValueType", pkg.getTypes().get(index).getName()) : null; //$NON-NLS-1$
+    }
+
+    private static String memberAddress(String fqn, String kind, String name)
+    {
+        return MetadataTypeUtils.normalizeFqn(fqn) + "." + kind //$NON-NLS-1$
+            + ".\"" + name + "\""; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** JSON arguments preserve dotted XML Names and disambiguate ObjectType/Property collisions. */
+    public static String readArguments(String address)
+    {
+        JsonArray addresses = new JsonArray();
+        addresses.add(address);
+        JsonObject arguments = new JsonObject();
+        arguments.add("objectFqns", addresses); //$NON-NLS-1$
+        arguments.addProperty(McpKeys.LIMIT, Pagination.DEFAULT_LIMIT);
+        arguments.addProperty("offset", 0); //$NON-NLS-1$
+        return arguments.toString();
+    }
+
+    private static void renderMemberSummary(StringBuilder sb, String label, int count, String address)
+    {
+        sb.append("**").append(label).append(":** ").append(count) //$NON-NLS-1$ //$NON-NLS-2$
+            .append(". Read with `") //$NON-NLS-1$
+            .append(readArguments(address)).append("`; page with limit/offset.\n\n"); //$NON-NLS-1$
     }
 
     private static <T> List<T> page(StringBuilder sb, List<T> items, int limit, int offset)
@@ -259,7 +298,7 @@ public final class XdtoStructureReader
 
     // ==================== Object types ====================
 
-    private static void renderObjectTypes(StringBuilder sb, List<ObjectType> types)
+    private static void renderObjectTypeSummaries(StringBuilder sb, String fqn, List<ObjectType> types)
     {
         if (types.isEmpty())
         {
@@ -268,13 +307,10 @@ public final class XdtoStructureReader
         sb.append("### Object types\n\n"); //$NON-NLS-1$
         for (ObjectType type : types)
         {
-            renderObjectType(sb, type);
+            renderObjectType(sb, type, List.of());
+            renderMemberSummary(sb, "Properties", type.getProperties().size(), //$NON-NLS-1$
+                memberAddress(fqn, "ObjectType", type.getName())); //$NON-NLS-1$
         }
-    }
-
-    private static void renderObjectType(StringBuilder sb, ObjectType type)
-    {
-        renderObjectType(sb, type, type.getProperties());
     }
 
     private static void renderObjectType(StringBuilder sb, ObjectType type, List<Property> properties)
@@ -391,7 +427,7 @@ public final class XdtoStructureReader
 
     // ==================== Value types / enumerations ====================
 
-    private static void renderValueTypes(StringBuilder sb, List<ValueType> types)
+    private static void renderValueTypeSummaries(StringBuilder sb, String fqn, List<ValueType> types)
     {
         if (types.isEmpty())
         {
@@ -400,7 +436,9 @@ public final class XdtoStructureReader
         sb.append("### Value types\n\n"); //$NON-NLS-1$
         for (ValueType type : types)
         {
-            renderValueType(sb, type, type.getEnumerations());
+            renderValueType(sb, type, List.of());
+            renderMemberSummary(sb, "Enumerations", type.getEnumerations().size(), //$NON-NLS-1$
+                memberAddress(fqn, "ValueType", type.getName())); //$NON-NLS-1$
         }
         sb.append('\n');
     }

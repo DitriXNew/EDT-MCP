@@ -63,6 +63,7 @@ import com.ditrix.edt.mcp.server.utils.ExtensionServices;
 import com.ditrix.edt.mcp.server.utils.ExcludedCommandsSupport;
 import com.ditrix.edt.mcp.server.utils.FieldListSupport;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
+import com.ditrix.edt.mcp.server.utils.OutputSizeGuard;
 import com.ditrix.edt.mcp.server.utils.FormStructureReader;
 import com.ditrix.edt.mcp.server.utils.FormValidationException;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
@@ -270,11 +271,13 @@ public class GetMetadataDetailsTool implements IMcpTool
         StringBuilder sb = new StringBuilder();
         sb.append("# Metadata Details: ").append(projectName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         List<String[]> failures = new ArrayList<>();
+        String xdtoReadAddress = null;
 
         // Process each FQN
         for (String fqn : objectFqns)
         {
-            processFqn(fqn, sb, failures, ctx);
+            String address = processFqnWithReadAddress(fqn, sb, failures, ctx);
+            if (xdtoReadAddress == null) { xdtoReadAddress = address; }
         }
 
         if (!failures.isEmpty())
@@ -282,7 +285,24 @@ public class GetMetadataDetailsTool implements IMcpTool
             sb.append(formatFailures(failures));
         }
 
-        return sb.toString();
+        return capDetailsResult(sb.toString(), xdtoReadAddress);
+    }
+
+    /** The generic guard's fqn/modulePath advice does not match this tool's batch-address contract. */
+    static String capDetailsResult(String text, String xdtoReadAddress)
+    {
+        String advice = "request fewer addresses in 'objectFqns'; for XDTO, lower 'limit' and retry " //$NON-NLS-1$
+            + "the same 'offset' before advancing. Read a type's properties or enumerations separately"; //$NON-NLS-1$
+        if (xdtoReadAddress != null)
+        {
+            advice += " with " + XdtoStructureReader.readArguments(xdtoReadAddress) //$NON-NLS-1$
+                + " (keep projectName; adjust limit/offset)."; //$NON-NLS-1$
+        }
+        else
+        {
+            advice += "."; //$NON-NLS-1$
+        }
+        return OutputSizeGuard.cap(text, OutputSizeGuard.MAX_CONTENT_CHARS, advice);
     }
 
     record MismatchPage(int limit, int offset) { }
@@ -383,12 +403,12 @@ public class GetMetadataDetailsTool implements IMcpTool
             full, assignable, isExtensionProject, roleObjectOffset, limit, offset), null);
     }
 
-    private record LazyContent(String template, String xdto, String xdtoError) { }
+    private record LazyContent(String template, String xdto, String xdtoError, String xdtoReadAddress) { }
     private record ContentIds(Long template, Long xdto) { }
 
     private LazyContent prepareContent(String fqn, RenderContext ctx)
     {
-        if (ctx.assignable) { return new LazyContent(null, null, null); }
+        if (ctx.assignable) { return new LazyContent(null, null, null, null); }
         ContentIds ids = BmTransactions.read(ctx.bmModel, "MetadataContentIds", (tx, monitor) -> {
             String packageFqn = XdtoStructureReader.memberPackageFqn(fqn);
             var node = MetadataNodeResolver.resolveExisting(ctx.scope, packageFqn == null ? fqn : packageFqn);
@@ -407,22 +427,30 @@ public class GetMetadataDetailsTool implements IMcpTool
         }
         XdtoStructureReader.MemberResult xdto = ids.xdto() == null ? null
             : renderXdtoPackageStructure(ctx.bmModel, ids.xdto(), fqn, ctx.xdtoLimit, ctx.xdtoOffset);
-        return new LazyContent(template, xdto == null ? null : xdto.text(), xdto == null ? null : xdto.error());
+        return new LazyContent(template, xdto == null ? null : xdto.text(), xdto == null ? null : xdto.error(),
+            xdto == null || xdto.text() == null ? null : xdto.readAddress());
     }
 
     /** Render one FQN inside BM; lazy materialization completes before opening the read task. */
     void processFqn(String fqn, StringBuilder sb, List<String[]> failures, RenderContext ctx)
     {
+        processFqnWithReadAddress(fqn, sb, failures, ctx);
+    }
+
+    /** Also detaches an exact XDTO follow-up address for the final output guard. */
+    String processFqnWithReadAddress(String fqn, StringBuilder sb, List<String[]> failures, RenderContext ctx)
+    {
         if (ctx.bmModel == null)
         {
-            processFqnRead(fqn, sb, failures, ctx, new LazyContent(null, null, null));
-            return;
+            processFqnRead(fqn, sb, failures, ctx, new LazyContent(null, null, null, null));
+            return null;
         }
         LazyContent content = prepareContent(fqn, ctx);
         BmTransactions.read(ctx.bmModel, NAME, (tx, monitor) -> {
             processFqnRead(fqn, sb, failures, ctx, content);
             return null;
         });
+        return content.xdtoReadAddress();
     }
 
     private void processFqnRead(String fqn, StringBuilder sb, List<String[]> failures, RenderContext ctx,
@@ -1593,10 +1621,14 @@ public class GetMetadataDetailsTool implements IMcpTool
         {
             EObject txPackage = tx.getObjectById(pkgBmId);
             Package content = txPackage instanceof XDTOPackage ? ((XDTOPackage)txPackage).getPackage() : null;
-            return XdtoStructureReader.memberPackageFqn(normalized) == null
-                ? new XdtoStructureReader.MemberResult(XdtoStructureReader.render(normalized, content, limit, offset),
-                    null)
-                : XdtoStructureReader.renderMember(normalized, content, limit, offset);
+            if (XdtoStructureReader.memberPackageFqn(normalized) == null)
+            {
+                return new XdtoStructureReader.MemberResult(
+                    XdtoStructureReader.render(normalized, content, limit, offset), null,
+                    XdtoStructureReader.firstMemberAddress(normalized, content, offset));
+            }
+            var member = XdtoStructureReader.renderMember(normalized, content, limit, offset);
+            return new XdtoStructureReader.MemberResult(member.text(), member.error(), normalized);
         });
     }
 

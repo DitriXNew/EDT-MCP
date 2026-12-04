@@ -7,6 +7,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
@@ -33,6 +34,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.XDTOPackage;
 import com._1c.g5.v8.dt.xdto.model.Package;
 import com._1c.g5.v8.dt.xdto.model.XdtoFactory;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
+import com.ditrix.edt.mcp.server.utils.OutputSizeGuard;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 
 /** Production FQN dispatch and rollback rendering with real XDTO content, no SWT or OSGi mocks. */
@@ -220,6 +222,68 @@ public class GetMetadataDetailsXdtoTest
         verify(model, never()).executeAndRollback(any());
     }
 
+    @Test
+    public void testHugeTypePackageSummaryAndMemberPagesStayInsideRollbackInBothViews()
+    {
+        var type = content.getObjects().get(0);
+        type.getProperties().clear();
+        for (int i = 0; i < 1500; i++)
+        {
+            var property = XdtoFactory.eINSTANCE.createProperty();
+            property.setName("Field" + i + "x".repeat(100)); //$NON-NLS-1$ //$NON-NLS-2$
+            type.getProperties().add(property);
+        }
+        for (String token : List.of("XDTOPackage", RU_PACKAGE)) //$NON-NLS-1$
+        {
+            for (boolean full : new boolean[] {false, true})
+            {
+                Rendered summary = render(token + ".P", full, false, 1, 0); //$NON-NLS-1$
+                assertTrue(summary.failures.isEmpty());
+                assertTrue(summary.body, summary.body.contains("**Properties:** 1500")); //$NON-NLS-1$
+                assertTrue(summary.body.length() < 4000);
+                assertFalse(summary.body, summary.body.contains("Field0")); //$NON-NLS-1$
+                assertEquals("XDTOPackage.P.ObjectType.\"Message\"", summary.readAddress); //$NON-NLS-1$
+                Rendered page = render(summary.readAddress, full, false, 1, 1499);
+                assertTrue(page.failures.isEmpty());
+                assertTrue(page.body, page.body.contains("| Field1499")); //$NON-NLS-1$
+                assertFalse(page.body, page.body.contains("| Field1498")); //$NON-NLS-1$
+                assertTrue(page.body, page.body.contains("showing 1500-1500 of 1500")); //$NON-NLS-1$
+            }
+        }
+        verify(model, never()).execute(any());
+    }
+
+    @Test
+    public void testTruncationUsesExactDetachedPackageMemberAddressAndSupportedArguments()
+    {
+        Rendered summary = render("XDTOPackage.P", false, false, 1, 1); //$NON-NLS-1$
+        String large = summary.body + "x".repeat(OutputSizeGuard.MAX_CONTENT_CHARS); //$NON-NLS-1$
+        String capped = GetMetadataDetailsTool.capDetailsResult(large, summary.readAddress);
+        assertEquals(OutputSizeGuard.MAX_CONTENT_CHARS, capped.length());
+        assertTrue(capped, capped.contains("[OUTPUT TRUNCATED]")); //$NON-NLS-1$
+        assertTrue(capped, capped.contains("{\"objectFqns\":[\"XDTOPackage.P.ObjectType.\\\"" //$NON-NLS-1$
+            + RU_NAME + "\\\"\"],\"limit\":100,\"offset\":0}")); //$NON-NLS-1$
+        assertFalse(capped, capped.contains("'fqn'")); //$NON-NLS-1$
+        assertFalse(capped, capped.contains("modulePath")); //$NON-NLS-1$
+        assertSame(capped, OutputSizeGuard.cap(capped));
+        assertSame(summary.body, GetMetadataDetailsTool.capDetailsResult(summary.body, summary.readAddress));
+    }
+
+    @Test
+    public void testDirectMemberAndNonXdtoTruncationDoNotSuggestUnsupportedFqn()
+    {
+        String address = "XDTOPackage.P.ValueType.Status.Code"; //$NON-NLS-1$
+        Rendered direct = render(address, false, false, 1, 0);
+        assertEquals(address, direct.readAddress);
+        for (String hint : new String[] {direct.readAddress, null})
+        {
+            String capped = GetMetadataDetailsTool.capDetailsResult("x".repeat(100001), hint); //$NON-NLS-1$
+            assertTrue(capped, capped.contains("'objectFqns'")); //$NON-NLS-1$
+            assertFalse(capped, capped.contains("'fqn'")); //$NON-NLS-1$
+            if (hint != null) { assertTrue(capped, capped.contains(address)); }
+        }
+    }
+
     private Rendered render(String fqn, boolean full, boolean assignable, int limit, int offset)
     {
         var context = new GetMetadataDetailsTool.RenderContext(null, scope, model, "en", //$NON-NLS-1$
@@ -227,18 +291,19 @@ public class GetMetadataDetailsXdtoTest
         StringBuilder body = new StringBuilder();
         List<String[]> failures = new ArrayList<>();
         VendorSupportGuard.setServiceForTests(() -> null);
+        String readAddress;
         try
         {
-            new GetMetadataDetailsTool().processFqn(fqn, body, failures, context);
+            readAddress = new GetMetadataDetailsTool().processFqnWithReadAddress(fqn, body, failures, context);
         }
         finally
         {
             VendorSupportGuard.setServiceForTests(null);
         }
-        return new Rendered(body.toString(), failures);
+        return new Rendered(body.toString(), failures, readAddress);
     }
 
-    private record Rendered(String body, List<String[]> failures)
+    private record Rendered(String body, List<String[]> failures, String readAddress)
     {
         String reason() { return failures.get(0)[1]; }
     }
