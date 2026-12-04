@@ -1,0 +1,365 @@
+/**
+ * MCP Server for EDT - Tests
+ * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+package com.ditrix.edt.mcp.server.tools.impl;
+
+import static org.junit.Assert.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.junit.Test;
+
+import com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap;
+import com._1c.g5.v8.dt.core.platform.IDtProject;
+import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
+import com._1c.g5.v8.dt.core.platform.IWorkspaceOrchestrator;
+import com.ditrix.edt.mcp.server.history.StatsAggregator;
+import com.ditrix.edt.mcp.server.history.McpCallHistory;
+import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanCollection;
+import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
+import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartSupport;
+import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
+import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
+import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+/** Deterministic #1106 matrix: latch outcomes are evidence, never the final completion verdict. */
+public class CleanProjectToolHonestCompletionTest
+{
+    private static ProjectCleanInfo info(String name)
+    {
+        IProject resource = mock(IProject.class);
+        when(resource.getName()).thenReturn(name);
+        when(resource.exists()).thenReturn(true);
+        when(resource.isOpen()).thenReturn(true);
+        IDtProject dt = mock(IDtProject.class);
+        when(dt.getName()).thenReturn(name);
+        when(dt.getWorkspaceProject()).thenReturn(resource);
+        return new ProjectCleanInfo(resource, dt, name);
+    }
+
+    private static final class Platform extends RestartSupport
+    {
+        final ProjectCleanInfo target = info("Target");
+        final ProjectCleanInfo sibling = info("Sibling");
+        final ProjectRestartWaiter targetWaiter = mock(ProjectRestartWaiter.class);
+        final ProjectRestartWaiter siblingWaiter = mock(ProjectRestartWaiter.class);
+        final RestartJobFailureSignal failure = mock(RestartJobFailureSignal.class);
+        final List<Long> allowances = new ArrayList<>();
+        Boolean started = true;
+        Boolean siblingStarted = true;
+        Boolean queued = false;
+        Runnable onWait = () -> {};
+        Runnable onDerived = () -> {};
+        boolean missingWaiter;
+        boolean recovery;
+        long now;
+        long spendPerWait;
+        long spentOnClean;
+
+        Platform()
+        {
+            super(null, null);
+            for (ProjectRestartWaiter waiter : List.of(targetWaiter, siblingWaiter))
+            {
+                when(waiter.awaitUntil(anyLong(), same(failure), any())).thenAnswer(call -> {
+                    onWait.run();
+                    now += TimeUnit.MILLISECONDS.toNanos(spendPerWait);
+                    return false;
+                });
+            }
+        }
+        @Override long nanoTime() { return now; }
+        @Override Collection<IDtProject> dependents(IDtProject project) { return List.of(sibling.dtProject); }
+        @Override ProjectRestartWaiter prepare(IDtProject project)
+        {
+            return missingWaiter ? null : project == target.dtProject ? targetWaiter : siblingWaiter;
+        }
+        @Override RestartJobFailureSignal watchFailures() { return failure; }
+        @Override Boolean contextStarted(ProjectCleanInfo project)
+        {
+            return project.dtProject == target.dtProject ? started : siblingStarted;
+        }
+        @Override Boolean restartQueued(ProjectCleanInfo project) { return queued; }
+        @Override boolean awaitRestarts(CleanProjectTool.RestartScope scope,
+            RestartJobFailureSignal signal, long timeoutMs)
+        {
+            allowances.add(timeoutMs);
+            return !Boolean.TRUE.equals(queued) && !signal.hasPendingRestartJobs();
+        }
+        @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
+        {
+            allowances.add(timeoutMs);
+            onDerived.run();
+            now += TimeUnit.MILLISECONDS.toNanos(Math.min(timeoutMs, spendPerWait));
+            return timeoutMs > 0 ? DerivedDataState.COMPUTED : DerivedDataState.PENDING;
+        }
+        @Override Collection<IDtProject> recover(List<ProjectCleanInfo> projects, IProgressMonitor monitor)
+        {
+            recovery = true;
+            return List.of();
+        }
+        JsonObject run()
+        {
+            CleanCollection collection = new CleanCollection();
+            collection.projectsToClean.add(target);
+            collection.projectNamesList.add(target.name);
+            JsonObject result = JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 100, 200,
+                (project, monitor) -> now += TimeUnit.MILLISECONDS.toNanos(spentOnClean), this)).getAsJsonObject();
+            verify(failure).close();
+            if (!missingWaiter)
+            {
+                verify(targetWaiter).cleanup();
+                verify(siblingWaiter).cleanup();
+            }
+            return result;
+        }
+    }
+
+    private static void incomplete(JsonObject result, String name)
+    {
+        assertFalse(result.get("success").getAsBoolean());
+        assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+        assertFalse(result.has("mutationCommitted"));
+        assertTrue(result.get("cleanBuildCompleted").getAsBoolean());
+        assertEquals("lifecycleRestart", result.get("phase").getAsString());
+        assertEquals(name, result.getAsJsonArray("notRestarted").get(0).getAsString());
+        assertTrue(result.get("error").getAsString().contains("Do not repeat clean"));
+        assertFalse(result.get("error").getAsString().contains("Nothing was changed"));
+        assertTrue(StatsAggregator.isErrorResponse(result.toString()));
+    }
+
+    @Test public void falseWaitWithoutFailureForStoppedTargetIsAnError()
+    {
+        Platform platform = new Platform();
+        platform.started = false;
+        JsonObject result = platform.run();
+        incomplete(result, "Target");
+        assertFalse(result.getAsJsonObject("lifecycleWaits").get("Target").getAsBoolean());
+        assertFalse(platform.recovery);
+    }
+
+    @Test public void falseWaitWithoutFailureForStoppedSiblingIsAnError()
+    {
+        Platform platform = new Platform();
+        platform.siblingStarted = false;
+        incomplete(platform.run(), "Sibling");
+        assertFalse(platform.recovery);
+    }
+
+    @Test public void pendingJobAtDeadlineCannotHideBehindOldStartedState()
+    {
+        Platform platform = new Platform();
+        when(platform.failure.hasPendingRestartJobs()).thenReturn(true);
+        when(platform.failure.hasFailed()).thenReturn(true);
+        JsonObject result = platform.run();
+        incomplete(result, "Target");
+        assertTrue(result.getAsJsonArray("restartStates").get(0).getAsJsonObject()
+            .get("restartPending").getAsBoolean());
+        assertFalse(result.get("restartJobsFinished").getAsBoolean());
+        assertFalse(platform.recovery);
+    }
+
+    @Test public void queuedRestartWithNoJobCannotReportSuccess()
+    {
+        Platform platform = new Platform();
+        platform.queued = true;
+        when(platform.failure.hasFailed()).thenReturn(true);
+        incomplete(platform.run(), "Target");
+        assertFalse(platform.recovery);
+        verify(platform.failure, atLeastOnce()).hasPendingRestartJobs();
+    }
+
+    @Test public void missedEventWithFreshCompletedSnapshotSucceeds()
+    {
+        Platform platform = new Platform();
+        assertTrue(platform.run().get("success").getAsBoolean());
+        assertFalse(platform.recovery);
+    }
+
+    @Test public void lateStartedAfterFalseWaitIsObserved()
+    {
+        Platform platform = new Platform();
+        platform.started = false;
+        platform.onWait = () -> platform.started = true;
+        assertTrue(platform.run().get("success").getAsBoolean());
+    }
+
+    @Test public void lateRestartDuringDerivedDataIsCaughtByFinalSnapshot()
+    {
+        Platform platform = new Platform();
+        platform.onDerived = () -> platform.queued = true;
+        incomplete(platform.run(), "Target");
+        assertFalse(platform.recovery);
+    }
+
+    @Test public void aCompletedRestartDuringDerivedDataInvalidatesTheOldGeneration()
+    {
+        Platform platform = new Platform();
+        AtomicLong generation = new AtomicLong();
+        when(platform.targetWaiter.lifecycleEvents()).thenAnswer(call -> generation.get());
+        platform.onDerived = generation::incrementAndGet;
+        JsonObject result = platform.run();
+        assertFalse(result.get("success").getAsBoolean());
+        assertEquals("derivedData", result.get("phase").getAsString());
+        assertEquals("UNOBSERVABLE", result.getAsJsonObject("derivedData").get("Target").getAsString());
+    }
+
+    @Test public void missingWaiterCanUseConfirmedCurrentState()
+    {
+        Platform platform = new Platform();
+        platform.missingWaiter = true;
+        assertTrue(platform.run().get("success").getAsBoolean());
+    }
+
+    @Test public void unavailableStartedServiceIsUnknown()
+    {
+        Platform platform = new Platform();
+        platform.missingWaiter = true;
+        platform.started = null;
+        JsonObject result = platform.run();
+        incomplete(result, "Target");
+        assertEquals("unknown", result.getAsJsonArray("restartStates").get(0).getAsJsonObject()
+            .get("contextStarted").getAsString());
+    }
+
+    @Test public void unavailableQueueIsUnknownAndPreventsRecovery()
+    {
+        Platform platform = new Platform();
+        platform.queued = null;
+        when(platform.failure.hasFailed()).thenReturn(true);
+        JsonObject result = platform.run();
+        incomplete(result, "Target");
+        assertEquals("unknown", result.getAsJsonArray("restartStates").get(0).getAsJsonObject()
+            .get("restartPending").getAsString());
+        assertFalse(platform.recovery);
+    }
+
+    @Test public void lifecycleGenerationChangingInsideSnapshotIsUnknown()
+    {
+        Platform platform = new Platform();
+        when(platform.targetWaiter.lifecycleEvents()).thenReturn(0L, 0L, 1L);
+        incomplete(platform.run(), "Target");
+    }
+
+    @Test public void interruptedWaitIsAnErrorAndPreservesInterruption()
+    {
+        Platform platform = new Platform();
+        platform.onWait = () -> Thread.currentThread().interrupt();
+        try
+        {
+            JsonObject result = platform.run();
+            assertFalse(result.get("success").getAsBoolean());
+            assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertFalse(platform.recovery);
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+    }
+
+    @Test public void anUnexpectedPostCleanExceptionKeepsTheUnknownMarkerAndCleansListeners()
+    {
+        Platform platform = new Platform();
+        platform.onDerived = () -> { throw new IllegalStateException("DD service failed"); };
+        JsonObject result = platform.run();
+        assertFalse(result.get("success").getAsBoolean());
+        assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+        assertTrue(result.get("error").getAsString().contains("CLEAN_BUILD completed"));
+        assertFalse(platform.recovery);
+    }
+
+    @Test public void lifecycleJobsAndDerivedDataShareOneBudget()
+    {
+        Platform platform = new Platform();
+        platform.spendPerWait = 100;
+        JsonObject result = platform.run();
+        assertFalse(result.get("success").getAsBoolean());
+        assertEquals("derivedData", result.get("phase").getAsString());
+        assertEquals(List.of(100L, 100L, 0L), platform.allowances);
+    }
+
+    @Test public void cleanBuildConsumesTheSamePhaseBudget()
+    {
+        Platform platform = new Platform();
+        platform.spentOnClean = 50;
+        platform.spendPerWait = 100;
+        assertFalse(platform.run().get("success").getAsBoolean());
+        assertEquals(List.of(50L, 50L, 0L), platform.allowances);
+    }
+
+    @Test public void incompleteRestartIsRecordedAsAnErrorInHistory() throws Exception
+    {
+        Platform platform = new Platform();
+        platform.started = false;
+        JsonObject result = platform.run();
+        var constructor = McpCallHistory.class.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        McpCallHistory history = constructor.newInstance();
+        history.setRecordingEnabled(true);
+        history.record("tools/call", "clean_project", "{}", result.toString(), 1);
+        assertEquals(1, history.snapshot().size());
+        assertTrue(history.snapshot().get(0).isError());
+        assertFalse(history.snapshot().get(0).isInterrupted());
+    }
+
+    @Test public void queueToJobHandoverIsReadInTheSafeOrder()
+    {
+        ProjectCleanInfo project = info("Target");
+        IDtProjectManager manager = mock(IDtProjectManager.class);
+        IDtProjectResourceLifecycleBootstrap bootstrap = mock(IDtProjectResourceLifecycleBootstrap.class);
+        RestartJobFailureSignal signal = mock(RestartJobFailureSignal.class);
+        AtomicBoolean jobPending = new AtomicBoolean();
+        when(bootstrap.isDtProjectScheduledToRestart(project.dtProject)).thenAnswer(call -> {
+            jobPending.set(true); // The watchdog has just transferred the request into its job.
+            return false;
+        });
+        when(signal.hasPendingRestartJobs()).thenAnswer(call -> jobPending.get());
+        RestartSupport support = new RestartSupport(manager, null, bootstrap);
+        assertEquals(Boolean.TRUE, support.restartPending(project, signal));
+        var order = inOrder(bootstrap, signal);
+        order.verify(bootstrap).isDtProjectScheduledToRestart(project.dtProject);
+        order.verify(signal).hasPendingRestartJobs();
+    }
+
+    @Test public void currentIdentityAndWorkspaceHandleAreUsedAfterReregistration()
+    {
+        ProjectCleanInfo project = info("Target");
+        IDtProject current = mock(IDtProject.class);
+        IDtProjectManager manager = mock(IDtProjectManager.class);
+        IWorkspaceOrchestrator workspace = mock(IWorkspaceOrchestrator.class);
+        IDtProjectResourceLifecycleBootstrap bootstrap = mock(IDtProjectResourceLifecycleBootstrap.class);
+        when(manager.getDtProject(project.project)).thenReturn(current);
+        when(bootstrap.isDtProjectScheduledToRestart(current)).thenReturn(true);
+        when(workspace.isStarted(project.project)).thenReturn(true);
+        RestartSupport support = new RestartSupport(manager, workspace, bootstrap);
+        assertEquals(Boolean.TRUE, support.restartQueued(project));
+        assertEquals(Boolean.TRUE, support.contextStarted(project));
+        verify(bootstrap).isDtProjectScheduledToRestart(project.dtProject);
+        verify(bootstrap).isDtProjectScheduledToRestart(current);
+    }
+
+    @Test public void platformProbeExceptionsStayUnknown()
+    {
+        ProjectCleanInfo project = info("Target");
+        IWorkspaceOrchestrator workspace = mock(IWorkspaceOrchestrator.class);
+        when(workspace.isStarted(project.project)).thenThrow(new IllegalStateException("unavailable"));
+        RestartSupport support = new RestartSupport(null, workspace);
+        assertNull(support.contextStarted(project));
+        assertNull(support.restartPending(project, mock(RestartJobFailureSignal.class)));
+    }
+}

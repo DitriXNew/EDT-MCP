@@ -34,7 +34,7 @@ Both parameters are OPTIONAL: projectName (string) and timeout (integer, seconds
 Omitting projectName cleans ALL open EDT projects (not an error — a real happy
 branch). timeout bounds the CLEAN BUILD itself (default 120s, clamped to 10..3600):
 on expiry the call returns a timeout error instead of holding the MCP request open
-forever (issue #349); it does NOT bound the revalidation wait that follows. A live
+forever (issue #349). All phases share timeout + 180 seconds (#1106). A live
 timeout is not forced here — the fixture cleans in seconds, so a test that tried to
 provoke it would be asserting on EDT's scheduling, not on our contract; the deadline
 itself is proven by CleanProjectToolTest against a controllable clean action. What
@@ -339,11 +339,14 @@ def test_clean_names_a_dependent_the_platform_could_not_restart_and_brings_the_s
 
         cleaned = call("clean_project", {"projectName": PROJECT})
         error = assert_error(cleaned, "the broken dependent must make a failed restart visible")
-        assert_error_quality(error, names=[name], suggests=["list_projects", "delete_project"],
+        assert_error_quality(error, names=[name], suggests=["list_projects", "restart EDT"],
                              ctx="failed restart names the broken project and recovery steps")
         sc = cleaned.structured
         assert isinstance(sc, dict), "failed clean must return structuredContent"
-        assert sc.get("mutationCommitted") is True, sc
+        assert sc.get("mutationOutcomeUnknown") is True, sc
+        assert "mutationCommitted" not in sc, sc
+        assert sc.get("phase") == "lifecycleRestart", sc
+        assert sc.get("cleanBuildCompleted") is True, sc
         assert sc.get("projects") == [PROJECT] and sc.get("projectsCleaned") == 1, sc
         assert sc.get("notRestarted") == [name], sc
         assert "PROJECT.PMF" in sc.get("restartFailure", ""), sc
@@ -439,8 +442,13 @@ def test_clean_waits_for_the_dependents_it_restarted():
     states = {row["name"]: row["state"] for row in listed.structured["projects"]}
     for name in (TESTS_PROJECT, EXT_OBJECTS_PROJECT):
         assert name in states, "required fixture dependent is missing: %r" % states
-        assert states[name] == "ready" or any(item.startswith(name + " (") for item in pending), \
+        assert states[name] == "ready", \
             "clean silently returned before %s settled: %r, %r" % (name, states, sc)
     assert pending == [], "healthy fixture dependents must settle within the wait: %r" % sc
     assert "still computing" not in sc.get("message", ""), sc
+    # Read back each restarted model, not just the list_projects readiness label (#1106).
+    for name, expected in ((PROJECT, "OK"), (TESTS_PROJECT, "Calc"), (EXT_OBJECTS_PROJECT, "ExtProc")):
+        model = call("get_metadata_objects", {"projectName": name})
+        assert_ok(model, "model read-back after clean: " + name)
+        assert "| " + expected + " |" in model.text, (name, model.text)
     assert_no_diff("waiting for restarted dependents must not alter fixture sources")

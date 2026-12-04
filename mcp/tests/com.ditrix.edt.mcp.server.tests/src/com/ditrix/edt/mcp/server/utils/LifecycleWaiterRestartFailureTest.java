@@ -44,4 +44,43 @@ public class LifecycleWaiterRestartFailureTest
         verify(services).addListener(listener.capture());
         verify(services, times(1)).removeListener(listener.getValue());
     }
+    @Test
+    public void testFreshStateConfirmsAMissedEventWithoutConsumingTheBudget()
+    {
+        IServicesOrchestrator services = mock(IServicesOrchestrator.class);
+        ProjectRestartWaiter waiter = new ProjectRestartWaiter(services, "MissedEvent");
+        try
+        {
+            long start = System.nanoTime();
+            assertTrue(waiter.awaitUntil(start + TimeUnit.SECONDS.toNanos(2), null, () -> true));
+            assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 500);
+        }
+        finally
+        {
+            waiter.cleanup();
+        }
+        verify(services).removeListener(any());
+    }
+
+    @Test
+    public void testLateStateConfirmsAMissedEventAndInterruptedWaitKeepsItsFlag()
+    {
+        IServicesOrchestrator services = mock(IServicesOrchestrator.class);
+        ProjectRestartWaiter waiter = new ProjectRestartWaiter(services, "LateState");
+        java.util.concurrent.atomic.AtomicInteger probes = new java.util.concurrent.atomic.AtomicInteger();
+        try
+        {
+            assertTrue(waiter.awaitUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(50), null,
+                () -> probes.incrementAndGet() >= 2));
+            Thread.currentThread().interrupt();
+            assertFalse(waiter.awaitUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(50), null, () -> false));
+            assertTrue(Thread.currentThread().isInterrupted());
+        }
+        finally
+        {
+            Thread.interrupted();
+            waiter.cleanup();
+        }
+        verify(services).removeListener(any());
+    }
 }

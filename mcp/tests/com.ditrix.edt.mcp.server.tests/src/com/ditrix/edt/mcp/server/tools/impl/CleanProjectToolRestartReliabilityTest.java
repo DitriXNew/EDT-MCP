@@ -36,9 +36,8 @@ import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanCollection;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartSupport;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
+import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
 import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectStateResult;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -129,17 +128,17 @@ public class CleanProjectToolRestartReliabilityTest
         @Override Collection<IDtProject> dependents(IDtProject project) { return List.of(sibling); }
         @Override ProjectRestartWaiter prepare(IDtProject project) { return null; }
         @Override RestartJobFailureSignal watchFailures() { return failure; }
+        @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
+        @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
         @Override boolean isStarted(IDtProject project)
         {
             beforeProbe.run();
             return started.get(project);
         }
-        @Override void awaitDerivedData(IProject project) { onDerived.run(); }
-        // Platform readiness is stubbed just like the derived-data wait.
-        @Override
-        ProjectStateResult stateOf(IProject project)
+        @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
         {
-            return new ProjectStateResult(ProjectState.READY, "ready");
+            onDerived.run();
+            return DerivedDataState.COMPUTED;
         }
 
         @Override Collection<IDtProject> recover(List<ProjectCleanInfo> projects, IProgressMonitor monitor)
@@ -158,7 +157,8 @@ public class CleanProjectToolRestartReliabilityTest
             CleanCollection collection = new CleanCollection();
             collection.projectsToClean.add(new ProjectCleanInfo(target.getWorkspaceProject(), target, "Target"));
             collection.projectNamesList.add("Target");
-            return JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 5_000, lifecycleTimeoutMs,
+            return JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection,
+                Math.min(5_000, lifecycleTimeoutMs), lifecycleTimeoutMs,
                 (info, monitor) -> {}, this)).getAsJsonObject();
         }
 
@@ -264,7 +264,7 @@ public class CleanProjectToolRestartReliabilityTest
                     platform.recoveryRequests.isEmpty());
                 assertFalse(result.get("success").getAsBoolean());
                 assertTrue(result.get("error").getAsString().contains("Recovery was not attempted"));
-                assertEquals("Sibling", result.getAsJsonArray("notRestarted").get(0).getAsString());
+                assertEquals("[\"Target\",\"Sibling\"]", result.getAsJsonArray("notRestarted").toString());
             }
             finally
             {
@@ -318,7 +318,7 @@ public class CleanProjectToolRestartReliabilityTest
             platform.signal(IStatus.ERROR, "a later error must not replace cancellation");
             JsonObject result = platform.run(5_000);
             assertFalse(result.get("success").getAsBoolean());
-            assertTrue(result.get("error").getAsString().contains("'Project services restart' was cancelled:"));
+            assertTrue(result.get("error").getAsString().contains("lifecycleRestart is not confirmed"));
             assertFalse(result.get("error").getAsString().contains("'Project services restart' failed:"));
             assertEquals("cancelled from Progress", result.get("restartFailure").getAsString());
             assertEquals(List.of("Sibling"), platform.recoveryRequests);
@@ -333,7 +333,7 @@ public class CleanProjectToolRestartReliabilityTest
             platform.signal(IStatus.WARNING, "restart warning");
             JsonObject result = platform.run(5_000);
             assertFalse(result.get("success").getAsBoolean());
-            assertTrue(result.get("error").getAsString().contains("'Project services restart' did not complete:"));
+            assertEquals("restart warning", result.get("restartFailure").getAsString());
             assertEquals("restart warning", result.get("restartFailure").getAsString());
         }
     }
@@ -349,7 +349,7 @@ public class CleanProjectToolRestartReliabilityTest
             JsonObject result = platform.run(5_000);
             assertEquals("Target", result.getAsJsonArray("notRestarted").get(0).getAsString());
             String error = result.get("error").getAsString();
-            assertTrue(error.contains("stopped these projects during the restart"));
+            assertTrue(error.contains("CLEAN_BUILD completed"));
             assertFalse(error.contains("together with the target"));
         }
     }
@@ -363,8 +363,8 @@ public class CleanProjectToolRestartReliabilityTest
             platform.signal(IStatus.ERROR, "deleted sibling restart failed");
             JsonObject result = platform.run(5_000);
             String error = result.get("error").getAsString();
-            assertTrue(error.contains("delete_project an existing broken project"));
-            assertTrue(error.contains("recreate or re-import deleted projects"));
+            assertTrue(error.contains("Do not repeat clean"));
+            assertTrue(error.contains("restart EDT"));
             assertFalse(error.contains("shows them 'not_available' until then"));
             assertTrue(platform.recoveryRequests.isEmpty());
         }

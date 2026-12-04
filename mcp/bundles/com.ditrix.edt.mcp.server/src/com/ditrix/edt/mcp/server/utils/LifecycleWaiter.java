@@ -501,6 +501,24 @@ public final class LifecycleWaiter
         }
 
         /**
+         * Waits for STOPPED then STARTED, or for a caller's fresh state probe to confirm completion.
+         * A missed event must not consume the budget still needed for derived data. The caller must
+         * recheck current state after this wait: a latched event can belong to an earlier restart.
+         * This overload keeps the listener registered until the caller invokes {@link #cleanup()}.
+         *
+         * @param deadlineNanos the caller's absolute deadline
+         * @param failureSignal the observed restart-job failure, or null
+         * @param completed fresh completion predicate, including pending restart requests/jobs
+         * @return whether the restart event or state was observed before the wait ended
+         */
+        public boolean awaitUntil(long deadlineNanos, RestartJobFailureSignal failureSignal,
+            BooleanSupplier completed)
+        {
+            return awaitState(startedLatch, completed, () -> failureSignal != null && failureSignal.hasFailed(),
+                projectName, remainingMs(deadlineNanos), REPROBE_MS);
+        }
+
+        /**
          * How many lifecycle events of the project (any state) were seen since the listener was registered, until
          * {@link #cleanup()}. Two equal readings mean its context neither stopped nor started in between: whatever
          * was observed between them belongs to one generation of the context.

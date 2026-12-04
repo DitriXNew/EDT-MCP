@@ -33,9 +33,8 @@ import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanCollection;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartSupport;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
+import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
 import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectStateResult;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -113,17 +112,13 @@ public class CleanProjectToolRestartScopeTest
             return failure;
         }
 
+        @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
+        @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
         @Override boolean isStarted(IDtProject project)
         {
             return started.getOrDefault(project, true);
         }
 
-        // Platform readiness is stubbed just like the derived-data wait.
-        @Override
-        ProjectStateResult stateOf(IProject project)
-        {
-            return new ProjectStateResult(ProjectState.READY, "ready");
-        }
 
         @Override Collection<IDtProject> recover(List<ProjectCleanInfo> projects, IProgressMonitor monitor)
         {
@@ -145,10 +140,11 @@ public class CleanProjectToolRestartScopeTest
             throw new AssertionError("synchronous recovered projects must already be started");
         }
 
-        @Override void awaitDerivedData(IProject project)
+        @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
         {
             derived.add(project.getName());
             onDerived.run();
+            return DerivedDataState.COMPUTED;
         }
 
         void cleanedUp()
@@ -183,7 +179,7 @@ public class CleanProjectToolRestartScopeTest
         assertEquals(4, platform.waiters.size());
         for (ProjectRestartWaiter waiter : platform.waiters.values())
         {
-            verify(waiter).await(60_000, platform.failure);
+            verify(waiter).awaitUntil(anyLong(), same(platform.failure), any());
         }
         assertEquals(List.of("First", "Second", "D1", "D2"), platform.derived);
         platform.cleanedUp();
@@ -199,7 +195,7 @@ public class CleanProjectToolRestartScopeTest
         when(platform.failure.hasFailed()).thenReturn(true);
         JsonObject result = run(collection(target), platform);
         assertFalse(result.get("success").getAsBoolean());
-        assertTrue(result.get("mutationCommitted").getAsBoolean());
+        assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
         assertEquals(1, result.getAsJsonArray("projects").size());
         assertEquals("Target", result.getAsJsonArray("projects").get(0).getAsString());
         assertEquals("Broken", result.getAsJsonArray("notRestarted").get(0).getAsString());
@@ -208,8 +204,8 @@ public class CleanProjectToolRestartScopeTest
         assertTrue(result.get("restartFailure").getAsString().contains("PROJECT.PMF"));
         String error = result.get("error").getAsString();
         assertTrue(error.contains("Broken"));
-        assertTrue(error.contains("Close and reopen"));
-        assertTrue(error.contains("delete_project"));
+        assertTrue(error.contains("Do not repeat clean"));
+        assertTrue(error.contains("restart EDT"));
         assertTrue(error.contains("list_projects"));
         assertEquals(List.of("Broken"), platform.recoveryRequests);
         platform.cleanedUp();
@@ -292,15 +288,16 @@ public class CleanProjectToolRestartScopeTest
     }
 
     @Test
-    public void testAWaitExpiryWithoutAFailureSignalKeepsTheLoggedOnlyBehaviour()
+    public void testAWaitExpiryWithoutAFailureSignalFailsWithUnknownMutationOutcome()
     {
         Platform platform = new Platform();
         IDtProject target = project("Target"), sibling = project("Sibling");
         platform.dependents.put(target, List.of(sibling));
         platform.started.put(sibling, false);
         JsonObject result = run(collection(target), platform);
-        assertTrue(result.get("success").getAsBoolean());
-        assertFalse(result.has("notRestarted"));
+        assertFalse(result.get("success").getAsBoolean());
+        assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+        assertEquals("Sibling", result.getAsJsonArray("notRestarted").get(0).getAsString());
         assertTrue(platform.recoveryRequests.isEmpty());
         platform.cleanedUp();
     }
@@ -316,7 +313,7 @@ public class CleanProjectToolRestartScopeTest
         assertFalse(result.get("success").getAsBoolean());
         for (ProjectRestartWaiter waiter : platform.waiters.values())
         {
-            verify(waiter, never()).await(anyLong(), any());
+            verify(waiter, never()).awaitUntil(anyLong(), any(), any());
         }
         platform.cleanedUp();
     }
@@ -398,8 +395,13 @@ public class CleanProjectToolRestartScopeTest
             @Override Collection<IDtProject> dependents(IDtProject project) { return List.of(sibling); }
             @Override ProjectRestartWaiter prepare(IDtProject project) { return null; }
             @Override RestartJobFailureSignal watchFailures() { return failure; }
+            @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
+            @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
             @Override boolean isStarted(IDtProject project) { return project == target; }
-            @Override void awaitDerivedData(IProject project) {}
+            @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
+            {
+                return DerivedDataState.COMPUTED;
+            }
             @Override Collection<IDtProject> recover(List<ProjectCleanInfo> projects, IProgressMonitor monitor)
             {
                 entered.countDown();

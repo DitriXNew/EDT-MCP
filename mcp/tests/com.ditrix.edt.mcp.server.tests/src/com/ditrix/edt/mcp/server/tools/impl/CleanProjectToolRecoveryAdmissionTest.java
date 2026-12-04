@@ -36,9 +36,8 @@ import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanCollection;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartSupport;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
+import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
 import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectStateResult;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -130,7 +129,12 @@ public class CleanProjectToolRecoveryAdmissionTest
         @Override Collection<IDtProject> dependents(IDtProject project) { return siblings; }
         @Override ProjectRestartWaiter prepare(IDtProject project) { return null; }
         @Override RestartJobFailureSignal watchFailures() { return failure; }
-        @Override void awaitDerivedData(IProject project) {}
+        @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
+        {
+            return DerivedDataState.COMPUTED;
+        }
+        @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
+        @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
         @Override boolean isStarted(IDtProject project)
         {
             boolean current = workspace.started.get(project);
@@ -138,12 +142,6 @@ public class CleanProjectToolRecoveryAdmissionTest
             return current;
         }
 
-        // Platform readiness is stubbed just like the derived-data wait.
-        @Override
-        ProjectStateResult stateOf(IProject project)
-        {
-            return new ProjectStateResult(ProjectState.READY, "ready");
-        }
 
         JsonObject run(long timeoutMs)
         {
@@ -177,7 +175,7 @@ public class CleanProjectToolRecoveryAdmissionTest
             assertEquals(Job.SLEEPING, restart.getState());
             assertTrue("a newly scheduled restart owns the project", workspace.starts.isEmpty());
             assertFalse(result.get("success").getAsBoolean());
-            assertTrue(result.get("error").getAsString().contains("restart jobs became pending"));
+            assertTrue(result.get("error").getAsString().contains("pending or unobservable restarts"));
         }
         finally
         {
@@ -204,7 +202,8 @@ public class CleanProjectToolRecoveryAdmissionTest
         {
             JsonObject result = platform.run(5_000);
             assertEquals(List.of("Sibling"), workspace.starts);
-            assertEquals("OtherSibling", result.getAsJsonArray("notRestarted").get(0).getAsString());
+            assertEquals("[\"Target\",\"Sibling\",\"OtherSibling\"]",
+                result.getAsJsonArray("notRestarted").toString());
         }
         finally
         {
