@@ -231,6 +231,7 @@ public final class CallGraphTraversal
         private int unreadableFiles;
         private int unloadableModules;
         private int unverifiedModules;
+        private int unresolvedCalls;
         private boolean enumerationFailed;
 
         /**
@@ -309,15 +310,23 @@ public final class CallGraphTraversal
             return enumerationFailed;
         }
 
-        /**
-         * Returns whether anything at all went unsearched.
-         *
-         * @return {@code true} when this result may be missing real edges
-         */
+        /** Records a distinct same-name call whose target could not be resolved. */
+        public void addUnresolvedCall()
+        {
+            unresolvedCalls++;
+        }
+
+        /** Returns the number of distinct same-name invocations without a proven target. */
+        public int getUnresolvedCalls()
+        {
+            return unresolvedCalls;
+        }
+
+        /** Returns whether the search may be missing real edges. */
         public boolean hasFailures()
         {
             return unreadableFiles > 0 || unloadableModules > 0 || unverifiedModules > 0
-                || enumerationFailed;
+                || unresolvedCalls > 0 || enumerationFailed;
         }
 
         /**
@@ -334,6 +343,7 @@ public final class CallGraphTraversal
             unreadableFiles += other.unreadableFiles;
             unloadableModules += other.unloadableModules;
             unverifiedModules += other.unverifiedModules;
+            unresolvedCalls += other.unresolvedCalls;
             enumerationFailed |= other.enumerationFailed;
         }
     }
