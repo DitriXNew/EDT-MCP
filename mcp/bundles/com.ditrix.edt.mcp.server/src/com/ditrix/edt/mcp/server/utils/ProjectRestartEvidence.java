@@ -2,27 +2,36 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils;
 
-import java.util.LinkedHashSet;
 import java.util.Map;
-import java.util.Set;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 import com._1c.g5.v8.dt.core.lifecycle.ProjectContext;
 import com._1c.g5.v8.dt.lifecycle.IServiceContextLifecycleListener;
 import com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator;
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult;
 
-/** Plugin-owned lifecycle journal and non-waiting, project-scoped restart evidence. */
+/**
+ * Plugin-owned lifecycle journal. Evidence reads only recorded events for supplied project names:
+ * no EDT locks, readiness/dependency discovery, waits or sleeps, even inside UI/BM reads.
+ * <p>
+ * Restarting a base in EDT also restarts its dependent extension contexts, so an extension has
+ * its own lifecycle event. The observed fast-throw failure followed such an event by only 7 ms.
+ * A read checks its requested project and its already captured settle base, when different;
+ * without a captured base, its own name suffices without trying to resolve EDT dependencies.
+ */
 public final class ProjectRestartEvidence implements AutoCloseable
 {
     /** Inclusive event age limit; measured with a monotonic clock in production. */
     static final long RECENT_EVENT_MS = 15_000L;
+
+    private static final ThreadLocal<Function<String, String>> READ_EVIDENCE = new ThreadLocal<>();
 
     private final IServicesOrchestrator orchestrator;
     private final LongSupplier clock;
@@ -63,11 +72,10 @@ public final class ProjectRestartEvidence implements AutoCloseable
     }
 
     /**
-     * Probes the read's settle scope once, without waiting or registering temporary listeners.
-     * Unavailable services and undetermined membership alone are not evidence of a restart.
+     * Looks up a recorded lifecycle event without consulting EDT state or dependency membership.
      *
-     * @param scopeProject the settle base (whose scope includes its dependents)
-     * @return a short event/state reason, or null
+     * @param scopeProject a project name already known to the caller
+     * @return a short lifecycle event reason, or null
      */
     public static String forProject(String scopeProject)
     {
@@ -77,29 +85,13 @@ public final class ProjectRestartEvidence implements AutoCloseable
         {
             return null;
         }
-        String recent = journal.recentEvent(scopeProject);
-        if (recent != null)
-        {
-            return recent;
-        }
-        try
-        {
-            return journal.evidence(scopeProject, ProjectStateChecker.awaitSearchScopeReady(scopeProject, 0L));
-        }
-        catch (RuntimeException e)
-        {
-            // A failed probe is not independent evidence. Preserve the original failure's severity.
-            return null;
-        }
+        return journal.evidence(scopeProject);
     }
 
-    /** Uses the same captured membership/readiness as the search-scope settle. */
-    String evidence(String scopeProject, SearchDependenciesResult snapshot)
+    /** Checks only supplied names; ConcurrentHashMap reads do not acquire EDT or map-write locks. */
+    String evidence(String... projectNames)
     {
-        Set<String> scope = new LinkedHashSet<>();
-        scope.add(scopeProject);
-        scope.addAll(snapshot.getProjectNames());
-        for (String name : scope)
+        for (String name : projectNames)
         {
             String recent = recentEvent(name);
             if (recent != null)
@@ -107,15 +99,50 @@ public final class ProjectRestartEvidence implements AutoCloseable
                 return recent;
             }
         }
-        for (Map.Entry<String, ProjectState> entry : snapshot.getReadiness().entrySet())
-        {
-            if (entry.getValue() != ProjectState.READY && entry.getValue() != ProjectState.UNKNOWN)
-            {
-                return "project '" + entry.getKey() + "' is not ready (" //$NON-NLS-1$ //$NON-NLS-2$
-                    + entry.getValue().getValue() + ")"; //$NON-NLS-1$
-            }
-        }
         return null;
+    }
+
+    /** Captures names before dispatch; inner catches reuse them instead of resolving a base in EDT. */
+    static Function<String, String> forRead(String requestedProject, String settleProject,
+        Function<String, String> source)
+    {
+        return project -> {
+            String reason = project == null || project.isEmpty() ? null : source.apply(project);
+            if (reason == null && requestedProject != null && !requestedProject.isEmpty()
+                && !Objects.equals(project, requestedProject))
+            {
+                reason = source.apply(requestedProject);
+            }
+            if (reason == null && settleProject != null && !settleProject.isEmpty()
+                && !Objects.equals(project, settleProject) && !Objects.equals(requestedProject, settleProject))
+            {
+                reason = source.apply(settleProject);
+            }
+            return reason;
+        };
+    }
+
+    /** Binds captured evidence on the actual host thread, restoring any enclosing read on exit. */
+    static <T> T withReadEvidence(Function<String, String> evidence, Supplier<T> read)
+    {
+        Function<String, String> previous = READ_EVIDENCE.get();
+        READ_EVIDENCE.set(evidence);
+        try
+        {
+            return read.get();
+        }
+        finally
+        {
+            if (previous == null) { READ_EVIDENCE.remove(); }
+            else { READ_EVIDENCE.set(previous); }
+        }
+    }
+
+    /** The common classifier uses the dispatcher scope in inner catches, or the named project alone. */
+    static String inReadScope(String project, Function<String, String> fallback)
+    {
+        Function<String, String> evidence = READ_EVIDENCE.get();
+        return (evidence == null ? fallback : evidence).apply(project);
     }
 
     private String recentEvent(String projectName)
@@ -132,7 +159,6 @@ public final class ProjectRestartEvidence implements AutoCloseable
             return "project '" + projectName + "' lifecycle " + event.state //$NON-NLS-1$ //$NON-NLS-2$
                 + " " + age + " ms ago"; //$NON-NLS-1$ //$NON-NLS-2$
         }
-        current.remove(projectName, event);
         return null;
     }
 
@@ -140,11 +166,10 @@ public final class ProjectRestartEvidence implements AutoCloseable
     public void close()
     {
         // A callback already in flight can only update the retired map, never the closed journal.
-        if (orchestrator != null && events.get() != null)
+        if (events.getAndSet(null) != null && orchestrator != null)
         {
             orchestrator.removeListener(listener);
         }
-        events.set(null);
     }
 
     private static final class Event

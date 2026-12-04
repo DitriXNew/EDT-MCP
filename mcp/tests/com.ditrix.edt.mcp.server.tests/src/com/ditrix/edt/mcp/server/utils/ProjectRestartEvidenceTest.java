@@ -11,11 +11,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
-import org.eclipse.core.resources.IProject;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -24,8 +21,6 @@ import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.lifecycle.IServiceContextLifecycleListener;
 import com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator;
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult;
 
 /** Deterministic evidence scope, clock, and listener-lifetime regressions. */
 public class ProjectRestartEvidenceTest
@@ -47,16 +42,6 @@ public class ProjectRestartEvidenceTest
         return new ProjectContext(project);
     }
 
-    private static SearchDependenciesResult snapshot(Map<String, ProjectState> states)
-    {
-        List<IProject> projects = states.keySet().stream().map(name -> {
-            IProject project = mock(IProject.class);
-            when(project.getName()).thenReturn(name);
-            return project;
-        }).toList();
-        return SearchDependenciesResult.determined(projects, List.of(), states);
-    }
-
     @Test
     public void stoppedAndStartedEventsSurviveUntilTheInclusiveDeadline()
     {
@@ -65,69 +50,78 @@ public class ProjectRestartEvidenceTest
             var listener = listener();
             listener.contextStateChanged(context("Base"), ServiceState.STOPPED); //$NON-NLS-1$
             now.addAndGet(7L);
-            String stopped = journal.evidence("Base", SearchDependenciesResult.undetermined()); //$NON-NLS-1$
+            String stopped = journal.evidence("Base"); //$NON-NLS-1$
             assertTrue(stopped, stopped.contains("STOPPED 7 ms ago")); //$NON-NLS-1$
             listener.contextStateChanged(context("Base"), ServiceState.STARTED); //$NON-NLS-1$
             now.addAndGet(15_000L);
-            String boundary = journal.evidence("Base", SearchDependenciesResult.undetermined()); //$NON-NLS-1$
+            String boundary = journal.evidence("Base"); //$NON-NLS-1$
             assertTrue(boundary, boundary.contains("STARTED 15000 ms ago")); //$NON-NLS-1$
             now.incrementAndGet();
-            assertNull(journal.evidence("Base", SearchDependenciesResult.undetermined())); //$NON-NLS-1$
+            assertNull(journal.evidence("Base")); //$NON-NLS-1$
         }
     }
 
     @Test
-    public void eventsAreScopedToTheBaseAndItsCapturedDependents()
+    public void onlyExplicitNamesContributeEvidence()
     {
         try (var journal = new ProjectRestartEvidence(orchestrator, now::get))
         {
             var listener = listener();
             listener.contextStateChanged(context("Other"), ServiceState.STARTED); //$NON-NLS-1$
-            var scope = snapshot(Map.of("Base", ProjectState.READY, //$NON-NLS-1$
-                "Ext", ProjectState.READY)); //$NON-NLS-1$
-            assertNull(journal.evidence("Base", scope)); //$NON-NLS-1$
+            assertNull(journal.evidence("Ext", "Base")); //$NON-NLS-1$ //$NON-NLS-2$
             listener.contextStateChanged(context("Ext"), ServiceState.STOPPED); //$NON-NLS-1$
-            String dependent = journal.evidence("Base", scope); //$NON-NLS-1$
+            String dependent = journal.evidence("Ext", "Base"); //$NON-NLS-1$ //$NON-NLS-2$
             assertTrue(dependent, dependent.contains("'Ext' lifecycle STOPPED")); //$NON-NLS-1$
+            assertNull(journal.evidence("Base")); //$NON-NLS-1$
         }
     }
 
     @Test
-    public void baseEventCoversAnExtensionReadThatSettlesItsBase()
+    public void baseEventCoversAnExtensionReadWithACapturedBaseName()
     {
         try (var journal = new ProjectRestartEvidence(orchestrator, now::get))
         {
             listener().contextStateChanged(context("Base"), ServiceState.STARTED); //$NON-NLS-1$
-            var scope = snapshot(Map.of("Base", ProjectState.READY, //$NON-NLS-1$
-                "Ext", ProjectState.READY)); //$NON-NLS-1$
-            assertNotNull(journal.evidence("Base", scope)); //$NON-NLS-1$
-            assertNull(journal.evidence("Unrelated", SearchDependenciesResult.undetermined())); //$NON-NLS-1$
+            assertNull(journal.evidence("Ext")); //$NON-NLS-1$
+            assertNotNull(journal.evidence("Ext", "Base")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertNull(journal.evidence("Unrelated")); //$NON-NLS-1$
         }
     }
 
     @Test
-    public void currentDependentNonReadinessIsEvidenceWithoutAnyEvent()
+    public void missingOrchestratorIsAnEmptyEventSource()
     {
         try (var journal = new ProjectRestartEvidence(null, now::get))
         {
-            var scope = snapshot(Map.of("Base", ProjectState.READY, //$NON-NLS-1$
-                "Ext", ProjectState.BUILDING)); //$NON-NLS-1$
-            String reason = journal.evidence("Base", scope); //$NON-NLS-1$
-            assertTrue(reason, reason.contains("'Ext' is not ready (building)")); //$NON-NLS-1$
+            assertNull(journal.evidence("Ext", "Base")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertNull(journal.evidence(null, "", "Other")); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
     @Test
-    public void missingOrchestratorAndUnknownStateDoNotInventEvidence()
+    public void nestedReadScopesAreRestoredAfterFailureAndClearedAfterExit()
     {
-        try (var journal = new ProjectRestartEvidence(null, now::get))
-        {
-            assertNull(journal.evidence("Base", SearchDependenciesResult.undetermined())); //$NON-NLS-1$
-            assertNull(journal.evidence("Base", //$NON-NLS-1$
-                snapshot(Map.of("Base", ProjectState.UNKNOWN)))); //$NON-NLS-1$
-            assertNull(journal.evidence("Base", //$NON-NLS-1$
-                snapshot(Map.of("Base", ProjectState.READY)))); //$NON-NLS-1$
-        }
+        var outer = ProjectRestartEvidence.forRead("Ext", "Base", name -> //$NON-NLS-1$ //$NON-NLS-2$
+            "Base".equals(name) ? "outer event" : null); //$NON-NLS-1$ //$NON-NLS-2$
+        var inner = ProjectRestartEvidence.forRead("Other", "OtherBase", name -> //$NON-NLS-1$ //$NON-NLS-2$
+            "OtherBase".equals(name) ? "inner event" : null); //$NON-NLS-1$ //$NON-NLS-2$
+        ProjectRestartEvidence.withReadEvidence(outer, () -> {
+            try
+            {
+                ProjectRestartEvidence.withReadEvidence(inner, () -> {
+                    assertEquals("inner event", //$NON-NLS-1$
+                        ProjectRestartEvidence.inReadScope("Other", name -> null)); //$NON-NLS-1$
+                    throw new IllegalStateException();
+                });
+            }
+            catch (IllegalStateException expected)
+            {
+                assertEquals("outer event", //$NON-NLS-1$
+                    ProjectRestartEvidence.inReadScope("Ext", name -> null)); //$NON-NLS-1$
+            }
+            return null;
+        });
+        assertNull(ProjectRestartEvidence.inReadScope("Ext", name -> null)); //$NON-NLS-1$
     }
 
     @Test
@@ -140,7 +134,7 @@ public class ProjectRestartEvidenceTest
             listener.contextStateChanged(mock(com._1c.g5.v8.dt.lifecycle.ILifecycleContext.class),
                 ServiceState.STARTED);
             listener.contextStateChanged(context("Base"), null); //$NON-NLS-1$
-            assertNull(journal.evidence("Base", SearchDependenciesResult.undetermined())); //$NON-NLS-1$
+            assertNull(journal.evidence("Base")); //$NON-NLS-1$
         }
     }
 
@@ -154,7 +148,7 @@ public class ProjectRestartEvidenceTest
         journal.close();
         verify(orchestrator, times(1)).removeListener(listener);
         listener.contextStateChanged(context("Base"), ServiceState.STARTED); //$NON-NLS-1$
-        assertNull(journal.evidence("Base", SearchDependenciesResult.undetermined())); //$NON-NLS-1$
+        assertNull(journal.evidence("Base")); //$NON-NLS-1$
     }
 
     @Test
@@ -164,7 +158,7 @@ public class ProjectRestartEvidenceTest
         {
             listener().contextStateChanged(context("Base"), ServiceState.STARTED); //$NON-NLS-1$
             now.set(999L);
-            assertNull(journal.evidence("Base", SearchDependenciesResult.undetermined())); //$NON-NLS-1$
+            assertNull(journal.evidence("Base")); //$NON-NLS-1$
         }
     }
 

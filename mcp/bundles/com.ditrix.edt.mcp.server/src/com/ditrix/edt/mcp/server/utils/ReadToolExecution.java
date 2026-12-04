@@ -86,7 +86,7 @@ public final class ReadToolExecution
     /**
      * Runs a tool read on the host (windowed: UI thread) and maps its failure. A failure that
      * {@link PlatformFailures#restartReason(Throwable, String)} recognises by signature or by
-     * stackless shape plus scoped evidence is retried once after a bounded wait for the project
+     * stackless shape plus a recent scoped lifecycle event is retried once after a bounded wait for the project
      * and its dependents (off the UI thread only); a second one answers the
      * retryable {@link #restartingError}. Every other failure is logged through
      * {@link Refusals#log} and mapped by the tool's own {@code failureJson}, exactly as before.
@@ -162,7 +162,10 @@ public final class ReadToolExecution
             host, settle, mayWait, pause, responseDelivered, name -> null);
     }
 
-    /** Evidence seam; the probe runs after a failure, outside host dispatch and BM transactions. */
+    /**
+     * Event-source seam. Inner catches use the same captured names on the host thread; final
+     * classification/logging run after host dispatch and BM transactions, using this read's scope.
+     */
     static String dispatchReadTool(String requestedProject, String settleProjectName,
         String logContext, Supplier<String> read, Function<Exception, String> failureJson,
         Consumer<Runnable> host, BiFunction<String, Long, List<String>> settle,
@@ -171,7 +174,9 @@ public final class ReadToolExecution
     {
         String settleProject = settleProjectName == null || settleProjectName.isEmpty()
             ? requestedProject : settleProjectName;
-        ReadAttempt first = attemptRead(logContext, read, failureJson, host, null, settleProject, evidence);
+        Function<String, String> scopedEvidence =
+            ProjectRestartEvidence.forRead(requestedProject, settleProject, evidence);
+        ReadAttempt first = attemptRead(logContext, read, failureJson, host, null, requestedProject, scopedEvidence);
         if (first.restartArtifact == null)
         {
             return first.json;
@@ -197,7 +202,7 @@ public final class ReadToolExecution
         // The host may queue the runnable behind a busy UI thread, so the delivered check is
         // repeated inside it, right before the read (the captured probe works on any thread).
         ReadAttempt second = attemptRead(logContext, read, failureJson, host, responseDelivered,
-            settleProject, evidence);
+            requestedProject, scopedEvidence);
         if (second.skipped)
         {
             return restartingError(requestedProject, first.restartArtifact);
@@ -240,7 +245,7 @@ public final class ReadToolExecution
             }
             try
             {
-                attempt.json = read.get();
+                attempt.json = ProjectRestartEvidence.withReadEvidence(evidence, read);
             }
             catch (Exception e)
             {

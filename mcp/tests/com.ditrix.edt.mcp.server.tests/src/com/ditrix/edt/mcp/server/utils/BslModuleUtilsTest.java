@@ -1443,6 +1443,67 @@ public class BslModuleUtilsTest
             "\u042D\u043A\u0441\u043F\u043E\u0440\u0442|")); //$NON-NLS-1$
     }
     @Test
+    public void testReadModuleUsesTheCapturedBaseOrExtensionEventOnTheHostThread() throws Exception
+    {
+        var host = java.util.concurrent.Executors.newSingleThreadExecutor();
+        var statuses = new java.util.ArrayList<IStatus>();
+        Refusals.setSink(statuses::add);
+        try
+        {
+            for (String eventProject : List.of("Base", "Ext")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                statuses.clear();
+                var orchestrator = mock(com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator.class);
+                try (var journal = new ProjectRestartEvidence(orchestrator))
+                {
+                    var listener = org.mockito.ArgumentCaptor.forClass(
+                        com._1c.g5.v8.dt.lifecycle.IServiceContextLifecycleListener.class);
+                    org.mockito.Mockito.verify(orchestrator).addListener(listener.capture());
+                    var project = mock(com._1c.g5.v8.dt.core.platform.IDtProject.class);
+                    when(project.getName()).thenReturn(eventProject);
+                    listener.getValue().contextStateChanged(
+                        new com._1c.g5.v8.dt.core.lifecycle.ProjectContext(project),
+                        com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
+                    ResourceSet resourceSet = mock(ResourceSet.class);
+                    NullPointerException failure = new NullPointerException();
+                    failure.setStackTrace(new StackTraceElement[0]);
+                    when(resourceSet.getResource(any(URI.class), org.mockito.ArgumentMatchers.anyBoolean()))
+                        .thenAnswer(invocation -> { throw failure; });
+                    int[] attempts = {0};
+                    String answer = ReadToolExecution.dispatchReadTool("Ext", "Base", //$NON-NLS-1$ //$NON-NLS-2$
+                        "BSL read test", () -> { //$NON-NLS-1$
+                            if (++attempts[0] == 1)
+                            {
+                                // Production supplies the file owner, even when only the BASE has an event.
+                                BslModuleUtils.readModule(resourceSet, MODULE_URI, true,
+                                    "Ext", name -> null); //$NON-NLS-1$
+                                org.junit.Assert.fail("inner catch swallowed the restart"); //$NON-NLS-1$
+                            }
+                            return "ok"; //$NON-NLS-1$
+                        }, e -> "mapped", work -> { //$NON-NLS-1$
+                            try { host.submit(work).get(5, java.util.concurrent.TimeUnit.SECONDS); }
+                            catch (Exception e) { throw new AssertionError(e); }
+                        }, (name, budget) -> List.of(), () -> true, ms -> true, () -> false, journal::evidence);
+                    assertEquals("ok", answer); //$NON-NLS-1$
+                    assertEquals(2, attempts[0]);
+                    assertEquals(1, statuses.size());
+                    assertEquals(IStatus.WARNING, statuses.get(0).getSeverity());
+                    // A later read on the reused host thread must not borrow the previous base's event.
+                    assertNull(host.submit(() ->
+                        PlatformFailures.restartReason(failure, "Other")) //$NON-NLS-1$
+                            .get(5, java.util.concurrent.TimeUnit.SECONDS));
+                }
+            }
+        }
+        finally
+        {
+            Refusals.setSink(null);
+            host.shutdownNow();
+            assertTrue(host.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
     public void testReadModuleRethrowsStacklessNpeOnlyWithScopedEvidence()
     {
         ResourceSet resourceSet = mock(ResourceSet.class);

@@ -89,7 +89,42 @@ public class Activator extends AbstractUIPlugin
     private final EdtServices services = new EdtServices();
 
     /** Permanent event source, owned by this plugin lifetime. */
-    private volatile ProjectRestartEvidence restartEvidence;
+    private final RestartEvidenceOwner restartEvidence = new RestartEvidenceOwner();
+
+    /** Serializes publication with shutdown, including a journal still registering its listener. */
+    static final class RestartEvidenceOwner implements AutoCloseable
+    {
+        private volatile ProjectRestartEvidence journal;
+        private boolean stopped;
+
+        /** Factory seam: registration can finish after stop, but its listener must then be removed. */
+        void start(Supplier<ProjectRestartEvidence> factory)
+        {
+            ProjectRestartEvidence created = factory.get();
+            synchronized (this)
+            {
+                if (!stopped)
+                {
+                    journal = created;
+                    return;
+                }
+            }
+            created.close();
+        }
+
+        @Override
+        public void close()
+        {
+            ProjectRestartEvidence retired;
+            synchronized (this)
+            {
+                stopped = true;
+                retired = journal;
+                journal = null;
+            }
+            if (retired != null) { retired.close(); }
+        }
+    }
 
     /**
      * Startup/shutdown orchestration (group service, tag filter, navigator
@@ -132,7 +167,7 @@ public class Activator extends AbstractUIPlugin
 
         // Initialize service trackers
         services.init(context);
-        restartEvidence = new ProjectRestartEvidence(getServicesOrchestrator());
+        restartEvidence.start(() -> new ProjectRestartEvidence(getServicesOrchestrator()));
 
         // AFTER the trackers, never before: the bridge advertises the whole catalogue, and a
         // consumer that reacts to the service appearing - an OSGi listener, a sibling bundle -
@@ -153,7 +188,7 @@ public class Activator extends AbstractUIPlugin
         headlessLifetime.set(lifetime);
         mcpServer.registerTools();
         services.init(getBundle().getBundleContext(), false);
-        restartEvidence = new ProjectRestartEvidence(getServicesOrchestrator());
+        restartEvidence.start(() -> new ProjectRestartEvidence(getServicesOrchestrator()));
         publishBridge(getBundle().getBundleContext());
         orchestrator.start(true);
         new McpCoreStartup(System::getenv).start();
@@ -162,7 +197,7 @@ public class Activator extends AbstractUIPlugin
     /** @return the journal, or null before platform services start */
     public ProjectRestartEvidence getProjectRestartEvidence()
     {
-        return restartEvidence;
+        return restartEvidence.journal;
     }
 
     public HeadlessLifetime getHeadlessLifetime() { return headlessLifetime.get(); }
@@ -218,11 +253,7 @@ public class Activator extends AbstractUIPlugin
 
         com.ditrix.edt.mcp.server.utils.ListenerDisposables.disposeAll();
 
-        if (restartEvidence != null)
-        {
-            restartEvidence.close();
-            restartEvidence = null;
-        }
+        restartEvidence.close();
 
         // Close service trackers
         services.dispose();

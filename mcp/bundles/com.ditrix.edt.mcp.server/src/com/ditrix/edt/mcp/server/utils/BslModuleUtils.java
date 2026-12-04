@@ -523,7 +523,11 @@ public final class BslModuleUtils
         return readModule(resourceSet, uri, rethrowRestart, null, name -> null);
     }
 
-    /** Scoped load seam; the production caller supplies the file's owning project. */
+    /**
+     * Scoped load seam. The classifier also inherits the dispatcher's captured requested/base
+     * names on this host thread. Without a dispatcher it checks only the file's owning project:
+     * resolving a base inside a UI/BM catch could acquire EDT locks.
+     */
     static Module readModule(ResourceSet resourceSet, URI uri, boolean rethrowRestart,
         String scopeProject, java.util.function.Function<String, String> evidence)
     {
@@ -549,7 +553,8 @@ public final class BslModuleUtils
         }
         catch (Exception e)
         {
-            if (rethrowRestart && PlatformFailures.restartReason(e, scopeProject, evidence) != null)
+            if (rethrowRestart && PlatformFailures.restartReason(e, scopeProject,
+                name -> ProjectRestartEvidence.inReadScope(name, evidence)) != null)
             {
                 throw e;
             }

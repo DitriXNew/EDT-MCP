@@ -175,15 +175,17 @@ public final class PlatformFailures
     }
 
     /**
-     * Classifies a restart by its known signature or by stackless shape plus scoped evidence.
+     * Classifies a restart by its known signature or by stackless shape plus a fresh lifecycle event.
+     * Inner catches inherit the read dispatcher's captured project names, without querying EDT.
      *
      * @param failure the caught failure
-     * @param scopeProject the same base project used by the read's settle
+     * @param scopeProject the known project name (the dispatcher also includes its settle base)
      * @return a short restart reason, or null when a restart has not been proved
      */
     public static String restartReason(Throwable failure, String scopeProject)
     {
-        return restartReason(failure, scopeProject, ProjectRestartEvidence::forProject);
+        return restartReason(failure, scopeProject,
+            name -> ProjectRestartEvidence.inReadScope(name, ProjectRestartEvidence::forProject));
     }
 
     /** Classification seam: evidence is queried only for a stackless candidate. */
