@@ -48,6 +48,8 @@ import com.ditrix.edt.mcp.server.bridge.IEdtMcpBridge;
 import com.ditrix.edt.mcp.server.history.McpCallHistoryFileLog;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
+import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
+import com.ditrix.edt.mcp.server.utils.RestartEvidenceSource;
 import com.ditrix.edt.mcp.server.utils.FormAttributeDeletion;
 import com.ditrix.edt.mcp.server.utils.Log;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe;
@@ -86,6 +88,9 @@ public class Activator extends AbstractUIPlugin
      * The activator delegates each {@code getXxx} convenience method to this.
      */
     private final EdtServices services = new EdtServices();
+
+    /** Restart journal and its orchestrator listeners, owned by this plugin lifetime. */
+    private final RestartEvidenceSource restartEvidence = new RestartEvidenceSource();
 
     /**
      * Startup/shutdown orchestration (group service, tag filter, navigator
@@ -129,18 +134,22 @@ public class Activator extends AbstractUIPlugin
         // Initialize service trackers
         services.init(context);
 
-        // AFTER the trackers, never before: the bridge advertises the whole catalogue, and a
-        // consumer that reacts to the service appearing - an OSGi listener, a sibling bundle -
-        // would otherwise call tools whose EDT services (IBmModelManager, ICheckScheduler) are
-        // still null and get transient "service unavailable" failures. Visibility of the
-        // service has to mean the tools it advertises are usable.
-        publishBridge(context);
+        // A failed activation never reaches stop(), so the restart evidence source rolls itself
+        // back when any later step throws: its orchestrator listeners are not framework-managed.
+        restartEvidence.startThen(context, () -> {
+            // AFTER the trackers, never before: the bridge advertises the whole catalogue, and a
+            // consumer that reacts to the service appearing - an OSGi listener, a sibling bundle -
+            // would otherwise call tools whose EDT services (IBmModelManager, ICheckScheduler) are
+            // still null and get transient "service unavailable" failures. Visibility of the
+            // service has to mean the tools it advertises are usable.
+            publishBridge(context);
 
-        // Run startup orchestration (group service + UI integrations) in the
-        // same order as before.
-        orchestrator.start(headless);
+            // Run startup orchestration (group service + UI integrations) in the
+            // same order as before.
+            orchestrator.start(headless);
 
-        logInfo("EDT MCP Server plugin started"); //$NON-NLS-1$
+            logInfo("EDT MCP Server plugin started"); //$NON-NLS-1$
+        });
     }
 
     void startHeadlessCore(HeadlessLifetime lifetime)
@@ -148,9 +157,18 @@ public class Activator extends AbstractUIPlugin
         headlessLifetime.set(lifetime);
         mcpServer.registerTools();
         services.init(getBundle().getBundleContext(), false);
-        publishBridge(getBundle().getBundleContext());
-        orchestrator.start(true);
-        new McpCoreStartup(System::getenv).start();
+        // Same rollback as start(): a core that fails to start must not leave listeners behind.
+        restartEvidence.startThen(getBundle().getBundleContext(), () -> {
+            publishBridge(getBundle().getBundleContext());
+            orchestrator.start(true);
+            new McpCoreStartup(System::getenv).start();
+        });
+    }
+
+    /** @return the journal, or null before platform services start, after stop, or after a failed start */
+    public ProjectRestartEvidence getProjectRestartEvidence()
+    {
+        return restartEvidence.current();
     }
 
     public HeadlessLifetime getHeadlessLifetime() { return headlessLifetime.get(); }
@@ -179,6 +197,25 @@ public class Activator extends AbstractUIPlugin
     @Override
     public void stop(BundleContext context) throws Exception
     {
+        // Any earlier teardown step may throw; the orchestrator listeners are removed regardless,
+        // and the original failure propagates because closing the source never throws.
+        restartEvidence.closeAfter(this::stopBeforeRestartEvidence);
+
+        // Close service trackers
+        services.dispose();
+
+        // Run shutdown orchestration (UI teardown + group service + update
+        // checker scheduler) in the same order as before.
+        orchestrator.stop(isHeadless());
+
+        logInfo("EDT MCP Server plugin stopped"); //$NON-NLS-1$
+        plugin = null; // NOSONAR Eclipse singleton/Activator init pattern; method cannot be static
+        super.stop(context);
+    }
+
+    /** The teardown steps that run, in this order, before the restart evidence source is closed. */
+    private void stopBeforeRestartEvidence()
+    {
         // Stop query admission before clearing the lease source. A racing HTTP call must
         // not mistake a shutting-down headless host for a windowed host with no lease.
         QueryValidationJobs.shutdownShared();
@@ -205,17 +242,6 @@ public class Activator extends AbstractUIPlugin
         McpCallHistoryFileLog.shutdown();
 
         com.ditrix.edt.mcp.server.utils.ListenerDisposables.disposeAll();
-
-        // Close service trackers
-        services.dispose();
-
-        // Run shutdown orchestration (UI teardown + group service + update
-        // checker scheduler) in the same order as before.
-        orchestrator.stop(isHeadless());
-
-        logInfo("EDT MCP Server plugin stopped"); //$NON-NLS-1$
-        plugin = null; // NOSONAR Eclipse singleton/Activator init pattern; method cannot be static
-        super.stop(context);
     }
 
     /**

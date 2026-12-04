@@ -179,7 +179,7 @@ public class GoToDefinitionTool implements IMcpTool
     }
 
     /**
-     * The project a restart retry must settle and name. An extension's adopted module is read from
+     * The project whose scope a restart retry must settle. An extension's adopted module is read from
      * its base project, so the restart artifact can come from the base, whose search scope (the base
      * plus its dependents) also covers the extension. Any other project settles as itself.
      *

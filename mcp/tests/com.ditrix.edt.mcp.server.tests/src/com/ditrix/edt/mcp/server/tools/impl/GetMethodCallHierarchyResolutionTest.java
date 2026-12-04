@@ -16,7 +16,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import org.eclipse.emf.common.util.URI;
 import org.junit.Test;
@@ -27,6 +29,7 @@ import com._1c.g5.v8.dt.bsl.model.Invocation;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
+import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
 
 /** Tests the production single-hop/batched scans and their actual Markdown renderers. */
 public class GetMethodCallHierarchyResolutionTest
@@ -104,6 +107,171 @@ public class GetMethodCallHierarchyResolutionTest
             if (saved == null) { System.clearProperty("eclipse.application"); }
             else { System.setProperty("eclipse.application", saved); }
         }
+    }
+
+    @Test
+    public void callerSlicesPropagateStacklessRestartsForRequestedAndBaseEvents() throws Exception
+    {
+        assertSlicedFailure("Ext", true, true); //$NON-NLS-1$
+        assertSlicedFailure("Base", true, true); //$NON-NLS-1$
+    }
+
+    @Test
+    public void callerSlicesWithoutEventsKeepSemanticGaps() throws Exception
+    {
+        assertSlicedFailure(null, true, false);
+    }
+
+    @Test
+    public void unrelatedProjectEventsCannotAdmitStacklessCallerFailures() throws Exception
+    {
+        assertSlicedFailure("Other", true, false); //$NON-NLS-1$
+    }
+
+    @Test
+    public void scopedEventsCannotAdmitOrdinaryCallerNpes() throws Exception
+    {
+        assertSlicedFailure("Base", false, false); //$NON-NLS-1$
+    }
+
+    /** Exercises both real scan paths with the production slice executor on a different thread. */
+    private static void assertSlicedFailure(String eventProject, boolean stackless, boolean propagates)
+        throws Exception
+    {
+        var plugin = com.ditrix.edt.mcp.server.Activator.class.getDeclaredField("plugin"); //$NON-NLS-1$
+        plugin.setAccessible(true);
+        Object savedPlugin = plugin.get(null);
+        String savedApplication = System.getProperty("eclipse.application"); //$NON-NLS-1$
+        var host = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try (var journal = new ProjectRestartEvidence())
+        {
+            var activator = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.Activator.class);
+            org.mockito.Mockito.when(activator.getProjectRestartEvidence()).thenReturn(journal);
+            plugin.set(null, activator);
+            System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.HostKind.APPLICATION_ID); //$NON-NLS-1$
+            if (eventProject != null)
+            {
+                journal.record(com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.context(eventProject),
+                    com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
+            }
+            var failure = new NullPointerException();
+            if (stackless) { failure.setStackTrace(new StackTraceElement[0]); }
+            AtomicInteger resolutions = new AtomicInteger();
+            var tool = tool(new BslCallTargetResolver((access, expired) -> {
+                resolutions.incrementAndGet();
+                throw failure;
+            }));
+            @SuppressWarnings("unchecked") //$NON-NLS-1$
+            Consumer<Runnable> executor = ProjectRestartEvidence.withReadScope(
+                "Ext", "Base", () -> (Consumer<Runnable>)invokeUnchecked( //$NON-NLS-1$ //$NON-NLS-2$
+                    tool, "transitiveExecutor", "")); //$NON-NLS-1$ //$NON-NLS-2$
+            Thread caller = Thread.currentThread();
+            for (String receiver : List.of("DocObject", "Объект")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                // Twenty-six candidates force two distinct slices (the chunk size is 25).
+                var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
+                List<org.eclipse.core.resources.IFile> files = new ArrayList<>();
+                for (int i = 0; i < 26; i++)
+                {
+                    String path = "CommonModules/Restart" + i + "/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+                    Module module = moduleWithCall(variableCall(receiver, NAME));
+                    module.eResource().setURI(URI.createPlatformResourceURI("Ext/src/" + path, true)); //$NON-NLS-1$
+                    resources.getResources().add(module.eResource());
+                    var file = org.mockito.Mockito.mock(org.eclipse.core.resources.IFile.class);
+                    org.mockito.Mockito.when(file.getProjectRelativePath())
+                        .thenReturn(new org.eclipse.core.runtime.Path("src/" + path)); //$NON-NLS-1$
+                    files.add(file);
+                }
+                var ctx = construct("TransitiveContext", null, "Ext", resources, executor); //$NON-NLS-1$ //$NON-NLS-2$
+                for (boolean transitive : List.of(false, true))
+                {
+                    var diag = new CallGraphTraversal.Diagnostics();
+                    var search = construct("CallerSearch", identity(OBJECT), //$NON-NLS-1$
+                        100, (BooleanSupplier)() -> false);
+                    List<Object> direct = new ArrayList<>();
+                    Map<String, Object> found = new HashMap<>();
+                    Runnable scan = () -> {
+                        assertNotSame(caller, Thread.currentThread());
+                        if (transitive)
+                        {
+                            // expandCallers uses this same executor around each matchChunk call.
+                            executor.accept(() -> invokeUnchecked(tool,
+                                "matchChunk", ctx, files.subList(0, 25), //$NON-NLS-1$
+                                Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(uncheckedTarget(OBJECT))),
+                                found, diag, (BooleanSupplier)() -> false));
+                            executor.accept(() -> invokeUnchecked(tool,
+                                "matchChunk", ctx, files.subList(25, 26), //$NON-NLS-1$
+                                Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(uncheckedTarget(OBJECT))),
+                                found, diag, (BooleanSupplier)() -> false));
+                        }
+                        else
+                        {
+                            invokeUnchecked(tool,
+                                "scanSingleHopCandidates", ctx, files, search, direct, diag); //$NON-NLS-1$
+                        }
+                    };
+                    int before = resolutions.get();
+                    if (eventProject != null)
+                    {
+                        journal.record(com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.context(eventProject),
+                            com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
+                    }
+                    var future = host.submit(scan);
+                    if (propagates)
+                    {
+                        var thrown = assertThrows(java.util.concurrent.ExecutionException.class,
+                            () -> future.get(5, java.util.concurrent.TimeUnit.SECONDS));
+                        assertSame(failure, thrown.getCause());
+                        assertEquals(1, resolutions.get() - before);
+                        assertEquals(0,
+                            transitive ? diag.getUnresolvedCalls() : field(search, "unresolved")); //$NON-NLS-1$
+                        String error = ProjectRestartEvidence.withReadScope(
+                            "Ext", "Base", () -> (String)invokeUnchecked( //$NON-NLS-1$ //$NON-NLS-2$
+                                tool, "callerSearchFailure", "Ext", failure)); //$NON-NLS-1$ //$NON-NLS-2$
+                        assertTrue(error,
+                            error.contains("EDT was restarting the context of project 'Ext'")); //$NON-NLS-1$
+                    }
+                    else
+                    {
+                        future.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                        assertEquals(26, resolutions.get() - before);
+                        assertEquals(26,
+                            transitive ? diag.getUnresolvedCalls() : field(search, "unresolved")); //$NON-NLS-1$
+                    }
+                    assertTrue(direct.isEmpty());
+                    assertTrue(found.isEmpty());
+                    assertNull(host.submit(() -> com.ditrix.edt.mcp.server.utils.PlatformFailures
+                        .restartReason(failure, null)).get(5, java.util.concurrent.TimeUnit.SECONDS));
+                    assertNull(com.ditrix.edt.mcp.server.utils.PlatformFailures.restartReason(failure, null));
+                }
+            }
+        }
+        finally
+        {
+            host.shutdownNow();
+            assertTrue("Slice host must finish", host.awaitTermination(5, TimeUnit.SECONDS)); //$NON-NLS-1$
+            plugin.set(null, savedPlugin);
+            if (savedApplication == null) { System.clearProperty("eclipse.application"); } //$NON-NLS-1$
+            else { System.setProperty("eclipse.application", savedApplication); } //$NON-NLS-1$
+        }
+    }
+
+    private static Object uncheckedTarget(String path)
+    {
+        try { return target(path); }
+        catch (Exception failure) { throw new AssertionError(failure); }
+    }
+
+    private static Object invokeUnchecked(GetMethodCallHierarchyTool tool, String name, Object... args)
+    {
+        try { return invoke(tool, name, args); }
+        catch (java.lang.reflect.InvocationTargetException failure)
+        {
+            if (failure.getCause() instanceof RuntimeException runtime) { throw runtime; }
+            if (failure.getCause() instanceof Error error) { throw error; }
+            throw new AssertionError(failure.getCause());
+        }
+        catch (Exception failure) { throw new AssertionError(failure); }
     }
 
     @Test

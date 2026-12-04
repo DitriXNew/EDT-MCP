@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.utils;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -727,6 +728,79 @@ public class PlatformFailuresTest
             ANY_IDENTITY.matcher(scrubbed).find());
         assertTrue("and must keep the type name that carries the diagnosis",
             scrubbed.contains("RoleDescriptionImpl"));
+    }
+
+    /** SWTException's data shape without loading native SWT.error machinery. */
+    private static org.eclipse.swt.SWTException stacklessSwtWrapper(String message, Throwable cause)
+    {
+        var wrapper = new org.eclipse.swt.SWTException(46, message);
+        wrapper.throwable = cause;
+        return wrapper;
+    }
+
+    private static NullPointerException stacklessNpe()
+    {
+        NullPointerException failure = new NullPointerException();
+        failure.setStackTrace(new StackTraceElement[0]);
+        return failure;
+    }
+
+    @Test
+    public void testStacklessNpeUsesEveryTransparentWrapper()
+    {
+        NullPointerException npe = stacklessNpe();
+        Throwable[] failures = { npe, new RuntimeException(npe),
+            new RuntimeException((String)null, npe), new RuntimeException(new IllegalStateException(npe)),
+            new java.lang.reflect.InvocationTargetException(npe, "reflection"), //$NON-NLS-1$
+            new java.util.concurrent.ExecutionException("execution", npe), //$NON-NLS-1$
+            new org.eclipse.emf.common.util.WrappedException("EMF", npe), //$NON-NLS-1$
+            stacklessSwtWrapper("Failed to execute runnable", npe) }; //$NON-NLS-1$
+        for (Throwable failure : failures)
+        {
+            assertTrue(failure.toString(), PlatformFailures.isStacklessNpe(failure));
+            assertFalse(PlatformFailures.isContextRestartArtifact(failure));
+        }
+    }
+
+    @Test
+    public void testStacklessNpeRejectsMessageFramesAndMeaningfulWrapper()
+    {
+        NullPointerException message = new NullPointerException("meaningful"); //$NON-NLS-1$
+        message.setStackTrace(new StackTraceElement[0]);
+        assertFalse(PlatformFailures.isStacklessNpe(message));
+        NullPointerException emptyMessage = new NullPointerException(""); //$NON-NLS-1$
+        emptyMessage.setStackTrace(new StackTraceElement[0]);
+        assertFalse(PlatformFailures.isStacklessNpe(emptyMessage));
+        assertFalse(PlatformFailures.isStacklessNpe(xtextDelegateNpe()));
+        assertFalse(PlatformFailures.isStacklessNpe(new NullPointerException()));
+        assertFalse(PlatformFailures.isStacklessNpe(new RuntimeException("own", stacklessNpe()))); //$NON-NLS-1$
+        assertFalse(PlatformFailures.isStacklessNpe(
+            stacklessSwtWrapper("Widget is disposed", stacklessNpe()))); //$NON-NLS-1$
+        assertFalse(PlatformFailures.isStacklessNpe(null));
+        assertFalse(PlatformFailures.isStacklessNpe(new IllegalStateException()));
+    }
+
+    @Test
+    public void testStacklessNpeAcceptsDefensiveNullTrace()
+    {
+        NullPointerException failure = new NullPointerException()
+        {
+            private static final long serialVersionUID = 1L;
+            @Override public StackTraceElement[] getStackTrace() { return null; }
+        };
+        assertTrue(PlatformFailures.isStacklessNpe(failure));
+    }
+
+    @Test
+    public void testEvidenceCannotTurnOrdinaryFailuresIntoRestarts()
+    {
+        assertNull(PlatformFailures.restartReason(new NullPointerException(), "Base", //$NON-NLS-1$
+            name -> { throw new AssertionError("must not probe"); })); //$NON-NLS-1$
+        assertNotNull(PlatformFailures.restartReason(xtextDelegateNpe(), "Base", //$NON-NLS-1$
+            name -> { throw new AssertionError("signature needs no evidence"); })); //$NON-NLS-1$
+        assertNull(PlatformFailures.restartReason(stacklessNpe(), "Base", name -> null)); //$NON-NLS-1$
+        assertEquals("event", PlatformFailures.restartReason(stacklessNpe(), "Base", //$NON-NLS-1$ //$NON-NLS-2$
+            name -> "event")); //$NON-NLS-1$
     }
 
     // ========== isContextRestartArtifact: the narrow context-restart signature ==========
