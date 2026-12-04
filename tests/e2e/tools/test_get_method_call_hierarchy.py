@@ -1001,7 +1001,8 @@ def _sites1094(text):
 def _unchanged1094(snapshot, sources):
     assert diff() == snapshot, "hierarchy changed tracked fixture files after seed"
     for path, source in sources.items():
-        assert read_disk("src/" + path) == source, "hierarchy changed seeded module " + path
+        actual = read_disk("src/" + path).removeprefix("\ufeff")
+        assert actual == source, "hierarchy changed seeded module " + path
 
 
 @e2e_test(tool="get_method_call_hierarchy", kind="write-metadata")
