@@ -140,7 +140,7 @@ public final class StdioBootstrap implements AutoCloseable
      * handed to {@link #answering}, or EDT's, which the thread of its connection is writing - each with how many. Such
      * an id is not free until its answer is written: a request that repeats it is refused ({@link #refusedRepeat}), so
      * no answer of the bridge's own under that id reaches the client before it. A key is dropped as its frame is written,
-     * under the lock that orders the frames ({@link #answerDecided}).
+     * under the lock that orders the frames, or once answering fails before that ({@link #answerDecided}).
      */
     private final Map<String, Integer> decided = new ConcurrentHashMap<>();
     /** How many frames the client has taken: what {@link #close} tells a client that reads from one that stopped. */
@@ -638,9 +638,17 @@ public final class StdioBootstrap implements AutoCloseable
     private void answer(Reply reply) throws IOException
     { answer(reply.id(), reply.toolResult(), reply.outcome(), reply.answers()); }
 
-    /** {@link #answer(Reply)} of a request counted among the {@link #decided}: its id is free as its frame is written. */
+    /**
+     * {@link #answer(Reply)} of a request counted among the {@link #decided}: its id is free as its frame is written,
+     * or once this ends without writing it, whatever it throws.
+     */
     private void answerDecided(Reply reply) throws IOException
-    { answer(reply.id(), reply.toolResult(), reply.outcome(), () -> undecide(reply.id()), reply.answers()); }
+    {
+        AtomicBoolean given = new AtomicBoolean();
+        Runnable free = () -> { if (given.compareAndSet(false, true)) { undecide(reply.id()); } };
+        try { answer(reply.id(), reply.toolResult(), reply.outcome(), free, reply.answers()); }
+        finally { free.run(); }
+    }
 
     /** {@link #answer(JsonElement, boolean, String, Runnable, String...)} of a request not counted among the {@link #decided}. */
     private void answer(JsonElement id, boolean toolResult, String outcome, String... answers) throws IOException

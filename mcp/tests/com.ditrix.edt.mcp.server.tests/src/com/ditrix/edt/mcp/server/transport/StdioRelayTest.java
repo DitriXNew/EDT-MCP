@@ -808,6 +808,41 @@ public class StdioRelayTest extends StdioTestSupport
         }
     }
 
+    /**
+     * A request counted among the decided whose answer fails before its frame is written - here an answer the bridge
+     * cannot even measure - gives its id back: a later request under that id is answered, not refused as a repeat for
+     * as long as the bridge lives.
+     */
+    @Test public void anIdWhoseAnswerFailsBeforeItIsWrittenIsFreeAgain() throws Exception
+    {
+        var output = new ByteArrayOutputStream();
+        var registry = registry();
+        var refuses = new StartupCoordinator.Starter() {
+            public StartupCoordinator.Started start() { fail("Unsupported startup must not run"); return null; }
+            public boolean supportsStartup() { return false; }
+        };
+        try (var bootstrap = new StdioBootstrap(registry, refuses, output, catalog()))
+        {
+            JsonElement id = new JsonPrimitive(7);
+            Class<?> replyType = Class.forName(StdioBootstrap.class.getName() + "$Reply");
+            var newReply = replyType.getDeclaredConstructor(JsonElement.class, boolean.class, String.class, String[].class);
+            newReply.setAccessible(true);
+            Object reply = newReply.newInstance(id, false, McpConstants.NOTHING_RAN, new String[] { null });
+            var decide = StdioBootstrap.class.getDeclaredMethod("decide", JsonElement.class);
+            var answerLater = StdioBootstrap.class.getDeclaredMethod("answerLater", replyType);
+            decide.setAccessible(true); answerLater.setAccessible(true);
+            decide.invoke(bootstrap, id);
+            answerLater.invoke(bootstrap, reply);
+            var owed = (AtomicInteger)field(bootstrap, "owed");
+            com.ditrix.edt.mcp.server.Poller.waitUntil("the answer is given up", () -> owed.get() == 0);
+
+            bootstrap.accept(TestFrames.ping("7"));
+            awaitOutput(output, "\"id\":7");
+            assertEquals("a ping under that id is answered, not refused as a repeat", List.of(TestFrames.result("7", "{}")),
+                frames(output).stream().filter(frame -> answers(frame, 7)).toList());
+        }
+    }
+
     /** The longest string id that still lets this message - written here with the empty id - fit a frame. */
     private static String idFilling(String withEmptyId)
     {
