@@ -140,6 +140,8 @@ public final class InputSchemaCompactor
     private static Map<String, Set<String>> buildKeepList()
     {
         Map<String, Set<String>> keep = new HashMap<>();
+        // This opt-in is conditionally required; a bare optional boolean cannot express that.
+        keep.put("delete_project", asSet("deleteExternalContent")); //$NON-NLS-1$ //$NON-NLS-2$
         // Mode-specific requirements, selection semantics and defaults are not structural in these schemas.
         keep.put("get_profiling_results", asSet("mode", "measurementId", "top", "minFrequency", "limit", "offset",
             "baseId", "comparedId", "responseFormat", "applicationId"));

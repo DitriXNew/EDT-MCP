@@ -64,6 +64,7 @@ public class DeleteProjectToolTest
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"deleteContent\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"deleteExternalContent\"")); //$NON-NLS-1$
         assertTrue("schema must declare the confirm gate", schema.contains("\"confirm\"")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -76,6 +77,7 @@ public class DeleteProjectToolTest
         String tail = schema.substring(requiredIdx);
         assertTrue("projectName must be required", tail.contains("\"projectName\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("deleteContent must NOT be required", !tail.contains("\"deleteContent\"")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("deleteExternalContent is conditionally required only", !tail.contains("\"deleteExternalContent\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("confirm must NOT be required", !tail.contains("\"confirm\"")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -102,6 +104,7 @@ public class DeleteProjectToolTest
         assertTrue("guide must document the confirm parameter", guide.contains("confirm")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("guide must explain context release", guide.contains("releasing") && guide.contains("clean_project")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue("guide must document deleteContent semantics", guide.contains("deleteContent")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("guide must document the external deletion guard", guide.contains("deleteExternalContent=true")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ==================== Argument validation (returns before any workspace access) ====================

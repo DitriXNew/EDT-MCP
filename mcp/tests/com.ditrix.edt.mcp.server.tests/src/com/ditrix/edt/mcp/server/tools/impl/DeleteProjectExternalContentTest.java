@@ -1,0 +1,274 @@
+/**
+ * MCP Server for EDT - Tests
+ * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+
+package com.ditrix.edt.mcp.server.tools.impl;
+
+import static org.junit.Assert.*;
+import static org.mockito.Mockito.*;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IWorkspace;
+import org.eclipse.core.resources.IWorkspaceRoot;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
+import com.ditrix.edt.mcp.server.utils.ConsentPreview;
+import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+/** Exercises the production sequence without EDT, including the branches which bypass UI consent. */
+public class DeleteProjectExternalContentTest
+{
+    @Rule
+    public TemporaryFolder temporary = new TemporaryFolder();
+
+    @Test
+    public void insideOutsideContentOptInAndConfirmMatrix() throws Exception
+    {
+        Path workspace = temporary.newFolder("workspace").toPath(); //$NON-NLS-1$
+        Path internal = Files.createDirectories(workspace.resolve("nested/Project")); //$NON-NLS-1$
+        Path external = temporary.newFolder("external").toPath(); //$NON-NLS-1$
+        for (boolean inside : new boolean[] {false, true})
+        {
+            IProject project = project(inside ? internal : external, workspace);
+            for (boolean content : new boolean[] {false, true})
+            {
+                for (boolean optIn : new boolean[] {false, true})
+                {
+                    for (boolean confirm : new boolean[] {false, true})
+                    {
+                        AtomicInteger consent = new AtomicInteger();
+                        AtomicInteger deletion = new AtomicInteger();
+                        String result = DeleteProjectTool.executeForProject(project, content, optIn, confirm,
+                            preview -> { consent.incrementAndGet(); return ConsentDecision.ALLOW; },
+                            () -> { deletion.incrementAndGet(); return "deleted"; }); //$NON-NLS-1$
+                        String label = "inside=" + inside + ", content=" + content + ", optIn=" + optIn //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                            + ", confirm=" + confirm; //$NON-NLS-1$
+                        boolean refused = !inside && content && !optIn;
+                        assertEquals(label, !refused && confirm ? 1 : 0, consent.get());
+                        assertEquals(label, !refused && confirm ? 1 : 0, deletion.get());
+                        if (refused)
+                        {
+                            assertRefusal(result, external);
+                        }
+                        else if (!confirm)
+                        {
+                            JsonObject json = JsonParser.parseString(result).getAsJsonObject();
+                            assertEquals(label, "preview", json.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+                            assertTrue(label, json.get("confirmationRequired").getAsBoolean()); //$NON-NLS-1$
+                            assertEquals(label, content, json.get("deleteContent").getAsBoolean()); //$NON-NLS-1$
+                        }
+                        else
+                        {
+                            assertEquals(label, "deleted", result); //$NON-NLS-1$
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void refusalNeverConsultsAnyConsentDecision() throws Exception
+    {
+        Path folder = temporary.newFolder("external").toPath(); //$NON-NLS-1$
+        IProject project = project(folder, temporary.newFolder("workspace").toPath()); //$NON-NLS-1$
+        for (ConsentDecision decision : ConsentDecision.values())
+        {
+            String result = DeleteProjectTool.executeForProject(project, true, false, true,
+                preview -> { fail("Consent must not run, even when it would return " + decision); return decision; }, //$NON-NLS-1$
+                () -> { fail("Deletion must not run"); return null; }); //$NON-NLS-1$
+            assertRefusal(result, folder);
+        }
+    }
+
+    @Test
+    public void gitDirectoryIsNamedInRefusalPreviewAndConsent() throws Exception
+    {
+        Path folder = temporary.newFolder("clone").toPath(); //$NON-NLS-1$
+        Files.createDirectory(folder.resolve(".git")); //$NON-NLS-1$
+        assertGitWarning(folder);
+    }
+
+    @Test
+    public void gitFileIsAlsoNamed() throws Exception
+    {
+        Path folder = temporary.newFolder("worktree").toPath(); //$NON-NLS-1$
+        Files.writeString(folder.resolve(".git"), "gitdir: /unrelated/location"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertGitWarning(folder);
+    }
+
+    @Test
+    public void symlinkInsideWorkspacePointingOutRequiresOptIn() throws Exception
+    {
+        Path workspace = temporary.newFolder("workspace").toPath(); //$NON-NLS-1$
+        Path external = temporary.newFolder("external").toPath(); //$NON-NLS-1$
+        Path link = Files.createSymbolicLink(workspace.resolve("Project"), external); //$NON-NLS-1$
+        assertFalse(WorkspacePaths.isWithinWorkspace(link, workspace));
+        assertRefusal(DeleteProjectTool.executeForProject(project(link, workspace), true, false, false,
+            preview -> { fail("preview must refuse before consent"); return null; }, //$NON-NLS-1$
+            () -> { fail("preview must not mutate"); return null; }), link); //$NON-NLS-1$
+        String preview = DeleteProjectTool.executeForProject(project(link, workspace), true, true, false,
+            ignored -> { fail("preview must not ask consent"); return null; }, () -> null); //$NON-NLS-1$
+        assertTrue(preview, preview.contains("OUTSIDE the workspace")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void workspaceSymlinkAndProjectSymlinkInwardAreInternal() throws Exception
+    {
+        Path workspace = temporary.newFolder("workspace").toPath(); //$NON-NLS-1$
+        Path internal = Files.createDirectories(workspace.resolve("Project")); //$NON-NLS-1$
+        Path workspaceLink = Files.createSymbolicLink(temporary.getRoot().toPath().resolve("ws-link"), workspace); //$NON-NLS-1$
+        Path projectLink = Files.createSymbolicLink(temporary.getRoot().toPath().resolve("project-link"), internal); //$NON-NLS-1$
+        assertTrue(WorkspacePaths.isWithinWorkspace(internal, workspaceLink));
+        assertTrue(WorkspacePaths.isWithinWorkspace(workspaceLink.resolve("Project"), workspace)); //$NON-NLS-1$
+        assertTrue(WorkspacePaths.isWithinWorkspace(projectLink, workspace));
+        assertNull(DeleteProjectTool.contentDeletionRefusal(project(projectLink, workspaceLink), true, false));
+    }
+
+    @Test
+    public void pathNormalizationAndSiblingPrefixRespectTheBoundary() throws Exception
+    {
+        Path workspace = temporary.newFolder("workspace").toPath(); //$NON-NLS-1$
+        Path internal = Files.createDirectories(workspace.resolve("Project")); //$NON-NLS-1$
+        Path sibling = temporary.newFolder("workspace-other").toPath(); //$NON-NLS-1$
+        assertTrue(WorkspacePaths.isWithinWorkspace(internal.resolve("../Project"), workspace)); //$NON-NLS-1$
+        assertFalse(WorkspacePaths.isWithinWorkspace(sibling, workspace));
+        assertFalse(WorkspacePaths.isWithinWorkspace(workspace, workspace));
+    }
+
+    @Test
+    public void caseVariantsFollowActualVolumeIdentity() throws Exception
+    {
+        Path workspace = temporary.newFolder("CaseWorkspace").toPath(); //$NON-NLS-1$
+        Path internal = Files.createDirectories(workspace.resolve("Project")); //$NON-NLS-1$
+        Path variant = workspace.resolveSibling("caseworkspace"); //$NON-NLS-1$
+        if (Files.exists(variant))
+        {
+            assertTrue(Files.isSameFile(workspace, variant));
+            assertTrue(WorkspacePaths.isWithinWorkspace(internal, variant));
+        }
+        else
+        {
+            Files.createDirectory(variant);
+            assertFalse(WorkspacePaths.isWithinWorkspace(internal, variant));
+        }
+    }
+
+    @Test
+    public void unknownLocationsFailClosedEvenWithOptInButUnregisterStillWorks() throws Exception
+    {
+        Path workspace = temporary.newFolder("workspace").toPath(); //$NON-NLS-1$
+        Path folder = temporary.newFolder("external").toPath(); //$NON-NLS-1$
+        IProject unknown = project(null, workspace);
+        IProject missing = project(folder.resolve("missing"), workspace); //$NON-NLS-1$
+        IProject noRoot = project(folder, null);
+        for (IProject project : new IProject[] {unknown, missing, noRoot})
+        {
+            for (boolean optIn : new boolean[] {false, true})
+            {
+                String result = DeleteProjectTool.contentDeletionRefusal(project, true, optIn);
+                assertFalse(JsonParser.parseString(result).getAsJsonObject().get("success").getAsBoolean()); //$NON-NLS-1$
+                assertTrue(result, result.contains("deleteContent=false")); //$NON-NLS-1$
+                assertTrue(result, result.contains("nothing was deleted")); //$NON-NLS-1$
+                assertNull(DeleteProjectTool.contentDeletionRefusal(project, false, optIn));
+            }
+        }
+    }
+
+    @Test
+    public void changedLocationAfterConsentIsCheckedAgain() throws Exception
+    {
+        Path workspace = temporary.newFolder("workspace").toPath(); //$NON-NLS-1$
+        Path internal = Files.createDirectories(workspace.resolve("Project")); //$NON-NLS-1$
+        Path external = temporary.newFolder("external").toPath(); //$NON-NLS-1$
+        IProject project = project(internal, workspace);
+        String result = DeleteProjectTool.executeForProject(project, true, false, true,
+            preview -> { when(project.getLocation()).thenReturn(eclipsePath(external)); return ConsentDecision.ALLOW; },
+            () -> { fail("A changed external location must not be deleted"); return null; }); //$NON-NLS-1$
+        assertRefusal(result, external);
+    }
+
+    @Test
+    public void optInDoesNotBypassConsent() throws Exception
+    {
+        IProject project = project(temporary.newFolder("external").toPath(), temporary.newFolder("workspace").toPath()); //$NON-NLS-1$ //$NON-NLS-2$
+        for (ConsentDecision decision : ConsentDecision.values())
+        {
+            if (decision == ConsentDecision.ALLOW)
+            {
+                continue;
+            }
+            String result = DeleteProjectTool.executeForProject(project, true, true, true, preview -> decision,
+                () -> { fail("Opt-in must not bypass denied consent"); return null; }); //$NON-NLS-1$
+            assertFalse(result, JsonParser.parseString(result).getAsJsonObject().get("success").getAsBoolean()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void conditionalRequirementSurvivesSchemaCompaction()
+    {
+        JsonObject schema = InputSchemaCompactor.compact("delete_project", //$NON-NLS-1$
+            JsonParser.parseString(new DeleteProjectTool().getInputSchema())).getAsJsonObject();
+        JsonObject parameter = schema.getAsJsonObject("properties") //$NON-NLS-1$
+            .getAsJsonObject("deleteExternalContent"); //$NON-NLS-1$
+        assertTrue(parameter.toString(),
+            parameter.get("description").getAsString().contains("Required with deleteContent=true")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private void assertGitWarning(Path folder) throws Exception
+    {
+        IProject project = project(folder, temporary.newFolder("workspace").toPath()); //$NON-NLS-1$
+        String refusal = DeleteProjectTool.contentDeletionRefusal(project, true, false);
+        assertRefusal(refusal, folder);
+        assertTrue(refusal, refusal.contains("including .git")); //$NON-NLS-1$
+        String preview = DeleteProjectTool.executeForProject(project, true, true, false,
+            ignored -> { fail("preview must not ask consent"); return null; }, () -> null); //$NON-NLS-1$
+        assertTrue(preview, preview.contains(folder.toString()) && preview.contains("contains .git")); //$NON-NLS-1$
+        AtomicReference<ConsentPreview> consent = new AtomicReference<>();
+        assertEquals("deleted", DeleteProjectTool.executeForProject(project, true, true, true, //$NON-NLS-1$
+            warning -> { consent.set(warning); return ConsentDecision.ALLOW; }, () -> "deleted")); //$NON-NLS-1$
+        assertTrue(consent.get().getSubtitle(), consent.get().getSubtitle().contains(folder.toString()));
+        assertTrue(consent.get().getSubtitle(), consent.get().getSubtitle().contains("contains .git")); //$NON-NLS-1$
+    }
+
+    private static void assertRefusal(String result, Path folder)
+    {
+        JsonObject json = JsonParser.parseString(result).getAsJsonObject();
+        assertFalse(result, json.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(result, result.contains(folder.toString()));
+        assertTrue(result, result.contains("entire folder")); //$NON-NLS-1$
+        assertTrue(result, result.contains("deleteContent=false")); //$NON-NLS-1$
+        assertTrue(result, result.contains("deleteExternalContent=true")); //$NON-NLS-1$
+    }
+
+    private static IProject project(Path folder, Path workspace)
+    {
+        IProject project = mock(IProject.class);
+        IWorkspace ws = mock(IWorkspace.class);
+        IWorkspaceRoot root = mock(IWorkspaceRoot.class);
+        when(project.getName()).thenReturn("Project"); //$NON-NLS-1$
+        when(project.getLocation()).thenReturn(eclipsePath(folder));
+        when(project.getWorkspace()).thenReturn(ws);
+        when(ws.getRoot()).thenReturn(root);
+        when(root.getLocation()).thenReturn(eclipsePath(workspace));
+        return project;
+    }
+
+    private static org.eclipse.core.runtime.IPath eclipsePath(Path path)
+    {
+        return path == null ? null : org.eclipse.core.runtime.Path.fromOSString(path.toString());
+    }
+}
