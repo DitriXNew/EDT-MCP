@@ -732,6 +732,82 @@ public class StdioRelayTest extends StdioTestSupport
             under.stream().filter(duplicate::equals).count());
     }
 
+    /**
+     * A repeat of a call's id that looks at the outstanding requests while EDT's answer takes that call out of
+     * {@code pending}: the call is counted among the decided before it leaves, and the repeat looks at {@code pending}
+     * first, so it sees the id in one of the two and is refused. The repeat's look is held, by a {@code pending} of the
+     * test's, until EDT's answer has taken the call out; that answer then waits behind a frame the client does not take.
+     */
+    @Test public void aRepeatThatLooksWhileEdtsAnswerTakesItsCallOutIsRefused() throws Exception
+    {
+        CountDownLatch announcing = new CountDownLatch(1), announce = new CountDownLatch(1);
+        // The client does not take the attach's tools/list_changed: EDT's answer waits behind it to be written.
+        var output = heldAt(McpConstants.METHOD_TOOLS_LIST_CHANGED, announcing, announce);
+        var registry = registry();
+        CountDownLatch called = new CountDownLatch(1), answer = new CountDownLatch(1);
+        FakeEdt.Peer answersWhenTold = socket -> {
+            socket.write(TestFrames.result(JsonParser.parseString(socket.read()).getAsJsonObject().get("id").toString(), "{}"));
+            for (String frame = socket.read(); frame != null; frame = socket.read())
+            {
+                if (!frame.contains(McpConstants.METHOD_TOOLS_CALL)) { continue; }
+                called.countDown();
+                com.ditrix.edt.mcp.server.Poller.quietly(answer);
+                socket.write(TestFrames.result(JsonParser.parseString(frame).getAsJsonObject().get("id").toString(),
+                    "{\"content\":[]}"));
+            }
+        };
+        Thread[] repeat = new Thread[1];
+        CountDownLatch takenOut = new CountDownLatch(1);
+        var pending = new ConcurrentHashMap<Object, Object>() {
+            @Override public Set<Map.Entry<Object, Object>> entrySet()
+            {
+                if (Thread.currentThread() == repeat[0] && !isEmpty())
+                {
+                    // EDT answers the call now; the repeat looks at pending once that answer has taken the call out.
+                    answer.countDown();
+                    com.ditrix.edt.mcp.server.Poller.quietly(takenOut);
+                }
+                return super.entrySet();
+            }
+
+            @Override public boolean remove(Object key, Object value)
+            {
+                boolean removed = super.remove(key, value);
+                if (removed) { takenOut.countDown(); }
+                return removed;
+            }
+        };
+        try (var fake = new FakeEdt(registry, endpoint(registry, "fake", ProcessHandle.current().pid()), answersWhenTold);
+             var bootstrap = new StdioBootstrap(() -> registry,
+                 () -> { fail("A live endpoint must not start EDT"); return null; }, output, catalog()))
+        {
+            try
+            {
+                var field = StdioBootstrap.class.getDeclaredField("pending");
+                field.setAccessible(true);
+                field.set(bootstrap, pending);
+                bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+                bootstrap.accept(TestFrames.call("2", "read"));
+                assertTrue("the attach's frame holds the client's writer",
+                    announcing.await(com.ditrix.edt.mcp.server.Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
+                assertTrue("EDT has the call", called.await(com.ditrix.edt.mcp.server.Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
+                repeat[0] = new Thread(() -> {
+                    try { bootstrap.accept(TestFrames.ping("2")); } catch (IOException e) { throw new UncheckedIOException(e); }
+                }, "stdio-test-repeat");
+                repeat[0].setDaemon(true); repeat[0].start();
+                com.ditrix.edt.mcp.server.Poller.waitUntil("the repeat's answer waits for the client", () -> writing(repeat[0]));
+                announce.countDown();
+                com.ditrix.edt.mcp.server.Poller.waitUntil("both answers under the id are written",
+                    () -> frames(output).stream().filter(frame -> answers(frame, 2)).count() == 2);
+                String duplicate = TestFrames.error("2", McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_DUPLICATE_ID);
+                List<String> under = frames(output).stream().filter(frame -> answers(frame, 2)).toList();
+                assertEquals("the repeat is refused as one, beside the call's own answer: " + under, 1,
+                    under.stream().filter(duplicate::equals).count());
+            }
+            finally { announce.countDown(); answer.countDown(); }
+        }
+    }
+
     /** The longest string id that still lets this message - written here with the empty id - fit a frame. */
     private static String idFilling(String withEmptyId)
     {

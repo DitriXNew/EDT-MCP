@@ -543,7 +543,9 @@ public final class StdioBootstrap implements AutoCloseable
 
     /**
      * The refusal of a request whose id is the id of one outstanding - parked, sent, or {@link #decided} and not yet
-     * written; the caller holds {@link #waiting}.
+     * written; the caller holds {@link #waiting}. A request leaves {@link #pending} for {@link #decided} without that
+     * monitor, counted in the second before it leaves the first, so the first is read first: a repeat finds the id in
+     * one of the two.
      *
      * @param id the request's id; a notification's, JSON null, names none
      * @return the refusal, or null
@@ -551,7 +553,7 @@ public final class StdioBootstrap implements AutoCloseable
     private Reply refusedRepeat(JsonElement id)
     {
         String key = WireIds.key(id);
-        return key != null && (decided.containsKey(key) || parked(key) != null || sent(key) != null)
+        return key != null && (parked(key) != null || sent(key) != null || decided.containsKey(key))
             ? new Reply(id, false, McpConstants.NOTHING_RAN, JsonRpcResponse.duplicateId(id)) : null;
     }
 
