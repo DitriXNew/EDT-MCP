@@ -88,7 +88,9 @@ public final class ReadToolExecution
      * {@link PlatformFailures#restartReason(Throwable, String)} recognises by signature or by
      * stackless shape plus a recent scoped lifecycle event is retried once after a bounded wait for the project
      * and its dependents (off the UI thread only); a second one answers the
-     * retryable {@link #restartingError}. Every other failure is logged through
+     * retryable {@link #restartingError}. Lifecycle evidence that admitted the retry remains valid
+     * for that retry even if the event expires during the wait; a fresh scoped event takes precedence.
+     * Every other failure is logged through
      * {@link Refusals#log} and mapped by the tool's own {@code failureJson}, exactly as before.
      *
      * @param projectName the project the read targets (used for the settle and the message)
@@ -201,8 +203,12 @@ public final class ReadToolExecution
         }
         // The host may queue the runnable behind a busy UI thread, so the delivered check is
         // repeated inside it, right before the read (the captured probe works on any thread).
+        Function<String, String> retryEvidence = name -> {
+            String fresh = scopedEvidence.apply(name);
+            return fresh != null ? fresh : first.lifecycleEvidence;
+        };
         ReadAttempt second = attemptRead(logContext, read, failureJson, host, responseDelivered,
-            requestedProject, scopedEvidence);
+            requestedProject, retryEvidence);
         if (second.skipped)
         {
             return restartingError(requestedProject, first.restartArtifact);
@@ -227,6 +233,7 @@ public final class ReadToolExecution
         volatile String json;
         volatile Exception failure;
         Exception restartArtifact;
+        String lifecycleEvidence;
         volatile boolean skipped;
     }
 
@@ -259,6 +266,8 @@ public final class ReadToolExecution
             if (reason != null)
             {
                 attempt.restartArtifact = attempt.failure;
+                // A known stack signature alone must not become evidence for a stackless retry.
+                if (PlatformFailures.isStacklessNpe(attempt.failure)) { attempt.lifecycleEvidence = reason; }
             }
             else
             {
