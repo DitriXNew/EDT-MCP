@@ -1371,12 +1371,8 @@ public class PlatformDocumentationService
         {
             sb.append(" - *optional*"); //$NON-NLS-1$
         }
-        // Preserve the model's direction hint without claiming verified caller-visible output:
-        // input-only StrFind arguments and the genuine InputString output share out=true (#1009).
-        if (param.isOut())
-        {
-            sb.append(" - *out (per platform model; may be inaccurate)*"); //$NON-NLS-1$
-        }
+        // The platform model also marks input-only parameters out=true (#1009).
+        // Do not infer caller-visible output from that flag.
         sb.append("\n"); //$NON-NLS-1$
     }
 

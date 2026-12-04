@@ -22,8 +22,7 @@ Required arg is only `typeName`. Others: `category` (`type` default | `builtin`)
 
 **Result.** `ResponseType.MARKDOWN` — delivered as a resource (`embedded://doc-<typename>.md`,
 e.g. `doc-array.md`; the name is `getResultFileName`), NOT JSON, NO YAML frontmatter (plain Markdown body).
-The excerpt below illustrates the detailed output contract. It is adapted from an earlier live capture;
-the qualified direction markers reflect the renderer contract, rather than a fresh live run:
+The excerpt below illustrates the detailed output contract, adapted from an earlier live capture:
 ```
 # Array / Массив
 
@@ -39,7 +38,7 @@ the qualified direction markers reflect the renderer contract, rather than a fre
 ### Add / Добавить
 
 **Parameters:**
-- `Value` (Arbitrary) - *optional* - *out (per platform model; may be inaccurate)*
+- `Value` (Arbitrary) - *optional*
 
 ### Count / Количество
 
@@ -52,7 +51,7 @@ the qualified direction markers reflect the renderer contract, rather than a fre
 *Returns a value*
 
 **Parameters:**
-- `Value` (Arbitrary) - *out (per platform model; may be inaccurate)*
+- `Value` (Arbitrary)
 **Returns:** Number | Undefined
 
 *Results limited to 8 items.*
@@ -69,23 +68,19 @@ adapted to the same contract:
 ## Parameters
 
 **Parameters:**
-- `MessageText` (String) - *out (per platform model; may be inaccurate)*
-- `Status` (MessageStatus) - *optional* - *out (per platform model; may be inaccurate)*
+- `MessageText` (String)
+- `Status` (MessageStatus) - *optional*
 ```
 Section order for a type: `# <Name>` → `**Type set:** …` (only when the query named a metadata type set)
 → `**Type Info:**` → `**Collection element types:**` (only if any) → `## Constructors` → `## Methods`
 → `## Properties` → `## Events` (sections appear only when present and when `memberType` allows them).
 Parameter lines have this form:
 ```
-- `Name` (Type1 | Type2) - *optional* - *out (per platform model; may be inaccurate)*
+- `Name` (Type1 | Type2) - *optional*
 ```
-`*optional*` appears when the model records a default value. The qualified `out` marker appears only for
-`Parameter.isOut() == true`; it reports the model flag, not a verified direction or pass-by-reference guarantee.
-EDT marks input-only arguments of `StrFind` / `СтрНайти` and `ValueTable.Find` / `ТаблицаЗначений.Найти` this way,
-as well as the genuine output argument `String` / `Строка` of `InputString` / `ВвестиСтроку`.
-For `InputString`, that argument receives the entered text; its separate Boolean return reports success.
-Both languages use the same English qualification. No marker means the model flag is false; it does not establish
-that a parameter is input-only. Check the syntax helper for the actual argument semantics.
+`*optional*` appears when the model records a default value.
+Parameter direction is omitted because the platform model marks every parameter as out; consult the method
+description for output parameters such as `InputString` / `ВвестиСтроку`.
 A trailing `*Results limited to N items.*` is appended only when the combined member count hits `limit`.
 
 **Gotchas.**

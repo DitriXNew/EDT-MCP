@@ -117,12 +117,11 @@ def test_builtin_function_message_renders_doc():
     assert_no_diff("a read tool must not touch the project on disk")
 
 
-# Issue #1009: preserve model hints with explicit uncertainty, even for input-only arguments.
-_MODEL_OUT = " - *out (per platform model; may be inaccurate)*"
+# Issue #1009: the platform model's out flag does not establish parameter direction.
 
 
 @e2e_test(tool="get_platform_documentation", kind="read")
-def test_builtin_strfind_input_parameters_have_only_qualified_model_out_annotations():
+def test_builtin_strfind_input_parameters_have_no_out_annotation():
     for language, name, string_type, direction_type, number_type in (
         ("en", "StrFind", "String", "SearchDirection", "Number"),
         (
@@ -141,18 +140,18 @@ def test_builtin_strfind_input_parameters_have_only_qualified_model_out_annotati
         assert_contains(r.text, "Built-in function", "builtin category")
         parameters = [line for line in r.text.splitlines() if line.startswith("- `")]
         assert len(parameters) == 5, "StrFind must document all five parameters: " + r.text
-        assert sum(line.endswith(" (" + string_type + ")" + _MODEL_OUT) for line in parameters) == 2, r.text
-        assert sum(line.endswith(" (" + number_type + ") - *optional*" + _MODEL_OUT)
+        assert sum(line.endswith(" (" + string_type + ")") for line in parameters) == 2, r.text
+        assert sum(line.endswith(" (" + number_type + ") - *optional*")
                    for line in parameters) == 2, r.text
-        assert_contains(r.text, " (" + direction_type + ") - *optional*" + _MODEL_OUT + "\n",
+        assert_contains(r.text, " (" + direction_type + ") - *optional*\n",
                         "search direction remains typed and optional")
         assert_contains(r.text, "**Returns:** " + number_type, "the result is returned separately")
-        assert_not_contains(r.text, "*out*", "input parameters must not have unqualified output claims")
+        assert_not_contains(r.text, "*out", "parameter direction must be omitted")
         assert_no_diff("platform documentation must not change the fixture")
 
 
 @e2e_test(tool="get_platform_documentation", kind="read")
-def test_value_table_input_parameters_have_only_qualified_model_out_annotations():
+def test_value_table_input_parameters_have_no_out_annotation():
     for language, type_name, methods in (
         ("en", "ValueTable", (
             ("Find", "Value", "Columns", "String"),
@@ -189,19 +188,17 @@ def test_value_table_input_parameters_have_only_qualified_model_out_annotations(
             assert_contains(r.text, "**Parameters:**", "detailed parameter list is present")
             assert_contains(r.text, "- `" + required_param + "`", "required input remains documented")
             if optional_param is not None:
-                assert_contains(r.text, "- `" + optional_param + "` (" + string_type + ") - *optional*"
-                                + _MODEL_OUT + "\n",
+                assert_contains(r.text, "- `" + optional_param + "` (" + string_type + ") - *optional*\n",
                                 "optional Columns input keeps its type and optionality")
             parameters = [line for line in r.text.splitlines() if line.startswith("- `")]
             assert parameters, "method must document its parameters: " + r.text
-            assert all(line.endswith(_MODEL_OUT) for line in parameters), r.text
             assert_contains(r.text, "**Returns", "return value documentation is preserved")
-            assert_not_contains(r.text, "*out*", "input parameters must not have unqualified output claims")
+            assert_not_contains(r.text, "*out", "parameter direction must be omitted")
             assert_no_diff("platform documentation must not change the fixture")
 
 
 @e2e_test(tool="get_platform_documentation", kind="read")
-def test_builtin_input_string_preserves_genuine_output_hint_in_both_languages():
+def test_builtin_input_string_omits_direction_even_for_genuine_output_in_both_languages():
     for language, name, parameter, string_type, boolean_type in (
         ("en", "InputString", "String", "String", "Boolean"),
         (
@@ -219,12 +216,12 @@ def test_builtin_input_string_preserves_genuine_output_hint_in_both_languages():
         assert_contains(r.text, "# " + name, "resolved builtin heading")
         parameters = [line for line in r.text.splitlines() if line.startswith("- `")]
         assert len(parameters) == 4, "InputString must document all four parameters: " + r.text
-        assert_contains(r.text, "- `" + parameter + "` (" + string_type + ")" + _MODEL_OUT + "\n",
-                        "the genuine output argument keeps the explicitly qualified model hint")
+        assert_contains(r.text, "- `" + parameter + "` (" + string_type + ")\n",
+                        "the genuine output argument keeps its name and type without a direction claim")
         assert sum(" - *optional*" in line for line in parameters) == 3, r.text
         assert_contains(r.text, "**Returns:** " + boolean_type,
                         "Boolean success is distinct from the output string parameter")
-        assert_not_contains(r.text, "*out*", "no unqualified direction claims")
+        assert_not_contains(r.text, "*out", "parameter direction must be omitted even for genuine outputs")
         assert_no_diff("platform documentation must not change the fixture")
 
 

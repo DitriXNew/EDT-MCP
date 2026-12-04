@@ -26,15 +26,13 @@ import com._1c.g5.v8.dt.mcore.TypeItem;
 /** Renderer regressions for issue #1009; no live platform lookup is needed. */
 public class PlatformDocumentationServiceTest
 {
-    private static final String MODEL_OUT = " - *out (per platform model; may be inaccurate)*"; //$NON-NLS-1$
-
     @Test
-    public void requiredParameterQualifiesOnlyTheTrueModelFlagInBothLanguages() throws Exception
+    public void requiredParameterOmitsDirectionForEitherFlagInBothLanguages() throws Exception
     {
         for (boolean out : new boolean[] {false, true})
         {
             Parameter param = parameter(out, false);
-            String suffix = (out ? MODEL_OUT : "") + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+            String suffix = "\n"; //$NON-NLS-1$
             assertEquals("- `Value` (String)" + suffix, renderParameter(param, false)); //$NON-NLS-1$
             assertEquals("- `Значение` (Строка)" + suffix, renderParameter(param, true)); //$NON-NLS-1$
         }
@@ -46,14 +44,14 @@ public class PlatformDocumentationServiceTest
         for (boolean out : new boolean[] {false, true})
         {
             Parameter param = parameter(out, true);
-            String suffix = " - *optional*" + (out ? MODEL_OUT : "") + "\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String suffix = " - *optional*\n"; //$NON-NLS-1$
             assertEquals("- `Value` (String)" + suffix, renderParameter(param, false)); //$NON-NLS-1$
             assertEquals("- `Значение` (Строка)" + suffix, renderParameter(param, true)); //$NON-NLS-1$
         }
     }
 
     @Test
-    public void builtinKeepsOverloadsAndReturnTypesWithQualifiedDirectionHints() throws Exception
+    public void builtinKeepsOverloadsAndReturnTypesWithoutDirectionClaims() throws Exception
     {
         Method method = method();
         EList<ParamSet> overloads = list(paramSet(false), paramSet(true));
@@ -63,27 +61,27 @@ public class PlatformDocumentationServiceTest
         assertTrue(result.contains("# Find / Найти")); //$NON-NLS-1$
         assertTrue(result.contains("### Overload 1")); //$NON-NLS-1$
         assertTrue(result.contains("### Overload 2")); //$NON-NLS-1$
-        assertTrue(result.contains("- `Value` (String)" + MODEL_OUT + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(result.contains("- `Value` (String) - *optional*" + MODEL_OUT + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result.contains("- `Value` (String)\n")); //$NON-NLS-1$
+        assertTrue(result.contains("- `Value` (String) - *optional*\n")); //$NON-NLS-1$
         assertTrue(result.contains("**Returns:** String")); //$NON-NLS-1$
-        assertFalse(result.contains("*out*")); //$NON-NLS-1$
+        assertFalse(result.contains("*out")); //$NON-NLS-1$
     }
 
     @Test
-    public void methodKeepsParametersAndReturnsWithQualifiedDirectionHints() throws Exception
+    public void methodKeepsParametersAndReturnsWithoutDirectionClaims() throws Exception
     {
         StringBuilder result = new StringBuilder();
         invoke("appendMethodDocumentation", //$NON-NLS-1$
             new Class<?>[] {StringBuilder.class, Method.class, boolean.class, PlatformHelpService.class,
                 String.class}, result, method(), true, PlatformHelpService.disabled(), "ValueTable"); //$NON-NLS-1$
         assertTrue(result.toString().contains("### Найти / Find")); //$NON-NLS-1$
-        assertTrue(result.toString().contains("- `Значение` (Строка)" + MODEL_OUT + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result.toString().contains("- `Значение` (Строка)\n")); //$NON-NLS-1$
         assertTrue(result.toString().contains("**Returns:** Строка")); //$NON-NLS-1$
-        assertFalse(result.toString().contains("*out*")); //$NON-NLS-1$
+        assertFalse(result.toString().contains("*out")); //$NON-NLS-1$
     }
 
     @Test
-    public void constructorKeepsOptionalParameterWithQualifiedDirectionHint() throws Exception
+    public void constructorKeepsOptionalParameterWithoutDirectionClaims() throws Exception
     {
         Ctor ctor = mock(Ctor.class);
         EList<Parameter> params = list(parameter(true, true));
@@ -92,12 +90,12 @@ public class PlatformDocumentationServiceTest
         invoke("appendCtorDocumentation", //$NON-NLS-1$
             new Class<?>[] {StringBuilder.class, Ctor.class, int.class, boolean.class}, result, ctor, 1, false);
         assertTrue(result.toString().contains("### Constructor 1")); //$NON-NLS-1$
-        assertTrue(result.toString().contains("- `Value` (String) - *optional*" + MODEL_OUT + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(result.toString().contains("*out*")); //$NON-NLS-1$
+        assertTrue(result.toString().contains("- `Value` (String) - *optional*\n")); //$NON-NLS-1$
+        assertFalse(result.toString().contains("*out")); //$NON-NLS-1$
     }
 
     @Test
-    public void eventKeepsParameterWithQualifiedDirectionHint() throws Exception
+    public void eventKeepsParameterWithoutDirectionClaims() throws Exception
     {
         Event event = mock(Event.class);
         EList<ParamSet> params = list(paramSet(false));
@@ -107,12 +105,12 @@ public class PlatformDocumentationServiceTest
         invoke("appendEventDocumentation", //$NON-NLS-1$
             new Class<?>[] {StringBuilder.class, Event.class, boolean.class}, result, event, false);
         assertTrue(result.toString().contains("### OnChange")); //$NON-NLS-1$
-        assertTrue(result.toString().contains("- `Value` (String)" + MODEL_OUT + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(result.toString().contains("*out*")); //$NON-NLS-1$
+        assertTrue(result.toString().contains("- `Value` (String)\n")); //$NON-NLS-1$
+        assertFalse(result.toString().contains("*out")); //$NON-NLS-1$
     }
 
     @Test
-    public void genuineInputStringOutputAndInputOnlyStrFindKeepModelProvenance() throws Exception
+    public void genuineInputStringOutputAndInputOnlyStrFindOmitDirectionInBothLanguages() throws Exception
     {
         // EDT 8.3.27 sets out=true for both. The flag alone cannot distinguish their semantics.
         for (boolean russian : new boolean[] {false, true})
@@ -135,8 +133,8 @@ public class PlatformDocumentationServiceTest
                     new Class<?>[] {Method.class, boolean.class}, method, russian);
                 String name = russian ? param.getNameRu() : param.getName();
                 String type = russian ? "Строка" : "String"; //$NON-NLS-1$ //$NON-NLS-2$
-                assertTrue(result.contains("- `" + name + "` (" + type + ")" + MODEL_OUT + "\n")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                assertFalse(result.contains("*out*")); //$NON-NLS-1$
+                assertTrue(result.contains("- `" + name + "` (" + type + ")\n")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                assertFalse(result.contains("*out")); //$NON-NLS-1$
             }
         }
     }
