@@ -6,10 +6,20 @@ Removing a project is destructive. With `deleteContent=true` the project's files
 1. **Preview** (`confirm` omitted / false, the default): resolves the project and returns `action='preview'`, `confirmationRequired=true`, the project name and the `deleteContent` flag - WITHOUT removing anything.
 2. **Delete** (`confirm=true`): removes the project; the result reports `action='deleted'`.
 
+For a project folder **outside the workspace**, `deleteContent=true` is refused unless
+`deleteExternalContent=true` is also supplied, even for a preview. The refusal names the entire
+folder that would be erased, including `.git` if present. This guard applies before consent in
+headless, environment-bypass and all consent modes. Prefer `deleteContent=false` to unregister
+an imported Git checkout while keeping its files. To deliberately erase it, preview with both
+deletion flags, inspect the folder warning, then repeat with `confirm=true` and both flags.
+
 ## Parameter details
 
 - **projectName** (required): the EDT project to remove. Must exist in the workspace (use `list_projects` to see what is available).
 - **deleteContent** (boolean, default false): false unregisters the project from the workspace but leaves its files on disk (it can be re-imported); true also deletes the files from disk (irreversible).
+- **deleteExternalContent** (boolean, default false): required with `deleteContent=true` outside the workspace;
+  it permits erasing that entire folder. It does not replace preview, `confirm` or consent.
+  Ignored when files are kept or the project folder is inside the workspace.
 - **confirm** (boolean, default false): false previews; true performs the removal.
 
 ## Result
@@ -32,5 +42,9 @@ This guarantee covers sequential calls. A simultaneous clean of the base from an
 
 - The project must exist; a missing project is rejected with a `list_projects` hint.
 - Terminate any running launch against the project first; a busy project can fail to delete while it is held.
-- With `deleteContent=false` the on-disk files remain and can be re-imported with `import_configuration_from_xml`.
+- With `deleteContent=false` the on-disk files remain; register an existing EDT folder again with
+  `import_existing_project`.
+- Workspace containment uses real paths and filesystem identity, including symlinks and the volume's case rules;
+  unresolved local locations refuse content deletion. Eclipse linked folders lose their workspace links,
+  not their external targets; files physically inside the project folder are still erased with it.
 - The release wait has a fixed 30 s bound and no input parameter; a running build can delay EDT beyond it. The Eclipse resource deletion itself retains its existing platform wait.

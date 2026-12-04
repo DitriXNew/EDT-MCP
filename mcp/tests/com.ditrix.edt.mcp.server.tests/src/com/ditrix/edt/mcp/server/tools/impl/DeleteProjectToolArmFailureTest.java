@@ -31,7 +31,7 @@ public class DeleteProjectToolArmFailureTest
             AtomicBoolean deleted = new AtomicBoolean();
             JsonObject result = JsonParser.parseString(DeleteProjectTool.deleteProject(project, "Extension", true,
                 () -> { throw new IllegalStateException("listener unavailable"); },
-                () -> deleted.set(true))).getAsJsonObject();
+                () -> { deleted.set(true); return null; })).getAsJsonObject();
             assertFalse(result.get("success").getAsBoolean());
             assertFalse("preparation cannot commit deletion", deleted.get());
             assertFalse("no deletion was attempted", result.has("mutationOutcomeUnknown"));
