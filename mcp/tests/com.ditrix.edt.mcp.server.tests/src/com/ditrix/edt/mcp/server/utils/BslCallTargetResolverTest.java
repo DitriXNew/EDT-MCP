@@ -150,8 +150,9 @@ public class BslCallTargetResolverTest
     }
 
     @Test
-    public void explicitResolverFindsObjectThroughVariableAndRunsOnceForSameNameTargets()
+    public void suppliedObjectIdentityIsMatchedOnceAcrossSameNameTargets()
     {
+        // This seam supplies a resolved identity; it does not prove EDT infers a variable's type.
         AtomicInteger resolutions = new AtomicInteger();
         Method method = declaration(OBJECT);
         var resolver = new BslCallTargetResolver((access, expired) -> {
