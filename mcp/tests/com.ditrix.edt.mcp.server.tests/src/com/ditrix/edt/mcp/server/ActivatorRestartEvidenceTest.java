@@ -2,33 +2,33 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Test;
-import org.mockito.ArgumentCaptor;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceEvent;
 import org.osgi.framework.ServiceListener;
 import org.osgi.framework.ServiceReference;
 
-import com._1c.g5.v8.dt.lifecycle.IServiceContextLifecycleListener;
 import com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator;
 import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
+import com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.Orchestrator;
 
 /** Listener ownership regressions without constructing a UI plugin or starting EDT. */
 public class ActivatorRestartEvidenceTest
@@ -36,7 +36,7 @@ public class ActivatorRestartEvidenceTest
     @Test
     public void stopBetweenRegistrationAndPublicationRemovesTheListener() throws Exception
     {
-        var orchestrator = mock(IServicesOrchestrator.class);
+        var orchestrator = new Orchestrator();
         var owner = new Activator.RestartEvidenceOwner();
         var registered = new CountDownLatch(1);
         var publish = new CountDownLatch(1);
@@ -68,9 +68,7 @@ public class ActivatorRestartEvidenceTest
             publish.countDown();
             start.get(5, TimeUnit.SECONDS);
             owner.close();
-            var listener = ArgumentCaptor.forClass(IServiceContextLifecycleListener.class);
-            verify(orchestrator).addListener(listener.capture());
-            verify(orchestrator, times(1)).removeListener(listener.getValue());
+            orchestrator.assertRemovedOnce();
         }
         finally
         {
@@ -84,32 +82,30 @@ public class ActivatorRestartEvidenceTest
     @Test
     public void stopAfterPublicationRemovesTheListenerOnce()
     {
-        var orchestrator = mock(IServicesOrchestrator.class);
+        var orchestrator = new Orchestrator();
         try (var owner = new Activator.RestartEvidenceOwner())
         {
             owner.start(() -> new ProjectRestartEvidence(orchestrator));
         }
-        var listener = ArgumentCaptor.forClass(IServiceContextLifecycleListener.class);
-        verify(orchestrator).addListener(listener.capture());
-        verify(orchestrator, times(1)).removeListener(listener.getValue());
+        orchestrator.assertRemovedOnce();
     }
 
     @Test
     public void servicePublishedAfterStartupIsRegisteredAndRemovedAtStop() throws Exception
     {
         var registry = new Registry();
-        var orchestrator = mock(IServicesOrchestrator.class);
+        var orchestrator = new Orchestrator();
         try (var owner = registry.owner)
         {
             assertNull(owner.current());
             var reference = registry.publish(orchestrator);
             assertNotNull(owner.current());
-            var listener = registeredListener(orchestrator);
+            orchestrator.listener();
             owner.close();
             assertNull(owner.current());
-            verify(orchestrator, times(1)).removeListener(listener);
-            verify(registry.context, times(1)).ungetService(reference);
-            verify(registry.context).removeServiceListener(registry.listener);
+            orchestrator.assertRemovedOnce();
+            registry.assertReleased(reference);
+            assertEquals(1, registry.removedListeners.get());
         }
     }
 
@@ -117,22 +113,22 @@ public class ActivatorRestartEvidenceTest
     public void serviceReplacementDetachesOldListenerAndRegistersNewListener() throws Exception
     {
         var registry = new Registry();
-        var oldService = mock(IServicesOrchestrator.class);
-        var newService = mock(IServicesOrchestrator.class);
+        var oldService = new Orchestrator();
+        var newService = new Orchestrator();
         try (var owner = registry.owner)
         {
             var oldReference = registry.publish(oldService);
-            var oldListener = registeredListener(oldService);
+            oldService.listener();
             registry.remove(oldReference);
             assertNull(owner.current());
-            verify(oldService, times(1)).removeListener(oldListener);
-            verify(registry.context, times(1)).ungetService(oldReference);
+            oldService.assertRemovedOnce();
+            registry.assertReleased(oldReference);
             var newReference = registry.publish(newService);
             assertNotNull(owner.current());
-            var newListener = registeredListener(newService);
+            newService.listener();
             owner.close();
-            verify(newService, times(1)).removeListener(newListener);
-            verify(registry.context, times(1)).ungetService(newReference);
+            newService.assertRemovedOnce();
+            registry.assertReleased(newReference);
         }
     }
 
@@ -140,8 +136,8 @@ public class ActivatorRestartEvidenceTest
     public void removingOldServiceAfterReplacementKeepsNewJournal() throws Exception
     {
         var registry = new Registry();
-        var oldService = mock(IServicesOrchestrator.class);
-        var newService = mock(IServicesOrchestrator.class);
+        var oldService = new Orchestrator();
+        var newService = new Orchestrator();
         try (var owner = registry.owner)
         {
             var oldReference = registry.publish(oldService);
@@ -152,18 +148,16 @@ public class ActivatorRestartEvidenceTest
             registry.remove(newReference);
             assertNull(owner.current());
         }
-        var oldListener = registeredListener(oldService);
-        var newListener = registeredListener(newService);
-        verify(oldService, times(1)).removeListener(oldListener);
-        verify(newService, times(1)).removeListener(newListener);
+        oldService.assertRemovedOnce();
+        newService.assertRemovedOnce();
     }
 
     @Test
     public void removingNewestServiceFallsBackToStillRegisteredJournal() throws Exception
     {
         var registry = new Registry();
-        var oldService = mock(IServicesOrchestrator.class);
-        var newService = mock(IServicesOrchestrator.class);
+        var oldService = new Orchestrator();
+        var newService = new Orchestrator();
         try (var owner = registry.owner)
         {
             registry.publish(oldService);
@@ -172,25 +166,28 @@ public class ActivatorRestartEvidenceTest
             registry.remove(newReference);
             assertSame(original, owner.current());
         }
-        var oldListener = registeredListener(oldService);
-        var newListener = registeredListener(newService);
-        verify(oldService, times(1)).removeListener(oldListener);
-        verify(newService, times(1)).removeListener(newListener);
+        oldService.assertRemovedOnce();
+        newService.assertRemovedOnce();
     }
 
     @Test
     public void stopDuringLateServiceRegistrationRemovesListenerAndReleasesService() throws Exception
     {
         var registry = new Registry();
-        var orchestrator = mock(IServicesOrchestrator.class);
         var registered = new CountDownLatch(1);
         var publish = new CountDownLatch(1);
-        var listener = ArgumentCaptor.forClass(IServiceContextLifecycleListener.class);
-        doAnswer(invocation -> {
+        var orchestrator = new Orchestrator(() -> {
             registered.countDown();
-            assertTrue(publish.await(5, TimeUnit.SECONDS));
-            return null;
-        }).when(orchestrator).addListener(listener.capture());
+            try
+            {
+                assertTrue(publish.await(5, TimeUnit.SECONDS));
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+        });
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try
         {
@@ -200,8 +197,8 @@ public class ActivatorRestartEvidenceTest
             publish.countDown();
             var reference = registration.get(5, TimeUnit.SECONDS);
             assertNull(registry.owner.current());
-            verify(orchestrator, times(1)).removeListener(listener.getValue());
-            verify(registry.context, times(1)).ungetService(reference);
+            orchestrator.assertRemovedOnce();
+            registry.assertReleased(reference);
         }
         finally
         {
@@ -212,35 +209,72 @@ public class ActivatorRestartEvidenceTest
         }
     }
 
-    private static IServiceContextLifecycleListener registeredListener(IServicesOrchestrator service)
+    private static <T> T proxy(Class<T> type, InvocationHandler handler)
     {
-        var listener = ArgumentCaptor.forClass(IServiceContextLifecycleListener.class);
-        verify(service).addListener(listener.capture());
-        return listener.getValue();
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type},
+            (instance, method, args) -> {
+                if (method.getDeclaringClass() == Object.class)
+                {
+                    return switch (method.getName())
+                    {
+                        case "equals" -> instance == args[0]; //$NON-NLS-1$
+                        case "hashCode" -> System.identityHashCode(instance); //$NON-NLS-1$
+                        case "toString" -> type.getSimpleName(); //$NON-NLS-1$
+                        default -> throw new AssertionError(method);
+                    };
+                }
+                return handler.invoke(instance, method, args);
+            }));
     }
 
     /** The real ServiceTracker observes synthetic registry events; no OSGi host or EDT is started. */
     private static final class Registry
     {
-        final BundleContext context = mock(BundleContext.class);
+        private final Map<ServiceReference<?>, IServicesOrchestrator> services = new ConcurrentHashMap<>();
+        private final Map<ServiceReference<?>, AtomicInteger> releases = new ConcurrentHashMap<>();
+        final AtomicInteger removedListeners = new AtomicInteger();
+        final BundleContext context = proxy(BundleContext.class, this::invoke);
         final Activator.RestartEvidenceOwner owner = new Activator.RestartEvidenceOwner();
-        final ServiceListener listener;
+        private ServiceListener listener;
 
         Registry() throws Exception
         {
-            when(context.createFilter(anyString())).thenAnswer(invocation ->
-                FrameworkUtil.createFilter(invocation.getArgument(0)));
             owner.start(context);
-            var capture = ArgumentCaptor.forClass(ServiceListener.class);
-            verify(context).addServiceListener(capture.capture(), anyString());
-            listener = capture.getValue();
+            assertNotNull(listener);
+        }
+
+        private Object invoke(Object instance, Method method, Object[] args) throws Exception
+        {
+            return switch (method.getName())
+            {
+                case "createFilter" -> FrameworkUtil.createFilter((String)args[0]); //$NON-NLS-1$
+                case "addServiceListener" -> { //$NON-NLS-1$
+                    assertNull(listener);
+                    listener = (ServiceListener)args[0];
+                    yield null;
+                }
+                case "removeServiceListener" -> { //$NON-NLS-1$
+                    assertSame(listener, args[0]);
+                    removedListeners.incrementAndGet();
+                    yield null;
+                }
+                case "getServiceReferences" -> null; //$NON-NLS-1$
+                case "getService" -> services.get(args[0]); //$NON-NLS-1$
+                case "ungetService" -> { //$NON-NLS-1$
+                    releases.computeIfAbsent((ServiceReference<?>)args[0], key -> new AtomicInteger())
+                        .incrementAndGet();
+                    yield true;
+                }
+                default -> throw new AssertionError(method);
+            };
         }
 
         @SuppressWarnings("unchecked") //$NON-NLS-1$
         ServiceReference<IServicesOrchestrator> publish(IServicesOrchestrator service)
         {
-            var reference = (ServiceReference<IServicesOrchestrator>)mock(ServiceReference.class);
-            when(context.getService(reference)).thenReturn(service);
+            var reference = (ServiceReference<IServicesOrchestrator>)proxy(ServiceReference.class,
+                (instance, method, args) -> { throw new AssertionError(method); });
+            services.put(reference, service);
             listener.serviceChanged(new ServiceEvent(ServiceEvent.REGISTERED, reference));
             return reference;
         }
@@ -248,6 +282,12 @@ public class ActivatorRestartEvidenceTest
         void remove(ServiceReference<IServicesOrchestrator> reference)
         {
             listener.serviceChanged(new ServiceEvent(ServiceEvent.UNREGISTERING, reference));
+        }
+
+        void assertReleased(ServiceReference<IServicesOrchestrator> reference)
+        {
+            assertNotNull(releases.get(reference));
+            assertEquals(1, releases.get(reference).get());
         }
     }
 }

@@ -1453,16 +1453,10 @@ public class BslModuleUtilsTest
             for (String eventProject : List.of("Base", "Ext")) //$NON-NLS-1$ //$NON-NLS-2$
             {
                 statuses.clear();
-                var orchestrator = mock(com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator.class);
+                var orchestrator = new RestartEvidenceTestSupport.Orchestrator();
                 try (var journal = new ProjectRestartEvidence(orchestrator))
                 {
-                    var listener = org.mockito.ArgumentCaptor.forClass(
-                        com._1c.g5.v8.dt.lifecycle.IServiceContextLifecycleListener.class);
-                    org.mockito.Mockito.verify(orchestrator).addListener(listener.capture());
-                    var project = mock(com._1c.g5.v8.dt.core.platform.IDtProject.class);
-                    when(project.getName()).thenReturn(eventProject);
-                    listener.getValue().contextStateChanged(
-                        new com._1c.g5.v8.dt.core.lifecycle.ProjectContext(project),
+                    orchestrator.listener().contextStateChanged(RestartEvidenceTestSupport.context(eventProject),
                         com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
                     ResourceSet resourceSet = mock(ResourceSet.class);
                     NullPointerException failure = new NullPointerException();

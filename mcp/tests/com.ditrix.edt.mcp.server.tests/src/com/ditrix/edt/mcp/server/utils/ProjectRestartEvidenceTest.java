@@ -2,46 +2,33 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils;
 
+import static com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.context;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
-import org.mockito.ArgumentCaptor;
 
-import com._1c.g5.v8.dt.core.lifecycle.ProjectContext;
-import com._1c.g5.v8.dt.core.platform.IDtProject;
+import com._1c.g5.v8.dt.lifecycle.ILifecycleContext;
 import com._1c.g5.v8.dt.lifecycle.IServiceContextLifecycleListener;
-import com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator;
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
+import com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.Orchestrator;
 
 /** Deterministic evidence scope, clock, and listener-lifetime regressions. */
 public class ProjectRestartEvidenceTest
 {
-    private final IServicesOrchestrator orchestrator = mock(IServicesOrchestrator.class);
+    private final Orchestrator orchestrator = new Orchestrator();
     private final AtomicLong now = new AtomicLong(1_000L);
 
     private IServiceContextLifecycleListener listener()
     {
-        var capture = ArgumentCaptor.forClass(IServiceContextLifecycleListener.class);
-        verify(orchestrator).addListener(capture.capture());
-        return capture.getValue();
-    }
-
-    private static ProjectContext context(String name)
-    {
-        IDtProject project = mock(IDtProject.class);
-        when(project.getName()).thenReturn(name);
-        return new ProjectContext(project);
+        return orchestrator.listener();
     }
 
     @Test
@@ -133,8 +120,7 @@ public class ProjectRestartEvidenceTest
         {
             var listener = listener();
             listener.contextStateChanged(null, ServiceState.STARTED);
-            listener.contextStateChanged(mock(com._1c.g5.v8.dt.lifecycle.ILifecycleContext.class),
-                ServiceState.STARTED);
+            listener.contextStateChanged(new ILifecycleContext() { }, ServiceState.STARTED);
             listener.contextStateChanged(context("Base"), null); //$NON-NLS-1$
             assertNull(journal.evidence("Base")); //$NON-NLS-1$
         }
@@ -148,7 +134,7 @@ public class ProjectRestartEvidenceTest
         listener.contextStateChanged(context("Base"), ServiceState.STARTED); //$NON-NLS-1$
         journal.close();
         journal.close();
-        verify(orchestrator, times(1)).removeListener(listener);
+        orchestrator.assertRemovedOnce();
         listener.contextStateChanged(context("Base"), ServiceState.STARTED); //$NON-NLS-1$
         assertNull(journal.evidence("Base")); //$NON-NLS-1$
     }
