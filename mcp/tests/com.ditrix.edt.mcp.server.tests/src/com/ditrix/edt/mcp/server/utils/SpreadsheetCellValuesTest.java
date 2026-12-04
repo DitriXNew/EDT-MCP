@@ -4,7 +4,9 @@ package com.ditrix.edt.mcp.server.utils;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.junit.Test;
@@ -26,6 +28,12 @@ public class SpreadsheetCellValuesTest
 
     private static MetadataTypeBuilder.Result build(com.google.gson.JsonElement raw)
     {
+        return build(raw, MetadataTypeBuilder.TypeTarget.SPREADSHEET_CELL);
+    }
+
+    private static MetadataTypeBuilder.Result build(com.google.gson.JsonElement raw,
+        MetadataTypeBuilder.TypeTarget target)
+    {
         IEObjectProvider provider = mock(IEObjectProvider.class);
         for (String name : List.of("Number", "String", "Date", "Boolean")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         {
@@ -34,7 +42,7 @@ public class SpreadsheetCellValuesTest
             doReturn(type).when(provider).createProxy(name);
         }
         return MetadataTypeBuilder.buildWithProvider(raw, provider, null, null, false,
-            MetadataTypeBuilder.TypeTarget.SPREADSHEET_CELL);
+            target);
     }
 
     private static SpreadsheetTemplateWriter.Result apply(SpreadsheetDocument doc, String raw)
@@ -140,6 +148,113 @@ public class SpreadsheetCellValuesTest
                 assertFalse(format(doc, 0).isSetContainsValue());
             }
         }
+    }
+
+    private static List<JsonObject> duplicatePrimitiveSpecs()
+    {
+        var specs = new ArrayList<JsonObject>();
+        for (String[] pair : new String[][] {{"String", "Строка"}, {"Number", "Число"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            {"Date", "Дата"}, {"Boolean", "Булево"}}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            var aliases = new ArrayList<>(List.of(pair[0], pair[1], pair[0].toLowerCase(Locale.ROOT),
+                " " + pair[1].toUpperCase(Locale.ROOT) + " ")); //$NON-NLS-1$ //$NON-NLS-2$
+            if ("Boolean".equals(pair[0])) aliases.add("bool"); //$NON-NLS-1$ //$NON-NLS-2$
+            for (String first : aliases)
+            {
+                for (String second : aliases)
+                {
+                    var spec = json("{\"types\":[{\"kind\":\"" + first //$NON-NLS-1$
+                        + "\"},{\"kind\":\"" + second + "\"}]}"); //$NON-NLS-1$ //$NON-NLS-2$
+                    var items = spec.getAsJsonArray("types"); //$NON-NLS-1$
+                    if ("Number".equals(pair[0])) //$NON-NLS-1$
+                    {
+                        items.get(0).getAsJsonObject().addProperty("precision", 10); //$NON-NLS-1$
+                        items.get(1).getAsJsonObject().addProperty("precision", 15); //$NON-NLS-1$
+                    }
+                    if ("String".equals(pair[0])) //$NON-NLS-1$
+                    {
+                        items.get(0).getAsJsonObject().addProperty("length", 10); //$NON-NLS-1$
+                        items.get(1).getAsJsonObject().addProperty("length", 80); //$NON-NLS-1$
+                    }
+                    if ("Date".equals(pair[0])) //$NON-NLS-1$
+                    {
+                        items.get(0).getAsJsonObject().addProperty("fractions", "Date"); //$NON-NLS-1$ //$NON-NLS-2$
+                        items.get(1).getAsJsonObject().addProperty("fractions", "Time"); //$NON-NLS-1$ //$NON-NLS-2$
+                    }
+                    specs.add(spec);
+                }
+            }
+        }
+        return specs;
+    }
+
+    @Test
+    public void duplicatePrimitiveAliasesAreRejectedBeforeProviderLookup()
+    {
+        for (var spec : duplicatePrimitiveSpecs())
+        {
+            var built = MetadataTypeBuilder.buildWithProvider(spec, null, null, null, false,
+                MetadataTypeBuilder.TypeTarget.SPREADSHEET_CELL);
+            assertNull(built.typeDescription);
+            assertFalse(spec.toString(), built.platformFailure);
+            assertNotNull(built.error);
+            assertTrue(built.error, built.error.contains("Duplicate cell valueType kind")); //$NON-NLS-1$
+            assertTrue(built.error, built.error.contains("type.types[1]")); //$NON-NLS-1$
+            assertTrue(built.error, built.error.contains(spec.getAsJsonArray("types").get(1) //$NON-NLS-1$
+                .getAsJsonObject().get("kind").getAsString())); //$NON-NLS-1$
+            assertTrue(built.error, built.error.contains("use each primitive kind only once")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void duplicatePrimitiveAliasesRejectTheWholeCellPlanBeforeReplacingOrWriting()
+    {
+        for (var spec : duplicatePrimitiveSpecs())
+        {
+            for (boolean existing : new boolean[] {false, true})
+            {
+                var doc = F.createSpreadsheetDocument();
+                if (existing)
+                    assertNull(apply(doc, "{\"cells\":[{\"row\":0,\"col\":0,\"text\":\"keep\"}]}").error); //$NON-NLS-1$
+                var before = EcoreUtil.copy(doc);
+                String error = apply(doc, "{\"cells\":[{\"row\":0,\"col\":0,\"replace\":true,\"text\":\"bad\"}," //$NON-NLS-1$
+                    + "{\"row\":0,\"col\":1,\"valueType\":" + spec + "}]}").error; //$NON-NLS-1$ //$NON-NLS-2$
+                assertNotNull(spec.toString(), error);
+                assertTrue(error, error.contains("cells[1].valueType")); //$NON-NLS-1$
+                assertTrue(error, error.contains("Duplicate")); //$NON-NLS-1$
+                assertTrue(spec.toString(), EcoreUtil.equals(before, doc));
+            }
+        }
+    }
+
+    @Test
+    public void duplicatePolicyLeavesMetadataAndFormAttributeTypePathsUnchanged()
+    {
+        for (var spec : duplicatePrimitiveSpecs())
+        {
+            for (var target : List.of(MetadataTypeBuilder.TypeTarget.METADATA,
+                MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE))
+            {
+                assertNull(spec.toString(), MetadataTypeBuilder.validateShape(spec));
+                var built = build(spec, target);
+                assertNull(spec + " " + target, built.error); //$NON-NLS-1$
+                assertNotNull(built.typeDescription);
+            }
+        }
+    }
+
+    @Test
+    public void fourDistinctPrimitiveKindsRemainAllowedTogether()
+    {
+        var built = build(json("""
+            {"types":[{"kind":"Число","precision":15,"scale":2},{"kind":"String","length":42},
+              {"kind":"Дата","fractions":"Time"},{"kind":"bool"}]}
+            """));
+        assertNull(built.error);
+        assertEquals(4, built.typeDescription.getTypes().size());
+        assertEquals(15, built.typeDescription.getNumberQualifiers().getPrecision());
+        assertEquals(2, built.typeDescription.getNumberQualifiers().getScale());
+        assertEquals(42, built.typeDescription.getStringQualifiers().getLength());
     }
 
     @Test

@@ -142,8 +142,11 @@ def test_common_form_spreadsheet_values_survive_reload():
 @e2e_test(tool="template_content", kind="write-metadata")
 def test_form_spreadsheet_is_created_without_a_preliminary_read_or_editor():
     attr, path = _seed("CommonForm.E2EDirectSheet1092", "src/CommonForms/E2EDirectSheet1092")
+    file = Path(PROJECT_DIR, path)
+    assert not file.exists(), "new SpreadsheetDocument attribute must have no SpreadsheetData resource"
     _modify(attr, {"cells": [{"row": 0, "col": 0, "containsValue": True,
                              "valueType": FIXED, "protection": False}]})
+    assert file.is_file(), "the first write must create SpreadsheetData.mxlx before returning"
     xml = read_disk(path)
     _assert_number_on_disk(xml, 0, 2, "Any", "false")
     assert_ok(call("clean_project", {"projectName": PROJECT}), "reload directly created spreadsheet")
@@ -154,6 +157,45 @@ def test_form_spreadsheet_is_created_without_a_preliminary_read_or_editor():
     assert cell["protection"] is False, cell
     assert read_disk(path) == xml, "read must preserve the directly created resource"
     assert_tree_unchanged(before, "directly created SpreadsheetData read must change nothing")
+
+
+@e2e_test(tool="template_content", kind="write-metadata")
+def test_duplicate_primitive_cell_types_are_atomic_for_forms_and_templates():
+    attr, path = _seed("CommonForm.E2EDuplicate1092", "src/CommonForms/E2EDuplicate1092")
+    assert not Path(PROJECT_DIR, path).exists(), "duplicate refusals must start without SpreadsheetData"
+    template = "Catalog.Catalog.Template.E2EDuplicate1092"
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": template}), "seed duplicate type template")
+    wait_for_project_ready()
+    _modify(template, {"cells": [{"row": 0, "col": 0, "containsValue": True,
+                                 "valueType": FIXED, "protection": False}]})
+    _assert_number_on_disk(read_disk("src/Catalogs/Catalog/Templates/E2EDuplicate1092/Template.mxlx"),
+                           0, 2, "Any", "false")
+    for fqn in (attr, template):
+        model_before = _read(fqn)["cells"]
+        before = tree_snapshot()
+        for english, russian, qualifiers in (
+            ("Number", "\u0427\u0438\u0441\u043b\u043e", ({"precision": 10}, {"precision": 15})),
+            ("String", "\u0421\u0442\u0440\u043e\u043a\u0430", ({"length": 10}, {"length": 80})),
+            ("Date", "\u0414\u0430\u0442\u0430", ({"fractions": "Date"}, {"fractions": "Time"})),
+            ("Boolean", "\u0411\u0443\u043b\u0435\u0432\u043e", ({}, {})),
+        ):
+            aliases = [(english, english), (english, russian), (russian, english), (russian, russian),
+                       (english.lower(), " " + russian.upper() + " ")]
+            if english == "Boolean":
+                aliases.append(("bool", russian))
+            for first, second in aliases:
+                types = [dict(kind=first, **qualifiers[0]), dict(kind=second, **qualifiers[1])]
+                error = assert_error(call("template_content", dict(method="modify", projectName=PROJECT, fqn=fqn,
+                    template={"cells": [{"row": 0, "col": 0, "text": "must rollback"},
+                                        {"row": 0, "col": 1, "valueType": {"types": types}}]})),
+                    "refuse duplicate primitive kinds before any cell is applied")
+                assert_error_quality(error, names=["cells[1].valueType", second],
+                                     suggests=["use each primitive kind only once"])
+                assert "type.types[1]" in error and "Duplicate" in error, error
+                assert_tree_unchanged(before, "duplicate types must preserve every file")
+        assert _read(fqn)["cells"] == model_before, "duplicate refusal must preserve the model"
+        assert_tree_unchanged(before, "read after refused duplicates must create nothing")
+    assert not Path(PROJECT_DIR, path).exists(), "refusals must roll back new SpreadsheetData attachment"
 
 
 @e2e_test(tool="template_content", kind="write-metadata")

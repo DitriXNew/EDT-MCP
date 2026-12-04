@@ -145,17 +145,57 @@ public class SpreadsheetContentTargetTest
         var tx = mock(IBmTransaction.class);
         var names = mock(ITopObjectFqnGenerator.class);
         var project = mock(IDtProject.class);
-        var document = mock(SpreadsheetDocument.class,
-            withSettings().extraInterfaces(IBmObject.class, InternalEObject.class));
+        var document = registeredDocument();
         when(names.generateExternalPropertyFqn(info,
             FormPackage.Literals.SPREADSHEET_DOCUMENT_EXT_INFO__SPREADSHEET_DATA)).thenReturn("Sheet.resource"); //$NON-NLS-1$
         assertSame(document, SpreadsheetContentTarget.create(info, tx, project, names, FQN, p -> document,
-            SpreadsheetContentTargetTest::absentFile));
+            SpreadsheetContentTargetTest::absentFile).document());
         assertSame(document, info.getSpreadsheetData());
         assertSame(document, SpreadsheetContentTarget.create(info, tx, project, names, FQN,
-            p -> { throw new AssertionError("must not recreate"); }, () -> null)); //$NON-NLS-1$
+            p -> { throw new AssertionError("must not recreate"); }, () -> null).document()); //$NON-NLS-1$
         verify(tx, times(1)).attachTopObject((IBmObject)document, "Sheet.resource"); //$NON-NLS-1$
         verify(document, never()).setTemplateMode(anyBoolean());
+    }
+
+    @Test
+    public void freshContentIsLinkedBeforeFqnGenerationAndAttachWithoutReadingItsBmFqn()
+    {
+        var info = spy(FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo());
+        var tx = mock(IBmTransaction.class);
+        var names = names(info);
+        var document = mock(SpreadsheetDocument.class,
+            withSettings().extraInterfaces(IBmObject.class, InternalEObject.class));
+        when(((IBmObject)document).bmGetId()).thenReturn(19L);
+        when(((IBmObject)document).bmIsTop()).thenReturn(true);
+        when(((IBmObject)document).bmGetFqn()).thenThrow(new AssertionError("not committed yet")); //$NON-NLS-1$
+        doAnswer(call -> {
+            assertSame(document, info.getSpreadsheetData());
+            return null;
+        }).when(tx).attachTopObject((IBmObject)document, "Sheet.resource"); //$NON-NLS-1$
+
+        var created = SpreadsheetContentTarget.create(info, tx, mock(IDtProject.class), names, FQN,
+            p -> document, SpreadsheetContentTargetTest::absentFile);
+        assertSame(document, created.document());
+        assertEquals("Sheet.resource", created.exportFqn()); //$NON-NLS-1$
+        var order = inOrder(info, names, tx);
+        // The absence probe has its own FQN lookup before the new document exists.
+        order.verify(names).generateExternalPropertyFqn(info,
+            FormPackage.Literals.SPREADSHEET_DOCUMENT_EXT_INFO__SPREADSHEET_DATA);
+        order.verify(info).setSpreadsheetData(document);
+        order.verify(names).generateExternalPropertyFqn(info,
+            FormPackage.Literals.SPREADSHEET_DOCUMENT_EXT_INFO__SPREADSHEET_DATA);
+        order.verify(tx).attachTopObject((IBmObject)document, created.exportFqn());
+        verify((IBmObject)document, never()).bmGetFqn();
+    }
+
+    private static SpreadsheetDocument registeredDocument()
+    {
+        var document = mock(SpreadsheetDocument.class,
+            withSettings().extraInterfaces(IBmObject.class, InternalEObject.class));
+        when(((IBmObject)document).bmGetId()).thenReturn(19L);
+        when(((IBmObject)document).bmIsTop()).thenReturn(true);
+        when(((IBmObject)document).bmGetFqn()).thenReturn("Sheet.resource"); //$NON-NLS-1$
+        return document;
     }
 
     private static org.eclipse.emf.ecore.EObject absentProxy()
@@ -206,13 +246,12 @@ public class SpreadsheetContentTargetTest
         var tx = mock(IBmTransaction.class);
         var names = names(info);
         var file = absentFile();
-        var document = mock(SpreadsheetDocument.class,
-            withSettings().extraInterfaces(IBmObject.class, InternalEObject.class));
+        var document = registeredDocument();
         var project = mock(IDtProject.class);
         assertSame(document, SpreadsheetContentTarget.create(info, tx, project, names, FQN,
-            p -> document, () -> file));
+            p -> document, () -> file).document());
         assertSame(document, SpreadsheetContentTarget.create(info, tx, project, names, FQN,
-            p -> { throw new AssertionError(); }, () -> file));
+            p -> { throw new AssertionError(); }, () -> file).document());
         assertSame(document, info.getSpreadsheetData());
         verify(tx, times(1)).attachTopObject((IBmObject)document, "Sheet.resource"); //$NON-NLS-1$
         verify(document, never()).setTemplateMode(anyBoolean());
@@ -225,13 +264,13 @@ public class SpreadsheetContentTargetTest
         var proxy = absentProxy();
         info.setSpreadsheetData(proxy);
         var tx = mock(IBmTransaction.class);
-        var document = mock(SpreadsheetDocument.class, withSettings().extraInterfaces(IBmObject.class));
+        var document = registeredDocument();
         when(tx.getTopObjectByFqn("Sheet.resource")).thenReturn((IBmObject)document); //$NON-NLS-1$
         assertSame(document, SpreadsheetContentTarget.document(info, tx, names(info), FQN,
             () -> { throw new AssertionError("BM content does not require a file probe"); })); //$NON-NLS-1$
         assertSame(proxy, info.getSpreadsheetData());
         assertSame(document, SpreadsheetContentTarget.create(info, tx, mock(IDtProject.class), names(info), FQN,
-            p -> { throw new AssertionError(); }, () -> null));
+            p -> { throw new AssertionError(); }, () -> null).document());
         info.setSpreadsheetData(null);
         assertSame(document, SpreadsheetContentTarget.document(info, tx, names(info), FQN,
             () -> { throw new AssertionError(); }));

@@ -405,9 +405,9 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
                 EObject content = SpreadsheetContentTarget.contentForm(form, fqn);
                 var info = SpreadsheetContentTarget.attribute(content, target, true);
                 exports.add(SpreadsheetContentTarget.exportFqn(content, fqn));
-                SpreadsheetDocument document = SpreadsheetContentTarget.create(info, tx, project, names, fqn);
-                exports.add(SpreadsheetContentTarget.exportFqn(document, fqn));
-                var result = SpreadsheetTemplateWriter.apply(document, spec, version,
+                var spreadsheet = SpreadsheetContentTarget.create(info, tx, project, names, fqn);
+                exports.add(spreadsheet.exportFqn());
+                var result = SpreadsheetTemplateWriter.apply(spreadsheet.document(), spec, version,
                     SpreadsheetTemplateWriter.projectColors(scope.isExternalObjects() ? null
                         : () -> (Configuration)tx.getTopObjectByFqn("Configuration"), version), languages); //$NON-NLS-1$
                 if (result.hasError()) throw new TemplateWriteException(result.error);

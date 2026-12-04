@@ -31,6 +31,9 @@ public final class SpreadsheetContentTarget
     /** Only this detached identity crosses preparation / read / write transaction boundaries. */
     public record Identity(long formId, FormElementWriter.FormMemberRef member, String fqn) { }
 
+    /** Transaction-local content plus the identity to export after commit. */
+    public record WriteTarget(SpreadsheetDocument document, String exportFqn) { }
+
     public static Identity resolve(MetadataScope scope, String fqn)
     {
         var member = FormElementWriter.parse(fqn);
@@ -158,28 +161,30 @@ public final class SpreadsheetContentTarget
         return contentFqn;
     }
 
-    public static SpreadsheetDocument create(SpreadsheetDocumentExtInfo info, IBmTransaction tx,
+    public static WriteTarget create(SpreadsheetDocumentExtInfo info, IBmTransaction tx,
         IDtProject project, ITopObjectFqnGenerator names, String fqn)
     {
         return create(info, tx, project, names, fqn, SheetFactory::createInteractiveSpreadsheetDocument,
             () -> spreadsheetFile(info, project, fqn));
     }
 
-    static SpreadsheetDocument create(SpreadsheetDocumentExtInfo info, IBmTransaction tx,
+    static WriteTarget create(SpreadsheetDocumentExtInfo info, IBmTransaction tx,
         IDtProject project, ITopObjectFqnGenerator names, String fqn,
         java.util.function.Function<IDtProject, SpreadsheetDocument> factory, Supplier<IFile> fileLookup)
     {
         SpreadsheetDocument existing = document(info, tx, names, fqn, fileLookup);
-        if (existing != null) return existing;
+        if (existing != null) return new WriteTarget(existing, exportFqn(existing, fqn));
         if (project == null || names == null)
             throw Refusals.state("Cannot create SpreadsheetData for '" + fqn //$NON-NLS-1$
                 + "': project/FQN services are unavailable; wait for EDT initialization and retry."); //$NON-NLS-1$
-        String contentFqn = contentFqn(info, names, fqn);
         // Same as OpenMoxelEditorByLinkComponent: interactive document, no templateMode override.
         SpreadsheetDocument document = factory.apply(project);
-        tx.attachTopObject((IBmObject)document, contentFqn);
+        // External properties require reference -> generated FQN -> attach, as in DcsSchemaContent.
         info.setSpreadsheetData(document);
-        return document;
+        String contentFqn = contentFqn(info, names, fqn);
+        tx.attachTopObject((IBmObject)document, contentFqn);
+        // A freshly attached object's bmGetFqn() may assert before commit; carry the generated FQN.
+        return new WriteTarget(document, contentFqn);
     }
 
     /** Every resource must have its own export identity before the transaction commits. */
