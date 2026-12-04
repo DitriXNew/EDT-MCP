@@ -117,6 +117,82 @@ def test_builtin_function_message_renders_doc():
     assert_no_diff("a read tool must not touch the project on disk")
 
 
+# Issue #1009: model out flags are not evidence of output through the caller's argument.
+@e2e_test(tool="get_platform_documentation", kind="read")
+def test_builtin_strfind_input_parameters_have_no_out_annotation():
+    for language, name, string_type, direction_type, number_type in (
+        ("en", "StrFind", "String", "SearchDirection", "Number"),
+        (
+            "ru",
+            "\u0421\u0442\u0440\u041d\u0430\u0439\u0442\u0438",
+            "\u0421\u0442\u0440\u043e\u043a\u0430",
+            "\u041d\u0430\u043f\u0440\u0430\u0432\u043b\u0435\u043d\u0438\u0435\u041f\u043e\u0438\u0441\u043a\u0430",
+            "\u0427\u0438\u0441\u043b\u043e",
+        ),
+    ):
+        r = call("get_platform_documentation",
+                 {"projectName": PROJECT, "typeName": name, "category": "builtin",
+                  "language": language, "responseFormat": "detailed"})
+        assert_ok(r, "StrFind input parameters " + language)
+        assert_contains(r.text, "# " + name, "resolved builtin heading")
+        assert_contains(r.text, "Built-in function", "builtin category")
+        parameters = [line for line in r.text.splitlines() if line.startswith("- `")]
+        assert len(parameters) == 5, "StrFind must document all five parameters: " + r.text
+        assert sum(line.endswith(" (" + string_type + ")") for line in parameters) == 2, r.text
+        assert sum(line.endswith(" (" + number_type + ") - *optional*")
+                   for line in parameters) == 2, r.text
+        assert_contains(r.text, " (" + direction_type + ") - *optional*\n",
+                        "search direction remains typed and optional")
+        assert_contains(r.text, "**Returns:** " + number_type, "the result is returned separately")
+        assert_not_contains(r.text, "*out*", "input parameters must not be labelled as outputs")
+        assert_no_diff("platform documentation must not change the fixture")
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
+def test_value_table_input_parameters_have_no_out_annotation():
+    for language, type_name, methods in (
+        ("en", "ValueTable", (
+            ("Find", "Value", "Columns", "String"),
+            ("FindRows", "FilterParameters", None, None),
+            ("UnloadColumn", "Column", None, None),
+        )),
+        ("ru", "\u0422\u0430\u0431\u043b\u0438\u0446\u0430\u0417\u043d\u0430\u0447\u0435\u043d\u0438\u0439", (
+            (
+                "\u041d\u0430\u0439\u0442\u0438",
+                "\u0417\u043d\u0430\u0447\u0435\u043d\u0438\u0435",
+                "\u041a\u043e\u043b\u043e\u043d\u043a\u0438",
+                "\u0421\u0442\u0440\u043e\u043a\u0430",
+            ),
+            (
+                "\u041d\u0430\u0439\u0442\u0438\u0421\u0442\u0440\u043e\u043a\u0438",
+                "\u041f\u0430\u0440\u0430\u043c\u0435\u0442\u0440\u044b\u041e\u0442\u0431\u043e\u0440\u0430",
+                None,
+                None,
+            ),
+            (
+                "\u0412\u044b\u0433\u0440\u0443\u0437\u0438\u0442\u044c\u041a\u043e\u043b\u043e\u043d\u043a\u0443",
+                "\u041a\u043e\u043b\u043e\u043d\u043a\u0430",
+                None,
+                None,
+            ),
+        )),
+    ):
+        for method, required_param, optional_param, string_type in methods:
+            r = call("get_platform_documentation",
+                     {"projectName": PROJECT, "typeName": type_name, "memberName": method,
+                      "memberType": "method", "language": language, "responseFormat": "detailed"})
+            assert_ok(r, type_name + "." + method)
+            assert_contains(r.text, "### " + method, "resolved method heading")
+            assert_contains(r.text, "**Parameters:**", "detailed parameter list is present")
+            assert_contains(r.text, "- `" + required_param + "`", "required input remains documented")
+            if optional_param is not None:
+                assert_contains(r.text, "- `" + optional_param + "` (" + string_type + ") - *optional*\n",
+                                "optional Columns input keeps its type and optionality")
+            assert_contains(r.text, "**Returns", "return value documentation is preserved")
+            assert_not_contains(r.text, "*out*", "input parameters must not be labelled as outputs")
+            assert_no_diff("platform documentation must not change the fixture")
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # responseFormat contract — concise (default) is leaner than detailed
 # ──────────────────────────────────────────────────────────────────────────────

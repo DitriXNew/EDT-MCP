@@ -1371,11 +1371,8 @@ public class PlatformDocumentationService
         {
             sb.append(" - *optional*"); //$NON-NLS-1$
         }
-        // isOut means parameter is passed by reference (output parameter)
-        if (param.isOut())
-        {
-            sb.append(" - *out*"); //$NON-NLS-1$
-        }
+        // The platform model also marks input-only parameters out=true (#1009).
+        // Do not infer caller-visible output from that flag.
         sb.append("\n"); //$NON-NLS-1$
     }
 
