@@ -336,6 +336,26 @@ def _format_translations(fmt):
             for item in fmt.findall(S + "format/" + V + "item")}
 
 
+def _disk_inherited_format(xml, source):
+    root = ET.fromstring(xml)
+    if source == "document":
+        owner, key = root, "defaultFormatIndex"
+    else:
+        assert source in ("row", "column"), source
+        container = root if source == "row" else root.find(S + "columns")
+        assert container is not None, xml
+        items = container.findall(S + ("rowsItem" if source == "row" else "columnsItem"))
+        owner = next((item.find(S + source) for item in items
+                      if int(item.findtext(S + "index", "0")) == 0), None)
+        key = "formatIndex"
+    assert owner is not None, (source, xml)
+    index = int(owner.findtext(S + key, "0"))
+    formats = root.findall(S + "format")
+    assert 0 < index <= len(formats), (source, index, xml)
+    # The native serializer renumbers the pool; follow the owner's exported reference.
+    return formats[index - 1]
+
+
 def _inherited_format_xml(source):
     columns = ("<columnsItem><index>0</index><column><formatIndex>1</formatIndex></column></columnsItem>"
                if source == "column" else "")
@@ -347,7 +367,8 @@ def _inherited_format_xml(source):
  <languageSettings><currentLanguage>en</currentLanguage><defaultLanguage>en</defaultLanguage>
  <languageInfo><id>en</id><code>English</code><description>English</description></languageInfo></languageSettings>
  <columns><size>2</size>''' + columns + "</columns><rowsItem><index>0</index><row>" + row + '''
- <c><i>0</i><c/></c><c><i>1</i><c/></c></row></rowsItem><height>1</height>
+ <c><i>0</i><c/></c><c><i>1</i><c/></c></row></rowsItem>
+ <rowsItem><index>1</index><row><c><i>0</i><c/></c><c><i>1</i><c/></c></row></rowsItem><height>2</height>
  <format><containsValue>true</containsValue><protection>true</protection><format>
  <v8:item><v8:lang>en</v8:lang><v8:content>N=old</v8:content></v8:item>
  <v8:item><v8:lang>de</v8:lang><v8:content>N=other</v8:content></v8:item>
@@ -366,25 +387,35 @@ def test_inherited_format_patch_keeps_other_translations_on_both_targets():
             file.write_text(_inherited_format_xml(source), encoding="utf-8")
             assert_ok(call("clean_project", {"projectName": PROJECT}), "load inherited " + source + " format")
             wait_for_project_ready()
-            initial = _read(fqn)["cells"][0]
+            initial_cells = _read(fqn)["cells"]
+            initial = initial_cells[0]
             assert initial["format"] == {"en": "N=old", "de": "N=other"}, initial
             assert initial["valueOverrides"]["format"] is False, initial
+            neighbor_address = (1, 0) if source == "column" else (0, 1)
+            neighbor = next(cell for cell in initial_cells
+                            if (cell["row"], cell["col"]) == neighbor_address)
+            assert neighbor["format"] == {"en": "N=old", "de": "N=other"}, neighbor
             _modify(fqn, {"cells": [{"row": 0, "col": 0, "format": {"en": "N=new"}}]})
             xml = read_disk(path)
             own = _disk_format(xml, 0, 0)
             assert _format_translations(own) == {"en": "N=new", "de": "N=other"}, ET.tostring(own)
             for key in ("containsValue", "protection", "valueType"):
                 assert own.find(S + key) is None, ET.tostring(own)
-            inherited = ET.fromstring(xml).findall(S + "format")[0]
+            inherited = _disk_inherited_format(xml, source)
             assert _format_translations(inherited) == {"en": "N=old", "de": "N=other"}, ET.tostring(inherited)
+            assert inherited.findtext(S + "containsValue") == "true", ET.tostring(inherited)
+            assert inherited.findtext(S + "protection") == "true", ET.tostring(inherited)
+            assert inherited.findtext(S + "valueType/" + V + "NumberQualifiers/" + V + "FractionDigits") == "2"
             assert_ok(call("clean_project", {"projectName": PROJECT}), "reload inherited format patch")
             wait_for_project_ready()
             before = tree_snapshot()
-            cell = _read(fqn)["cells"][0]
+            cells = _read(fqn)["cells"]
+            cell = cells[0]
             assert cell["format"] == {"en": "N=new", "de": "N=other"}, cell
             assert cell["containsValue"] is True and cell["protection"] is True, cell
             assert cell["valueType"] == FIXED, cell
             assert cell["valueOverrides"] == dict(containsValue=False, protection=False, valueType=False, format=True)
+            assert next(item for item in cells if (item["row"], item["col"]) == neighbor_address) == neighbor
             assert_tree_unchanged(before, "read inherited format must preserve every file")
 
 
