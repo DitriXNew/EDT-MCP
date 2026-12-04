@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.proxy;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -21,7 +22,8 @@ public class FakeBackendTest
 {
     /**
      * A port of a run that is taken makes another run: what that run bound is stopped, and the EDTs come back started
-     * on adjacent ports. The taken port is made certain: the second EDT of the first run asks for the first one's.
+     * on adjacent ports. The taken port is made certain: the second EDT of the first run asks for the first one's. A
+     * port the next run wants may be taken too, by anything else on the machine, so that run is not always the last.
      */
     @Test
     public void aTakenPortMakesAnotherRunAndStopsWhatThatRunBound() throws Exception
@@ -35,11 +37,15 @@ public class FakeBackendTest
         }, port -> new FakeBackend(secondRuns[0]++ == 0 ? firsts.get(0).getPort() : port, "B")); //$NON-NLS-1$
         try
         {
-            assertEquals(2, firsts.size());
+            assertTrue("the taken port made another run: " + firsts.size(), firsts.size() >= 2); //$NON-NLS-1$
             assertEquals(2, started.size());
+            assertSame(firsts.get(firsts.size() - 1), started.get(0));
             assertEquals(started.get(0).getPort() + 1, started.get(1).getPort());
-            // Stopped, it no longer knows a port: it asked the OS for one.
-            assertThrows(IllegalStateException.class, () -> firsts.get(0).getPort());
+            // Stopped, the first EDT of a run no longer knows a port: it asked the OS for one.
+            for (FakeBackend stopped : firsts.subList(0, firsts.size() - 1))
+            {
+                assertThrows(IllegalStateException.class, stopped::getPort);
+            }
         }
         finally
         {
