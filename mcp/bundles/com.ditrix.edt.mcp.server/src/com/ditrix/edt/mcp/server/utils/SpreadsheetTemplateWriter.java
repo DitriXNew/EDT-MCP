@@ -16,6 +16,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Supplier;
+import java.util.function.Function;
 
 import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.common.util.EMap;
@@ -183,7 +184,8 @@ public final class SpreadsheetTemplateWriter
 
     /** Cell-only format keys (a column / row band entry carries none of them). */
     private static final String[] CELL_ONLY_KEYS = { KEY_TEXT_ORIENTATION, KEY_AUTO_INDENT, KEY_AUTO_MARK_INCOMPLETE,
-        KEY_BORDERS, KEY_BORDER_COLOR, KEY_BACK_COLOR, KEY_TEXT_COLOR };
+        KEY_BORDERS, KEY_BORDER_COLOR, KEY_BACK_COLOR, KEY_TEXT_COLOR,
+        "containsValue", "valueType", "format", "protection" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
     /** Column-only format keys (a cell / row entry carries neither). */
     private static final String[] COLUMN_ONLY_KEYS = { KEY_AUTO_WIDTH_CALCULATION, KEY_WIDTH_WEIGHT_FACTOR };
@@ -191,7 +193,8 @@ public final class SpreadsheetTemplateWriter
     /** Every key a cells entry may carry. */
     private static final String[] CELL_KEYS = { KEY_ROW, KEY_COL, KEY_REPLACE, KEY_TEXT, KEY_PARAMETER, KEY_BOLD,
         KEY_FONT_SIZE, KEY_H_ALIGN, KEY_V_ALIGN, KEY_WRAP, KEY_TEXT_ORIENTATION, KEY_AUTO_INDENT,
-        KEY_AUTO_MARK_INCOMPLETE, KEY_BORDERS, KEY_BORDER_COLOR, KEY_BACK_COLOR, KEY_TEXT_COLOR };
+        KEY_AUTO_MARK_INCOMPLETE, KEY_BORDERS, KEY_BORDER_COLOR, KEY_BACK_COLOR, KEY_TEXT_COLOR,
+        "containsValue", "valueType", "format", "protection" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
     /**
      * Width bounds of a drawn border line - the spinner range of EDT's line dialog
@@ -413,6 +416,15 @@ public final class SpreadsheetTemplateWriter
     public static Result apply(SpreadsheetDocument document, JsonObject spec, Version projectVersion,
         ColorBuilder colors, List<String> languageCodes)
     {
+        return apply(document, spec, projectVersion, colors, languageCodes,
+            value -> MetadataTypeBuilder.build(value, null, null, projectVersion, false,
+                MetadataTypeBuilder.TypeTarget.SPREADSHEET_CELL));
+    }
+
+    /** The type builder is supplied by tests or by the caller's platform version. */
+    public static Result apply(SpreadsheetDocument document, JsonObject spec, Version projectVersion,
+        ColorBuilder colors, List<String> languageCodes, Function<JsonElement, MetadataTypeBuilder.Result> types)
+    {
         if (document == null)
         {
             return Result.failed(ToolResult.error(
@@ -424,6 +436,14 @@ public final class SpreadsheetTemplateWriter
             return Result.failed(ToolResult.error(parsed.error).toJson());
         }
         Plan plan = parsed.plan;
+        TextLanguages textLanguages = textLanguages(document, languageCodes);
+        for (CellPlan cell : plan.cells)
+        {
+            String valueError = cell.values.validateLanguages(textLanguages.codes);
+            if (valueError == null) valueError = cell.values.buildType(types);
+            if (valueError != null)
+                return Result.failed(ToolResult.error(valueError).toJson());
+        }
         // The area names are checked against the document before anything changes, so a refused
         // removal / rename leaves the document untouched like every other refusal.
         String areaError = areaNamesError(document, plan);
@@ -463,7 +483,6 @@ public final class SpreadsheetTemplateWriter
             document.getNamedItems().put(rename[1], item);
         }
 
-        TextLanguages textLanguages = textLanguages(document, languageCodes);
         for (CellPlan cell : plan.cells)
         {
             applyCell(document, cell, textLanguages);
@@ -512,7 +531,7 @@ public final class SpreadsheetTemplateWriter
         }
 
         applyCellContent(cell, plan, textLanguages);
-        applyCellFormat(document, cell, plan, mergeExisting);
+        applyCellFormat(document, cell, plan, mergeExisting, textLanguages.active);
     }
 
     private record TextLanguages(Set<String> codes, String active) { }
@@ -593,7 +612,8 @@ public final class SpreadsheetTemplateWriter
      * Points the cell's {@code formatIndex} at an interned {@link Format} carrying the plan's font /
      * alignment / wrap / fill, preserving omitted features and never mutating a pooled entry in place.
      */
-    private static void applyCellFormat(SpreadsheetDocument document, Cell cell, CellPlan plan, boolean mergeExisting)
+    private static void applyCellFormat(SpreadsheetDocument document, Cell cell, CellPlan plan,
+        boolean mergeExisting, String language)
     {
         Format format = plan.replace ? MoxelFactory.eINSTANCE.createFormat()
             : EcoreUtil.copy(document.getFormats().get(cell.getFormatIndex()));
@@ -614,6 +634,7 @@ public final class SpreadsheetTemplateWriter
             fillType = FillType.TEXT;
         }
         applyCellFormatMembers(format, fontIndex, plan, fillType);
+        plan.values.apply(format, language);
         applyCellBordersAndColors(document, format, plan);
         cell.setFormatIndex(internFormat(document, format));
     }
@@ -1671,7 +1692,16 @@ public final class SpreadsheetTemplateWriter
                 cellColors[i] = color.value;
             }
         }
-        boolean decorated = borders.value != null || cellColors[0] != null || cellColors[1] != null
+        SpreadsheetCellValues.Patch values;
+        try
+        {
+            values = SpreadsheetCellValues.parse(entry, where);
+        }
+        catch (IllegalArgumentException error)
+        {
+            return error.getMessage();
+        }
+        boolean decorated = values.present() || borders.value != null || cellColors[0] != null || cellColors[1] != null
             || cellColors[2] != null;
         if (!has(entry, KEY_TEXT) && !has(entry, KEY_PARAMETER) && !has(entry, KEY_BOLD)
             && !has(entry, KEY_WRAP) && !style.hasAnyStyle() && !decorated
@@ -1679,10 +1709,11 @@ public final class SpreadsheetTemplateWriter
         {
             return ERR_CELL + where + ") needs at least one of 'text', 'parameter', 'bold', " //$NON-NLS-1$
                 + "'fontSize', 'hAlign', 'vAlign', 'wrap', 'textOrientation', 'autoIndent', " //$NON-NLS-1$
-                + "'autoMarkIncomplete', 'borders', 'borderColor', 'backColor' or 'textColor'."; //$NON-NLS-1$
+                + "'autoMarkIncomplete', 'borders', colours, 'containsValue', 'valueType', 'format' or 'protection'."; //$NON-NLS-1$
         }
 
         CellPlan cell = new CellPlan(row.intValue(), col.intValue(), text, parameter, style, entry);
+        cell.values = values;
         cell.borders = borders.value;
         System.arraycopy(cellColors, 0, cell.colors, 0, cellColors.length);
         plan.cells.add(cell);
@@ -2622,6 +2653,7 @@ public final class SpreadsheetTemplateWriter
         final Boolean autoMarkIncomplete;
         /** The border lines to set, or {@code null} when {@code borders} was omitted. */
         BordersPlan borders;
+        SpreadsheetCellValues.Patch values;
         /** {@code borderColor}, {@code backColor}, {@code textColor} - {@code null} when omitted. */
         final ColorPlan[] colors = new ColorPlan[COLOR_KEYS.length];
 

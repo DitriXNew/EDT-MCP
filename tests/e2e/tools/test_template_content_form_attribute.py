@@ -1,0 +1,257 @@
+"""#1092: form SpreadsheetData persistence and value properties on both spreadsheet targets.
+
+Immediate disk assertions precede another MCP call. Reload then proves BM persistence.
+An independently serialized resource exercises the reader without the new writer as its seed.
+"""
+
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+from harness import (
+    call, assert_ok, assert_error, assert_error_quality, assert_no_diff,
+    read_disk, read_fixture_file, tree_snapshot, assert_tree_unchanged,
+    wait_for_project_ready, restore_extension_fixture, E2ECallTimeout,
+    e2e_test, PROJECT, PROJECT_DIR, TESTS_PROJECT, TESTS_PROJECT_REL,
+    SUPPORTED_PROJECT, SUPPORTED_REL, EXT_OBJECTS_PROJECT, EXT_OBJECTS_REL, assert_no_diff_rel,
+)
+
+S = "{http://v8.1c.ru/8.2/data/spreadsheet}"
+V = "{http://v8.1c.ru/8.1/data/core}"
+NUMBER = {"types": [{"kind": "Number", "precision": 15, "scale": 0, "nonNegative": True}]}
+FIXED = {"types": [{"kind": "Number", "precision": 15, "scale": 2, "nonNegative": False}]}
+
+
+def _read_file(path, fixture=None):
+    return read_disk(path) if fixture is None else read_fixture_file(fixture, path)
+
+
+def _seed(form, directory, project=PROJECT, create=True):
+    if create:
+        assert_ok(call("create_metadata", {"projectName": project, "fqn": form}), "seed managed form")
+    attr = form + ".Attribute.Sheet1092"
+    assert_ok(call("create_metadata", {"projectName": project, "fqn": attr}), "seed form attribute")
+    assert_ok(call("modify_metadata", {"projectName": project, "fqn": attr, "properties": [
+        {"name": "valueType", "value": {"types": [{"kind": "SpreadsheetDocument"}]}}]}),
+        "select SpreadsheetDocument and its native ext-info")
+    wait_for_project_ready()
+    return attr, directory + "/Attributes/Sheet1092/ExtInfo/SpreadsheetData.mxlx"
+
+
+def _modify(fqn, payload, project=PROJECT):
+    result = call("template_content", {"method": "modify", "projectName": project,
+                                      "fqn": fqn, "template": payload})
+    assert_ok(result, "author spreadsheet values")
+    assert result.structured["persisted"] is True, result.structured
+    assert result.structured["fqn"] == fqn, result.structured
+    return result
+
+
+def _read(fqn, project=PROJECT, **kwargs):
+    result = call("template_content", dict(method="read", projectName=project, fqn=fqn, **kwargs))
+    assert_ok(result, "inspect spreadsheet values")
+    assert "writtenProjects" not in result.structured and "persisted" not in result.structured, result.structured
+    return result.structured["template"]
+
+
+def _disk_format(xml, row, col):
+    root = ET.fromstring(xml)
+    for item in root.findall(S + "rowsItem"):
+        if int(item.findtext(S + "index", "0")) != row:
+            continue
+        previous = -1
+        for cell in item.findall(S + "row/" + S + "c"):
+            previous = int(cell.findtext(S + "i", str(previous + 1)))
+            if previous == col:
+                index = int(cell.findtext(S + "c/" + S + "f", "0"))
+                assert index > 0, (row, col, xml)
+                return root.findall(S + "format")[index - 1]
+    raise AssertionError("Missing serialized cell (%d,%d): %s" % (row, col, xml))
+
+
+def _assert_number_on_disk(xml, col, scale, sign, protection):
+    fmt = _disk_format(xml, 0, col)
+    assert fmt.findtext(S + "containsValue") == "true", ET.tostring(fmt)
+    assert fmt.findtext(S + "protection") == protection, ET.tostring(fmt)
+    td = fmt.find(S + "valueType")
+    assert td is not None, ET.tostring(fmt)
+    assert td.findtext(V + "Type") == "xs:decimal", ET.tostring(td)
+    q = td.find(V + "NumberQualifiers")
+    assert q is not None, ET.tostring(td)
+    assert q.findtext(V + "Digits") == "15", ET.tostring(q)
+    assert q.findtext(V + "FractionDigits") == str(scale), ET.tostring(q)
+    assert q.findtext(V + "AllowedSign") == sign, ET.tostring(q)
+
+
+def _roundtrip(form, directory, project=PROJECT, fixture=None, create=True):
+    attr, path = _seed(form, directory, project, create)
+    before = tree_snapshot(fixture_rel=fixture)
+    empty = _read(attr, project)
+    assert empty["cells"] == [] and empty["areas"] == [], empty
+    assert_tree_unchanged(before, "reading missing SpreadsheetData must create nothing", fixture_rel=fixture)
+    _modify(attr, {"cells": [
+        {"row": 0, "col": col, "containsValue": True, "valueType": NUMBER,
+         "format": {"en": "N=0", "#": "N=neutral"}, "protection": True} for col in (0, 1)
+    ] + [
+        {"row": 1, "col": 0, "valueType": {"types": [{"kind": "String", "length": 42, "fixed": False}]}},
+        {"row": 1, "col": 1, "valueType": {"types": [{"kind": "Date", "fractions": "Time"}]}},
+        {"row": 2, "col": 0, "valueType": {"types": [{"kind": "Boolean"}]}},
+        {"row": 3, "col": 0, "text": "Control1092"},
+    ], "areas": [{"name": "Sum", "fromRow": 0, "fromCol": 0, "toRow": 0, "toCol": 0},
+                 {"name": "Empty", "fromRow": 10, "fromCol": 10, "toRow": 10, "toCol": 10}],
+       "merges": [{"fromRow": 3, "fromCol": 0, "toRow": 3, "toCol": 1}]}, project)
+    # No MCP call between the mutation and its disk oracle.
+    initial = _read_file(path, fixture)
+    _assert_number_on_disk(initial, 0, 0, "Nonnegative", "true")
+    _assert_number_on_disk(initial, 1, 0, "Nonnegative", "true")
+    _modify(attr, {"cells": [{"row": 0, "col": 0, "valueType": FIXED,
+                             "format": "N=2", "protection": False}]}, project)
+    changed = _read_file(path, fixture)
+    _assert_number_on_disk(changed, 0, 2, "Any", "false")
+    _assert_number_on_disk(changed, 1, 0, "Nonnegative", "true")
+    assert "Control1092" in changed, changed
+    assert len(ET.fromstring(changed).findall(S + "merge")) == 1, changed
+    assert_ok(call("clean_project", {"projectName": project}), "reload authored spreadsheet from disk")
+    wait_for_project_ready()
+    before = tree_snapshot(fixture_rel=fixture)
+    result = _read(attr, project)
+    values = {(cell["row"], cell["col"]): cell for cell in result["cells"]}
+    assert values[0, 0]["valueType"] == FIXED, values
+    assert values[0, 0]["format"] == {"en": "N=2", "#": "N=neutral"}, values
+    assert values[0, 0]["protection"] is False and values[0, 0]["containsValue"] is True, values
+    assert values[0, 1]["valueType"] == NUMBER and values[0, 1]["protection"] is True, values
+    assert values[1, 0]["valueType"] == {"types": [{"kind": "String", "length": 42, "fixed": False}]}, values
+    assert values[1, 1]["valueType"] == {"types": [{"kind": "Date", "fractions": "Time"}]}, values
+    assert values[2, 0]["valueType"] == {"types": [{"kind": "Boolean"}]}, values
+    assert _read(attr, project, areaName="sum")["cells"][0]["valueType"] == FIXED
+    blank = _read(attr, project, areaName="Empty")["cells"]
+    assert len(blank) == 1 and (blank[0]["row"], blank[0]["col"]) == (10, 10), blank
+    assert _read_file(path, fixture) == changed, "read after reload must preserve bytes"
+    assert_tree_unchanged(before, "read and named area inspection must be read-only", fixture_rel=fixture)
+
+
+@e2e_test(tool="template_content", kind="write-metadata")
+def test_owned_form_spreadsheet_values_survive_reload():
+    _roundtrip("Catalog.Catalog.Form.E2ESheet1092", "src/Catalogs/Catalog/Forms/E2ESheet1092")
+
+
+@e2e_test(tool="template_content", kind="write-metadata")
+def test_common_form_spreadsheet_values_survive_reload():
+    _roundtrip("CommonForm.E2ESheet1092", "src/CommonForms/E2ESheet1092")
+
+
+@e2e_test(tool="template_content", kind="write-metadata")
+def test_extension_local_and_adopted_forms_keep_the_base_unchanged():
+    base = tree_snapshot()
+    try:
+        _roundtrip("Catalog.Catalog.Form.E2ESheet1092", "src/Catalogs/Catalog/Forms/E2ESheet1092",
+                   TESTS_PROJECT, TESTS_PROJECT_REL)
+        _roundtrip("Catalog.Catalog.Form.ItemForm", "src/Catalogs/Catalog/Forms/ItemForm",
+                   TESTS_PROJECT, TESTS_PROJECT_REL, create=False)
+        assert_tree_unchanged(base, "extension spreadsheets must not alter base forms")
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture("form spreadsheet failure")
+        raise
+    else:
+        restore_extension_fixture("form spreadsheet success")
+
+
+@e2e_test(tool="template_content", kind="write-metadata")
+def test_reader_loads_independent_resource_and_writer_copies_its_shared_format():
+    attr, path = _seed("Catalog.Catalog.Form.E2EIndependent1092",
+                       "src/Catalogs/Catalog/Forms/E2EIndependent1092")
+    # Independent XML seed: no call to the spreadsheet writer has occurred in this test.
+    xml = '''<?xml version="1.0" encoding="UTF-8"?>
+<document xmlns="http://v8.1c.ru/8.2/data/spreadsheet"
+ xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+ <languageSettings><currentLanguage>en</currentLanguage><defaultLanguage>en</defaultLanguage>
+ <languageInfo><id>en</id><code>English</code><description>English</description></languageInfo></languageSettings>
+ <columns><size>2</size></columns><rowsItem><index>0</index><row>
+ <c><i>0</i><c><f>1</f></c></c><c><i>1</i><c><f>1</f></c></c></row></rowsItem><height>1</height>
+ <format><containsValue>true</containsValue><protection>true</protection><valueType><v8:Type>xs:decimal</v8:Type>
+ <v8:NumberQualifiers><v8:Digits>15</v8:Digits><v8:FractionDigits>0</v8:FractionDigits>
+ <v8:AllowedSign>Nonnegative</v8:AllowedSign></v8:NumberQualifiers></valueType></format></document>'''
+    file = Path(PROJECT_DIR, path)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(xml, encoding="utf-8")
+    assert_ok(call("clean_project", {"projectName": PROJECT}), "load independent SpreadsheetData")
+    wait_for_project_ready()
+    before = tree_snapshot()
+    cells = _read(attr)["cells"]
+    assert [cell["valueType"] for cell in cells] == [NUMBER, NUMBER], cells
+    assert_tree_unchanged(before, "independent resource read must not materialize or rewrite")
+    _modify(attr, {"cells": [{"row": 0, "col": 0, "valueType": FIXED, "protection": False}]})
+    changed = read_disk(path)
+    _assert_number_on_disk(changed, 0, 2, "Any", "false")
+    _assert_number_on_disk(changed, 1, 0, "Nonnegative", "true")
+    assert_ok(call("clean_project", {"projectName": PROJECT}), "reload independent edited spreadsheet")
+    wait_for_project_ready()
+    cells = _read(attr)["cells"]
+    assert [cell["valueType"] for cell in cells] == [FIXED, NUMBER], cells
+
+
+@e2e_test(tool="template_content", kind="write-metadata")
+def test_template_value_keys_use_the_same_contract():
+    fqn = "Catalog.Catalog.Template.E2EValues1092"
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), "seed spreadsheet template")
+    wait_for_project_ready()
+    _modify(fqn, {"cells": [{"row": 0, "col": 0, "containsValue": True, "valueType": FIXED,
+                             "format": "N=2", "protection": False}]})
+    path = "src/Catalogs/Catalog/Templates/E2EValues1092/Template.mxlx"
+    _assert_number_on_disk(read_disk(path), 0, 2, "Any", "false")
+    assert_ok(call("clean_project", {"projectName": PROJECT}), "reload template values")
+    wait_for_project_ready()
+    cell = _read(fqn)["cells"][0]
+    assert cell["valueType"] == FIXED and cell["format"] == {"en": "N=2"}, cell
+    assert cell["containsValue"] is True and cell["protection"] is False, cell
+
+
+@e2e_test(tool="template_content", kind="read")
+def test_invalid_form_targets_are_actionable_and_leave_no_diff():
+    for fqn, advice in (
+        ("CommonForm.Form.Attribute.Missing1092", "get_metadata_details"),
+        ("Catalog.Catalog.Form.ItemForm.Attribute.Object", "modify_metadata"),
+        ("Catalog.Catalog.Form.ItemForm.Field.Code", "top-level form Attribute"),
+        ("Catalog.Catalog.Form.ItemForm.Attribute.Object.Column.X", "top-level form Attribute"),
+    ):
+        for method in ("read", "modify"):
+            args = dict(method=method, projectName=PROJECT, fqn=fqn)
+            if method == "modify":
+                args["template"] = {"cells": [{"row": 0, "col": 0, "containsValue": True}]}
+            error = assert_error(call("template_content", args), "refuse invalid spreadsheet target")
+            assert_error_quality(error, names=[fqn], suggests=[advice])
+    assert_no_diff("invalid form spreadsheet targets must change nothing")
+
+
+@e2e_test(tool="template_content", kind="write-metadata")
+def test_invalid_value_properties_are_atomic():
+    attr, _ = _seed("Catalog.Catalog.Form.E2ERefusal1092", "src/Catalogs/Catalog/Forms/E2ERefusal1092")
+    before = tree_snapshot()
+    for bad in ({"containsValue": "yes"}, {"protection": 1}, {"format": True},
+                {"format": {"unknown1092": "N=2"}}, {"valueType": {"types": [{"kind": "ValueTable"}]}},
+                {"valueType": {"types": [{"kind": "Number", "precision": 15, "scale": 16}]}},
+                {"valueType": {"types": [{"kind": "String", "length": -1}]}},
+                {"valueType": {"types": [{"kind": "Date", "fractions": "Wrong1092"}]}},
+                {"unknown1092": True}):
+        error = assert_error(call("template_content", dict(method="modify", projectName=PROJECT, fqn=attr,
+            template={"cells": [{"row": 0, "col": 0, "text": "must rollback"},
+                                dict(row=0, col=1, **bad)]})), "refuse invalid value properties")
+        qualified = bad.get("valueType", {}).get("types", [{}])[0].get("kind") in ("Number", "String", "Date")
+        assert_error_quality(error, names=["cells[1]"], suggests=["Expected" if qualified else "use"])
+        assert_tree_unchanged(before, "refusal must roll back resource creation and all cells")
+
+
+@e2e_test(tool="template_content", kind="read")
+def test_form_spreadsheet_respects_vendor_lock_and_external_project_scope():
+    fqn = "Catalog.Locked.Form.Any1092.Attribute.Sheet"
+    error = assert_error(call("template_content", dict(method="modify", projectName=SUPPORTED_PROJECT, fqn=fqn,
+        template={"cells": [{"row": 0, "col": 0, "containsValue": True}]})), "vendor lock on form owner")
+    assert_error_quality(error, names=["Locked"], suggests=["support"])
+    assert_no_diff_rel(SUPPORTED_REL, "spreadsheet route must not bypass vendor support")
+    foreign = "Catalog.Catalog.Form.ItemForm.Attribute.Sheet"
+    error = assert_error(call("template_content", dict(method="read", projectName=EXT_OBJECTS_PROJECT, fqn=foreign)),
+                         "external project must not resolve a form in its base configuration")
+    assert_error_quality(error, names=[foreign], suggests=["project"])
+    assert_no_diff_rel(EXT_OBJECTS_REL, "cross-project spreadsheet refusal")
+    assert_no_diff("cross-project spreadsheet refusal must preserve the base")

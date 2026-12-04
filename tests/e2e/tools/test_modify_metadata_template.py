@@ -390,10 +390,21 @@ def test_read_owned_spreadsheet_template_area_and_parameter_round_trip():
     assert "persisted" not in r.structured and "writtenProjects" not in r.structured, r.structured
     r = call("template_content", dict(args, offset=first["nextOffset"]))
     assert_ok(r, "read next page")
+    covered = r.structured["template"]
+    assert covered["cells"][0]["valueAnchor"] == {"row": 0, "col": 0}, covered
+    r = call("template_content", dict(args, offset=covered["nextOffset"]))
+    assert_ok(r, "read parameter coordinate")
     next_page = r.structured["template"]
-    assert next_page["cells"] == [{"row": 1, "col": 0, "type": "parameter",
-                                   "parameter": "ДолжностьРуководителя"}], next_page
-    assert "nextOffset" not in next_page, next_page
+    value = next_page["cells"][0]
+    assert (value["row"], value["col"], value["type"], value["parameter"]) == (
+        1, 0, "parameter", "\u0414\u043e\u043b\u0436\u043d\u043e\u0441\u0442\u044c"
+        "\u0420\u0443\u043a\u043e\u0432\u043e\u0434\u0438\u0442\u0435\u043b\u044f"), next_page
+    assert value["valueType"] == {"types": []} and value["format"] == {}, value
+    r = call("template_content", dict(args, offset=next_page["nextOffset"]))
+    assert_ok(r, "read final empty coordinate")
+    last = r.structured["template"]
+    assert (last["cells"][0]["row"], last["cells"][0]["col"]) == (1, 1), last
+    assert "nextOffset" not in last, last
     assert read_disk(mxlx) == before, "read must not change the template resource"
 
 
