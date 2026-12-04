@@ -104,6 +104,35 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
     }
 
     /**
+     * A call its EDT has when the proxy is marked as stopping ({@link BackendRegistry#stop}) - its thread not
+     * interrupted - and whose EDT then breaks the connection before its answer's headers is the stop's: "outcome
+     * unknown" because the proxy stopped waiting, not a connection to that EDT that broke.
+     */
+    @Test
+    public void aCallWhoseEdtBreaksOffAfterAMarkedStopIsAnsweredWithTheStop() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        int scans = proxy.registry().scanCount();
+        backendOf(backendA).calls = threadsTheStopDoesNotInterrupt();
+        CompletableFuture<HttpResponse<String>> call =
+            client.sendAsync(McpTestClient.toolCallRequest(17, FakeBackend.TOOL_WAIT_FOR_CANCEL, PROJECT_A));
+        Poller.waitUntil("the EDT runs the call", () -> backendA.waitingCalls() == 1); //$NON-NLS-1$
+        int port = backendA.getPort();
+
+        proxy.registry().stop();
+        backendA.stop();
+
+        String body = call.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).body();
+        assertTrue(body, McpTestClient.isToolError(body));
+        McpTestClient.assertOutcomeUnknown(body);
+        assertTrue("it names the EDT that has the call: " + body, body.contains(Backend.label(port))); //$NON-NLS-1$
+        assertTrue("it says why: " + body, body.contains(Backend.PROXY_STOPPED_WAITING)); //$NON-NLS-1$
+        assertFalse("the stop is said, not the connection: " + body, body.contains("connection broke")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("a stop says nothing about the EDT: no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
+    }
+
+    /**
      * A call whose EDT is still answering the handshake before it when the proxy is marked as stopping
      * ({@link BackendRegistry#stop}) - its thread not interrupted - is not sent once that handshake is done: told why
      * and that nothing ran, and the EDT never has it.
@@ -131,6 +160,40 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         assertTrue(body, McpTestClient.isToolError(body));
         McpTestClient.assertNotSent(body, true);
         assertTrue("it says why: " + body, body.contains(Backend.PROXY_STOPPING)); //$NON-NLS-1$
+        assertTrue("the EDT never had it", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+    }
+
+    /**
+     * As above, when the EDT then breaks the connection of that handshake: the failure is the stop's, so the call is
+     * told the stop - not that its EDT stopped responding, nor that the proxy refreshed its list of EDTs, which a
+     * stopping proxy does not do.
+     */
+    @Test
+    public void aCallWhoseHandshakeTheEdtBreaksOffAfterAMarkedStopIsToldTheStop() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        int scans = proxy.registry().scanCount();
+        backendOf(backendA).calls = threadsTheStopDoesNotInterrupt();
+        CompletableFuture<HttpResponse<String>> call;
+        try (FakeBackend.RequestGate handshake = backendA.pauseNextInitialize())
+        {
+            call = client.sendAsync(McpTestClient.toolCallRequest(18, FakeBackend.TOOL_ECHO_PORT, PROJECT_A));
+            assertTrue("the EDT is asked for the session", //$NON-NLS-1$
+                handshake.entered.await(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS));
+
+            proxy.registry().stop();
+            backendA.stop();
+        }
+
+        HttpResponse<String> answer = call.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
+        String body = answer.body();
+        assertEquals("a tool result the agent reads: " + body, 200, answer.statusCode()); //$NON-NLS-1$
+        assertTrue(body, McpTestClient.isToolError(body));
+        McpTestClient.assertNotSent(body, true);
+        assertTrue("it says why: " + body, body.contains(Backend.PROXY_STOPPING)); //$NON-NLS-1$
+        assertFalse("and claims no rescan: " + body, body.contains(McpProxyHandler.RESCANNED)); //$NON-NLS-1$
+        assertEquals("none was made", scans, proxy.registry().scanCount()); //$NON-NLS-1$
         assertTrue("the EDT never had it", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
     }
 
@@ -553,7 +616,13 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
     @Test
     public void aProjectListingAnEdtFailsUnderAfterAMarkedStopAsksNoFurtherEdt() throws Exception
     {
-        assertAListingWhoseEdtFailsAfterAMarkedStop(FakeBackend::holdListings, gate -> gate.held() == 1);
+        int failed = backendA.getPort();
+        String body = assertAListingWhoseEdtFailsAfterAMarkedStop(FakeBackend::holdListings, gate -> gate.held() == 1);
+        // Its listing was sent: named as an interrupted wait for it is (aProjectListingTheProxyStopsUnder...), not
+        // with the connection that broke.
+        assertTrue("the EDT whose listing was awaited is named with the stop: " + body, //$NON-NLS-1$
+            body.contains(Backend.label(failed)) && body.contains(Backend.PROXY_STOPPED_WAITING));
+        assertFalse("not with its own failure: " + body, body.contains("connection broke")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -568,6 +637,42 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
             gate -> aThreadRuns(Backend.class, "readResponse", McpProxyHandler.class, "handleFanOut")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the EDT whose listing broke off is named with the stop: " + body, //$NON-NLS-1$
             body.contains(Backend.label(failed) + ": " + Backend.PROXY_STOPPING)); //$NON-NLS-1$
+    }
+
+    /**
+     * As above, when the EDT breaks off the handshake its listing begins with - the listing not sent yet: it is named
+     * with the stop, as an interrupted handshake is ({@link
+     * #aProjectListingTheProxyStopsUnderBeforeItsFirstEdtAnsweredTheHandshakeNamesEveryEdt}), not with its own failure.
+     */
+    @Test
+    public void aProjectListingWhoseEdtBreaksOffItsHandshakeAfterAMarkedStopNamesItWithTheStop() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        int scans = proxy.registry().scanCount();
+        int failed = backendA.getPort();
+        int listedByB = backendB.listProjectsCount();
+        // EDTs the proxy has no session of its own with yet: the listing of the first begins with that handshake.
+        proxy.registry().installStateForTest(
+            List.of(FakeBackend.handleAt(failed), FakeBackend.handleAt(backendB.getPort())),
+            java.util.Map.of(), java.util.Map.of(), java.util.Map.of());
+        CompletableFuture<HttpResponse<String>> listing;
+        try (FakeBackend.RequestGate handshake = backendA.pauseNextInitialize())
+        {
+            listing = client.sendAsync(McpTestClient.toolCallRequest("19", ProjectRouter.TOOL_LIST_PROJECTS, //$NON-NLS-1$
+                new com.google.gson.JsonObject()));
+            assertTrue("the first EDT is asked", handshake.entered.await(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS)); //$NON-NLS-1$
+            proxy.registry().stop();
+            backendA.stop();
+        }
+
+        String body = listing.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS).body();
+        assertTrue("the EDT whose handshake broke off is named with the stop: " + body, //$NON-NLS-1$
+            body.contains(Backend.label(failed) + ": " + Backend.PROXY_STOPPING)); //$NON-NLS-1$
+        assertTrue("and the one after it: " + body, //$NON-NLS-1$
+            body.contains(Backend.label(backendB.getPort()) + ": " + Backend.PROXY_STOPPING)); //$NON-NLS-1$
+        assertEquals("which was not asked", listedByB, backendB.listProjectsCount()); //$NON-NLS-1$
+        assertEquals("no rescan", scans, proxy.registry().scanCount()); //$NON-NLS-1$
     }
 
     /**

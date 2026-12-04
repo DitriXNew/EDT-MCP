@@ -1237,8 +1237,11 @@ public final class Backend
                 : new OutcomeUnknownException("it did not answer within " + timeoutSeconds + " s", false, cause); //$NON-NLS-1$ //$NON-NLS-2$
         }
 
-        /** The proxy's worker was interrupted while it waited for the answer. */
-        static OutcomeUnknownException interrupted(InterruptedException cause)
+        /**
+         * The proxy stopped while its worker waited for the answer: the worker was interrupted, or the wait failed
+         * once the proxy was marked as stopping ({@link BackendRegistry.StopMark#seen}).
+         */
+        static OutcomeUnknownException stopped(Exception cause)
         {
             return new OutcomeUnknownException(PROXY_STOPPED_WAITING, false, cause);
         }
@@ -1415,13 +1418,18 @@ public final class Backend
         }
         catch (IOException e)
         {
+            if (stopMark.seen(e))
+            {
+                // The proxy stopping, not the EDT failing: the stop's answer - no rescan, and no EDT blamed.
+                throw OutcomeUnknownException.stopped(e);
+            }
             throw OutcomeUnknownException.of(e, requestTimeoutSeconds);
         }
         catch (InterruptedException e)
         {
             // The backend may have the request already. The interrupt stays set for whoever owns this thread.
             Thread.currentThread().interrupt();
-            throw OutcomeUnknownException.interrupted(e);
+            throw OutcomeUnknownException.stopped(e);
         }
     }
 

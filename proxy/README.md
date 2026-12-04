@@ -487,7 +487,9 @@ If a backend fails **before** a call was handed to it (its handshake, the worksp
 a refused connection), the proxy returns an error that names the EDT (`EDT at :<port>`), says what
 failed and whether the proxy refreshed its list of EDTs, that the proxy did not send the call
 (`McpWire.NOT_SENT`), and that [nothing ran](../docs/clients.md#nothing-ran-or-the-outcome-is-unknown)
-(`McpWire.NOTHING_RAN_RETRY_IS_SAFE`). A timeout does not make the proxy rescan. An EDT that refuses the
+(`McpWire.NOTHING_RAN_RETRY_IS_SAFE`). A timeout does not make the proxy rescan. A failure there once the proxy
+is stopping is the stop's: the error says that the proxy is stopping and blames no EDT, and nothing is rescanned.
+An EDT that refuses the
 proxy's own session (`initialize`), at its session limit for one, did not stop responding: the error says
 `EDT at :<port> refused the proxy's session: <the EDT's own words>`, without the advice those words give
 their own client, then `McpWire.NOT_SENT` and `McpWire.NOTHING_RAN_RETRY_IS_SAFE`, and nothing is

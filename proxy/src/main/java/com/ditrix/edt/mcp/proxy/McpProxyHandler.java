@@ -1298,7 +1298,9 @@ public final class McpProxyHandler implements HttpHandler
      * means nothing ran: the error says a retry is safe. A failure after ({@link Backend.OutcomeUnknownException},
      * or the response breaking off) means the outcome is unknown: the error names the EDT and says to check before
      * repeating a write. Either way the registry rescans only as {@link Backend#callsForRescan} says - a broken
-     * connection, not a mere timeout of a busy EDT. Each is in the tool-call error shape for a
+     * connection, not a mere timeout of a busy EDT - and a failure the proxy's stop explains
+     * ({@link BackendRegistry#stopping(Throwable)}) is the stop's: answered as such, with no rescan and no EDT blamed.
+     * Each is in the tool-call error shape for a
      * {@code tools/call}, a plain JSON-RPC error otherwise. Once the relay has begun to write there is one answer
      * and it is under way: nothing replaces it, whichever side fails ({@link #relayLargeResponse}).
      */
@@ -1357,6 +1359,13 @@ public final class McpProxyHandler implements HttpHandler
         catch (IOException e)
         {
             // Before the request was handed to the backend: nothing ran.
+            if (registry.stopping(e))
+            {
+                // The proxy stopping, not the EDT failing: answered as the stop is below - no rescan, and no EDT blamed.
+                answerOnce(call, true, () -> writeBackendFailure(exchange,
+                    notStarted(Backend.PROXY_STOPPING, backend, isToolCall), isToolCall, requestId, call));
+                return;
+            }
             boolean rescan = Backend.callsForRescan(e);
             if (rescan)
             {
@@ -1671,7 +1680,8 @@ public final class McpProxyHandler implements HttpHandler
      * answer, its list was cut, its plugin has no machine list, it refused the proxy's credentials - contributes
      * none and is named in a warning with its reason; one that did not answer its last listing is given the short
      * discovery timeout. The registry is refreshed once when a connection to one of them failed, unless the proxy
-     * stops meanwhile: then the EDTs not asked yet are named as not listed, and nothing is rescanned. The merge is told
+     * stops meanwhile: then the EDT whose failure the stop explains is named with the stop, the EDTs not asked yet as
+     * not listed, and nothing is rescanned. The merge is told
      * whether the CALLING SESSION's client accepts {@code structuredContent}: the proxy answered that handshake
      * itself, so the backends never saw the capability and the gate has to be applied here.
      */
@@ -1719,10 +1729,13 @@ public final class McpProxyHandler implements HttpHandler
             }
             catch (IOException e)
             {
-                warnings.add(missingFromTheAnswer(backend, BackendRegistry.ProjectsUnknown.of(e)));
-                anyBackendFailed |= Backend.callsForRescan(e);
-                // A stop while this EDT's answer was awaited: the EDTs after it are not asked.
+                // A stop while this EDT's answer was awaited: the EDTs after it are not asked, and this one is named
+                // as the stop names it - a listing sent and given up on, as one the proxy stopped waiting for
+                // (Backend#dispatch); any other failure, as not listed.
                 stopping = registry.stopping(e);
+                warnings.add(stopping && !(e instanceof Backend.OutcomeUnknownException) ? notListed(backend)
+                    : missingFromTheAnswer(backend, BackendRegistry.ProjectsUnknown.of(e)));
+                anyBackendFailed |= Backend.callsForRescan(e);
             }
             catch (InterruptedException e)
             {
