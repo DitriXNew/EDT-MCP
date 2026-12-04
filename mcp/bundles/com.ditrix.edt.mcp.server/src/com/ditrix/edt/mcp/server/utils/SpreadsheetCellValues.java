@@ -12,6 +12,7 @@ import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.mcore.util.McoreUtil;
 import com._1c.g5.v8.dt.moxel.Cell;
 import com._1c.g5.v8.dt.moxel.Format;
+import com._1c.g5.v8.dt.moxel.Rect;
 import com._1c.g5.v8.dt.moxel.SpreadsheetDocument;
 import com._1c.g5.v8.dt.moxel.content.ContentFactory;
 import com._1c.g5.v8.dt.moxel.content.LocalString;
@@ -129,7 +130,7 @@ public final class SpreadsheetCellValues
             return null;
         }
 
-        void apply(Format format, String language)
+        void apply(Format format, String language, Format inherited)
         {
             if (contains != null) format.setContainsValue(contains);
             if (protection != null) format.setProtection(protection);
@@ -137,6 +138,8 @@ public final class SpreadsheetCellValues
             if (scalar != null || formats != null)
             {
                 LocalString text = format.getDataFormat();
+                if (text == null && inherited != null && inherited.getDataFormat() != null)
+                    text = EcoreUtil.copy(inherited.getDataFormat());
                 if (text == null) text = ContentFactory.eINSTANCE.createLocalString();
                 if (formats != null) text.getContent().putAll(formats);
                 else
@@ -146,6 +149,24 @@ public final class SpreadsheetCellValues
                 format.setDataFormat(text);
             }
         }
+    }
+
+    record Address(int row, int col) { }
+
+    /** Normalized rectangle and first-merge ownership, shared by the reader and write guard. */
+    static Address anchor(Iterable<Rect> ranges, int row, int col)
+    {
+        for (Rect range : ranges)
+        {
+            if (range == null) continue;
+            long top = Math.min(range.getY(), (long)range.getY() + range.getHeight());
+            long left = Math.min(range.getX(), (long)range.getX() + range.getWidth());
+            long bottom = Math.max(range.getY(), (long)range.getY() + range.getHeight());
+            long right = Math.max(range.getX(), (long)range.getX() + range.getWidth());
+            if (top >= 0 && left >= 0 && top <= row && row <= bottom && left <= col && col <= right)
+                return new Address((int)top, (int)left);
+        }
+        return new Address(row, col);
     }
 
     /** Native precedence: document, column, row, cell. No cells or formats are materialized. */

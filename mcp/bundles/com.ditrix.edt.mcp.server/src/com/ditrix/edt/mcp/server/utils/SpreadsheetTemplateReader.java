@@ -2,6 +2,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -182,6 +183,7 @@ public final class SpreadsheetTemplateReader
 
     private static void readCells(SpreadsheetDocument document, Selection selection, Page page)
     {
+        List<Rect> merges = document.getMerges().stream().map(merge -> merge.getPosition()).toList();
         if (selection != null && "rectangle".equals(selection.range.type)) //$NON-NLS-1$
         {
             Range range = selection.range;
@@ -198,7 +200,7 @@ public final class SpreadsheetTemplateReader
                 int row = (int)(range.fromRow + index / width);
                 int col = (int)(range.fromCol + index % width);
                 Cell cell = cellAt(document, row, col);
-                page.add(() -> projectCell(document, row, col, cell));
+                page.add(() -> projectCell(document, merges, row, col, cell));
                 if (page.more) return;
             }
             return;
@@ -212,14 +214,16 @@ public final class SpreadsheetTemplateReader
                 int colIndex = col.getKey();
                 if (selection != null && !selection.range.containsCol(colIndex)) continue;
                 Cell cell = col.getValue();
+                var address = SpreadsheetCellValues.anchor(merges, rowIndex, colIndex);
+                Cell valueCell = cellAt(document, address.row(), address.col());
                 FillType fill = fillType(document, cell.getFormatIndex());
                 Text text = fill == FillType.PARAMETER ? new Text(null, cell.getParameter())
                     : cellText(cell.getText(), document.getLanguageSettings());
                 if ((text == null || !notEmpty(text.value)) && !notEmpty(cell.getDetailParameter())
                     && !notEmpty(cell.getPictureParameter())
                     && !SpreadsheetCellValues.hasValues(SpreadsheetCellValues.effective(document,
-                        rowIndex, colIndex, cell))) continue;
-                page.add(() -> projectCell(document, rowIndex, colIndex, cell));
+                        address.row(), address.col(), valueCell))) continue;
+                page.add(() -> projectCell(document, merges, rowIndex, colIndex, cell));
                 if (page.more) return;
             }
         }
@@ -231,7 +235,7 @@ public final class SpreadsheetTemplateReader
         return band == null ? null : band.getCells().get(Integer.valueOf(col));
     }
 
-    private static JsonObject projectCell(SpreadsheetDocument document, int row, int col, Cell cell)
+    private static JsonObject projectCell(SpreadsheetDocument document, List<Rect> merges, int row, int col, Cell cell)
     {
         JsonObject data = new JsonObject();
         data.addProperty("row", row); //$NON-NLS-1$
@@ -251,18 +255,9 @@ public final class SpreadsheetTemplateReader
             putParameter(data, "detailParameter", cell.getDetailParameter()); //$NON-NLS-1$
             putParameter(data, "pictureParameter", cell.getPictureParameter()); //$NON-NLS-1$
         }
-        int valueRow = row;
-        int valueCol = col;
-        for (var merge : document.getMerges())
-        {
-            Range range = rectangle(merge.getPosition());
-            if (range != null && range.containsRow(row) && range.containsCol(col))
-            {
-                valueRow = (int)range.fromRow;
-                valueCol = (int)range.fromCol;
-                break;
-            }
-        }
+        var address = SpreadsheetCellValues.anchor(merges, row, col);
+        int valueRow = address.row();
+        int valueCol = address.col();
         Cell anchor = cellAt(document, valueRow, valueCol);
         if (valueRow != row || valueCol != col)
         {

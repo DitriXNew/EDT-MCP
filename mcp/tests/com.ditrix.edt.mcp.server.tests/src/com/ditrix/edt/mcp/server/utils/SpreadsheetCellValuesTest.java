@@ -354,4 +354,192 @@ public class SpreadsheetCellValuesTest
         } while (seen < 100);
         assertEquals(60, seen);
     }
+
+    private static Format inheritedValues(SpreadsheetDocument doc, String source)
+    {
+        Format inherited = F.createFormat();
+        inherited.setContainsValue(true);
+        inherited.setProtection(true);
+        inherited.setValueType(build(json("{\"types\":[{\"kind\":\"Number\",\"precision\":15,\"scale\":2}]}")) //$NON-NLS-1$
+            .typeDescription);
+        var text = com._1c.g5.v8.dt.moxel.content.ContentFactory.eINSTANCE.createLocalString();
+        text.getContent().put("en", "N=old"); //$NON-NLS-1$ //$NON-NLS-2$
+        text.getContent().put("de", "N=other"); //$NON-NLS-1$ //$NON-NLS-2$
+        inherited.setDataFormat(text);
+        doc.getFormats().add(inherited);
+        int index = doc.getFormats().size() - 1;
+        switch (source)
+        {
+            case "document" -> doc.setDefaultFormatIndex(index); //$NON-NLS-1$
+            case "row" -> doc.getRows().get(Integer.valueOf(0)).setFormatIndex(index); //$NON-NLS-1$
+            case "column", "rowColumn" -> { //$NON-NLS-1$ //$NON-NLS-2$
+                var columns = doc.getColumns();
+                if (source.equals("rowColumn")) //$NON-NLS-1$
+                {
+                    columns = F.createColumns();
+                    doc.getRows().get(Integer.valueOf(0)).setColumns(columns);
+                }
+                var column = F.createColumn();
+                column.setFormatIndex(index);
+                columns.getColumns().put(0, column);
+            }
+            default -> throw new AssertionError(source);
+        }
+        return inherited;
+    }
+
+    @Test
+    public void formatPatchesPreserveInheritedTranslationsWithoutMaterializingOtherValueOverrides()
+    {
+        for (String source : List.of("document", "column", "row", "rowColumn")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            for (String patch : List.of("{\"en\":\"N=new\"}", "\"N=new\"", "{\"en\":\"\"}", "{}")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            {
+                var doc = F.createSpreadsheetDocument();
+                assertNull(apply(doc, "{\"cells\":[{\"row\":0,\"col\":0,\"text\":\"x\"}]}").error); //$NON-NLS-1$
+                Format inherited = inheritedValues(doc, source);
+                var before = EcoreUtil.copy(inherited);
+                assertNull(apply(doc, "{\"cells\":[{\"row\":0,\"col\":0,\"format\":" + patch + "}]}").error); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(source, EcoreUtil.equals(before, inherited));
+                assertNotSame(inherited.getDataFormat(), format(doc, 0).getDataFormat());
+                var value = cell(doc, 0);
+                var expected = json("{\"en\":\"N=old\",\"de\":\"N=other\"}"); //$NON-NLS-1$
+                expected.addProperty("en", patch.equals("{}") ? "N=old" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    : patch.contains("N=new") ? "N=new" : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                assertEquals(expected, value.get("format")); //$NON-NLS-1$
+                assertTrue(value.get("containsValue").getAsBoolean()); //$NON-NLS-1$
+                assertTrue(value.get("protection").getAsBoolean()); //$NON-NLS-1$
+                assertEquals(2, value.getAsJsonObject("valueType").getAsJsonArray("types") //$NON-NLS-1$ //$NON-NLS-2$
+                    .get(0).getAsJsonObject().get("scale").getAsInt()); //$NON-NLS-1$
+                assertEquals(json("{\"containsValue\":false,\"protection\":false,\"valueType\":false,\"format\":true}"), //$NON-NLS-1$
+                    value.get("valueOverrides")); //$NON-NLS-1$
+            }
+        }
+    }
+
+    @Test
+    public void replaceDoesNotSeedInheritedTranslationsAndOmittedValuesResumeInheritance()
+    {
+        for (String source : List.of("document", "column", "row", "rowColumn")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            var doc = F.createSpreadsheetDocument();
+            assertNull(apply(doc, "{\"cells\":[{\"row\":0,\"col\":0,\"text\":\"x\"}]}").error); //$NON-NLS-1$
+            Format inherited = inheritedValues(doc, source);
+            var before = EcoreUtil.copy(inherited);
+            assertNull(apply(doc, """
+                {"cells":[{"row":0,"col":0,"replace":true,"format":{"en":"N=new"}}]}
+                """).error);
+            assertEquals(json("{\"en\":\"N=new\"}"), cell(doc, 0).get("format")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertNull(apply(doc, "{\"cells\":[{\"row\":0,\"col\":0,\"format\":\"N=next\"}]}").error); //$NON-NLS-1$
+            assertEquals(json("{\"en\":\"N=next\"}"), cell(doc, 0).get("format")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertNull(apply(doc, "{\"cells\":[{\"row\":0,\"col\":0,\"replace\":true}]}").error); //$NON-NLS-1$
+            var value = cell(doc, 0);
+            assertEquals(json("{\"en\":\"N=old\",\"de\":\"N=other\"}"), value.get("format")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(value.get("containsValue").getAsBoolean()); //$NON-NLS-1$
+            assertTrue(value.get("protection").getAsBoolean()); //$NON-NLS-1$
+            assertEquals(1, value.getAsJsonObject("valueType").getAsJsonArray("types").size()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(json("{\"containsValue\":false,\"protection\":false,\"valueType\":false,\"format\":false}"), //$NON-NLS-1$
+                value.get("valueOverrides")); //$NON-NLS-1$
+            assertTrue(EcoreUtil.equals(before, inherited));
+        }
+    }
+
+    private static final String MERGE =
+        "{\"fromRow\":0,\"fromCol\":0,\"toRow\":1,\"toCol\":1}"; //$NON-NLS-1$
+
+    private static final String VALUE_SEED = """
+        {"cells":[{"row":0,"col":0,"containsValue":true,"protection":true,"format":{"en":"N=old","de":"N=other"},
+          "valueType":{"types":[{"kind":"Number","precision":15,"scale":2}]}},
+          {"row":0,"col":1,"bold":true}]}
+        """;
+
+    @Test
+    public void coveredValueKeysAndReplaceAreRefusedAtomicallyForExistingAndProposedMerges()
+    {
+        for (String patch : List.of("\"containsValue\":false", "\"protection\":false", "\"format\":\"N=new\"", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "\"valueType\":{\"types\":[{\"kind\":\"Boolean\"}]}", "\"replace\":true")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            for (boolean existing : new boolean[] {true, false})
+            {
+                var doc = F.createSpreadsheetDocument();
+                assertNull(apply(doc, VALUE_SEED).error);
+                if (existing) assertNull(apply(doc, "{\"merges\":[" + MERGE + "]}").error); //$NON-NLS-1$ //$NON-NLS-2$
+                var before = EcoreUtil.copy(doc);
+                String raw = "{\"cells\":[{\"row\":2,\"col\":2,\"text\":\"must rollback\"}," //$NON-NLS-1$
+                    + "{\"row\":1,\"col\":1," + patch + "}]" //$NON-NLS-1$ //$NON-NLS-2$
+                    + (existing ? "}" : ",\"merges\":[" + MERGE + "]}"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                String error = apply(doc, raw).error;
+                assertNotNull(raw, error);
+                assertTrue(error, error.contains("cells[1] at row 1, col 1")); //$NON-NLS-1$
+                assertTrue(error, error.contains("use its anchor at row 0, col 0")); //$NON-NLS-1$
+                assertTrue(EcoreUtil.equals(before, doc));
+            }
+        }
+    }
+
+    @Test
+    public void anchorPatchesRoundTripAllValueKeysAndCoveredTextAndStylesKeepTheirCoordinates()
+    {
+        var doc = F.createSpreadsheetDocument();
+        assertNull(apply(doc, VALUE_SEED).error);
+        assertNull(apply(doc, "{\"merges\":[" + MERGE + "]}").error); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(apply(doc, """
+            {"cells":[{"row":0,"col":0,"containsValue":false,"protection":false,
+              "valueType":{"types":[{"kind":"Boolean"}]},"format":{"en":"N=new"}},
+              {"row":0,"col":1,"text":"covered","bold":false}]}
+            """).error);
+        var anchor = cell(doc, 0);
+        var covered = cell(doc, 1);
+        for (String key : List.of("containsValue", "protection", "valueType", "format", "valueOverrides")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            assertEquals(key, anchor.get(key), covered.get(key));
+        assertFalse(anchor.get("containsValue").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(anchor.get("protection").getAsBoolean()); //$NON-NLS-1$
+        assertEquals(json("{\"types\":[{\"kind\":\"Boolean\"}]}"), anchor.get("valueType")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(json("{\"en\":\"N=new\",\"de\":\"N=other\"}"), anchor.get("format")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("covered", covered.get("text").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(anchor.has("text")); //$NON-NLS-1$
+        assertTrue(format(doc, 1).isSetFont());
+        assertFalse(format(doc, 0).isSetFont());
+        assertFalse(SpreadsheetCellValues.hasValues(format(doc, 1)));
+    }
+
+    @Test
+    public void sparseReaderFiltersByTheSameValueAnchorItProjects()
+    {
+        var doc = F.createSpreadsheetDocument();
+        assertNull(apply(doc, VALUE_SEED).error);
+        assertNull(apply(doc, "{\"merges\":[" + MERGE + "]}").error); //$NON-NLS-1$ //$NON-NLS-2$
+        var before = EcoreUtil.copy(doc);
+        assertEquals(2, SpreadsheetTemplateReader.read(doc, null, 0, 20).getAsJsonArray("cells").size()); //$NON-NLS-1$
+        assertEquals(cell(doc, 0).get("valueType"), cell(doc, 1).get("valueType")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(EcoreUtil.equals(before, doc));
+        // A hidden covered override must not make an otherwise empty merged value appear.
+        doc.getRows().get(Integer.valueOf(0)).getCells().get(Integer.valueOf(1)).setFormatIndex(
+            doc.getRows().get(Integer.valueOf(0)).getCells().get(Integer.valueOf(0)).getFormatIndex());
+        doc.getRows().get(Integer.valueOf(0)).getCells().get(Integer.valueOf(0)).setFormatIndex(0);
+        before = EcoreUtil.copy(doc);
+        assertEquals(0, SpreadsheetTemplateReader.read(doc, null, 0, 20).getAsJsonArray("cells").size()); //$NON-NLS-1$
+        assertTrue(EcoreUtil.equals(before, doc));
+    }
+
+    @Test
+    public void unmergeThenPatchUsesFreedCoordinateButRemergeRefusesHiddenValueWrite()
+    {
+        var doc = F.createSpreadsheetDocument();
+        assertNull(apply(doc, VALUE_SEED).error);
+        assertNull(apply(doc, "{\"merges\":[" + MERGE + "]}").error); //$NON-NLS-1$ //$NON-NLS-2$
+        var before = EcoreUtil.copy(doc);
+        String patch = "\"cells\":[{\"row\":0,\"col\":1,\"containsValue\":false,\"protection\":false," //$NON-NLS-1$
+            + "\"valueType\":{\"types\":[{\"kind\":\"Boolean\"}]},\"format\":{\"en\":\"N=new\"}}]"; //$NON-NLS-1$
+        assertNotNull(apply(doc, "{\"unmerges\":[" + MERGE + "],\"merges\":[" + MERGE + "]," + patch + "}").error); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertTrue(EcoreUtil.equals(before, doc));
+        assertNull(apply(doc, "{\"unmerges\":[" + MERGE + "]," + patch + "}").error); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertFalse(cell(doc, 1).has("valueAnchor")); //$NON-NLS-1$
+        assertFalse(cell(doc, 1).get("containsValue").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(cell(doc, 1).get("protection").getAsBoolean()); //$NON-NLS-1$
+        assertEquals(json("{\"types\":[{\"kind\":\"Boolean\"}]}"), cell(doc, 1).get("valueType")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(json("{\"en\":\"N=new\",\"de\":\"N=other\"}"), cell(doc, 1).get("format")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(cell(doc, 0).get("containsValue").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(cell(doc, 0).get("protection").getAsBoolean()); //$NON-NLS-1$
+    }
 }

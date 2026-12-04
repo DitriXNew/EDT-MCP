@@ -320,3 +320,119 @@ def test_form_spreadsheet_respects_vendor_lock_and_external_project_scope():
     assert_error_quality(error, names=[foreign], suggests=["project"])
     assert_no_diff_rel(EXT_OBJECTS_REL, "cross-project spreadsheet refusal")
     assert_no_diff("cross-project spreadsheet refusal must preserve the base")
+
+
+def _ownership_targets(suffix):
+    attr, path = _seed("CommonForm.E2EOwnership" + suffix, "src/CommonForms/E2EOwnership" + suffix)
+    template = "Catalog.Catalog.Template.E2EOwnership" + suffix
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": template}), "seed ownership template")
+    wait_for_project_ready()
+    return ((attr, path), (template, "src/Catalogs/Catalog/Templates/E2EOwnership" + suffix + "/Template.mxlx"))
+
+
+def _format_translations(fmt):
+    return {item.findtext(V + "lang"): item.findtext(V + "content", "")
+            for item in fmt.findall(S + "dataFormat/" + V + "item")}
+
+
+def _inherited_format_xml(source):
+    columns = ("<columnsItem><index>0</index><column><formatIndex>1</formatIndex></column></columnsItem>"
+               if source == "column" else "")
+    row = "<formatIndex>1</formatIndex>" if source == "row" else ""
+    default = "<defaultFormatIndex>1</defaultFormatIndex>" if source == "document" else ""
+    return ('''<?xml version="1.0" encoding="UTF-8"?>
+<document xmlns="http://v8.1c.ru/8.2/data/spreadsheet"
+ xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+ <languageSettings><currentLanguage>en</currentLanguage><defaultLanguage>en</defaultLanguage>
+ <languageInfo><id>en</id><code>English</code><description>English</description></languageInfo></languageSettings>
+ <columns><size>2</size>''' + columns + "</columns><rowsItem><index>0</index><row>" + row + '''
+ <c><i>0</i><c/></c><c><i>1</i><c/></c></row></rowsItem><height>1</height>
+ <format><containsValue>true</containsValue><protection>true</protection><dataFormat>
+ <v8:item><v8:lang>en</v8:lang><v8:content>N=old</v8:content></v8:item>
+ <v8:item><v8:lang>de</v8:lang><v8:content>N=other</v8:content></v8:item>
+ </dataFormat><valueType><v8:Type>xs:decimal</v8:Type>
+ <v8:NumberQualifiers><v8:Digits>15</v8:Digits><v8:FractionDigits>2</v8:FractionDigits>
+ <v8:AllowedSign>Any</v8:AllowedSign></v8:NumberQualifiers></valueType></format>''' + default + "</document>")
+
+
+@e2e_test(tool="template_content", kind="write-metadata")
+def test_inherited_format_patch_keeps_other_translations_on_both_targets():
+    for fqn, path in _ownership_targets("Inheritance1092"):
+        for source in ("document", "column", "row"):
+            # Import an independent native-format resource: the writer cannot seed its own oracle.
+            file = Path(PROJECT_DIR, path)
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(_inherited_format_xml(source), encoding="utf-8")
+            assert_ok(call("clean_project", {"projectName": PROJECT}), "load inherited " + source + " format")
+            wait_for_project_ready()
+            initial = _read(fqn)["cells"][0]
+            assert initial["format"] == {"en": "N=old", "de": "N=other"}, initial
+            assert initial["valueOverrides"]["format"] is False, initial
+            _modify(fqn, {"cells": [{"row": 0, "col": 0, "format": {"en": "N=new"}}]})
+            xml = read_disk(path)
+            own = _disk_format(xml, 0, 0)
+            assert _format_translations(own) == {"en": "N=new", "de": "N=other"}, ET.tostring(own)
+            for key in ("containsValue", "protection", "valueType"):
+                assert own.find(S + key) is None, ET.tostring(own)
+            inherited = ET.fromstring(xml).findall(S + "format")[0]
+            assert _format_translations(inherited) == {"en": "N=old", "de": "N=other"}, ET.tostring(inherited)
+            assert_ok(call("clean_project", {"projectName": PROJECT}), "reload inherited format patch")
+            wait_for_project_ready()
+            before = tree_snapshot()
+            cell = _read(fqn)["cells"][0]
+            assert cell["format"] == {"en": "N=new", "de": "N=other"}, cell
+            assert cell["containsValue"] is True and cell["protection"] is True, cell
+            assert cell["valueType"] == FIXED, cell
+            assert cell["valueOverrides"] == dict(containsValue=False, protection=False, valueType=False, format=True)
+            assert_tree_unchanged(before, "read inherited format must preserve every file")
+
+
+@e2e_test(tool="template_content", kind="write-metadata")
+def test_covered_value_patches_refuse_then_anchor_and_unmerge_roundtrip_on_both_targets():
+    region = dict(fromRow=0, fromCol=0, toRow=0, toCol=1)
+    for fqn, path in _ownership_targets("Merge1092"):
+        _modify(fqn, {"cells": [{"row": 0, "col": 0, "containsValue": True,
+                                 "valueType": NUMBER, "protection": True, "format": {"en": "N=0"}},
+                                {"row": 0, "col": 1, "text": "covered1092"}], "merges": [region]})
+        xml = read_disk(path)
+        _assert_number_on_disk(xml, 0, 0, "Nonnegative", "true")
+        assert len(ET.fromstring(xml).findall(S + "merge")) == 1, xml
+        model_before = _read(fqn)["cells"]
+        before = tree_snapshot()
+        for patch in ({"containsValue": False}, {"valueType": FIXED}, {"format": "N=2"},
+                      {"protection": False}, {"replace": True}):
+            error = assert_error(call("template_content", dict(method="modify", projectName=PROJECT, fqn=fqn,
+                template={"cells": [{"row": 1, "col": 0, "text": "must rollback"},
+                                    dict(row=0, col=1, **patch)]})), "refuse hidden covered value write")
+            assert_error_quality(error, names=["cells[1]", "row 0, col 1"], suggests=["anchor at row 0, col 0"])
+            assert_tree_unchanged(before, "covered value refusal must preserve every file")
+        assert _read(fqn)["cells"] == model_before, "covered refusal must preserve the model"
+        _modify(fqn, {"cells": [{"row": 0, "col": 0, "valueType": FIXED, "protection": False,
+                                 "containsValue": True, "format": "N=2"}]})
+        xml = read_disk(path)
+        _assert_number_on_disk(xml, 0, 2, "Any", "false")
+        assert _format_translations(_disk_format(xml, 0, 0)) == {"en": "N=2"}, xml
+        assert_ok(call("clean_project", {"projectName": PROJECT}), "reload anchor patch")
+        wait_for_project_ready()
+        cells = _read(fqn)["cells"]
+        assert len(cells) == 2, cells
+        for key in ("containsValue", "valueType", "format", "protection", "valueOverrides"):
+            assert cells[0][key] == cells[1][key], cells
+        assert cells[1]["valueAnchor"] == {"row": 0, "col": 0}, cells
+        assert cells[0]["valueType"] == FIXED and cells[0]["protection"] is False, cells
+        assert cells[1]["text"] == "covered1092", cells
+        _modify(fqn, {"unmerges": [region], "cells": [{"row": 0, "col": 1, "containsValue": True,
+                    "valueType": NUMBER, "protection": True, "format": "N=0"}]})
+        xml = read_disk(path)
+        assert ET.fromstring(xml).findall(S + "merge") == [], xml
+        _assert_number_on_disk(xml, 0, 2, "Any", "false")
+        _assert_number_on_disk(xml, 1, 0, "Nonnegative", "true")
+        assert_ok(call("clean_project", {"projectName": PROJECT}), "reload freed coordinate patch")
+        wait_for_project_ready()
+        before = tree_snapshot()
+        cells = _read(fqn)["cells"]
+        assert cells[0]["valueType"] == FIXED and cells[1]["valueType"] == NUMBER, cells
+        assert cells[0]["protection"] is False and cells[1]["protection"] is True, cells
+        assert cells[0]["format"] == {"en": "N=2"} and cells[1]["format"] == {"en": "N=0"}, cells
+        assert "valueAnchor" not in cells[1] and cells[1]["text"] == "covered1092", cells
+        assert_tree_unchanged(before, "reading anchor and freed values must preserve every file")

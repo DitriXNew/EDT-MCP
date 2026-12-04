@@ -451,6 +451,10 @@ public final class SpreadsheetTemplateWriter
         {
             areaError = unmergeSizeError(document, plan);
         }
+        if (areaError == null)
+        {
+            areaError = valueCellsError(document, plan);
+        }
         if (areaError != null)
         {
             return Result.failed(ToolResult.error(areaError).toJson());
@@ -506,6 +510,28 @@ public final class SpreadsheetTemplateWriter
         applyGridExtent(document, plan);
 
         return Result.ok(plan, unmerged);
+    }
+
+    /** Validate against the layout after removals and additions, before mutating any part of the plan. */
+    private static String valueCellsError(SpreadsheetDocument document, Plan plan)
+    {
+        var removed = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Merge, Boolean>());
+        for (MergePlan unmerge : plan.unmerges) removed.addAll(touchingMerges(document, unmerge));
+        List<Rect> ranges = new ArrayList<>();
+        for (Merge merge : document.getMerges())
+            if (!removed.contains(merge)) ranges.add(merge.getPosition());
+        for (MergePlan merge : plan.merges)
+            ranges.add(rect(merge.fromRow, merge.fromCol, merge.toRow, merge.toCol));
+        for (CellPlan cell : plan.cells)
+        {
+            if (!cell.values.present() && !cell.replace) continue;
+            var anchor = SpreadsheetCellValues.anchor(ranges, cell.row, cell.col);
+            if (anchor.row() != cell.row || anchor.col() != cell.col)
+                return cell.values.where + " at row " + cell.row + ", col " + cell.col //$NON-NLS-1$ //$NON-NLS-2$
+                    + " is covered by a merge; use its anchor at row " + anchor.row() + ", col " + anchor.col() //$NON-NLS-1$ //$NON-NLS-2$
+                    + " for containsValue, valueType, format, protection or replace:true, or unmerge it first."; //$NON-NLS-1$
+        }
+        return null;
     }
 
     // ---- model mutation (typed moxel API) -----------------------------------------------------
@@ -634,7 +660,10 @@ public final class SpreadsheetTemplateWriter
             fillType = FillType.TEXT;
         }
         applyCellFormatMembers(format, fontIndex, plan, fillType);
-        plan.values.apply(format, language);
+        Format inherited = !plan.replace && format.getDataFormat() == null
+            && (plan.values.scalar != null || plan.values.formats != null)
+            ? SpreadsheetCellValues.effective(document, plan.row, plan.col, cell) : null;
+        plan.values.apply(format, language, inherited);
         applyCellBordersAndColors(document, format, plan);
         cell.setFormatIndex(internFormat(document, format));
     }
