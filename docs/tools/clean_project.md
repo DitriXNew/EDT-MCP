@@ -25,7 +25,7 @@ Save unsaved model edits first: clean discards them. If an earlier clean is stil
 - `projectName` - the project to clean. **Omit to clean every EDT project** in the workspace.
 - `timeout` - clean-build limit per project, in seconds (default 120, clamped to 10..3600).
   All builds, restart waits, recovery and derived data also share one call budget: `timeout` plus 180 seconds,
-  counted from before listener registration. Each phase receives only the remaining time; adding dependents
+  counted from before project resolution. Each phase receives only the remaining time; adding dependents
   does not multiply this budget. Configure the default in Preferences > MCP Server > Tools > `clean_project`.
 
 ## What you get
@@ -36,16 +36,17 @@ and reports `Clean and revalidation completed.`
 
 One subtlety about the restart wait: STOPPED/STARTED listeners are registered before CLEAN_BUILD.
 Each wait outcome is retained, but the final verdict uses fresh context-start and pending-restart observations.
-A missed event with a confirmed started context and no pending restart can still succeed. A context that merely
-retains an old STARTED state while a restart request/job is pending cannot.
+Completion requires a 2-second quiet window covering EDT's restart-request debounce. Missed events can still
+succeed with fresh started/idle observations, unless a restart job failed: then an observed STOPPED -> STARTED
+transition is required. An old STARTED context plus COMPUTED derived data cannot erase a failed restart.
 
 A clean build that times out fails and requests cancellation; EDT may continue working. If it was still queued
 and never started, the error says that nothing was cleaned. Earlier projects may already have been cleaned.
 
 ## Incomplete restart and derived data
-After CLEAN_BUILD has returned, any unconfirmed target or dependent produces `success:false`,
-`phase:lifecycleRestart`, `cleanBuildCompleted:true`, and `mutationOutcomeUnknown:true`. The tool does not claim
-that a metadata transaction committed, that EDT cancelled its restart, or that nothing changed.
+Once all CLEAN_BUILD calls return, every verification error retains `cleanBuildCompleted:true`, `projectsCleaned`
+and `projects`, including unexpected platform exceptions. Any unconfirmed target or dependent produces `success:false`,
+`phase:lifecycleRestart`, `cleanBuildCompleted:true`, and `mutationOutcomeUnknown:true`. This does not claim a committed metadata transaction, cancelled restart, or unchanged model.
 
 - `notRestarted`: projects whose restart is unconfirmed (including pending or unobservable states).
 - `restartStates`: each incomplete project with `contextStarted` and `restartPending` booleans, or `unknown`.
@@ -60,23 +61,26 @@ active BM transaction count; the tool never infers those from a timeout.
 For derived data, `COMPUTED` alone confirms completion. `PENDING` at the deadline and `UNOBSERVABLE` (missing
 service, failed probe, interrupted wait) both fail with `phase:derivedData`, `mutationOutcomeUnknown:true`, and
 per-project outcomes in `derivedData`. Unsettled dependents are also named in `dependentsStillBuilding`.
-The shared bounded wait keeps ownership of an outstanding platform worker after timeout.
-This replaces #349's logged-only policy: expiry without a job failure is no longer evidence of success.
+Platform calls (resolution, registration, snapshots, queue/job checks, DD and listener removal) are bounded.
+A timed-out probe retains its worker slot across calls; listener cleanup follows when it returns. Missing time
+or an outstanding probe means unknown, never completion. Expiry without a job failure no longer succeeds (#349's logged-only policy).
 
 ## Restart failures and recovery
 Only an observed failed platform restart with no pending or unobservable request/job permits one bounded
 recovery pass for stopped, open, existing dependents. It never recovery-starts the target. Recovery uses only
 the remaining call budget, capped by `timeout`; it does not start another CLEAN_IMPORT over an active EDT job.
 A process-wide lock serializes recovery calls and stays held while a timed-out platform start still runs.
-Admission rechecks existence, open/started state and the request queue before jobs for every candidate.
+Before each candidate start, admission rechecks existence/open/started state and queue-before-jobs ownership
+across the whole scope: targets, dependents and their bases. Recovery must also finish a quiet window.
 
-EDT can still schedule a new restart after those checks; this is not a global platform lock. Final snapshots
-and derived-data checks must confirm completion even after recovery. `recovered` names candidates observed
-started afterwards, including late starts by EDT. Unconfirmed recovery is an error. Do not repeat clean;
-wait or restart EDT. Use `list_projects` for available state; it does not expose the context phase.
+EDT can schedule a restart after admission; no global platform lock is held. Final snapshots and DD must confirm
+completion. `recovered` names candidates observed started afterwards, including late EDT starts. Unconfirmed
+recovery is an error. Do not repeat clean; wait or restart EDT. `list_projects` does not expose context phase.
 
 ## Notes
 - A building project is refused; wait before retrying. Missing/closed project errors name the requested value.
+- A named plain Eclipse project is cleaned; EDT lifecycle/DD are inapplicable and the message says so.
+  Missing services or unreadable natures do not prove a project is plain.
 - A named BM-model project that EDT has never STARTED (no DtProject) is refused. Clean-all skips such projects, names
   them in the message; they are left out of `projectsCleaned`.
 - Read results with `get_problem_summary` or `get_project_errors`. This rebuild changes workspace state,
