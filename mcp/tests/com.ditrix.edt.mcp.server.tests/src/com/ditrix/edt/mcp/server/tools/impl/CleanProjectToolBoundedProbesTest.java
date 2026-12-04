@@ -145,7 +145,7 @@ public class CleanProjectToolBoundedProbesTest
                 assertTrue("late setup/read must release its listeners", cleaned.await(2, TimeUnit.SECONDS));
                 if (!blocked.equals("dependents") && !blocked.equals("watch"))
                 {
-                    verify(waiter, timeout(1_000).atLeastOnce()).cleanup();
+                    verify(waiter, atLeastOnce()).cleanup(); // cleaned.await above already waited for it
                 }
             }
         }
