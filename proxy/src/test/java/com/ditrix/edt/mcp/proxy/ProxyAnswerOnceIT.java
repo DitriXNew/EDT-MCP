@@ -16,7 +16,10 @@ import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.logging.Handler;
 import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import org.junit.After;
 import org.junit.Before;
@@ -202,6 +205,67 @@ public class ProxyAnswerOnceIT extends ProxyRoutingIT.TwoEdts
         McpTestClient.assertNotSent(call.body(), true);
         assertEquals("its slot is back", 0, onA.callsInUse()); //$NON-NLS-1$
         assertEquals("its bytes are back", McpProxyHandler.HELD_BYTES, handler.heldBytes.availablePermits()); //$NON-NLS-1$
+        assertTrue("never sent", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+    }
+
+    /**
+     * The line that says no thread could be started fails as well - a heap with no room for the record, a handler
+     * that throws: the call is answered as not run and gives its slot and bytes back all the same.
+     */
+    @Test
+    public void aCallNoThreadCanBeStartedForGivesItsSlotAndBytesBackWhenThatCannotBeLogged()
+    {
+        String session = openSession();
+        Backend onA = backendOf(backendA);
+        Error noThread = new OutOfMemoryError("Java heap space"); //$NON-NLS-1$
+        onA.calls = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>())
+        {
+            @Override
+            public void execute(Runnable command)
+            {
+                throw noThread;
+            }
+        };
+        Logger log = Logger.getLogger(Backend.class.getName());
+        Handler failing = new Handler()
+        {
+            @Override
+            public void publish(LogRecord record)
+            {
+                if (record.getThrown() == noThread)
+                {
+                    throw new IllegalStateException("the log failed"); //$NON-NLS-1$
+                }
+            }
+
+            @Override
+            public void flush()
+            {
+                // nothing is buffered
+            }
+
+            @Override
+            public void close()
+            {
+                // nothing is held
+            }
+        };
+        log.addHandler(failing);
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(51, FakeBackend.TOOL_ECHO_PORT, PROJECT_A));
+        try
+        {
+            handle(call);
+        }
+        finally
+        {
+            log.removeHandler(failing);
+        }
+
+        assertEquals("its slot is back", 0, onA.callsInUse()); //$NON-NLS-1$
+        assertEquals("its bytes are back", McpProxyHandler.HELD_BYTES, handler.heldBytes.availablePermits()); //$NON-NLS-1$
+        assertEquals("answered once", List.of(200), call.headerWrites()); //$NON-NLS-1$
+        assertTrue(call.body(), McpTestClient.isToolError(call.body()));
+        McpTestClient.assertNotSent(call.body(), true);
         assertTrue("never sent", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
     }
 

@@ -563,12 +563,20 @@ public final class Backend
             // same, whichever of this and its run comes first is the one that happens.
             boolean refused = e instanceof java.util.concurrent.RejectedExecutionException;
             boolean stopping = refused && stopMark.seen(null);
-            if (!stopping)
+            try
             {
-                LOG.log(refused ? java.util.logging.Level.WARNING : java.util.logging.Level.SEVERE,
-                    "No thread could be started for a call to the " + label(port), e); //$NON-NLS-1$
+                if (!stopping)
+                {
+                    LOG.log(refused ? java.util.logging.Level.WARNING : java.util.logging.Level.SEVERE,
+                        "No thread could be started for a call to the " + label(port), e); //$NON-NLS-1$
+                }
             }
-            slot.notRun(stopping ? PROXY_STOPPING : NO_THREAD);
+            finally
+            {
+                // Whatever becomes of that line - it allocates, where the pool may have failed for want of memory, and
+                // a log handler may throw: the answer and the slot do not wait on it.
+                slot.notRun(stopping ? PROXY_STOPPING : NO_THREAD);
+            }
         }
         return true;
     }
