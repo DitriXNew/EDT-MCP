@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server;
 
 import java.util.Dictionary;
 import java.util.Hashtable;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
@@ -197,51 +198,65 @@ public class Activator extends AbstractUIPlugin
     @Override
     public void stop(BundleContext context) throws Exception
     {
-        // Any earlier teardown step may throw; the orchestrator listeners are removed regardless,
-        // and the original failure propagates because closing the source never throws.
-        restartEvidence.closeAfter(this::stopBeforeRestartEvidence);
-
-        // Close service trackers
-        services.dispose();
-
-        // Run shutdown orchestration (UI teardown + group service + update
-        // checker scheduler) in the same order as before.
-        orchestrator.stop(isHeadless());
-
-        logInfo("EDT MCP Server plugin stopped"); //$NON-NLS-1$
-        plugin = null; // NOSONAR Eclipse singleton/Activator init pattern; method cannot be static
-        super.stop(context);
+        var cleanup = new LifecycleCleanup();
+        try
+        {
+            cleanup.run("plugin shutdown", () -> cleanup.run(shutdownSteps())); //$NON-NLS-1$
+        }
+        finally
+        {
+            plugin = null; // NOSONAR Eclipse singleton/Activator init pattern; method cannot be static
+            cleanup.run("super.stop", () -> stopFramework(context)); //$NON-NLS-1$
+        }
+        cleanup.rethrow();
     }
 
-    /** The teardown steps that run, in this order, before the restart evidence source is closed. */
-    private void stopBeforeRestartEvidence()
+    /** Ordered resource seam: acquiring the step list performs no teardown or platform lookups. */
+    List<LifecycleCleanup.Step> shutdownSteps()
     {
         // Stop query admission before clearing the lease source. A racing HTTP call must
         // not mistake a shutting-down headless host for a windowed host with no lease.
-        QueryValidationJobs.shutdownShared();
-        com.ditrix.edt.mcp.server.transport.StdioPluginSupport.stop();
+        return List.of(
+            new LifecycleCleanup.Step("QueryValidationJobs.shutdownShared", //$NON-NLS-1$
+                QueryValidationJobs::shutdownShared),
+            new LifecycleCleanup.Step("StdioPluginSupport.stop", //$NON-NLS-1$
+                com.ditrix.edt.mcp.server.transport.StdioPluginSupport::stop),
+            new LifecycleCleanup.Step("HeadlessLifetime.close", this::closeHeadlessLifetime), //$NON-NLS-1$
+            new LifecycleCleanup.Step("bridgeRegistration.unregister", this::unregisterBridge), //$NON-NLS-1$
+            // Cancel conversations before disposing the services and class loader they use.
+            new LifecycleCleanup.Step("BackgroundJobs.shutdownShared", BackgroundJobs::shutdownShared), //$NON-NLS-1$
+            new LifecycleCleanup.Step("McpServer.stop", () -> { //$NON-NLS-1$
+                if (mcpServer != null && mcpServer.isRunning()) { mcpServer.stop(); }
+            }),
+            new LifecycleCleanup.Step("McpCallHistoryFileLog.shutdown", McpCallHistoryFileLog::shutdown), //$NON-NLS-1$
+            new LifecycleCleanup.Step("ListenerDisposables.disposeAll", //$NON-NLS-1$
+                com.ditrix.edt.mcp.server.utils.ListenerDisposables::disposeAll),
+            new LifecycleCleanup.Step("RestartEvidenceSource.close", restartEvidence::close), //$NON-NLS-1$
+            new LifecycleCleanup.Step("EdtServices.dispose", services::dispose), //$NON-NLS-1$
+            new LifecycleCleanup.Step("StartupOrchestrator.stop", () -> orchestrator.stop(isHeadless())), //$NON-NLS-1$
+            new LifecycleCleanup.Step("log stopped", //$NON-NLS-1$
+                () -> logInfo("EDT MCP Server plugin stopped"))); //$NON-NLS-1$
+    }
+
+    /** Framework seam for failure tests without an OSGi runtime. */
+    void stopFramework(BundleContext context) throws Exception
+    {
+        super.stop(context);
+    }
+
+    private void closeHeadlessLifetime()
+    {
         HeadlessLifetime lifetime = headlessLifetime.getAndSet(null);
         if (lifetime != null) { lifetime.close(); }
+    }
+
+    private void unregisterBridge()
+    {
         if (bridgeRegistration != null)
         {
             bridgeRegistration.unregister();
             bridgeRegistration = null;
         }
-
-        // Cancel Workmate conversations and stop their non-UI worker/deadline threads
-        // before the bundle's services and class loader are torn down.
-        BackgroundJobs.shutdownShared();
-
-        if (mcpServer != null && mcpServer.isRunning())
-        {
-            mcpServer.stop();
-        }
-
-        // Flush and close the optional history file-log sink (releases its background
-        // writer thread + file handle). No-op when the file log is off.
-        McpCallHistoryFileLog.shutdown();
-
-        com.ditrix.edt.mcp.server.utils.ListenerDisposables.disposeAll();
     }
 
     /**
