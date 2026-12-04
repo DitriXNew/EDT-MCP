@@ -79,8 +79,8 @@ Parameter lines have this form:
 - `Name` (Type1 | Type2) - *optional*
 ```
 `*optional*` appears when the model records a default value.
-Parameter direction is omitted because the platform model marks every parameter as out; consult the method
-description for output parameters such as `InputString` / `ВвестиСтроку`.
+Parameter direction is omitted because the model marks every parameter as out; use available method/parameter
+prose in detailed output (e.g. `InputString` / `ВвестиСтроку`), or consult the syntax helper when prose is absent.
 A trailing `*Results limited to N items.*` is appended only when the combined member count hits `limit`.
 
 **Gotchas.**

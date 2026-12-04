@@ -199,20 +199,30 @@ def test_value_table_input_parameters_have_no_out_annotation():
 
 @e2e_test(tool="get_platform_documentation", kind="read")
 def test_builtin_input_string_omits_direction_even_for_genuine_output_in_both_languages():
-    for language, name, parameter, string_type, boolean_type in (
-        ("en", "InputString", "String", "String", "Boolean"),
+    for language, name, parameter, string_type, boolean_type, method_prose, output_prose in (
+        ("en", "InputString", "String", "String", "Boolean",
+         "Opens a dialog box for entering a line.",
+         "This variable will be assigned the line entered in the dialog."),
         (
             "ru",
             "\u0412\u0432\u0435\u0441\u0442\u0438\u0421\u0442\u0440\u043e\u043a\u0443",
             "\u0421\u0442\u0440\u043e\u043a\u0430",
             "\u0421\u0442\u0440\u043e\u043a\u0430",
             "\u0411\u0443\u043b\u0435\u0432\u043e",
+            "\u0412\u044b\u0437\u044b\u0432\u0430\u0435\u0442 \u0434\u0438\u0430\u043b\u043e\u0433"
+            " \u0434\u043b\u044f \u0432\u0432\u043e\u0434\u0430 \u0441\u0442\u0440\u043e"
+            "\u043a\u0438.",
+            "\u0412 \u044d\u0442\u0443 \u043f\u0435\u0440\u0435\u043c\u0435\u043d\u043d\u0443"
+            "\u044e \u0431\u0443\u0434\u0435\u0442 \u043f\u043e\u043c\u0435\u0449\u0435\u043d"
+            "\u0430 \u0432\u0432\u0435\u0434\u0435\u043d\u043d\u0430\u044f \u0432 \u0434"
+            "\u0438\u0430\u043b\u043e\u0433\u0435 \u0441\u0442\u0440\u043e\u043a\u0430.",
         ),
     ):
         r = call("get_platform_documentation",
                  {"projectName": PROJECT, "typeName": name, "category": "builtin",
                   "language": language, "responseFormat": "detailed"})
         assert_ok(r, "InputString genuine output " + language)
+        assert len(r.text) < 100_000, "InputString must fit below the shared output cap without truncation"
         assert_contains(r.text, "# " + name, "resolved builtin heading")
         parameters = [line for line in r.text.splitlines() if line.startswith("- `")]
         assert len(parameters) == 4, "InputString must document all four parameters: " + r.text
@@ -221,7 +231,29 @@ def test_builtin_input_string_omits_direction_even_for_genuine_output_in_both_la
         assert sum(" - *optional*" in line for line in parameters) == 3, r.text
         assert_contains(r.text, "**Returns:** " + boolean_type,
                         "Boolean success is distinct from the output string parameter")
+        assert_contains(r.text, method_prose, "the builtin method description comes from the syntax helper")
+        assert_contains(r.text, output_prose, "parameter prose explains assignment of the entered string")
+        for markup in ("<div", "<a ", "&nbsp;", "{\u0441\u0441\u044b\u043b\u043a\u0430:"):
+            assert_not_contains(r.text, markup, "syntax-helper markup must not leak")
         assert_not_contains(r.text, "*out", "parameter direction must be omitted even for genuine outputs")
+        assert_no_diff("platform documentation must not change the fixture")
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
+def test_builtin_concise_omits_syntax_helper_prose_and_parameter_details():
+    for language in ("en", "ru"):
+        r = call("get_platform_documentation",
+                 {"projectName": PROJECT, "typeName": "InputString", "category": "builtin",
+                  "language": language})
+        assert_ok(r, "concise builtin " + language)
+        assert len(r.text) < 100_000, "concise builtin must fit below the shared output cap"
+        assert_contains(r.text, "InputString", "concise output retains function identity")
+        assert_contains(r.text, "**Category:** Built-in function", "concise output retains category")
+        assert_not_contains(r.text, "- `", "concise output omits all parameter details")
+        assert_not_contains(r.text, "**Returns:", "concise output omits return details")
+        assert_not_contains(r.text, "dialog", "concise output omits English description")
+        assert_not_contains(r.text, "\u0434\u0438\u0430\u043b\u043e\u0433",
+                            "concise output omits Russian description")
         assert_no_diff("platform documentation must not change the fixture")
 
 

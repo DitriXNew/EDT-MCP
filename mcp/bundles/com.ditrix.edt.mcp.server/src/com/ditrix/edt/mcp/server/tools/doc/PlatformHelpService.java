@@ -187,6 +187,27 @@ public final class PlatformHelpService
     }
 
     /**
+     * Reads parameter prose only when its documented name matches the model parameter at that
+     * position. A mismatched signature must not attach another parameter's description.
+     *
+     * @param typeName the owning type, including "Global context" for builtins
+     * @param methodName the method's English name
+     * @param overloadIndex zero-based syntax variant, or -1 for a single signature
+     * @param parameterIndex zero-based parameter position
+     * @param parameterName the model parameter name in the documentation language
+     * @return plain parameter prose, or null for absent/mismatched documentation
+     */
+    public String methodParameterDescription(String typeName, String methodName, int overloadIndex,
+        int parameterIndex, String parameterName)
+    {
+        String prefix = overloadIndex < 0 ? "" : "sv-" + overloadIndex + "-"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String key = prefix + "parameter-" + parameterIndex; //$NON-NLS-1$
+        String documentedName = read(typeName, methodName, key);
+        return parameterName != null && parameterName.equalsIgnoreCase(documentedName)
+            ? read(typeName, methodName, key + "-description") : null; //$NON-NLS-1$
+    }
+
+    /**
      * The single entry point every lookup goes through, and the single place a failure is absorbed.
      * <p>
      * It catches {@link LinkageError} as well as {@link Exception}: the {@code platform.doc} package
@@ -495,6 +516,9 @@ public final class PlatformHelpService
         try
         {
             candidates.add(node.getName(language));
+            // Group pages such as Global context have localized titles but no element names.
+            candidates.add(node.getName("en")); //$NON-NLS-1$
+            candidates.add(node.getName("ru")); //$NON-NLS-1$
             candidates.add(node.getElementName(true));
             candidates.add(node.getElementName(false));
         }

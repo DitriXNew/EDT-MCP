@@ -10,6 +10,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyZeroInteractions;
 import static org.mockito.Mockito.when;
 
 import org.eclipse.emf.common.util.BasicEList;
@@ -22,6 +25,11 @@ import com._1c.g5.v8.dt.mcore.Method;
 import com._1c.g5.v8.dt.mcore.ParamSet;
 import com._1c.g5.v8.dt.mcore.Parameter;
 import com._1c.g5.v8.dt.mcore.TypeItem;
+import com._1c.g5.v8.dt.platform.doc.PlatformDocPage;
+import com._1c.g5.v8.dt.platform.doc.PlatformDocProvider;
+import com._1c.g5.v8.dt.platform.doc.PlatformDocTree;
+import com._1c.g5.v8.dt.platform.doc.PlatformDocTreeNode;
+import com._1c.g5.v8.dt.platform.version.Version;
 
 /** Renderer regressions for issue #1009; no live platform lookup is needed. */
 public class PlatformDocumentationServiceTest
@@ -57,7 +65,8 @@ public class PlatformDocumentationServiceTest
         EList<ParamSet> overloads = list(paramSet(false), paramSet(true));
         when(method.getParamSet()).thenReturn(overloads);
         String result = (String) invoke("buildBuiltinMethodDocumentation", //$NON-NLS-1$
-            new Class<?>[] {Method.class, boolean.class}, method, false);
+            new Class<?>[] {Method.class, boolean.class, PlatformHelpService.class},
+            method, false, PlatformHelpService.disabled());
         assertTrue(result.contains("# Find / Найти")); //$NON-NLS-1$
         assertTrue(result.contains("### Overload 1")); //$NON-NLS-1$
         assertTrue(result.contains("### Overload 2")); //$NON-NLS-1$
@@ -130,12 +139,221 @@ public class PlatformDocumentationServiceTest
                 when(params.getParams()).thenReturn(parameters);
                 when(method.getParamSet()).thenReturn(overloads);
                 String result = (String)invoke("buildBuiltinMethodDocumentation", //$NON-NLS-1$
-                    new Class<?>[] {Method.class, boolean.class}, method, russian);
+                    new Class<?>[] {Method.class, boolean.class, PlatformHelpService.class},
+                    method, russian, PlatformHelpService.disabled());
                 String name = russian ? param.getNameRu() : param.getName();
                 String type = russian ? "Строка" : "String"; //$NON-NLS-1$ //$NON-NLS-2$
                 assertTrue(result.contains("- `" + name + "` (" + type + ")\n")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 assertFalse(result.contains("*out")); //$NON-NLS-1$
             }
+        }
+    }
+
+    @Test
+    public void builtinDetailedIncludesLocalizedMethodParameterAndReturnProse() throws Exception
+    {
+        for (boolean russian : new boolean[] {false, true})
+        {
+            Method method = method();
+            when(method.getName()).thenReturn("InputString"); //$NON-NLS-1$
+            when(method.getNameRu()).thenReturn("ВвестиСтроку"); //$NON-NLS-1$
+            Parameter output = method.getParamSet().get(0).getParams().get(0);
+            when(output.getName()).thenReturn("String"); //$NON-NLS-1$
+            when(output.getNameRu()).thenReturn("Строка"); //$NON-NLS-1$
+            TypeItem returnType = mock(TypeItem.class);
+            when(returnType.getName()).thenReturn("Boolean"); //$NON-NLS-1$
+            when(returnType.getNameRu()).thenReturn("Булево"); //$NON-NLS-1$
+            EList<TypeItem> returnTypes = list(returnType);
+            when(method.getRetValType()).thenReturn(returnTypes);
+            try (HelpFixture fixture = new HelpFixture(method))
+            {
+                String parameterName = russian ? "Строка" : "String"; //$NON-NLS-1$ //$NON-NLS-2$
+                String methodText = russian ? "Открывает диалог ввода строки." : "Opens a string entry dialog."; //$NON-NLS-1$ //$NON-NLS-2$
+                String parameterText = russian ? "В переменную помещается введенная строка." //$NON-NLS-1$
+                    : "The variable is assigned the entered line."; //$NON-NLS-1$
+                String returnText = russian ? "Признак ввода строки." : "Whether a line was entered."; //$NON-NLS-1$ //$NON-NLS-2$
+                when(fixture.page.getValue("description")).thenReturn("<p>" + methodText + "</p>"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                when(fixture.page.getValue("parameter-0")).thenReturn(parameterName); //$NON-NLS-1$
+                when(fixture.page.getValue("parameter-0-description")) //$NON-NLS-1$
+                    .thenReturn("<p>" + parameterText + "</p>"); //$NON-NLS-1$ //$NON-NLS-2$
+                when(fixture.page.getValue("return")).thenReturn(returnText); //$NON-NLS-1$
+                String result = renderBuiltin(method, russian, fixture.help(russian));
+                assertTrue(result.contains(methodText));
+                assertTrue(result.contains("  " + parameterText + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+                String returnTypeName = russian ? "Булево" : "Boolean"; //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(result.contains("**Returns:** " + returnTypeName + " - " + returnText)); //$NON-NLS-1$ //$NON-NLS-2$
+                assertFalse(result.contains("<p>")); //$NON-NLS-1$
+                assertFalse(result.contains("*out")); //$NON-NLS-1$
+                verify(fixture.provider, times(1)).loadPage(fixture.path, Version.LATEST, russian ? "ru" : "en"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+    }
+
+    @Test
+    public void builtinConciseSkipsHelpReadsAndDropsAllProse() throws Exception
+    {
+        Method method = method();
+        try (HelpFixture fixture = new HelpFixture(method))
+        {
+            String full = renderBuiltin(method, false, PlatformHelpService.disabled());
+            verifyZeroInteractions(fixture.provider);
+            java.lang.reflect.Method condense =
+                com.ditrix.edt.mcp.server.tools.impl.GetPlatformDocumentationTool.class
+                    .getDeclaredMethod("condense", String.class); //$NON-NLS-1$
+            condense.setAccessible(true);
+            String concise = (String)condense.invoke(null, full);
+            assertTrue(concise.contains("# Find / Найти")); //$NON-NLS-1$
+            assertTrue(concise.contains("**Category:** Built-in function")); //$NON-NLS-1$
+            assertFalse(concise.contains("- `Value`")); //$NON-NLS-1$
+            assertFalse(concise.contains("**Returns:**")); //$NON-NLS-1$
+            assertTrue(concise.length() < full.length());
+        }
+    }
+
+    @Test
+    public void builtinMissingOrUnreadableHelpPreservesModelOnlyOutput() throws Exception
+    {
+        Method method = method();
+        String expected = renderBuiltin(method, false, PlatformHelpService.disabled());
+        try (HelpFixture fixture = new HelpFixture(method))
+        {
+            when(fixture.provider.loadPage(fixture.path, Version.LATEST, "en")).thenReturn(null); //$NON-NLS-1$
+            assertEquals(expected, renderBuiltin(method, false, fixture.help(false)));
+            when(fixture.provider.loadPage(fixture.path, Version.LATEST, "en")) //$NON-NLS-1$
+                .thenThrow(new java.io.IOException("Unavailable help page")); //$NON-NLS-1$
+            assertEquals(expected, renderBuiltin(method, false, fixture.help(false)));
+        }
+    }
+
+    @Test
+    public void builtinParameterProseRequiresMatchingDocumentedName() throws Exception
+    {
+        Method method = method();
+        try (HelpFixture fixture = new HelpFixture(method))
+        {
+            when(fixture.page.getValue("parameter-0")).thenReturn("OtherParameter"); //$NON-NLS-1$ //$NON-NLS-2$
+            when(fixture.page.getValue("parameter-0-description")).thenReturn("Wrong parameter prose"); //$NON-NLS-1$ //$NON-NLS-2$
+            String expected = renderBuiltin(method, false, PlatformHelpService.disabled());
+            assertEquals(expected, renderBuiltin(method, false, fixture.help(false)));
+        }
+    }
+
+    @Test
+    public void builtinOverloadProseStaysWithItsOwnParameter() throws Exception
+    {
+        Method method = method();
+        EList<ParamSet> overloads = list(paramSet(false), paramSet(true));
+        when(method.getParamSet()).thenReturn(overloads);
+        try (HelpFixture fixture = new HelpFixture(method))
+        {
+            when(fixture.page.getValue("sv-0-parameter-0")).thenReturn("Value"); //$NON-NLS-1$ //$NON-NLS-2$
+            when(fixture.page.getValue("sv-0-parameter-0-description")).thenReturn("First overload."); //$NON-NLS-1$ //$NON-NLS-2$
+            when(fixture.page.getValue("sv-1-parameter-0")).thenReturn("Value"); //$NON-NLS-1$ //$NON-NLS-2$
+            when(fixture.page.getValue("sv-1-parameter-0-description")).thenReturn("Second overload."); //$NON-NLS-1$ //$NON-NLS-2$
+            String result = renderBuiltin(method, false, fixture.help(false));
+            assertTrue(result.contains("- `Value` (String)\n  First overload.\n")); //$NON-NLS-1$
+            assertTrue(result.contains("- `Value` (String) - *optional*\n  Second overload.\n")); //$NON-NLS-1$
+            assertTrue(result.indexOf("First overload.") < result.indexOf("### Overload 2")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(result.indexOf("Second overload.") > result.indexOf("### Overload 2")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Test
+    public void builtinDocumentedReturnWithoutModelTypeIsExplicitlyAttributed() throws Exception
+    {
+        Method method = method();
+        when(method.getRetValType()).thenReturn(new BasicEList<>());
+        try (HelpFixture fixture = new HelpFixture(method))
+        {
+            when(fixture.page.getValue("return")).thenReturn("Documented result."); //$NON-NLS-1$ //$NON-NLS-2$
+            String result = renderBuiltin(method, false, fixture.help(false));
+            assertTrue(result.contains("**Returns (from the platform documentation):** Documented result.")); //$NON-NLS-1$
+            assertFalse(result.contains("**Returns:**")); //$NON-NLS-1$
+            when(fixture.page.getValue("return")).thenReturn(null); //$NON-NLS-1$
+            when(method.isRetVal()).thenReturn(false);
+            result = renderBuiltin(method, false, fixture.help(false));
+            assertTrue(result.contains("*Procedure (no return value)*")); //$NON-NLS-1$
+            assertFalse(result.contains("## Return Type")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void builtinProseEscapesMarkdownWithoutChangingTheSignature() throws Exception
+    {
+        Method method = method();
+        try (HelpFixture fixture = new HelpFixture(method))
+        {
+            when(fixture.page.getValue("description")).thenReturn("Use *literal* [value]."); //$NON-NLS-1$ //$NON-NLS-2$
+            when(fixture.page.getValue("parameter-0")).thenReturn("Value"); //$NON-NLS-1$ //$NON-NLS-2$
+            when(fixture.page.getValue("parameter-0-description")).thenReturn("Assign *text* [here]."); //$NON-NLS-1$ //$NON-NLS-2$
+            String result = renderBuiltin(method, false, fixture.help(false));
+            assertTrue(result.contains("Use \\*literal\\* \\[value\\].")); //$NON-NLS-1$
+            assertTrue(result.contains("  Assign \\*text\\* \\[here\\].")); //$NON-NLS-1$
+            assertTrue(result.contains("- `Value` (String)\n")); //$NON-NLS-1$
+        }
+    }
+
+    private static String renderBuiltin(Method method, boolean russian, PlatformHelpService help) throws Exception
+    {
+        return (String)invoke("buildBuiltinMethodDocumentation", //$NON-NLS-1$
+            new Class<?>[] {Method.class, boolean.class, PlatformHelpService.class}, method, russian, help);
+    }
+
+    /** Supplies an isolated syntax-helper tree/page; always restores the process-wide provider. */
+    private static final class HelpFixture implements AutoCloseable
+    {
+        private final PlatformDocProvider provider = mock(PlatformDocProvider.class);
+        private final PlatformDocPage page = mock(PlatformDocPage.class);
+        private final String path = "SyntaxHelperContext/objects/Global context/methods/Test.html"; //$NON-NLS-1$
+        private final java.lang.reflect.Field providerField;
+        private final java.lang.reflect.Field resolvedField;
+        private final Object previousProvider;
+        private final boolean previousResolved;
+
+        private HelpFixture(Method method) throws Exception
+        {
+            PlatformDocTreeNode root = mock(PlatformDocTreeNode.class);
+            PlatformDocTreeNode global = mock(PlatformDocTreeNode.class);
+            PlatformDocTreeNode catalog = mock(PlatformDocTreeNode.class);
+            PlatformDocTreeNode member = mock(PlatformDocTreeNode.class);
+            PlatformDocTree tree = mock(PlatformDocTree.class);
+            when(tree.getRootNode()).thenReturn(root);
+            when(root.getChildren()).thenReturn(java.util.List.of(global));
+            when(global.getName("en")).thenReturn("Global context"); //$NON-NLS-1$ //$NON-NLS-2$
+            when(global.getName("ru")).thenReturn("Глобальный контекст"); //$NON-NLS-1$ //$NON-NLS-2$
+            when(global.getPath()).thenReturn("SyntaxHelperContext/objects/Global context.html"); //$NON-NLS-1$
+            when(global.hasChildren()).thenReturn(true);
+            when(global.getChildren()).thenReturn(java.util.List.of(catalog));
+            when(catalog.getChildren()).thenReturn(java.util.List.of(member));
+            when(catalog.getIsCatalog()).thenReturn(true);
+            String name = method.getName();
+            String nameRu = method.getNameRu();
+            when(member.getElementName(false)).thenReturn(name);
+            when(member.getElementName(true)).thenReturn(nameRu);
+            when(member.getPath()).thenReturn(path);
+            when(provider.getTree(Version.LATEST)).thenReturn(tree);
+            when(provider.loadPage(path, Version.LATEST, "en")).thenReturn(page); //$NON-NLS-1$
+            when(provider.loadPage(path, Version.LATEST, "ru")).thenReturn(page); //$NON-NLS-1$
+            providerField = PlatformHelpService.class.getDeclaredField("provider"); //$NON-NLS-1$
+            resolvedField = PlatformHelpService.class.getDeclaredField("providerResolved"); //$NON-NLS-1$
+            providerField.setAccessible(true);
+            resolvedField.setAccessible(true);
+            previousProvider = providerField.get(null);
+            previousResolved = resolvedField.getBoolean(null);
+            providerField.set(null, provider);
+            resolvedField.setBoolean(null, true);
+        }
+
+        private PlatformHelpService help(boolean russian)
+        {
+            return new PlatformHelpService(Version.LATEST, russian ? "ru" : "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        @Override
+        public void close() throws Exception
+        {
+            providerField.set(null, previousProvider);
+            resolvedField.setBoolean(null, previousResolved);
         }
     }
 
