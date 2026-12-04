@@ -1160,12 +1160,21 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
     }
 
     /**
-     * A stop whose stopping of an EDT's calls fails still stops the server, then throws that failure; a second stop
-     * then has nothing left to do.
+     * A stop whose stopping of an EDT's calls fails still answers the calls that wait for a thread of the other EDT -
+     * whichever of the two it stops first - and stops the server, then throws that failure; a second stop then has
+     * nothing left to do.
      */
     @Test
     public void aStopWhoseEdtsCallsWouldNotStopStillStopsTheServer() throws Exception
     {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        Backend onB = backendOf(backendB);
+        onB.calls = DaemonThreads.pool(Backend.MAX_CALLS, new LinkedBlockingQueue<>(Backend.MAX_CALLS),
+            ProxyServer.IDLE_THREAD_SECONDS, task -> null);
+        CompletableFuture<HttpResponse<String>> call =
+            client.sendAsync(McpTestClient.toolCallRequest(5, FakeBackend.TOOL_ECHO_PORT, ProxyRoutingIT.PROJECT_B));
+        Poller.waitUntil("the call waits for a thread", () -> onB.calls.getQueue().size() == 1); //$NON-NLS-1$
         Backend onA = backendOf(backendA);
         IllegalStateException wouldNotStop = new IllegalStateException("the calls would not stop"); //$NON-NLS-1$
         java.util.concurrent.atomic.AtomicBoolean failed = new java.util.concurrent.atomic.AtomicBoolean();
@@ -1194,6 +1203,10 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
             assertEquals(wouldNotStop, e);
         }
 
+        HttpResponse<String> answer = call.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
+        assertEquals("a tool result the agent reads: " + answer.body(), 200, answer.statusCode()); //$NON-NLS-1$
+        McpTestClient.assertNotSent(answer.body(), true);
+        assertTrue("it says why: " + answer.body(), answer.body().contains(Backend.PROXY_STOPPING)); //$NON-NLS-1$
         assertServerStopped(port);
         proxy.stop();
     }

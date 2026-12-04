@@ -298,18 +298,47 @@ public final class BackendRegistry
      * Marks the proxy as stopping, then stops the calls of every EDT it knows ({@link Backend#stopCalls}). The mark
      * comes first and is what tells a stop from an EDT's failure ({@link StopMark#seen}): a thread the stop wakes by
      * closing the body it reads is not interrupted, and one it interrupts may meet a JDK that drops the interrupt.
+     * <p>
+     * The calls of every EDT are stopped even when stopping those of one fails: that failure loses the answers of
+     * that EDT's waiting calls alone, not those of the others.
      *
-     * @return the answers of the calls that waited for a thread, each to run once
+     * @return the answers of the calls that waited for a thread, and the failure to stop the calls of an EDT
      */
-    List<Runnable> stop()
+    Stopped stop()
     {
         stopMark.set();
         List<Runnable> answers = new ArrayList<>();
+        RuntimeException failure = null;
         for (Backend backend : known())
         {
-            answers.addAll(backend.stopCalls());
+            try
+            {
+                answers.addAll(backend.stopCalls());
+            }
+            catch (RuntimeException e)
+            {
+                if (failure == null)
+                {
+                    failure = e;
+                }
+                else if (failure != e)
+                {
+                    failure.addSuppressed(e);
+                }
+            }
         }
-        return answers;
+        return new Stopped(answers, failure);
+    }
+
+    /**
+     * What {@link #stop} leaves to whoever stops the proxy.
+     *
+     * @param answers the answers of the calls that waited for a thread, each to run once
+     * @param failure the first failure to stop the calls of an EDT, with those of other EDTs suppressed in it; or
+     *            {@code null} when the calls of every EDT stopped
+     */
+    record Stopped(List<Runnable> answers, RuntimeException failure)
+    {
     }
 
     /** @return whether the proxy stops, as {@link StopMark#seen} tells it for a thread that met no failure */

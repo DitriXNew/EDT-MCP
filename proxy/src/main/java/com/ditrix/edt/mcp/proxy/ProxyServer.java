@@ -214,7 +214,8 @@ public final class ProxyServer
      * <p>
      * A {@code stop} that comes while another runs - a shutdown hook during {@code POST /admin/shutdown} - returns
      * once that one has finished: when any {@code stop} returns, the server is stopped. So it is when a stop throws:
-     * a failure to stop the calls of an EDT is thrown once the server has stopped.
+     * a failure to stop the calls of an EDT is thrown once the server has stopped and the calls of the other EDTs
+     * that waited for a thread are answered.
      */
     public void stop()
     {
@@ -230,16 +231,18 @@ public final class ProxyServer
                 httpServer = null;
             }
             ExecutorService answering = null;
+            RuntimeException notStopped = null;
             try
             {
                 // The calls each EDT runs first: one still waiting for a thread is answered "nothing ran", and one
                 // under way is interrupted and answers for itself. The server's stop below gives both the same grace.
-                answering = startAnswers(registry.stop());
+                BackendRegistry.Stopped stopped = registry.stop();
+                notStopped = stopped.failure();
+                answering = startAnswers(stopped.answers());
             }
             finally
             {
-                // A failure there - calls that would not stop, a thread that cannot be started for their answers -
-                // stops nothing else.
+                // A failure there - a thread that cannot be started for the answers - stops nothing else.
                 if (workers != null)
                 {
                     workers.shutdownNow();
@@ -250,6 +253,10 @@ public final class ProxyServer
                 }
             }
             awaitAnswers(answering, TimeUnit.SECONDS.toMillis(STOP_GRACE_SECONDS));
+            if (notStopped != null)
+            {
+                throw notStopped;
+            }
         }
     }
 
