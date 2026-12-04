@@ -11,8 +11,10 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
@@ -21,8 +23,6 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.xtext.EcoreUtil2;
 import org.eclipse.xtext.resource.IReferenceDescription;
-import org.eclipse.xtext.resource.IResourceDescription;
-import org.eclipse.xtext.resource.IResourceDescriptions;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
 import org.eclipse.xtext.resource.impl.DefaultReferenceDescription;
 import org.eclipse.xtext.util.IAcceptor;
@@ -32,8 +32,15 @@ import com._1c.g5.v8.dt.bsl.model.FeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.FeatureEntry;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.bsl.resource.DynamicFeatureAccessComputer;
+import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupport;
+import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupportProvider;
 import com._1c.g5.v8.dt.mcore.DerivedProperty;
 import com._1c.g5.v8.dt.mcore.Environmental;
+import com._1c.g5.v8.dt.metadata.mdclass.BasicRegister;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.Document;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com._1c.g5.wiring.ServiceAccess;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult;
 
@@ -41,7 +48,7 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesRes
  * Supplements index descriptions for direct RegisterRecords/Движения accesses. EDT can omit the
  * dynamic member when its imported-names walk stops at the static collection property. The native
  * feature computer still resolves that member to a DerivedProperty whose source is the register.
- * Only exact target URI identity confirms a reference; spelling alone never does.
+ * Only linked document object modules are candidates; exact target URI identity confirms a reference.
  */
 public final class BslRegisterRecordReferences
 {
@@ -50,7 +57,14 @@ public final class BslRegisterRecordReferences
         // Utility class.
     }
 
-    /** Reads each candidate module inside its own project's BM read boundary. */
+    /** Reads metadata and candidate modules inside their own project's BM read boundary. */
+    @FunctionalInterface
+    interface ProjectReader
+    {
+        boolean read(IProject project, BiFunction<Configuration, IProjectFileSystemSupport, Boolean> scan);
+    }
+
+    /** Loads only a selected module; invoked inside the project's BM read boundary. */
     @FunctionalInterface
     interface ModuleReader
     {
@@ -58,7 +72,7 @@ public final class BslRegisterRecordReferences
     }
 
     /**
-     * Searches the same indexed project scope as the main scan. Unknown scope or unavailable native
+     * Searches document object modules in the main scan's project scope. Unknown scope or unavailable native
      * services returns false so the caller preserves known references and reports an incomplete scan.
      * The caller must invoke this only for a BasicRegister target, inside its BM read boundary.
      */
@@ -70,81 +84,114 @@ public final class BslRegisterRecordReferences
         {
             return false;
         }
-        return findReferences(provider.get(IResourceDescriptions.class), dependencies, targets, acceptor,
-            monitor, BslRegisterRecordReferences::readModule,
+        return findReferences(dependencies, targets, acceptor, monitor, BslRegisterRecordReferences::readProject,
+            (project, uri, scan) -> scan.apply(BslModuleUtils.loadModule(
+                project.getFile(uri.toPlatformString(true).substring(project.getName().length() + 2)))),
             access -> resolve(computer, access, monitor));
     }
 
-    static boolean findReferences(IResourceDescriptions index, SearchDependenciesResult dependencies,
+    static boolean findReferences(SearchDependenciesResult dependencies,
         List<URI> targets, IAcceptor<IReferenceDescription> acceptor, IProgressMonitor monitor,
-        ModuleReader reader, Function<DynamicFeatureAccess, List<FeatureEntry>> resolver)
+        ProjectReader projects, ModuleReader reader, Function<DynamicFeatureAccess, List<FeatureEntry>> resolver)
     {
         checkCanceled(monitor);
-        if (index == null || dependencies == null || !dependencies.isDetermined() || !dependencies.isAllReady())
+        if (dependencies == null || !dependencies.isDetermined() || !dependencies.isAllReady())
         {
             return false;
-        }
-        Iterable<IResourceDescription> descriptions = index.getAllResourceDescriptions();
-        if (descriptions == null)
-        {
-            return false;
-        }
-        Set<URI> modules = new LinkedHashSet<>();
-        boolean complete = true;
-        for (IResourceDescription description : descriptions)
-        {
-            checkCanceled(monitor);
-            if (description == null || description.getURI() == null)
-            {
-                return false;
-            }
-            URI uri = description.getURI();
-            if (uri.isPlatformPlugin() || "v8".equalsIgnoreCase(uri.scheme())) //$NON-NLS-1$
-            {
-                continue;
-            }
-            if (!uri.isPlatformResource())
-            {
-                complete = false;
-                continue;
-            }
-            if ("bsl".equalsIgnoreCase(uri.fileExtension())) //$NON-NLS-1$
-            {
-                modules.add(uri);
-            }
         }
         Set<URI> targetSet = new LinkedHashSet<>(targets);
+        boolean complete = true;
         for (IProject project : dependencies.getProjects())
         {
-            for (URI uri : modules)
+            checkCanceled(monitor);
+            try
             {
-                checkCanceled(monitor);
-                String path = uri.toPlatformString(true);
-                if (path == null || !path.startsWith("/" + project.getName() + "/")) //$NON-NLS-1$ //$NON-NLS-2$
-                {
-                    continue;
-                }
-                try
-                {
-                    complete &= reader.read(project, uri,
-                        module -> scanModule(module, targetSet, acceptor, monitor, resolver));
-                }
-                catch (OperationCanceledException e)
-                {
-                    throw e;
-                }
-                catch (RuntimeException e)
-                {
-                    complete = false;
-                    Activator.logInfo("BSL register-record scan unavailable for " + uri //$NON-NLS-1$
-                        + " (" + e.getClass().getSimpleName() + ")."); //$NON-NLS-1$ //$NON-NLS-2$
-                }
+                complete &= projects.read(project, (configuration, filesystem) ->
+                    scanDocuments(project, configuration, filesystem, targetSet, monitor,
+                        uri -> reader.read(project, uri,
+                            module -> scanModule(module, targetSet, acceptor, monitor, resolver))));
+            }
+            catch (OperationCanceledException e)
+            {
+                throw e;
+            }
+            catch (RuntimeException e)
+            {
+                complete = false;
+                Activator.logInfo("BSL register-record scope unavailable for " + project.getName() //$NON-NLS-1$
+                    + " (" + e.getClass().getSimpleName() + ")."); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
         return complete;
     }
 
-    private static boolean readModule(IProject project, URI uri, Function<Module, Boolean> scan)
+    static boolean scanDocuments(IProject project, Configuration configuration, IProjectFileSystemSupport filesystem,
+        Set<URI> targets, IProgressMonitor monitor, Function<URI, Boolean> scan)
+    {
+        if (configuration == null)
+        {
+            return false;
+        }
+        Set<URI> modules = new LinkedHashSet<>();
+        boolean complete = true;
+        for (Document document : configuration.getDocuments())
+        {
+            checkCanceled(monitor);
+            try
+            {
+                boolean relevant = false;
+                for (BasicRegister register : document.getRegisterRecords())
+                {
+                    checkCanceled(monitor);
+                    if (targets.contains(EcoreUtil.getURI(register)))
+                    {
+                        relevant = true;
+                        break;
+                    }
+                }
+                if (!relevant)
+                {
+                    continue;
+                }
+                if (filesystem == null)
+                {
+                    complete = false;
+                    continue;
+                }
+                // Do not dereference getObjectModule(): an adopted document may expose the base module.
+                IFile file = filesystem.getFile(document, MdClassPackage.Literals.BASIC_DB_OBJECT__OBJECT_MODULE);
+                if (file == null || !project.equals(file.getProject()))
+                {
+                    complete = false;
+                    continue;
+                }
+                if (!file.exists())
+                {
+                    continue;
+                }
+                URI uri = BslModuleUtils.moduleUri(file);
+                if (modules.add(uri))
+                {
+                    checkCanceled(monitor);
+                    complete &= scan.apply(uri);
+                }
+            }
+            catch (OperationCanceledException e)
+            {
+                throw e;
+            }
+            catch (RuntimeException e)
+            {
+                complete = false;
+                Activator.logInfo("BSL register-record document scan unavailable (" //$NON-NLS-1$
+                    + e.getClass().getSimpleName() + ")."); //$NON-NLS-1$
+            }
+        }
+        return complete;
+    }
+
+    private static boolean readProject(IProject project,
+        BiFunction<Configuration, IProjectFileSystemSupport, Boolean> scan)
     {
         BmModelResolver.Resolution model = BmModelResolver.resolve(project);
         if (!model.isAvailable())
@@ -152,8 +199,19 @@ public final class BslRegisterRecordReferences
             return false;
         }
         return BmTransactions.read(model.getModel(), "Find register-record references", (tx, pm) -> { //$NON-NLS-1$
-            String path = uri.toPlatformString(true).substring(project.getName().length() + 2);
-            return scan.apply(BslModuleUtils.loadModule(project.getFile(path)));
+            var configurationProvider = Activator.getDefault().getConfigurationProvider();
+            if (configurationProvider == null)
+            {
+                return false;
+            }
+            Configuration configuration = configurationProvider.getConfiguration(project);
+            if (MetadataScope.of(project, configuration).isExternalObjects())
+            {
+                return true;
+            }
+            var provider = ServiceAccess.get(IProjectFileSystemSupportProvider.class);
+            return scan.apply(configuration,
+                provider == null ? null : provider.getProjectFileSystemSupport(project));
         });
     }
 

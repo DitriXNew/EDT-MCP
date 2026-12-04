@@ -16,17 +16,18 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
+import org.eclipse.core.runtime.Path;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.xtext.resource.IReferenceDescription;
-import org.eclipse.xtext.resource.IResourceDescription;
-import org.eclipse.xtext.resource.IResourceDescriptions;
 import org.eclipse.xtext.util.CancelIndicator;
 import org.junit.Test;
 
@@ -35,10 +36,14 @@ import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.FeatureEntry;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.bsl.resource.DynamicFeatureAccessComputer;
+import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupport;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.mcore.util.Environments;
 import com._1c.g5.v8.dt.md.resource.MdTypeUtil;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.Document;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdtype.MdTypeFactory;
 import com._1c.g5.v8.dt.platform.IEObjectProvider;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
@@ -52,16 +57,14 @@ public class BslRegisterRecordReferencesTest
         "/Base.tests/src/Documents/Doc/ObjectModule.bsl", true); //$NON-NLS-1$
 
     @Test
-    public void emptyIndexDescriptionsStillFindTheExtensionCallSite()
+    public void linkedDocumentModuleFindsTheCallSiteWithoutIndexDescriptions()
     {
         IProject project = project("Base.tests"); //$NON-NLS-1$
-        var description = description(MODULE);
-        when(description.getReferenceDescriptions()).thenReturn(List.of());
         var module = module();
         var access = access(module, "RegisterRecords"); //$NON-NLS-1$
         List<IReferenceDescription> found = new ArrayList<>();
-        assertTrue(BslRegisterRecordReferences.findReferences(index(description), scope(project), List.of(TARGET),
-            found::add, new NullProgressMonitor(), (owner, uri, scan) -> {
+        assertTrue(BslRegisterRecordReferences.findReferences(scope(project), List.of(TARGET),
+            found::add, new NullProgressMonitor(), documents(project, MODULE), (owner, uri, scan) -> {
                 assertSame(project, owner);
                 assertEquals(MODULE, uri);
                 return scan.apply(module);
@@ -73,7 +76,6 @@ public class BslRegisterRecordReferencesTest
         assertEquals(TARGET, found.get(0).getTargetEObjectUri());
         assertEquals(EcoreUtil.getURI(access), found.get(0).getSourceEObjectUri());
         assertEquals(MODULE, found.get(0).getContainerEObjectURI());
-        verify(description, never()).getReferenceDescriptions();
     }
 
     @Test
@@ -145,27 +147,31 @@ public class BslRegisterRecordReferencesTest
     }
 
     @Test
-    public void unavailableIndexOrDependencySnapshotDoesNotReadModules()
+    public void unavailableDependencySnapshotDoesNotReadProjectsOrModules()
     {
         var reader = (BslRegisterRecordReferences.ModuleReader)(owner, uri, scan) -> {
             throw new AssertionError("must not read without a scope"); //$NON-NLS-1$
         };
-        assertFalse(BslRegisterRecordReferences.findReferences(null, scope(project("Base.tests")), //$NON-NLS-1$
-            List.of(TARGET), reference -> fail(), new NullProgressMonitor(), reader, candidate -> List.of()));
-        assertFalse(BslRegisterRecordReferences.findReferences(index(), null, List.of(TARGET),
-            reference -> fail(), new NullProgressMonitor(), reader, candidate -> List.of()));
+        var projects = (BslRegisterRecordReferences.ProjectReader)(owner, scan) -> {
+            throw new AssertionError("must not read without a scope"); //$NON-NLS-1$
+        };
+        assertFalse(BslRegisterRecordReferences.findReferences(null, List.of(TARGET),
+            reference -> fail(), new NullProgressMonitor(), projects, reader, candidate -> List.of()));
+        IProject project = project("Base.tests"); //$NON-NLS-1$
+        var notReady = SearchDependenciesResult.determined(List.of(project), List.of(),
+            Map.of(project.getName(), ProjectState.BUILDING));
+        assertFalse(BslRegisterRecordReferences.findReferences(notReady, List.of(TARGET),
+            reference -> fail(), new NullProgressMonitor(), projects, reader, candidate -> List.of()));
     }
 
     @Test
-    public void sourceScopeExcludesOtherProjectsAndNonBslResourcesAndDeduplicatesModules()
+    public void duplicateDocumentModuleFilesAreReadOnlyOnce()
     {
         IProject project = project("Base.tests"); //$NON-NLS-1$
-        var selected = description(MODULE);
         AtomicInteger reads = new AtomicInteger();
-        assertTrue(BslRegisterRecordReferences.findReferences(index(selected, selected,
-            description(URI.createPlatformResourceURI("/Other/src/Module.bsl", true)), //$NON-NLS-1$
-            description(URI.createPlatformResourceURI("/Base.tests/src/Doc.mdo", true))), scope(project), //$NON-NLS-1$
-            List.of(TARGET), reference -> fail(), new NullProgressMonitor(), (owner, uri, scan) -> {
+        assertTrue(BslRegisterRecordReferences.findReferences(scope(project),
+            List.of(TARGET), reference -> fail(), new NullProgressMonitor(), documents(project, MODULE, MODULE),
+            (owner, uri, scan) -> {
                 reads.incrementAndGet();
                 assertSame(project, owner);
                 assertEquals(MODULE, uri);
@@ -178,27 +184,161 @@ public class BslRegisterRecordReferencesTest
     public void failedModuleStillAllowsLaterReferencesButReportsIncomplete()
     {
         IProject project = project("Base.tests"); //$NON-NLS-1$
-        var second = URI.createPlatformResourceURI("/Base.tests/src/CommonModules/Next/Module.bsl", true); //$NON-NLS-1$
+        var second = URI.createPlatformResourceURI(
+            "/Base.tests/src/Documents/Next/ObjectModule.bsl", true); //$NON-NLS-1$
         Module module = module();
         access(module, "RegisterRecords"); //$NON-NLS-1$
         List<IReferenceDescription> found = new ArrayList<>();
-        assertFalse(BslRegisterRecordReferences.findReferences(index(description(MODULE), description(second)),
-            scope(project), List.of(TARGET), found::add, new NullProgressMonitor(),
+        assertFalse(BslRegisterRecordReferences.findReferences(scope(project), List.of(TARGET), found::add,
+            new NullProgressMonitor(), documents(project, MODULE, second),
             (owner, uri, scan) -> !uri.equals(MODULE) && scan.apply(module), candidate -> List.of(entry(TARGET))));
         assertEquals(1, found.size());
     }
 
     @Test
-    public void unclassifiableSourceRetainsKnownModulesButCannotCertifyTheScope()
+    public void unavailableProjectRetainsKnownReferencesFromLaterProjects()
     {
         IProject project = project("Base.tests"); //$NON-NLS-1$
-        AtomicInteger reads = new AtomicInteger();
-        assertFalse(BslRegisterRecordReferences.findReferences(index(description(MODULE),
-            description(URI.createURI("file:/unknown/Module.bsl")), //$NON-NLS-1$
-            description(URI.createURI("v8:/platform/Types"))), scope(project), List.of(TARGET), //$NON-NLS-1$
-            reference -> fail(), new NullProgressMonitor(), (owner, uri, scan) -> {
+        IProject unavailable = project("Unavailable"); //$NON-NLS-1$
+        var scope = SearchDependenciesResult.determined(List.of(unavailable, project), List.of(),
+            Map.of(unavailable.getName(), ProjectState.READY, project.getName(), ProjectState.READY));
+        var loaded = documents(project, MODULE);
+        Module module = module();
+        access(module, "RegisterRecords"); //$NON-NLS-1$
+        List<IReferenceDescription> found = new ArrayList<>();
+        assertFalse(BslRegisterRecordReferences.findReferences(scope, List.of(TARGET), found::add,
+            new NullProgressMonitor(), (owner, scan) -> owner != unavailable && loaded.read(owner, scan),
+            (owner, uri, scan) -> scan.apply(module), candidate -> List.of(entry(TARGET))));
+        assertEquals(1, found.size());
+    }
+
+    @Test
+    public void registerWithoutLinkedDocumentsDoesNotResolveOrScanAnyModule()
+    {
+        IProject project = project("Base.tests"); //$NON-NLS-1$
+        Configuration configuration = MdClassFactory.eINSTANCE.createConfiguration();
+        assertTrue(BslRegisterRecordReferences.scanDocuments(project, configuration, null, Set.of(TARGET),
+            new NullProgressMonitor(), uri -> { throw new AssertionError("no document modules"); })); //$NON-NLS-1$
+        document(configuration, null);
+        document(configuration, URI.createURI("bm://Other/AccumulationRegister.Stock#/")); //$NON-NLS-1$
+        assertTrue(BslRegisterRecordReferences.scanDocuments(project, configuration, null, Set.of(TARGET),
+            new NullProgressMonitor(), uri -> { throw new AssertionError("no linked documents"); })); //$NON-NLS-1$
+    }
+
+    @Test
+    public void onlyTheLinkedDocumentObjectModuleIsSelectedDespiteBrokenUnrelatedModules()
+    {
+        IProject project = project("Base.tests"); //$NON-NLS-1$
+        Configuration configuration = MdClassFactory.eINSTANCE.createConfiguration();
+        Document unrelated = document(configuration,
+            URI.createURI("bm://Other/AccumulationRegister.Stock#/")); //$NON-NLS-1$
+        unrelated.getSynonym().put("en", "Stock"); //$NON-NLS-1$ //$NON-NLS-2$
+        Document linked = document(configuration, TARGET);
+        linked.setName("Документ"); //$NON-NLS-1$
+        var common = MdClassFactory.eINSTANCE.createCommonModule();
+        configuration.getCommonModules().add(common);
+        var filesystem = mock(IProjectFileSystemSupport.class);
+        IFile selected = file(project, MODULE, true);
+        when(filesystem.getFile(any(), any())).thenAnswer(invocation -> {
+            assertSame("an unrelated module must not be requested", linked, invocation.getArgument(0)); //$NON-NLS-1$
+            assertSame(MdClassPackage.Literals.BASIC_DB_OBJECT__OBJECT_MODULE, invocation.getArgument(1));
+            return selected;
+        });
+        List<URI> modules = new ArrayList<>();
+        assertTrue(BslRegisterRecordReferences.scanDocuments(project, configuration, filesystem, Set.of(TARGET),
+            new NullProgressMonitor(), uri -> {
                 assertEquals(MODULE, uri);
+                modules.add(uri);
+                return true;
+            }));
+        assertEquals(List.of(MODULE), modules);
+        verify(filesystem, times(1)).getFile(any(), any());
+    }
+
+    @Test
+    public void baseAndAdoptedDocumentsUseTheirOwnProjectModuleFiles()
+    {
+        IProject base = project("Base"); //$NON-NLS-1$
+        IProject extension = project("Extension"); //$NON-NLS-1$
+        URI baseTarget = URI.createURI("bm://Base/AccumulationRegister.Stock#/"); //$NON-NLS-1$
+        URI adoptedTarget = URI.createURI("bm://Extension/AccumulationRegister.Stock#/"); //$NON-NLS-1$
+        var scope = SearchDependenciesResult.determined(List.of(base, extension), List.of(extension),
+            Map.of(base.getName(), ProjectState.READY, extension.getName(), ProjectState.READY));
+        Module inheritedModule = module();
+        List<URI> modules = new ArrayList<>();
+        assertTrue(BslRegisterRecordReferences.findReferences(scope, List.of(baseTarget, adoptedTarget),
+            reference -> fail(), new NullProgressMonitor(), (project, scan) -> {
+                Configuration configuration = MdClassFactory.eINSTANCE.createConfiguration();
+                Document document = document(configuration, project == base ? baseTarget : adoptedTarget);
+                document.setName("Doc"); //$NON-NLS-1$
+                if (project == extension)
+                {
+                    document.setExtendedConfigurationObject(java.util.UUID.randomUUID());
+                    document.setObjectModule(inheritedModule);
+                }
+                URI uri = URI.createPlatformResourceURI(
+                    "/" + project.getName() + "/src/Documents/Doc/ObjectModule.bsl", true); //$NON-NLS-1$ //$NON-NLS-2$
+                var filesystem = mock(IProjectFileSystemSupport.class);
+                IFile file = file(project, uri, true);
+                when(filesystem.getFile(document, MdClassPackage.Literals.BASIC_DB_OBJECT__OBJECT_MODULE))
+                    .thenReturn(file);
+                return scan.apply(configuration, filesystem);
+            }, (project, uri, scan) -> {
+                String prefix = "/" + project.getName() + "/"; //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(uri.toPlatformString(true).startsWith(prefix));
+                modules.add(uri);
+                return true;
+            }, candidate -> { throw new AssertionError("module reader did not scan"); })); //$NON-NLS-1$
+        assertEquals(List.of(
+            URI.createPlatformResourceURI("/Base/src/Documents/Doc/ObjectModule.bsl", true), //$NON-NLS-1$
+            URI.createPlatformResourceURI("/Extension/src/Documents/Doc/ObjectModule.bsl", true)), //$NON-NLS-1$
+            modules);
+    }
+
+    @Test
+    public void missingOptionalObjectModuleIsNotAnIncompleteScan()
+    {
+        IProject project = project("Base.tests"); //$NON-NLS-1$
+        Configuration configuration = MdClassFactory.eINSTANCE.createConfiguration();
+        Document linked = document(configuration, TARGET);
+        var filesystem = mock(IProjectFileSystemSupport.class);
+        IFile absent = file(project, MODULE, false);
+        when(filesystem.getFile(linked, MdClassPackage.Literals.BASIC_DB_OBJECT__OBJECT_MODULE)).thenReturn(absent);
+        assertTrue(BslRegisterRecordReferences.scanDocuments(project, configuration, filesystem, Set.of(TARGET),
+            new NullProgressMonitor(), uri -> { throw new AssertionError("absent optional module"); })); //$NON-NLS-1$
+    }
+
+    @Test
+    public void unavailableConfigurationOrRelevantFileMappingCannotCertifyAbsence()
+    {
+        IProject project = project("Base.tests"); //$NON-NLS-1$
+        var filesystem = mock(IProjectFileSystemSupport.class);
+        Configuration configuration = MdClassFactory.eINSTANCE.createConfiguration();
+        Document linked = document(configuration, TARGET);
+        Function<URI, Boolean> noScan = uri -> { throw new AssertionError("mapping unavailable"); }; //$NON-NLS-1$
+        assertFalse(BslRegisterRecordReferences.scanDocuments(project, null, filesystem, Set.of(TARGET),
+            new NullProgressMonitor(), noScan));
+        assertFalse(BslRegisterRecordReferences.scanDocuments(project, configuration, null, Set.of(TARGET),
+            new NullProgressMonitor(), noScan));
+        assertFalse(BslRegisterRecordReferences.scanDocuments(project, configuration, filesystem, Set.of(TARGET),
+            new NullProgressMonitor(), noScan));
+        IFile foreign = file(project("Base"), MODULE, true); //$NON-NLS-1$
+        when(filesystem.getFile(linked, MdClassPackage.Literals.BASIC_DB_OBJECT__OBJECT_MODULE)).thenReturn(foreign);
+        assertFalse(BslRegisterRecordReferences.scanDocuments(project, configuration, filesystem, Set.of(TARGET),
+            new NullProgressMonitor(), noScan));
+    }
+
+    @Test
+    public void sharedBoundStopsBeforeSelectingTheNextDocumentModule()
+    {
+        IProject project = project("Base.tests"); //$NON-NLS-1$
+        NullProgressMonitor monitor = new NullProgressMonitor();
+        var projects = documents(project, MODULE, MODULE);
+        AtomicInteger reads = new AtomicInteger();
+        assertThrows(OperationCanceledException.class, () -> BslRegisterRecordReferences.findReferences(
+            scope(project), List.of(TARGET), reference -> fail(), monitor, projects, (owner, uri, scan) -> {
                 reads.incrementAndGet();
+                monitor.setCanceled(true);
                 return true;
             }, candidate -> List.of()));
         assertEquals(1, reads.get());
@@ -226,10 +366,11 @@ public class BslRegisterRecordReferencesTest
     {
         Module module = module();
         access(module, "RegisterRecords"); //$NON-NLS-1$
+        IProject project = project("Base.tests"); //$NON-NLS-1$
         assertThrows(OperationCanceledException.class, () -> BslRegisterRecordReferences.findReferences(
-            index(description(MODULE)), scope(project("Base.tests")), List.of(TARGET), //$NON-NLS-1$
-            reference -> fail(),
-            new NullProgressMonitor(), (owner, uri, scan) -> { throw new OperationCanceledException(); },
+            scope(project), List.of(TARGET), reference -> fail(),
+            new NullProgressMonitor(), documents(project, MODULE),
+            (owner, uri, scan) -> { throw new OperationCanceledException(); },
             candidate -> List.of()));
     }
 
@@ -345,17 +486,42 @@ public class BslRegisterRecordReferencesTest
             Map.of(project.getName(), ProjectState.READY));
     }
 
-    private static IResourceDescription description(URI uri)
+    private static Document document(Configuration configuration, URI target)
     {
-        IResourceDescription description = mock(IResourceDescription.class);
-        when(description.getURI()).thenReturn(uri);
-        return description;
+        Document document = MdClassFactory.eINSTANCE.createDocument();
+        document.setName("Doc" + configuration.getDocuments().size()); //$NON-NLS-1$
+        if (target != null)
+        {
+            var register = MdClassFactory.eINSTANCE.createAccumulationRegister();
+            new ResourceImpl(target.trimFragment()).getContents().add(register);
+            document.getRegisterRecords().add(register);
+        }
+        configuration.getDocuments().add(document);
+        return document;
     }
 
-    private static IResourceDescriptions index(IResourceDescription... descriptions)
+    private static IFile file(IProject project, URI uri, boolean exists)
     {
-        IResourceDescriptions index = mock(IResourceDescriptions.class);
-        when(index.getAllResourceDescriptions()).thenReturn(List.of(descriptions));
-        return index;
+        IFile file = mock(IFile.class);
+        when(file.getProject()).thenReturn(project);
+        when(file.getFullPath()).thenReturn(new Path(uri.toPlatformString(true)));
+        when(file.exists()).thenReturn(exists);
+        return file;
+    }
+
+    private static BslRegisterRecordReferences.ProjectReader documents(IProject project, URI... modules)
+    {
+        Configuration configuration = MdClassFactory.eINSTANCE.createConfiguration();
+        var filesystem = mock(IProjectFileSystemSupport.class);
+        for (URI uri : modules)
+        {
+            Document document = document(configuration, TARGET);
+            IFile file = file(project, uri, true);
+            when(filesystem.getFile(document, MdClassPackage.Literals.BASIC_DB_OBJECT__OBJECT_MODULE)).thenReturn(file);
+        }
+        return (owner, scan) -> {
+            assertSame(project, owner);
+            return scan.apply(configuration, filesystem);
+        };
     }
 }
