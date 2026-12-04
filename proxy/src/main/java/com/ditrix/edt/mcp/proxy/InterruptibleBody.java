@@ -32,6 +32,10 @@ import java.util.concurrent.LinkedBlockingQueue;
  * so the oldest it runs on - it was seen to drop the interrupt and wait on, for bytes the EDT may not send before the
  * stop is over.
  * <p>
+ * A body that breaks off is read to the last byte the EDT sent before its failure is thrown: whether an answer broke
+ * off past what the proxy holds depends on what the EDT sent, not on how far its reader got when the break-off came.
+ * A closed body throws at once.
+ * <p>
  * One thread reads it; {@link #close} may come from any.
  */
 final class InterruptibleBody extends InputStream implements HttpResponse.BodySubscriber<InputStream>
@@ -112,7 +116,7 @@ final class InterruptibleBody extends InputStream implements HttpResponse.BodySu
     {
         while (bytes == null || !bytes.hasRemaining())
         {
-            if (closed || failure != null)
+            if (closed || ended && failure != null)
             {
                 // The JDK's own words for a body that failed or was closed, so the failure reads as it always did.
                 throw new IOException("closed", failure); //$NON-NLS-1$

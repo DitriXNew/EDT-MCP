@@ -172,6 +172,38 @@ public class InterruptibleBodyTest
     }
 
     /**
+     * The break-off comes while its reader is still on an earlier part, as when the proxy's worker reads slower than
+     * the EDT's bytes arrive: the bytes that came before it are read all the same, then the failure.
+     */
+    @Test
+    public void whatTheEdtSentBeforeItsBodyBrokeOffIsReadBeforeTheFailure() throws Exception
+    {
+        InterruptibleBody body = new InterruptibleBody();
+        body.onSubscribe(new Asked());
+        body.onNext(List.of(bytes("ab"), bytes("c"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals('a', body.read());
+        body.onNext(List.of(bytes("d"))); //$NON-NLS-1$
+        EOFException cut = new EOFException("EOF reached while reading"); //$NON-NLS-1$
+        body.onError(cut);
+
+        byte[] read = new byte[8];
+        assertEquals("the rest of the part it is on", 1, body.read(read, 0, 8)); //$NON-NLS-1$
+        assertEquals("the rest of the list that part came in", 'c', body.read()); //$NON-NLS-1$
+        assertEquals("the part that came before the break-off", 'd', body.read()); //$NON-NLS-1$
+        try
+        {
+            body.read();
+        }
+        catch (IOException e)
+        {
+            assertSame("then the break-off", cut, e.getCause()); //$NON-NLS-1$
+            assertEquals("closed", Backend.describe(e)); //$NON-NLS-1$
+            return;
+        }
+        throw new AssertionError("a body that broke off is not read as one that ended"); //$NON-NLS-1$
+    }
+
+    /**
      * Every body of an EDT's answer is read through {@link InterruptibleBody#HANDLER}: one read through a stream of
      * the JDK's own waits on through a stop on JDK 17, the release the proxy is compiled for
      * ({@code maven.compiler.release}), and a run on a later JDK, such as CI's, does not show it.
