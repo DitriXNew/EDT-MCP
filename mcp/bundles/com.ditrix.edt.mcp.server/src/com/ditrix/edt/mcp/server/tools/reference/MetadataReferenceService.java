@@ -40,6 +40,7 @@ import com._1c.g5.v8.dt.mcore.FieldSource;
 import com._1c.g5.v8.dt.mcore.NamedElement;
 import com._1c.g5.v8.dt.mcore.TypeItem;
 import com._1c.g5.v8.dt.md.PredefinedItemUtil;
+import com._1c.g5.v8.dt.metadata.mdclass.BasicRegister;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.EventSubscription;
@@ -55,6 +56,7 @@ import com.ditrix.edt.mcp.server.utils.AdoptedReferenceTargets;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.BslReferenceSearch;
 import com.ditrix.edt.mcp.server.utils.BslReferenceTargets;
+import com.ditrix.edt.mcp.server.utils.BslRegisterRecordReferences;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.MethodReferenceValidator;
 import com.ditrix.edt.mcp.server.utils.Pagination;
@@ -1272,6 +1274,17 @@ public class MetadataReferenceService
                         resourceServiceProvider, finder, sourceProject, targetURIs,
                         this::collectBslReferenceDescription, bound.monitor(references::size),
                         searchDependencies);
+                    if (target instanceof BasicRegister)
+                    {
+                        boolean recordsComplete = BslRegisterRecordReferences.findReferences(
+                            resourceServiceProvider, searchDependencies, targetURIs,
+                            this::collectBslReferenceDescription, bound.monitor(references::size));
+                        if (!recordsComplete || !searchDependencies.hasSameSnapshot(
+                            searchScopeLookup.apply(sourceProject)))
+                        {
+                            markBslScanIncomplete();
+                        }
+                    }
                 }
                 catch (OperationCanceledException e)
                 {

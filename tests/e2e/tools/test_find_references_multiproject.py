@@ -20,6 +20,9 @@ FORM = "Catalogs/Catalog/Forms/ItemForm/Module.bsl"
 EXT_COMMON = "CommonModules/tests_E2E1095Refs/Module.bsl"
 DOCUMENT = "Documents/tests_E2E1095Doc/ObjectModule.bsl"
 REGISTER = "AccumulationRegister.tests_E2E1095Stock"
+REGISTER_RU_NAME = "tests_\u041e\u0441\u0442\u0430\u0442\u043a\u04381095"
+REGISTER_RU = "AccumulationRegister." + REGISTER_RU_NAME
+RECORDS_RU = "\u0414\u0432\u0438\u0436\u0435\u043d\u0438\u044f"
 
 # Escaped real BSL tokens keep the Python source encoding-independent.
 REG_RU = "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u044b\u0421\u0432\u0435\u0434\u0435\u043d\u0438\u0439"
@@ -130,30 +133,39 @@ def test_find_references_multiproject_manager_and_metadata_lines():
 
 @e2e_test(tool="find_references", kind="write-metadata")
 def test_find_references_multiproject_extension_register_records_lines():
-    """An extension-owned document's RegisterRecords must resolve to its own register."""
+    """Both collection dialects resolve extension-owned EN/RU registers, with no text-only rows."""
     source = ("Procedure E2E1095Records() Export\n"
               "    Records = RegisterRecords.tests_E2E1095Stock;\n"
+              "    RuRecords = " + RECORDS_RU + ".tests_E2E1095Stock;\n"
+              "    NamedRecords = RegisterRecords." + REGISTER_RU_NAME + ";\n"
+              "    RuNamedRecords = " + RECORDS_RU + "." + REGISTER_RU_NAME + ";\n"
+              '    TextOnly = "RegisterRecords.tests_E2E1095Stock";\n'
+              "    // RegisterRecords.tests_E2E1095Stock is a comment only.\n"
               "EndProcedure\n")
     try:
         _create(TESTS_PROJECT, REGISTER, "AccumulationRegisters")
+        _create(TESTS_PROJECT, REGISTER_RU, "AccumulationRegisters")
         _create(TESTS_PROJECT, "Document.tests_E2E1095Doc", "Documents")
         linked = call("modify_metadata", {
             "projectName": TESTS_PROJECT, "fqn": "Document.tests_E2E1095Doc",
-            "content": [{"op": "add", "metadata": REGISTER}],
+            "content": [{"op": "add", "metadata": REGISTER}, {"op": "add", "metadata": REGISTER_RU}],
         })
         assert_ok(linked, "attach the extension register to the extension document")
         disk = read_fixture_file(TESTS_PROJECT_REL, "src/Documents/tests_E2E1095Doc/tests_E2E1095Doc.mdo")
         assert_contains(disk, "<registerRecords>%s</registerRecords>" % REGISTER, "register link persisted")
+        assert_contains(disk, "<registerRecords>%s</registerRecords>" % REGISTER_RU, "RU register link persisted")
         _write(TESTS_PROJECT, DOCUMENT, source)
         _settle()
         before = tree_snapshot(fixture_rel=TESTS_PROJECT_REL)
-        _find(TESTS_PROJECT, REGISTER, {DOCUMENT: {2}})
+        _find(TESTS_PROJECT, REGISTER, {DOCUMENT: {2, 3}})
+        _find(TESTS_PROJECT, REGISTER_RU, {DOCUMENT: {4, 5}})
         _readback(TESTS_PROJECT, DOCUMENT, source)
         details = call("get_metadata_details", {
             "projectName": TESTS_PROJECT, "objectFqns": ["Document.tests_E2E1095Doc"], "full": True,
         })
         assert_ok(details, "read the document's register link from the model")
         assert_contains(details.text, "tests_E2E1095Stock", "model has the configured register")
+        assert_contains(details.text, REGISTER_RU_NAME, "model has the configured RU register")
         assert_tree_unchanged(before, "find/read must preserve extension seed", fixture_rel=TESTS_PROJECT_REL)
         assert_no_diff("extension-only probe must preserve the base")
     finally:
