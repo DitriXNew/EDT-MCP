@@ -656,7 +656,8 @@ public final class McpProxyHandler implements HttpHandler
      * Answers a request that got none of the {@link #FAN_OUTS}: refused for load ({@link #refuseForLoad}) when none
      * came free in time; when the proxy stopped while it waited, as the stop answers a request it finds before it was
      * sent anywhere ({@link #notStarted}) - HTTP {@code 200}, why and that nothing ran, and no time to retry in: this
-     * proxy is going away.
+     * proxy is going away. A {@code tools/list} the stop finds under way gets the same answer ({@link #handleToolsList}),
+     * so a stop answers it one way wherever it finds it.
      *
      * @param why why it got none, from {@link #takeFanOut}
      * @param local the call, when a cancellation may end its exchange too; {@code null} otherwise
@@ -814,9 +815,9 @@ public final class McpProxyHandler implements HttpHandler
             {
                 if (registry.stopping(e))
                 {
-                    // The proxy is stopping, not this EDT failing: no other donor is tried, and nothing is rescanned.
-                    sendMcpResponse(exchange, 200,
-                        JsonRpc.error(McpWire.ERROR_INTERNAL, toolsListStopped(backend.getPort()), requestId), null);
+                    // The proxy is stopping, not this EDT failing: no other donor is tried, nothing is rescanned, and
+                    // the answer is the stop's, as a tools/list the stop finds before its place gets it.
+                    refuseFanOut(exchange, McpWire.METHOD_TOOLS_LIST, requestId, Backend.PROXY_STOPPING, null);
                     return;
                 }
                 unreachablePort = backend.getPort();
@@ -825,10 +826,9 @@ public final class McpProxyHandler implements HttpHandler
             }
             catch (InterruptedException e)
             {
-                // The proxy is stopping (ProxyServer.stop): answered as every other failure of tools/list is.
+                // The proxy is stopping (ProxyServer.stop): the stop's answer, as above.
                 Thread.currentThread().interrupt();
-                sendMcpResponse(exchange, 200,
-                    JsonRpc.error(McpWire.ERROR_INTERNAL, toolsListStopped(backend.getPort()), requestId), null);
+                refuseFanOut(exchange, McpWire.METHOD_TOOLS_LIST, requestId, Backend.PROXY_STOPPING, null);
                 return;
             }
             String injected = RouterTools.injectIntoToolsList(raw);
@@ -2167,18 +2167,6 @@ public final class McpProxyHandler implements HttpHandler
     {
         return McpWire.notSent((toolCall ? "the call" : "the request") + " was for the " + edt(backend) + ", and " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             + why, true, toolCall);
-    }
-
-    /**
-     * What a {@code tools/list} the proxy stopped under is told: its descriptors come from one EDT, which had not given
-     * them yet.
-     *
-     * @param port the port of the EDT it asked
-     * @return the text
-     */
-    static String toolsListStopped(int port)
-    {
-        return "The " + Backend.label(port) + " had not given the proxy the tool list: " + Backend.PROXY_STOPPING + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /** The JSON-RPC error for a request on a proxy session that is not, or no longer, open. */

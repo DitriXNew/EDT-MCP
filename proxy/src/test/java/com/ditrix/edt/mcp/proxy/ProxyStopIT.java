@@ -873,8 +873,14 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         }
     }
 
+    /**
+     * A {@code tools/list} the proxy stops under while an EDT is asked for the tool list gets the stop's one answer for
+     * it - the one a {@code tools/list} the stop finds before its place gets
+     * ({@link ProxyAnswerOnceIT#aToolListWhoseWorkerIsInterruptedBeforeItsHandshakeIsAnsweredWithAJsonRpcError}) - over
+     * the client's connection.
+     */
     @Test
-    public void aToolListTheProxyStopsUnderIsAnsweredOverTheClientsConnectionNamingTheEdt() throws Exception
+    public void aToolListTheProxyStopsUnderIsAnsweredOverTheClientsConnectionWithTheStop() throws Exception
     {
         McpTestClient client = new McpTestClient(proxy.port());
         client.handshake();
@@ -882,13 +888,62 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         {
             CompletableFuture<HttpResponse<String>> list = client.sendAsync(McpTestClient.toolsListRequest("5")); //$NON-NLS-1$
             Poller.waitUntil("an EDT is asked", () -> onA.entered.getCount() + onB.entered.getCount() == 1); //$NON-NLS-1$
-            int asked = onA.entered.getCount() == 0 ? backendA.getPort() : backendB.getPort();
 
             proxy.stop();
 
             HttpResponse<String> answer = list.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
             assertEquals(answer.body(), 200, answer.statusCode());
-            McpTestClient.assertError(McpWire.ERROR_INTERNAL, McpProxyHandler.toolsListStopped(asked), "5", answer.body()); //$NON-NLS-1$
+            McpTestClient.assertError(McpWire.ERROR_BACKEND_UNREACHABLE,
+                McpWire.notSent(Backend.PROXY_STOPPING, true, false), "5", answer.body()); //$NON-NLS-1$
+        }
+    }
+
+    /** As above, when the stop finds the {@code tools/list} in the handshake that opens the proxy's session first. */
+    @Test
+    public void aToolListTheProxyStopsUnderInItsHandshakeIsAnsweredWithTheStop() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        // An EDT the proxy has no session of its own with yet: its tools/list begins with that handshake.
+        proxy.registry().installStateForTest(List.of(FakeBackend.handleAt(backendA.getPort())),
+            java.util.Map.of(), java.util.Map.of(), java.util.Map.of());
+        try (FakeBackend.RequestGate handshake = backendA.pauseNextInitialize())
+        {
+            CompletableFuture<HttpResponse<String>> list = client.sendAsync(McpTestClient.toolsListRequest("8")); //$NON-NLS-1$
+            assertTrue("the EDT is asked", handshake.entered.await(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS)); //$NON-NLS-1$
+
+            proxy.stop();
+
+            HttpResponse<String> answer = list.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
+            assertEquals(answer.body(), 200, answer.statusCode());
+            McpTestClient.assertError(McpWire.ERROR_BACKEND_UNREACHABLE,
+                McpWire.notSent(Backend.PROXY_STOPPING, true, false), "8", answer.body()); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * As above, when the proxy is only marked as stopping ({@link BackendRegistry#stop}) - no thread interrupted - and
+     * the EDT asked then breaks the connection: the same answer, and no other EDT is asked.
+     */
+    @Test
+    public void aToolListWhoseEdtBreaksOffAfterAMarkedStopIsAnsweredWithTheStop() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        try (FakeBackend.RequestGate onA = backendA.pauseNextRequest(); FakeBackend.RequestGate onB = backendB.pauseNextRequest())
+        {
+            CompletableFuture<HttpResponse<String>> list = client.sendAsync(McpTestClient.toolsListRequest("7")); //$NON-NLS-1$
+            Poller.waitUntil("an EDT is asked", () -> onA.entered.getCount() + onB.entered.getCount() == 1); //$NON-NLS-1$
+            boolean askedA = onA.entered.getCount() == 0;
+
+            proxy.registry().stop();
+            (askedA ? backendA : backendB).stop();
+
+            HttpResponse<String> answer = list.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
+            assertEquals(answer.body(), 200, answer.statusCode());
+            McpTestClient.assertError(McpWire.ERROR_BACKEND_UNREACHABLE,
+                McpWire.notSent(Backend.PROXY_STOPPING, true, false), "7", answer.body()); //$NON-NLS-1$
+            assertEquals("no other EDT was asked", 1, onA.held() + onB.held()); //$NON-NLS-1$
         }
     }
 
