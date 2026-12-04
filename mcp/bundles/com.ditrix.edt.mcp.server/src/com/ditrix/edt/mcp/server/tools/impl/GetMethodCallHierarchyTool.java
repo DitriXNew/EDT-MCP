@@ -113,9 +113,8 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     static final String KEY_DEPTH = "depth"; //$NON-NLS-1$
 
     /**
-     * Default {@link #KEY_DEPTH}: one hop. The recursive renderer is selected only when the
-     * EFFECTIVE depth exceeds this, so a caller that omits {@code depth} - or passes a value that
-     * clamps back to it - gets byte-for-byte the output this tool has always produced.
+     * Default {@link #KEY_DEPTH}: one hop, rendered as individual call sites. A larger effective
+     * depth selects the distinct-caller renderer. Both searches share the time/read-slice bounds.
      */
     static final int DEFAULT_DEPTH = 1;
 
@@ -132,8 +131,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     static final int MAX_DEPTH = 5;
 
     /**
-     * Wall-clock ceiling (ms) on a TRANSITIVE walk, applied only when the effective depth is above
-     * {@link #DEFAULT_DEPTH} so the single-hop path keeps its existing (unbounded) behaviour.
+     * Wall-clock ceiling (ms) on caller searches at every depth, including native type inference.
      *
      * <p>Same reasoning, and the same number, as {@code RunYaxunitTestsTool.MAX_TIMEOUT_SECONDS}: an
      * MCP client cuts a call at its own transport timeout - around 60 seconds for the clients this
@@ -149,7 +147,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     static final long TRANSITIVE_TIME_BUDGET_MS = 45_000L;
 
     /**
-     * The {@link System#nanoTime()} instant at which a transitive walk must stop, counted from the
+     * The {@link System#nanoTime()} instant at which a caller search must stop, counted from the
      * moment the call started (not from when the walk begins), so everything spent before the walk
      * - the root resolution and its restart retry - comes out of {@link #TRANSITIVE_TIME_BUDGET_MS}.
      *
@@ -331,13 +329,17 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             return validationError;
         }
 
-        // A transitive walk must NOT run as one giant syncExec: it drives its own UI-thread slices
-        // so the IDE stays responsive (see runTransitiveCallers). The single-hop path is untouched.
+        // Caller searches must NOT run as one giant syncExec: they drive their own UI-thread slices
+        // so the IDE stays responsive (see runCallerSearch).
         if (request.depth > DEFAULT_DEPTH)
         {
-            return runTransitiveCallers(projectName, modulePath, request);
+            return runCallerSearch(projectName, modulePath, request);
         }
 
+        if (KEY_CALLERS.equals(request.direction))
+        {
+            return findCallers(projectName, modulePath, request.methodName, request.limit);
+        }
         return runOnDisplay(projectName, modulePath, request);
     }
 
@@ -415,7 +417,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     }
 
     /**
-     * Routes a normalized request to the matching finder (outgoing / callers / callees). Must be
+     * Routes a normalized non-caller request to the outgoing or callees finder. Must be
      * called on the UI thread (see {@link #runOnDisplay}).
      *
      * @param projectName the EDT project name
@@ -430,10 +432,6 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         {
             return findOutgoing(projectName, modulePath, request.methodName,
                 request.extApiPrefix, request.limit);
-        }
-        if (KEY_CALLERS.equals(dir))
-        {
-            return findCallers(projectName, modulePath, request.methodName, request.limit);
         }
         return findCallees(projectName, modulePath, request.methodName, request.limit);
     }
@@ -468,12 +466,20 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     }
 
     /**
-     * Lets the EDT context-restart failure escape a catch that otherwise degrades to a partial
+     * Lets cancellation and EDT context-restart failures escape catches that degrade to a partial
      * answer, so {@link ReadToolExecution#dispatchReadTool} can retry the read instead of
      * returning an empty or truncated result as if it were complete.
      */
     private static void rethrowIfContextRestart(Exception failure)
     {
+        if (failure instanceof org.eclipse.core.runtime.OperationCanceledException canceled)
+        {
+            throw canceled;
+        }
+        if (Thread.currentThread().isInterrupted())
+        {
+            throw new org.eclipse.core.runtime.OperationCanceledException();
+        }
         if (PlatformFailures.isContextRestartArtifact(failure))
         {
             if (failure instanceof RuntimeException runtime)
@@ -495,79 +501,75 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      */
     private String findCallers(String projectName, String modulePath, String methodName, int limit)
     {
-        ProjectContext ctx = ProjectContext.of(projectName);
-        if (!ctx.exists())
-        {
-            return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
-        }
-        IProject project = ctx.project();
+        return runCallerSearch(projectName, modulePath,
+            new RequestArgs(KEY_CALLERS, methodName, null, limit, DEFAULT_DEPTH));
+    }
 
-        Module module = moduleLoader.apply(project, modulePath);
-        if (module == null)
-        {
-            return moduleLoadFailure(modulePath);
-        }
-
-        Method method = BslModuleUtils.findMethod(module, methodName);
-        if (method == null)
-        {
-            return ToolResult.error(BslMethodRecovery.missingMethodForAnalysis(module, project, modulePath, methodName)).toJson();
-        }
-
-        final URI methodUri = EcoreUtil.getURI(method);
-        final ResourceSet resourceSet = method.eResource().getResourceSet();
-        if (resourceSet == null)
-        {
-            return ToolResult.error("BSL resource set not available").toJson(); //$NON-NLS-1$
-        }
-
-        // Cheap text prefilter: collect .bsl files whose source mentions the method name.
-        List<IFile> candidates = collectCandidateModules(project, methodName);
-
+    /** Collects direct call sites using the same bounded read host as the transitive walk. */
+    private String findSingleHopCallers(TransitiveContext ctx, CallerNode root, int limit,
+        BooleanSupplier expired)
+    {
+        var diag = new CallGraphTraversal.Diagnostics();
+        CandidateScan scan = collectCandidatesMentioningAny(ctx.project, Set.of(foldCase(root.methodName)),
+            diag, expired, ctx.unreadable);
+        CallerSearch search = new CallerSearch(new BslCallTargetResolver.Target(
+            root.methodUri, root.methodName, root.modulePath, root.exported), limit, expired);
         List<CallerInfo> callers = new ArrayList<>();
-        int totalReferences = 0;
-
-        // Loop-invariant identity of the target method (same across every candidate).
-        CallerSearch search = new CallerSearch(
-            new BslCallTargetResolver.Target(methodUri, methodName, modulePath, method.isExport()), limit);
-
-        for (IFile candidate : candidates) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
+        search.cutShort = scan.cutShort;
+        scanSingleHopCandidates(ctx, scan.files, search, callers, diag);
+        List<String> reasons = searchGapReasons(diag, search.cutShort);
+        if (search.unresolved > 0)
         {
-            String relToSrc = candidate.getProjectRelativePath().removeFirstSegments(1).toString();
-            Module candidateModule;
-            try
-            {
-                URI candidateUri =
-                    URI.createPlatformResourceURI(projectName + "/src/" + relToSrc, true); //$NON-NLS-1$
-                Resource res = resourceSet.getResource(candidateUri, true);
-                if (res == null || res.getContents().isEmpty() || !(res.getContents().get(0) instanceof Module))
-                {
-                    continue;
-                }
-                candidateModule = (Module)res.getContents().get(0);
-            }
-            catch (Exception e)
-            {
-                rethrowIfContextRestart(e);
-                Activator.logWarning("Failed to load candidate module " + relToSrc //$NON-NLS-1$
-                    + ": " + e.getMessage()); //$NON-NLS-1$
-                continue;
-            }
-
-            boolean candidateIsTarget = relToSrc.equalsIgnoreCase(search.target.modulePath());
-            totalReferences += scanCandidateInvocations(candidateModule, search,
-                candidateIsTarget, relToSrc, callers);
+            reasons.add(semanticGapReason(search.unresolved));
         }
+        return formatCallersOutput(root.modulePath, root.methodName, callers, search.totalReferences,
+            String.join("; ", reasons)); //$NON-NLS-1$
+    }
 
-        return formatCallersOutput(modulePath, methodName, callers, totalReferences, search.unresolved);
+    /** Each chunk releases both the UI dispatcher and the BM read boundary before the next. */
+    private void scanSingleHopCandidates(TransitiveContext ctx, List<IFile> candidates, CallerSearch search,
+        List<CallerInfo> callers, CallGraphTraversal.Diagnostics diag)
+    {
+        for (int from = 0; from < candidates.size(); from += UI_CHUNK_SIZE)
+        {
+            if (search.expired.getAsBoolean())
+            {
+                search.cutShort = true;
+                break;
+            }
+            List<IFile> chunk = candidates.subList(from, Math.min(from + UI_CHUNK_SIZE, candidates.size()));
+            ctx.readExecutor.accept(() -> {
+                for (IFile file : chunk)
+                {
+                    if (search.expired.getAsBoolean())
+                    {
+                        search.cutShort = true;
+                        break;
+                    }
+                    String path = file.getProjectRelativePath().removeFirstSegments(1).toString();
+                    Module module = loadCandidate(ctx, path, diag);
+                    if (module != null)
+                    {
+                        search.totalReferences += scanCandidateInvocations(module, search,
+                            path.equalsIgnoreCase(search.target.modulePath()), path, callers);
+                    }
+                    if (search.cutShort)
+                    {
+                        break;
+                    }
+                }
+            });
+            if (search.cutShort)
+            {
+                break;
+            }
+        }
     }
 
     /**
      * Scans a single candidate module for invocations that resolve to the target method, appending a
      * {@link CallerInfo} for each match (up to {@code limit} total across all candidates) into the
-     * shared {@code callers} list. Extracted verbatim from
-     * {@link #findCallers(String, String, String, int)} to keep that method's complexity in check; the
-     * loop-local {@code continue} statements stay confined to this scan.
+     * shared {@code callers} list. The deadline is also passed into EDT's native resolver.
      *
      * @param candidateModule the module to scan
      * @param search the loop-invariant target-method identity (URI, name, declaring module, limit)
@@ -582,6 +584,15 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         int matched = 0;
         for (Iterator<EObject> iter = candidateModule.eAllContents(); iter.hasNext();) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
         {
+            if (Thread.currentThread().isInterrupted())
+            {
+                throw new org.eclipse.core.runtime.OperationCanceledException();
+            }
+            if (search.expired.getAsBoolean())
+            {
+                search.cutShort = true;
+                break;
+            }
             EObject obj = iter.next();
             if (!(obj instanceof Invocation))
             {
@@ -593,7 +604,13 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             {
                 continue;
             }
-            Match match = callResolver.resolve(inv, () -> false).match(search.target, candidateIsTarget);
+            var resolved = callResolver.resolve(inv, search.expired);
+            if (search.expired.getAsBoolean())
+            {
+                search.cutShort = true;
+                break;
+            }
+            Match match = resolved.match(search.target, candidateIsTarget);
             if (match == Match.UNRESOLVED)
             {
                 search.unresolved++;
@@ -612,56 +629,23 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     }
 
     /**
-     * Immutable holder for the loop-invariant identity of the target method shared by every
-     * candidate scan in {@link #findCallers}: the exact declaration and the caller limit.
+     * Per-search target identity, deadline and counters shared by all direct-caller read slices.
      */
     private static final class CallerSearch
     {
         final BslCallTargetResolver.Target target;
         final int limit;
+        final BooleanSupplier expired;
         int unresolved;
+        int totalReferences;
+        boolean cutShort;
 
-        CallerSearch(BslCallTargetResolver.Target target, int limit)
+        CallerSearch(BslCallTargetResolver.Target target, int limit, BooleanSupplier expired)
         {
             this.target = target;
             this.limit = limit;
+            this.expired = expired;
         }
-    }
-
-    /**
-     * Collects .bsl files under {@code <project>/src} whose source text contains the method name
-     * (case-insensitive). This is the lightweight prefilter that keeps the AST pass small.
-     */
-    private List<IFile> collectCandidateModules(IProject project, String methodName)
-    {
-        List<IFile> candidates = new ArrayList<>();
-        IFolder srcFolder = project.getFolder("src"); //$NON-NLS-1$
-        if (!srcFolder.exists())
-        {
-            return candidates;
-        }
-        final String lowerName = methodName.toLowerCase(Locale.ROOT);
-        try
-        {
-            srcFolder.accept(res -> {
-                if (res.getType() == IResource.FILE
-                    && "bsl".equalsIgnoreCase(((IFile)res).getFileExtension())) //$NON-NLS-1$
-                {
-                    IFile file = (IFile)res;
-                    String text = readCandidateText(file);
-                    if (text != null && text.toLowerCase(Locale.ROOT).contains(lowerName))
-                    {
-                        candidates.add(file);
-                    }
-                }
-                return true;
-            });
-        }
-        catch (Exception e)
-        {
-            Activator.logError("Error scanning project for caller candidates", e); //$NON-NLS-1$
-        }
-        return candidates;
     }
 
     /**
@@ -684,10 +668,10 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         }
         catch (Exception e)
         {
+            rethrowIfContextRestart(e);
             // An unreadable file silently leaves the candidate set, which is indistinguishable from
             // "this file mentions nothing". Log it so the failure is at least recoverable from the
-            // Error Log; the transitive path additionally COUNTS it and refuses to call its result
-            // complete (the single-hop path keeps its existing output byte-for-byte).
+            // Error Log; both caller paths count it and label the result incomplete.
             Activator.logWarning("Could not read BSL candidate " //$NON-NLS-1$
                 + file.getFullPath() + ": " + e.getMessage()); //$NON-NLS-1$
             return null;
@@ -927,12 +911,12 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         return callee;
     }
 
-    // ========== Transitive callers (depth > 1) ==========
+    // ========== Bounded caller searches (all depths) ==========
 
     /**
-     * Walks the caller chain transitively and renders it.
+     * Searches direct or transitive callers and renders the corresponding table.
      * <p>
-     * Unlike every single-hop direction, this does NOT run inside one {@link Display#syncExec}. The
+     * Caller searches at every depth do NOT run inside one {@link Display#syncExec}. The
      * expensive half of a caller search is reading the project's sources, which touches no model at
      * all, so it runs on the calling thread; only the parse-and-match half is handed to the UI
      * thread, and even that in chunks. Holding the UI thread for a whole multi-level walk would
@@ -941,10 +925,10 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      *
      * @param projectName the EDT project name
      * @param modulePath the source-relative path of the module DECLARING the method
-     * @param request the normalized request (depth already clamped and known to be above 1)
+     * @param request the normalized caller request (depth already clamped)
      * @return the rendered Markdown, or a {@link ToolResult#error} JSON string on failure
      */
-    private String runTransitiveCallers(String projectName, String modulePath, RequestArgs request)
+    private String runCallerSearch(String projectName, String modulePath, RequestArgs request)
     {
         // Taken before the root resolution so a restart retry of the root is charged to the budget.
         final long callStartedNanos = System.nanoTime();
@@ -980,6 +964,10 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             BooleanSupplier expired = () -> System.nanoTime() - deadline >= 0;
 
             CallerNode rootPayload = new CallerNode(modulePath, root.methodName, root.methodUri, 0, root.exported);
+            if (request.depth == DEFAULT_DEPTH)
+            {
+                return findSingleHopCallers(context, rootPayload, request.limit, expired);
+            }
             CallGraphTraversal.Node rootNode =
                 new CallGraphTraversal.Node(root.methodUri.toString(), rootPayload, true);
 
@@ -1316,6 +1304,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         }
         catch (Exception e)
         {
+            rethrowIfContextRestart(e);
             Activator.logError("Error scanning project for caller candidates", e); //$NON-NLS-1$
             diag.markEnumerationFailed();
         }
@@ -1771,12 +1760,19 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             reasons.add("the node budget (limit=" + request.limit //$NON-NLS-1$
                 + ") cut the WALK itself, so the true number of callers is unknown, not merely unshown"); //$NON-NLS-1$
         }
-        if (result.isTimedOut() || result.isSearchCutShort())
+        reasons.addAll(searchGapReasons(result.getDiagnostics(),
+            result.isTimedOut() || result.isSearchCutShort()));
+        return String.join("; ", reasons); //$NON-NLS-1$
+    }
+
+    private List<String> searchGapReasons(CallGraphTraversal.Diagnostics diag, boolean cutShort)
+    {
+        List<String> reasons = new ArrayList<>();
+        if (cutShort)
         {
             reasons.add("the " + (TRANSITIVE_TIME_BUDGET_MS / 1000) //$NON-NLS-1$
-                + "s time budget cut the WALK itself, so the true number of callers is unknown"); //$NON-NLS-1$
+                + "s time budget cut the search, so the true number of callers is unknown"); //$NON-NLS-1$
         }
-        CallGraphTraversal.Diagnostics diag = result.getDiagnostics();
         if (diag.isEnumerationFailed())
         {
             reasons.add("listing the project's sources failed, so an unknown part of it was never searched"); //$NON-NLS-1$
@@ -1799,7 +1795,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         {
             reasons.add(semanticGapReason(diag.getUnresolvedCalls()));
         }
-        return String.join("; ", reasons); //$NON-NLS-1$
+        return reasons;
     }
 
     /**
@@ -1905,7 +1901,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     }
 
     private String formatCallersOutput(String modulePath, String methodName,
-                                        List<CallerInfo> callers, int totalReferences, int unresolvedCalls)
+                                        List<CallerInfo> callers, int totalReferences, String incompleteReason)
     {
         StringBuilder sb = new StringBuilder();
         sb.append("## Call Hierarchy: ").append(modulePath).append(" :: ").append(methodName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -1914,15 +1910,15 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         sb.append(Pagination.truncationNotice(callers.size(), totalReferences));
         sb.append("\n\n"); //$NON-NLS-1$
 
-        if (unresolvedCalls > 0)
+        if (!incompleteReason.isEmpty())
         {
-            sb.append("**Complete:** no - ").append(semanticGapReason(unresolvedCalls)) //$NON-NLS-1$
+            sb.append("**Complete:** no - ").append(incompleteReason) //$NON-NLS-1$
                 .append("\n\n"); //$NON-NLS-1$
         }
         if (callers.isEmpty())
         {
-            sb.append(unresolvedCalls == 0 ? "No callers found.\n" //$NON-NLS-1$
-                : "No callers were found, but unresolved calls may target this method.\n"); //$NON-NLS-1$
+            sb.append(incompleteReason.isEmpty() ? "No callers found.\n" //$NON-NLS-1$
+                : "No callers were found, but the search is incomplete; retry the call.\n"); //$NON-NLS-1$
             return sb.toString();
         }
 

@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 import org.eclipse.emf.common.util.URI;
 import org.junit.Test;
@@ -83,20 +84,20 @@ public class GetMethodCallHierarchyResolutionTest
         {
             Module module = moduleWithCall(managerCall(collection, "QueryOrder", NAME));
             var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
-            var search = construct("CallerSearch", identity(MANAGER), 100);
+            var search = construct("CallerSearch", identity(MANAGER), 100, (BooleanSupplier)() -> false);
             List<Object> found = new ArrayList<>();
             assertEquals(1, invoke(tool, "scanCandidateInvocations", module, search, false, CALLER, found));
             assertEquals(1, found.size()); assertEquals(0, field(search, "unresolved"));
             assertEquals(CALLER, field(found.get(0), "modulePath"));
             assertEquals("Caller", field(found.get(0), "callerMethodName"));
-            var other = construct("CallerSearch", identity(OBJECT), 100);
+            var other = construct("CallerSearch", identity(OBJECT), 100, (BooleanSupplier)() -> false);
             assertEquals(0, invoke(tool, "scanCandidateInvocations", module, other, false, CALLER, new ArrayList<>()));
             assertEquals(0, field(other, "unresolved"));
         }
     }
 
     @Test
-    public void singleHopVariableGapsAreSpecificToObjectTargets() throws Exception
+    public void singleHopVariableGapsIncludeManagerTargets() throws Exception
     {
         for (String receiver : List.of("DocObject", "Объект"))
         {
@@ -104,21 +105,22 @@ public class GetMethodCallHierarchyResolutionTest
             var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
             for (String path : List.of(MANAGER, OBJECT))
             {
-                var search = construct("CallerSearch", identity(path), 100);
+                var search = construct("CallerSearch", identity(path), 100, (BooleanSupplier)() -> false);
                 List<Object> found = new ArrayList<>();
                 assertEquals(0, invoke(tool, "scanCandidateInvocations", module, search, false, CALLER, found));
                 assertTrue(found.isEmpty());
-                int gaps = path.equals(OBJECT) ? 1 : 0;
+                int gaps = 1;
                 assertEquals(gaps, field(search, "unresolved"));
-                String output = (String)invoke(tool, "formatCallersOutput", path, NAME, found, 0, gaps);
-                assertEquals(output, path.equals(OBJECT), output.contains("**Complete:** no"));
-                assertEquals(output, path.equals(MANAGER), output.contains("No callers found."));
+                String output = (String)invoke(tool, "formatCallersOutput", path, NAME, found, 0,
+                    GetMethodCallHierarchyTool.semanticGapReason(gaps));
+                assertTrue(output, output.contains("**Complete:** no"));
+                assertFalse(output, output.contains("No callers found."));
             }
         }
     }
 
     @Test
-    public void batchedVariableGapsDoNotMakeManagerOnlyWalkIncomplete() throws Exception
+    public void batchedVariableGapsMakeManagerAndObjectWalksIncomplete() throws Exception
     {
         for (String receiver : List.of("DocObject", "Объект"))
         {
@@ -131,17 +133,16 @@ public class GetMethodCallHierarchyResolutionTest
                 var diag = new CallGraphTraversal.Diagnostics();
                 Map<String, Object> found = new HashMap<>();
                 assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, targets, found,
-                    diag, new HashSet<URI>(), (java.util.function.BooleanSupplier)() -> false));
+                    diag, new HashSet<URI>(), (BooleanSupplier)() -> false));
                 assertTrue(found.isEmpty());
-                assertEquals(path.equals(OBJECT) ? 1 : 0, diag.getUnresolvedCalls());
+                assertEquals(1, diag.getUnresolvedCalls());
                 var root = new CallGraphTraversal.Node("root", null, true);
                 var result = CallGraphTraversal.traverse(root, 2, 100, () -> false,
                     (frontier, budget, expired) -> new CallGraphTraversal.Expansion(List.of(), diag, false));
-                assertEquals(path.equals(MANAGER), result.isComplete());
+                assertFalse(result.isComplete());
                 var request = construct("RequestArgs", "callers", NAME, "API", 100, 2);
                 String output = (String)invoke(tool, "formatTransitiveCallersOutput", path, NAME, request, result);
-                assertTrue(output, output.contains("**Complete through depth 2:** "
-                    + (path.equals(MANAGER) ? "yes" : "no - 1 same-name call(s)")));
+                assertTrue(output, output.contains("**Complete through depth 2:** no - 1 same-name call(s)"));
             }
         }
     }
@@ -151,15 +152,16 @@ public class GetMethodCallHierarchyResolutionTest
     {
         var module = moduleWithCall(variableCall("UnknownObject", NAME));
         var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
-        var search = construct("CallerSearch", identity(OBJECT), 100);
+        var search = construct("CallerSearch", identity(OBJECT), 100, (BooleanSupplier)() -> false);
         List<Object> found = new ArrayList<>();
         assertEquals(0, invoke(tool, "scanCandidateInvocations", module, search, false, CALLER, found));
         assertEquals(1, field(search, "unresolved"));
-        String output = (String)invoke(tool, "formatCallersOutput", OBJECT, NAME, found, 0, 1);
+        String output = (String)invoke(tool, "formatCallersOutput", OBJECT, NAME, found, 0,
+            GetMethodCallHierarchyTool.semanticGapReason(1));
         assertTrue(output, output.contains("**Complete:** no - 1 same-name call(s) could not be resolved"));
         assertFalse(output, output.contains("No callers found."));
-        assertTrue(output, output.contains("unresolved calls may target this method"));
-        String clean = (String)invoke(tool, "formatCallersOutput", OBJECT, NAME, found, 0, 0);
+        assertTrue(output, output.contains("the search is incomplete; retry the call"));
+        String clean = (String)invoke(tool, "formatCallersOutput", OBJECT, NAME, found, 0, "");
         assertTrue(clean, clean.contains("No callers found."));
         assertFalse(clean, clean.contains("**Complete:**"));
     }
@@ -181,7 +183,7 @@ public class GetMethodCallHierarchyResolutionTest
         Map<String, Object> found = new HashMap<>();
         var diag = new CallGraphTraversal.Diagnostics();
         assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, targets, found,
-            diag, new HashSet<URI>(), (java.util.function.BooleanSupplier)() -> false));
+            diag, new HashSet<URI>(), (BooleanSupplier)() -> false));
         assertEquals(1, calls.get()); assertEquals(1, found.size()); assertFalse(diag.hasFailures());
         Object discovered = found.values().iterator().next();
         var parent = (CallGraphTraversal.Node)field(discovered, "parent");
@@ -200,7 +202,7 @@ public class GetMethodCallHierarchyResolutionTest
         for (int level = 0; level < 2; level++)
         {
             assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, targets, new HashMap<>(),
-                diag, gaps, (java.util.function.BooleanSupplier)() -> false));
+                diag, gaps, (BooleanSupplier)() -> false));
         }
         assertEquals(1, diag.getUnresolvedCalls());
         var root = new CallGraphTraversal.Node("root", null, true);
@@ -226,8 +228,109 @@ public class GetMethodCallHierarchyResolutionTest
         var diag = new CallGraphTraversal.Diagnostics();
         assertEquals(true, invoke(tool(resolver), "scanForTargets", module, CALLER,
             Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(MANAGER))), found, diag,
-            new HashSet<URI>(), (java.util.function.BooleanSupplier)expired::get));
+            new HashSet<URI>(), (BooleanSupplier)expired::get));
         assertTrue(found.isEmpty()); assertEquals(0, diag.getUnresolvedCalls());
         assertFalse(((DynamicFeatureAccess)call.getMethodAccess()).isSetFeatureEntries());
     }
+    @Test
+    public void singleHopResolverSharesDeadlineAndDiscardsExpiredMatches() throws Exception
+    {
+        var expired = new java.util.concurrent.atomic.AtomicBoolean();
+        BooleanSupplier signal = expired::get;
+        var resolver = new BslCallTargetResolver((access, supplied) -> {
+            assertSame(signal, supplied);
+            expired.set(true);
+            throw new org.eclipse.core.runtime.OperationCanceledException();
+        });
+        var tool = tool(resolver);
+        var search = construct("CallerSearch", identity(MANAGER), 100, signal);
+        List<Object> found = new ArrayList<>();
+        assertEquals(0, invoke(tool, "scanCandidateInvocations",
+            moduleWithCall(managerCall("Documents", "QueryOrder", NAME)), search, false, CALLER, found));
+        assertTrue(found.isEmpty());
+        assertEquals(true, field(search, "cutShort"));
+        assertEquals(0, field(search, "unresolved"));
+        String output = (String)invoke(tool, "formatCallersOutput", MANAGER, NAME, found, 0,
+            "the 45s time budget cut the search, so the true number of callers is unknown");
+        assertTrue(output, output.contains("**Complete:** no - the 45s time budget"));
+        assertFalse(output, output.contains("No callers found."));
+    }
+
+    @Test
+    public void singleHopReadsMultipleSlicesAndCountsEverySiteBeyondRowLimit() throws Exception
+    {
+        var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
+        List<org.eclipse.core.resources.IFile> files = new ArrayList<>();
+        for (int i = 0; i < 26; i++)
+        {
+            String path = "CommonModules/M" + i + "/Module.bsl";
+            Module module = moduleWithCall(managerCall("Documents", "QueryOrder", NAME));
+            var statement = BslFactory.eINSTANCE.createSimpleStatement();
+            statement.setLeft(managerCall("Документы", "QueryOrder", NAME));
+            module.getMethods().get(0).getStatements().add(statement);
+            module.eResource().setURI(uri(path));
+            resources.getResources().add(module.eResource());
+            var file = org.mockito.Mockito.mock(org.eclipse.core.resources.IFile.class);
+            org.mockito.Mockito.when(file.getProjectRelativePath()).thenReturn(new org.eclipse.core.runtime.Path(
+                "src/" + path));
+            files.add(file);
+        }
+        AtomicInteger slices = new AtomicInteger();
+        java.util.function.Consumer<Runnable> readHost = work -> { slices.incrementAndGet(); work.run(); };
+        var ctx = construct("TransitiveContext", null, "TestConfiguration", resources, readHost);
+        var search = construct("CallerSearch", identity(MANAGER), 1,
+            (BooleanSupplier)() -> false);
+        var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
+        List<Object> found = new ArrayList<>();
+        invoke(tool, "scanSingleHopCandidates", ctx, files, search, found, new CallGraphTraversal.Diagnostics());
+        assertEquals(2, slices.get());
+        assertEquals(52, field(search, "totalReferences"));
+        assertEquals(1, found.size());
+        assertEquals(false, field(search, "cutShort"));
+        var expired = construct("CallerSearch", identity(MANAGER), 1,
+            (BooleanSupplier)() -> true);
+        invoke(tool, "scanSingleHopCandidates", ctx, files, expired, new ArrayList<>(),
+            new CallGraphTraversal.Diagnostics());
+        assertEquals(2, slices.get());
+        assertEquals(true, field(expired, "cutShort"));
+    }
+
+    @Test
+    public void singleHopCancellationDoesNotBecomeAnEmptyCompleteResult() throws Exception
+    {
+        var tool = tool(new BslCallTargetResolver((access, expired) -> {
+            throw new org.eclipse.core.runtime.OperationCanceledException();
+        }));
+        var search = construct("CallerSearch", identity(MANAGER), 100,
+            (BooleanSupplier)() -> false);
+        var failure = assertThrows(java.lang.reflect.InvocationTargetException.class,
+            () -> invoke(tool, "scanCandidateInvocations",
+                moduleWithCall(managerCall("Documents", "QueryOrder", NAME)), search, false,
+                CALLER, new ArrayList<>()));
+        assertTrue(failure.getCause() instanceof org.eclipse.core.runtime.OperationCanceledException);
+        assertEquals(0, field(search, "unresolved"));
+        assertEquals(false, field(search, "cutShort"));
+    }
+
+    @Test
+    public void singleHopLoadCancellationEscapesItsPartialResultCatch() throws Exception
+    {
+        var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
+        var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl()
+        {
+            @Override
+            public org.eclipse.emf.ecore.resource.Resource getResource(URI uri, boolean load)
+            {
+                throw new org.eclipse.core.runtime.OperationCanceledException();
+            }
+        };
+        var ctx = construct("TransitiveContext", null, "TestConfiguration", resources,
+            (java.util.function.Consumer<Runnable>)Runnable::run);
+        var diag = new CallGraphTraversal.Diagnostics();
+        var failure = assertThrows(java.lang.reflect.InvocationTargetException.class,
+            () -> invoke(tool, "loadCandidate", ctx, CALLER, diag));
+        assertTrue(failure.getCause() instanceof org.eclipse.core.runtime.OperationCanceledException);
+        assertEquals(0, diag.getUnloadableModules());
+    }
+
 }

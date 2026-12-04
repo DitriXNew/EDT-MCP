@@ -98,7 +98,8 @@ public class BslCallTargetResolverTest
             {"ChartsOfCalculationTypes", "ПланыВидовРасчета"},
             {"BusinessProcesses", "БизнесПроцессы"}, {"Tasks", "Задачи"},
             {"Reports", "Отчеты"}, {"DataProcessors", "Обработки"}, {"Enums", "Перечисления"},
-            {"Constants", "Константы"}, {"DocumentJournals", "ЖурналыДокументов"}, {"FilterCriteria", "КритерииОтбора"}
+            {"SettingsStorages", "ХранилищаНастроек"}, {"DocumentJournals", "ЖурналыДокументов"},
+            {"FilterCriteria", "КритерииОтбора"}
         };
         for (String[] pair : pairs)
         {
@@ -129,14 +130,14 @@ public class BslCallTargetResolverTest
     }
 
     @Test
-    public void unresolvedOnePartReceiversExcludeManagerButDoNotIdentifyObjectModule()
+    public void unresolvedVariablesMayHoldObjectsOrManagers()
     {
         for (String receiver : List.of("DocObject", "Объект", "QueryOrder", "Documents", "Документы"))
         {
             var resolved = unavailable.resolve(variableCall(receiver, "Probe1094"), () -> false);
             assertEquals(receiver, UNRESOLVED, resolved.match(target(OBJECT), false));
-            assertEquals(receiver, NO_MATCH, resolved.match(target(MANAGER), false));
-            assertEquals(receiver, NO_MATCH,
+            assertEquals(receiver, UNRESOLVED, resolved.match(target(MANAGER), false));
+            assertEquals(receiver, UNRESOLVED,
                 resolved.match(target("Catalogs/QueryOrder/ManagerModule.bsl"), false));
         }
     }
@@ -379,4 +380,83 @@ public class BslCallTargetResolverTest
         assertEquals(UNRESOLVED, unavailable.resolve(common, () -> false)
             .match(target("CommonModules/Calc/Module.bsl"), false));
     }
+    @Test
+    public void topLevelEdtManagerKindsAreCoveredByTheFallbackCatalogue()
+    {
+        var configuration = com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.eINSTANCE.getConfiguration();
+        var kinds = new java.util.HashSet<String>();
+        for (var reference : configuration.getEAllReferences())
+        {
+            var kind = reference.getEReferenceType();
+            if (kind.getEStructuralFeature("managerModule") == null)
+            {
+                continue;
+            }
+            var type = MetadataTypeUtils.resolve(kind.getName());
+            assertNotNull(kind.getName(), type);
+            String module = type == MetadataTypeUtils.MetadataTypeInfo.CONSTANT
+                ? "ValueManagerModule.bsl" : "ManagerModule.bsl";
+            String path = type.getDirectoryName() + "/Заказ/" + module;
+            for (String collection : List.of(type.getEnglishPlural()))
+            {
+                var call = managerCall(collection, "Заказ", "Probe1094");
+                assertEquals(kind.getName(), MATCH, unavailable.resolve(call, () -> false)
+                    .match(target(path), false));
+            }
+            kinds.add(kind.getName());
+        }
+        assertEquals("EDT top-level manager kind count changed; audit the catalogue", 19, kinds.size());
+    }
+
+    @Test
+    public void constantsUseValueManagerAndDoNotProveTheOtherManagerAbsent()
+    {
+        for (String collection : List.of("Constants", "Константы"))
+        {
+            var resolved = unavailable.resolve(managerCall(collection, "Настройка", "Probe1094"), () -> false);
+            assertEquals(MATCH, resolved.match(target("Constants/Настройка/ValueManagerModule.bsl"), false));
+            assertEquals(UNRESOLVED, resolved.match(target("Constants/Настройка/ManagerModule.bsl"), false));
+            assertEquals(NO_MATCH, resolved.match(target("Constants/Другая/ValueManagerModule.bsl"), false));
+            assertEquals(NO_MATCH, resolved.match(target("Constants/Настройка/ObjectModule.bsl"), false));
+            assertEquals(UNRESOLVED, resolved.match(target("Constants/Настройка/UnknownModule.bsl"), false));
+        }
+    }
+
+    @Test
+    public void nonstandardSourceRootPreservesRelativeAndAbsoluteTargetPaths()
+    {
+        for (String path : List.of(MANAGER, "CommonModules/Calc/Module.bsl"))
+        {
+            URI uri = URI.createPlatformResourceURI("Project/config/" + path, true).appendFragment("m");
+            var call = path.equals(MANAGER) ? managerCall("Documents", "QueryOrder", "Probe1094")
+                : variableCall("Calc", "Probe1094");
+            for (String input : List.of(path, "/stand/Project/config/" + path))
+            {
+                var target = new Target(uri, "Probe1094", input, true);
+                assertEquals(path, target.modulePath());
+                assertEquals(MATCH, unavailable.resolve(call, () -> false).match(target, false));
+            }
+        }
+    }
+
+    @Test
+    public void indexedManagerRequiresSemanticResolutionAndHasNoShapeShortcut()
+    {
+        var root = BSL.createStaticFeatureAccess(); root.setName("Documents");
+        var index = BSL.createIndexAccess(); index.setSource(root);
+        var access = BSL.createDynamicFeatureAccess(); access.setName("Probe1094"); access.setSource(index);
+        var call = BSL.createInvocation(); call.setMethodAccess(access);
+        assertEquals(UNRESOLVED, unavailable.resolve(call, () -> false).match(target(MANAGER), false));
+    }
+
+    @Test
+    public void unsupportedNestedExternalDataManagersRemainUnresolved()
+    {
+        // EDT also has Table/Cube/DimensionTable managers under ExternalDataSources, not at
+        // the configuration root. This three-part fallback cannot prove their receiver types.
+        var resolved = unavailable.resolve(managerCall("Tables", "T", "Probe1094"), () -> false);
+        assertEquals(UNRESOLVED, resolved.match(
+            target("ExternalDataSources/Source/Tables/T/ManagerModule.bsl"), false));
+    }
+
 }

@@ -49,8 +49,12 @@ public final class BslCallTargetResolver
     {
         public Target
         {
-            modulePath = BslModuleUtils.extractModulePath(uri.isPlatformResource()
-                ? uri.toPlatformString(true) : modulePath.replace('\\', '/'));
+            // Preserve source-relative input, including roots other than src. For an absolute
+            // input use the declaration's project/source-folder boundary, not a /src/ substring.
+            modulePath = BslModuleUtils.looksLikeAbsolutePath(modulePath) && uri.isPlatformResource()
+                && uri.segmentCount() > 3
+                ? String.join("/", uri.segmentsList().subList(3, uri.segmentCount())) //$NON-NLS-1$
+                : modulePath.replace('\\', '/');
         }
     }
 
@@ -68,7 +72,7 @@ public final class BslCallTargetResolver
         MetadataTypeInfo.CHART_OF_ACCOUNTS, MetadataTypeInfo.CHART_OF_CHARACTERISTIC_TYPES,
         MetadataTypeInfo.CHART_OF_CALCULATION_TYPES, MetadataTypeInfo.BUSINESS_PROCESS, MetadataTypeInfo.TASK,
         MetadataTypeInfo.REPORT, MetadataTypeInfo.DATA_PROCESSOR, MetadataTypeInfo.ENUM, MetadataTypeInfo.CONSTANT,
-        MetadataTypeInfo.DOCUMENT_JOURNAL, MetadataTypeInfo.FILTER_CRITERION);
+        MetadataTypeInfo.DOCUMENT_JOURNAL, MetadataTypeInfo.FILTER_CRITERION, MetadataTypeInfo.SETTINGS_STORAGE);
 
     // The shared metadata catalogue lacks these plural BSL collection aliases.
     private static final Map<String, MetadataTypeInfo> EXTRA_COLLECTIONS = Map.of(
@@ -78,7 +82,8 @@ public final class BslCallTargetResolver
         "РегистрыБухгалтерии", MetadataTypeInfo.ACCOUNTING_REGISTER, //$NON-NLS-1$
         "РегистрыРасчета", MetadataTypeInfo.CALCULATION_REGISTER, //$NON-NLS-1$
         "ЖурналыДокументов", MetadataTypeInfo.DOCUMENT_JOURNAL, //$NON-NLS-1$
-        "КритерииОтбора", MetadataTypeInfo.FILTER_CRITERION); //$NON-NLS-1$
+        "КритерииОтбора", MetadataTypeInfo.FILTER_CRITERION, //$NON-NLS-1$
+        "ХранилищаНастроек", MetadataTypeInfo.SETTINGS_STORAGE); //$NON-NLS-1$
 
     private final DynamicResolver dynamicResolver;
 
@@ -249,12 +254,8 @@ public final class BslCallTargetResolver
 
     /**
      * Classifies only receiver shapes whose module kind is known without type inference.
-     * A one-part receiver (a variable or common-module qualifier) cannot address a metadata
-     * manager's exported method: that call requires Collection.Owner.Method(). If EDT returns
-     * no source identity for such a receiver, it is a negative for a ManagerModule target,
-     * but remains unresolved for an ObjectModule target. This does not infer an object type
-     * from a variable's spelling or manufacture an object caller. Semantic identities are
-     * compared before this fallback, including any manager identity supplied by EDT.
+     * A variable may hold either an object or a manager, so its spelling never proves absence
+     * of a caller. Semantic identities are compared before this bounded shape fallback.
      */
     private static Match fallback(DynamicFeatureAccess access, Target target)
     {
@@ -265,11 +266,7 @@ public final class BslCallTargetResolver
             MetadataTypeInfo type = managerCollection(collection.getName());
             if (type != null && !isShadowed(collection))
             {
-                // A manager receiver cannot invoke the same owner's ObjectModule method.
-                boolean same = path.length == 3 && "ManagerModule.bsl".equalsIgnoreCase(path[2]) //$NON-NLS-1$
-                    && type.getDirectoryName().equalsIgnoreCase(path[0])
-                    && path[1].equalsIgnoreCase(owner.getName()) && target.exported();
-                return same ? Match.MATCH : Match.NO_MATCH;
+                return matchManagerShape(type, owner.getName(), path, target.exported());
             }
         }
         if (path.length == 3 && "CommonModules".equalsIgnoreCase(path[0]) //$NON-NLS-1$
@@ -279,13 +276,34 @@ public final class BslCallTargetResolver
         {
             return Match.MATCH;
         }
-        if (path.length == 3 && "ManagerModule.bsl".equalsIgnoreCase(path[2]) //$NON-NLS-1$
-            && access.getSource() instanceof StaticFeatureAccess)
+        return Match.UNRESOLVED;
+    }
+
+    private static Match matchManagerShape(MetadataTypeInfo type, String owner, String[] path, boolean exported)
+    {
+        if (path.length != 3)
+        {
+            return Match.UNRESOLVED;
+        }
+        boolean manager = "ManagerModule.bsl".equalsIgnoreCase(path[2]); //$NON-NLS-1$
+        boolean valueManager = "ValueManagerModule.bsl".equalsIgnoreCase(path[2]); //$NON-NLS-1$
+        boolean object = "ObjectModule.bsl".equalsIgnoreCase(path[2]); //$NON-NLS-1$
+        if (!manager && !valueManager && !object)
+        {
+            return Match.UNRESOLVED;
+        }
+        if (!type.getDirectoryName().equalsIgnoreCase(path[0]) || !path[1].equalsIgnoreCase(owner)
+            || !exported || object)
         {
             return Match.NO_MATCH;
         }
-        // A variable's spelling never identifies an ObjectModule.
-        return Match.UNRESOLVED;
+        // EDT exposes both Constant.managerModule and Constant.valueManagerModule. Without
+        // semantics only the per-value receiver has a known mapping; do not reject the other.
+        if (type == MetadataTypeInfo.CONSTANT)
+        {
+            return valueManager ? Match.MATCH : Match.UNRESOLVED;
+        }
+        return manager ? Match.MATCH : Match.UNRESOLVED;
     }
 
     private static MetadataTypeInfo managerCollection(String token)

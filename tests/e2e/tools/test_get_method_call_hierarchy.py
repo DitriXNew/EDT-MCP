@@ -1031,7 +1031,7 @@ def test_manager_object_1094_exact_callers_depths_and_intermediate_targets():
             assert_contains(single, "**Complete:** no - 2 same-name call(s) could not be resolved",
                             "unresolved object variables must make the single-hop result incomplete")
             assert_contains(single, "static callers may be missing", "explain the semantic gap")
-            assert_contains(single, "No callers were found, but unresolved calls may target this method.",
+            assert_contains(single, "No callers were found, but the search is incomplete; retry the call.",
                             "a partial empty answer must explain that object callers may exist")
             assert_not_contains(single, "No callers found.", "unresolved is not proof of absence")
             transitive = _hierarchy1094(path, depth=2)
@@ -1047,9 +1047,12 @@ def test_manager_object_1094_exact_callers_depths_and_intermediate_targets():
         expected = {(OK_MODULE, name, _line1094(CALLERS_1094, site)) for name, site in direct.items()}
         assert _sites1094(single) == expected, single
         assert_contains(single, "**Total references found:** 2", "exact call-site count")
-        assert_not_contains(single, "**Complete:** no", "all same-name calls have known targets")
+        assert_contains(single, "**Complete:** no - 2 same-name call(s) could not be resolved",
+                        "object variables could also hold managers without semantic evidence")
         transitive = _hierarchy1094(path, depth=2)
-        assert_contains(transitive, "**Complete through depth 2:** yes", "resolved static calls are complete")
+        assert_contains(transitive,
+                        "**Complete through depth 2:** no - 2 same-name call(s) could not be resolved",
+                        "unresolved variable receivers also affect manager completeness")
         rows = _transitive_rows(transitive)
         assert {(r["module"], r["method"]) for r in rows} == {
             (OK_MODULE, name) for name in (*direct, above)
@@ -1143,3 +1146,47 @@ EndProcedure
                     "semantic gap reaches the transitive header")
     assert_not_contains(transitive, "No callers found.", "incomplete empty graph has no negative claim")
     _unchanged1094(snapshot, {OK_MODULE: source, OBJECT_1094: probe})
+
+
+@e2e_test(tool="get_method_call_hierarchy", kind="write-metadata")
+def test_manager_1094_indexed_receiver_requires_real_edt_semantics():
+    """IndexAccess is outside shape fallback, so only EDT source identities can find these sites.
+
+    DynamicFeatureAccessComputer handles literal IndexAccess through TypesComputer and context
+    lookup. Empty semantic entries yield UNRESOLVED here, never MATCH. Same-name object targets
+    additionally require a proven semantic negative at both depths.
+    """
+    source = '''Procedure IndexedEn1094() Export
+    Documents["QueryOrder"].Probe1094();
+EndProcedure
+Procedure IndexedRu1094() Export
+    Документы["QueryOrder"].Probe1094();
+EndProcedure
+'''
+    probe = "Procedure Probe1094() Export\nEndProcedure\n"
+    sources = {OK_MODULE: source, MANAGER_1094: probe, OBJECT_1094: probe}
+    _replace1094(OK_MODULE, source, "IndexedEn1094")
+    _replace1094(MANAGER_1094, probe, "Probe1094")
+    _replace1094(OBJECT_1094, probe, "Probe1094")
+    snapshot = diff()
+    expected = {(OK_MODULE, "IndexedEn1094", "2"), (OK_MODULE, "IndexedRu1094", "5")}
+    single = _hierarchy1094(MANAGER_1094)
+    assert _sites1094(single) == expected, single
+    assert_contains(single, "**Total references found:** 2", "both indexed manager calls resolve")
+    assert_not_contains(single, "**Complete:** no", "both semantic identities are known")
+    transitive = _hierarchy1094(MANAGER_1094, depth=2)
+    assert_contains(transitive, "**Complete through depth 2:** yes", "semantic-only calls are complete")
+    rows = _transitive_rows(transitive)
+    assert {(r["module"], r["method"], r["line"]) for r in rows} == expected, transitive
+    assert all(r["level"] == "1" and r["via"] == "-" for r in rows), transitive
+    for depth in (1, 2):
+        other = _hierarchy1094(OBJECT_1094, depth=depth)
+        if depth == 1:
+            assert not _sites1094(other), other
+            assert_contains(other, "**Total references found:** 0", "object target has no callers")
+            assert_not_contains(other, "**Complete:** no", "manager identities exclude the object target")
+        else:
+            assert not _transitive_rows(other), other
+            assert_contains(other, "**Complete through depth 2:** yes", "semantic negative is complete")
+    assert _hierarchy1094(MANAGER_1094) == single, "resolver warmup must preserve exact sites"
+    _unchanged1094(snapshot, sources)
