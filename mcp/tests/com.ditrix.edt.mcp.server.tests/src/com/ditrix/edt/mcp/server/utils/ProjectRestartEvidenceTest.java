@@ -7,7 +7,9 @@ import static com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.context
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -74,6 +76,23 @@ public class ProjectRestartEvidenceTest
             assertNull(journal.evidence("Ext")); //$NON-NLS-1$
             assertNotNull(journal.evidence("Ext", "Base")); //$NON-NLS-1$ //$NON-NLS-2$
             assertNull(journal.evidence("Unrelated")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void capturedReadScopeRejectsAnUnrelatedModuleProject()
+    {
+        try (var journal = new ProjectRestartEvidence(orchestrator, now::get))
+        {
+            listener().contextStateChanged(context("B"), ServiceState.STARTED); //$NON-NLS-1$
+            var scoped = ProjectRestartEvidence.forRead("A", "Base", journal::evidence); //$NON-NLS-1$ //$NON-NLS-2$
+            ProjectRestartEvidence.withReadEvidence(scoped, () -> {
+                assertNull(ProjectRestartEvidence.inReadScope("B", journal::evidence)); //$NON-NLS-1$
+                return null;
+            });
+            assertNotNull(ProjectRestartEvidence.inReadScope("B", journal::evidence)); //$NON-NLS-1$
+            listener().contextStateChanged(context("Base"), ServiceState.STOPPED); //$NON-NLS-1$
+            assertTrue(scoped.apply("B").contains("'Base' lifecycle STOPPED")); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
@@ -154,6 +173,56 @@ public class ProjectRestartEvidenceTest
     public void clockWindowIsFifteenSeconds()
     {
         assertEquals(15_000L, ProjectRestartEvidence.RECENT_EVENT_MS);
+    }
+
+    @Test
+    public void serviceAttachmentsShareEventsWithoutExtendingTheirDeadline()
+    {
+        var replacement = new Orchestrator();
+        try (var journal = new ProjectRestartEvidence(null, now::get))
+        {
+            var oldRegistration = journal.attach(orchestrator);
+            listener().contextStateChanged(context("Base"), ServiceState.STARTED); //$NON-NLS-1$
+            now.addAndGet(7L);
+            var newRegistration = journal.attach(replacement);
+            oldRegistration.close();
+            oldRegistration.close();
+            assertTrue(journal.evidence("Base").contains("STARTED 7 ms ago")); //$NON-NLS-1$ //$NON-NLS-2$
+            replacement.listener().contextStateChanged(context("Ext"), ServiceState.STOPPED); //$NON-NLS-1$
+            newRegistration.close();
+            assertNotNull(journal.evidence("Base", "Ext")); //$NON-NLS-1$ //$NON-NLS-2$
+            now.set(16_001L);
+            assertNull(journal.evidence("Base")); //$NON-NLS-1$
+            assertNotNull(journal.evidence("Ext")); //$NON-NLS-1$
+            journal.close();
+            assertNull(journal.evidence("Ext")); //$NON-NLS-1$
+        }
+        orchestrator.assertRemovedOnce();
+        replacement.assertRemovedOnce();
+    }
+
+    @Test
+    public void failedRegistrationDetachesItsListenerAndPreservesTheJournal()
+    {
+        var failure = new IllegalStateException("registration failed"); //$NON-NLS-1$
+        var broken = new Orchestrator(() -> { throw failure; });
+        try (var journal = new ProjectRestartEvidence(orchestrator, now::get))
+        {
+            listener().contextStateChanged(context("Base"), ServiceState.STARTED); //$NON-NLS-1$
+            try
+            {
+                journal.attach(broken);
+                fail("registration must fail"); //$NON-NLS-1$
+            }
+            catch (IllegalStateException expected)
+            {
+                assertSame(failure, expected);
+            }
+            broken.assertRemovedOnce();
+            assertNotNull(journal.evidence("Base")); //$NON-NLS-1$
+        }
+        broken.assertRemovedOnce();
+        orchestrator.assertRemovedOnce();
     }
 
     @Test

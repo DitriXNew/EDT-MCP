@@ -21,6 +21,12 @@ public final class RestartEvidenceTestSupport
 {
     private RestartEvidenceTestSupport() { }
 
+    /** Reads the journal for owner tests in the parent package without a live Activator. */
+    public static String evidence(ProjectRestartEvidence journal, String projectName)
+    {
+        return journal.evidence(projectName);
+    }
+
     public static ProjectContext context(String name)
     {
         return new ProjectContext(new IDtProject()

@@ -2,6 +2,9 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server;
 
+import static com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.context;
+import static com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.evidence;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -27,6 +30,7 @@ import org.osgi.framework.ServiceListener;
 import org.osgi.framework.ServiceReference;
 
 import com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator;
+import com._1c.g5.v8.dt.lifecycle.ServiceState;
 import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
 import com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.Orchestrator;
 
@@ -97,7 +101,8 @@ public class ActivatorRestartEvidenceTest
         var orchestrator = new Orchestrator();
         try (var owner = registry.owner)
         {
-            assertNull(owner.current());
+            assertNotNull(owner.current());
+            assertNull(evidence(owner.current(), "Base")); //$NON-NLS-1$
             var reference = registry.publish(orchestrator);
             assertNotNull(owner.current());
             orchestrator.listener();
@@ -120,7 +125,7 @@ public class ActivatorRestartEvidenceTest
             var oldReference = registry.publish(oldService);
             oldService.listener();
             registry.remove(oldReference);
-            assertNull(owner.current());
+            assertNotNull(owner.current());
             oldService.assertRemovedOnce();
             registry.assertReleased(oldReference);
             var newReference = registry.publish(newService);
@@ -133,7 +138,7 @@ public class ActivatorRestartEvidenceTest
     }
 
     @Test
-    public void removingOldServiceAfterReplacementKeepsNewJournal() throws Exception
+    public void removingOldServiceAfterReplacementKeepsSharedJournal() throws Exception
     {
         var registry = new Registry();
         var oldService = new Orchestrator();
@@ -146,14 +151,14 @@ public class ActivatorRestartEvidenceTest
             registry.remove(oldReference);
             assertSame(replacement, owner.current());
             registry.remove(newReference);
-            assertNull(owner.current());
+            assertSame(replacement, owner.current());
         }
         oldService.assertRemovedOnce();
         newService.assertRemovedOnce();
     }
 
     @Test
-    public void removingNewestServiceFallsBackToStillRegisteredJournal() throws Exception
+    public void removingNewestServiceKeepsSharedJournal() throws Exception
     {
         var registry = new Registry();
         var oldService = new Orchestrator();
@@ -165,6 +170,79 @@ public class ActivatorRestartEvidenceTest
             var newReference = registry.publish(newService);
             registry.remove(newReference);
             assertSame(original, owner.current());
+        }
+        oldService.assertRemovedOnce();
+        newService.assertRemovedOnce();
+    }
+
+    @Test
+    public void replacementAndRemovingOldServicePreserveRecordedEvents() throws Exception
+    {
+        var registry = new Registry();
+        var oldService = new Orchestrator();
+        var newService = new Orchestrator();
+        try (var owner = registry.owner)
+        {
+            var oldReference = registry.publish(oldService);
+            oldService.listener().contextStateChanged(context("Base"), ServiceState.STARTED); //$NON-NLS-1$
+            var journal = owner.current();
+            var newReference = registry.publish(newService);
+            assertNotNull(evidence(owner.current(), "Base")); //$NON-NLS-1$
+            assertSame(journal, owner.current());
+            registry.remove(oldReference);
+            assertNotNull(evidence(owner.current(), "Base")); //$NON-NLS-1$
+            newService.listener().contextStateChanged(context("Ext"), ServiceState.STOPPED); //$NON-NLS-1$
+            assertNotNull(evidence(journal, "Ext")); //$NON-NLS-1$
+            registry.remove(newReference);
+            assertNotNull(evidence(owner.current(), "Base")); //$NON-NLS-1$
+            registry.assertReleased(oldReference);
+            registry.assertReleased(newReference);
+        }
+        oldService.assertRemovedOnce();
+        newService.assertRemovedOnce();
+    }
+
+    @Test
+    public void serviceGapAndReplacementPreserveRecordedEvents() throws Exception
+    {
+        var registry = new Registry();
+        var oldService = new Orchestrator();
+        var newService = new Orchestrator();
+        try (var owner = registry.owner)
+        {
+            var reference = registry.publish(oldService);
+            oldService.listener().contextStateChanged(context("Base"), ServiceState.STARTED); //$NON-NLS-1$
+            var journal = owner.current();
+            registry.remove(reference);
+            assertSame(journal, owner.current());
+            assertNotNull(evidence(journal, "Base")); //$NON-NLS-1$
+            registry.publish(newService);
+            assertSame(journal, owner.current());
+            assertNotNull(evidence(journal, "Base")); //$NON-NLS-1$
+        }
+        oldService.assertRemovedOnce();
+        newService.assertRemovedOnce();
+    }
+
+    @Test
+    public void stopWithOverlappingServicesRemovesAllListenersAndClearsEvidence() throws Exception
+    {
+        var registry = new Registry();
+        var oldService = new Orchestrator();
+        var newService = new Orchestrator();
+        try (var owner = registry.owner)
+        {
+            var oldReference = registry.publish(oldService);
+            var newReference = registry.publish(newService);
+            var journal = owner.current();
+            oldService.listener().contextStateChanged(context("Base"), ServiceState.STARTED); //$NON-NLS-1$
+            newService.listener().contextStateChanged(context("Ext"), ServiceState.STOPPED); //$NON-NLS-1$
+            owner.close();
+            assertNull(owner.current());
+            assertNull(evidence(journal, "Base")); //$NON-NLS-1$
+            assertNull(evidence(journal, "Ext")); //$NON-NLS-1$
+            registry.assertReleased(oldReference);
+            registry.assertReleased(newReference);
         }
         oldService.assertRemovedOnce();
         newService.assertRemovedOnce();

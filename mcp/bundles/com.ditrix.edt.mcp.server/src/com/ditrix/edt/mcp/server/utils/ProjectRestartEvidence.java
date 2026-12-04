@@ -2,10 +2,14 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -19,13 +23,15 @@ import com._1c.g5.v8.dt.lifecycle.ServiceState;
 import com.ditrix.edt.mcp.server.Activator;
 
 /**
- * Plugin-owned lifecycle journal. Evidence reads only recorded events for supplied project names:
+ * One plugin-owned lifecycle journal, independent of orchestrator service replacements.
+ * Evidence reads only recorded events for supplied project names:
  * no EDT locks, readiness/dependency discovery, waits or sleeps, even inside UI/BM reads.
  * <p>
  * Restarting a base in EDT also restarts its dependent extension contexts, so an extension has
  * its own lifecycle event. The observed fast-throw failure followed such an event by only 7 ms.
- * A read checks its requested project and its already captured settle base, when different;
- * without a captured base, its own name suffices without trying to resolve EDT dependencies.
+ * A dispatched read checks only its requested project and its already captured settle base,
+ * when different, even if a module belongs to another project. Outside a dispatcher, the supplied
+ * project name alone is checked without trying to resolve EDT dependencies.
  */
 public final class ProjectRestartEvidence implements AutoCloseable
 {
@@ -34,15 +40,14 @@ public final class ProjectRestartEvidence implements AutoCloseable
 
     private static final ThreadLocal<Function<String, String>> READ_EVIDENCE = new ThreadLocal<>();
 
-    private final IServicesOrchestrator orchestrator;
     private final LongSupplier clock;
     private final AtomicReference<Map<String, Event>> events =
         new AtomicReference<>(new ConcurrentHashMap<>());
     private final AtomicLong lastCompactionMs;
-    private final IServiceContextLifecycleListener listener;
+    private final Set<ListenerRegistration> registrations = new HashSet<>();
 
     /**
-     * Registers the permanent journal when the service is available.
+     * Creates the journal and optionally attaches its first service listener.
      *
      * @param orchestrator the service, or null for an empty event source
      */
@@ -54,10 +59,48 @@ public final class ProjectRestartEvidence implements AutoCloseable
     /** Registration and clock seam for deterministic lifecycle tests. */
     ProjectRestartEvidence(IServicesOrchestrator orchestrator, LongSupplier clock)
     {
-        this.orchestrator = orchestrator;
         this.clock = clock;
         lastCompactionMs = new AtomicLong(clock.getAsLong());
-        listener = (context, state) -> {
+        if (orchestrator != null) { attach(orchestrator); }
+    }
+
+    /**
+     * Attaches a service to this journal without replacing recorded events. Registration and
+     * removal run outside the journal monitor; shutdown also detaches registrations still in flight.
+     *
+     * @param orchestrator the service to observe
+     * @return an idempotent handle that detaches only this listener, preserving journal events
+     */
+    public ListenerRegistration attach(IServicesOrchestrator orchestrator)
+    {
+        var registration = new ListenerRegistration(orchestrator);
+        try
+        {
+            orchestrator.addListener(registration.listener);
+        }
+        catch (RuntimeException | Error e)
+        {
+            registration.close();
+            throw e;
+        }
+        synchronized (this)
+        {
+            if (events.get() != null)
+            {
+                registrations.add(registration);
+                return registration;
+            }
+        }
+        registration.close();
+        return registration;
+    }
+
+    /** A service attachment has its own listener identity and never owns the journal's events. */
+    public final class ListenerRegistration implements AutoCloseable
+    {
+        private final IServicesOrchestrator orchestrator;
+        private final AtomicBoolean closed = new AtomicBoolean();
+        private final IServiceContextLifecycleListener listener = (context, state) -> {
             Map<String, Event> current = events.get();
             if (current != null && context instanceof ProjectContext projectContext)
             {
@@ -70,9 +113,20 @@ public final class ProjectRestartEvidence implements AutoCloseable
                 }
             }
         };
-        if (orchestrator != null)
+
+        private ListenerRegistration(IServicesOrchestrator orchestrator)
         {
-            orchestrator.addListener(listener);
+            this.orchestrator = orchestrator;
+        }
+
+        @Override
+        public void close()
+        {
+            if (closed.compareAndSet(false, true))
+            {
+                synchronized (ProjectRestartEvidence.this) { registrations.remove(this); }
+                orchestrator.removeListener(listener);
+            }
         }
     }
 
@@ -107,19 +161,15 @@ public final class ProjectRestartEvidence implements AutoCloseable
         return null;
     }
 
-    /** Captures names before dispatch; inner catches reuse them instead of resolving a base in EDT. */
+    /** Captures the only eligible names; an inner module's owner cannot widen the dispatch scope. */
     static Function<String, String> forRead(String requestedProject, String settleProject,
         Function<String, String> source)
     {
         return project -> {
-            String reason = project == null || project.isEmpty() ? null : source.apply(project);
-            if (reason == null && requestedProject != null && !requestedProject.isEmpty()
-                && !Objects.equals(project, requestedProject))
-            {
-                reason = source.apply(requestedProject);
-            }
+            String reason = requestedProject == null || requestedProject.isEmpty()
+                ? null : source.apply(requestedProject);
             if (reason == null && settleProject != null && !settleProject.isEmpty()
-                && !Objects.equals(project, settleProject) && !Objects.equals(requestedProject, settleProject))
+                && !Objects.equals(requestedProject, settleProject))
             {
                 reason = source.apply(settleProject);
             }
@@ -185,11 +235,15 @@ public final class ProjectRestartEvidence implements AutoCloseable
     @Override
     public void close()
     {
-        // A callback already in flight can only update the retired map, never the closed journal.
-        if (events.getAndSet(null) != null && orchestrator != null)
+        List<ListenerRegistration> retired;
+        synchronized (this)
         {
-            orchestrator.removeListener(listener);
+            // A callback already in flight can only update the retired map, never the closed journal.
+            events.set(null);
+            retired = List.copyOf(registrations);
+            registrations.clear();
         }
+        retired.forEach(ListenerRegistration::close);
     }
 
     private static final class Event

@@ -8,9 +8,6 @@ package com.ditrix.edt.mcp.server;
 
 import java.util.Dictionary;
 import java.util.Hashtable;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
@@ -55,6 +52,7 @@ import com.ditrix.edt.mcp.server.history.McpCallHistoryFileLog;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
 import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
+import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence.ListenerRegistration;
 import com.ditrix.edt.mcp.server.utils.FormAttributeDeletion;
 import com.ditrix.edt.mcp.server.utils.Log;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe;
@@ -97,12 +95,11 @@ public class Activator extends AbstractUIPlugin
     /** Permanent event source, owned by this plugin lifetime. */
     private final RestartEvidenceOwner restartEvidence = new RestartEvidenceOwner();
 
-    /** Serializes publication with shutdown, including a journal still registering its listener. */
+    /** Owns one journal; the tracker only attaches/detaches listeners as services come and go. */
     static final class RestartEvidenceOwner implements AutoCloseable
     {
         private volatile ProjectRestartEvidence journal;
-        private final Set<ProjectRestartEvidence> journals = new LinkedHashSet<>();
-        private ServiceTracker<IServicesOrchestrator, ProjectRestartEvidence> tracker;
+        private ServiceTracker<IServicesOrchestrator, ListenerRegistration> tracker;
         private boolean stopped;
 
         /** @return the current journal without acquiring a lifecycle or tracker lock */
@@ -114,17 +111,18 @@ public class Activator extends AbstractUIPlugin
         /** Tracks late arrivals and replacements without adding service lookup to evidence reads. */
         void start(BundleContext context)
         {
+            ProjectRestartEvidence shared = start(() -> new ProjectRestartEvidence(null));
             var created = new ServiceTracker<>(context, IServicesOrchestrator.class,
-                new ServiceTrackerCustomizer<IServicesOrchestrator, ProjectRestartEvidence>()
+                new ServiceTrackerCustomizer<IServicesOrchestrator, ListenerRegistration>()
                 {
                     @Override
-                    public ProjectRestartEvidence addingService(ServiceReference<IServicesOrchestrator> reference)
+                    public ListenerRegistration addingService(ServiceReference<IServicesOrchestrator> reference)
                     {
                         IServicesOrchestrator service = context.getService(reference);
                         if (service == null) { return null; }
                         try
                         {
-                            return start(() -> new ProjectRestartEvidence(service));
+                            return shared.attach(service);
                         }
                         catch (RuntimeException | Error e)
                         {
@@ -135,16 +133,16 @@ public class Activator extends AbstractUIPlugin
 
                     @Override
                     public void modifiedService(ServiceReference<IServicesOrchestrator> reference,
-                        ProjectRestartEvidence tracked)
+                        ListenerRegistration tracked)
                     {
                         // Service property changes do not replace the listener's service instance.
                     }
 
                     @Override
                     public void removedService(ServiceReference<IServicesOrchestrator> reference,
-                        ProjectRestartEvidence tracked)
+                        ListenerRegistration tracked)
                     {
-                        try { retire(tracked); }
+                        try { tracked.close(); }
                         finally { context.ungetService(reference); }
                     }
                 });
@@ -168,7 +166,6 @@ public class Activator extends AbstractUIPlugin
             {
                 if (!stopped)
                 {
-                    journals.add(created);
                     journal = created;
                     return created;
                 }
@@ -177,31 +174,15 @@ public class Activator extends AbstractUIPlugin
             return created;
         }
 
-        /** Keeps a still-registered source when overlapping service registrations disappear out of order. */
-        private void retire(ProjectRestartEvidence retired)
-        {
-            synchronized (this)
-            {
-                journals.remove(retired);
-                if (journal == retired)
-                {
-                    journal = null;
-                    for (ProjectRestartEvidence remaining : journals) { journal = remaining; }
-                }
-            }
-            retired.close();
-        }
-
         @Override
         public void close()
         {
-            List<ProjectRestartEvidence> retired;
-            ServiceTracker<IServicesOrchestrator, ProjectRestartEvidence> retiredTracker;
+            ProjectRestartEvidence retired;
+            ServiceTracker<IServicesOrchestrator, ListenerRegistration> retiredTracker;
             synchronized (this)
             {
                 stopped = true;
-                retired = List.copyOf(journals);
-                journals.clear();
+                retired = journal;
                 journal = null;
                 retiredTracker = tracker;
                 tracker = null;
@@ -212,7 +193,7 @@ public class Activator extends AbstractUIPlugin
             }
             finally
             {
-                retired.forEach(ProjectRestartEvidence::close);
+                if (retired != null) { retired.close(); }
             }
         }
     }

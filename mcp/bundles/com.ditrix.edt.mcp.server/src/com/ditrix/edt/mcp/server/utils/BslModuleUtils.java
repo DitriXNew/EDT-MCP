@@ -524,8 +524,9 @@ public final class BslModuleUtils
     }
 
     /**
-     * Scoped load seam. The classifier also inherits the dispatcher's captured requested/base
-     * names on this host thread. Without a dispatcher it checks only the file's owning project:
+     * Scoped load seam. Inside a dispatcher the classifier checks only its captured requested/base
+     * names on this host thread, including retained evidence on the single retry. The file's owner
+     * cannot widen that scope. Without a dispatcher it checks only the file's owning project:
      * resolving a base inside a UI/BM catch could acquire EDT locks.
      */
     static Module readModule(ResourceSet resourceSet, URI uri, boolean rethrowRestart,

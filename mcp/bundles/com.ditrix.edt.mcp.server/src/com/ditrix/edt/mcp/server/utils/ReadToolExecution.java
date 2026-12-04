@@ -90,6 +90,7 @@ public final class ReadToolExecution
      * and its dependents (off the UI thread only); a second one answers the
      * retryable {@link #restartingError}. Lifecycle evidence that admitted the retry remains valid
      * for that retry even if the event expires during the wait; a fresh scoped event takes precedence.
+     * A retained reason labels its event age as measured at the first attempt, not at the retry.
      * Every other failure is logged through
      * {@link Refusals#log} and mapped by the tool's own {@code failureJson}, exactly as before.
      *
@@ -112,6 +113,8 @@ public final class ReadToolExecution
      * {@code settleProjectName} instead. The settle treats it as a base and includes its
      * dependents, so passing the base project also covers the extension. The retryable answer
      * still names {@code projectName}: the advice must target the project the caller asked about.
+     * Lifecycle evidence checks only those captured names; the dependents discovered while settling
+     * do not widen its scope.
      *
      * @param projectName the project the read was requested for
      * @param settleProjectName the project to settle (its scope must cover {@code projectName})
@@ -205,7 +208,10 @@ public final class ReadToolExecution
         // repeated inside it, right before the read (the captured probe works on any thread).
         Function<String, String> retryEvidence = name -> {
             String fresh = scopedEvidence.apply(name);
-            return fresh != null ? fresh : first.lifecycleEvidence;
+            return fresh == null && first.lifecycleEvidence != null
+                ? "retained from the first attempt (event age at first attempt): " //$NON-NLS-1$
+                    + first.lifecycleEvidence
+                : fresh;
         };
         ReadAttempt second = attemptRead(logContext, read, failureJson, host, responseDelivered,
             requestedProject, retryEvidence);

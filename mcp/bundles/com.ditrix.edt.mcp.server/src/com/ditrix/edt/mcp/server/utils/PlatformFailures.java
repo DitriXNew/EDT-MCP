@@ -69,8 +69,10 @@ import com.e1c.g5.dt.applications.ApplicationException;
  * recogniser, not a message selector, and is deliberately narrow: an ordinary
  * {@code NullPointerException} stays an ordinary failure.
  *
- * <p>Pure and side-effect-free (logging stays with the caller, which knows the context), so the
- * whole decision is unit-testable without an EDT runtime.
+ * <p>{@link #restartReason(Throwable, String)} also recognises a stackless NPE when a scoped
+ * lifecycle event supplies evidence, including first-attempt evidence retained for one read retry.
+ * Logging stays with the caller. Message/shape helpers are pure; evidence-aware classification
+ * only reads the journal, without EDT state queries or waits, and has a deterministic test seam.
  */
 public final class PlatformFailures
 {
@@ -178,7 +180,9 @@ public final class PlatformFailures
      * Classifies a restart by its known signature or by stackless shape plus restart evidence: a recent lifecycle
      * event for the scope, or, during the single retry of a read dispatch, the event that admitted the first attempt
      * (retained for that retry even if it has since left the evidence window).
-     * Inner catches inherit the read dispatcher's captured project names, without querying EDT.
+     * Inner catches check only the read dispatcher's captured requested/base names, without querying EDT
+     * or adding the module's owner. Outside a dispatcher, only the supplied project name is checked.
+     * Retained evidence labels its event age as observed at the first attempt.
      *
      * @param failure the caught failure
      * @param scopeProject the known project name (the dispatcher also includes its settle base)

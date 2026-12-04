@@ -463,8 +463,9 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      * Lets the EDT context-restart failure escape a catch that otherwise degrades to a partial
      * answer, so {@link ReadToolExecution#dispatchReadTool} can retry the read instead of
      * returning an empty or truncated result as if it were complete.
-     * The shared classifier inherits the dispatcher's captured names; outside a dispatch it
-     * checks the known project alone, without resolving its base under UI/BM locks.
+     * The shared classifier checks only the dispatcher's captured requested/base names (including
+     * retained evidence on its single retry); outside a dispatch it checks the known project alone,
+     * without resolving its base under UI/BM locks.
      */
     static void rethrowIfContextRestart(Exception failure, String projectName)
     {

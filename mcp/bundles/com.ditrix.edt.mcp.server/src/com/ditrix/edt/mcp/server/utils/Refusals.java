@@ -27,9 +27,11 @@ import org.eclipse.core.runtime.Status;
  * {@link #argument}), never the exception class: {@code IllegalStateException} is raised both by
  * our validation and by the platform, so demoting by class would hide a genuine platform defect
  * at exactly the moment it starts happening. Anything UNMARKED therefore keeps
- * {@link IStatus#ERROR} and its stack - see {@link #statusFor} - except a recognised EDT
- * context-restart artifact ({@link PlatformFailures#isContextRestartArtifact}), which is
- * transient by nature and is logged at {@link IStatus#WARNING} WITH its stack.
+ * {@link IStatus#ERROR} and its throwable - see {@link #statusFor} - except a recognised EDT
+ * context-restart artifact: the known {@link PlatformFailures#isContextRestartArtifact} signature,
+ * or a stackless NPE with scoped lifecycle evidence supplied to the evidence-aware overload.
+ * These transient failures are logged at {@link IStatus#WARNING}, retaining the original throwable;
+ * its trace may be empty, and the stackless path names the evidence used.
  * <p>
  * The marked exceptions stay subtypes of {@code IllegalStateException} /
  * {@code IllegalArgumentException} and carry the message verbatim, so every existing
@@ -144,9 +146,10 @@ public final class Refusals
 
     /**
      * The status to log for a failed operation: a stack-free {@link IStatus#INFO} naming the
-     * refusal when the exception is marked; a {@link IStatus#WARNING} carrying {@code e} (and its
-     * stack) when it is a recognised transient EDT context-restart artifact; otherwise an
-     * {@link IStatus#ERROR} carrying {@code e} (and therefore its stack) exactly as before.
+     * refusal when the exception is marked; a {@link IStatus#WARNING} carrying {@code e} for the
+     * known EDT context-restart signature; otherwise an {@link IStatus#ERROR} carrying {@code e}.
+     * Throwable traces may be empty. Stackless candidates need scoped lifecycle evidence through
+     * {@link #statusFor(String, Throwable, String)} to qualify for WARNING.
      *
      * @param context the log context the call site used, e.g. {@code "Error creating form member"}
      * @param e the caught exception, may be {@code null}
@@ -158,7 +161,9 @@ public final class Refusals
     }
 
     /**
-     * Builds the resolved status after a caller has checked scoped restart evidence.
+     * Builds the resolved status after a caller has checked scoped restart evidence. A stackless
+     * NPE with a reason qualifies for WARNING alongside the known signature; the original throwable
+     * is retained even when its trace is empty. A retained retry reason labels the first-attempt age.
      *
      * @param context the log context
      * @param e the caught failure
@@ -172,7 +177,7 @@ public final class Refusals
         if (refusal == null && (PlatformFailures.isContextRestartArtifact(e) || stacklessRestart))
         {
             // WARNING, not INFO: if this ever becomes permanent, triage must still see it. The
-            // stack is kept for the same reason.
+            // original throwable is kept for the same reason, even if its trace is empty.
             return new Status(IStatus.WARNING, Log.pluginId(),
                 context + ": EDT was restarting the project context (transient): " //$NON-NLS-1$
                     + PlatformFailures.describe(e)
@@ -207,8 +212,9 @@ public final class Refusals
 
     /**
      * Logs a failed operation through {@link #statusFor}: a refusal lands at INFO with no stack,
-     * a recognised context-restart artifact at WARNING with its stack, anything else keeps its
-     * ERROR and its stack.
+     * the known context-restart signature at WARNING with the original throwable, anything else
+     * keeps ERROR and its throwable. Traces may be empty; stackless NPEs qualify for WARNING only
+     * through {@link #log(String, Throwable, String)} with scoped lifecycle evidence.
      *
      * @param context the log context, e.g. {@code "Error creating form member"}
      * @param e the caught exception, may be {@code null}

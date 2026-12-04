@@ -74,7 +74,9 @@ top frame) and retry the read instead of reporting a failure, so a read that wou
 `1cedt.ini` if you want that, or complete traces when reporting a problem. Without the flag, the plugin recognises a
 stackless NPE as a restart only when a recent lifecycle event exists for the requested project or its captured base
 project. The event that admitted the first attempt still counts for that call's single retry, even if it has since
-left the 15-second window.
+left the 15-second window; its WARNING then labels the event age as measured at the first attempt.
+WARNING retains the original exception, whose trace may be empty. Recorded events survive
+orchestrator service replacement within the same plugin lifetime.
 
 ## Starting HTTP
 

@@ -738,6 +738,8 @@ public class ReadToolExecutionTest
             now.addAndGet(5_000L);
             String firstEvidence = journal.evidence("Base"); //$NON-NLS-1$
             assertTrue(firstEvidence, firstEvidence.contains("STARTED 5000 ms ago")); //$NON-NLS-1$
+            String retainedEvidence = "retained from the first attempt (event age at first attempt): " //$NON-NLS-1$
+                + firstEvidence;
             int[] attempts = {0};
             String result = ReadToolExecution.dispatchReadTool("Ext", "Base", //$NON-NLS-1$ //$NON-NLS-2$
                 "Error test", () -> { //$NON-NLS-1$
@@ -745,7 +747,7 @@ public class ReadToolExecutionTest
                     if (++attempts[0] == 2)
                     {
                         assertNull(journal.evidence("Base")); //$NON-NLS-1$
-                        assertEquals(firstEvidence, PlatformFailures.restartReason(failure, "Ext")); //$NON-NLS-1$
+                        assertEquals(retainedEvidence, PlatformFailures.restartReason(failure, "Ext")); //$NON-NLS-1$
                     }
                     throw failure;
                 }, e -> "mapped", Runnable::run, (name, budget) -> { //$NON-NLS-1$
@@ -758,7 +760,8 @@ public class ReadToolExecutionTest
             assertTrue(errorText(result), errorText(result).contains("'Ext'")); //$NON-NLS-1$
             assertEquals(2, logged(org.eclipse.core.runtime.IStatus.WARNING));
             assertEquals(0, logged(org.eclipse.core.runtime.IStatus.ERROR));
-            assertTrue(logged.stream().allMatch(status -> status.getMessage().endsWith(firstEvidence)));
+            assertTrue(logged.get(0).getMessage().endsWith(firstEvidence));
+            assertTrue(logged.get(1).getMessage().endsWith(retainedEvidence));
 
             // The retained reason belongs only to that retry, never to a later invocation.
             logged.clear();
