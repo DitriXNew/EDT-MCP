@@ -143,7 +143,8 @@ public final class BackendRegistry
      * <b>Concurrency.</b> A caller that acquires {@link #scanLock} uncontended (the common
      * case for a lone periodic tick, or a sequential on-miss rescan such as the one right
      * after a hot-plugged backend started) ALWAYS performs a real scan - never starved or
-     * skipped just because a previous scan finished recently. A caller that instead finds a
+     * skipped just because a previous scan finished recently - unless the proxy stops: then nothing is scanned
+     * ({@link #doScan}). A caller that instead finds a
      * scan already IN FLIGHT waits for it, then, once it holds the lock, reuses that scan's
      * result when it is still fresher than {@link #DEBOUNCE_MILLIS} instead of starting a
      * redundant duplicate scan right behind it. This is what absorbs an on-miss stampede
