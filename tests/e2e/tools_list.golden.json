@@ -5970,7 +5970,7 @@
           "type": "string"
         },
         "includeTextTemplates": {
-          "description": "Include saved Template.txt text templates (default: false); requires isRegex=false. Limits: 256 KiB/template, 4 MiB total; skipped templates make results incomplete.",
+          "description": "Include saved Template.txt text templates (default: false); requires isRegex=false. Required for metadataType=commonTemplates. Limits: 256 KiB/template, 4 MiB total; skipped templates make results incomplete.",
           "type": "boolean"
         },
         "isRegex": {
