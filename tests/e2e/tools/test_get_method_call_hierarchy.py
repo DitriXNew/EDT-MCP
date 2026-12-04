@@ -72,6 +72,8 @@ from harness import (
     assert_no_diff,
     e2e_test,
     wait_for_project_ready,
+    read_disk,
+    diff,
     _fail,
     PROJECT,
 )
@@ -913,3 +915,278 @@ def test_depth_clamped_back_to_one_is_accepted_for_every_direction():
     assert_contains(r.text, "**Direction:** Callees (what this method calls)",
                     "it must run the ordinary single-hop callees path")
     assert_no_diff("a read tool must not touch the project on disk")
+
+
+# #1094: identical method names in manager/object modules must remain distinct targets.
+MANAGER_1094 = "Documents/QueryOrder/ManagerModule.bsl"
+OBJECT_1094 = "Documents/QueryOrder/ObjectModule.bsl"
+PROBE_1094 = "Procedure Probe1094() Export\n    OK.Root1094();\nEndProcedure\n"
+CALLERS_1094 = """Procedure Root1094() Export
+EndProcedure
+
+Procedure ManagerEn1094() Export
+    Documents.QueryOrder.Probe1094();
+EndProcedure
+
+Procedure ManagerRu1094() Export
+    Документы.QueryOrder.Probe1094();
+EndProcedure
+
+Procedure ObjectEn1094() Export
+    DocObject = Documents.QueryOrder.CreateDocument();
+    DocObject.Probe1094();
+EndProcedure
+
+Procedure ObjectRu1094() Export
+    Объект = Документы.QueryOrder.СоздатьДокумент();
+    Объект.Probe1094();
+EndProcedure
+
+Procedure AboveManager1094() Export
+    ManagerEn1094();
+EndProcedure
+
+Procedure AboveObject1094() Export
+    ObjectEn1094();
+EndProcedure
+"""
+
+
+def _replace1094(module_path, source, method):
+    """Replace isolated fixture modules, creating optional ones; prove bytes before the next MCP call."""
+    written = call("write_module_source", {
+        "projectName": PROJECT, "modulePath": module_path, "mode": "replace", "source": source,
+        "overwrite": True,
+    })
+    assert_ok(written, "seed " + module_path)
+    actual = read_disk("src/" + module_path).removeprefix("\ufeff")
+    assert actual == source, "seed bytes differ for %s: %r" % (module_path, actual)
+    wait_for_project_ready()
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        structure = call("get_module_structure", {"projectName": PROJECT, "modulePath": module_path})
+        assert_ok(structure, "model read-back " + module_path)
+        if method in (structure.text or ""):
+            return
+        time.sleep(0.5)
+    _fail("seeded method %s never appeared in %s" % (method, module_path))
+
+
+def _hierarchy1094(path, name="Probe1094", depth=1):
+    response = call("get_method_call_hierarchy", {
+        "projectName": PROJECT, "modulePath": path, "methodName": name,
+        "direction": "callers", "depth": depth,
+    })
+    assert_ok(response, "hierarchy " + path)
+    return response.text
+
+
+def _line1094(source, needle):
+    hits = [index for index, line in enumerate(source.splitlines(), 1) if needle in line]
+    assert len(hits) == 1, "ambiguous expected source line: %r" % needle
+    return str(hits[0])
+
+
+def _sites1094(text):
+    rows = []
+    for line in text.splitlines():
+        if not line.startswith("| "):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) == 5 and cells[0].isdigit():
+            rows.append(tuple(cells[1:4]))
+    return set(rows)
+
+
+def _unchanged1094(snapshot, sources):
+    assert diff() == snapshot, "hierarchy changed tracked fixture files after seed"
+    for path, source in sources.items():
+        actual = read_disk("src/" + path).removeprefix("\ufeff")
+        assert actual == source, "hierarchy changed seeded module " + path
+
+
+@e2e_test(tool="get_method_call_hierarchy", kind="write-metadata")
+def test_manager_object_1094_exact_callers_depths_and_intermediate_targets():
+    """Manager callers are exact; unresolved object variables make the answer incomplete.
+
+    Master loses the nested manager shape and source-link wrappers. The exact sites below
+    detect either loss; the Root1094 walk also forces manager/object targets into the BFS frontier.
+    Known EDT 2026.2 limit: these variable receivers provide no object source identity.
+    Require an explicit semantic gap instead of inventing their object callers.
+    """
+    sources = {OK_MODULE: CALLERS_1094, MANAGER_1094: PROBE_1094, OBJECT_1094: PROBE_1094}
+    _replace1094(OK_MODULE, CALLERS_1094, "Root1094")
+    _replace1094(MANAGER_1094, PROBE_1094, "Probe1094")
+    _replace1094(OBJECT_1094, PROBE_1094, "Probe1094")
+    snapshot = diff()
+    groups = (
+        (MANAGER_1094, {"ManagerEn1094": "Documents.QueryOrder.Probe1094();",
+                        "ManagerRu1094": "Документы.QueryOrder.Probe1094();"}, "AboveManager1094"),
+        (OBJECT_1094, {"ObjectEn1094": "DocObject.Probe1094();",
+                       "ObjectRu1094": "Объект.Probe1094();"}, "AboveObject1094"),
+    )
+    for path, direct, above in groups:
+        single = _hierarchy1094(path)
+        if path == OBJECT_1094:
+            assert_contains(single, "**Complete:** no - 2 same-name call(s) could not be resolved",
+                            "unresolved object variables must make the single-hop result incomplete")
+            assert_contains(single, "static callers may be missing", "explain the semantic gap")
+            assert_contains(single, "No callers were found, but the search is incomplete; retry the call.",
+                            "a partial empty answer must explain that object callers may exist")
+            assert_not_contains(single, "No callers found.", "unresolved is not proof of absence")
+            transitive = _hierarchy1094(path, depth=2)
+            assert_contains(transitive,
+                            "**Complete through depth 2:** no - 2 same-name call(s) could not be resolved",
+                            "the object semantic gap must reach the transitive header")
+            assert_contains(transitive, "static callers may be missing", "explain the semantic gap")
+            assert_contains(transitive, "NOT evidence that nothing calls this method - retry the call.",
+                            "the empty partial graph must retain the recovery hint")
+            assert_not_contains(transitive, "No callers found.", "unresolved is not proof of absence")
+            assert _hierarchy1094(path) == single, "warming the resolver changed the caller sites"
+            continue
+        expected = {(OK_MODULE, name, _line1094(CALLERS_1094, site)) for name, site in direct.items()}
+        assert _sites1094(single) == expected, single
+        assert_contains(single, "**Total references found:** 2", "exact call-site count")
+        assert_contains(single, "**Complete:** no - 2 same-name call(s) could not be resolved",
+                        "object variables could also hold managers without semantic evidence")
+        transitive = _hierarchy1094(path, depth=2)
+        assert_contains(transitive,
+                        "**Complete through depth 2:** no - 2 same-name call(s) could not be resolved",
+                        "unresolved variable receivers also affect manager completeness")
+        rows = _transitive_rows(transitive)
+        assert {(r["module"], r["method"]) for r in rows} == {
+            (OK_MODULE, name) for name in (*direct, above)
+        }, transitive
+        for name, site in direct.items():
+            row = _row_for(transitive, name)
+            assert (row["level"], row["line"], row["via"]) == (
+                "1", _line1094(CALLERS_1094, site), "-"), row
+        upper = _row_for(transitive, above)
+        parent = "ManagerEn1094" if path == MANAGER_1094 else "ObjectEn1094"
+        assert (upper["level"], upper["line"], upper["via"]) == (
+            "2", _line1094(CALLERS_1094, parent + "();"), _row_for(transitive, parent)["num"]), upper
+        assert upper["flags"] == "depth-limit", upper
+        assert _hierarchy1094(path) == single, "warming the resolver changed the caller sites"
+
+    chain = _hierarchy1094(OK_MODULE, "Root1094", depth=2)
+    assert_contains(chain, "**Complete through depth 2:** no - 2 same-name call(s) could not be resolved",
+                    "the object frontier must retain the same two semantic gaps")
+    assert_contains(chain, "static callers may be missing", "partial frontier is not a complete impact graph")
+    rows = _transitive_rows(chain)
+    assert {(r["module"], r["method"], r["level"]) for r in rows} == {
+        (MANAGER_1094, "Probe1094", "1"), (OBJECT_1094, "Probe1094", "1"),
+        *( (OK_MODULE, name, "2") for _, direct, _ in groups[:1] for name in direct ),
+    }, chain
+    for path, direct, _ in groups:
+        parent = next(r for r in rows if r["module"] == path)
+        assert (parent["line"], parent["via"]) == ("2", "-"), parent
+        if path == OBJECT_1094:
+            continue
+        for name, site in direct.items():
+            row = _row_for(chain, name)
+            assert (row["line"], row["via"]) == (_line1094(CALLERS_1094, site), parent["num"]), row
+    _unchanged1094(snapshot, sources)
+
+
+@e2e_test(tool="get_method_call_hierarchy", kind="write-metadata")
+def test_manager_1094_catalog_and_register_collections_both_dialects():
+    source = """Procedure CatalogEn1094() Export
+    Catalogs.Catalog.Probe1094();
+EndProcedure
+Procedure CatalogRu1094() Export
+    Справочники.Catalog.Probe1094();
+EndProcedure
+Procedure RegisterEn1094() Export
+    InformationRegisters.QueryPrices.Probe1094();
+EndProcedure
+Procedure RegisterRu1094() Export
+    РегистрыСведений.QueryPrices.Probe1094();
+EndProcedure
+"""
+    probe = "Procedure Probe1094() Export\nEndProcedure\n"
+    paths = {"Catalogs/Catalog/ManagerModule.bsl": ("CatalogEn1094", "CatalogRu1094"),
+             "InformationRegisters/QueryPrices/ManagerModule.bsl": ("RegisterEn1094", "RegisterRu1094")}
+    sources = {OK_MODULE: source, **{path: probe for path in paths}}
+    _replace1094(OK_MODULE, source, "RegisterRu1094")
+    for path in paths:
+        _replace1094(path, probe, "Probe1094")
+    snapshot = diff()
+    for path, methods in paths.items():
+        single = _hierarchy1094(path)
+        lines = ("2", "5") if path.startswith("Catalogs/") else ("8", "11")
+        expected = {(OK_MODULE, method, line) for method, line in zip(methods, lines)}
+        assert _sites1094(single) == expected, single
+        transitive = _hierarchy1094(path, depth=2)
+        assert_contains(transitive, "**Complete through depth 2:** yes", "known collection calls")
+        assert {(r["module"], r["method"], r["line"], r["level"], r["via"])
+                for r in _transitive_rows(transitive)} == {
+            (*site, "1", "-") for site in expected
+        }, transitive
+    _unchanged1094(snapshot, sources)
+
+
+@e2e_test(tool="get_method_call_hierarchy", kind="write-metadata")
+def test_manager_object_1094_unknown_receiver_reports_semantic_incompleteness():
+    source = """Procedure Unknown1094(Receiver) Export
+    Receiver.Probe1094();
+EndProcedure
+"""
+    probe = "Procedure Probe1094() Export\nEndProcedure\n"
+    _replace1094(OK_MODULE, source, "Unknown1094")
+    _replace1094(OBJECT_1094, probe, "Probe1094")
+    snapshot = diff()
+    single = _hierarchy1094(OBJECT_1094)
+    assert not _sites1094(single), single
+    assert_contains(single, "**Complete:** no - 1 same-name call(s) could not be resolved",
+                    "unknown variable type must not look like a complete negative result")
+    assert_not_contains(single, "No callers found.", "an unresolved call is not proof of absence")
+    transitive = _hierarchy1094(OBJECT_1094, depth=2)
+    assert not _transitive_rows(transitive), transitive
+    assert_contains(transitive, "**Complete through depth 2:** no - 1 same-name call(s) could not be resolved",
+                    "semantic gap reaches the transitive header")
+    assert_not_contains(transitive, "No callers found.", "incomplete empty graph has no negative claim")
+    _unchanged1094(snapshot, {OK_MODULE: source, OBJECT_1094: probe})
+
+
+@e2e_test(tool="get_method_call_hierarchy", kind="write-metadata")
+def test_manager_1094_indexed_receiver_requires_real_edt_semantics():
+    """IndexAccess is outside shape fallback, so only EDT source identities can find these sites.
+
+    DynamicFeatureAccessComputer handles literal IndexAccess through TypesComputer and context
+    lookup. Empty semantic entries yield UNRESOLVED here, never MATCH. Same-name object targets
+    additionally require a proven semantic negative at both depths.
+    """
+    source = '''Procedure IndexedEn1094() Export
+    Documents["QueryOrder"].Probe1094();
+EndProcedure
+Procedure IndexedRu1094() Export
+    Документы["QueryOrder"].Probe1094();
+EndProcedure
+'''
+    probe = "Procedure Probe1094() Export\nEndProcedure\n"
+    sources = {OK_MODULE: source, MANAGER_1094: probe, OBJECT_1094: probe}
+    _replace1094(OK_MODULE, source, "IndexedEn1094")
+    _replace1094(MANAGER_1094, probe, "Probe1094")
+    _replace1094(OBJECT_1094, probe, "Probe1094")
+    snapshot = diff()
+    expected = {(OK_MODULE, "IndexedEn1094", "2"), (OK_MODULE, "IndexedRu1094", "5")}
+    single = _hierarchy1094(MANAGER_1094)
+    assert _sites1094(single) == expected, single
+    assert_contains(single, "**Total references found:** 2", "both indexed manager calls resolve")
+    assert_not_contains(single, "**Complete:** no", "both semantic identities are known")
+    transitive = _hierarchy1094(MANAGER_1094, depth=2)
+    assert_contains(transitive, "**Complete through depth 2:** yes", "semantic-only calls are complete")
+    rows = _transitive_rows(transitive)
+    assert {(r["module"], r["method"], r["line"]) for r in rows} == expected, transitive
+    assert all(r["level"] == "1" and r["via"] == "-" for r in rows), transitive
+    for depth in (1, 2):
+        other = _hierarchy1094(OBJECT_1094, depth=depth)
+        if depth == 1:
+            assert not _sites1094(other), other
+            assert_contains(other, "**Total references found:** 0", "object target has no callers")
+            assert_not_contains(other, "**Complete:** no", "manager identities exclude the object target")
+        else:
+            assert not _transitive_rows(other), other
+            assert_contains(other, "**Complete through depth 2:** yes", "semantic negative is complete")
+    assert _hierarchy1094(MANAGER_1094) == single, "resolver warmup must preserve exact sites"
+    _unchanged1094(snapshot, sources)
