@@ -21,6 +21,58 @@ import com.google.gson.*;
 
 public class StdioRelayTest extends StdioTestSupport
 {
+    /** Whether a call of this JVM went through a bridge and a listener: see {@link #sendOneCallThroughFirst}. */
+    private static boolean warm;
+
+    /** How long the listener's side may take over the first call of a JVM: a bound against a hang only. */
+    private static final long FIRST_CALL_MS = 6 * com.ditrix.edt.mcp.server.Poller.PATIENCE_MS;
+
+    /**
+     * Sends one call through a bridge and a listener before the first test of the class bounds its waits. The first
+     * call of a JVM loads and initialises what every later one finds ready - the listener's dispatch, the plugin's
+     * preferences that decide whether a tool is enabled, the call history - while the test runtime's platform is still
+     * starting; under CPU load that took from one second to more than ten, inside the four seconds of
+     * {@link #awaitOutput} in whichever test came first. The listener's side goes first, on a connection of its own
+     * and with no timer of the bridge's: while it is cold, an attach outlasts {@code ATTACH_WAIT_MS} and every call
+     * through the bridge is refused. Then one call goes through a bridge, again until one is answered with its
+     * result.
+     */
+    @Before public void sendOneCallThroughFirst() throws Exception
+    {
+        if (warm) { return; }
+        Collection<IMcpTool> found = tools.getAllTools();
+        tools.replaceAll(List.of(tool("read", NO_PROPERTIES, IMcpTool.ResponseType.MARKDOWN, arguments -> "warm-up done")));
+        var server = com.ditrix.edt.mcp.server.Activator.getDefault() != null
+            ? com.ditrix.edt.mcp.server.Activator.getDefault().getMcpServer() : new com.ditrix.edt.mcp.server.McpServer();
+        BlockingQueue<String> replies = new LinkedBlockingQueue<>();
+        try (var connection = new IpcConnection(server, new com.ditrix.edt.mcp.server.protocol.McpProtocolHandler(),
+            replies::add))
+        {
+            connection.accept(TestFrames.initialize("1")); connection.accept(TestFrames.initialized());
+            connection.accept(TestFrames.call("2", "read"));
+            com.ditrix.edt.mcp.server.Poller.waitUntil("the listener's side answers its first call", FIRST_CALL_MS,
+                () -> replies.stream().anyMatch(reply -> reply.contains("warm-up done")));
+        }
+        var registry = registry(); var output = new ByteArrayOutputStream();
+        try (var listener = new IpcListener(registry, "test");
+             var bootstrap = new StdioBootstrap(() -> registry,
+                 () -> { fail("A warm host must not start EDT"); return null; }, output, catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            for (int id = 2; !frames(output).stream().anyMatch(frame -> frame.contains("warm-up done")); id++)
+            {
+                assertTrue("a call reaches the listener within a few attempts: " + frames(output), id < 7);
+                int call = id;
+                bootstrap.accept(TestFrames.call(Integer.toString(call), "read"));
+                com.ditrix.edt.mcp.server.Poller.waitUntil("the answer to the call " + call,
+                    () -> frames(output).stream().anyMatch(frame -> answers(frame, call)));
+            }
+        }
+        tools.replaceAll(found);
+        com.ditrix.edt.mcp.server.history.McpCallHistory.getInstance().clear();
+        warm = true;
+    }
+
     @Test public void bootstrapModeReachesTheAuthenticatedSession() throws Exception
     {
         String payload = "{\"value\":\"" + "full result ".repeat(100) + "\"}";
