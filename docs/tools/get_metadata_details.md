@@ -12,8 +12,8 @@ Inspect metadata objects and members, including managed-form root properties and
 | assignable | — | boolean | Instead of the details view, return the ASSIGNABLE-property schema (default false): per property its value kind, current value and ALLOWED values (enum literals). This is what modify_metadata can set; FQNs may address managed-form roots ('Catalog.Products.Form.ItemForm' / 'CommonForm.Main') and members (e.g. 'Catalog.Products.Attribute.Weight'), and 'Configuration' the configuration root (only the properties modify_metadata sets on it). For CommonForm.Main the mdclass properties remain first and content-root properties are added in a labeled second section. This mode does NOT cover a predefined item ('...Predefined.<Item>' is not resolvable in this mode - its settable surface is FIXED and depends on the OWNER: description / code everywhere; isFolder on a Catalog / ChartOfCharacteristicTypes; valueType (alias 'type') on a ChartOfCharacteristicTypes; accountType / offBalance / order / accountingFlags / extDimensionTypes on a ChartOfAccounts; base / displaced / leading / actionPeriodIsBase on a ChartOfCalculationTypes; and 'parent' at CREATE time only (Catalog / ChartOfCharacteristicTypes / ChartOfAccounts). modify_metadata names the same set in its own description, and its guide says which owner each belongs to). |
 | language | — | string | Synonym language code, e.g. 'en'/'ru' (default: configuration default) |
 | controlledMismatches | — | boolean | Compare adopted objects and nested members with the base project (extension only, excludes full and assignable). |
-| limit | — | integer | Rows per controlledMismatches page (default 100, max 1000). |
-| offset | — | integer | Zero-based row offset for controlledMismatches (default 0). |
+| limit | — | integer | Rows per controlledMismatches or XDTO page (default 100, max 1000). |
+| offset | — | integer | Zero-based offset for controlledMismatches or XDTO contents (default 0). |
 
 ## Guide
 Return the detailed properties of one or more 1C metadata objects. By default you get a compact basic view; with `full: true` every reflected section (attributes, tabular sections, forms, commands, and other reflected properties) is rendered.
@@ -112,6 +112,24 @@ Read an owner's FQN with `full: true` to see its `### Templates` table (name, lo
 ## Text templates
 
 A TextDocument template FQN (`CommonTemplate.Name` or `<Type>.<Owner>.Template.Name`) returns a `## Text template` section with the exact text in a fenced block and a `contentHash` from the same helper as `write_module_source`. Pass that hash as `template_content.template.expectedHash`. Long text is bounded using the standard `[OUTPUT TRUNCATED]` notice; the hash always covers the full text, including the part omitted from the response. Request a single template FQN to keep its section within the overall response budget. This read does not write the model or the file.
+
+## XDTO contents
+
+`XDTOPackage.P` reads package contents; `XDTOPackage.P.ObjectType.T`, `.ValueType.T`,
+`.Property.P` and `.ObjectType.T.Property.P` read one member without its siblings.
+XML Names are exact and case-sensitive; dots are literal, e.g.
+`XDTOPackage.P.ObjectType.Catalog.Organizations`. An exact whole type Name wins before
+nested `.Property.` lookup; otherwise the longest existing type prefix wins.
+Quote individual Names to select explicitly: `ObjectType."A.Property.B"` or
+`ObjectType."A".Property."B"` (in JSON, escape those double quotes). Quoted Names cannot
+contain quotes themselves. Only the package TYPE token is bilingual; no synonym lookup. `assignable:true` does not
+cover XDTO members. These read addresses do not extend the writers' address grammar.
+
+`limit` (default 100, max 1000) and `offset` (default 0) page package members in stored
+ObjectType, global Property, ValueType order; imports remain visible. For one ObjectType
+they page its properties; for one ValueType, its enumerations. A single Property ignores
+paging. `full:true` keeps these bounds. The total and next offset precede the rows.
+If a package page is too large, reduce `limit` or read a member directly.
 
 ## External data source members
 
