@@ -6,6 +6,7 @@ import static org.junit.Assert.assertEquals;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -51,6 +52,8 @@ public final class RestartEvidenceTestSupport
         private final List<IServiceContextLifecycleListener> added = new CopyOnWriteArrayList<>();
         private final List<IServiceContextLifecycleListener> removed = new CopyOnWriteArrayList<>();
         private final Runnable onAdd;
+        public final AtomicInteger removeFailures = new AtomicInteger();
+        public final AtomicInteger removeAttempts = new AtomicInteger();
 
         public Orchestrator() { this(() -> { }); }
 
@@ -64,7 +67,15 @@ public final class RestartEvidenceTestSupport
         }
 
         @Override
-        public void removeListener(IServiceContextLifecycleListener listener) { removed.add(listener); }
+        public void removeListener(IServiceContextLifecycleListener listener)
+        {
+            removeAttempts.incrementAndGet();
+            if (removeFailures.getAndUpdate(value -> Math.max(0, value - 1)) > 0)
+            {
+                throw new IllegalStateException("listener removal failed"); //$NON-NLS-1$
+            }
+            removed.add(listener);
+        }
 
         public IServiceContextLifecycleListener listener()
         {

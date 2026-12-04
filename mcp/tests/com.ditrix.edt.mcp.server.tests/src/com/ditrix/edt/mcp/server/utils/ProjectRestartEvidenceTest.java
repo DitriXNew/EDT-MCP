@@ -7,9 +7,7 @@ import static com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.context
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -209,19 +207,93 @@ public class ProjectRestartEvidenceTest
         try (var journal = new ProjectRestartEvidence(orchestrator, now::get))
         {
             listener().contextStateChanged(context("Base"), ServiceState.STARTED); //$NON-NLS-1$
-            try
-            {
-                journal.attach(broken);
-                fail("registration must fail"); //$NON-NLS-1$
-            }
-            catch (IllegalStateException expected)
-            {
-                assertSame(failure, expected);
-            }
+            journal.attach(broken);
             broken.assertRemovedOnce();
             assertNotNull(journal.evidence("Base")); //$NON-NLS-1$
         }
         broken.assertRemovedOnce();
+        orchestrator.assertRemovedOnce();
+    }
+
+    @Test
+    public void failedRemovalIsRetriedByBothTheHandleAndJournal() throws Exception
+    {
+        var journal = new ProjectRestartEvidence(null, now::get);
+        var registration = journal.attach(orchestrator);
+        orchestrator.removeFailures.set(2);
+        registration.close();
+        assertEquals(1, retainedRegistrations(journal));
+        journal.close();
+        assertEquals(2, orchestrator.removeAttempts.get());
+        assertEquals(1, retainedRegistrations(journal));
+        journal.close();
+        registration.close();
+        assertEquals(3, orchestrator.removeAttempts.get());
+        assertEquals(0, retainedRegistrations(journal));
+        orchestrator.assertRemovedOnce();
+    }
+
+    @Test
+    public void firstRemovalFailureDoesNotSkipTheSecondListener()
+    {
+        var other = new Orchestrator();
+        var journal = new ProjectRestartEvidence(orchestrator, now::get);
+        journal.attach(other);
+        orchestrator.removeFailures.set(1);
+        journal.close();
+        assertEquals(1, orchestrator.removeAttempts.get());
+        other.assertRemovedOnce();
+        journal.close();
+        orchestrator.assertRemovedOnce();
+        other.assertRemovedOnce();
+    }
+
+    @Test
+    public void failedAddAndFailedRollbackRetainTheHandleForJournalClose()
+    {
+        var failure = new IllegalStateException("registration failed"); //$NON-NLS-1$
+        var broken = new Orchestrator(() -> { throw failure; });
+        var journal = new ProjectRestartEvidence(null, now::get);
+        broken.removeFailures.set(1);
+        journal.attach(broken);
+        assertEquals(1, broken.removeAttempts.get());
+        journal.close();
+        broken.assertRemovedOnce();
+    }
+
+    @Test
+    public void constructorRetainsAFailedAddRollbackForRepeatedClose()
+    {
+        var broken = new Orchestrator(() -> { throw new IllegalStateException(); });
+        broken.removeFailures.set(1);
+        var journal = new ProjectRestartEvidence(broken, now::get);
+        journal.close();
+        broken.assertRemovedOnce();
+    }
+
+    @Test
+    public void attachingAfterCloseDoesNotRegisterAListener()
+    {
+        var journal = new ProjectRestartEvidence(null, now::get);
+        journal.close();
+        var neverAdded = new Orchestrator(() -> { throw new AssertionError("must not add"); }); //$NON-NLS-1$
+        journal.attach(neverAdded).close();
+        assertEquals(0, neverAdded.removeAttempts.get());
+    }
+
+    @Test
+    public void failedDetachmentDisablesCallbacksWithoutClearingExistingEvidence()
+    {
+        try (var journal = new ProjectRestartEvidence(null, now::get))
+        {
+            var registration = journal.attach(orchestrator);
+            listener().contextStateChanged(context("Base"), ServiceState.STARTED); //$NON-NLS-1$
+            orchestrator.removeFailures.set(1);
+            registration.close();
+            listener().contextStateChanged(context("Ext"), ServiceState.STARTED); //$NON-NLS-1$
+            assertNotNull(journal.evidence("Base")); //$NON-NLS-1$
+            assertNull(journal.evidence("Ext")); //$NON-NLS-1$
+        }
         orchestrator.assertRemovedOnce();
     }
 
@@ -271,5 +343,12 @@ public class ProjectRestartEvidenceTest
         var field = ProjectRestartEvidence.class.getDeclaredField("events"); //$NON-NLS-1$
         field.setAccessible(true);
         return ((Map<?, ?>)((AtomicReference<?>)field.get(journal)).get()).size();
+    }
+
+    private static int retainedRegistrations(ProjectRestartEvidence journal) throws Exception
+    {
+        var field = ProjectRestartEvidence.class.getDeclaredField("registrations"); //$NON-NLS-1$
+        field.setAccessible(true);
+        return ((java.util.Set<?>)field.get(journal)).size();
     }
 }

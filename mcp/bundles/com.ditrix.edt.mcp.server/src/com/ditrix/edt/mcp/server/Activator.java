@@ -7,7 +7,10 @@
 package com.ditrix.edt.mcp.server;
 
 import java.util.Dictionary;
+import java.util.HashSet;
 import java.util.Hashtable;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
@@ -95,11 +98,13 @@ public class Activator extends AbstractUIPlugin
     /** Permanent event source, owned by this plugin lifetime. */
     private final RestartEvidenceOwner restartEvidence = new RestartEvidenceOwner();
 
-    /** Owns one journal; the tracker only attaches/detaches listeners as services come and go. */
+    /** Owns one journal; failed listener/service releases stay owned across replacements and stop. */
     static final class RestartEvidenceOwner implements AutoCloseable
     {
         private volatile ProjectRestartEvidence journal;
-        private ServiceTracker<IServicesOrchestrator, ListenerRegistration> tracker;
+        private ServiceTracker<IServicesOrchestrator, TrackedService> tracker;
+        private final Set<ProjectRestartEvidence> journals = new HashSet<>();
+        private final Set<TrackedService> serviceUses = new HashSet<>();
         private boolean stopped;
 
         /** @return the current journal without acquiring a lifecycle or tracker lock */
@@ -113,37 +118,45 @@ public class Activator extends AbstractUIPlugin
         {
             ProjectRestartEvidence shared = start(() -> new ProjectRestartEvidence(null));
             var created = new ServiceTracker<>(context, IServicesOrchestrator.class,
-                new ServiceTrackerCustomizer<IServicesOrchestrator, ListenerRegistration>()
+                new ServiceTrackerCustomizer<IServicesOrchestrator, TrackedService>()
                 {
                     @Override
-                    public ListenerRegistration addingService(ServiceReference<IServicesOrchestrator> reference)
+                    public TrackedService addingService(ServiceReference<IServicesOrchestrator> reference)
                     {
-                        IServicesOrchestrator service = context.getService(reference);
-                        if (service == null) { return null; }
+                        IServicesOrchestrator service;
                         try
                         {
-                            return shared.attach(service);
+                            service = context.getService(reference);
                         }
                         catch (RuntimeException | Error e)
                         {
-                            context.ungetService(reference);
-                            throw e;
+                            Log.warning("Could not obtain restart evidence service", e); //$NON-NLS-1$
+                            return null;
                         }
+                        if (service == null) { return null; }
+                        var tracked = new TrackedService(context, reference, shared.attach(service));
+                        boolean retire;
+                        synchronized (RestartEvidenceOwner.this)
+                        {
+                            serviceUses.add(tracked);
+                            retire = stopped;
+                        }
+                        if (retire) { tracked.close(); }
+                        return tracked;
                     }
 
                     @Override
                     public void modifiedService(ServiceReference<IServicesOrchestrator> reference,
-                        ListenerRegistration tracked)
+                        TrackedService tracked)
                     {
                         // Service property changes do not replace the listener's service instance.
                     }
 
                     @Override
                     public void removedService(ServiceReference<IServicesOrchestrator> reference,
-                        ListenerRegistration tracked)
+                        TrackedService tracked)
                     {
-                        try { tracked.close(); }
-                        finally { context.ungetService(reference); }
+                        tracked.close();
                     }
                 });
             created.open();
@@ -164,6 +177,8 @@ public class Activator extends AbstractUIPlugin
             ProjectRestartEvidence created = factory.get();
             synchronized (this)
             {
+                // Keep cleanup ownership even after publication stops, including a late factory return.
+                journals.add(created);
                 if (!stopped)
                 {
                     journal = created;
@@ -177,12 +192,10 @@ public class Activator extends AbstractUIPlugin
         @Override
         public void close()
         {
-            ProjectRestartEvidence retired;
-            ServiceTracker<IServicesOrchestrator, ListenerRegistration> retiredTracker;
+            ServiceTracker<IServicesOrchestrator, TrackedService> retiredTracker;
             synchronized (this)
             {
                 stopped = true;
-                retired = journal;
                 journal = null;
                 retiredTracker = tracker;
                 tracker = null;
@@ -191,9 +204,72 @@ public class Activator extends AbstractUIPlugin
             {
                 if (retiredTracker != null) { retiredTracker.close(); }
             }
+            catch (RuntimeException | Error e)
+            {
+                Log.warning("Could not close restart evidence service tracker", e); //$NON-NLS-1$
+            }
             finally
             {
-                if (retired != null) { retired.close(); }
+                List<TrackedService> uses;
+                List<ProjectRestartEvidence> retired;
+                synchronized (this)
+                {
+                    uses = List.copyOf(serviceUses);
+                    retired = List.copyOf(journals);
+                }
+                uses.forEach(TrackedService::close);
+                retired.forEach(ProjectRestartEvidence::close);
+            }
+        }
+
+        /** Tracker callbacks cannot abort cleanup; failed service releases remain retryable. */
+        private final class TrackedService implements AutoCloseable
+        {
+            private final BundleContext context;
+            private final ServiceReference<IServicesOrchestrator> reference;
+            private final ListenerRegistration registration;
+            private boolean releasing;
+            private boolean released;
+
+            TrackedService(BundleContext context, ServiceReference<IServicesOrchestrator> reference,
+                ListenerRegistration registration)
+            {
+                this.context = context;
+                this.reference = reference;
+                this.registration = registration;
+            }
+
+            @Override
+            public void close()
+            {
+                registration.close();
+                synchronized (this)
+                {
+                    if (released || releasing) { return; }
+                    releasing = true;
+                }
+                boolean success = false;
+                try
+                {
+                    context.ungetService(reference);
+                    success = true;
+                }
+                catch (RuntimeException | Error e)
+                {
+                    Log.warning("Could not release restart evidence service; close will retry", e); //$NON-NLS-1$
+                }
+                finally
+                {
+                    synchronized (this)
+                    {
+                        releasing = false;
+                        released = success;
+                    }
+                    if (success)
+                    {
+                        synchronized (RestartEvidenceOwner.this) { serviceUses.remove(this); }
+                    }
+                }
             }
         }
     }

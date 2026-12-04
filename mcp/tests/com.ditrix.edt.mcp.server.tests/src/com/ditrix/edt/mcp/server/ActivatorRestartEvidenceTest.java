@@ -40,7 +40,19 @@ public class ActivatorRestartEvidenceTest
     @Test
     public void stopBetweenRegistrationAndPublicationRemovesTheListener() throws Exception
     {
+        stopBetweenRegistrationAndPublication(0);
+    }
+
+    @Test
+    public void lateFactoryRemovalFailureRemainsOwnedAfterStop() throws Exception
+    {
+        stopBetweenRegistrationAndPublication(1);
+    }
+
+    private void stopBetweenRegistrationAndPublication(int removalFailures) throws Exception
+    {
         var orchestrator = new Orchestrator();
+        orchestrator.removeFailures.set(removalFailures);
         var owner = new Activator.RestartEvidenceOwner();
         var registered = new CountDownLatch(1);
         var publish = new CountDownLatch(1);
@@ -73,6 +85,7 @@ public class ActivatorRestartEvidenceTest
             start.get(5, TimeUnit.SECONDS);
             owner.close();
             orchestrator.assertRemovedOnce();
+            assertEquals(removalFailures + 1, orchestrator.removeAttempts.get());
         }
         finally
         {
@@ -249,7 +262,116 @@ public class ActivatorRestartEvidenceTest
     }
 
     @Test
+    public void replacementRemovalFailureIsRetriedAtOwnerStop() throws Exception
+    {
+        var registry = new Registry();
+        var oldService = new Orchestrator();
+        var replacement = new Orchestrator();
+        try (var owner = registry.owner)
+        {
+            var reference = registry.publish(oldService);
+            registry.publish(replacement);
+            oldService.removeFailures.set(1);
+            registry.remove(reference);
+            registry.assertReleased(reference);
+            owner.close();
+            oldService.assertRemovedOnce();
+            replacement.assertRemovedOnce();
+        }
+    }
+
+    @Test
+    public void repeatedOwnerStopRetriesPendingJournalRemoval() throws Exception
+    {
+        var registry = new Registry();
+        var service = new Orchestrator();
+        var reference = registry.publish(service);
+        service.removeFailures.set(2);
+        registry.owner.close();
+        assertNull(registry.owner.current());
+        registry.assertReleased(reference);
+        assertEquals(2, service.removeAttempts.get());
+        registry.owner.close();
+        service.assertRemovedOnce();
+        assertEquals(3, service.removeAttempts.get());
+    }
+
+    @Test
+    public void failedAddAndRollbackDuringTrackingAreRetriedAtStop() throws Exception
+    {
+        var registry = new Registry();
+        var broken = new Orchestrator(() -> { throw new IllegalStateException(); });
+        broken.removeFailures.set(1);
+        var reference = registry.publish(broken);
+        registry.owner.close();
+        broken.assertRemovedOnce();
+        registry.assertReleased(reference);
+    }
+
+    @Test
+    public void failedServiceLookupDoesNotPreventTrackingTheNextService() throws Exception
+    {
+        var registry = new Registry();
+        registry.lookupFailures.set(1);
+        registry.publish(new Orchestrator());
+        var service = new Orchestrator();
+        var reference = registry.publish(service);
+        registry.owner.close();
+        service.assertRemovedOnce();
+        registry.assertReleased(reference);
+    }
+
+    @Test
+    public void failedServiceReleaseDoesNotAbortOtherCleanupAndCanBeRetried() throws Exception
+    {
+        var registry = new Registry();
+        var oldService = new Orchestrator();
+        var replacement = new Orchestrator();
+        var oldReference = registry.publish(oldService);
+        var newReference = registry.publish(replacement);
+        registry.releaseFailures.put(oldReference, new AtomicInteger(3));
+        registry.remove(oldReference);
+        registry.owner.close();
+        replacement.assertRemovedOnce();
+        registry.assertReleased(newReference);
+        registry.owner.close();
+        registry.owner.close();
+        registry.assertReleased(oldReference);
+        oldService.assertRemovedOnce();
+    }
+
+    @Test
+    public void ownerStopVisitsAllServicesWhenListenerAndReleaseBothFail() throws Exception
+    {
+        var registry = new Registry();
+        var broken = new Orchestrator();
+        var healthy = new Orchestrator();
+        var brokenReference = registry.publish(broken);
+        var healthyReference = registry.publish(healthy);
+        broken.removeFailures.set(3);
+        registry.releaseFailures.put(brokenReference, new AtomicInteger(2));
+        registry.owner.close();
+        assertNull(registry.owner.current());
+        healthy.assertRemovedOnce();
+        registry.assertReleased(healthyReference);
+        registry.owner.close();
+        broken.assertRemovedOnce();
+        registry.assertReleased(brokenReference);
+    }
+
+    @Test
     public void stopDuringLateServiceRegistrationRemovesListenerAndReleasesService() throws Exception
+    {
+        stopDuringLateServiceRegistration(0);
+    }
+
+    @Test
+    public void lateServiceRemovalFailuresRemainOwnedForRepeatedStop() throws Exception
+    {
+        stopDuringLateServiceRegistration(3);
+    }
+
+    private void stopDuringLateServiceRegistration(int removalFailures) throws Exception
     {
         var registry = new Registry();
         var registered = new CountDownLatch(1);
@@ -266,6 +388,7 @@ public class ActivatorRestartEvidenceTest
                 throw new AssertionError(e);
             }
         });
+        orchestrator.removeFailures.set(removalFailures);
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try
         {
@@ -275,7 +398,9 @@ public class ActivatorRestartEvidenceTest
             publish.countDown();
             var reference = registration.get(5, TimeUnit.SECONDS);
             assertNull(registry.owner.current());
+            registry.owner.close();
             orchestrator.assertRemovedOnce();
+            assertEquals(removalFailures + 1, orchestrator.removeAttempts.get());
             registry.assertReleased(reference);
         }
         finally
@@ -310,6 +435,8 @@ public class ActivatorRestartEvidenceTest
     {
         private final Map<ServiceReference<?>, IServicesOrchestrator> services = new ConcurrentHashMap<>();
         private final Map<ServiceReference<?>, AtomicInteger> releases = new ConcurrentHashMap<>();
+        final Map<ServiceReference<?>, AtomicInteger> releaseFailures = new ConcurrentHashMap<>();
+        final AtomicInteger lookupFailures = new AtomicInteger();
         final AtomicInteger removedListeners = new AtomicInteger();
         final BundleContext context = proxy(BundleContext.class, this::invoke);
         final Activator.RestartEvidenceOwner owner = new Activator.RestartEvidenceOwner();
@@ -337,8 +464,19 @@ public class ActivatorRestartEvidenceTest
                     yield null;
                 }
                 case "getServiceReferences" -> null; //$NON-NLS-1$
-                case "getService" -> services.get(args[0]); //$NON-NLS-1$
+                case "getService" -> { //$NON-NLS-1$
+                    if (lookupFailures.getAndUpdate(value -> Math.max(0, value - 1)) > 0)
+                    {
+                        throw new IllegalStateException("service lookup failed"); //$NON-NLS-1$
+                    }
+                    yield services.get(args[0]);
+                }
                 case "ungetService" -> { //$NON-NLS-1$
+                    var remaining = releaseFailures.get(args[0]);
+                    if (remaining != null && remaining.getAndUpdate(value -> Math.max(0, value - 1)) > 0)
+                    {
+                        throw new IllegalStateException("service release failed"); //$NON-NLS-1$
+                    }
                     releases.computeIfAbsent((ServiceReference<?>)args[0], key -> new AtomicInteger())
                         .incrementAndGet();
                     yield true;

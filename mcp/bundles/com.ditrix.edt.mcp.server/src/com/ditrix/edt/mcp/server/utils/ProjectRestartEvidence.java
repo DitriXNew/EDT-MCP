@@ -2,14 +2,13 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils;
 
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -44,7 +43,7 @@ public final class ProjectRestartEvidence implements AutoCloseable
     private final AtomicReference<Map<String, Event>> events =
         new AtomicReference<>(new ConcurrentHashMap<>());
     private final AtomicLong lastCompactionMs;
-    private final Set<ListenerRegistration> registrations = new HashSet<>();
+    private final Set<ListenerRegistration> registrations = new LinkedHashSet<>();
 
     /**
      * Creates the journal and optionally attaches its first service listener.
@@ -67,31 +66,40 @@ public final class ProjectRestartEvidence implements AutoCloseable
     /**
      * Attaches a service to this journal without replacing recorded events. Registration and
      * removal run outside the journal monitor; shutdown also detaches registrations still in flight.
+     * Failed adds are rolled back and logged; failed removals remain owned for the next close.
      *
      * @param orchestrator the service to observe
-     * @return an idempotent handle that detaches only this listener, preserving journal events
+     * @return a handle that retries failed detachment, preserving journal events
      */
     public ListenerRegistration attach(IServicesOrchestrator orchestrator)
     {
         var registration = new ListenerRegistration(orchestrator);
+        synchronized (this)
+        {
+            if (events.get() == null)
+            {
+                registration.adding = false;
+                registration.closed = true;
+                registration.detachRequested = true;
+                return registration;
+            }
+            // Own the handle before addListener: it may register the callback and then throw.
+            registrations.add(registration);
+        }
         try
         {
             orchestrator.addListener(registration.listener);
         }
         catch (RuntimeException | Error e)
         {
-            registration.close();
-            throw e;
+            registration.detachRequested = true;
+            Log.warning("Could not attach restart evidence listener; rolling back registration", e); //$NON-NLS-1$
         }
-        synchronized (this)
+        finally
         {
-            if (events.get() != null)
-            {
-                registrations.add(registration);
-                return registration;
-            }
+            synchronized (registration) { registration.adding = false; }
+            if (registration.detachRequested || events.get() == null) { registration.close(); }
         }
-        registration.close();
         return registration;
     }
 
@@ -99,10 +107,13 @@ public final class ProjectRestartEvidence implements AutoCloseable
     public final class ListenerRegistration implements AutoCloseable
     {
         private final IServicesOrchestrator orchestrator;
-        private final AtomicBoolean closed = new AtomicBoolean();
+        private boolean adding = true;
+        private boolean removing;
+        private boolean closed;
+        private volatile boolean detachRequested;
         private final IServiceContextLifecycleListener listener = (context, state) -> {
             Map<String, Event> current = events.get();
-            if (current != null && context instanceof ProjectContext projectContext)
+            if (!detachRequested && current != null && context instanceof ProjectContext projectContext)
             {
                 var project = projectContext.getProject();
                 if (project != null && state != null)
@@ -122,10 +133,34 @@ public final class ProjectRestartEvidence implements AutoCloseable
         @Override
         public void close()
         {
-            if (closed.compareAndSet(false, true))
+            synchronized (this)
             {
-                synchronized (ProjectRestartEvidence.this) { registrations.remove(this); }
+                detachRequested = true;
+                // An in-flight add performs its own cleanup when it returns; never wait for it.
+                if (adding || removing || closed) { return; }
+                removing = true;
+            }
+            boolean removed = false;
+            try
+            {
                 orchestrator.removeListener(listener);
+                removed = true;
+            }
+            catch (RuntimeException | Error e)
+            {
+                Log.warning("Could not detach restart evidence listener; close will retry", e); //$NON-NLS-1$
+            }
+            finally
+            {
+                synchronized (this)
+                {
+                    removing = false;
+                    closed = removed;
+                }
+                if (removed)
+                {
+                    synchronized (ProjectRestartEvidence.this) { registrations.remove(this); }
+                }
             }
         }
     }
@@ -232,6 +267,7 @@ public final class ProjectRestartEvidence implements AutoCloseable
         }
     }
 
+    /** Invalidates events immediately, visiting every listener and retaining failed removals for retry. */
     @Override
     public void close()
     {
@@ -241,7 +277,7 @@ public final class ProjectRestartEvidence implements AutoCloseable
             // A callback already in flight can only update the retired map, never the closed journal.
             events.set(null);
             retired = List.copyOf(registrations);
-            registrations.clear();
+            // Only successful individual removals release handles; repeated close retries the rest.
         }
         retired.forEach(ListenerRegistration::close);
     }
