@@ -72,7 +72,9 @@ runs start EDT with `-XX:-OmitStackTraceInFastThrow` after `-vmargs`, so such er
 complete traces in the EDT log, the kept stack lets the plugin recognise a transient error of a restarting project (its
 top frame) and retry the read instead of reporting a failure, so a read that would otherwise fail may succeed. Add it to
 `1cedt.ini` if you want that, or complete traces when reporting a problem. Without the flag, the plugin recognises a
-stackless NPE as a restart only with a recent lifecycle event for the requested project or its captured base project.
+stackless NPE as a restart only when a recent lifecycle event exists for the requested project or its captured base
+project. The event that admitted the first attempt still counts for that call's single retry, even if it has since
+left the 15-second window.
 
 ## Starting HTTP
 
