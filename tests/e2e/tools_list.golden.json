@@ -7129,7 +7129,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Read a SpreadsheetDocument template's areas, cells, parameters, merges and drawings, or edit spreadsheet or text template content. Use method='read', 'modify' or 'help'. Use metadata tools for the template object itself. Full parameters and examples: call get_tool_guide('template_content').",
+    "description": "Read a SpreadsheetDocument template or form attribute's areas, cells, values, merges and drawings, or edit spreadsheet or text template content. Use method='read', 'modify' or 'help'. Use metadata tools for the template object itself. Full parameters and examples: call get_tool_guide('template_content').",
     "inputSchema": {
       "properties": {
         "areaName": {
@@ -7137,7 +7137,7 @@
           "type": "string"
         },
         "fqn": {
-          "description": "Required for read and modify: CommonTemplate.Name or Type.Owner.Template.Name.",
+          "description": "Required: CommonTemplate.Name, Type.Owner.Template.Name, or form Attribute FQN (CommonForm.F.Attribute.A / Type.Owner.Form.F.Attribute.A).",
           "type": "string"
         },
         "limit": {
@@ -7147,7 +7147,7 @@
           "type": "integer"
         },
         "method": {
-          "description": "help: show usage; modify: edit an existing template; read: inspect one spreadsheet template.",
+          "description": "help: usage; modify: edit content; read: inspect spreadsheet content.",
           "enum": [
             "help",
             "modify",
@@ -7165,7 +7165,7 @@
           "type": "string"
         },
         "template": {
-          "description": "Required for modify. TextDocument: {text, mode?, oldText?, expectedHash?, expectedSource?, overwrite?}; mode = 'searchReplace' (default, needs exactly one literal oldText match) / 'append' / 'replace' (the only mode that creates a missing file); replacing an existing file needs expectedHash or expectedSource from get_metadata_details, or overwrite=true. SpreadsheetDocument: {cells?, merges?, areas?, columnWidths?, rowHeights?, unmerges?, removeAreas?, renameAreas?}. cells [{row, col (both 0-based, required), replace?, text? | parameter?, bold?, fontSize?, hAlign? (Left/Center/Right/Auto/Width), vAlign? (Top/Center/Bottom), wrap?, textOrientation? (TENTHS of a degree: 90 degrees = 900), autoIndent? (0..100), autoMarkIncomplete?, borders? ('Solid' or {style, width? 1..3}, or {left?, top?, right?, bottom?} of those), borderColor? / backColor? / textColor? ({red, green, blue}, 'Web.Red', 'Style.<Name>', 'auto')}]; merges [{fromRow, fromCol, toRow, toCol}]; areas [{name, type?, fromRow?, fromCol?, toRow?, toCol?}]: Rectangle (default) needs all four indices; Rows needs only fromRow/toRow; Columns needs only fromCol/toCol; columnWidths [{col, width?, autoWidthCalculation?, widthWeightFactor? (only with autoWidthCalculation:true)}]; rowHeights [{row, height}]; unmerges [{fromRow, fromCol, toRow, toCol}] drops every merge touching the range; removeAreas [name]; renameAreas [{name, newName}]; these three run first. Omitted or null cell keys keep their values; replace:true resets them. Non-empty text clears parameter and vice versa; '' clears the named one. false / 0 on a format key overrides inheritance, but wrap:false restores inherited placement. Other cells, merges and areas are kept.",
+          "description": "Required for modify. TextDocument: {text, mode?, oldText?, expectedHash?, expectedSource?, overwrite?}; mode = 'searchReplace' (default, needs exactly one literal oldText match) / 'append' / 'replace' (the only mode that creates a missing file); replacing an existing file needs expectedHash or expectedSource from get_metadata_details, or overwrite=true. SpreadsheetDocument: {cells?, merges?, areas?, columnWidths?, rowHeights?, unmerges?, removeAreas?, renameAreas?}. cells [{row, col (both 0-based, required), replace?, text? | parameter?, bold?, fontSize?, hAlign? (Left/Center/Right/Auto/Width), vAlign? (Top/Center/Bottom), wrap?, textOrientation? (TENTHS of a degree: 90 degrees = 900), autoIndent? (0..100), autoMarkIncomplete?, containsValue? / protection? (boolean), valueType? ({types:[{kind:'Number', precision:15, scale:2, nonNegative:false}]}), format? (string or language-code map), borders? ('Solid' or {style, width? 1..3}, or {left?, top?, right?, bottom?} of those), borderColor? / backColor? / textColor? ({red, green, blue}, 'Web.Red', 'Style.<Name>', 'auto')}]; merges [{fromRow, fromCol, toRow, toCol}]; areas [{name, type?, fromRow?, fromCol?, toRow?, toCol?}]: Rectangle (default) needs all four indices; Rows needs only fromRow/toRow; Columns needs only fromCol/toCol; columnWidths [{col, width?, autoWidthCalculation?, widthWeightFactor? (only with autoWidthCalculation:true)}]; rowHeights [{row, height}]; unmerges [{fromRow, fromCol, toRow, toCol}] drops every merge touching the range; removeAreas [name]; renameAreas [{name, newName}]; these three run first. Omitted or null cell keys keep their values; replace:true resets them. Non-empty text clears parameter and vice versa; '' clears the named one. false / 0 on a format key overrides inheritance, but wrap:false restores inherited placement. Other cells, merges and areas are kept.",
           "type": "object"
         }
       },
