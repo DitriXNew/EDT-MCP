@@ -53,6 +53,7 @@ import com.ditrix.edt.mcp.server.utils.BslDuplicateMethods;
 import com.ditrix.edt.mcp.server.utils.BslMethodTransfer;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.BslSyntaxChecker;
+import com.ditrix.edt.mcp.server.utils.BslSyntaxDiagnostics;
 import com.ditrix.edt.mcp.server.utils.BslWholeWordReplace;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
@@ -75,7 +76,7 @@ import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
 /**
  * Tool to write BSL source code to 1C metadata object modules.
  * Supports content, whole-file, append, and method-targeted write modes.
- * Optionally validates BSL syntax (balanced block keywords) before writing.
+ * Guards block balance and method names before writing; reports EDT parser diagnostics after writing.
  * Can resolve module path from objectName + moduleType.
  */
 public class WriteModuleSourceTool implements IMcpTool
@@ -100,6 +101,7 @@ public class WriteModuleSourceTool implements IMcpTool
     private static final String FROM_MODULE_PATH = "fromModulePath"; //$NON-NLS-1$
     private static final String METHOD_NAMES = "methodNames"; //$NON-NLS-1$
     private static final String AWAIT_MARKERS = "awaitMarkers"; //$NON-NLS-1$
+    private static final String SYNTAX_ERRORS = "syntaxErrors"; //$NON-NLS-1$
     /** Undo the write when it adds markers of this severity or higher (#1067). */
     private static final String REJECT_ON_NEW_MARKERS = "rejectOnNewMarkers"; //$NON-NLS-1$
     private static final String REJECT_SOURCE = "rejectOnNewMarkersSource"; //$NON-NLS-1$
@@ -213,7 +215,12 @@ public class WriteModuleSourceTool implements IMcpTool
             .stringProperty("commandName", //$NON-NLS-1$
                 "Command name; required when moduleType=CommandModule (e.g. 'FillByTemplate').") //$NON-NLS-1$
             .booleanProperty("skipSyntaxCheck", //$NON-NLS-1$
-                "Skip the BSL syntax check (default false).") //$NON-NLS-1$
+                "Skip blocking block-balance and duplicate-method-name checks (default false).") //$NON-NLS-1$
+            .enumProperty(SYNTAX_ERRORS,
+                "EDT parser errors after writing: new (default), all, none (parser not checked). " //$NON-NLS-1$
+                    + "Independent of skipSyntaxCheck and awaitMarkers; " //$NON-NLS-1$
+                    + "semantic checks use get_project_errors.", //$NON-NLS-1$
+                "new", "all", "none") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .booleanProperty("normalizeInvalidCharacters", //$NON-NLS-1$
                 "Replace forbidden dashes/minus with '-', no-break space with space and drop soft hyphen " //$NON-NLS-1$
                 + "in supplied code/comments (default true). String literals are never changed; retained " //$NON-NLS-1$
@@ -571,6 +578,7 @@ public class WriteModuleSourceTool implements IMcpTool
         final String formName;
         final String commandName;
         final boolean skipSyntaxCheck;
+        final String syntaxErrors;
         final boolean normalizeInvalidCharacters;
         final String expectedSource;
         final boolean overwrite;
@@ -615,6 +623,7 @@ public class WriteModuleSourceTool implements IMcpTool
             this.formName = JsonUtils.extractStringArgument(params, "formName"); //$NON-NLS-1$
             this.commandName = JsonUtils.extractStringArgument(params, "commandName"); //$NON-NLS-1$
             this.skipSyntaxCheck = JsonUtils.extractBooleanArgument(params, "skipSyntaxCheck", false); //$NON-NLS-1$
+            this.syntaxErrors = JsonUtils.extractStringArgument(params, SYNTAX_ERRORS);
             this.normalizeInvalidCharacters =
                 JsonUtils.extractBooleanArgument(params, "normalizeInvalidCharacters", true); //$NON-NLS-1$
             this.expectedSource = JsonUtils.extractStringArgument(params, "expectedSource"); //$NON-NLS-1$
@@ -758,15 +767,18 @@ public class WriteModuleSourceTool implements IMcpTool
         // An existing module is planned once more and written inside ONE workspace operation; a new one is created
         // from the plan above. Either way the write is over when this returns.
         Landed landed = fileExists
-            ? writeExisting(file, guarded, () -> planWrite(req, file, true), markers::confirmBaseline,
+            ? writeExisting(file, guarded, () -> planWrite(req, file, true).withSyntaxCheck(req.syntaxErrors),
+                markers::confirmBaseline,
                 mutationEntered, mutationCommitted, writtenHash)
-            : writeNew(file, firstPlan, guarded, createdFolders, mutationEntered, mutationCommitted, writtenHash);
+            : writeNew(file, firstPlan.withSyntaxCheck(req.syntaxErrors), guarded, createdFolders,
+                mutationEntered, mutationCommitted, writtenHash);
         if (landed.plan.error != null)
         {
             return landed.plan.error;
         }
         // The plan the write ran on - the one computed under the modify rule for an existing module.
         WritePlan plan = landed.plan;
+        BslSyntaxDiagnostics.Report syntax = plan.syntaxCheck.finish(fileContent(plan.newLines, plan.lineDelimiter));
         // What a rollback is checked against (#1067); null when none may be offered.
         ModuleRollback.Snapshot rollback = landed.rollback;
         List<String> newLines = plan.newLines;
@@ -803,7 +815,7 @@ public class WriteModuleSourceTool implements IMcpTool
                         plan.characters == null ? null : plan.characters.summary(), moduleState,
                         methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll), markerReport,
                         setting.level == RejectLevel.NONE ? null : new Guard(setting, decision, req.modulePath),
-                        plan.characters);
+                        plan.characters, syntax);
                 }
 
                 @Override
@@ -1426,6 +1438,9 @@ public class WriteModuleSourceTool implements IMcpTool
         private String readHash;
         /** Character report computed for exactly the module revision this plan writes. */
         private InvalidFileCharacters.Result characters;
+        /** Exact pre-write text for synchronous syntax comparison, detached from EDT's live model. */
+        private String originalText;
+        private BslSyntaxDiagnostics.Check syntaxCheck;
 
         WritePlan(String error, List<String> newLines, boolean hasBom, String lineDelimiter, int totalOriginal,
             List<String> stillCalled, List<String> deletedMethods)
@@ -1464,6 +1479,17 @@ public class WriteModuleSourceTool implements IMcpTool
         WritePlan withReadHash(String hash)
         {
             this.readHash = hash;
+            return this;
+        }
+
+        /** Capture the baseline only on the final plan, immediately before the file operation. */
+        WritePlan withSyntaxCheck(String mode)
+        {
+            if (error == null)
+            {
+                syntaxCheck = BslSyntaxDiagnostics.start(BslSyntaxDiagnostics.Mode.fromWire(mode),
+                    originalText == null ? "" : originalText); //$NON-NLS-1$
+            }
             return this;
         }
 
@@ -1554,6 +1580,7 @@ public class WriteModuleSourceTool implements IMcpTool
             .withSnapshot(computed.replaceAll == null ? null : currentText)
             .withReadHash(currentText == null ? null : ContentHash.of(currentText));
         plan.characters = computed.characters;
+        plan.originalText = currentText;
         return plan;
     }
 
@@ -1877,6 +1904,11 @@ public class WriteModuleSourceTool implements IMcpTool
         if (err != null)
         {
             return err;
+        }
+        if (BslSyntaxDiagnostics.Mode.fromWire(req.syntaxErrors) == null)
+        {
+            return ToolResult.error("Invalid syntaxErrors '" + req.syntaxErrors //$NON-NLS-1$
+                + "'. Use new, all or none.").toJson(); //$NON-NLS-1$
         }
         if (req.isDeleteModule())
         {
@@ -2757,6 +2789,17 @@ public class WriteModuleSourceTool implements IMcpTool
         String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts,
         ModuleMarkers.Report markers, Guard guard, InvalidFileCharacters.Result characters)
     {
+        return buildSuccessResponse(projectName, modulePath, mode, skipSyntaxCheck, newLines, fileExists,
+            totalOriginal, contentHash, normalizedCharacters, moduleState, facts, markers, guard, characters, null);
+    }
+
+    /** Adds the synchronous parser report of the exact text written, independent of marker validation. */
+    static String buildSuccessResponse(String projectName, String modulePath, String mode,
+        boolean skipSyntaxCheck, List<String> newLines, boolean fileExists, int totalOriginal,
+        String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts,
+        ModuleMarkers.Report markers, Guard guard, InvalidFileCharacters.Result characters,
+        BslSyntaxDiagnostics.Report syntax)
+    {
         FrontMatter fm = FrontMatter.create()
             .put("tool", NAME) //$NON-NLS-1$
             .put(PROJECT_NAME, projectName)
@@ -2797,6 +2840,15 @@ public class WriteModuleSourceTool implements IMcpTool
                 .put("replacedLines", facts.replaceAll.replacedLinesText()); //$NON-NLS-1$
         }
         List<String> warnings = new ArrayList<>();
+        fm.put("syntaxCheckScope", "block balance and duplicate method names only"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (syntax != null)
+        {
+            syntax.putFrontMatter(fm);
+            if (syntax.warning() != null)
+            {
+                warnings.add(syntax.warning());
+            }
+        }
         if (facts != null && !facts.stillCalled.isEmpty())
         {
             warnings.add("Deleted methods are still called in this module (a text check of unqualified calls " //$NON-NLS-1$

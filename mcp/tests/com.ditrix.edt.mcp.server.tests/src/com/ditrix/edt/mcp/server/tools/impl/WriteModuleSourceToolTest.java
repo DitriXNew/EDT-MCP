@@ -2536,12 +2536,16 @@ public class WriteModuleSourceToolTest
     public void testANotApplicableModuleStateLeavesTheResponseAsItWas()
     {
         assertEquals("---\ntool: write_module_source\nprojectName: P\nmodulePath: CommonModules/OK/Module.bsl\n" //$NON-NLS-1$
-            + "mode: append\nstatus: success\nlinesAfter: 2\nsyntaxCheck: passed\nlinesBefore: 1\ncontentHash: 0123456789abcdef\n---\n" //$NON-NLS-1$
+            + "mode: append\nstatus: success\nlinesAfter: 2\nsyntaxCheck: passed\nlinesBefore: 1\n" //$NON-NLS-1$
+            + "contentHash: 0123456789abcdef\n" //$NON-NLS-1$
+            + "syntaxCheckScope: block balance and duplicate method names only\n---\n" //$NON-NLS-1$
             + "File written successfully", //$NON-NLS-1$
             WriteModuleSourceTool.buildSuccessResponse("P", "CommonModules/OK/Module.bsl", "append", false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 twoLines(), true, 1, "0123456789abcdef", null, AdoptedModuleState.Result.notApplicable()));
         assertEquals("---\ntool: write_module_source\nprojectName: P\nmodulePath: CommonModules/OK/Module.bsl\n" //$NON-NLS-1$
-            + "mode: replace\nstatus: success\nlinesAfter: 2\nsyntaxCheck: skipped\nnewFile: true\ncontentHash: 0123456789abcdef\n---\n" //$NON-NLS-1$
+            + "mode: replace\nstatus: success\nlinesAfter: 2\nsyntaxCheck: skipped\nnewFile: true\n" //$NON-NLS-1$
+            + "contentHash: 0123456789abcdef\n" //$NON-NLS-1$
+            + "syntaxCheckScope: block balance and duplicate method names only\n---\n" //$NON-NLS-1$
             + "File written successfully", //$NON-NLS-1$
             WriteModuleSourceTool.buildSuccessResponse("P", "CommonModules/OK/Module.bsl", "replace", true, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 twoLines(), false, 0, "0123456789abcdef", null, AdoptedModuleState.Result.notApplicable()));
