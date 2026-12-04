@@ -73,6 +73,8 @@ model-only one.
 
 ## Notes
 
+- Parameter direction is omitted because the platform model marks every parameter as out; consult the method
+  description for output parameters such as `InputString` / `ВвестиСтроку`.
 - Resolution is bilingual on `typeName`: an English or Russian platform name resolves to the same type. The `language` parameter controls only the output text, not which name you may pass in.
 - A name that resolves to nothing is answered with an error that states how many names exist, lists a sample, and offers the closest ones (`Did you mean: ...`). Every name it lists does resolve.
 - Output is Markdown.
