@@ -8,13 +8,19 @@ package com.ditrix.edt.mcp.server;
 
 import java.util.Dictionary;
 import java.util.Hashtable;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
+import org.osgi.framework.ServiceReference;
 import org.osgi.framework.ServiceRegistration;
+import org.osgi.util.tracker.ServiceTracker;
+import org.osgi.util.tracker.ServiceTrackerCustomizer;
 
 import com._1c.g5.v8.dt.bm.xtext.BmAwareResourceSetProvider;
 import com._1c.g5.v8.dt.core.event.IEventBroker;
@@ -95,34 +101,119 @@ public class Activator extends AbstractUIPlugin
     static final class RestartEvidenceOwner implements AutoCloseable
     {
         private volatile ProjectRestartEvidence journal;
+        private final Set<ProjectRestartEvidence> journals = new LinkedHashSet<>();
+        private ServiceTracker<IServicesOrchestrator, ProjectRestartEvidence> tracker;
         private boolean stopped;
 
-        /** Factory seam: registration can finish after stop, but its listener must then be removed. */
-        void start(Supplier<ProjectRestartEvidence> factory)
+        /** @return the current journal without acquiring a lifecycle or tracker lock */
+        ProjectRestartEvidence current()
         {
-            ProjectRestartEvidence created = factory.get();
+            return journal;
+        }
+
+        /** Tracks late arrivals and replacements without adding service lookup to evidence reads. */
+        void start(BundleContext context)
+        {
+            var created = new ServiceTracker<>(context, IServicesOrchestrator.class,
+                new ServiceTrackerCustomizer<IServicesOrchestrator, ProjectRestartEvidence>()
+                {
+                    @Override
+                    public ProjectRestartEvidence addingService(ServiceReference<IServicesOrchestrator> reference)
+                    {
+                        IServicesOrchestrator service = context.getService(reference);
+                        if (service == null) { return null; }
+                        try
+                        {
+                            return start(() -> new ProjectRestartEvidence(service));
+                        }
+                        catch (RuntimeException | Error e)
+                        {
+                            context.ungetService(reference);
+                            throw e;
+                        }
+                    }
+
+                    @Override
+                    public void modifiedService(ServiceReference<IServicesOrchestrator> reference,
+                        ProjectRestartEvidence tracked)
+                    {
+                        // Service property changes do not replace the listener's service instance.
+                    }
+
+                    @Override
+                    public void removedService(ServiceReference<IServicesOrchestrator> reference,
+                        ProjectRestartEvidence tracked)
+                    {
+                        try { retire(tracked); }
+                        finally { context.ungetService(reference); }
+                    }
+                });
+            created.open();
             synchronized (this)
             {
                 if (!stopped)
                 {
-                    journal = created;
+                    tracker = created;
                     return;
                 }
             }
             created.close();
         }
 
+        /** Factory seam: registration can finish after stop, but its listener must then be removed. */
+        ProjectRestartEvidence start(Supplier<ProjectRestartEvidence> factory)
+        {
+            ProjectRestartEvidence created = factory.get();
+            synchronized (this)
+            {
+                if (!stopped)
+                {
+                    journals.add(created);
+                    journal = created;
+                    return created;
+                }
+            }
+            created.close();
+            return created;
+        }
+
+        /** Keeps a still-registered source when overlapping service registrations disappear out of order. */
+        private void retire(ProjectRestartEvidence retired)
+        {
+            synchronized (this)
+            {
+                journals.remove(retired);
+                if (journal == retired)
+                {
+                    journal = null;
+                    for (ProjectRestartEvidence remaining : journals) { journal = remaining; }
+                }
+            }
+            retired.close();
+        }
+
         @Override
         public void close()
         {
-            ProjectRestartEvidence retired;
+            List<ProjectRestartEvidence> retired;
+            ServiceTracker<IServicesOrchestrator, ProjectRestartEvidence> retiredTracker;
             synchronized (this)
             {
                 stopped = true;
-                retired = journal;
+                retired = List.copyOf(journals);
+                journals.clear();
                 journal = null;
+                retiredTracker = tracker;
+                tracker = null;
             }
-            if (retired != null) { retired.close(); }
+            try
+            {
+                if (retiredTracker != null) { retiredTracker.close(); }
+            }
+            finally
+            {
+                retired.forEach(ProjectRestartEvidence::close);
+            }
         }
     }
 
@@ -167,7 +258,7 @@ public class Activator extends AbstractUIPlugin
 
         // Initialize service trackers
         services.init(context);
-        restartEvidence.start(() -> new ProjectRestartEvidence(getServicesOrchestrator()));
+        restartEvidence.start(context);
 
         // AFTER the trackers, never before: the bridge advertises the whole catalogue, and a
         // consumer that reacts to the service appearing - an OSGi listener, a sibling bundle -
@@ -188,7 +279,7 @@ public class Activator extends AbstractUIPlugin
         headlessLifetime.set(lifetime);
         mcpServer.registerTools();
         services.init(getBundle().getBundleContext(), false);
-        restartEvidence.start(() -> new ProjectRestartEvidence(getServicesOrchestrator()));
+        restartEvidence.start(getBundle().getBundleContext());
         publishBridge(getBundle().getBundleContext());
         orchestrator.start(true);
         new McpCoreStartup(System::getenv).start();
@@ -197,7 +288,7 @@ public class Activator extends AbstractUIPlugin
     /** @return the journal, or null before platform services start */
     public ProjectRestartEvidence getProjectRestartEvidence()
     {
-        return restartEvidence.journal;
+        return restartEvidence.current();
     }
 
     public HeadlessLifetime getHeadlessLifetime() { return headlessLifetime.get(); }

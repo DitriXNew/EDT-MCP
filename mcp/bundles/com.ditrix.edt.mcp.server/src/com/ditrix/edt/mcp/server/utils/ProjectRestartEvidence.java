@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
@@ -37,6 +38,7 @@ public final class ProjectRestartEvidence implements AutoCloseable
     private final LongSupplier clock;
     private final AtomicReference<Map<String, Event>> events =
         new AtomicReference<>(new ConcurrentHashMap<>());
+    private final AtomicLong lastCompactionMs;
     private final IServiceContextLifecycleListener listener;
 
     /**
@@ -54,6 +56,7 @@ public final class ProjectRestartEvidence implements AutoCloseable
     {
         this.orchestrator = orchestrator;
         this.clock = clock;
+        lastCompactionMs = new AtomicLong(clock.getAsLong());
         listener = (context, state) -> {
             Map<String, Event> current = events.get();
             if (current != null && context instanceof ProjectContext projectContext)
@@ -61,7 +64,9 @@ public final class ProjectRestartEvidence implements AutoCloseable
                 var project = projectContext.getProject();
                 if (project != null && state != null)
                 {
-                    current.put(project.getName(), new Event(state, clock.getAsLong()));
+                    long now = clock.getAsLong();
+                    current.put(project.getName(), new Event(state, now));
+                    compact(current, now);
                 }
             }
         };
@@ -160,6 +165,21 @@ public final class ProjectRestartEvidence implements AutoCloseable
                 + " " + age + " ms ago"; //$NON-NLS-1$ //$NON-NLS-2$
         }
         return null;
+    }
+
+    /** Prunes on writes, at most once per window; compare-and-remove preserves concurrent replacements. */
+    private void compact(Map<String, Event> current, long now)
+    {
+        long previous = lastCompactionMs.get();
+        if (now - previous > RECENT_EVENT_MS && lastCompactionMs.compareAndSet(previous, now))
+        {
+            current.forEach((name, event) -> {
+                if (now - event.atMs > RECENT_EVENT_MS)
+                {
+                    current.remove(name, event);
+                }
+            });
+        }
     }
 
     @Override

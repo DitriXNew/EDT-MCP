@@ -11,7 +11,9 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
@@ -166,5 +168,53 @@ public class ProjectRestartEvidenceTest
     public void clockWindowIsFifteenSeconds()
     {
         assertEquals(15_000L, ProjectRestartEvidence.RECENT_EVENT_MS);
+    }
+
+    @Test
+    public void eventWritesReclaimExpiredProjectNamesAcrossManyBatches() throws Exception
+    {
+        try (var journal = new ProjectRestartEvidence(orchestrator, now::get))
+        {
+            var listener = listener();
+            for (int batch = 0; batch < 4; batch++)
+            {
+                for (int project = 0; project < 256; project++)
+                {
+                    listener.contextStateChanged(context(batch + ":" + project), ServiceState.STARTED); //$NON-NLS-1$
+                }
+                assertEquals(256, recordedProjects(journal));
+                now.addAndGet(ProjectRestartEvidence.RECENT_EVENT_MS + 1L);
+            }
+            listener.contextStateChanged(context("Current"), ServiceState.STARTED); //$NON-NLS-1$
+            assertEquals(1, recordedProjects(journal));
+            assertNotNull(journal.evidence("Current")); //$NON-NLS-1$
+            assertNull(journal.evidence("0:0")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void compactionKeepsEventsAtTheInclusiveDeadlineAndRefreshedNames() throws Exception
+    {
+        try (var journal = new ProjectRestartEvidence(orchestrator, now::get))
+        {
+            var listener = listener();
+            listener.contextStateChanged(context("Expired"), ServiceState.STOPPED); //$NON-NLS-1$
+            listener.contextStateChanged(context("Refreshed"), ServiceState.STOPPED); //$NON-NLS-1$
+            now.incrementAndGet();
+            listener.contextStateChanged(context("Boundary"), ServiceState.STARTED); //$NON-NLS-1$
+            now.addAndGet(ProjectRestartEvidence.RECENT_EVENT_MS);
+            listener.contextStateChanged(context("Refreshed"), ServiceState.STARTED); //$NON-NLS-1$
+            assertEquals(2, recordedProjects(journal));
+            assertNotNull(journal.evidence("Boundary")); //$NON-NLS-1$
+            assertNotNull(journal.evidence("Refreshed")); //$NON-NLS-1$
+            assertNull(journal.evidence("Expired")); //$NON-NLS-1$
+        }
+    }
+
+    private static int recordedProjects(ProjectRestartEvidence journal) throws Exception
+    {
+        var field = ProjectRestartEvidence.class.getDeclaredField("events"); //$NON-NLS-1$
+        field.setAccessible(true);
+        return ((Map<?, ?>)((AtomicReference<?>)field.get(journal)).get()).size();
     }
 }
