@@ -331,8 +331,9 @@ def _ownership_targets(suffix):
 
 
 def _format_translations(fmt):
+    # Native MXLX calls Format.dataFormat "format", nested inside the pooled "format" element.
     return {item.findtext(V + "lang"): item.findtext(V + "content", "")
-            for item in fmt.findall(S + "dataFormat/" + V + "item")}
+            for item in fmt.findall(S + "format/" + V + "item")}
 
 
 def _inherited_format_xml(source):
@@ -347,10 +348,10 @@ def _inherited_format_xml(source):
  <languageInfo><id>en</id><code>English</code><description>English</description></languageInfo></languageSettings>
  <columns><size>2</size>''' + columns + "</columns><rowsItem><index>0</index><row>" + row + '''
  <c><i>0</i><c/></c><c><i>1</i><c/></c></row></rowsItem><height>1</height>
- <format><containsValue>true</containsValue><protection>true</protection><dataFormat>
+ <format><containsValue>true</containsValue><protection>true</protection><format>
  <v8:item><v8:lang>en</v8:lang><v8:content>N=old</v8:content></v8:item>
  <v8:item><v8:lang>de</v8:lang><v8:content>N=other</v8:content></v8:item>
- </dataFormat><valueType><v8:Type>xs:decimal</v8:Type>
+ </format><valueType><v8:Type>xs:decimal</v8:Type>
  <v8:NumberQualifiers><v8:Digits>15</v8:Digits><v8:FractionDigits>2</v8:FractionDigits>
  <v8:AllowedSign>Any</v8:AllowedSign></v8:NumberQualifiers></valueType></format>''' + default + "</document>")
 
