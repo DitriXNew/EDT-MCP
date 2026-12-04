@@ -89,7 +89,7 @@ def test_syntax_errors_searchreplace_reports_expression_error_both_dialects():
         if len(rows) != 1 or rows[0]["line"] != 2 or rows[0]["column"] != 5 + bad_statement.index(";"):
             raise E2EAssertion("expected one parser error at the semicolon: %r" % rows)
         assert_contains(result.text, "1 new syntax error", "the new parser error is a warning")
-        assert_contains(result.text, "syntaxCheckScope: block balance and duplicate method names only",
+        assert_contains(result.text, "syntaxCheckScope: block balance and repeated method names only",
                         "legacy syntaxCheck does not claim full syntax validity")
         assert_diff_contains(bad_statement, "bad expression is visible in the git diff")
         assert_contains(_read_module_text(), bad_statement, "read-back confirms the written error")
@@ -142,7 +142,7 @@ def test_syntax_errors_none_omits_report_and_explicitly_says_not_checked():
     result = _syntax_errors_replace("Function Double(Amount)\nReturn Amount * ;\nEndFunction\n", "none")
     assert_not_contains(result.text, "syntaxErrors:", "none omits the parser error field")
     assert_contains(result.text, "syntaxParser: notChecked", "none explicitly skips the parser")
-    assert_contains(result.text, "syntaxCheckScope: block balance and duplicate method names only",
+    assert_contains(result.text, "syntaxCheckScope: block balance and repeated method names only",
                     "the response states the narrow guard scope")
     assert_diff_contains("Return Amount * ;", "opt-out still writes the supplied code")
 

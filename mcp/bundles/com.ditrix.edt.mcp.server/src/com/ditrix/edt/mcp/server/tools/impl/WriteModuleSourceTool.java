@@ -2840,7 +2840,7 @@ public class WriteModuleSourceTool implements IMcpTool
                 .put("replacedLines", facts.replaceAll.replacedLinesText()); //$NON-NLS-1$
         }
         List<String> warnings = new ArrayList<>();
-        fm.put("syntaxCheckScope", "block balance and duplicate method names only"); //$NON-NLS-1$ //$NON-NLS-2$
+        fm.put("syntaxCheckScope", "block balance and repeated method names only"); //$NON-NLS-1$ //$NON-NLS-2$
         if (syntax != null)
         {
             syntax.putFrontMatter(fm);

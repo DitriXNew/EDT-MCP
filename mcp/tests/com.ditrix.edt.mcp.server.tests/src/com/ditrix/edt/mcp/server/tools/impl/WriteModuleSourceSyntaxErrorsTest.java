@@ -70,7 +70,7 @@ public class WriteModuleSourceSyntaxErrorsTest
         assertTrue(result, result.contains("\ncontentHash: 0123456789abcdef\n")); //$NON-NLS-1$
         assertTrue(result, result.contains("\nsyntaxCheck: passed\n")); //$NON-NLS-1$
         assertTrue(result,
-            result.contains("\nsyntaxCheckScope: block balance and duplicate method names only\n")); //$NON-NLS-1$
+            result.contains("\nsyntaxCheckScope: block balance and repeated method names only\n")); //$NON-NLS-1$
         assertTrue(result, result.contains("\nsyntaxParser: checked\nsyntaxErrors: [{")); //$NON-NLS-1$
         assertTrue(result, result.contains("Module written, but EDT reports 1 new syntax error.")); //$NON-NLS-1$
     }
@@ -81,7 +81,7 @@ public class WriteModuleSourceSyntaxErrorsTest
         String result = response(false, new BslSyntaxDiagnostics.Report(Mode.NONE, List.of(), null));
         assertTrue(result, result.contains("\nsyntaxParser: notChecked\n")); //$NON-NLS-1$
         assertTrue(result,
-            result.contains("\nsyntaxCheckScope: block balance and duplicate method names only\n")); //$NON-NLS-1$
+            result.contains("\nsyntaxCheckScope: block balance and repeated method names only\n")); //$NON-NLS-1$
         assertFalse(result, result.contains("syntaxErrors:")); //$NON-NLS-1$
     }
 
