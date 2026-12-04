@@ -555,15 +555,17 @@ public final class Backend
         {
             calls.execute(slot);
         }
-        catch (java.util.concurrent.RejectedExecutionException | Error e)
+        catch (RuntimeException | Error e)
         {
-            // Refused by threads the stop ended, or Thread.start found no thread to give ("unable to create native
-            // thread"): either way it is answered and gives its slot and bytes back. Should the pool have queued it all
-            // the same, whichever of this and its run comes first is the one that happens.
-            boolean stopping = !(e instanceof Error) && stopMark.seen(null);
+            // Refused by threads the stop ended, or no thread could be had for it - Thread.start found none to give
+            // ("unable to create native thread"), or the thread factory failed, which the pool passes on as it is:
+            // either way it is answered and gives its slot and bytes back. Should the pool have queued it all the
+            // same, whichever of this and its run comes first is the one that happens.
+            boolean refused = e instanceof java.util.concurrent.RejectedExecutionException;
+            boolean stopping = refused && stopMark.seen(null);
             if (!stopping)
             {
-                LOG.log(e instanceof Error ? java.util.logging.Level.SEVERE : java.util.logging.Level.WARNING,
+                LOG.log(refused ? java.util.logging.Level.WARNING : java.util.logging.Level.SEVERE,
                     "No thread could be started for a call to the " + label(port), e); //$NON-NLS-1$
             }
             slot.notRun(stopping ? PROXY_STOPPING : NO_THREAD);

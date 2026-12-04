@@ -546,6 +546,30 @@ public class ProxyAnswerOnceIT extends ProxyRoutingIT.TwoEdts
         assertTrue("the EDT never had it", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
     }
 
+    /**
+     * A thread factory that fails is passed on by the pool as it is, not as a refusal: the call is answered all the
+     * same, and gives its slot and bytes back.
+     */
+    @Test
+    public void aCallWhoseThreadFactoryFailsIsAnsweredAndGivesItsSlotAndBytesBack()
+    {
+        String session = openSession();
+        Backend onA = backendOf(backendA);
+        onA.calls = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> {
+            throw new IllegalStateException("no thread for this task"); //$NON-NLS-1$
+        });
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(50, FakeBackend.TOOL_ECHO_PORT, PROJECT_A));
+
+        handle(call);
+
+        assertEquals("its slot is back", 0, onA.callsInUse()); //$NON-NLS-1$
+        assertEquals("its bytes are back", McpProxyHandler.HELD_BYTES, handler.heldBytes.availablePermits()); //$NON-NLS-1$
+        assertEquals("answered, not dropped", List.of(200), call.headerWrites()); //$NON-NLS-1$
+        assertTrue(call.body(), McpTestClient.isToolError(call.body()));
+        McpTestClient.assertNotSent(call.body(), true);
+        assertTrue("never sent", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+    }
+
     /** Takes every call slot of an EDT, with calls its threads take and never run. */
     private static void takeEveryCall(Backend edt)
     {
