@@ -45,41 +45,27 @@ public class GetMethodCallHierarchyToolTest
     @Test
     public void missingMethodIsAnErrorInEveryDirectionAndTheTransitiveRoot() throws Exception
     {
-        var project = org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot()
-            .getProject("HierarchyMissingMethod-" + java.util.UUID.randomUUID());
-        project.create(null); project.open(null);
-        try
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
         {
             var module = BslFactory.eINSTANCE.createModule();
             var sibling = BslFactory.eINSTANCE.createProcedure();
             sibling.setName("AvailableSibling"); module.getMethods().add(sibling);
-            var tool = new GetMethodCallHierarchyTool((p, path) -> module);
-            for (String direction : java.util.List.of("findCallers", "findCallees", "findOutgoing"))
+            int[] loads = {0};
+            var tool = new GetMethodCallHierarchyTool((p, path) -> {
+                assertTrue("Root loading must stay inside a BM read", fixture.depth > 0);
+                loads[0]++;
+                return module;
+            });
+            for (String direction : java.util.List.of("callers", "callees", "outgoing"))
             {
-                boolean outgoing = direction.equals("findOutgoing");
-                var method = outgoing
-                    ? GetMethodCallHierarchyTool.class.getDeclaredMethod(direction, String.class, String.class,
-                        String.class, String.class, int.class)
-                    : GetMethodCallHierarchyTool.class.getDeclaredMethod(direction, String.class, String.class,
-                        String.class, int.class);
-                method.setAccessible(true);
-                String result = (String)(outgoing
-                    ? method.invoke(tool, project.getName(), "CommonModules/Calc/Module.bsl", "Missing", "API", 10)
-                    : method.invoke(tool, project.getName(), "CommonModules/Calc/Module.bsl", "Missing", 10));
-                assertMissingMethodError(result);
+                assertMissingMethodError(fixture.call(tool, Map.of("modulePath", "CommonModules/Calc/Module.bsl",
+                    "methodName", "Missing", "direction", direction)));
             }
-            Class<?> rootType = java.util.Arrays.stream(GetMethodCallHierarchyTool.class.getDeclaredClasses())
-                .filter(type -> type.getSimpleName().equals("RootResolution")).findFirst().orElseThrow();
-            var constructor = rootType.getDeclaredConstructor(); constructor.setAccessible(true);
-            Object root = constructor.newInstance();
-            var resolve = GetMethodCallHierarchyTool.class.getDeclaredMethod("resolveRoot",
-                org.eclipse.core.resources.IProject.class, String.class, String.class, rootType);
-            resolve.setAccessible(true);
-            resolve.invoke(tool, project, "CommonModules/Calc/Module.bsl", "Missing", root);
-            var error = rootType.getDeclaredField("error"); error.setAccessible(true);
-            assertMissingMethodError((String)error.get(root));
+            assertMissingMethodError(fixture.call(tool, missingMethodRequest("3")));
+            assertEquals("Each refusal loads the root once", 4, loads[0]);
+            assertEquals("Each request owns one BM read and scans no candidates", 4, fixture.reads);
+            assertEquals("Every read boundary must be released", 0, fixture.depth);
         }
-        finally { project.delete(true, true, null); }
     }
 
     private static void assertMissingMethodError(String result)
