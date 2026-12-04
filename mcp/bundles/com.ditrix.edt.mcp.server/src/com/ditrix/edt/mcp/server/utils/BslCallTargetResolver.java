@@ -14,21 +14,17 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 
-import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.OperationCanceledException;
-import org.eclipse.core.runtime.Status;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.util.EcoreUtil;
-import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
 
 import com._1c.g5.v8.dt.bsl.model.BslContextDefMethod;
 import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.FeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.FeatureEntry;
-import com._1c.g5.v8.dt.bsl.model.IndexAccess;
 import com._1c.g5.v8.dt.bsl.model.Invocation;
 import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
@@ -105,13 +101,7 @@ public final class BslCallTargetResolver
         var resource = access.eResource();
         if (resource == null)
         {
-            Diag1094.log(access, "stage=edt-skip reason=no-resource"); //$NON-NLS-1$
             return Collections.emptyList();
-        }
-        if (Diag1094.enabled(access))
-        {
-            Diag1094.log(access, "stage=edt-service resourceClass=" + resource.getClass().getName() //$NON-NLS-1$
-                + " resourceSetClass=" + Diag1094.className(resource.getResourceSet())); //$NON-NLS-1$
         }
         var provider = IResourceServiceProvider.Registry.INSTANCE.getResourceServiceProvider(resource.getURI());
         var computer = provider == null ? null : provider.get(DynamicFeatureAccessComputer.class);
@@ -120,25 +110,12 @@ public final class BslCallTargetResolver
         {
             scope = scope.eContainer();
         }
-        if (Diag1094.enabled(access))
-        {
-            Diag1094.log(access, "stage=edt-context provider=" + Diag1094.className(provider) //$NON-NLS-1$
-                + " computer=" + Diag1094.className(computer) //$NON-NLS-1$
-                + " scope=" + Diag1094.className(scope) //$NON-NLS-1$
-                + " environments=" + (scope instanceof Environmental env ? env.environments() : null)); //$NON-NLS-1$
-        }
         if (computer == null || !(scope instanceof Environmental environment))
         {
-            Diag1094.log(access, "stage=edt-skip reason=missing-computer-or-environment"); //$NON-NLS-1$
             return Collections.emptyList();
         }
         List<EObject> parts = new ArrayList<>(computer.dividedIntoParts(access));
         Collections.reverse(parts);
-        if (Diag1094.enabled(access))
-        {
-            Diag1094.log(access, "stage=edt-compute parts=" //$NON-NLS-1$
-                + parts.stream().map(Diag1094::part).toList() + " resolve=true"); //$NON-NLS-1$
-        }
         return parts.isEmpty() ? Collections.emptyList()
             : computer.getObjectForPartByIndex(parts, parts.size() - 1, environment.environments(), true,
                 () -> expired.getAsBoolean() || Thread.currentThread().isInterrupted());
@@ -148,51 +125,34 @@ public final class BslCallTargetResolver
     public ResolvedCall resolve(Invocation invocation, BooleanSupplier expired)
     {
         checkInterrupted();
-        FeatureAccess access = invocation.getMethodAccess();
-        if (Diag1094.enabled(access))
-        {
-            Diag1094.log(invocation, "stage=candidate chain=" + Diag1094.chain(access)); //$NON-NLS-1$
-        }
         if (expired.getAsBoolean())
         {
-            Diag1094.log(invocation, "stage=resolution route=budget-expired"); //$NON-NLS-1$
             return new ResolvedCall(invocation, Collections.emptyList());
         }
+        FeatureAccess access = invocation.getMethodAccess();
         try
         {
             List<FeatureEntry> entries = Collections.emptyList();
-            String route = "unsupported-access"; //$NON-NLS-1$
             if (access instanceof StaticFeatureAccess local)
             {
                 entries = local.getFeatureEntries();
-                route = "static-cache"; //$NON-NLS-1$
             }
             else if (access instanceof DynamicFeatureAccess dynamic)
             {
-                route = "dynamic-cache"; //$NON-NLS-1$
                 if (dynamic.isSetFeatureEntries())
                 {
                     entries = dynamic.getFeatureEntries();
                 }
                 if (entries.isEmpty())
                 {
-                    route = "edt"; //$NON-NLS-1$
                     entries = dynamicResolver.resolve(dynamic, expired);
                 }
             }
             checkInterrupted();
-            if (Diag1094.enabled(access))
-            {
-                Diag1094.log(invocation, "stage=resolution route=" + route //$NON-NLS-1$
-                    + " entries=" + Diag1094.entries(entries) //$NON-NLS-1$
-                    + " chainAfter=" + Diag1094.chain(access)); //$NON-NLS-1$
-            }
             return new ResolvedCall(invocation, entries == null ? Collections.emptyList() : entries);
         }
         catch (RuntimeException failure)
         {
-            Diag1094.log(invocation, "stage=exception type=" + failure.getClass().getName() //$NON-NLS-1$
-                + " message=" + failure.getMessage(), failure); //$NON-NLS-1$
             // Context restart and actual cancellation belong to the existing read-tool handler.
             if (Thread.currentThread().isInterrupted() || PlatformFailures.isContextRestartArtifact(failure)
                 || failure instanceof OperationCanceledException && !expired.getAsBoolean())
@@ -257,22 +217,6 @@ public final class BslCallTargetResolver
         /** Match by full source URI first; shape never overrides semantic negative evidence. */
         public Match match(Target target, boolean candidateIsTarget)
         {
-            Match decision = matchTarget(target, candidateIsTarget);
-            if (Diag1094.enabled(invocation.getMethodAccess()))
-            {
-                String basis = answered ? "semantic" : "fallback"; //$NON-NLS-1$ //$NON-NLS-2$
-                Diag1094.log(invocation, "stage=decision target=" + target.uri() //$NON-NLS-1$
-                    + " targetModule=" + target.modulePath() //$NON-NLS-1$
-                    + " candidateIsTarget=" + candidateIsTarget //$NON-NLS-1$
-                    + " identities=" + identities + " answered=" + answered //$NON-NLS-1$ //$NON-NLS-2$
-                    + " unknown=" + unknown + " basis=" + basis //$NON-NLS-1$ //$NON-NLS-2$
-                    + " result=" + decision); //$NON-NLS-1$
-            }
-            return decision;
-        }
-
-        private Match matchTarget(Target target, boolean candidateIsTarget)
-        {
             FeatureAccess access = invocation.getMethodAccess();
             if (access == null || access.getName() == null || !access.getName().equalsIgnoreCase(target.name()))
             {
@@ -300,113 +244,6 @@ public final class BslCallTargetResolver
         private URI normalize(URI uri)
         {
             return resourceSet == null || uri == null ? uri : resourceSet.getURIConverter().normalize(uri);
-        }
-    }
-
-    /** Temporary default-on INFO tracing; remove this entire DIAG commit after the stand run. */
-    private static final class Diag1094
-    {
-        private static boolean enabled(FeatureAccess access)
-        {
-            return access != null && access.getName() != null && access.getName().contains("1094"); //$NON-NLS-1$
-        }
-
-        private static void log(EObject candidate, String detail)
-        {
-            log(candidate, detail, null);
-        }
-
-        private static void log(EObject candidate, String detail, Throwable failure)
-        {
-            Invocation call = candidate instanceof Invocation inv ? inv
-                : candidate.eContainer() instanceof Invocation inv ? inv : null;
-            if (call == null || !enabled(call.getMethodAccess()))
-            {
-                return;
-            }
-            EObject scope = call.eContainer();
-            while (scope != null && !(scope instanceof Method))
-            {
-                scope = scope.eContainer();
-            }
-            var node = NodeModelUtils.getNode(call);
-            String caller = scope instanceof Method method ? method.getName() : "<module>"; //$NON-NLS-1$
-            String message = "[DIAG #1094] call=" + EcoreUtil.getURI(call) //$NON-NLS-1$
-                + " caller=" + caller //$NON-NLS-1$
-                + " line=" + (node == null ? -1 : node.getStartLine()) + " " + detail; //$NON-NLS-1$ //$NON-NLS-2$
-            if (failure == null)
-            {
-                Log.info(message);
-            }
-            else
-            {
-                Log.log(new Status(IStatus.INFO, Log.pluginId(), message, failure));
-            }
-        }
-
-        private static String className(Object object)
-        {
-            return object == null ? "null" : object.getClass().getName(); //$NON-NLS-1$
-        }
-
-        private static String part(EObject object)
-        {
-            String result = className(object);
-            if (object instanceof FeatureAccess access)
-            {
-                result += "(name=" + access.getName(); //$NON-NLS-1$
-                if (access instanceof DynamicFeatureAccess dynamic)
-                {
-                    result += ",isSetFeatureEntries=" + dynamic.isSetFeatureEntries(); //$NON-NLS-1$
-                }
-                result += ")"; //$NON-NLS-1$
-            }
-            return result;
-        }
-
-        private static String chain(EObject object)
-        {
-            List<String> parts = new ArrayList<>();
-            for (int index = 0; object != null && index < 32; index++)
-            {
-                parts.add(part(object));
-                if (object instanceof DynamicFeatureAccess dynamic)
-                {
-                    object = dynamic.getSource();
-                }
-                else if (object instanceof Invocation call)
-                {
-                    object = call.getMethodAccess();
-                }
-                else if (object instanceof IndexAccess access)
-                {
-                    object = access.getSource();
-                }
-                else
-                {
-                    break;
-                }
-            }
-            return String.join(" <- ", parts); //$NON-NLS-1$
-        }
-
-        private static String entries(List<FeatureEntry> entries)
-        {
-            if (entries == null)
-            {
-                return "null"; //$NON-NLS-1$
-            }
-            List<String> result = new ArrayList<>();
-            for (FeatureEntry entry : entries)
-            {
-                EObject feature = entry == null ? null : entry.getFeature();
-                URI sourceUri = feature instanceof BslContextDefMethod link ? link.getSourceUri() : null;
-                result.add("{entry=" + className(entry) + ",feature=" + className(feature) //$NON-NLS-1$ //$NON-NLS-2$
-                    + ",ownURI=" + (feature == null ? null : EcoreUtil.getURI(feature)) //$NON-NLS-1$
-                    + ",sourceURI=" + sourceUri //$NON-NLS-1$
-                    + ",proxy=" + (feature != null && feature.eIsProxy()) + "}"); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            return result.toString();
         }
     }
 
