@@ -175,7 +175,9 @@ public final class PlatformFailures
     }
 
     /**
-     * Classifies a restart by its known signature or by stackless shape plus a fresh lifecycle event.
+     * Classifies a restart by its known signature or by stackless shape plus restart evidence: a recent lifecycle
+     * event for the scope, or, during the single retry of a read dispatch, the event that admitted the first attempt
+     * (retained for that retry even if it has since left the evidence window).
      * Inner catches inherit the read dispatcher's captured project names, without querying EDT.
      *
      * @param failure the caught failure
