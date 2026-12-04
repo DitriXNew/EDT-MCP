@@ -64,6 +64,8 @@ public class CleanProjectToolDependentSettleTest
             return project == target ? List.of(extension, external) : List.of();
         }
         @Override ProjectRestartWaiter prepare(IDtProject project) { return null; }
+        @Override long restartQuietMs() { return 1; }
+
         @Override RestartJobFailureSignal watchFailures() { return failure; }
         @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
         @Override Boolean contextStarted(ProjectCleanInfo info) { return started.getOrDefault(info.dtProject, true); }
@@ -149,9 +151,15 @@ public class CleanProjectToolDependentSettleTest
     {
         Platform platform = new Platform();
         platform.spentPerWait = 120;
-        assertTrue(platform.run().get("success").getAsBoolean());
-        assertEquals(List.of(300L, 180L, 60L), platform.budgets);
-        assertEquals(TimeUnit.MILLISECONDS.toNanos(300), platform.now);
+        JsonObject result = platform.run();
+        assertFalse("no budget remains for a fresh final lifecycle probe", result.get("success").getAsBoolean());
+        assertEquals("lifecycleRestart", result.get("phase").getAsString());
+        assertEquals(3, platform.budgets.size());
+        for (int i = 0; i < 3; i++)
+        {
+            assertTrue(platform.budgets.get(i) <= 300L - i * 120L);
+        }
+        assertTrue(platform.now <= TimeUnit.MILLISECONDS.toNanos(300));
     }
 
     @Test public void schemaAndGuideDeclareSettlementAndUnknownOutcomes()

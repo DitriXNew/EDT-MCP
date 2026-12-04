@@ -1,4 +1,4 @@
-﻿/**
+/**
  * MCP Server for EDT
  * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
  * Licensed under AGPL-3.0-or-later
@@ -205,8 +205,9 @@ public final class LifecycleWaiter
         {
             while (true)
             {
+                boolean hasPending = pendingOrUnknown(pending);
                 long now = System.nanoTime();
-                if (pendingOrUnknown(pending))
+                if (hasPending)
                 {
                     quietSince = -1L;
                 }
@@ -526,6 +527,12 @@ public final class LifecycleWaiter
         public long lifecycleEvents()
         {
             return lifecycleEvents.get();
+        }
+
+        /** Whether this listener observed STOPPED followed by STARTED after registration. */
+        public boolean restartObserved()
+        {
+            return startedLatch.getCount() == 0;
         }
 
         private static long remainingMs(long deadlineNanos)

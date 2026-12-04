@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.*;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -126,7 +127,14 @@ public class CleanProjectToolRestartReliabilityTest
         }
 
         @Override Collection<IDtProject> dependents(IDtProject project) { return List.of(sibling); }
-        @Override ProjectRestartWaiter prepare(IDtProject project) { return null; }
+        @Override ProjectRestartWaiter prepare(IDtProject project)
+        {
+            ProjectRestartWaiter waiter = mock(ProjectRestartWaiter.class);
+            when(waiter.restartObserved()).thenReturn(true);
+            when(waiter.awaitUntil(anyLong(), any(), any())).thenReturn(true);
+            return waiter;
+        }
+        @Override long restartQuietMs() { return 10; }
         @Override RestartJobFailureSignal watchFailures() { return failure; }
         @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
         @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
@@ -218,16 +226,17 @@ public class CleanProjectToolRestartReliabilityTest
             };
             Job pending = new MarkerRestartJob(() -> platform.started.put(platform.sibling, true));
             pending.setRule(rule);
-            AtomicBoolean holdingRule = new AtomicBoolean(true);
-            Job.getJobManager().beginRule(rule, null);
+            CountDownLatch held = new CountDownLatch(1), release = new CountDownLatch(1);
+            Job holder = new MarkerRestartJob(() -> { held.countDown(); await(release); });
+            holder.setRule(rule);
+            holder.schedule();
+            assertTrue(held.await(5, TimeUnit.SECONDS));
             try
             {
                 pending.schedule();
                 assertEquals(Job.WAITING, pending.getState());
                 platform.jobs.set(new Job[] {pending});
-                platform.onScan = () -> {
-                    if (holdingRule.compareAndSet(true, false)) { Job.getJobManager().endRule(rule); }
-                };
+                platform.onScan = release::countDown;
                 platform.beforeProbe = () -> assertEquals("queued restarts still own their scope", Job.NONE,
                     pending.getState());
                 platform.signal(IStatus.ERROR, "earlier restart failed");
@@ -237,7 +246,8 @@ public class CleanProjectToolRestartReliabilityTest
             }
             finally
             {
-                if (holdingRule.compareAndSet(true, false)) { Job.getJobManager().endRule(rule); }
+                release.countDown();
+                holder.join();
                 pending.join();
             }
         }

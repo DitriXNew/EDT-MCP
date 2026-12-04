@@ -104,7 +104,7 @@ public class CleanProjectToolRecoveryAdmissionTest
         }
     }
 
-    private static final class Platform extends RestartSupport
+    private static class Platform extends RestartSupport
     {
         final Workspace workspace;
         final RestartJobFailureSignal failure = mock(RestartJobFailureSignal.class);
@@ -127,13 +127,28 @@ public class CleanProjectToolRecoveryAdmissionTest
         }
 
         @Override Collection<IDtProject> dependents(IDtProject project) { return siblings; }
-        @Override ProjectRestartWaiter prepare(IDtProject project) { return null; }
+        @Override ProjectRestartWaiter prepare(IDtProject project)
+        {
+            ProjectRestartWaiter waiter = mock(ProjectRestartWaiter.class);
+            when(waiter.restartObserved()).thenReturn(true);
+            when(waiter.awaitUntil(anyLong(), any(), any())).thenReturn(true);
+            return waiter;
+        }
+        @Override long restartQuietMs() { return 10; }
         @Override RestartJobFailureSignal watchFailures() { return failure; }
         @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
         {
             return DerivedDataState.COMPUTED;
         }
-        @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
+        final Map<String, Boolean> queued = new ConcurrentHashMap<>();
+        ProjectCleanInfo base;
+        @Override Boolean restartQueued(ProjectCleanInfo info) { return queued.getOrDefault(info.name, false); }
+        @Override List<ProjectCleanInfo> recoveryScope(CleanProjectTool.RestartScope scope)
+        {
+            List<ProjectCleanInfo> result = new java.util.ArrayList<>(super.recoveryScope(scope));
+            if (base != null) { result.add(base); }
+            return result;
+        }
         @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
         @Override boolean isStarted(IDtProject project)
         {
@@ -306,5 +321,44 @@ public class CleanProjectToolRecoveryAdmissionTest
             release.countDown();
             for (Job worker : workers) { worker.join(); }
         }
+    }
+
+    @Test
+    public void testQueuedTargetOrBaseAfterInitialSnapshotsPreventsDependentRecovery()
+    {
+        for (String queuedProject : List.of("Target", "Base"))
+        {
+            Workspace workspace = new Workspace();
+            Platform platform = new Platform(workspace);
+            IDtProject base = project("Base");
+            platform.base = new ProjectCleanInfo(base.getWorkspaceProject(), base, "Base");
+            AtomicBoolean first = new AtomicBoolean(true);
+            platform.onProbe = candidate -> {
+                if (candidate == workspace.sibling && first.compareAndSet(true, false))
+                {
+                    // The earlier target/queue snapshots were idle; no EDT job exists yet.
+                    platform.queued.put(queuedProject, true);
+                }
+            };
+            JsonObject result = platform.run(1_000);
+            assertFalse(result.toString(), result.get("success").getAsBoolean());
+            assertTrue("whole-scope queue ownership prevents CLEAN_IMPORT", workspace.starts.isEmpty());
+        }
+    }
+
+    @Test
+    public void testRecoveryScopeIncludesParentsOfTargetsAndDependents()
+    {
+        IDtProject target = project("Extension"), sibling = project("OtherExtension"), base = project("Base");
+        com._1c.g5.v8.dt.core.platform.IDtProjectManager manager =
+            mock(com._1c.g5.v8.dt.core.platform.IDtProjectManager.class);
+        when(manager.findParentProject(target)).thenReturn(base);
+        when(manager.findParentProject(sibling)).thenReturn(base);
+        CleanProjectTool.RestartScope scope = CleanProjectTool.registerRestartWaiters(
+            List.of(new ProjectCleanInfo(target.getWorkspaceProject(), target, "Extension")),
+            dt -> List.of(sibling), dt -> null);
+        List<ProjectCleanInfo> admission = new RestartSupport(manager, null).recoveryScope(scope);
+        assertEquals(List.of("Extension", "OtherExtension", "Base"),
+            admission.stream().map(info -> info.name).toList());
     }
 }

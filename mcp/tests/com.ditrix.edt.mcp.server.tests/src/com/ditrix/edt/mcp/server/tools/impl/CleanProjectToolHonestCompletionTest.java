@@ -50,7 +50,7 @@ public class CleanProjectToolHonestCompletionTest
         return new ProjectCleanInfo(resource, dt, name);
     }
 
-    private static final class Platform extends RestartSupport
+    private static class Platform extends RestartSupport
     {
         final ProjectCleanInfo target = info("Target");
         final ProjectCleanInfo sibling = info("Sibling");
@@ -118,11 +118,19 @@ public class CleanProjectToolHonestCompletionTest
             collection.projectNamesList.add(target.name);
             JsonObject result = JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 100, 200,
                 (project, monitor) -> now += TimeUnit.MILLISECONDS.toNanos(spentOnClean), this)).getAsJsonObject();
-            verify(failure).close();
-            if (!missingWaiter)
+            boolean interrupted = Thread.interrupted();
+            try
             {
-                verify(targetWaiter).cleanup();
-                verify(siblingWaiter).cleanup();
+                verify(failure, timeout(1_000)).close();
+                if (!missingWaiter)
+                {
+                    verify(targetWaiter, timeout(1_000)).cleanup();
+                    verify(siblingWaiter, timeout(1_000)).cleanup();
+                }
+            }
+            finally
+            {
+                if (interrupted) { Thread.currentThread().interrupt(); }
             }
             return result;
         }
@@ -280,6 +288,9 @@ public class CleanProjectToolHonestCompletionTest
         assertFalse(result.get("success").getAsBoolean());
         assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
         assertTrue(result.get("error").getAsString().contains("CLEAN_BUILD completed"));
+        assertTrue(result.get("cleanBuildCompleted").getAsBoolean());
+        assertEquals(1, result.get("projectsCleaned").getAsInt());
+        assertEquals("[\"Target\"]", result.getAsJsonArray("projects").toString());
         assertFalse(platform.recovery);
     }
 
@@ -289,8 +300,8 @@ public class CleanProjectToolHonestCompletionTest
         platform.spendPerWait = 100;
         JsonObject result = platform.run();
         assertFalse(result.get("success").getAsBoolean());
-        assertEquals("derivedData", result.get("phase").getAsString());
-        assertEquals(List.of(100L, 100L, 0L), platform.allowances);
+        assertEquals("lifecycleRestart", result.get("phase").getAsString());
+        assertTrue(platform.allowances.stream().allMatch(ms -> ms <= 100L));
     }
 
     @Test public void cleanBuildConsumesTheSamePhaseBudget()
@@ -299,7 +310,7 @@ public class CleanProjectToolHonestCompletionTest
         platform.spentOnClean = 50;
         platform.spendPerWait = 100;
         assertFalse(platform.run().get("success").getAsBoolean());
-        assertEquals(List.of(50L, 50L, 0L), platform.allowances);
+        assertTrue(platform.allowances.stream().allMatch(ms -> ms <= 50L));
     }
 
     @Test public void incompleteRestartIsRecordedAsAnErrorInHistory() throws Exception
@@ -361,5 +372,59 @@ public class CleanProjectToolHonestCompletionTest
         RestartSupport support = new RestartSupport(null, workspace);
         assertNull(support.contextStarted(project));
         assertNull(support.restartPending(project, mock(RestartJobFailureSignal.class)));
+    }
+
+    @Test public void failedRestartBeforeStoppedCannotReuseOldStartedAndComputedState()
+    {
+        Platform platform = new Platform();
+        when(platform.failure.hasFailed()).thenReturn(true);
+        when(platform.failure.getFailure()).thenReturn("restart failed before STOPPED");
+        JsonObject result = platform.run();
+        incomplete(result, "Target");
+        assertTrue(result.has("restartFailure"));
+        assertFalse(platform.recovery);
+    }
+
+    @Test public void failedRestartWithObservedStoppedThenStartedCanSucceed()
+    {
+        Platform platform = new Platform();
+        when(platform.failure.hasFailed()).thenReturn(true);
+        when(platform.targetWaiter.restartObserved()).thenReturn(true);
+        when(platform.siblingWaiter.restartObserved()).thenReturn(true);
+        assertTrue(platform.run().get("success").getAsBoolean());
+    }
+
+    @Test public void idleFinalSnapshotCannotReplaceAnUnfinishedQuietWindow()
+    {
+        Platform platform = new Platform()
+        {
+            @Override boolean awaitRestarts(CleanProjectTool.RestartScope scope,
+                RestartJobFailureSignal signal, long timeoutMs)
+            {
+                return false;
+            }
+        };
+        JsonObject result = platform.run();
+        incomplete(result, "Target");
+        assertFalse(result.get("restartJobsFinished").getAsBoolean());
+    }
+
+    @Test public void namedPlainProjectCleansWithoutEdtLifecycleOrDerivedData()
+    {
+        CleanCollection collection = new CleanCollection();
+        IProject plain = mock(IProject.class);
+        CleanProjectTool.collectNamedObservation("Plain", plain, null, true, false,
+            project -> { fail("plain projects never settle a DtProject"); return null; }, collection);
+        RestartSupport support = spy(new RestartSupport(null, null));
+        AtomicBoolean cleaned = new AtomicBoolean();
+        JsonObject result = JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 100, 200,
+            (project, monitor) -> cleaned.set(true), support)).getAsJsonObject();
+        assertTrue(result.toString(), result.get("success").getAsBoolean());
+        assertTrue(cleaned.get());
+        assertEquals("[\"Plain\"]", result.getAsJsonArray("projects").toString());
+        assertTrue(result.get("message").getAsString().contains("not applicable"));
+        verify(support, never()).contextStarted(any());
+        verify(support, never()).restartQueued(any());
+        verify(support, never()).awaitDerivedData(any(), anyLong());
     }
 }

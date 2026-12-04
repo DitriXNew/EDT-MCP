@@ -102,9 +102,12 @@ public class CleanProjectToolRestartScopeTest
         {
             events.add("prepare:" + project.getName());
             ProjectRestartWaiter waiter = mock(ProjectRestartWaiter.class);
+            when(waiter.restartObserved()).thenReturn(true);
             waiters.put(project, waiter);
             return waiter;
         }
+
+        @Override long restartQuietMs() { return 1; }
 
         @Override RestartJobFailureSignal watchFailures()
         {
@@ -149,10 +152,10 @@ public class CleanProjectToolRestartScopeTest
 
         void cleanedUp()
         {
-            verify(failure).close();
+            verify(failure, timeout(1_000)).close();
             for (ProjectRestartWaiter waiter : waiters.values())
             {
-                verify(waiter).cleanup();
+                verify(waiter, timeout(1_000)).cleanup();
             }
         }
     }
@@ -393,7 +396,13 @@ public class CleanProjectToolRestartScopeTest
         RestartSupport support = new RestartSupport(null, null)
         {
             @Override Collection<IDtProject> dependents(IDtProject project) { return List.of(sibling); }
-            @Override ProjectRestartWaiter prepare(IDtProject project) { return null; }
+            @Override ProjectRestartWaiter prepare(IDtProject project)
+            {
+                ProjectRestartWaiter waiter = mock(ProjectRestartWaiter.class);
+                when(waiter.restartObserved()).thenReturn(true);
+                return waiter;
+            }
+            @Override long restartQuietMs() { return 1; }
             @Override RestartJobFailureSignal watchFailures() { return failure; }
             @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
             @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
