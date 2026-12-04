@@ -213,7 +213,8 @@ public final class ProxyServer
      * {@link #getPort()}, and a stop by two {@link #STOP_GRACE_SECONDS} at most.
      * <p>
      * A {@code stop} that comes while another runs - a shutdown hook during {@code POST /admin/shutdown} - returns
-     * once that one has finished: when any {@code stop} returns, the server is stopped.
+     * once that one has finished: when any {@code stop} returns, the server is stopped. So it is when a stop throws:
+     * a failure to stop the calls of an EDT is thrown once the server has stopped.
      */
     public void stop()
     {
@@ -228,17 +229,17 @@ public final class ProxyServer
                 server = httpServer;
                 httpServer = null;
             }
-            // The calls each EDT runs first: one still waiting for a thread is answered "nothing ran", and one under
-            // way is interrupted and answers for itself. The server's stop below gives both the same grace.
-            List<Runnable> answers = registry.stop();
             ExecutorService answering = null;
             try
             {
-                answering = startAnswers(answers);
+                // The calls each EDT runs first: one still waiting for a thread is answered "nothing ran", and one
+                // under way is interrupted and answers for itself. The server's stop below gives both the same grace.
+                answering = startAnswers(registry.stop());
             }
             finally
             {
-                // A thread that cannot be started for them stops nothing else.
+                // A failure there - calls that would not stop, a thread that cannot be started for their answers -
+                // stops nothing else.
                 if (workers != null)
                 {
                     workers.shutdownNow();

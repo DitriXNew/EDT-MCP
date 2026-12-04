@@ -1111,4 +1111,103 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         assertTrue("it names the EDT that has the call: " + body, body.contains(Backend.label(backendA.getPort()))); //$NON-NLS-1$
         assertTrue("it says why: " + body, body.contains(Backend.PROXY_STOPPED_WAITING)); //$NON-NLS-1$
     }
+
+    /**
+     * A stop whose closing of an EDT's answer fails - the JDK's subscription would not cancel - still answers the calls
+     * that wait for a thread of that EDT, and stops the server.
+     */
+    @Test
+    public void aStopWhoseClosingOfAnAnswerFailsStillAnswersTheCallsWaitingAndStopsTheServer() throws Exception
+    {
+        McpTestClient client = new McpTestClient(proxy.port());
+        client.handshake();
+        Backend onA = backendOf(backendA);
+        onA.calls = DaemonThreads.pool(Backend.MAX_CALLS, new LinkedBlockingQueue<>(Backend.MAX_CALLS),
+            ProxyServer.IDLE_THREAD_SECONDS, task -> null);
+        CompletableFuture<HttpResponse<String>> call =
+            client.sendAsync(McpTestClient.toolCallRequest(4, FakeBackend.TOOL_ECHO_PORT, PROJECT_A));
+        Poller.waitUntil("the call waits for a thread", () -> onA.calls.getQueue().size() == 1); //$NON-NLS-1$
+        java.lang.reflect.Field field = Backend.class.getDeclaredField("relayedBodies"); //$NON-NLS-1$
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Set<java.io.InputStream> relayed = (Set<java.io.InputStream>) field.get(onA);
+        synchronized (relayed)
+        {
+            relayed.add(new java.io.InputStream()
+            {
+                @Override
+                public int read()
+                {
+                    return -1;
+                }
+
+                @Override
+                public void close()
+                {
+                    throw new IllegalStateException("its subscription would not cancel"); //$NON-NLS-1$
+                }
+            });
+        }
+        int port = proxy.port();
+
+        proxy.stop();
+
+        HttpResponse<String> answer = call.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
+        assertEquals("a tool result the agent reads: " + answer.body(), 200, answer.statusCode()); //$NON-NLS-1$
+        McpTestClient.assertNotSent(answer.body(), true);
+        assertTrue("it says why: " + answer.body(), answer.body().contains(Backend.PROXY_STOPPING)); //$NON-NLS-1$
+        assertServerStopped(port);
+    }
+
+    /**
+     * A stop whose stopping of an EDT's calls fails still stops the server, then throws that failure; a second stop
+     * then has nothing left to do.
+     */
+    @Test
+    public void aStopWhoseEdtsCallsWouldNotStopStillStopsTheServer() throws Exception
+    {
+        Backend onA = backendOf(backendA);
+        IllegalStateException wouldNotStop = new IllegalStateException("the calls would not stop"); //$NON-NLS-1$
+        java.util.concurrent.atomic.AtomicBoolean failed = new java.util.concurrent.atomic.AtomicBoolean();
+        onA.calls = new ThreadPoolExecutor(1, 1, ProxyServer.IDLE_THREAD_SECONDS, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>())
+        {
+            @Override
+            public List<Runnable> shutdownNow()
+            {
+                if (failed.compareAndSet(false, true))
+                {
+                    throw wouldNotStop;
+                }
+                return super.shutdownNow();
+            }
+        };
+        int port = proxy.port();
+
+        try
+        {
+            proxy.stop();
+            fail("the failure reaches whoever stops the proxy"); //$NON-NLS-1$
+        }
+        catch (IllegalStateException e)
+        {
+            assertEquals(wouldNotStop, e);
+        }
+
+        assertServerStopped(port);
+        proxy.stop();
+    }
+
+    /** Asserts that nothing accepts a connection on that port of the loopback any more. */
+    private static void assertServerStopped(int port) throws java.io.IOException
+    {
+        try (java.net.Socket socket = new java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port))
+        {
+            fail("the proxy still accepts connections on :" + port); //$NON-NLS-1$
+        }
+        catch (java.net.ConnectException expected)
+        {
+            // Stopped.
+        }
+    }
 }

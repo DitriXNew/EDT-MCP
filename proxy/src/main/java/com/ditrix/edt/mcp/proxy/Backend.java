@@ -604,7 +604,20 @@ public final class Backend
             relayedNow = new ArrayList<>(relayedBodies);
             relayedBodies.clear();
         }
-        relayedNow.forEach(Backend::closeQuietly);
+        for (InputStream body : relayedNow)
+        {
+            try
+            {
+                closeQuietly(body);
+            }
+            catch (RuntimeException e)
+            {
+                // Its close cancels the JDK's subscription: a failure there leaves no other body open and loses no
+                // answer.
+                LOG.log(java.util.logging.Level.WARNING,
+                    "The body of an answer from the " + label(port) + " could not be closed", e); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
         return answers;
     }
 
