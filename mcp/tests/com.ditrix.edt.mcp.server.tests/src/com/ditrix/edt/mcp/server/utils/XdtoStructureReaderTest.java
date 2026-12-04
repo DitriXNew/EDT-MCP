@@ -6,8 +6,11 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+
+import java.util.List;
 
 import org.junit.Test;
 
@@ -226,4 +229,261 @@ public class XdtoStructureReaderTest
         String absentRow = md.lines().filter(l -> l.contains("Absent")).findFirst().orElse(""); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("an absent default must stay blank", !absentRow.contains("\"\"")); //$NON-NLS-1$ //$NON-NLS-2$
     }
+    @Test
+    public void testMemberReadsDottedTypeWithExactCaseAndNoSiblings()
+    {
+        Package pkg = memberFixture();
+        String md = member(pkg, "ObjectType.Catalog.Organizations", 100, 0); //$NON-NLS-1$
+        assertTrue(md, md.contains("#### Catalog.Organizations (open=true)")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| Tax.Id | string [urn:test] | [0..*] | true | true | 42 |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("**Base type:** Base [urn:test]")); //$NON-NLS-1$
+        assertFalse(md, md.contains("#### Other")); //$NON-NLS-1$
+        assertFalse(md, md.contains("**Status.Code**")); //$NON-NLS-1$
+        assertFalse(md, md.contains("| Version.Number |")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testMemberReadsGlobalAndNestedDottedProperties()
+    {
+        Package pkg = memberFixture();
+        String nested = member(pkg, "ObjectType.Catalog.Organizations.Property.Tax.Id", 1, 999); //$NON-NLS-1$
+        assertTrue(nested, nested.contains("| Tax.Id | string [urn:test] |")); //$NON-NLS-1$
+        assertFalse(nested, nested.contains("#### Catalog.Organizations")); //$NON-NLS-1$
+        String global = member(pkg, "Property.Version.Number", 100, 0); //$NON-NLS-1$
+        assertTrue(global, global.contains("| Version.Number |")); //$NON-NLS-1$
+        assertFalse(global, global.contains("| Tax.Id |")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testMemberReadsValueTypeAndPagesItsEnumerations()
+    {
+        Package pkg = memberFixture();
+        String md = member(pkg, "ValueType.Status.Code", 1, 1); //$NON-NLS-1$
+        assertTrue(md, md.contains("**Status.Code** (base: string [urn:test])")); //$NON-NLS-1$
+        assertTrue(md, md.contains("Enumerations: Inactive")); //$NON-NLS-1$
+        assertFalse(md, md.contains("Enumerations: Active")); //$NON-NLS-1$
+        assertTrue(md, md.contains("showing 2-2 of 2")); //$NON-NLS-1$
+        assertFalse(md, md.contains("#### Catalog.Organizations")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testMemberMissesAreActionableNotPackageDocuments()
+    {
+        Package pkg = memberFixture();
+        for (String address : List.of("ObjectType.catalog.Organizations", //$NON-NLS-1$
+            "ObjectType.NoSuch", "ValueType.NoSuch", "Property.NoSuch", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "ObjectType.Catalog.Organizations.Property.NoSuch", //$NON-NLS-1$
+            "ObjectType.", "Bogus.Name", "ObjectType")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            String fqn = "XDTOPackage.P." + address; //$NON-NLS-1$
+            var result = XdtoStructureReader.renderMember(fqn, pkg, 100, 0);
+            assertNull(result.text());
+            assertTrue(result.error(), result.error().contains(fqn));
+            assertTrue(result.error(), result.error().contains("limit/offset")); //$NON-NLS-1$
+            assertTrue(result.error(), result.error().contains("case-sensitive")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testUnavailableContentNamesTargetAndAsksForRetry()
+    {
+        var result = XdtoStructureReader.renderMember("XDTOPackage.P.ObjectType.T", null, 100, 0); //$NON-NLS-1$
+        assertNull(result.text());
+        assertTrue(result.error(), result.error().contains("XDTOPackage.P.ObjectType.T")); //$NON-NLS-1$
+        assertTrue(result.error(), result.error().contains("retry")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testExactFullTypeNamePrecedesNestedPropertyInterpretation()
+    {
+        Package pkg = memberFixture();
+        ObjectType type = XdtoFactory.eINSTANCE.createObjectType();
+        type.setName("Catalog.Organizations.Property.Tax.Id"); //$NON-NLS-1$
+        pkg.getObjects().add(type);
+        String md = member(pkg, "ObjectType.Catalog.Organizations.Property.Tax.Id", 100, 0); //$NON-NLS-1$
+        assertTrue(md, md.contains("#### Catalog.Organizations.Property.Tax.Id")); //$NON-NLS-1$
+        assertFalse(md, md.contains("| Tax.Id |")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testQuotedNamesDisambiguateTypeAndNestedPropertyAddresses()
+    {
+        Package pkg = memberFixture();
+        ObjectType collision = XdtoFactory.eINSTANCE.createObjectType();
+        collision.setName("Catalog.Organizations.Property.Tax.Id"); //$NON-NLS-1$
+        pkg.getObjects().add(collision);
+        String nested = member(pkg, "ObjectType.\"Catalog.Organizations\".Property.\"Tax.Id\"", 100, 0); //$NON-NLS-1$
+        assertTrue(nested, nested.contains("| Tax.Id |")); //$NON-NLS-1$
+        assertFalse(nested, nested.contains("#### Catalog.Organizations.Property.Tax.Id")); //$NON-NLS-1$
+        String type = member(pkg, "ObjectType.\"Catalog.Organizations.Property.Tax.Id\"", 100, 0); //$NON-NLS-1$
+        assertTrue(type, type.contains("#### Catalog.Organizations.Property.Tax.Id")); //$NON-NLS-1$
+        String global = member(pkg, "Property.\"Version.Number\"", 100, 0); //$NON-NLS-1$
+        assertTrue(global, global.contains("| Version.Number |")); //$NON-NLS-1$
+        String value = member(pkg, "ValueType.\"Status.Code\"", 100, 0); //$NON-NLS-1$
+        assertTrue(value, value.contains("**Status.Code**")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testMalformedQuotedNamesDoNotFallBackToAnOwner()
+    {
+        Package pkg = memberFixture();
+        for (String tail : List.of("ObjectType.\"Catalog.Organizations", //$NON-NLS-1$
+            "ObjectType.\"Catalog.Organizations\".Property.\"Tax.Id", //$NON-NLS-1$
+            "ObjectType.\"Catalog.Organizations\".Extra", //$NON-NLS-1$
+            "ValueType.\"Status.Code", "Property.\"Version.Number")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            var result = XdtoStructureReader.renderMember("XDTOPackage.P." + tail, pkg, 100, 0); //$NON-NLS-1$
+            assertNull(result.text());
+            assertTrue(result.error(), result.error().contains("XDTO member not found")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testLongestExistingOwnerPrefixPrecedesShorterOwner()
+    {
+        Package pkg = memberFixture();
+        ObjectType longer = XdtoFactory.eINSTANCE.createObjectType();
+        longer.setName("Catalog.Organizations.Property.Tax"); //$NON-NLS-1$
+        Property property = XdtoFactory.eINSTANCE.createProperty();
+        property.setName("Code"); //$NON-NLS-1$
+        longer.getProperties().add(property);
+        pkg.getObjects().add(longer);
+        Property shorterProperty = XdtoFactory.eINSTANCE.createProperty();
+        shorterProperty.setName("Tax.Property.Code"); //$NON-NLS-1$
+        pkg.getObjects().get(0).getProperties().add(shorterProperty);
+        String md = member(pkg, "ObjectType.Catalog.Organizations.Property.Tax.Property.Code", 100, 0); //$NON-NLS-1$
+        assertTrue(md, md.contains("| Code |")); //$NON-NLS-1$
+        assertFalse(md, md.contains("| Tax.Property.Code |")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testPackagePagesAcrossAllThreeMemberKindsAndRetainsImports()
+    {
+        Package pkg = memberFixture();
+        Import dependency = XdtoFactory.eINSTANCE.createImport();
+        dependency.setNamespace("urn:dependency"); //$NON-NLS-1$
+        pkg.getDependencies().add(dependency);
+        String first = XdtoStructureReader.render("XDTOPackage.P", pkg, 1, 0); //$NON-NLS-1$
+        assertTrue(first, first.contains("next page: offset=1")); //$NON-NLS-1$
+        assertTrue(first, first.contains("#### Catalog.Organizations")); //$NON-NLS-1$
+        assertFalse(first, first.contains("#### Other")); //$NON-NLS-1$
+        assertFalse(first, first.contains("| Version.Number |")); //$NON-NLS-1$
+        String global = XdtoStructureReader.render("XDTOPackage.P", pkg, 1, 2); //$NON-NLS-1$
+        assertTrue(global, global.contains("showing 3-3 of 4; next page: offset=3")); //$NON-NLS-1$
+        assertTrue(global, global.contains("| Version.Number |")); //$NON-NLS-1$
+        assertFalse(global, global.contains("#### Catalog.Organizations")); //$NON-NLS-1$
+        String value = XdtoStructureReader.render("XDTOPackage.P", pkg, 1, 3); //$NON-NLS-1$
+        assertTrue(value, value.contains("**Status.Code**")); //$NON-NLS-1$
+        assertFalse(value, value.contains("next page:")); //$NON-NLS-1$
+        assertTrue(value, value.contains("urn:dependency")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testPageBoundsClampAndIntegerMaxDoesNotOverflow()
+    {
+        Package pkg = memberFixture();
+        String first = XdtoStructureReader.render("XDTOPackage.P", pkg, 0, -7); //$NON-NLS-1$
+        assertTrue(first, first.contains("showing 1-1 of 4")); //$NON-NLS-1$
+        for (int offset : new int[] {4, Integer.MAX_VALUE})
+        {
+            String empty = XdtoStructureReader.render("XDTOPackage.P", pkg, Integer.MAX_VALUE, offset); //$NON-NLS-1$
+            assertTrue(empty, empty.contains("no rows at offset " + offset)); //$NON-NLS-1$
+            assertFalse(empty, empty.contains("#### Catalog.Organizations")); //$NON-NLS-1$
+            assertFalse(empty, empty.contains("next page:")); //$NON-NLS-1$
+        }
+        String all = XdtoStructureReader.render("XDTOPackage.P", pkg, Integer.MAX_VALUE, 0); //$NON-NLS-1$
+        assertTrue(all, all.contains("**Status.Code**")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testObjectPropertiesPageWithoutLosingFlagsOrBaseType()
+    {
+        Package pkg = memberFixture();
+        Property second = XdtoFactory.eINSTANCE.createProperty();
+        second.setName("Second"); //$NON-NLS-1$
+        pkg.getObjects().get(0).getProperties().add(second);
+        String md = member(pkg, "ObjectType.Catalog.Organizations", 1, 1); //$NON-NLS-1$
+        assertTrue(md, md.contains("#### Catalog.Organizations (open=true)")); //$NON-NLS-1$
+        assertTrue(md, md.contains("**Base type:** Base [urn:test]")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| Second |")); //$NON-NLS-1$
+        assertFalse(md, md.contains("| Tax.Id |")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTypeBeyondOldOutputCapCanBeReadDirectlyAndOnLastPage()
+    {
+        Package pkg = newPackage();
+        for (int i = 0; i < 1200; i++)
+        {
+            ObjectType type = XdtoFactory.eINSTANCE.createObjectType();
+            type.setName("Type" + i); //$NON-NLS-1$
+            Property property = XdtoFactory.eINSTANCE.createProperty();
+            property.setName("LongProperty" + "x".repeat(100)); //$NON-NLS-1$ //$NON-NLS-2$
+            type.getProperties().add(property);
+            pkg.getObjects().add(type);
+        }
+        assertTrue(XdtoStructureReader.render("XDTOPackage.P", pkg).length() > 100000); //$NON-NLS-1$
+        String direct = member(pkg, "ObjectType.Type1199", 100, 0); //$NON-NLS-1$
+        assertTrue(direct, direct.contains("#### Type1199")); //$NON-NLS-1$
+        assertFalse(direct, direct.contains("#### Type0")); //$NON-NLS-1$
+        String last = XdtoStructureReader.render("XDTOPackage.P", pkg, 1, 1199); //$NON-NLS-1$
+        assertTrue(last, last.contains("#### Type1199")); //$NON-NLS-1$
+        String capped = XdtoStructureReader.render("XDTOPackage.P", pkg, Integer.MAX_VALUE, 0); //$NON-NLS-1$
+        assertTrue(capped, capped.contains("showing 1-1000 of 1200")); //$NON-NLS-1$
+        assertFalse(capped, capped.contains("#### Type1000")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testSelectedPropertyEscapesMarkdownCells()
+    {
+        Package pkg = memberFixture();
+        pkg.getObjects().get(0).getProperties().get(0).setDefault("a|b\nc"); //$NON-NLS-1$
+        String md = member(pkg, "ObjectType.Catalog.Organizations.Property.Tax.Id", 100, 0); //$NON-NLS-1$
+        assertTrue(md, md.contains("a\\|b c")); //$NON-NLS-1$
+    }
+
+    private static String member(Package pkg, String tail, int limit, int offset)
+    {
+        var result = XdtoStructureReader.renderMember("XDTOPackage.P." + tail, pkg, limit, offset); //$NON-NLS-1$
+        assertNull(result.error(), result.error());
+        return result.text();
+    }
+
+    private static Package memberFixture()
+    {
+        Package pkg = newPackage();
+        pkg.setNsUri("urn:test"); //$NON-NLS-1$
+        ObjectType type = XdtoFactory.eINSTANCE.createObjectType();
+        type.setName("Catalog.Organizations"); //$NON-NLS-1$
+        type.setOpen(true);
+        type.setBaseType(qname("urn:test", "Base")); //$NON-NLS-1$ //$NON-NLS-2$
+        Property property = XdtoFactory.eINSTANCE.createProperty();
+        property.setName("Tax.Id"); //$NON-NLS-1$
+        property.setType(qname("urn:test", "string")); //$NON-NLS-1$ //$NON-NLS-2$
+        property.setLowerBound(0);
+        property.setUpperBound(-1);
+        property.setNillable(true);
+        property.setFixed(true);
+        property.setDefault("42"); //$NON-NLS-1$
+        type.getProperties().add(property);
+        pkg.getObjects().add(type);
+        ObjectType sibling = XdtoFactory.eINSTANCE.createObjectType();
+        sibling.setName("Other"); //$NON-NLS-1$
+        pkg.getObjects().add(sibling);
+        Property global = XdtoFactory.eINSTANCE.createProperty();
+        global.setName("Version.Number"); //$NON-NLS-1$
+        pkg.getProperties().add(global);
+        ValueType value = XdtoFactory.eINSTANCE.createValueType();
+        value.setName("Status.Code"); //$NON-NLS-1$
+        value.setBaseType(qname("urn:test", "string")); //$NON-NLS-1$ //$NON-NLS-2$
+        for (String name : List.of("Active", "Inactive")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            Enumeration enumeration = XdtoFactory.eINSTANCE.createEnumeration();
+            enumeration.setContent(name);
+            value.getEnumerations().add(enumeration);
+        }
+        pkg.getTypes().add(value);
+        return pkg;
+    }
+
 }

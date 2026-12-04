@@ -83,7 +83,6 @@ import com.ditrix.edt.mcp.server.utils.SubsystemUtils;
 import com.ditrix.edt.mcp.server.utils.TemplateContentSupport;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 import com.ditrix.edt.mcp.server.utils.XdtoStructureReader;
-import com.ditrix.edt.mcp.server.utils.XdtoWriter;
 
 /**
  * Tool to get detailed properties of metadata objects from 1C configuration.
@@ -166,8 +165,10 @@ public class GetMetadataDetailsTool implements IMcpTool
                 "Synonym language code, e.g. 'en'/'ru' (default: configuration default)") //$NON-NLS-1$
             .booleanProperty("controlledMismatches",
                 "Compare adopted objects and nested members with the base project (extension only, excludes full and assignable).")
-            .integerProperty(McpKeys.LIMIT, "Rows per controlledMismatches page (default 100, max 1000).")
-            .integerProperty("offset", "Zero-based row offset for controlledMismatches (default 0).")
+            .integerProperty(McpKeys.LIMIT,
+                "Rows per controlledMismatches or XDTO page (default 100, max 1000).") //$NON-NLS-1$
+            .integerProperty("offset", //$NON-NLS-1$
+                "Zero-based offset for controlledMismatches or XDTO contents (default 0).") //$NON-NLS-1$
             .build();
     }
 
@@ -231,7 +232,7 @@ public class GetMetadataDetailsTool implements IMcpTool
 
         return ReadToolExecution.dispatchReadTool(projectName, "Error getting metadata details", //$NON-NLS-1$
             () -> getMetadataDetailsInternal(projectName, fqns, fullMode, assignableMode, lang,
-                roleOffset, page),
+                roleOffset, page, limit, offset),
             e -> ToolResult.error(PlatformFailures.describe(e)).toJson());
     }
     
@@ -240,7 +241,7 @@ public class GetMetadataDetailsTool implements IMcpTool
      */
     private String getMetadataDetailsInternal(String projectName, List<String> objectFqns,
                                                boolean full, boolean assignable, String language,
-                                               int roleObjectOffset, MismatchPage page)
+                                               int roleObjectOffset, MismatchPage page, int limit, int offset)
     {
         ProjectContext project = ProjectContext.of(projectName);
         if (!project.exists())
@@ -248,7 +249,7 @@ public class GetMetadataDetailsTool implements IMcpTool
             return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
         }
         ReadSetup setup = ReadToolExecution.readModel(project.project(), NAME,
-            model -> prepareRead(projectName, full, assignable, language, roleObjectOffset, model));
+            model -> prepareRead(projectName, full, assignable, language, roleObjectOffset, model, limit, offset));
         if (setup.error() != null) { return setup.error(); }
         RenderContext ctx = setup.context();
         if (page != null)
@@ -362,7 +363,7 @@ public class GetMetadataDetailsTool implements IMcpTool
     private record ReadSetup(RenderContext context, String error) { }
 
     private ReadSetup prepareRead(String projectName, boolean full, boolean assignable,
-        String language, int roleObjectOffset, IBmModel bmModel)
+        String language, int roleObjectOffset, IBmModel bmModel, int limit, int offset)
     {
         ProjectContext.ConfigurationResult resolved = ProjectContext.resolveMetadataRoot(projectName);
         if (!resolved.ok())
@@ -379,17 +380,18 @@ public class GetMetadataDetailsTool implements IMcpTool
         boolean isExtensionProject = ExtensionOriginUtils.isExtensionProject(project);
 
         return new ReadSetup(new RenderContext(project, resolved.scope(), bmModel, effectiveLanguage,
-            full, assignable, isExtensionProject, roleObjectOffset), null);
+            full, assignable, isExtensionProject, roleObjectOffset, limit, offset), null);
     }
 
-    private record LazyContent(String template, String xdto) { }
+    private record LazyContent(String template, String xdto, String xdtoError) { }
     private record ContentIds(Long template, Long xdto) { }
 
     private LazyContent prepareContent(String fqn, RenderContext ctx)
     {
-        if (ctx.assignable) { return new LazyContent(null, null); }
+        if (ctx.assignable) { return new LazyContent(null, null, null); }
         ContentIds ids = BmTransactions.read(ctx.bmModel, "MetadataContentIds", (tx, monitor) -> {
-            var node = MetadataNodeResolver.resolveExisting(ctx.scope, fqn);
+            String packageFqn = XdtoStructureReader.memberPackageFqn(fqn);
+            var node = MetadataNodeResolver.resolveExisting(ctx.scope, packageFqn == null ? fqn : packageFqn);
             if (node == null || !(node.object instanceof IBmObject bm)) { return new ContentIds(null, null); }
             return new ContentIds(node.object instanceof BasicTemplate ? bm.bmGetId() : null,
                 node.object instanceof XDTOPackage ? bm.bmGetId() : null);
@@ -403,8 +405,9 @@ public class GetMetadataDetailsTool implements IMcpTool
                 template = renderTemplateDcs(ctx.bmModel, ids.template(), fqn, ctx.effectiveLanguage);
             }
         }
-        String xdto = ids.xdto() == null ? null : renderXdtoPackageStructure(ctx.bmModel, ids.xdto(), fqn);
-        return new LazyContent(template, xdto);
+        XdtoStructureReader.MemberResult xdto = ids.xdto() == null ? null
+            : renderXdtoPackageStructure(ctx.bmModel, ids.xdto(), fqn, ctx.xdtoLimit, ctx.xdtoOffset);
+        return new LazyContent(template, xdto == null ? null : xdto.text(), xdto == null ? null : xdto.error());
     }
 
     /** Render one FQN inside BM; lazy materialization completes before opening the read task. */
@@ -412,7 +415,7 @@ public class GetMetadataDetailsTool implements IMcpTool
     {
         if (ctx.bmModel == null)
         {
-            processFqnRead(fqn, sb, failures, ctx, new LazyContent(null, null));
+            processFqnRead(fqn, sb, failures, ctx, new LazyContent(null, null, null));
             return;
         }
         LazyContent content = prepareContent(fqn, ctx);
@@ -447,6 +450,31 @@ public class GetMetadataDetailsTool implements IMcpTool
         if (ctx.assignable)
         {
             appendAssignableView(fqn, sb, failures, ctx);
+            return;
+        }
+
+        // XDTO content is a lazy external model, rendered before the read boundary; never substitute
+        // a package's full details for a member address, even when that member or its package is missing.
+        String xdtoPackage = XdtoStructureReader.memberPackageFqn(fqn);
+        if (xdtoPackage != null)
+        {
+            if (content.xdto() != null)
+            {
+                sb.append(content.xdto()).append(SECTION_SEPARATOR);
+            }
+            else
+            {
+                String reason = content.xdtoError();
+                if (reason == null)
+                {
+                    reason = MetadataNodeResolver.resolveAddress(ctx.scope, xdtoPackage, false) == null
+                        ? "XDTO package not found: '" + xdtoPackage //$NON-NLS-1$
+                            + "'. Use get_metadata_objects to list XDTO packages in this project." //$NON-NLS-1$
+                        : "Cannot read XDTO member '" + fqn //$NON-NLS-1$
+                            + "': project model is unavailable; retry when the project is ready."; //$NON-NLS-1$
+                }
+                failures.add(new String[] { fqn, reason });
+            }
             return;
         }
 
@@ -1011,9 +1039,20 @@ public class GetMetadataDetailsTool implements IMcpTool
         /** 0-based object offset for a Role FQN's paginated rights matrix (ignored in {@code full} mode). */
         final int roleObjectOffset;
 
+        final int xdtoLimit;
+        final int xdtoOffset;
+
         RenderContext(IProject project, MetadataScope scope, IBmModel bmModel, // NOSONAR established render contract
             String effectiveLanguage, boolean full, boolean assignable, boolean isExtensionProject,
             int roleObjectOffset)
+        {
+            this(project, scope, bmModel, effectiveLanguage, full, assignable, isExtensionProject,
+                roleObjectOffset, Pagination.DEFAULT_LIMIT, 0);
+        }
+
+        RenderContext(IProject project, MetadataScope scope, IBmModel bmModel, // NOSONAR established render contract
+            String effectiveLanguage, boolean full, boolean assignable, boolean isExtensionProject,
+            int roleObjectOffset, int xdtoLimit, int xdtoOffset)
         {
             this.project = project;
             this.scope = scope;
@@ -1023,6 +1062,8 @@ public class GetMetadataDetailsTool implements IMcpTool
             this.assignable = assignable;
             this.isExtensionProject = isExtensionProject;
             this.roleObjectOffset = roleObjectOffset;
+            this.xdtoLimit = xdtoLimit;
+            this.xdtoOffset = xdtoOffset;
         }
     }
 
@@ -1544,14 +1585,18 @@ public class GetMetadataDetailsTool implements IMcpTool
     }
 
     /** Lazy XDTO materialization retains its rollback boundary and never persists changes. */
-    private static String renderXdtoPackageStructure(IBmModel bmModel, long pkgBmId, String fqn)
+    private static XdtoStructureReader.MemberResult renderXdtoPackageStructure(IBmModel bmModel,
+        long pkgBmId, String fqn, int limit, int offset)
     {
         final String normalized = MetadataTypeUtils.normalizeFqn(fqn);
         return BmTransactions.executeAndRollback(bmModel, "GetMetadataDetailsXdtoPackage", (tx, monitor) -> //$NON-NLS-1$
         {
             EObject txPackage = tx.getObjectById(pkgBmId);
             Package content = txPackage instanceof XDTOPackage ? ((XDTOPackage)txPackage).getPackage() : null;
-            return XdtoStructureReader.render(normalized, content);
+            return XdtoStructureReader.memberPackageFqn(normalized) == null
+                ? new XdtoStructureReader.MemberResult(XdtoStructureReader.render(normalized, content, limit, offset),
+                    null)
+                : XdtoStructureReader.renderMember(normalized, content, limit, offset);
         });
     }
 
@@ -1759,14 +1804,6 @@ public class GetMetadataDetailsTool implements IMcpTool
         }
         // Exact resolution only: the routes this text points to (assignable: true, the owner's
         // Type.Name, the package view) resolve exactly, so a yo/ye-only match must not be called existing.
-        XdtoWriter.MemberRef xdtoRef = XdtoWriter.parseMemberRef(normalizedFqn);
-        if (xdtoRef != null && MetadataNodeResolver.resolveAddress(scope, xdtoRef.packageFqn, false) != null)
-        {
-            // XDTO content is not an MdObject and has no assignable view. Parsing its address does
-            // not establish that the member exists; the package's content view is where to check.
-            return "This is an XDTO member address; read package '" + xdtoRef.packageFqn //$NON-NLS-1$
-                + "' to inspect its content."; //$NON-NLS-1$
-        }
         MdObject member = MetadataNodeResolver.isValidArity(normalizedFqn.split("\\.", -1).length) //$NON-NLS-1$
             ? MetadataNodeResolver.resolveAddress(scope, normalizedFqn, false) : null;
         if (member instanceof BasicTemplate && isRenderedTemplateType(((BasicTemplate)member).getTemplateType()))

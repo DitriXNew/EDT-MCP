@@ -23,6 +23,7 @@ Two distinct error channels exist and are tested separately:
 `full` and `assignable` and requires an extension project.
 """
 
+import os
 import xml.etree.ElementTree as ET
 
 from harness import (
@@ -35,6 +36,7 @@ from harness import (
     assert_no_diff,
     assert_no_diff_rel,
     calls_aborted,
+    diff,
     poll_disk_contains_all,
     poll_disk_count,
     read_disk,
@@ -43,6 +45,7 @@ from harness import (
     wait_for_project_ready,
     e2e_test,
     PROJECT,
+    PROJECT_DIR,
     TESTS_PROJECT,
     TESTS_PROJECT_REL,
 )
@@ -1179,3 +1182,138 @@ def test_type_qualifiers915_in_assignable_and_owner_tables():
                             if line.startswith("| " + member.split(".")[1] + " |")), None)
                 assert row is not None, "owner table must list " + member + ": " + result.text
                 assert_contains(row, expected, "owner table retains the member's qualifiers")
+
+
+# Read-only XDTO addressing (#1073). Seeding uses disk import because the writer grammar
+# deliberately does not accept dotted type Names or create ValueTypes.
+def _seed_xdto_details_members(large=False):
+    pkg = "E2EXdtoRead1073"
+    fqn = "XDTOPackage." + pkg
+    created = call("create_metadata", {"projectName": PROJECT, "fqn": fqn,
+                   "synonym": "Display XDTO package", "targetNamespace": "urn:e2e:xdto1073"})
+    assert_ok(created, "seed XDTO package for member reads")
+    assert_contains(read_disk("src/XDTOPackages/%s/%s.mdo" % (pkg, pkg)),
+                    "<name>%s</name>" % pkg, "creation must export its own metadata before another call")
+    wait_for_project_ready()
+    lines = ['<package xmlns="http://v8.1c.ru/8.1/xdto" '
+             'xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:e2e:xdto1073">']
+    if large:
+        for i in range(120):
+            lines.append('<objectType name="Earlier%03d">' % i)
+            for j in range(10):
+                lines.append('<property name="LongProperty%s%d" type="xs:string"/>' % ("x" * 100, j))
+            lines.append('</objectType>')
+    name = "\u0421\u043f\u0440\u0430\u0432\u043e\u0447\u043d\u0438\u043a."
+    name += "\u041e\u0440\u0433\u0430\u043d\u0438\u0437\u0430\u0446\u0438\u0438"
+    lines += [
+        '<objectType name="%s" open="true">' % name,
+        '<property name="Tax.Id" type="xs:string" lowerBound="0" upperBound="-1" nillable="true"/>',
+        '<property name="Title" type="xs:string"/>',
+        '</objectType>',
+        '<objectType name="Sibling"/>',
+        '<property name="Version.Number" type="xs:string"/>',
+        '<valueType name="Status.Code" base="xs:string"/>',
+        '</package>',
+    ]
+    rel = "src/XDTOPackages/%s/Package.xdto" % pkg
+    with open(os.path.join(PROJECT_DIR, rel), "w", encoding="utf-8") as stream:
+        stream.write("\n".join(lines) + "\n")
+    assert_contains(read_disk(rel), '<objectType name="%s"' % name, "dotted Name exists on disk")
+    assert_ok(call("clean_project", {"projectName": PROJECT}), "re-import seeded XDTO content")
+    wait_for_project_ready()
+    return fqn, name, rel
+
+
+def _xdto_details(fqn, **paging):
+    response = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [fqn], **paging})
+    assert_ok(response, "read XDTO address " + fqn)
+    assert_not_contains(response.text, "## Errors", "existing XDTO address must resolve: " + fqn)
+    return response.text
+
+
+@e2e_test(tool="get_metadata_details", kind="write-metadata")
+def test_get_metadata_details_xdto_members_dotted_names_and_errors():
+    pkg, name, rel = _seed_xdto_details_members()
+    before_content, before_diff = read_disk(rel), diff()
+    for prefix in (pkg, pkg.replace("XDTOPackage", "\u041f\u0430\u043a\u0435\u0442XDTO", 1)):
+        for full in (False, True):
+            text = _xdto_details(prefix + ".ObjectType." + name, full=full)
+            assert_contains(text, "#### " + name + " (open=true)")
+            assert_contains(text, "| Tax.Id | string [http://www.w3.org/2001/XMLSchema] | [0..*] | true |")
+            assert_not_contains(text, "#### Sibling", "single type must not return package siblings")
+            assert_not_contains(text, "Basic Properties", "single type must not return package metadata")
+    quoted = _xdto_details(pkg + '.ObjectType."' + name + '".Property."Tax.Id"')
+    assert_contains(quoted, "| Tax.Id |")
+    assert_not_contains(quoted, "| Title |")
+    nested = _xdto_details(pkg + ".ObjectType." + name + ".Property.Tax.Id")
+    assert_contains(nested, "| Tax.Id | string [http://www.w3.org/2001/XMLSchema] |")
+    assert_not_contains(nested, "| Title |", "one property excludes sibling properties")
+    global_property = _xdto_details(pkg + ".Property.Version.Number")
+    assert_contains(global_property, "| Version.Number | string [http://www.w3.org/2001/XMLSchema] |")
+    value = _xdto_details(pkg + ".ValueType.Status.Code")
+    assert_contains(value, "- **Status.Code** (base: string [http://www.w3.org/2001/XMLSchema])")
+    assert_not_contains(value, "| Tax.Id |")
+    for tail in ("ObjectType.NoSuch", "ObjectType.Sibling.Property.NoSuch", "ValueType.NoSuch",
+                 "Property.NoSuch", "ObjectType.sibling", "Unknown.Name", "ObjectType."):
+        address = pkg + "." + tail
+        result = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [address]})
+        assert_ok(result, "per-object misses remain in-band errors")
+        assert_contains(result.text, "| %s | ERROR |" % address)
+        assert_contains(result.text, "XDTO member not found")
+        assert_contains(result.text, "limit/offset", "failure must explain how to find valid Names")
+        assert_not_contains(result.text, "#### " + name)
+    synonym = "XDTOPackage.Display XDTO package.ObjectType.Sibling"
+    result = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [synonym]})
+    assert_ok(result)
+    assert_contains(result.text, "XDTO package not found")
+    assert_contains(result.text, "get_metadata_objects")
+    assert read_disk(rel) == before_content, "XDTO reads must leave the seeded content bytes unchanged"
+    assert diff() == before_diff, "XDTO reads must not add any fixture changes after setup"
+
+
+@e2e_test(tool="get_metadata_details", kind="write-metadata")
+def test_get_metadata_details_xdto_large_package_pagination():
+    pkg, name, rel = _seed_xdto_details_members(large=True)
+    before_content, before_diff = read_disk(rel), diff()
+    direct = _xdto_details(pkg + ".ObjectType." + name)
+    assert_contains(direct, "#### " + name)
+    assert_contains(direct, "| Tax.Id |")
+    assert_not_contains(direct, "#### Earlier000")
+    assert_not_contains(direct, "[OUTPUT TRUNCATED]")
+    first = _xdto_details(pkg, limit=1, offset=0)
+    assert_contains(first, "showing 1-1 of 124; next page: offset=1")
+    assert_contains(first, "#### Earlier000")
+    assert_not_contains(first, "#### Earlier001")
+    assert_not_contains(first, "#### " + name)
+    later = _xdto_details(pkg, limit=1, offset=120)
+    assert_contains(later, "showing 121-121 of 124; next page: offset=121")
+    assert_contains(later, "#### " + name)
+    assert_contains(later, "| Tax.Id |")
+    assert_not_contains(later, "#### Earlier000")
+    final = _xdto_details(pkg, limit=1, offset=123)
+    assert_contains(final, "**Status.Code**")
+    assert_not_contains(final, "next page:")
+    assert_not_contains(final, "#### " + name)
+    one_property = _xdto_details(pkg + ".ObjectType." + name, limit=1, offset=1)
+    assert_contains(one_property, "| Title |")
+    assert_not_contains(one_property, "| Tax.Id |")
+    empty = _xdto_details(pkg, limit=1, offset=2147483647)
+    assert_contains(empty, "no rows at offset 2147483647")
+    assert_not_contains(empty, "#### Earlier000")
+    clamped = _xdto_details(pkg, limit=0, offset=-1)
+    assert_contains(clamped, "showing 1-1 of 124")
+    assert_contains(clamped, "#### Earlier000")
+    assert read_disk(rel) == before_content, "paging must not rewrite the seeded package"
+    assert diff() == before_diff, "paging must leave the post-setup fixture diff unchanged"
+
+
+@e2e_test(tool="get_metadata_details", kind="read")
+def test_get_metadata_details_xdto_missing_package():
+    address = "XDTOPackage.NoSuch1073.ObjectType.Message"
+    result = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [address]})
+    assert_ok(result)
+    assert_contains(result.text, "| %s | ERROR |" % address)
+    assert_contains(result.text, "XDTO package not found: 'XDTOPackage.NoSuch1073'")
+    assert_contains(result.text, "get_metadata_objects")
+    assert_not_contains(result.text, "## XDTO content")
+    assert_no_diff()

@@ -95,6 +95,24 @@ Read an owner's FQN with `full: true` to see its `### Templates` table (name, lo
 
 A TextDocument template FQN (`CommonTemplate.Name` or `<Type>.<Owner>.Template.Name`) returns a `## Text template` section with the exact text in a fenced block and a `contentHash` from the same helper as `write_module_source`. Pass that hash as `template_content.template.expectedHash`. Long text is bounded using the standard `[OUTPUT TRUNCATED]` notice; the hash always covers the full text, including the part omitted from the response. Request a single template FQN to keep its section within the overall response budget. This read does not write the model or the file.
 
+## XDTO contents
+
+`XDTOPackage.P` reads package contents; `XDTOPackage.P.ObjectType.T`, `.ValueType.T`,
+`.Property.P` and `.ObjectType.T.Property.P` read one member without its siblings.
+XML Names are exact and case-sensitive; dots are literal, e.g.
+`XDTOPackage.P.ObjectType.Catalog.Organizations`. An exact whole type Name wins before
+nested `.Property.` lookup; otherwise the longest existing type prefix wins.
+Quote individual Names to select explicitly: `ObjectType."A.Property.B"` or
+`ObjectType."A".Property."B"` (in JSON, escape those double quotes). Quoted Names cannot
+contain quotes themselves. Only the package TYPE token is bilingual; no synonym lookup. `assignable:true` does not
+cover XDTO members. These read addresses do not extend the writers' address grammar.
+
+`limit` (default 100, max 1000) and `offset` (default 0) page package members in stored
+ObjectType, global Property, ValueType order; imports remain visible. For one ObjectType
+they page its properties; for one ValueType, its enumerations. A single Property ignores
+paging. `full:true` keeps these bounds. The total and next offset precede the rows.
+If a package page is too large, reduce `limit` or read a member directly.
+
 ## External data source members
 
 With `full:true`, `ExternalDataSource.E.Table.T` renders its properties and a `Table Fields` table (each field with its type), and `...Cube.C` renders its parent data source and dimension tables. For `...Table.T.Field.F` or `ExternalDataSource.E.Function.Fn`, use `assignable:true`. See the create_metadata guide, "External data source structure", for the editing contract and boundaries.
