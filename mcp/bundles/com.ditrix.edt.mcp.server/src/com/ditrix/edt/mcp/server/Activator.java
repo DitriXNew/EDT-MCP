@@ -48,6 +48,7 @@ import com.ditrix.edt.mcp.server.bridge.IEdtMcpBridge;
 import com.ditrix.edt.mcp.server.history.McpCallHistoryFileLog;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
+import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
 import com.ditrix.edt.mcp.server.utils.FormAttributeDeletion;
 import com.ditrix.edt.mcp.server.utils.Log;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe;
@@ -86,6 +87,9 @@ public class Activator extends AbstractUIPlugin
      * The activator delegates each {@code getXxx} convenience method to this.
      */
     private final EdtServices services = new EdtServices();
+
+    /** Permanent event source, owned by this plugin lifetime. */
+    private volatile ProjectRestartEvidence restartEvidence;
 
     /**
      * Startup/shutdown orchestration (group service, tag filter, navigator
@@ -128,6 +132,7 @@ public class Activator extends AbstractUIPlugin
 
         // Initialize service trackers
         services.init(context);
+        restartEvidence = new ProjectRestartEvidence(getServicesOrchestrator());
 
         // AFTER the trackers, never before: the bridge advertises the whole catalogue, and a
         // consumer that reacts to the service appearing - an OSGi listener, a sibling bundle -
@@ -148,9 +153,16 @@ public class Activator extends AbstractUIPlugin
         headlessLifetime.set(lifetime);
         mcpServer.registerTools();
         services.init(getBundle().getBundleContext(), false);
+        restartEvidence = new ProjectRestartEvidence(getServicesOrchestrator());
         publishBridge(getBundle().getBundleContext());
         orchestrator.start(true);
         new McpCoreStartup(System::getenv).start();
+    }
+
+    /** @return the journal, or null before platform services start */
+    public ProjectRestartEvidence getProjectRestartEvidence()
+    {
+        return restartEvidence;
     }
 
     public HeadlessLifetime getHeadlessLifetime() { return headlessLifetime.get(); }
@@ -205,6 +217,12 @@ public class Activator extends AbstractUIPlugin
         McpCallHistoryFileLog.shutdown();
 
         com.ditrix.edt.mcp.server.utils.ListenerDisposables.disposeAll();
+
+        if (restartEvidence != null)
+        {
+            restartEvidence.close();
+            restartEvidence = null;
+        }
 
         // Close service trackers
         services.dispose();

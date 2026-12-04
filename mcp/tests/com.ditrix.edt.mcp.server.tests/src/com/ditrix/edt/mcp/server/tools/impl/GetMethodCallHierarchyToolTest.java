@@ -919,4 +919,42 @@ public class GetMethodCallHierarchyToolTest
 
         assertEquals("No callers found.", GetMethodCallHierarchyTool.emptyTransitiveCallersLine(true)); //$NON-NLS-1$
     }
+    @Test
+    public void testPartialResultCatchPropagatesStacklessFailureOnlyWithProjectEvidence() throws Exception
+    {
+        var orchestrator = org.mockito.Mockito.mock(com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator.class);
+        var pluginField = com.ditrix.edt.mcp.server.Activator.class.getDeclaredField("plugin"); //$NON-NLS-1$
+        pluginField.setAccessible(true);
+        Object savedPlugin = pluginField.get(null);
+        try (var journal = new com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence(orchestrator))
+        {
+            var activator = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.Activator.class);
+            org.mockito.Mockito.when(activator.getProjectRestartEvidence()).thenReturn(journal);
+            pluginField.set(null, activator);
+            var capture = org.mockito.ArgumentCaptor.forClass(
+                com._1c.g5.v8.dt.lifecycle.IServiceContextLifecycleListener.class);
+            org.mockito.Mockito.verify(orchestrator).addListener(capture.capture());
+            var project = org.mockito.Mockito.mock(com._1c.g5.v8.dt.core.platform.IDtProject.class);
+            org.mockito.Mockito.when(project.getName()).thenReturn("Base"); //$NON-NLS-1$
+            var context = new com._1c.g5.v8.dt.core.lifecycle.ProjectContext(project);
+            capture.getValue().contextStateChanged(context, com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
+            NullPointerException failure = new NullPointerException();
+            failure.setStackTrace(new StackTraceElement[0]);
+            try
+            {
+                GetMethodCallHierarchyTool.rethrowIfContextRestart(failure, "Base"); //$NON-NLS-1$
+                org.junit.Assert.fail("must reach the dispatcher instead of a partial result"); //$NON-NLS-1$
+            }
+            catch (NullPointerException thrown)
+            {
+                org.junit.Assert.assertSame(failure, thrown);
+            }
+            GetMethodCallHierarchyTool.rethrowIfContextRestart(failure, "Other"); //$NON-NLS-1$
+            GetMethodCallHierarchyTool.rethrowIfContextRestart(new NullPointerException(), "Base"); //$NON-NLS-1$
+        }
+        finally
+        {
+            pluginField.set(null, savedPlugin);
+        }
+    }
 }

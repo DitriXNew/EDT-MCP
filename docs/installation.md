@@ -71,7 +71,8 @@ instance that has no message and no stack trace (`NullPointerException` with an 
 runs start EDT with `-XX:-OmitStackTraceInFastThrow` after `-vmargs`, so such errors keep their full stack. Besides
 complete traces in the EDT log, the kept stack lets the plugin recognise a transient error of a restarting project (its
 top frame) and retry the read instead of reporting a failure, so a read that would otherwise fail may succeed. Add it to
-`1cedt.ini` if you want that, or complete traces when reporting a problem.
+`1cedt.ini` if you want that, or complete traces when reporting a problem. Without the flag, the plugin recognises a
+stackless NPE as a restart only with a recent project lifecycle event or current evidence that its scope is not ready.
 
 ## Starting HTTP
 

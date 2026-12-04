@@ -154,14 +154,30 @@ public final class Refusals
      */
     public static IStatus statusFor(String context, Throwable e)
     {
+        return statusFor(context, e, null);
+    }
+
+    /**
+     * Builds the resolved status after a caller has checked scoped restart evidence.
+     *
+     * @param context the log context
+     * @param e the caught failure
+     * @param restartReason independently established reason, or null
+     * @return the status to emit; evidence can demote only a stackless NPE
+     */
+    public static IStatus statusFor(String context, Throwable e, String restartReason)
+    {
         String refusal = messageOf(e);
-        if (refusal == null && PlatformFailures.isContextRestartArtifact(e))
+        boolean stacklessRestart = restartReason != null && PlatformFailures.isStacklessNpe(e);
+        if (refusal == null && (PlatformFailures.isContextRestartArtifact(e) || stacklessRestart))
         {
             // WARNING, not INFO: if this ever becomes permanent, triage must still see it. The
             // stack is kept for the same reason.
             return new Status(IStatus.WARNING, Log.pluginId(),
                 context + ": EDT was restarting the project context (transient): " //$NON-NLS-1$
-                    + PlatformFailures.describe(e),
+                    + PlatformFailures.describe(e)
+                    + (stacklessRestart ? "; stackless NPE recognised by restart evidence: " //$NON-NLS-1$
+                        + restartReason : ""), //$NON-NLS-1$
                 e);
         }
         if (refusal == null)
@@ -199,7 +215,19 @@ public final class Refusals
      */
     public static void log(String context, Throwable e)
     {
-        IStatus status = statusFor(context, e);
+        log(context, e, null);
+    }
+
+    /**
+     * Emits the evidence-aware resolved status through the same production/test sink.
+     *
+     * @param context the log context
+     * @param e the caught failure
+     * @param restartReason independently established reason, or null
+     */
+    public static void log(String context, Throwable e, String restartReason)
+    {
+        IStatus status = statusFor(context, e, restartReason);
         Consumer<IStatus> current = sink.get();
         if (current != null)
         {

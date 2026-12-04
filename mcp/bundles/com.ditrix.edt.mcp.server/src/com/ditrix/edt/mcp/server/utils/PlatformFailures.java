@@ -149,24 +149,72 @@ public final class PlatformFailures
      */
     public static boolean isContextRestartArtifact(Throwable failure)
     {
+        NullPointerException npe = transparentNpe(failure);
+        StackTraceElement[] trace = npe == null ? null : npe.getStackTrace();
+        return trace != null && trace.length > 0
+            && XTEXT_RESTART_FRAME_CLASS.equals(trace[0].getClassName())
+            && XTEXT_RESTART_FRAME_METHOD.equals(trace[0].getMethodName());
+    }
+
+    /**
+     * Recognises only the shape of a HotSpot fast-throw NPE, without claiming a restart.
+     * Uses exactly the transparent-wrapper rules of {@link #isContextRestartArtifact(Throwable)}.
+     *
+     * @param failure the failure to inspect, possibly null
+     * @return whether the first transparently reached NPE has neither message nor frames
+     */
+    public static boolean isStacklessNpe(Throwable failure)
+    {
+        NullPointerException npe = transparentNpe(failure);
+        if (npe == null || npe.getMessage() != null)
+        {
+            return false;
+        }
+        StackTraceElement[] trace = npe.getStackTrace();
+        return trace == null || trace.length == 0;
+    }
+
+    /**
+     * Classifies a restart by its known signature or by stackless shape plus scoped evidence.
+     *
+     * @param failure the caught failure
+     * @param scopeProject the same base project used by the read's settle
+     * @return a short restart reason, or null when a restart has not been proved
+     */
+    public static String restartReason(Throwable failure, String scopeProject)
+    {
+        return restartReason(failure, scopeProject, ProjectRestartEvidence::forProject);
+    }
+
+    /** Classification seam: evidence is queried only for a stackless candidate. */
+    static String restartReason(Throwable failure, String scopeProject,
+        java.util.function.Function<String, String> evidence)
+    {
+        if (isContextRestartArtifact(failure))
+        {
+            return "known EDT context-restart signature"; //$NON-NLS-1$
+        }
+        return isStacklessNpe(failure) ? evidence.apply(scopeProject) : null;
+    }
+
+    /** The first NPE reached through the shared bounded transparent-wrapper walk. */
+    private static NullPointerException transparentNpe(Throwable failure)
+    {
         Throwable current = failure;
         for (int depth = 0; current != null && depth < MAX_CAUSE_CHAIN_DEPTH; depth++)
         {
             if (current instanceof NullPointerException)
             {
-                StackTraceElement[] trace = current.getStackTrace();
-                return trace != null && trace.length > 0
-                    && XTEXT_RESTART_FRAME_CLASS.equals(trace[0].getClassName())
-                    && XTEXT_RESTART_FRAME_METHOD.equals(trace[0].getMethodName());
+                return (NullPointerException)current;
             }
             Throwable cause = current.getCause();
             if (cause == null || cause == current || !isTransparentWrapper(current, cause))
             {
-                return false;
+                return null;
             }
             current = cause;
         }
-        return false;
+        return null;
     }
 
     /** Whether {@code wrapper} only forwards {@code cause} and adds no message of its own. */

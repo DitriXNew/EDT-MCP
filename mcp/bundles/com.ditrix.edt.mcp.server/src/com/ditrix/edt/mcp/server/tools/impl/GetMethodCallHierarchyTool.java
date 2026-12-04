@@ -464,9 +464,9 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      * answer, so {@link ReadToolExecution#dispatchReadTool} can retry the read instead of
      * returning an empty or truncated result as if it were complete.
      */
-    private static void rethrowIfContextRestart(Exception failure)
+    static void rethrowIfContextRestart(Exception failure, String projectName)
     {
-        if (PlatformFailures.isContextRestartArtifact(failure))
+        if (PlatformFailures.restartReason(failure, projectName) != null)
         {
             if (failure instanceof RuntimeException runtime)
             {
@@ -540,7 +540,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             }
             catch (Exception e)
             {
-                rethrowIfContextRestart(e);
+                rethrowIfContextRestart(e, projectName);
                 Activator.logWarning("Failed to load candidate module " + relToSrc //$NON-NLS-1$
                     + ": " + e.getMessage()); //$NON-NLS-1$
                 continue;
@@ -1055,8 +1055,9 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Refusals.log("Error finding transitive call hierarchy", e); //$NON-NLS-1$
-            if (PlatformFailures.isContextRestartArtifact(e))
+            String reason = PlatformFailures.restartReason(e, projectName);
+            Refusals.log("Error finding transitive call hierarchy", e, reason); //$NON-NLS-1$
+            if (reason != null)
             {
                 return ReadToolExecution.restartingError(projectName, e);
             }
@@ -1548,7 +1549,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         {
             // An EDT context restart is not an unloadable module: let it reach the transitive
             // handler, which answers the retryable "restarting" error instead of a partial graph.
-            rethrowIfContextRestart(e);
+            rethrowIfContextRestart(e, ctx.projectName);
             Activator.logWarning("Failed to load candidate module " + relToSrc //$NON-NLS-1$
                 + ": " + e.getMessage()); //$NON-NLS-1$
             if (ctx.unloadable.add(relToSrc))
@@ -2037,7 +2038,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             scope = module;
         }
 
-        Map<String, OutgoingTarget> targets = aggregateOutgoing(scope, extApiPrefix, modulePath);
+        Map<String, OutgoingTarget> targets = aggregateOutgoing(scope, extApiPrefix, modulePath, projectName);
 
         return formatOutgoingOutput(modulePath, scoped ? methodName : null,
             new ArrayList<>(targets.values()), limit);
@@ -2053,10 +2054,11 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      * @param scope the AST root to walk (a single method or the whole module)
      * @param extApiPrefix the literal external-API qualifier prefix (case-insensitive)
      * @param modulePath the module path, used only for the failure log message
+     * @param projectName the project whose restart evidence protects the partial-result catch
      * @return the first-seen-ordered map of aggregated targets (possibly empty, never {@code null})
      */
     private Map<String, OutgoingTarget> aggregateOutgoing(EObject scope, String extApiPrefix,
-        String modulePath)
+        String modulePath, String projectName)
     {
         // First-seen-ordered aggregation keyed by qualifier + "." + method.
         Map<String, OutgoingTarget> targets = new LinkedHashMap<>();
@@ -2073,7 +2075,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         }
         catch (Exception e)
         {
-            rethrowIfContextRestart(e);
+            rethrowIfContextRestart(e, projectName);
             // Per-file parse failure must never abort the aggregation; log and continue with what
             // was collected so far (mirrors the candidate-scan resilience of findCallers).
             Activator.logWarning("Failed to walk module for outgoing calls " + modulePath //$NON-NLS-1$

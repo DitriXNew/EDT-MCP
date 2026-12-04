@@ -1442,4 +1442,29 @@ public class BslModuleUtilsTest
         assertTrue(BslModuleUtils.EXPORT_KEYWORD_ALTERNATION.startsWith(
             "\u042D\u043A\u0441\u043F\u043E\u0440\u0442|")); //$NON-NLS-1$
     }
+    @Test
+    public void testReadModuleRethrowsStacklessNpeOnlyWithScopedEvidence()
+    {
+        ResourceSet resourceSet = mock(ResourceSet.class);
+        NullPointerException failure = new NullPointerException();
+        failure.setStackTrace(new StackTraceElement[0]);
+        when(resourceSet.getResource(any(URI.class), org.mockito.ArgumentMatchers.anyBoolean()))
+            .thenAnswer(invocation -> { throw failure; });
+        try
+        {
+            BslModuleUtils.readModule(resourceSet, MODULE_URI, true, "Base", name -> { //$NON-NLS-1$
+                assertEquals("Base", name); //$NON-NLS-1$
+                return "STARTED 7 ms ago"; //$NON-NLS-1$
+            });
+            org.junit.Assert.fail("must propagate to retrying dispatcher"); //$NON-NLS-1$
+        }
+        catch (NullPointerException thrown)
+        {
+            assertSame(failure, thrown);
+        }
+        assertNull(BslModuleUtils.readModule(resourceSet, MODULE_URI, true, "Base", name -> null)); //$NON-NLS-1$
+        assertNull(BslModuleUtils.readModule(resourceSet, MODULE_URI, false, "Base", //$NON-NLS-1$
+            name -> { throw new AssertionError("default loader must keep its null contract"); })); //$NON-NLS-1$
+    }
+
 }
