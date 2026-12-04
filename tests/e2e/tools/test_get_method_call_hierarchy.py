@@ -953,9 +953,10 @@ EndProcedure
 
 
 def _replace1094(module_path, source, method):
-    """Create optional modules too; prove disk bytes before any subsequent MCP call."""
+    """Replace isolated fixture modules, creating optional ones; prove bytes before the next MCP call."""
     written = call("write_module_source", {
         "projectName": PROJECT, "modulePath": module_path, "mode": "replace", "source": source,
+        "overwrite": True,
     })
     assert_ok(written, "seed " + module_path)
     actual = read_disk("src/" + module_path)
