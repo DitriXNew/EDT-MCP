@@ -959,33 +959,32 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
         client.handshake();
         // Long enough that no wait for a place ends before the stop.
         proxy.handler().fanOutWaitMillis = TimeUnit.SECONDS.toMillis(30);
-        try (FakeBackend.RequestGate listings = backendA.holdListings())
-        {
-            for (int i = 0; i < McpProxyHandler.FAN_OUTS; i++)
-            {
-                client.sendAsync(McpTestClient.toolCallRequest(Integer.toString(50 + i), ProjectRouter.TOOL_LIST_PROJECTS,
-                    null));
-            }
-            Poller.waitUntil("the requests to every EDT wait on backend A", //$NON-NLS-1$
-                () -> listings.held() == McpProxyHandler.FAN_OUTS);
-            CompletableFuture<HttpResponse<String>> listing = client.sendAsync(McpTestClient.toolCallRequest("60", //$NON-NLS-1$
-                ProjectRouter.TOOL_LIST_PROJECTS, null));
-            CompletableFuture<HttpResponse<String>> list = client.sendAsync(McpTestClient.toolsListRequest("61")); //$NON-NLS-1$
-            Poller.waitUntil("both wait for a place", () -> proxy.handler().fanOutsWaiting() == 2); //$NON-NLS-1$
+        // The test holds every place, so none comes free while the proxy stops: each request leaves its wait by the
+        // stop's interrupt, before it writes its answer. A place a stopped request gave back could reach a waiting one
+        // before that interrupt, which would then come during its answer and close the connection (ProxyServer.stop).
+        assertTrue("every place is the test's", //$NON-NLS-1$
+            proxy.handler().fanOuts.tryAcquire(McpProxyHandler.FAN_OUTS));
+        int listingsA = backendA.listProjectsCount();
+        int listingsB = backendB.listProjectsCount();
+        CompletableFuture<HttpResponse<String>> listing = client.sendAsync(McpTestClient.toolCallRequest("60", //$NON-NLS-1$
+            ProjectRouter.TOOL_LIST_PROJECTS, null));
+        CompletableFuture<HttpResponse<String>> list = client.sendAsync(McpTestClient.toolsListRequest("61")); //$NON-NLS-1$
+        Poller.waitUntil("both wait for a place", () -> proxy.handler().fanOutsWaiting() == 2); //$NON-NLS-1$
 
-            proxy.stop();
+        proxy.stop();
 
-            HttpResponse<String> call = listing.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
-            assertEquals("a tool result the agent reads: " + call.body(), 200, call.statusCode()); //$NON-NLS-1$
-            String text = McpTestClient.toolErrorText(call.body());
-            McpTestClient.assertNotSent(text, true);
-            assertEquals("why, and that nothing ran - no time to come back in", //$NON-NLS-1$
-                McpWire.notSent(Backend.PROXY_STOPPING, true, true), text.strip());
-            HttpResponse<String> answer = list.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
-            assertToldNothingOfACall(answer, McpWire.notSent(Backend.PROXY_STOPPING, true, false));
-            assertFalse("no time to come back in: " + answer.body(), answer.body().contains(McpWire.RETRY_SAME_CALL)); //$NON-NLS-1$
-            assertFalse("and no header that gives one", answer.headers().firstValue(McpWire.HEADER_RETRY_AFTER).isPresent()); //$NON-NLS-1$
-        }
+        HttpResponse<String> call = listing.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
+        assertEquals("a tool result the agent reads: " + call.body(), 200, call.statusCode()); //$NON-NLS-1$
+        String text = McpTestClient.toolErrorText(call.body());
+        McpTestClient.assertNotSent(text, true);
+        assertEquals("why, and that nothing ran - no time to come back in", //$NON-NLS-1$
+            McpWire.notSent(Backend.PROXY_STOPPING, true, true), text.strip());
+        HttpResponse<String> answer = list.get(Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
+        assertToldNothingOfACall(answer, McpWire.notSent(Backend.PROXY_STOPPING, true, false));
+        assertFalse("no time to come back in: " + answer.body(), answer.body().contains(McpWire.RETRY_SAME_CALL)); //$NON-NLS-1$
+        assertFalse("and no header that gives one", answer.headers().firstValue(McpWire.HEADER_RETRY_AFTER).isPresent()); //$NON-NLS-1$
+        assertEquals("no EDT was asked for its projects", List.of(listingsA, listingsB), //$NON-NLS-1$
+            List.of(backendA.listProjectsCount(), backendB.listProjectsCount()));
     }
 
     /**

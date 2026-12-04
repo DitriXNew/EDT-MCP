@@ -151,7 +151,8 @@ public final class McpProxyHandler implements HttpHandler
      */
     static final int FAN_OUTS = 3;
 
-    private final Semaphore fanOuts = new Semaphore(FAN_OUTS);
+    /** The places of the {@link #FAN_OUTS}; package-visible so a test can hold them. */
+    final Semaphore fanOuts = new Semaphore(FAN_OUTS);
 
     /**
      * How long a request waits for one of the {@link #FAN_OUTS} before it is refused, in milliseconds: as long as it
