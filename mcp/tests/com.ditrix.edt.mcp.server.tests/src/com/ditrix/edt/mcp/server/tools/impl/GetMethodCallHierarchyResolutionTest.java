@@ -1,0 +1,182 @@
+/**
+ * MCP Server for EDT - Tests
+ * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+package com.ditrix.edt.mcp.server.tools.impl;
+
+import static org.junit.Assert.*;
+import static com.ditrix.edt.mcp.server.utils.BslCallTargetResolverTest.*;
+
+import java.lang.reflect.Constructor;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.eclipse.emf.common.util.URI;
+import org.junit.Test;
+
+import com._1c.g5.v8.dt.bsl.model.BslFactory;
+import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
+import com._1c.g5.v8.dt.bsl.model.Invocation;
+import com._1c.g5.v8.dt.bsl.model.Module;
+import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
+import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
+
+/** Tests the production single-hop/batched scans and their actual Markdown renderers. */
+public class GetMethodCallHierarchyResolutionTest
+{
+    private static final String MANAGER = "Documents/QueryOrder/ManagerModule.bsl";
+    private static final String OBJECT = "Documents/QueryOrder/ObjectModule.bsl";
+    private static final String CALLER = "CommonModules/OK/Module.bsl";
+    private static final String NAME = "Probe1094";
+
+    private static Class<?> nested(String name)
+    {
+        return java.util.Arrays.stream(GetMethodCallHierarchyTool.class.getDeclaredClasses())
+            .filter(type -> type.getSimpleName().equals(name)).findFirst().orElseThrow();
+    }
+
+    private static Object construct(String name, Object... args) throws Exception
+    {
+        Constructor<?> ctor = nested(name).getDeclaredConstructors()[0]; ctor.setAccessible(true);
+        return ctor.newInstance(args);
+    }
+
+    private static Object field(Object object, String name) throws Exception
+    {
+        var field = object.getClass().getDeclaredField(name); field.setAccessible(true); return field.get(object);
+    }
+
+    private static Object invoke(GetMethodCallHierarchyTool tool, String name, Object... args) throws Exception
+    {
+        var method = java.util.Arrays.stream(GetMethodCallHierarchyTool.class.getDeclaredMethods())
+            .filter(m -> m.getName().equals(name)).findFirst().orElseThrow();
+        method.setAccessible(true); return method.invoke(tool, args);
+    }
+
+    private static GetMethodCallHierarchyTool tool(BslCallTargetResolver resolver)
+    {
+        return new GetMethodCallHierarchyTool((project, path) -> null, resolver);
+    }
+
+    private static BslCallTargetResolver.Target identity(String path)
+    {
+        return new BslCallTargetResolver.Target(uri(path).appendFragment("//@methods.0"), NAME, path, true);
+    }
+
+    private static Object target(String path) throws Exception
+    {
+        var payload = construct("CallerNode", path, NAME, identity(path).uri(), 0, true);
+        var node = new CallGraphTraversal.Node(identity(path).uri().toString(), payload, true);
+        return construct("Target", payload, node);
+    }
+
+    @Test
+    public void singleHopManagerFormsDoNotLeakIntoObjectModule() throws Exception
+    {
+        for (String collection : List.of("Documents", "Документы"))
+        {
+            Module module = moduleWithCall(managerCall(collection, "QueryOrder", NAME));
+            var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
+            var search = construct("CallerSearch", identity(MANAGER), 100);
+            List<Object> found = new ArrayList<>();
+            assertEquals(1, invoke(tool, "scanCandidateInvocations", module, search, false, CALLER, found));
+            assertEquals(1, found.size()); assertEquals(0, field(search, "unresolved"));
+            assertEquals(CALLER, field(found.get(0), "modulePath"));
+            assertEquals("Caller", field(found.get(0), "callerMethodName"));
+            var other = construct("CallerSearch", identity(OBJECT), 100);
+            assertEquals(0, invoke(tool, "scanCandidateInvocations", module, other, false, CALLER, new ArrayList<>()));
+            assertEquals(0, field(other, "unresolved"));
+        }
+    }
+
+    @Test
+    public void singleHopUnknownReceiverWarnsAndDoesNotClaimNoCallers() throws Exception
+    {
+        var module = moduleWithCall(variableCall("UnknownObject", NAME));
+        var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
+        var search = construct("CallerSearch", identity(OBJECT), 100);
+        List<Object> found = new ArrayList<>();
+        assertEquals(0, invoke(tool, "scanCandidateInvocations", module, search, false, CALLER, found));
+        assertEquals(1, field(search, "unresolved"));
+        String output = (String)invoke(tool, "formatCallersOutput", OBJECT, NAME, found, 0, 1);
+        assertTrue(output, output.contains("**Complete:** no - 1 same-name call(s) could not be resolved"));
+        assertFalse(output, output.contains("No callers found."));
+        assertTrue(output, output.contains("unresolved calls may target this method"));
+        String clean = (String)invoke(tool, "formatCallersOutput", OBJECT, NAME, found, 0, 0);
+        assertTrue(clean, clean.contains("No callers found."));
+        assertFalse(clean, clean.contains("**Complete:**"));
+    }
+
+    @Test
+    public void batchedSameNameTargetsShareResolutionAndKeepExactModuleIdentity() throws Exception
+    {
+        AtomicInteger calls = new AtomicInteger();
+        var wrapper = com._1c.g5.v8.dt.bsl.model.BslContextDefFactory.eINSTANCE.createBslContextDefMockMethod();
+        wrapper.setSourceUri(identity(OBJECT).uri());
+        var entry = BslFactory.eINSTANCE.createFeatureEntry(); entry.setFeature(wrapper);
+        var resolver = new BslCallTargetResolver((access, expired) -> {
+            calls.incrementAndGet(); return List.of(entry);
+        });
+        var tool = tool(resolver);
+        var module = moduleWithCall(variableCall("DocObject", NAME));
+        Map<String, List<Object>> targets = Map.of(GetMethodCallHierarchyTool.foldCase(NAME),
+            List.of(target(MANAGER), target(OBJECT)));
+        Map<String, Object> found = new HashMap<>();
+        var diag = new CallGraphTraversal.Diagnostics();
+        assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, targets, found,
+            diag, new HashSet<URI>(), (java.util.function.BooleanSupplier)() -> false));
+        assertEquals(1, calls.get()); assertEquals(1, found.size()); assertFalse(diag.hasFailures());
+        Object discovered = found.values().iterator().next();
+        var parent = (CallGraphTraversal.Node)field(discovered, "parent");
+        assertEquals(identity(OBJECT).uri().toString(), parent.getKey());
+    }
+
+    @Test
+    public void batchedSemanticGapsAreDeduplicatedAcrossTargetsAndLevelsAndReachHeader() throws Exception
+    {
+        var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
+        var module = moduleWithCall(variableCall("Unknown", NAME));
+        Map<String, List<Object>> targets = Map.of(GetMethodCallHierarchyTool.foldCase(NAME),
+            List.of(target(MANAGER), target(OBJECT)));
+        var diag = new CallGraphTraversal.Diagnostics();
+        Set<URI> gaps = new HashSet<>();
+        for (int level = 0; level < 2; level++)
+        {
+            assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, targets, new HashMap<>(),
+                diag, gaps, (java.util.function.BooleanSupplier)() -> false));
+        }
+        assertEquals(1, diag.getUnresolvedCalls());
+        var root = new CallGraphTraversal.Node("root", null, true);
+        var result = CallGraphTraversal.traverse(root, 2, 100, () -> false,
+            (frontier, budget, expired) -> new CallGraphTraversal.Expansion(List.of(), diag, false));
+        assertFalse(result.isComplete());
+        var request = construct("RequestArgs", "callers", NAME, "API", 100, 2);
+        String output = (String)invoke(tool, "formatTransitiveCallersOutput", OBJECT, NAME, request, result);
+        assertTrue(output, output.contains("**Complete through depth 2:** no - 1 same-name call(s)"));
+        assertFalse(output, output.contains("No callers found."));
+    }
+
+    @Test
+    public void batchedResolverSharesWalkDeadlineAndStopsBeforePublishingAnExpiredResolution() throws Exception
+    {
+        var expired = new java.util.concurrent.atomic.AtomicBoolean();
+        Invocation call = managerCall("Documents", "QueryOrder", NAME);
+        Module module = moduleWithCall(call);
+        var resolver = new BslCallTargetResolver((access, signal) -> {
+            expired.set(true); return List.of();
+        });
+        Map<String, Object> found = new HashMap<>();
+        var diag = new CallGraphTraversal.Diagnostics();
+        assertEquals(true, invoke(tool(resolver), "scanForTargets", module, CALLER,
+            Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(MANAGER))), found, diag,
+            new HashSet<URI>(), (java.util.function.BooleanSupplier)expired::get));
+        assertTrue(found.isEmpty()); assertEquals(0, diag.getUnresolvedCalls());
+        assertFalse(((DynamicFeatureAccess)call.getMethodAccess()).isSetFeatureEntries());
+    }
+}

@@ -24,7 +24,6 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
-import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
@@ -36,7 +35,6 @@ import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
 
 import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.Expression;
-import com._1c.g5.v8.dt.bsl.model.FeatureEntry;
 import com._1c.g5.v8.dt.bsl.model.Invocation;
 import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
@@ -49,6 +47,8 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
+import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
+import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver.Match;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
@@ -75,6 +75,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     public static final String NAME = "get_method_call_hierarchy"; //$NON-NLS-1$
 
     private final java.util.function.BiFunction<IProject, String, Module> moduleLoader;
+    private final BslCallTargetResolver callResolver;
 
     public GetMethodCallHierarchyTool()
     {
@@ -83,7 +84,14 @@ public class GetMethodCallHierarchyTool implements IMcpTool
 
     GetMethodCallHierarchyTool(java.util.function.BiFunction<IProject, String, Module> moduleLoader)
     {
+        this(moduleLoader, new BslCallTargetResolver());
+    }
+
+    GetMethodCallHierarchyTool(java.util.function.BiFunction<IProject, String, Module> moduleLoader,
+        BslCallTargetResolver callResolver)
+    {
         this.moduleLoader = moduleLoader;
+        this.callResolver = callResolver;
     }
 
     /** Input param: name of the procedure/function to analyze. */
@@ -512,7 +520,6 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         {
             return ToolResult.error("BSL resource set not available").toJson(); //$NON-NLS-1$
         }
-        final String targetModuleName = extractModuleName(modulePath);
 
         // Cheap text prefilter: collect .bsl files whose source mentions the method name.
         List<IFile> candidates = collectCandidateModules(project, methodName);
@@ -521,7 +528,8 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         int totalReferences = 0;
 
         // Loop-invariant identity of the target method (same across every candidate).
-        CallerSearch search = new CallerSearch(methodUri, methodName, targetModuleName, limit);
+        CallerSearch search = new CallerSearch(
+            new BslCallTargetResolver.Target(methodUri, methodName, modulePath, method.isExport()), limit);
 
         for (IFile candidate : candidates) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
         {
@@ -546,12 +554,12 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 continue;
             }
 
-            boolean candidateIsTarget = relToSrc.equalsIgnoreCase(modulePath);
+            boolean candidateIsTarget = relToSrc.equalsIgnoreCase(search.target.modulePath());
             totalReferences += scanCandidateInvocations(candidateModule, search,
                 candidateIsTarget, relToSrc, callers);
         }
 
-        return formatCallersOutput(modulePath, methodName, callers, totalReferences);
+        return formatCallersOutput(modulePath, methodName, callers, totalReferences, search.unresolved);
     }
 
     /**
@@ -580,15 +588,24 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 continue;
             }
             Invocation inv = (Invocation)obj;
-            if (!invocationTargetsMethod(inv, search.methodUri, search.methodName,
-                search.targetModuleName, candidateIsTarget))
+            String name = resolveInvocationName(inv);
+            if (name == null || !name.equalsIgnoreCase(search.target.name()))
+            {
+                continue;
+            }
+            Match match = callResolver.resolve(inv, () -> false).match(search.target, candidateIsTarget);
+            if (match == Match.UNRESOLVED)
+            {
+                search.unresolved++;
+            }
+            if (match != Match.MATCH)
             {
                 continue;
             }
             matched++;
             if (callers.size() < search.limit)
             {
-                callers.add(buildCallerInfo(inv, relToSrc, search.methodName));
+                callers.add(buildCallerInfo(inv, relToSrc, search.target.name()));
             }
         }
         return matched;
@@ -596,22 +613,17 @@ public class GetMethodCallHierarchyTool implements IMcpTool
 
     /**
      * Immutable holder for the loop-invariant identity of the target method shared by every
-     * candidate scan in {@link #findCallers}: the method URI, its name, the simple name of the
-     * declaring module and the caller {@code limit}. Bundles the parameters without changing any
-     * value.
+     * candidate scan in {@link #findCallers}: the exact declaration and the caller limit.
      */
     private static final class CallerSearch
     {
-        final URI methodUri;
-        final String methodName;
-        final String targetModuleName;
+        final BslCallTargetResolver.Target target;
         final int limit;
+        int unresolved;
 
-        CallerSearch(URI methodUri, String methodName, String targetModuleName, int limit)
+        CallerSearch(BslCallTargetResolver.Target target, int limit)
         {
-            this.methodUri = methodUri;
-            this.methodName = methodName;
-            this.targetModuleName = targetModuleName;
+            this.target = target;
             this.limit = limit;
         }
     }
@@ -680,78 +692,6 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 + file.getFullPath() + ": " + e.getMessage()); //$NON-NLS-1$
             return null;
         }
-    }
-
-    /**
-     * True when this invocation calls the target method. Prefers the semantically resolved feature
-     * entry (exact match by URI); when the resolver left entries empty, falls back to matching the
-     * call qualifier (Module.Method) or an unqualified call inside the target module itself.
-     */
-    private boolean invocationTargetsMethod(Invocation inv, URI methodUri, String methodName,
-        String targetModuleName, boolean candidateIsTarget)
-    {
-        EObject methodAccess = inv.getMethodAccess();
-        String callName;
-        EList<FeatureEntry> entries = null;
-        if (methodAccess instanceof StaticFeatureAccess)
-        {
-            callName = ((StaticFeatureAccess)methodAccess).getName();
-            entries = ((StaticFeatureAccess)methodAccess).getFeatureEntries();
-        }
-        else if (methodAccess instanceof DynamicFeatureAccess)
-        {
-            DynamicFeatureAccess dfa = (DynamicFeatureAccess)methodAccess;
-            callName = dfa.getName();
-            if (dfa.isSetFeatureEntries())
-            {
-                entries = dfa.getFeatureEntries();
-            }
-        }
-        else
-        {
-            return false;
-        }
-
-        if (callName == null || !callName.equalsIgnoreCase(methodName))
-        {
-            return false;
-        }
-
-        // Preferred: the resolver linked this access to one or more concrete features.
-        if (entries != null && !entries.isEmpty())
-        {
-            return matchesResolvedFeature(entries, methodUri);
-        }
-
-        // Fallback: feature entries were not populated — match by call shape.
-        if (methodAccess instanceof DynamicFeatureAccess)
-        {
-            Expression source = ((DynamicFeatureAccess)methodAccess).getSource();
-            return targetModuleName != null && source instanceof StaticFeatureAccess
-                && targetModuleName.equalsIgnoreCase(((StaticFeatureAccess)source).getName());
-        }
-        // Unqualified call: only counts as a caller inside the target module itself.
-        return candidateIsTarget;
-    }
-
-    /**
-     * True when any resolved feature entry points at the target method (exact match by URI).
-     *
-     * @param entries the non-empty list of resolved feature entries
-     * @param methodUri the URI of the target method
-     * @return true if at least one entry resolves to the target method
-     */
-    private boolean matchesResolvedFeature(EList<FeatureEntry> entries, URI methodUri)
-    {
-        for (FeatureEntry entry : entries)
-        {
-            EObject feature = entry.getFeature();
-            if (feature != null && methodUri.equals(EcoreUtil.getURI(feature)))
-            {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
@@ -1039,7 +979,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             long deadline = transitiveDeadlineNanos(callStartedNanos);
             BooleanSupplier expired = () -> System.nanoTime() - deadline >= 0;
 
-            CallerNode rootPayload = new CallerNode(modulePath, root.methodName, root.methodUri, 0);
+            CallerNode rootPayload = new CallerNode(modulePath, root.methodName, root.methodUri, 0, root.exported);
             CallGraphTraversal.Node rootNode =
                 new CallGraphTraversal.Node(root.methodUri.toString(), rootPayload, true);
 
@@ -1096,6 +1036,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             return;
         }
         out.methodUri = EcoreUtil.getURI(method);
+        out.exported = method.isExport();
         // The DECLARED spelling, not the caller's: BSL names are case-insensitive, and the
         // heading should show the method as its module writes it.
         out.methodName = method.getName() != null ? method.getName() : methodName;
@@ -1106,6 +1047,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     private static final class RootResolution
     {
         String error;
+        boolean exported;
         URI methodUri;
         String methodName;
         ResourceSet resourceSet;
@@ -1140,6 +1082,9 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         /** Paths already counted as unverified; see {@link #unreadable}. */
         final Set<String> unverified = new HashSet<>();
 
+        /** Invocation URIs already counted as semantic gaps across levels and targets. */
+        final Set<URI> unresolved = new HashSet<>();
+
         TransitiveContext(IProject project, String projectName, ResourceSet resourceSet,
             java.util.function.Consumer<Runnable> readExecutor)
         {
@@ -1165,20 +1110,22 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         final URI methodUri;
 
         final int line;
+        final boolean exported;
 
-        CallerNode(String modulePath, String methodName, URI methodUri, int line)
+        CallerNode(String modulePath, String methodName, URI methodUri, int line, boolean exported)
         {
             this.modulePath = modulePath;
             this.methodName = methodName;
             this.methodUri = methodUri;
             this.line = line;
+            this.exported = exported;
         }
     }
 
     /**
      * The full identity of one method being searched for in a level. Batching must carry ALL of it,
-     * not just the URI: {@link #invocationTargetsMethod} decides with the declaring module's simple
-     * name and with whether the module being scanned is the declaring one, and both are per-target.
+     * not just the URI: the fallback also needs the module kind, owner and export visibility.
+     * These belong to each target, as does whether the candidate is the declaring module.
      * Sharing either across a same-name batch is exactly how a batched search stops being equivalent
      * to the single-hop searches it replaces.
      */
@@ -1187,7 +1134,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         final URI methodUri;
         final String methodName;
         final String modulePath;
-        final String moduleSimpleName;
+        final BslCallTargetResolver.Target identity;
         final CallGraphTraversal.Node node;
 
         Target(CallerNode payload, CallGraphTraversal.Node node)
@@ -1195,7 +1142,8 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             this.methodUri = payload.methodUri;
             this.methodName = payload.methodName;
             this.modulePath = payload.modulePath;
-            this.moduleSimpleName = extractModuleName(payload.modulePath);
+            this.identity = new BslCallTargetResolver.Target(
+                methodUri, methodName, modulePath, payload.exported);
             this.node = node;
         }
     }
@@ -1209,9 +1157,10 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         final String methodName;
         final URI methodUri;
         int line;
+        final boolean exported;
 
         Discovered(CallGraphTraversal.Node parent, String key, String modulePath, String methodName,
-            URI methodUri, int line)
+            URI methodUri, int line, boolean exported)
         {
             this.parent = parent;
             this.key = key;
@@ -1219,6 +1168,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             this.methodName = methodName;
             this.methodUri = methodUri;
             this.line = line;
+            this.exported = exported;
         }
     }
 
@@ -1299,7 +1249,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         for (Discovered d : ordered)
         {
             edges.add(new CallGraphTraversal.Edge(d.parent, d.key,
-                new CallerNode(d.modulePath, d.methodName, d.methodUri, d.line), d.methodName != null));
+                new CallerNode(d.modulePath, d.methodName, d.methodUri, d.line, d.exported), d.methodName != null));
         }
         return new CallGraphTraversal.Expansion(edges, diag, cutShort);
     }
@@ -1424,8 +1374,8 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      * Folds an identifier to the ONE case-insensitivity relation this tool uses.
      * <p>
      * It has to agree with {@link String#equalsIgnoreCase}, which is what
-     * {@link #invocationTargetsMethod} compares names with: a hash lookup keyed by a different
-     * folding would simply never offer the target to that predicate, and the caller would go
+     * the target resolver compares names with: a hash lookup keyed by a different folding would
+     * never offer the target to that predicate, and the caller would go
      * missing with nothing to show it had been skipped. {@code equalsIgnoreCase} maps each CODE
      * POINT through {@code toLowerCase(toUpperCase(cp))}, so folding the same way makes the map and
      * the predicate agree by construction rather than by coincidence over Latin and Cyrillic.
@@ -1500,7 +1450,10 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             {
                 continue;
             }
-            scanForTargets(candidateModule, relToSrc, byName, found);
+            if (scanForTargets(candidateModule, relToSrc, byName, found, diag, ctx.unresolved, expired))
+            {
+                return true;
+            }
         }
         return false;
     }
@@ -1562,7 +1515,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     /**
      * Walks one parsed module and records every invocation that resolves to one of the level's
      * targets. Each target is judged by the SAME predicate the single-hop search uses, with its own
-     * declaring-module name and its own "is this the declaring module" answer, and a caller that
+     * declaration identity and its own "is this the declaring module" answer, and a caller that
      * matches several targets yields one edge PER TARGET - so one batched pass yields the same
      * distinct caller-to-target RELATIONS the separate single-hop searches would have.
      * <p>
@@ -1574,9 +1527,14 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      * @param relToSrc the module's source-relative path
      * @param byName lower-cased method name to the targets carrying that name
      * @param found the level's accumulator, keyed by discovered method
+     * @param diag semantic gaps found in this level
+     * @param unresolved invocation URIs already counted across levels
+     * @param expired cooperative time signal, also passed into EDT resolution
+     * @return whether the time budget stopped the scan
      */
-    private void scanForTargets(Module candidateModule, String relToSrc,
-        Map<String, List<Target>> byName, Map<String, Discovered> found)
+    private boolean scanForTargets(Module candidateModule, String relToSrc,
+        Map<String, List<Target>> byName, Map<String, Discovered> found,
+        CallGraphTraversal.Diagnostics diag, Set<URI> unresolved, BooleanSupplier expired)
     {
         for (Iterator<EObject> iter = candidateModule.eAllContents(); iter.hasNext();)
         {
@@ -1596,16 +1554,32 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             {
                 continue;
             }
+            if (expired.getAsBoolean())
+            {
+                return true;
+            }
+            var resolved = callResolver.resolve(inv, expired);
+            if (expired.getAsBoolean())
+            {
+                return true;
+            }
+            boolean gap = false;
             for (Target target : targets)
             {
-                boolean candidateIsTarget = relToSrc.equalsIgnoreCase(target.modulePath);
-                if (invocationTargetsMethod(inv, target.methodUri, target.methodName,
-                    target.moduleSimpleName, candidateIsTarget))
+                boolean candidateIsTarget = relToSrc.equalsIgnoreCase(target.identity.modulePath());
+                Match match = resolved.match(target.identity, candidateIsTarget);
+                gap |= match == Match.UNRESOLVED;
+                if (match == Match.MATCH)
                 {
                     recordDiscovered(inv, relToSrc, target, found);
                 }
             }
+            if (gap && unresolved.add(EcoreUtil.getURI(inv)))
+            {
+                diag.addUnresolvedCall();
+            }
         }
+        return false;
     }
 
     /**
@@ -1671,7 +1645,8 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             }
             return;
         }
-        found.put(edgeKey, new Discovered(target.node, key, relToSrc, methodName, methodUri, line));
+        found.put(edgeKey, new Discovered(target.node, key, relToSrc, methodName, methodUri, line,
+            container instanceof Method method && method.isExport()));
     }
 
     /**
@@ -1820,6 +1795,10 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 + " module(s) could not be confirmed to have parsed cleanly, so a call inside them" //$NON-NLS-1$
                 + " may never have reached the syntax tree this search walks"); //$NON-NLS-1$
         }
+        if (diag.getUnresolvedCalls() > 0)
+        {
+            reasons.add(semanticGapReason(diag.getUnresolvedCalls()));
+        }
         return String.join("; ", reasons); //$NON-NLS-1$
     }
 
@@ -1920,8 +1899,13 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         return text.substring(0, Math.min(text.length(), 100)) + "..."; //$NON-NLS-1$
     }
 
+    static String semanticGapReason(int count)
+    {
+        return count + " same-name call(s) could not be resolved; static callers may be missing"; //$NON-NLS-1$
+    }
+
     private String formatCallersOutput(String modulePath, String methodName,
-                                        List<CallerInfo> callers, int totalReferences)
+                                        List<CallerInfo> callers, int totalReferences, int unresolvedCalls)
     {
         StringBuilder sb = new StringBuilder();
         sb.append("## Call Hierarchy: ").append(modulePath).append(" :: ").append(methodName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -1930,9 +1914,15 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         sb.append(Pagination.truncationNotice(callers.size(), totalReferences));
         sb.append("\n\n"); //$NON-NLS-1$
 
+        if (unresolvedCalls > 0)
+        {
+            sb.append("**Complete:** no - ").append(semanticGapReason(unresolvedCalls)) //$NON-NLS-1$
+                .append("\n\n"); //$NON-NLS-1$
+        }
         if (callers.isEmpty())
         {
-            sb.append("No callers found.\n"); //$NON-NLS-1$
+            sb.append(unresolvedCalls == 0 ? "No callers found.\n" //$NON-NLS-1$
+                : "No callers were found, but unresolved calls may target this method.\n"); //$NON-NLS-1$
             return sb.toString();
         }
 
