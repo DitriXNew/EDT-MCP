@@ -671,9 +671,21 @@ public final class McpProxyHandler implements HttpHandler
             refuseForLoad(exchange, jsonRpcMethod, requestId, why, local);
             return;
         }
+        refuseForTheStop(exchange, jsonRpcMethod, requestId, local);
+    }
+
+    /**
+     * Answers a request the proxy stops before it sent it anywhere, as {@link #refuseFanOut} says: HTTP {@code 200},
+     * why and that nothing ran, and no time to retry in.
+     *
+     * @param local the call, when a cancellation may end its exchange too; {@code null} otherwise
+     */
+    private void refuseForTheStop(HttpExchange exchange, String jsonRpcMethod, Object requestId,
+        ForwardedCalls.Call local) throws IOException
+    {
         boolean isToolCall = McpWire.METHOD_TOOLS_CALL.equals(jsonRpcMethod);
-        answerOnce(local, true, () -> writeBackendFailure(exchange, McpWire.notSent(why, true, isToolCall), isToolCall,
-            requestId, local));
+        answerOnce(local, true, () -> writeBackendFailure(exchange,
+            McpWire.notSent(Backend.PROXY_STOPPING, true, isToolCall), isToolCall, requestId, local));
     }
 
     /**
@@ -684,7 +696,8 @@ public final class McpProxyHandler implements HttpHandler
      * retryable {@code 503} with {@code Retry-After}, its JSON-RPC error {@link McpWire#ERROR_TOO_MANY_REQUESTS}
      * whatever the proxy has no room for, and its text says why and that nothing ran - not that a call was not sent,
      * nor that retrying is safe for a tool that writes ({@link McpWire#notSent(String, boolean, boolean)}) - then
-     * when to retry, as {@code Retry-After} says.
+     * when to retry, as {@code Retry-After} says. Once the proxy stops ({@link BackendRegistry#stopping()}), the
+     * request is the stop's instead, whatever room it found ({@link #refuseForTheStop}): there is no time to retry in.
      *
      * @param why why the proxy does not start it, as {@link #notStarted} says it
      * @param local the call, when a cancellation may end its exchange too; {@code null} otherwise
@@ -692,6 +705,11 @@ public final class McpProxyHandler implements HttpHandler
     private void refuseForLoad(HttpExchange exchange, String jsonRpcMethod, Object requestId, String why,
         ForwardedCalls.Call local) throws IOException
     {
+        if (registry.stopping())
+        {
+            refuseForTheStop(exchange, jsonRpcMethod, requestId, local);
+            return;
+        }
         boolean isToolCall = McpWire.METHOD_TOOLS_CALL.equals(jsonRpcMethod);
         String body = failureBody(isToolCall, McpWire.ERROR_TOO_MANY_REQUESTS, McpWire.notSent(why, true, isToolCall)
             + " " + McpWire.retrySameCallIn(RETRY_AFTER_SECONDS), requestId); //$NON-NLS-1$

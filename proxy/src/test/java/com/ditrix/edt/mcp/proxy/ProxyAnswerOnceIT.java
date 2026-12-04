@@ -9,6 +9,7 @@ import static com.ditrix.edt.mcp.proxy.McpTestClient.cancellationRequest;
 import static com.ditrix.edt.mcp.proxy.McpTestClient.toolCallRequest;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.PROJECT_A;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.List;
@@ -513,6 +514,66 @@ public class ProxyAnswerOnceIT extends ProxyRoutingIT.TwoEdts
 
         assertEquals(List.of(200), close.headerWrites());
         assertEquals("-1 is the JDK's Content-Length: 0; 0 would be a chunked body", List.of(-1L), close.headerLengths()); //$NON-NLS-1$
+    }
+
+    /**
+     * A request the proxy has no room for once it is marked as stopping ({@link BackendRegistry#stop}) is the stop's,
+     * as one it finds anywhere before it was sent: why and that nothing ran, and no time to retry in.
+     */
+    @Test
+    public void aRequestWithNoRoomOnceTheProxyIsMarkedAsStoppingIsNotToldToRetryIn()
+    {
+        String session = openSession();
+        for (Backend edt : proxy.registry().live())
+        {
+            takeEveryCall(edt);
+        }
+        proxy.registry().stop();
+        RecordingExchange call = RecordingExchange.post(session, toolCallRequest(48, FakeBackend.TOOL_ECHO_PORT, PROJECT_A));
+        RecordingExchange request =
+            RecordingExchange.post(session, McpTestClient.requestMessage("49", "resources/list", null)); //$NON-NLS-1$ //$NON-NLS-2$
+
+        handle(call);
+        handle(request);
+
+        assertEquals("a tool result the agent reads", List.of(200), call.headerWrites()); //$NON-NLS-1$
+        assertEquals("why, and that nothing ran - no time to come back in", //$NON-NLS-1$
+            McpWire.notSent(Backend.PROXY_STOPPING, true, true), McpTestClient.toolErrorText(call.body()).strip());
+        assertEquals("no 503 to come back after: this proxy is going away", List.of(200), request.headerWrites()); //$NON-NLS-1$
+        assertFalse(request.getResponseHeaders().containsKey(McpWire.HEADER_RETRY_AFTER));
+        assertEquals(McpWire.notSent(Backend.PROXY_STOPPING, true, false), Json.parseObject(Backend.stripSseFraming(
+            request.body())).getAsJsonObject(McpWire.KEY_ERROR).get(McpWire.KEY_MESSAGE).getAsString());
+        assertTrue("the EDT never had it", backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
+    }
+
+    /** Takes every call slot of an EDT, with calls its threads take and never run. */
+    private static void takeEveryCall(Backend edt)
+    {
+        edt.calls = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>())
+        {
+            @Override
+            public void execute(Runnable command)
+            {
+                // Taken, never run.
+            }
+        };
+        for (int i = 0; i < Backend.MAX_CALLS; i++)
+        {
+            assertTrue(edt.hand(new Backend.HandedCall()
+            {
+                @Override
+                public void run()
+                {
+                    // Never runs.
+                }
+
+                @Override
+                public void notRun(String why)
+                {
+                    // Never answered.
+                }
+            }));
+        }
     }
 
     private String openSession()
