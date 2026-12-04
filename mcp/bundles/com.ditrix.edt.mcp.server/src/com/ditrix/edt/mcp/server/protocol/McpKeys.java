@@ -40,6 +40,8 @@ public final class McpKeys
 
     /** Input param: BSL module path (the canonical module identifier). */
     public static final String MODULE_PATH = "modulePath"; //$NON-NLS-1$
+    public static final String PATH = "path"; //$NON-NLS-1$
+    public static final String LOCATION = "location"; //$NON-NLS-1$
 
     /** Input param: pagination page size shared by the paginated tools. */
     public static final String LIMIT = "limit"; //$NON-NLS-1$
