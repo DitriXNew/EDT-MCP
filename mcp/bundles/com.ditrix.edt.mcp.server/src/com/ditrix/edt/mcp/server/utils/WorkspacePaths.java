@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.eclipse.core.filesystem.EFS;
@@ -54,6 +56,32 @@ public final class WorkspacePaths
         {
             return false; // cannot determine — do not flag
         }
+    }
+
+    /**
+     * Strict containment for destructive operations. Both locations must resolve on disk;
+     * unlike {@link #isOutsideWorkspace(Path)}, uncertainty must never authorize deletion.
+     * Real paths follow symlinks; file identity also respects the actual volume's case rule
+     * (including case-insensitive macOS volumes), without folding case on sensitive volumes.
+     *
+     * @param folder the project folder
+     * @param workspaceRoot the workspace folder
+     * @return whether the real project folder is strictly below the real workspace folder
+     * @throws IOException when either location cannot be resolved
+     */
+    public static boolean isWithinWorkspace(Path folder, Path workspaceRoot) throws IOException
+    {
+        Path realFolder = folder.toRealPath();
+        Path realRoot = workspaceRoot.toRealPath();
+        // The root itself is not a project folder and must not qualify for unguarded deletion.
+        for (Path ancestor = realFolder.getParent(); ancestor != null; ancestor = ancestor.getParent())
+        {
+            if (Files.isSameFile(ancestor, realRoot))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

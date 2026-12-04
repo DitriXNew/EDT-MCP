@@ -2160,13 +2160,17 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Remove an EDT project from the workspace, optionally with its sources on disk. DESTRUCTIVE and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to preview, then again with confirm=true to apply. Parameters and examples: get_tool_guide('delete_project').",
+    "description": "Remove an EDT project from the workspace, optionally with its sources on disk. DESTRUCTIVE and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to preview, then again with confirm=true to apply. To erase a folder OUTSIDE the workspace, also pass deleteExternalContent=true; otherwise use deleteContent=false to keep the files. Parameters and examples: get_tool_guide('delete_project').",
     "inputSchema": {
       "properties": {
         "confirm": {
           "type": "boolean"
         },
         "deleteContent": {
+          "type": "boolean"
+        },
+        "deleteExternalContent": {
+          "description": "Required with deleteContent=true for a folder outside the workspace; default false. Ignored when files are kept or the folder is inside the workspace.",
           "type": "boolean"
         },
         "projectName": {
