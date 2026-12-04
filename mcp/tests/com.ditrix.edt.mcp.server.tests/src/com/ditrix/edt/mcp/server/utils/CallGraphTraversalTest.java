@@ -343,6 +343,24 @@ public class CallGraphTraversalTest
     }
 
     @Test
+    public void testSemanticGapsPreventCompletenessAndMergeAcrossLevels()
+    {
+        Result result = CallGraphTraversal.traverse(new Node("root", null, true), 2, 100,
+            NEVER_EXPIRES, (frontier, budget, expired) -> {
+                Diagnostics diag = new Diagnostics();
+                diag.addUnresolvedCall();
+                String key = frontier.get(0).getLevel() == 0 ? "first" : "second";
+                return new Expansion(List.of(new Edge(frontier.get(0), key, null, true)), diag, false);
+            });
+        assertEquals(2, result.getDiagnostics().getUnresolvedCalls());
+        assertFalse(result.isComplete());
+        Diagnostics empty = new Diagnostics();
+        empty.add(null);
+        assertEquals(0, empty.getUnresolvedCalls());
+        assertFalse(empty.hasFailures());
+    }
+
+    @Test
     public void testACleanWalkIsComplete()
     {
         Result result = walk(chain("root", "b"), 3, 100); //$NON-NLS-1$ //$NON-NLS-2$
