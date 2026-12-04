@@ -73,11 +73,14 @@ public final class JsonFrames
 
         /**
          * Writes a frame once {@code first} has run under the lock that orders the frames: no other frame comes
-         * between the two, and every frame written after it began comes after this one.
+         * between the two, and every frame written after it began comes after this one. The frame is encoded before
+         * the lock is taken, as {@link #write(String)} encodes its own: the other writers do not wait on that, and a
+         * frame the encoder refuses runs nothing under the lock.
          */
         public void write(String json, Runnable first) throws IOException
         {
-            synchronized (writeLock) { first.run(); output.write(encode(json)); output.flush(); }
+            byte[] bytes = encode(json);
+            synchronized (writeLock) { first.run(); output.write(bytes); output.flush(); }
         }
     }
 
