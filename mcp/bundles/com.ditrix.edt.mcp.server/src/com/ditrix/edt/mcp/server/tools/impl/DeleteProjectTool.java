@@ -136,7 +136,7 @@ public class DeleteProjectTool implements IMcpTool
 
         return executeForProject(project, deleteContent, deleteExternalContent, confirm,
             preview -> DestructiveConsentGate.getInstance().requireConsent(NAME, preview),
-            () -> deleteWithReleaseWait(project, projectName, deleteContent));
+            () -> deleteWithReleaseWait(project, projectName, deleteContent, deleteExternalContent));
     }
 
     /** The same guard/preview/consent sequence in production and headless regression tests. */
@@ -195,7 +195,8 @@ public class DeleteProjectTool implements IMcpTool
         return refusal != null ? refusal : deletion.get();
     }
 
-    private static String deleteWithReleaseWait(IProject project, String projectName, boolean deleteContent)
+    private static String deleteWithReleaseWait(IProject project, String projectName, boolean deleteContent,
+        boolean deleteExternalContent)
     {
         return deleteProject(project, projectName, deleteContent,
             () -> {
@@ -214,7 +215,7 @@ public class DeleteProjectTool implements IMcpTool
                         waiter.cleanup();
                     }
                 };
-            }, () -> deleteProjectResources(project, deleteContent));
+            }, () -> deleteProjectResources(project, deleteContent, deleteExternalContent));
     }
 
     /** Returns an error before preview, consent or mutation; no consent mode can bypass it. */
@@ -321,12 +322,23 @@ public class DeleteProjectTool implements IMcpTool
         return note.toString();
     }
 
-    static void deleteProjectResources(IProject project, boolean deleteContent) throws Exception
+    /** Returns the ordinary safety refusal, or null once the resource deletion completed. */
+    static String deleteProjectResources(IProject project, boolean deleteContent, boolean deleteExternalContent)
+        throws Exception
     {
         IWorkspace workspace = project.getWorkspace();
+        String[] refusal = {null};
         // Deletion releases Eclipse's tree lock internally; exclude other writers and defer notifications.
-        ICoreRunnable deletion = monitor -> project.delete(deleteContent, true, monitor);
+        ICoreRunnable deletion = monitor -> {
+            // A move may have completed while we waited for the rule. Observe its current location here.
+            refusal[0] = contentDeletionRefusal(project, deleteContent, deleteExternalContent);
+            if (refusal[0] == null)
+            {
+                project.delete(deleteContent, true, monitor);
+            }
+        };
         workspace.run(deletion, workspace.getRoot(), IWorkspace.AVOID_UPDATE, new NullProgressMonitor());
+        return refusal[0];
     }
 
     /** The platform mutation and its pre-armed release wait, shared with headless tests. */
@@ -350,7 +362,11 @@ public class DeleteProjectTool implements IMcpTool
         {
             Activator.logInfo("Delete project: name=" + projectName //$NON-NLS-1$
                 + ", deleteContent=" + deleteContent); //$NON-NLS-1$
-            deleter.delete();
+            String refusal = deleter.delete();
+            if (refusal != null)
+            {
+                return refusal;
+            }
             boolean released = waiter != null && waiter.await(RELEASE_TIMEOUT_MS);
             return deleteOutcome(projectName, deleteContent, released, waiter != null);
         }
@@ -411,7 +427,8 @@ public class DeleteProjectTool implements IMcpTool
     @FunctionalInterface
     interface IProjectDeleter
     {
-        void delete() throws Exception;
+        /** @return an ordinary pre-mutation refusal, or null after deletion */
+        String delete() throws Exception;
     }
 
     interface IReleaseWait

@@ -11,17 +11,22 @@ import static org.mockito.Mockito.*;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.IWorkspaceRoot;
+import org.eclipse.core.runtime.ICoreRunnable;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.NullProgressMonitor;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
+import com.ditrix.edt.mcp.server.tools.impl.DeleteProjectTool.IReleaseWait;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
@@ -202,6 +207,142 @@ public class DeleteProjectExternalContentTest
     }
 
     @Test
+    public void moveWhileAcquiringRootRuleRefusesWithoutDeletingOrAwaitingRelease() throws Exception
+    {
+        Path workspace = temporary.newFolder("workspace").toPath(); //$NON-NLS-1$
+        Path internal = Files.createDirectories(workspace.resolve("Project")); //$NON-NLS-1$
+        Path external = temporary.newFolder("external").toPath(); //$NON-NLS-1$
+        Files.writeString(external.resolve(".git"), "gitdir: /unrelated/location"); //$NON-NLS-1$ //$NON-NLS-2$
+        Path sentinel = Files.writeString(external.resolve("keep.txt"), "untouched"); //$NON-NLS-1$ //$NON-NLS-2$
+        IProject project = project(internal, workspace);
+        AtomicBoolean held = new AtomicBoolean();
+        AtomicReference<Path> location = new AtomicReference<>(internal);
+        AtomicInteger guardedReads = new AtomicInteger();
+        AtomicInteger consents = new AtomicInteger();
+        AtomicInteger preparations = new AtomicInteger();
+        AtomicInteger cleanups = new AtomicInteger();
+        when(project.getLocation()).thenAnswer(call -> {
+            if (held.get())
+            {
+                guardedReads.incrementAndGet();
+            }
+            return eclipsePath(location.get());
+        });
+        runUnderRootRule(project, held, () -> location.set(external));
+        IReleaseWait waiter = new IReleaseWait()
+        {
+            @Override public boolean await(long timeoutMs)
+            {
+                fail("A refused deletion must not await project release"); //$NON-NLS-1$
+                return false;
+            }
+
+            @Override public void cleanup()
+            {
+                assertFalse("Cleanup must run after leaving the workspace rule", held.get()); //$NON-NLS-1$
+                cleanups.incrementAndGet();
+            }
+        };
+        String result = DeleteProjectTool.executeForProject(project, true, false, true,
+            preview -> { consents.incrementAndGet(); return ConsentDecision.ALLOW; },
+            () -> DeleteProjectTool.deleteProject(project, "Project", true, //$NON-NLS-1$
+                () -> { preparations.incrementAndGet(); return waiter; },
+                () -> DeleteProjectTool.deleteProjectResources(project, true, false)));
+
+        assertEquals(1, consents.get());
+        assertEquals(1, preparations.get());
+        assertEquals(1, guardedReads.get());
+        assertRefusal(result, external);
+        assertTrue(result, result.contains("including .git")); //$NON-NLS-1$
+        assertEquals(DeleteProjectTool.contentDeletionRefusal(project, true, false), result);
+        assertNoMutationMarkers(result);
+        verify(project, never()).delete(anyBoolean(), anyBoolean(), any(IProgressMonitor.class));
+        assertEquals(1, cleanups.get());
+        assertEquals("untouched", Files.readString(sentinel)); //$NON-NLS-1$
+        assertTrue(Files.isRegularFile(external.resolve(".git"))); //$NON-NLS-1$
+    }
+
+    @Test
+    public void finalGuardPreservesContentAndOptInMatrixUnderRootRule() throws Exception
+    {
+        Path workspace = temporary.newFolder("workspace").toPath(); //$NON-NLS-1$
+        Path internal = Files.createDirectories(workspace.resolve("Project")); //$NON-NLS-1$
+        Path external = temporary.newFolder("external").toPath(); //$NON-NLS-1$
+        for (boolean inside : new boolean[] {false, true})
+        {
+            for (boolean content : new boolean[] {false, true})
+            {
+                for (boolean optIn : new boolean[] {false, true})
+                {
+                    IProject project = project(inside ? internal : external, workspace);
+                    IWorkspace ws = project.getWorkspace();
+                    IWorkspaceRoot root = ws.getRoot();
+                    AtomicBoolean held = new AtomicBoolean();
+                    runUnderRootRule(project, held, () -> {});
+                    doAnswer(call -> {
+                        assertTrue("Delete must run under the same root rule as the guard", held.get()); //$NON-NLS-1$
+                        return null;
+                    }).when(project).delete(eq(content), eq(true), any(IProgressMonitor.class));
+                    String result = DeleteProjectTool.deleteProjectResources(project, content, optIn);
+                    if (!inside && content && !optIn)
+                    {
+                        assertRefusal(result, external);
+                        verify(project, never()).delete(anyBoolean(), anyBoolean(), any(IProgressMonitor.class));
+                    }
+                    else
+                    {
+                        assertNull(result);
+                        verify(project).delete(eq(content), eq(true), any(IProgressMonitor.class));
+                    }
+                    verify(ws).run(any(ICoreRunnable.class), same(root), eq(IWorkspace.AVOID_UPDATE),
+                        any(IProgressMonitor.class));
+                    assertFalse(held.get());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void inaccessibleLocationsAtRuleAcquisitionFailClosedEvenWithOptIn() throws Exception
+    {
+        Path workspace = temporary.newFolder("workspace").toPath(); //$NON-NLS-1$
+        Path internal = Files.createDirectories(workspace.resolve("Project")); //$NON-NLS-1$
+        for (boolean optIn : new boolean[] {false, true})
+        {
+            for (int change = 0; change < 3; change++)
+            {
+                IProject project = project(internal, workspace);
+                IWorkspaceRoot root = project.getWorkspace().getRoot();
+                int locationChange = change;
+                runUnderRootRule(project, new AtomicBoolean(), () -> {
+                    if (locationChange == 0)
+                    {
+                        when(project.getLocation()).thenReturn(null);
+                    }
+                    else if (locationChange == 1)
+                    {
+                        when(project.getLocation()).thenReturn(eclipsePath(workspace.resolve("missing"))); //$NON-NLS-1$
+                    }
+                    else
+                    {
+                        when(root.getLocation()).thenReturn(null);
+                    }
+                });
+                String result = DeleteProjectTool.executeForProject(project, true, optIn, true,
+                    preview -> ConsentDecision.ALLOW,
+                    () -> DeleteProjectTool.deleteProject(project, "Project", true, () -> null, //$NON-NLS-1$
+                        () -> DeleteProjectTool.deleteProjectResources(project, true, optIn)));
+                JsonObject json = JsonParser.parseString(result).getAsJsonObject();
+                assertFalse(result, json.get("success").getAsBoolean()); //$NON-NLS-1$
+                assertTrue(result, result.contains("nothing was deleted")); //$NON-NLS-1$
+                assertTrue(result, result.contains("deleteContent=false")); //$NON-NLS-1$
+                assertNoMutationMarkers(result);
+                verify(project, never()).delete(anyBoolean(), anyBoolean(), any(IProgressMonitor.class));
+            }
+        }
+    }
+
+    @Test
     public void optInDoesNotBypassConsent() throws Exception
     {
         IProject project = project(temporary.newFolder("external").toPath(), temporary.newFolder("workspace").toPath()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -252,6 +393,36 @@ public class DeleteProjectExternalContentTest
         assertTrue(result, result.contains("entire folder")); //$NON-NLS-1$
         assertTrue(result, result.contains("deleteContent=false")); //$NON-NLS-1$
         assertTrue(result, result.contains("deleteExternalContent=true")); //$NON-NLS-1$
+    }
+
+    private static void assertNoMutationMarkers(String result)
+    {
+        JsonObject json = JsonParser.parseString(result).getAsJsonObject();
+        assertFalse(result, json.has("mutationCommitted")); //$NON-NLS-1$
+        assertFalse(result, json.has("mutationOutcomeUnknown")); //$NON-NLS-1$
+        assertFalse(result, json.has("state")); //$NON-NLS-1$
+        assertFalse(result, json.has("action")); //$NON-NLS-1$
+    }
+
+    private static void runUnderRootRule(IProject project, AtomicBoolean held, Runnable afterAcquisition)
+        throws Exception
+    {
+        IWorkspace workspace = project.getWorkspace();
+        IWorkspaceRoot root = workspace.getRoot();
+        doAnswer(call -> {
+            held.set(true);
+            try
+            {
+                afterAcquisition.run();
+                ((ICoreRunnable)call.getArgument(0)).run(new NullProgressMonitor());
+            }
+            finally
+            {
+                held.set(false);
+            }
+            return null;
+        }).when(workspace).run(any(ICoreRunnable.class), same(root), eq(IWorkspace.AVOID_UPDATE),
+            any(IProgressMonitor.class));
     }
 
     private static IProject project(Path folder, Path workspace)
