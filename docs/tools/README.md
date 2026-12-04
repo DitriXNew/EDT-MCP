@@ -52,7 +52,7 @@ One page per tool: what it does, every parameter, and how it works. Generated fr
 | [`search_in_dcs`](search_in_dcs.md) | Literal/regex full-text search inside DCS schemas (*.dcs under src/); names the template FQN when the layout is recognised. Parameters and examples: get_tool… |
 | [`set_extension_object_mapping`](set_extension_object_mapping.md) | Disable UUID checks or relink adopted extension objects and their members to the current base by name in one atomic call (Designer: disable check / keep name… |
 | [`sort_metadata`](sort_metadata.md) | Inspect current metadata order with mode=list, or reorder by Name, explicit order, or one sibling move. Review order-sensitive changes: register DIMENSIONS d… |
-| [`template_content`](template_content.md) | Read a SpreadsheetDocument template's areas, cells, parameters, merges and drawings, or edit spreadsheet or text template content. Use method='read', 'modify… |
+| [`template_content`](template_content.md) | Read a SpreadsheetDocument template or form attribute's areas, cells, values, merges and drawings, or edit spreadsheet or text template content. Use method='… |
 
 ## Code
 

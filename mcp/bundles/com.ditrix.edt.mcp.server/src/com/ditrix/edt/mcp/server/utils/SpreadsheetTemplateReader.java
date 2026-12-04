@@ -2,10 +2,12 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
 import com._1c.g5.v8.dt.moxel.ColumnsArea;
+import com._1c.g5.v8.dt.moxel.Cell;
 import com._1c.g5.v8.dt.moxel.LanguageSettings;
 import com._1c.g5.v8.dt.moxel.NamedItemCells;
 import com._1c.g5.v8.dt.moxel.NamedItemDrawing;
@@ -181,56 +183,93 @@ public final class SpreadsheetTemplateReader
 
     private static void readCells(SpreadsheetDocument document, Selection selection, Page page)
     {
+        List<Rect> merges = document.getMerges().stream().map(merge -> merge.getPosition()).toList();
+        if (selection != null && "rectangle".equals(selection.range.type)) //$NON-NLS-1$
+        {
+            Range range = selection.range;
+            long width = range.toCol - range.fromCol + 1;
+            long count = (range.toRow - range.fromRow + 1) * width;
+            if (range.toRow > Integer.MAX_VALUE || range.toCol > Integer.MAX_VALUE
+                || count > Integer.MAX_VALUE)
+                throw Refusals.argument("Area '" + selection.name //$NON-NLS-1$
+                    + "' is too large to page; use a smaller rectangular named area."); //$NON-NLS-1$
+            long start = page.skip;
+            page.skip = 0;
+            for (long index = start; index < count; index++)
+            {
+                int row = (int)(range.fromRow + index / width);
+                int col = (int)(range.fromCol + index % width);
+                Cell cell = cellAt(document, row, col);
+                page.add(() -> projectCell(document, merges, row, col, cell));
+                if (page.more) return;
+            }
+            return;
+        }
         for (var row : document.getRows())
         {
             int rowIndex = row.getKey();
-            if (selection != null && !selection.range.containsRow(rowIndex))
-            {
-                continue;
-            }
+            if (selection != null && !selection.range.containsRow(rowIndex)) continue;
             for (var col : row.getValue().getCells())
             {
                 int colIndex = col.getKey();
-                if (selection != null && !selection.range.containsCol(colIndex))
-                {
-                    continue;
-                }
-                var cell = col.getValue();
-                // EDT's getCellText uses the *cell's* format, not merged/inherited visual formatting.
+                if (selection != null && !selection.range.containsCol(colIndex)) continue;
+                Cell cell = col.getValue();
+                var address = SpreadsheetCellValues.anchor(merges, rowIndex, colIndex);
+                Cell valueCell = cellAt(document, address.row(), address.col());
                 FillType fill = fillType(document, cell.getFormatIndex());
-                boolean parameter = fill == FillType.PARAMETER;
-                Text text = parameter ? new Text(null, cell.getParameter())
+                Text text = fill == FillType.PARAMETER ? new Text(null, cell.getParameter())
                     : cellText(cell.getText(), document.getLanguageSettings());
-                boolean hasText = text != null && notEmpty(text.value);
-                String detail = cell.getDetailParameter();
-                String picture = cell.getPictureParameter();
-                if (!hasText && !notEmpty(detail) && !notEmpty(picture))
-                {
-                    continue;
-                }
-                page.add(() -> {
-                    JsonObject data = new JsonObject();
-                    data.addProperty("row", rowIndex);
-                    data.addProperty("col", colIndex);
-                    data.addProperty("type", parameter ? "parameter" : fill == FillType.TEMPLATE ? "template" : "text");
-                    if (hasText)
-                    {
-                        putString(data, parameter ? "parameter" : "text", text.value);
-                        if (text.language != null)
-                        {
-                            putString(data, "language", text.language);
-                        }
-                    }
-                    putParameter(data, "detailParameter", detail);
-                    putParameter(data, "pictureParameter", picture);
-                    return data;
-                });
-                if (page.more)
-                {
-                    return;
-                }
+                if ((text == null || !notEmpty(text.value)) && !notEmpty(cell.getDetailParameter())
+                    && !notEmpty(cell.getPictureParameter())
+                    && !SpreadsheetCellValues.hasValues(SpreadsheetCellValues.effective(document,
+                        address.row(), address.col(), valueCell))) continue;
+                page.add(() -> projectCell(document, merges, rowIndex, colIndex, cell));
+                if (page.more) return;
             }
         }
+    }
+
+    private static Cell cellAt(SpreadsheetDocument document, int row, int col)
+    {
+        var band = document.getRows().get(Integer.valueOf(row));
+        return band == null ? null : band.getCells().get(Integer.valueOf(col));
+    }
+
+    private static JsonObject projectCell(SpreadsheetDocument document, List<Rect> merges, int row, int col, Cell cell)
+    {
+        JsonObject data = new JsonObject();
+        data.addProperty("row", row); //$NON-NLS-1$
+        data.addProperty("col", col); //$NON-NLS-1$
+        FillType fill = cell == null ? FillType.TEXT : fillType(document, cell.getFormatIndex());
+        boolean parameter = fill == FillType.PARAMETER;
+        data.addProperty("type", parameter ? "parameter" : fill == FillType.TEMPLATE ? "template" : "text"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        Text text = cell == null ? null : parameter ? new Text(null, cell.getParameter())
+            : cellText(cell.getText(), document.getLanguageSettings());
+        if (text != null && notEmpty(text.value))
+        {
+            putString(data, parameter ? "parameter" : "text", text.value); //$NON-NLS-1$ //$NON-NLS-2$
+            if (text.language != null) putString(data, "language", text.language); //$NON-NLS-1$
+        }
+        if (cell != null)
+        {
+            putParameter(data, "detailParameter", cell.getDetailParameter()); //$NON-NLS-1$
+            putParameter(data, "pictureParameter", cell.getPictureParameter()); //$NON-NLS-1$
+        }
+        var address = SpreadsheetCellValues.anchor(merges, row, col);
+        int valueRow = address.row();
+        int valueCol = address.col();
+        Cell anchor = cellAt(document, valueRow, valueCol);
+        if (valueRow != row || valueCol != col)
+        {
+            JsonObject coordinates = new JsonObject();
+            coordinates.addProperty("row", valueRow); //$NON-NLS-1$
+            coordinates.addProperty("col", valueCol); //$NON-NLS-1$
+            data.add("valueAnchor", coordinates); //$NON-NLS-1$
+        }
+        SpreadsheetCellValues.project(data,
+            SpreadsheetCellValues.effective(document, valueRow, valueCol, anchor),
+            anchor == null ? null : SpreadsheetCellValues.at(document, anchor.getFormatIndex()));
+        return data;
     }
 
     private static Text cellText(LocalString text, LanguageSettings langs)

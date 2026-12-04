@@ -13,6 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -26,6 +27,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.CommonTemplate;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 import com._1c.g5.v8.dt.moxel.MoxelFactory;
+import com.ditrix.edt.mcp.server.protocol.ToolArgumentValidator;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
@@ -36,6 +38,25 @@ import com.google.gson.JsonParser;
 public class TemplateContentToolTest
 {
     private final TemplateContentTool tool = new TemplateContentTool();
+
+    @Test
+    public void wireValueRefusalsNameThePathAllowedShapeAndRecovery()
+    {
+        for (var bad : List.of(Map.<String, Object>of("containsValue", "yes"), //$NON-NLS-1$ //$NON-NLS-2$
+            Map.<String, Object>of("protection", 1))) //$NON-NLS-1$
+        {
+            var cell = new java.util.LinkedHashMap<String, Object>(bad);
+            cell.put("row", 0); //$NON-NLS-1$
+            cell.put("col", 1); //$NON-NLS-1$
+            var cells = List.of(Map.of("row", 0, "col", 0), cell); //$NON-NLS-1$ //$NON-NLS-2$
+            var args = Map.<String, Object>of("template", Map.of("cells", cells)); //$NON-NLS-1$ //$NON-NLS-2$
+            String error = ToolArgumentValidator.validate(tool.getName(), tool.getInputSchema(), args);
+            assertNotNull(error);
+            assertTrue(error, error.contains("cells[1]." + bad.keySet().iterator().next())); //$NON-NLS-1$
+            assertTrue(error, error.contains("inputSchema")); //$NON-NLS-1$
+            assertTrue(error, error.contains("true or false")); //$NON-NLS-1$
+        }
+    }
 
     @Test
     public void testContract()
@@ -53,6 +74,10 @@ public class TemplateContentToolTest
         assertEquals(Set.of("text", "mode", "oldText", "expectedHash", "expectedSource", "overwrite",
             "cells", "merges", "areas", "columnWidths", "rowHeights", "unmerges", "removeAreas", "renameAreas"),
             payload.getAsJsonObject("properties").keySet());
+        var cellProperties = payload.getAsJsonObject("properties").getAsJsonObject("cells") //$NON-NLS-1$ //$NON-NLS-2$
+            .getAsJsonObject("items").getAsJsonObject("properties"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(cellProperties.keySet().containsAll(Set.of("containsValue", "valueType", "format", "protection"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertTrue(properties.getAsJsonObject("fqn").get("description").getAsString().contains("Attribute")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         String description = payload.get("description").getAsString();
         assertTrue(description, description.contains("widthWeightFactor? (only with autoWidthCalculation:true)"));
         assertTrue(description, description.contains("Non-empty text clears parameter and vice versa"));
@@ -193,7 +218,7 @@ public class TemplateContentToolTest
         });
 
         JsonObject response = json(TemplateContentTool.readTemplateContent(model, 17L,
-            "CommonTemplate.Print", Map.of("areaName", "header", "limit", "1")));
+            "CommonTemplate.Print", Map.of("areaName", "header", "limit", "1", "offset", "1"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
         assertTrue(response.get("success").getAsBoolean());
         JsonObject page = response.getAsJsonObject("template");
         assertEquals("Header", page.get("areaName").getAsString());
@@ -225,6 +250,57 @@ public class TemplateContentToolTest
                 assertTrue(refusal, refusal.contains(type.getName()));
             }
         }
+    }
+
+    @Test
+    public void formSpreadsheetReadLoadsLazyResourceOnlyInsideRollback()
+    {
+        var content = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createForm();
+        var attribute = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createFormAttribute();
+        attribute.setName("Sheet"); //$NON-NLS-1$
+        var type = com._1c.g5.v8.dt.mcore.McoreFactory.eINSTANCE.createType();
+        type.setName("SpreadsheetDocument"); //$NON-NLS-1$
+        var description = com._1c.g5.v8.dt.mcore.McoreFactory.eINSTANCE.createTypeDescription();
+        description.getTypes().add(type);
+        attribute.setValueType(description);
+        var info = mock(com._1c.g5.v8.dt.form.model.SpreadsheetDocumentExtInfo.class,
+            withSettings().extraInterfaces(org.eclipse.emf.ecore.InternalEObject.class));
+        attribute.setExtInfo(info);
+        content.getAttributes().add(attribute);
+        var document = MoxelFactory.eINSTANCE.createSpreadsheetDocument();
+        assertFalse(SpreadsheetTemplateWriter.apply(document,
+            json("{\"cells\":[{\"row\":0,\"col\":0,\"containsValue\":true,\"protection\":false}]}")).hasError()); //$NON-NLS-1$
+        var md = mock(com._1c.g5.v8.dt.metadata.mdclass.CommonForm.class,
+            withSettings().extraInterfaces(IBmObject.class));
+        var model = mock(IBmModel.class);
+        var tx = mock(IBmTransaction.class);
+        when(tx.getObjectById(17L)).thenReturn((IBmObject)md);
+        boolean[] active = {false};
+        when(md.getForm()).thenAnswer(inv -> {
+            assertTrue(active[0]);
+            return content;
+        });
+        when(info.getSpreadsheetData()).thenAnswer(inv -> {
+            assertTrue(active[0]);
+            return document;
+        });
+        when(model.executeAndRollback(any())).thenAnswer(inv -> {
+            active[0] = true;
+            try { return ((IBmTask<?>)inv.getArgument(0)).execute(tx, null); }
+            finally { active[0] = false; }
+        });
+        var target = new com.ditrix.edt.mcp.server.utils.SpreadsheetContentTarget.Identity(17L,
+            com.ditrix.edt.mcp.server.utils.FormElementWriter.parse("CommonForm.F.Attribute.Sheet"), //$NON-NLS-1$
+            "CommonForm.F.Attribute.Sheet"); //$NON-NLS-1$
+        var result = json(TemplateContentTool.readFormSpreadsheetContent(model, target, Map.of(), null, null));
+        assertTrue(result.get("success").getAsBoolean()); //$NON-NLS-1$
+        var cell = result.getAsJsonObject("template").getAsJsonArray("cells").get(0).getAsJsonObject(); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(cell.get("containsValue").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(cell.get("protection").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(result.has("writtenProjects")); //$NON-NLS-1$
+        verify(model, never()).execute(any());
+        verify(tx, never()).attachTopObject(any(), any());
+        verify(info, never()).setSpreadsheetData(any());
     }
 
     private static JsonObject json(String text)
