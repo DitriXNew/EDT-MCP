@@ -48,6 +48,8 @@ public class SearchInCodeRenderingPinTest
         // Not BSL: search_in_code must not read these.
         fixture.file("src/Reports/R/Templates/T/Template.dcs", "<needle/>\n"); //$NON-NLS-1$ //$NON-NLS-2$
         fixture.file("src/Configuration/Configuration.mdo", "needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        fixture.file("src/Reports/Отчет/Templates/Запрос/Template.txt", "select needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        fixture.file("src/CommonTemplates/Query/Template.txt", "needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @After
@@ -213,6 +215,21 @@ public class SearchInCodeRenderingPinTest
     {
         assertEquals("## Search Count for \"needle\"\n\n**Total matches:** 1 in **1** files\n", //$NON-NLS-1$
             search("needle", "outputMode", "count", "metadataType", "documents")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+    }
+
+    @Test
+    public void testOptInSearchesTemplatesAndMetadataAndMaskFilters()
+    {
+        String text = search("needle", "includeTextTemplates", "true", "metadataType", "reports", //$NON-NLS-1$
+            "fileMask", "Template.txt", "outputMode", "lines"); //$NON-NLS-1$
+        assertTrue(text, text.contains("**Total:** 1 matches in 1 files")); //$NON-NLS-1$
+        assertTrue(text,
+            text.contains("Reports/Отчет/Templates/Запрос/Template.txt" //$NON-NLS-1$
+                + ":1:8 [text template]: select needle")); //$NON-NLS-1$
+        String common = search("needle", "includeTextTemplates", "true", //$NON-NLS-1$
+            "metadataType", "commonTemplates", //$NON-NLS-1$
+            "outputMode", "count"); //$NON-NLS-1$
+        assertTrue(common, common.contains("**Total matches:** 1 in **1** files")); //$NON-NLS-1$
     }
 
     @Test

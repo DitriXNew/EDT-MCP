@@ -79,6 +79,32 @@ public class SearchInCodeToolTest
         assertTrue("schema must declare contextLines", schema.contains("\"contextLines\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("schema must declare fileMask", schema.contains("\"fileMask\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("schema must declare metadataType", schema.contains("\"metadataType\"")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(schema.contains("\"includeTextTemplates\"")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTextTemplatesRejectRegexBeforeWorkspaceAccess()
+    {
+        String result = new SearchInCodeTool().execute(Map.of(
+            "projectName", "P", "query", "x", "includeTextTemplates", "true", "isRegex", "true")); //$NON-NLS-1$
+        assertTrue(result, result.contains("includeTextTemplates=true requires literal search")); //$NON-NLS-1$
+        assertTrue(result, result.contains("set isRegex=false")); //$NON-NLS-1$
+        assertTrue(result, result.contains("includeTextTemplates=false")); //$NON-NLS-1$
+        assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTemplateScopeAndRegexConstraintSurviveSchemaCompaction()
+    {
+        com.google.gson.JsonElement schema = com.google.gson.JsonParser
+            .parseString(new SearchInCodeTool().getInputSchema());
+        String compact = com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor
+            .compact(SearchInCodeTool.NAME, schema).getAsJsonObject()
+            .getAsJsonObject("properties").getAsJsonObject("includeTextTemplates") //$NON-NLS-1$ //$NON-NLS-2$
+            .get("description").getAsString(); //$NON-NLS-1$
+        assertTrue(compact, compact.contains("default: false")); //$NON-NLS-1$
+        assertTrue(compact, compact.contains("requires isRegex=false")); //$NON-NLS-1$
+        assertTrue(compact, compact.contains("256 KiB/template, 4 MiB total")); //$NON-NLS-1$
     }
 
     @Test

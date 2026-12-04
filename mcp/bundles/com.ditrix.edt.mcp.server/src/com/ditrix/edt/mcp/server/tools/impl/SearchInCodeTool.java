@@ -28,8 +28,8 @@ import com.ditrix.edt.mcp.server.utils.ResourceTextSearch;
 import com.ditrix.edt.mcp.server.utils.SearchResultFormatter;
 
 /**
- * Tool for full-text search across all BSL modules in a project.
- * Supports plain text and regex search with context lines.
+ * Full-text search across BSL modules, with optional bounded literal text-template search.
+ * BSL supports plain text and regex search with context lines.
  */
 public class SearchInCodeTool implements IMcpTool
 {
@@ -37,6 +37,7 @@ public class SearchInCodeTool implements IMcpTool
 
     /** Input param: the search string or regex pattern. */
     private static final String KEY_QUERY = "query"; //$NON-NLS-1$
+    private static final String KEY_TEXT_TEMPLATES = "includeTextTemplates"; //$NON-NLS-1$
 
     /** Input param: deprecated alias for the result limit. */
     private static final String KEY_MAX_RESULTS = "maxResults"; //$NON-NLS-1$
@@ -82,6 +83,9 @@ public class SearchInCodeTool implements IMcpTool
                 "Case-sensitive search. Default: false") //$NON-NLS-1$
             .booleanProperty("isRegex", //$NON-NLS-1$
                 "Treat query as a regular expression. Default: false") //$NON-NLS-1$
+            .booleanProperty(KEY_TEXT_TEMPLATES,
+                "Include saved Template.txt text templates (default: false); requires isRegex=false. " //$NON-NLS-1$
+                + "Limits: 256 KiB/template, 4 MiB total; skipped templates make results incomplete.") //$NON-NLS-1$
             .integerProperty("limit", //$NON-NLS-1$
                 "Max matches (full/lines) or file rows (files). Default: 100, max: 500") //$NON-NLS-1$
             .integerProperty(KEY_MAX_RESULTS,
@@ -91,7 +95,8 @@ public class SearchInCodeTool implements IMcpTool
             .integerProperty(KEY_CONTEXT_LINES,
                 "Lines of context before/after each match. Default: 2, max: 5") //$NON-NLS-1$
             .stringProperty("fileMask", //$NON-NLS-1$
-                "Filter by module path substring, or a glob with * ? ** (e.g. 'Documents/SalesOrder', '*SalesOrder*')") //$NON-NLS-1$
+                "Filter by src-relative file path substring, or a glob with * ? ** " //$NON-NLS-1$
+                + "(e.g. 'Documents/SalesOrder', '*SalesOrder*')") //$NON-NLS-1$
             .stringProperty("metadataType", //$NON-NLS-1$
                 "Filter by metadata type (e.g. 'documents', 'catalogs', 'commonModules'); " + //$NON-NLS-1$
                 "more precise than fileMask. See guide for the full list.") //$NON-NLS-1$
@@ -132,6 +137,7 @@ public class SearchInCodeTool implements IMcpTool
         String query = JsonUtils.extractStringArgument(params, KEY_QUERY);
         boolean caseSensitive = JsonUtils.extractBooleanArgument(params, "caseSensitive", false); //$NON-NLS-1$
         boolean isRegex = JsonUtils.extractBooleanArgument(params, "isRegex", false); //$NON-NLS-1$
+        boolean includeTextTemplates = JsonUtils.extractBooleanArgument(params, KEY_TEXT_TEMPLATES, false);
         int configuredMaxResults = ToolParameterSettings.getInstance()
             .getParameterValue(NAME, KEY_MAX_RESULTS, DEFAULT_MAX_RESULTS);
         int configuredContextLines = ToolParameterSettings.getInstance()
@@ -150,6 +156,12 @@ public class SearchInCodeTool implements IMcpTool
         if (err != null)
         {
             return err;
+        }
+        if (includeTextTemplates && isRegex)
+        {
+            return ToolResult.error(
+                "includeTextTemplates=true requires literal search: set isRegex=false, " //$NON-NLS-1$
+                + "or set includeTextTemplates=false to search BSL with a regex.").toJson(); //$NON-NLS-1$
         }
 
         // Normalize output mode
@@ -208,14 +220,18 @@ public class SearchInCodeTool implements IMcpTool
                 "Supported: documents, catalogs, commonModules, informationRegisters, " + //$NON-NLS-1$
                 "accumulationRegisters, reports, dataProcessors, exchangePlans, " + //$NON-NLS-1$
                 "businessProcesses, tasks, constants, commonCommands, commonForms, " + //$NON-NLS-1$
-                "webServices, httpServices").toJson(); //$NON-NLS-1$
+                "webServices, httpServices, commonTemplates, enums, chartsOfCharacteristicTypes, " //$NON-NLS-1$
+                + "chartsOfAccounts, chartsOfCalculationTypes").toJson(); //$NON-NLS-1$
         }
 
         // Search
         // full and lines both print detailed matches (lines prints no context, but keeps limit)
         boolean collectDetails = MODE_FULL.equals(outputMode) || SearchResultFormatter.MODE_LINES.equals(outputMode);
-        ResourceTextSearch search = new ResourceTextSearch(pattern, ".bsl", fileMask, //$NON-NLS-1$
-            metadataFolderPrefix, maxResults, contextLines, collectDetails);
+        ResourceTextSearch search = includeTextTemplates
+            ? ResourceTextSearch.withTextTemplates(pattern, fileMask, metadataFolderPrefix,
+                maxResults, contextLines, collectDetails)
+            : new ResourceTextSearch(pattern, ".bsl", fileMask, //$NON-NLS-1$
+                metadataFolderPrefix, maxResults, contextLines, collectDetails);
 
         try
         {
@@ -277,6 +293,8 @@ public class SearchInCodeTool implements IMcpTool
                 return "CommonCommands/"; //$NON-NLS-1$
             case "commonforms": //$NON-NLS-1$
                 return "CommonForms/"; //$NON-NLS-1$
+            case "commontemplates": //$NON-NLS-1$
+                return "CommonTemplates/"; //$NON-NLS-1$
             case "webservices": //$NON-NLS-1$
                 return "WebServices/"; //$NON-NLS-1$
             case "httpservices": //$NON-NLS-1$

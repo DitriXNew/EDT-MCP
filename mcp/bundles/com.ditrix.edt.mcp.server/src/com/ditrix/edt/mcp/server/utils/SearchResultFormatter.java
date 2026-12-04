@@ -113,22 +113,25 @@ public final class SearchResultFormatter
      */
     public String format(String outputMode, String query, ResourceTextSearch search, int limit, int offset)
     {
+        // Keep template-limit warnings visible even when the literal itself exceeds the output cap.
+        String titleQuery = search.getTextTemplates() == null ? query : filesTitleQuery(query);
         String filters = addressOf == null ? "'fileMask' or 'metadataType'" : "'fileMask'"; //$NON-NLS-1$ //$NON-NLS-2$
         String text;
         String advice;
         if (MODE_FILES.equals(outputMode))
         {
-            text = formatFiles(query, search, limit, offset);
+            text = formatFiles(titleQuery, search, limit, offset);
             advice = "use 'outputMode=count' for totals or narrow the search with " + filters + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         else if (MODE_COUNT.equals(outputMode))
         {
-            text = formatCount(query, search);
+            text = formatCount(titleQuery, search);
             advice = "use a shorter query or narrow the search with " + filters + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         else
         {
-            text = MODE_LINES.equals(outputMode) ? formatLines(query, search) : formatFull(query, search);
+            text = MODE_LINES.equals(outputMode)
+                ? formatLines(titleQuery, search) : formatFull(titleQuery, search);
             advice = "use 'outputMode=count' for totals, 'outputMode=files' for file pages, " //$NON-NLS-1$
                 + "a smaller 'limit', or narrow the search with " + filters + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
@@ -192,7 +195,9 @@ public final class SearchResultFormatter
 
         if (addressOf == null)
         {
-            sb.append(MarkdownUtils.tableHeader("File", "Matches")); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append(search.getTextTemplates() == null
+                ? MarkdownUtils.tableHeader("File", "Matches") //$NON-NLS-1$ //$NON-NLS-2$
+                : MarkdownUtils.tableHeader("File", "Matches", "Source")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         else
         {
@@ -208,7 +213,7 @@ public final class SearchResultFormatter
             {
                 continue;
             }
-            String row = fileRow(entry);
+            String row = fileRow(entry, search);
             if (row.length() > FILES_PAGE_BUDGET - sb.length())
             {
                 break;
@@ -243,12 +248,18 @@ public final class SearchResultFormatter
         return query.substring(0, end) + "..."; //$NON-NLS-1$
     }
 
-    private String fileRow(Map.Entry<String, Integer> entry)
+    private String fileRow(Map.Entry<String, Integer> entry, ResourceTextSearch search)
     {
         String count = String.valueOf(entry.getValue());
         if (addressOf == null)
         {
-            return MarkdownUtils.tableRow(entry.getKey(), count);
+            String path = entry.getKey();
+            if (search.getTextTemplates() != null)
+            {
+                return MarkdownUtils.tableRow(path, count,
+                    TextTemplateSearch.isTemplate(path) ? "text template" : "BSL module"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            return MarkdownUtils.tableRow(path, count);
         }
         String address = addressOf.apply(entry.getKey());
         return MarkdownUtils.tableRow(entry.getKey(), address == null ? "-" : address, count); //$NON-NLS-1$
@@ -278,6 +289,15 @@ public final class SearchResultFormatter
 
             for (ResourceTextSearch.Match match : entry.getValue())
             {
+                if (match.getColumn() > 0)
+                {
+                    sb.append("**Text template; Line ").append(match.getLineNumber()) //$NON-NLS-1$
+                        .append(", Column ").append(match.getColumn()).append(":**\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                    String fence = MarkdownUtils.codeBlockFence(match.getLineText());
+                    sb.append(fence).append("text\n").append(match.getLineText()).append('\n') //$NON-NLS-1$
+                        .append(fence).append("\n\n"); //$NON-NLS-1$
+                    continue;
+                }
                 sb.append("**Line ").append(match.getLineNumber()).append(":**\n"); //$NON-NLS-1$ //$NON-NLS-2$
                 sb.append("```").append(fenceLanguage).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
                 for (String contextLine : match.getContextLines())
@@ -319,8 +339,12 @@ public final class SearchResultFormatter
                 : entry.getKey() + " [" + addressLabel + ": " + address + "]"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             for (ResourceTextSearch.Match match : entry.getValue())
             {
-                rows.append(location).append(':').append(match.getLineNumber()).append(": ") //$NON-NLS-1$
-                    .append(match.getLineText()).append('\n');
+                rows.append(location).append(':').append(match.getLineNumber());
+                if (match.getColumn() > 0)
+                {
+                    rows.append(':').append(match.getColumn()).append(" [text template]"); //$NON-NLS-1$
+                }
+                rows.append(": ").append(match.getLineText()).append('\n'); //$NON-NLS-1$
             }
         }
         String fence = MarkdownUtils.codeBlockFence(rows);
@@ -360,6 +384,18 @@ public final class SearchResultFormatter
      */
     private static void appendFileMaskWarning(StringBuilder sb, ResourceTextSearch search, String terminator)
     {
+        TextTemplateSearch templates = search.getTextTemplates();
+        if (templates != null && !templates.isComplete())
+        {
+            sb.append(WARNING_PREFIX).append("Text template search is INCOMPLETE: ") //$NON-NLS-1$
+                .append(templates.getOversizedFiles())
+                .append(" template(s) skipped by the 256 KiB/file limit; ") //$NON-NLS-1$
+                .append(templates.getBudgetSkippedFiles())
+                .append(" template(s) skipped by the 4 MiB total read limit. ") //$NON-NLS-1$
+                .append("Counts cover only files read; narrow fileMask/metadataType ") //$NON-NLS-1$
+                .append("or use read_module_source.") //$NON-NLS-1$
+                .append(terminator);
+        }
         if (!search.fileMaskMatchedNoFile())
         {
             return;
@@ -376,13 +412,21 @@ public final class SearchResultFormatter
      */
     private String emptyResult(ResourceTextSearch search)
     {
-        if (!failClosedWhenIncomplete || search.isComplete())
+        if ((!failClosedWhenIncomplete && search.getTextTemplates() == null) || search.isComplete())
         {
             return NO_MATCHES;
         }
         StringBuilder reason = new StringBuilder();
+        if (search.getTextTemplates() != null && !search.getTextTemplates().isComplete())
+        {
+            reason.append("text templates were skipped by byte limits"); //$NON-NLS-1$
+        }
         if (search.getSkippedFiles() > 0)
         {
+            if (reason.length() > 0)
+            {
+                reason.append("; "); //$NON-NLS-1$
+            }
             reason.append(search.getSkippedFiles()).append(" file(s) could not be read"); //$NON-NLS-1$
         }
         if (search.wasInterrupted())
