@@ -54,6 +54,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.AdoptedReferenceTargets;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.BslReferenceSearch;
+import com.ditrix.edt.mcp.server.utils.BslReferenceTargets;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.MethodReferenceValidator;
 import com.ditrix.edt.mcp.server.utils.Pagination;
@@ -256,6 +257,14 @@ public class MetadataReferenceService
     static String formatOutput(String objectFqn, ReferenceCollector collector)
     {
         String note = incompleteScanNote(objectFqn, collector.bslScanGap);
+        if (collector.bslTargetFailure != null)
+        {
+            String targetNote = "**Scan incomplete:** BSL targets for " + objectFqn //$NON-NLS-1$
+                + " could not be fully resolved (" + collector.bslTargetFailure //$NON-NLS-1$
+                + "). Known references are retained; retry after the project is ready " //$NON-NLS-1$
+                + "and inspect the EDT log."; //$NON-NLS-1$
+            note = note == null ? targetNote : note + "\n\n" + targetNote; //$NON-NLS-1$
+        }
         if (note == null && collector.bslScanIncompleteForReport)
         {
             note = genericIncompleteScanNote(objectFqn);
@@ -357,6 +366,8 @@ public class MetadataReferenceService
             sb.append(note).append("\n\n"); //$NON-NLS-1$
         }
 
+        sb.append(indexCoverageNote()).append("\n\n"); //$NON-NLS-1$
+
         if (totalCount == 0)
         {
             sb.append(emptyLine);
@@ -382,6 +393,15 @@ public class MetadataReferenceService
         appendBslModules(sb, bslModuleLines);
 
         return sb.toString();
+    }
+
+    /** A stable project snapshot and a successful void finder do not certify semantic coverage. */
+    static String indexCoverageNote()
+    {
+        return "**Index coverage:** BSL results reflect the available semantic index; a completed scan " //$NON-NLS-1$
+            + "does not prove that every usage was indexed. The count is of references found, " //$NON-NLS-1$
+            + "not a guarantee " //$NON-NLS-1$
+            + "of completeness. Verify known call sites before relying on absence."; //$NON-NLS-1$
     }
 
     /** Why adopted copies were omitted from the diagnostic scan's target set. */
@@ -731,6 +751,7 @@ public class MetadataReferenceService
         private boolean bslScanComplete = true;
         /** Search-scope evidence used only for the best-effort Markdown report. */
         private ScanGap bslScanGap;
+        private String bslTargetFailure;
         /**
          * Whether the Markdown report must say the BSL step was incomplete. It follows {@link
          * #bslScanComplete} except where the incompleteness provably cost nothing: a determined scope
@@ -749,6 +770,16 @@ public class MetadataReferenceService
         {
             bslScanComplete = false;
             bslScanIncompleteForReport = true;
+        }
+
+        /** Original targets have the same completeness requirements as adopted targets. */
+        void recordBaseTargetsOutcome(BslReferenceTargets.Resolution result)
+        {
+            if (!result.complete())
+            {
+                markBslScanIncomplete();
+                bslTargetFailure = result.failureReason();
+            }
         }
 
         /**
@@ -1213,27 +1244,9 @@ public class MetadataReferenceService
                 SearchDependenciesResult searchDependencies = searchScopeLookup.apply(sourceProject);
                 captureScanGap(searchDependencies);
 
-                // Collect target URIs (including produced types)
-                List<URI> targetURIs = new ArrayList<>();
-                targetURIs.add(EcoreUtil.getURI((EObject) target));
-
-                // Add produced types URIs for the base MdObject. Predefined items do not own produced
-                // types, but their adopted counterparts are resolved below through the adopted owner.
-                if (target instanceof MdObject)
-                {
-                    MdTypes producedTypes = MdClassUtil.getProducedTypes((MdObject) target);
-                    if (producedTypes != null)
-                    {
-                        for (EObject type : producedTypes.eContents())
-                        {
-                            TypeItem typeItem = getTypeItem(type);
-                            if (typeItem != null)
-                            {
-                                targetURIs.add(EcoreUtil.getURI(type));
-                            }
-                        }
-                    }
-                }
+                BslReferenceTargets.Resolution baseTargets = BslReferenceTargets.resolve(target);
+                List<URI> targetURIs = new ArrayList<>(baseTargets.targetURIs());
+                recordBaseTargetsOutcome(baseTargets);
 
                 AdoptedReferenceTargets.Resolution adoptedTargets =
                     AdoptedReferenceTargets.resolve(target, searchDependencies);

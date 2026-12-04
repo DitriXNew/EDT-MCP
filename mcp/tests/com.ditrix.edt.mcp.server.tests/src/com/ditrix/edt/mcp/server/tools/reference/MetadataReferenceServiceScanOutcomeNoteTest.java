@@ -37,7 +37,8 @@ public class MetadataReferenceServiceScanOutcomeNoteTest
         + "inspect every module (the code index or adopted copies in extensions were unavailable), so the "
         + "count above may be low. Retry once list_projects reports every project ready.";
     private static final String HEADER = "# References to CommonModule.Calc\n\n**Total references found:** 0\n\n";
-    private static final String NO_REFERENCES = "No references found.\n";
+    private static final String NO_REFERENCES = MetadataReferenceService.indexCoverageNote()
+        + "\n\nNo references found.\n"; //$NON-NLS-1$
 
     private static ReferenceCollector collector(IBmObject target)
     {

@@ -36,11 +36,13 @@ public class MetadataReferenceServiceScanGapWiringTest
     private static final String FQN = "CommonModule.Calc";
     private static final String EMPTY_REPORT_WITH_NOTE = "# References to CommonModule.Calc\n\n"
         + "**Total references found:** 0\n\n" + MetadataReferenceServiceScanGapTest.NOT_READY
-        + "\n\nNo references found.\n";
+        + "\n\n" + MetadataReferenceService.indexCoverageNote() //$NON-NLS-1$
+        + "\n\nNo references found.\n"; //$NON-NLS-1$
 
     private static IBmObject target()
     {
-        IBmObject target = mock(IBmObject.class);
+        IBmObject target = mock(IBmObject.class,
+            withSettings().extraInterfaces(org.eclipse.emf.ecore.InternalEObject.class));
         when(target.eClass()).thenReturn(EcorePackage.Literals.EOBJECT);
         return target;
     }
@@ -78,7 +80,8 @@ public class MetadataReferenceServiceScanGapWiringTest
 
         assertNull(collector.captureScanGap(
             MetadataReferenceServiceScanGapTest.snapshot(readiness, "TestConfiguration.tests")));
-        assertEquals("# References to CommonModule.Calc\n\n**Total references found:** 0\n\nNo references found.\n",
+        assertEquals("# References to CommonModule.Calc\n\n**Total references found:** 0\n\n" //$NON-NLS-1$
+            + MetadataReferenceService.indexCoverageNote() + "\n\nNo references found.\n", //$NON-NLS-1$
             MetadataReferenceService.formatOutput(FQN, collector));
     }
 
