@@ -54,6 +54,8 @@ import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
+import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 
@@ -933,8 +935,29 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      */
     private String runCallerSearch(String projectName, String modulePath, RequestArgs request)
     {
-        // Taken before the root resolution so a restart retry of the root is charged to the budget.
+        // Charge scope capture and any root retry to the same search budget.
         final long callStartedNanos = System.nanoTime();
+        try
+        {
+            // Capture the base before host dispatch/BM reads; inner catches must not discover it.
+            ProjectContext ctx = ProjectContext.of(projectName);
+            IProject base = ctx.exists() ? ExtensionOriginUtils.resolveBaseProject(ctx.project()) : null;
+            String baseName = base != null ? base.getName()
+                : ctx.exists() ? ExtensionOriginUtils.declaredBaseProjectName(ctx.project()) : null;
+            String settleProject = baseName == null || baseName.isEmpty() ? projectName : baseName;
+            return ProjectRestartEvidence.withReadScope(projectName, settleProject,
+                () -> runScopedCallerSearch(projectName, settleProject, modulePath, request, callStartedNanos));
+        }
+        catch (Exception e)
+        {
+            return callerSearchFailure(projectName, e);
+        }
+    }
+
+    /** The caller thread and every host slice share the same captured requested/base scope. */
+    private String runScopedCallerSearch(String projectName, String settleProject,
+        String modulePath, RequestArgs request, long callStartedNanos)
+    {
         try
         {
             ProjectContext ctx = ProjectContext.of(projectName);
@@ -948,7 +971,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             // pause and answer as every other read tool): it runs before the traversal budget
             // starts, but its time (pause, settle, second attempt) is charged to the same 45 s budget
             // through callStartedNanos. Null means resolved.
-            String rootFailure = ReadToolExecution.dispatchReadTool(projectName,
+            String rootFailure = ReadToolExecution.dispatchReadTool(projectName, settleProject,
                 "Error resolving call-hierarchy root", //$NON-NLS-1$
                 () -> ReadToolExecution.readOnHost(projectName, NAME, () -> {
                     resolveRoot(ctx.project(), modulePath, request.methodName, root);
@@ -987,14 +1010,17 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         }
         catch (Exception e)
         {
-            String reason = PlatformFailures.restartReason(e, projectName);
-            Refusals.log("Error finding transitive call hierarchy", e, reason); //$NON-NLS-1$
-            if (reason != null)
-            {
-                return ReadToolExecution.restartingError(projectName, e);
-            }
-            return ToolResult.error(e.getMessage()).toJson();
+            return callerSearchFailure(projectName, e);
         }
+    }
+
+    /** Called inside the search scope for slice failures, or with the known name for setup failures. */
+    private String callerSearchFailure(String projectName, Exception failure)
+    {
+        String reason = PlatformFailures.restartReason(failure, projectName);
+        Refusals.log("Error finding transitive call hierarchy", failure, reason); //$NON-NLS-1$
+        return reason != null ? ReadToolExecution.restartingError(projectName, failure)
+            : ToolResult.error(failure.getMessage()).toJson();
     }
 
     /**
@@ -1048,7 +1074,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
 
     private static java.util.function.Consumer<Runnable> transitiveExecutor(String projectName)
     {
-        var display = ReadToolExecution.workbenchExecutor();
+        var display = ProjectRestartEvidence.propagateReadScope(ReadToolExecution.workbenchExecutor());
         return work -> display.accept(() -> ReadToolExecution.readOnHost(projectName, NAME,
             () -> { work.run(); return null; }));
     }

@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -121,6 +122,24 @@ public final class ProjectRestartEvidence implements AutoCloseable
             }
             return reason;
         };
+    }
+
+    /** Runs with already captured requested/base names, without discovering EDT state inside the read. */
+    public static <T> T withReadScope(String requestedProject, String settleProject, Supplier<T> read)
+    {
+        return withReadEvidence(forRead(requestedProject, settleProject,
+            ProjectRestartEvidence::forProject), read);
+    }
+
+    /**
+     * Captures this read's evidence before crossing a host boundary. Each invocation installs it
+     * on the executing thread and restores that thread's previous scope, including on failure.
+     * A missing caller scope also masks an unrelated scope already present on the host thread.
+     */
+    public static Consumer<Runnable> propagateReadScope(Consumer<Runnable> host)
+    {
+        Function<String, String> evidence = READ_EVIDENCE.get();
+        return work -> host.accept(() -> withReadEvidence(evidence, () -> { work.run(); return null; }));
     }
 
     /** Binds captured evidence on the actual host thread, restoring any enclosing read on exit. */

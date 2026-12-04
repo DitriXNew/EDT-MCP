@@ -124,6 +124,37 @@ public class ProjectRestartEvidenceTest
     }
 
     @Test
+    public void propagatedScopesRestoreTheHostScopeAfterSuccessAndFailure()
+    {
+        var executor = ProjectRestartEvidence.withReadEvidence(name -> "caller event", //$NON-NLS-1$
+            () -> ProjectRestartEvidence.propagateReadScope(Runnable::run));
+        ProjectRestartEvidence.withReadEvidence(name -> "host event", () -> { //$NON-NLS-1$
+            executor.accept(() -> assertEquals("caller event", //$NON-NLS-1$
+                ProjectRestartEvidence.inReadScope(null, name -> null)));
+            assertEquals("host event", ProjectRestartEvidence.inReadScope(null, name -> null)); //$NON-NLS-1$
+            org.junit.Assert.assertThrows(IllegalStateException.class, () -> executor.accept(() -> {
+                assertEquals("caller event", ProjectRestartEvidence.inReadScope(null, name -> null)); //$NON-NLS-1$
+                throw new IllegalStateException();
+            }));
+            assertEquals("host event", ProjectRestartEvidence.inReadScope(null, name -> null)); //$NON-NLS-1$
+            return null;
+        });
+        assertNull(ProjectRestartEvidence.inReadScope(null, name -> null));
+    }
+
+    @Test
+    public void aMissingCapturedScopeMasksUnrelatedHostEvidenceAndRestoresIt()
+    {
+        var executor = ProjectRestartEvidence.propagateReadScope(Runnable::run);
+        ProjectRestartEvidence.withReadEvidence(name -> "unrelated host event", () -> { //$NON-NLS-1$
+            executor.accept(() -> assertNull(ProjectRestartEvidence.inReadScope(null, name -> null)));
+            assertEquals("unrelated host event", ProjectRestartEvidence.inReadScope(null, name -> null)); //$NON-NLS-1$
+            return null;
+        });
+        assertNull(ProjectRestartEvidence.inReadScope(null, name -> null));
+    }
+
+    @Test
     public void nonProjectAndNullStateEventsAreIgnored()
     {
         try (var journal = new ProjectRestartEvidence(now::get))

@@ -159,6 +159,7 @@ public final class BslCallTargetResolver
         catch (RuntimeException failure)
         {
             // Context restart and actual cancellation belong to the existing read-tool handler.
+            // Caller slices bind requested/base evidence; a candidate's owner must not widen it.
             if (Thread.currentThread().isInterrupted() || PlatformFailures.restartReason(failure, null) != null
                 || failure instanceof OperationCanceledException && !expired.getAsBoolean())
             {
