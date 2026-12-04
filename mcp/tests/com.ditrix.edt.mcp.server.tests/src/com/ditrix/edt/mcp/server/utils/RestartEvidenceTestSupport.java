@@ -5,6 +5,7 @@ package com.ditrix.edt.mcp.server.utils;
 import static org.junit.Assert.assertEquals;
 
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -21,12 +22,6 @@ import com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator;
 public final class RestartEvidenceTestSupport
 {
     private RestartEvidenceTestSupport() { }
-
-    /** Reads the journal for owner tests in the parent package without a live Activator. */
-    public static String evidence(ProjectRestartEvidence journal, String projectName)
-    {
-        return journal.evidence(projectName);
-    }
 
     public static ProjectContext context(String name)
     {
@@ -46,14 +41,18 @@ public final class RestartEvidenceTestSupport
         });
     }
 
-    /** Records listener identity and multiplicity, including registration racing with shutdown. */
+    /** Records listener identity and multiplicity, with scripted add/remove failures and hooks. */
     public static final class Orchestrator implements IServicesOrchestrator
     {
         private final List<IServiceContextLifecycleListener> added = new CopyOnWriteArrayList<>();
         private final List<IServiceContextLifecycleListener> removed = new CopyOnWriteArrayList<>();
         private final Runnable onAdd;
+        /** Each pending failure registers the listener and then throws, like a half-done add. */
+        public final AtomicInteger addFailures = new AtomicInteger();
         public final AtomicInteger removeFailures = new AtomicInteger();
         public final AtomicInteger removeAttempts = new AtomicInteger();
+        /** Runs at the start of every removal attempt, before a scripted failure. */
+        public volatile Runnable onRemove = () -> { };
 
         public Orchestrator() { this(() -> { }); }
 
@@ -64,12 +63,17 @@ public final class RestartEvidenceTestSupport
         {
             added.add(listener);
             onAdd.run();
+            if (addFailures.getAndUpdate(value -> Math.max(0, value - 1)) > 0)
+            {
+                throw new IllegalStateException("listener registration failed"); //$NON-NLS-1$
+            }
         }
 
         @Override
         public void removeListener(IServiceContextLifecycleListener listener)
         {
             removeAttempts.incrementAndGet();
+            onRemove.run();
             if (removeFailures.getAndUpdate(value -> Math.max(0, value - 1)) > 0)
             {
                 throw new IllegalStateException("listener removal failed"); //$NON-NLS-1$
@@ -83,7 +87,23 @@ public final class RestartEvidenceTestSupport
             return added.get(0);
         }
 
+        /** @return the most recently offered listener, when several adds were attempted */
+        public IServiceContextLifecycleListener lastListener() { return added.get(added.size() - 1); }
+
+        public int addAttempts() { return added.size(); }
+
+        public void assertNeverAdded() { assertEquals(List.of(), added); }
+
+        public void assertNotRemoved() { assertEquals(List.of(), removed); }
+
         public void assertRemovedOnce() { assertEquals(List.of(listener()), removed); }
+
+        /** Every listener ever offered, including by a failed add, was removed exactly once. */
+        public void assertEachRemovedOnce()
+        {
+            assertEquals(added.size(), removed.size());
+            assertEquals(Set.copyOf(added), Set.copyOf(removed));
+        }
 
         @Override
         public void startServices(ILifecycleContext context, IProgressMonitor monitor) { throw new AssertionError(); }

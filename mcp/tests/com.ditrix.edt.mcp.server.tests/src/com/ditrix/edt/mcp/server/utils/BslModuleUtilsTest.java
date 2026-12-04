@@ -1453,10 +1453,9 @@ public class BslModuleUtilsTest
             for (String eventProject : List.of("Base", "Ext")) //$NON-NLS-1$ //$NON-NLS-2$
             {
                 statuses.clear();
-                var orchestrator = new RestartEvidenceTestSupport.Orchestrator();
-                try (var journal = new ProjectRestartEvidence(orchestrator))
+                try (var journal = new ProjectRestartEvidence())
                 {
-                    orchestrator.listener().contextStateChanged(RestartEvidenceTestSupport.context(eventProject),
+                    journal.record(RestartEvidenceTestSupport.context(eventProject),
                         com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
                     ResourceSet resourceSet = mock(ResourceSet.class);
                     NullPointerException failure = new NullPointerException();

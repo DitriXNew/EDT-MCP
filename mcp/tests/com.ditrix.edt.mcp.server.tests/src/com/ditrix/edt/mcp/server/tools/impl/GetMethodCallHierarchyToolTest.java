@@ -922,17 +922,16 @@ public class GetMethodCallHierarchyToolTest
     @Test
     public void testPartialResultCatchPropagatesStacklessFailureOnlyWithProjectEvidence() throws Exception
     {
-        var orchestrator = new com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.Orchestrator();
         var pluginField = com.ditrix.edt.mcp.server.Activator.class.getDeclaredField("plugin"); //$NON-NLS-1$
         pluginField.setAccessible(true);
         Object savedPlugin = pluginField.get(null);
-        try (var journal = new com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence(orchestrator))
+        try (var journal = new com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence())
         {
             var activator = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.Activator.class);
             org.mockito.Mockito.when(activator.getProjectRestartEvidence()).thenReturn(journal);
             pluginField.set(null, activator);
             var context = com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.context("Base"); //$NON-NLS-1$
-            orchestrator.listener().contextStateChanged(context, com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
+            journal.record(context, com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
             NullPointerException failure = new NullPointerException();
             failure.setStackTrace(new StackTraceElement[0]);
             try

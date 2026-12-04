@@ -730,10 +730,9 @@ public class ReadToolExecutionTest
     {
         Refusals.setSink(logged::add);
         var now = new java.util.concurrent.atomic.AtomicLong(1_000L);
-        var orchestrator = new RestartEvidenceTestSupport.Orchestrator();
-        try (var journal = new ProjectRestartEvidence(orchestrator, now::get))
+        try (var journal = new ProjectRestartEvidence(now::get))
         {
-            orchestrator.listener().contextStateChanged(RestartEvidenceTestSupport.context("Base"), //$NON-NLS-1$
+            journal.record(RestartEvidenceTestSupport.context("Base"), //$NON-NLS-1$
                 com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
             now.addAndGet(5_000L);
             String firstEvidence = journal.evidence("Base"); //$NON-NLS-1$
@@ -785,12 +784,10 @@ public class ReadToolExecutionTest
     {
         Refusals.setSink(logged::add);
         var now = new java.util.concurrent.atomic.AtomicLong(1_000L);
-        var orchestrator = new RestartEvidenceTestSupport.Orchestrator();
-        try (var journal = new ProjectRestartEvidence(orchestrator, now::get))
+        try (var journal = new ProjectRestartEvidence(now::get))
         {
             var base = RestartEvidenceTestSupport.context("Base"); //$NON-NLS-1$
-            var listener = orchestrator.listener();
-            listener.contextStateChanged(base, com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
+            journal.record(base, com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
             now.addAndGet(5_000L);
             int[] attempts = {0};
             String result = ReadToolExecution.dispatchReadTool("Ext", "Base", //$NON-NLS-1$ //$NON-NLS-2$
@@ -804,7 +801,7 @@ public class ReadToolExecutionTest
                     throw failure;
                 }, e -> "mapped", Runnable::run, (name, budget) -> { //$NON-NLS-1$
                     now.addAndGet(budget);
-                    listener.contextStateChanged(base, com._1c.g5.v8.dt.lifecycle.ServiceState.STOPPED);
+                    journal.record(base, com._1c.g5.v8.dt.lifecycle.ServiceState.STOPPED);
                     return java.util.List.of();
                 }, () -> true, ms -> { now.addAndGet(ms); return true; }, () -> false, journal::evidence);
             assertEquals(2, attempts[0]);

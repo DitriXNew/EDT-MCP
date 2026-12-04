@@ -7,20 +7,14 @@
 package com.ditrix.edt.mcp.server;
 
 import java.util.Dictionary;
-import java.util.HashSet;
 import java.util.Hashtable;
-import java.util.List;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
-import org.osgi.framework.ServiceReference;
 import org.osgi.framework.ServiceRegistration;
-import org.osgi.util.tracker.ServiceTracker;
-import org.osgi.util.tracker.ServiceTrackerCustomizer;
 
 import com._1c.g5.v8.dt.bm.xtext.BmAwareResourceSetProvider;
 import com._1c.g5.v8.dt.core.event.IEventBroker;
@@ -55,7 +49,7 @@ import com.ditrix.edt.mcp.server.history.McpCallHistoryFileLog;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
 import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
-import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence.ListenerRegistration;
+import com.ditrix.edt.mcp.server.utils.RestartEvidenceSource;
 import com.ditrix.edt.mcp.server.utils.FormAttributeDeletion;
 import com.ditrix.edt.mcp.server.utils.Log;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe;
@@ -95,184 +89,8 @@ public class Activator extends AbstractUIPlugin
      */
     private final EdtServices services = new EdtServices();
 
-    /** Permanent event source, owned by this plugin lifetime. */
-    private final RestartEvidenceOwner restartEvidence = new RestartEvidenceOwner();
-
-    /** Owns one journal; failed listener/service releases stay owned across replacements and stop. */
-    static final class RestartEvidenceOwner implements AutoCloseable
-    {
-        private volatile ProjectRestartEvidence journal;
-        private ServiceTracker<IServicesOrchestrator, TrackedService> tracker;
-        private final Set<ProjectRestartEvidence> journals = new HashSet<>();
-        private final Set<TrackedService> serviceUses = new HashSet<>();
-        private boolean stopped;
-
-        /** @return the current journal without acquiring a lifecycle or tracker lock */
-        ProjectRestartEvidence current()
-        {
-            return journal;
-        }
-
-        /** Tracks late arrivals and replacements without adding service lookup to evidence reads. */
-        void start(BundleContext context)
-        {
-            ProjectRestartEvidence shared = start(() -> new ProjectRestartEvidence(null));
-            var created = new ServiceTracker<>(context, IServicesOrchestrator.class,
-                new ServiceTrackerCustomizer<IServicesOrchestrator, TrackedService>()
-                {
-                    @Override
-                    public TrackedService addingService(ServiceReference<IServicesOrchestrator> reference)
-                    {
-                        IServicesOrchestrator service;
-                        try
-                        {
-                            service = context.getService(reference);
-                        }
-                        catch (RuntimeException | Error e)
-                        {
-                            Log.warning("Could not obtain restart evidence service", e); //$NON-NLS-1$
-                            return null;
-                        }
-                        if (service == null) { return null; }
-                        var tracked = new TrackedService(context, reference, shared.attach(service));
-                        boolean retire;
-                        synchronized (RestartEvidenceOwner.this)
-                        {
-                            serviceUses.add(tracked);
-                            retire = stopped;
-                        }
-                        if (retire) { tracked.close(); }
-                        return tracked;
-                    }
-
-                    @Override
-                    public void modifiedService(ServiceReference<IServicesOrchestrator> reference,
-                        TrackedService tracked)
-                    {
-                        // Service property changes do not replace the listener's service instance.
-                    }
-
-                    @Override
-                    public void removedService(ServiceReference<IServicesOrchestrator> reference,
-                        TrackedService tracked)
-                    {
-                        tracked.close();
-                    }
-                });
-            created.open();
-            synchronized (this)
-            {
-                if (!stopped)
-                {
-                    tracker = created;
-                    return;
-                }
-            }
-            created.close();
-        }
-
-        /** Factory seam: registration can finish after stop, but its listener must then be removed. */
-        ProjectRestartEvidence start(Supplier<ProjectRestartEvidence> factory)
-        {
-            ProjectRestartEvidence created = factory.get();
-            synchronized (this)
-            {
-                // Keep cleanup ownership even after publication stops, including a late factory return.
-                journals.add(created);
-                if (!stopped)
-                {
-                    journal = created;
-                    return created;
-                }
-            }
-            created.close();
-            return created;
-        }
-
-        @Override
-        public void close()
-        {
-            ServiceTracker<IServicesOrchestrator, TrackedService> retiredTracker;
-            synchronized (this)
-            {
-                stopped = true;
-                journal = null;
-                retiredTracker = tracker;
-                tracker = null;
-            }
-            try
-            {
-                if (retiredTracker != null) { retiredTracker.close(); }
-            }
-            catch (RuntimeException | Error e)
-            {
-                Log.warning("Could not close restart evidence service tracker", e); //$NON-NLS-1$
-            }
-            finally
-            {
-                List<TrackedService> uses;
-                List<ProjectRestartEvidence> retired;
-                synchronized (this)
-                {
-                    uses = List.copyOf(serviceUses);
-                    retired = List.copyOf(journals);
-                }
-                uses.forEach(TrackedService::close);
-                retired.forEach(ProjectRestartEvidence::close);
-            }
-        }
-
-        /** Tracker callbacks cannot abort cleanup; failed service releases remain retryable. */
-        private final class TrackedService implements AutoCloseable
-        {
-            private final BundleContext context;
-            private final ServiceReference<IServicesOrchestrator> reference;
-            private final ListenerRegistration registration;
-            private boolean releasing;
-            private boolean released;
-
-            TrackedService(BundleContext context, ServiceReference<IServicesOrchestrator> reference,
-                ListenerRegistration registration)
-            {
-                this.context = context;
-                this.reference = reference;
-                this.registration = registration;
-            }
-
-            @Override
-            public void close()
-            {
-                registration.close();
-                synchronized (this)
-                {
-                    if (released || releasing) { return; }
-                    releasing = true;
-                }
-                boolean success = false;
-                try
-                {
-                    context.ungetService(reference);
-                    success = true;
-                }
-                catch (RuntimeException | Error e)
-                {
-                    Log.warning("Could not release restart evidence service; close will retry", e); //$NON-NLS-1$
-                }
-                finally
-                {
-                    synchronized (this)
-                    {
-                        releasing = false;
-                        released = success;
-                    }
-                    if (success)
-                    {
-                        synchronized (RestartEvidenceOwner.this) { serviceUses.remove(this); }
-                    }
-                }
-            }
-        }
-    }
+    /** Restart journal and its orchestrator listeners, owned by this plugin lifetime. */
+    private final RestartEvidenceSource restartEvidence = new RestartEvidenceSource();
 
     /**
      * Startup/shutdown orchestration (group service, tag filter, navigator
@@ -315,20 +133,23 @@ public class Activator extends AbstractUIPlugin
 
         // Initialize service trackers
         services.init(context);
-        restartEvidence.start(context);
 
-        // AFTER the trackers, never before: the bridge advertises the whole catalogue, and a
-        // consumer that reacts to the service appearing - an OSGi listener, a sibling bundle -
-        // would otherwise call tools whose EDT services (IBmModelManager, ICheckScheduler) are
-        // still null and get transient "service unavailable" failures. Visibility of the
-        // service has to mean the tools it advertises are usable.
-        publishBridge(context);
+        // A failed activation never reaches stop(), so the restart evidence source rolls itself
+        // back when any later step throws: its orchestrator listeners are not framework-managed.
+        restartEvidence.startThen(context, () -> {
+            // AFTER the trackers, never before: the bridge advertises the whole catalogue, and a
+            // consumer that reacts to the service appearing - an OSGi listener, a sibling bundle -
+            // would otherwise call tools whose EDT services (IBmModelManager, ICheckScheduler) are
+            // still null and get transient "service unavailable" failures. Visibility of the
+            // service has to mean the tools it advertises are usable.
+            publishBridge(context);
 
-        // Run startup orchestration (group service + UI integrations) in the
-        // same order as before.
-        orchestrator.start(headless);
+            // Run startup orchestration (group service + UI integrations) in the
+            // same order as before.
+            orchestrator.start(headless);
 
-        logInfo("EDT MCP Server plugin started"); //$NON-NLS-1$
+            logInfo("EDT MCP Server plugin started"); //$NON-NLS-1$
+        });
     }
 
     void startHeadlessCore(HeadlessLifetime lifetime)
@@ -336,13 +157,15 @@ public class Activator extends AbstractUIPlugin
         headlessLifetime.set(lifetime);
         mcpServer.registerTools();
         services.init(getBundle().getBundleContext(), false);
-        restartEvidence.start(getBundle().getBundleContext());
-        publishBridge(getBundle().getBundleContext());
-        orchestrator.start(true);
-        new McpCoreStartup(System::getenv).start();
+        // Same rollback as start(): a core that fails to start must not leave listeners behind.
+        restartEvidence.startThen(getBundle().getBundleContext(), () -> {
+            publishBridge(getBundle().getBundleContext());
+            orchestrator.start(true);
+            new McpCoreStartup(System::getenv).start();
+        });
     }
 
-    /** @return the journal, or null before platform services start */
+    /** @return the journal, or null before platform services start, after stop, or after a failed start */
     public ProjectRestartEvidence getProjectRestartEvidence()
     {
         return restartEvidence.current();
@@ -374,6 +197,25 @@ public class Activator extends AbstractUIPlugin
     @Override
     public void stop(BundleContext context) throws Exception
     {
+        // Any earlier teardown step may throw; the orchestrator listeners are removed regardless,
+        // and the original failure propagates because closing the source never throws.
+        restartEvidence.closeAfter(this::stopBeforeRestartEvidence);
+
+        // Close service trackers
+        services.dispose();
+
+        // Run shutdown orchestration (UI teardown + group service + update
+        // checker scheduler) in the same order as before.
+        orchestrator.stop(isHeadless());
+
+        logInfo("EDT MCP Server plugin stopped"); //$NON-NLS-1$
+        plugin = null; // NOSONAR Eclipse singleton/Activator init pattern; method cannot be static
+        super.stop(context);
+    }
+
+    /** The teardown steps that run, in this order, before the restart evidence source is closed. */
+    private void stopBeforeRestartEvidence()
+    {
         // Stop query admission before clearing the lease source. A racing HTTP call must
         // not mistake a shutting-down headless host for a windowed host with no lease.
         QueryValidationJobs.shutdownShared();
@@ -400,19 +242,6 @@ public class Activator extends AbstractUIPlugin
         McpCallHistoryFileLog.shutdown();
 
         com.ditrix.edt.mcp.server.utils.ListenerDisposables.disposeAll();
-
-        restartEvidence.close();
-
-        // Close service trackers
-        services.dispose();
-
-        // Run shutdown orchestration (UI teardown + group service + update
-        // checker scheduler) in the same order as before.
-        orchestrator.stop(isHeadless());
-
-        logInfo("EDT MCP Server plugin stopped"); //$NON-NLS-1$
-        plugin = null; // NOSONAR Eclipse singleton/Activator init pattern; method cannot be static
-        super.stop(context);
     }
 
     /**
