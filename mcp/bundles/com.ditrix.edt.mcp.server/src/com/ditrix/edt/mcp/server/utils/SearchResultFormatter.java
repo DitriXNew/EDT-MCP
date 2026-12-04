@@ -385,14 +385,20 @@ public final class SearchResultFormatter
     private static void appendFileMaskWarning(StringBuilder sb, ResourceTextSearch search, String terminator)
     {
         TextTemplateSearch templates = search.getTextTemplates();
-        if (templates != null && !templates.isComplete())
+        if (templates != null && !search.isComplete())
         {
             sb.append(WARNING_PREFIX).append("Text template search is INCOMPLETE: ") //$NON-NLS-1$
                 .append(templates.getOversizedFiles())
                 .append(" template(s) skipped by the 256 KiB/file limit; ") //$NON-NLS-1$
                 .append(templates.getBudgetSkippedFiles())
                 .append(" template(s) skipped by the 4 MiB total read limit. ") //$NON-NLS-1$
-                .append("Counts cover only files read; narrow fileMask/metadataType ") //$NON-NLS-1$
+                .append(search.getSkippedFiles())
+                .append(" file(s) could not be read or metadata-checked. "); //$NON-NLS-1$
+            if (search.wasInterrupted())
+            {
+                sb.append("The search was interrupted. "); //$NON-NLS-1$
+            }
+            sb.append("Counts cover only files read; narrow fileMask/metadataType ") //$NON-NLS-1$
                 .append("or use read_module_source.") //$NON-NLS-1$
                 .append(terminator);
         }

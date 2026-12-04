@@ -94,6 +94,31 @@ public class SearchInCodeToolTest
     }
 
     @Test
+    public void testCommonTemplatesRequiresOptInBeforeWorkspaceAccessInEveryMode()
+    {
+        for (String mode : java.util.List.of("full", "lines", "count", "files"))
+        {
+            for (String type : java.util.List.of("commonTemplates", "COMMONTEMPLATES"))
+            {
+                for (boolean explicitFalse : java.util.List.of(false, true))
+                {
+                    Map<String, String> params = new HashMap<>(Map.of("projectName", "P", "query", "x",
+                        "metadataType", type, "outputMode", mode));
+                    if (explicitFalse)
+                    {
+                        params.put("includeTextTemplates", "false");
+                    }
+                    String result = new SearchInCodeTool().execute(params);
+                    assertTrue(result, result.contains("metadataType='" + type + "'"));
+                    assertTrue(result, result.contains("Set includeTextTemplates=true"));
+                    assertTrue(result, result.contains("isRegex=false"));
+                    assertTrue(result, result.contains("\"success\":false"));
+                }
+            }
+        }
+    }
+
+    @Test
     public void testTemplateScopeAndRegexConstraintSurviveSchemaCompaction()
     {
         com.google.gson.JsonElement schema = com.google.gson.JsonParser
@@ -104,6 +129,7 @@ public class SearchInCodeToolTest
             .get("description").getAsString(); //$NON-NLS-1$
         assertTrue(compact, compact.contains("default: false")); //$NON-NLS-1$
         assertTrue(compact, compact.contains("requires isRegex=false")); //$NON-NLS-1$
+        assertTrue(compact, compact.contains("Required for metadataType=commonTemplates"));
         assertTrue(compact, compact.contains("256 KiB/template, 4 MiB total")); //$NON-NLS-1$
     }
 

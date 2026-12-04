@@ -9,7 +9,7 @@ Literal/regex full-text search across BSL modules. Matching is textual and NOT r
 | query | yes | string | Search string or regex pattern (required); matched literally unless isRegex=true |
 | caseSensitive | — | boolean | Case-sensitive search. Default: false |
 | isRegex | — | boolean | Treat query as a regular expression. Default: false |
-| includeTextTemplates | — | boolean | Include saved Template.txt text templates (default: false); requires isRegex=false. Limits: 256 KiB/template, 4 MiB total; skipped templates make results incomplete. |
+| includeTextTemplates | — | boolean | Include saved Template.txt text templates (default: false); requires isRegex=false. Required for metadataType=commonTemplates. Limits: 256 KiB/template, 4 MiB total; skipped templates make results incomplete. |
 | limit | — | integer | Max matches (full/lines) or file rows (files). Default: 100, max: 500 |
 | maxResults | — | integer | Deprecated alias for 'limit'. Default: 100, max: 500 |
 | offset | — | integer | Skip this many matched files in path order (files mode only, default: 0) |
@@ -34,13 +34,13 @@ Matching is **purely textual and NOT dialect-aware**. A query in one BSL languag
 - `query` (required) - search string or regex; matched literally unless `isRegex=true`.
 - `caseSensitive` - default `false`.
 - `isRegex` - treat `query` as a Java regular expression; default `false`. An invalid pattern returns an error.
-- `includeTextTemplates` - default `false` (BSL only). When true, also search `Templates/<Name>/Template.txt` and `CommonTemplates/<Name>/Template.txt`. Requires `isRegex=false`; the combination with regex is rejected for the whole call. Both `fileMask` and `metadataType` apply before template reads.
+- `includeTextTemplates` - default `false` (BSL only). When true, also search saved `Template.txt` files whose owner and TextDocument type are verified in project metadata. Orphan files and stale files of non-text templates are excluded without consuming the byte budget. Requires `isRegex=false`; the combination with regex is rejected for the whole call. Both `fileMask` and `metadataType` apply before metadata checks and template reads.
 - `limit` - maximum matches (`full`/`lines`) or file rows (`files`); default 100, clamped to 1–500. Ignored in `count` mode. Totals are independent of `limit` and `offset`.
 - `offset` - number of matched files to skip, in case-sensitive path order; default 0. Negative values act as 0. Used only in `files` mode.
 - `maxResults` - deprecated alias for `limit` (used only when `limit` is absent).
 - `contextLines` - lines before/after each BSL match; default 2, max 5 (`full` mode only). Templates always return a single snippet of at most 300 characters, without neighbouring lines.
 - `fileMask` - case-insensitive filter on the module path without `src/` (e.g. `CommonModules/Name/Module.bsl`). Without `*`/`?` it is a substring (`CommonModules`, `Documents/SalesOrder`). A `\` in the mask reads as `/` in both modes; a substring mask also matches its text as typed. With them it is a glob: `*` and `?` stay within one folder or file name, `**` crosses folders; a glob without `/` is matched against each name in the path (`*SalesOrder*`), one with `/` at its start or in the middle from the start of the path (`**/SalesOrder/ManagerModule.bsl`, `CommonModules/*`); a trailing `/` selects folders only; a matched folder selects everything under it. When the mask matches no module, the result says so instead of a bare zero.
-- `metadataType` - restrict to one family by folder prefix; more precise than `fileMask`. Allowed: documents, catalogs, commonModules, informationRegisters, accumulationRegisters, reports, dataProcessors, exchangePlans, businessProcesses, tasks, constants, commonCommands, commonForms, commonTemplates, webServices, httpServices, enums, chartsOfCharacteristicTypes, chartsOfAccounts, chartsOfCalculationTypes. An unknown value returns an error.
+- `metadataType` - restrict to one family by folder prefix; more precise than `fileMask`. Allowed: documents, catalogs, commonModules, informationRegisters, accumulationRegisters, reports, dataProcessors, exchangePlans, businessProcesses, tasks, constants, commonCommands, commonForms, commonTemplates, webServices, httpServices, enums, chartsOfCharacteristicTypes, chartsOfAccounts, chartsOfCalculationTypes. An unknown value returns an error. `commonTemplates` requires `includeTextTemplates=true`; omission or false returns an error with that hint.
 
 ## Output modes (`outputMode`)
 - `full` (default) - matches grouped by file with `contextLines` of context, capped at `limit`.
@@ -62,6 +62,7 @@ Matching is **purely textual and NOT dialect-aware**. A query in one BSL languag
 ## Text template limits and locations
 - Read at most 256 KiB per template and 4 MiB of template bytes per call, independently of BSL reads. Known oversized files are skipped without reading. A file that does not fit the remaining budget is skipped; smaller later files can still fit. Filters narrow the budget scope. Count/files modes and detail limits do not bypass these limits.
 - Every byte-limit skip is counted in an **INCOMPLETE** warning in every mode. Totals then cover only files read. An empty incomplete scan is not proof that the text is absent; narrow `fileMask`/`metadataType` or read a known path with `read_module_source`.
+- Decode strictly using the Unicode BOM when present, otherwise the workspace charset. Invalid bytes, an unavailable charset or failed metadata verification follow the read-failure path: the scan is **INCOMPLETE** in every mode. Already-read bytes still consume the budget.
 - Search every line to its end within the file limit, including long single-line HTML. Count one match per matching line. Details show the first occurrence's 1-based line and column (UTF-16 code units), and at most 300 characters around it. Long queries can extend beyond that snippet.
 - Template hits are marked `text template`; paths omit `src/` and work as `read_module_source.modulePath`. In `lines`, template rows are `path:line:column [text template]: snippet`. Opt-in `files` adds a `Source` column; counts remain numeric. BSL detail rows keep their existing format.
 

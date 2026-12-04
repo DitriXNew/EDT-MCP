@@ -11,6 +11,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -135,14 +137,20 @@ public final class ResourceTextSearch implements IResourceVisitor
     private int filesSelectedByMask;
     private String firstPathOfExtension;
     private TextTemplateSearch textTemplates;
+    private Predicate<String> templateValidator;
 
-    /** Creates the opt-in BSL + literal text-template scan; legacy constructors stay unchanged. */
+    /**
+     * Creates the opt-in BSL + literal text-template scan. The validator checks project metadata
+     * inside a read boundary, after filters and before disk reads. A failed check makes the scan incomplete.
+     */
     public static ResourceTextSearch withTextTemplates(Pattern pattern, String fileMask,
-        String folderPrefix, int maxResults, int contextLines, boolean collectDetails)
+        String folderPrefix, int maxResults, int contextLines, boolean collectDetails,
+        Predicate<String> templateValidator)
     {
         ResourceTextSearch search = new ResourceTextSearch(pattern, ".bsl", fileMask, folderPrefix, //$NON-NLS-1$
             maxResults, contextLines, collectDetails);
         search.textTemplates = new TextTemplateSearch();
+        search.templateValidator = Objects.requireNonNull(templateValidator);
         return search;
     }
 
@@ -260,6 +268,10 @@ public final class ResourceTextSearch implements IResourceVisitor
 
         try
         {
+            if (template && !templateValidator.test(displayPath))
+            {
+                return false; // Not a TextDocument in this owner's metadata: consume no read budget.
+            }
             searchInFile((IFile)resource, displayPath, template);
         }
         catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
@@ -350,7 +362,7 @@ public final class ResourceTextSearch implements IResourceVisitor
         return collectedMatches;
     }
 
-    /** @return the number of files skipped because they could not be read */
+    /** @return the number of files skipped because reading or template metadata verification failed */
     public int getSkippedFiles()
     {
         return skippedFiles;

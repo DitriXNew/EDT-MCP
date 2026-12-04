@@ -10,12 +10,16 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.List;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.runtime.CoreException;
+
+import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
+import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 
 /** Per-invocation bounded disk reader for saved text templates, independent of BSL reads. */
 public final class TextTemplateSearch
@@ -28,14 +32,59 @@ public final class TextTemplateSearch
     private int oversizedFiles;
     private int budgetSkippedFiles;
 
-    /** @return whether the src-relative path names a common or object text template */
+    /** @return whether the src-relative path is a candidate; metadata must still be checked */
     public static boolean isTemplate(String path)
     {
-        String[] parts = path.split("/"); //$NON-NLS-1$
+        String[] parts = path.split("/", -1); //$NON-NLS-1$
         int count = parts.length;
-        return count >= 3 && "Template.txt".equals(parts[count - 1]) //$NON-NLS-1$
+        return (count == 3 || count == 5) && "Template.txt".equals(parts[count - 1]) //$NON-NLS-1$
             && ((count == 3 && "CommonTemplates".equals(parts[0])) //$NON-NLS-1$
-                || (count >= 5 && "Templates".equals(parts[count - 3]))); //$NON-NLS-1$
+                || (count == 5 && "Templates".equals(parts[2]) //$NON-NLS-1$
+                    && MetadataTypeUtils.getTypeByDirectoryName(parts[0]) != null));
+    }
+
+    /** Checks metadata in the shared BM read boundary; no model object escapes and no readiness wait is added. */
+    public static boolean isTextTemplate(ProjectContext context, String path)
+    {
+        return ReadToolExecution.readOnHost(context.project(), "Check text template metadata", () -> { //$NON-NLS-1$
+            var root = context.resolveMetadataRootInTransaction();
+            if (!root.ok())
+            {
+                throw new IllegalStateException(root.errorJson());
+            }
+            return isTextTemplate(root.scope(), path);
+        });
+    }
+
+    /** Resolves only canonical saved paths, by programmatic Name, inside the caller's read boundary. */
+    static boolean isTextTemplate(MetadataScope scope, String path)
+    {
+        if (!isTemplate(path))
+        {
+            return false;
+        }
+        if (scope == null || scope.externalRootUnavailable()
+            || (!scope.isExternalObjects() && scope.configuration() == null))
+        {
+            throw new IllegalStateException("Template metadata root is unavailable"); //$NON-NLS-1$
+        }
+        String[] parts = path.split("/"); //$NON-NLS-1$
+        String fqn = MetadataTypeUtils.getTypeByDirectoryName(parts[0]) + '.' + parts[1];
+        if (parts.length == 5)
+        {
+            fqn += ".Template." + parts[3]; //$NON-NLS-1$
+        }
+        var node = MetadataNodeResolver.resolveExisting(scope, fqn);
+        if (node == null || !(node.object instanceof BasicTemplate template))
+        {
+            return false;
+        }
+        if (template.eIsProxy() || template.getTemplateType() == null)
+        {
+            throw new IllegalStateException("Template metadata is not loaded: " + path); //$NON-NLS-1$
+        }
+        return template.getTemplateType() == TemplateType.TEXT_DOCUMENT
+            && fqn.equals(MetadataNodeResolver.addressOf(template));
     }
 
     /**
@@ -88,14 +137,8 @@ public final class TextTemplateSearch
                 return null;
             }
             buffer.flip();
-            Charset charset = StandardCharsets.UTF_8;
-            boolean bom = buffer.remaining() >= 3 && buffer.get(0) == (byte)0xef
-                && buffer.get(1) == (byte)0xbb && buffer.get(2) == (byte)0xbf;
-            if (bom)
-            {
-                buffer.position(3);
-            }
-            else
+            Charset charset = bomCharset(buffer);
+            if (charset == null)
             {
                 try
                 {
@@ -103,12 +146,39 @@ public final class TextTemplateSearch
                 }
                 catch (CoreException e)
                 {
-                    // EDT text exports are UTF-8 when no workspace charset is available.
-                    charset = StandardCharsets.UTF_8;
+                    throw new IOException("Cannot determine text template charset", e); //$NON-NLS-1$
                 }
             }
-            return charset.decode(buffer).toString().lines().toList();
+            return charset.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(buffer).toString().lines().toList();
         }
+    }
+
+    /** A Unicode BOM determines the encoding and is not part of the searchable text or its columns. */
+    private static Charset bomCharset(ByteBuffer buffer)
+    {
+        int length = buffer.remaining();
+        if (length >= 4 && (buffer.getInt(0) == 0x0000feff || buffer.getInt(0) == 0xfffe0000))
+        {
+            Charset charset = Charset.forName(buffer.getInt(0) == 0x0000feff
+                ? "UTF-32BE" : "UTF-32LE"); //$NON-NLS-1$ //$NON-NLS-2$
+            buffer.position(4);
+            return charset;
+        }
+        if (length >= 3 && buffer.get(0) == (byte)0xef
+            && buffer.get(1) == (byte)0xbb && buffer.get(2) == (byte)0xbf)
+        {
+            buffer.position(3);
+            return StandardCharsets.UTF_8;
+        }
+        if (length >= 2 && (buffer.getShort(0) == (short)0xfeff || buffer.getShort(0) == (short)0xfffe))
+        {
+            Charset charset = buffer.getShort(0) == (short)0xfeff
+                ? StandardCharsets.UTF_16BE : StandardCharsets.UTF_16LE;
+            buffer.position(2);
+            return charset;
+        }
+        return null;
     }
 
     /** @return a bounded window around the first occurrence, with no added context lines */

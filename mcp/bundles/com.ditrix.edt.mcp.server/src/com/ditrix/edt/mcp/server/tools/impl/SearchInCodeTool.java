@@ -26,6 +26,7 @@ import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ResourceTextSearch;
 import com.ditrix.edt.mcp.server.utils.SearchResultFormatter;
+import com.ditrix.edt.mcp.server.utils.TextTemplateSearch;
 
 /**
  * Full-text search across BSL modules, with optional bounded literal text-template search.
@@ -85,6 +86,7 @@ public class SearchInCodeTool implements IMcpTool
                 "Treat query as a regular expression. Default: false") //$NON-NLS-1$
             .booleanProperty(KEY_TEXT_TEMPLATES,
                 "Include saved Template.txt text templates (default: false); requires isRegex=false. " //$NON-NLS-1$
+                + "Required for metadataType=commonTemplates. " //$NON-NLS-1$
                 + "Limits: 256 KiB/template, 4 MiB total; skipped templates make results incomplete.") //$NON-NLS-1$
             .integerProperty("limit", //$NON-NLS-1$
                 "Max matches (full/lines) or file rows (files). Default: 100, max: 500") //$NON-NLS-1$
@@ -163,6 +165,12 @@ public class SearchInCodeTool implements IMcpTool
                 "includeTextTemplates=true requires literal search: set isRegex=false, " //$NON-NLS-1$
                 + "or set includeTextTemplates=false to search BSL with a regex.").toJson(); //$NON-NLS-1$
         }
+        if (!includeTextTemplates && "commonTemplates".equalsIgnoreCase(metadataType)) //$NON-NLS-1$
+        {
+            return ToolResult.error("metadataType='" + metadataType //$NON-NLS-1$
+                + "' requires includeTextTemplates=true. Set includeTextTemplates=true " //$NON-NLS-1$
+                + "and isRegex=false to search saved TextDocument templates.").toJson(); //$NON-NLS-1$
+        }
 
         // Normalize output mode
         if (outputMode == null || outputMode.isEmpty())
@@ -229,7 +237,7 @@ public class SearchInCodeTool implements IMcpTool
         boolean collectDetails = MODE_FULL.equals(outputMode) || SearchResultFormatter.MODE_LINES.equals(outputMode);
         ResourceTextSearch search = includeTextTemplates
             ? ResourceTextSearch.withTextTemplates(pattern, fileMask, metadataFolderPrefix,
-                maxResults, contextLines, collectDetails)
+                maxResults, contextLines, collectDetails, path -> TextTemplateSearch.isTextTemplate(ctx, path))
             : new ResourceTextSearch(pattern, ".bsl", fileMask, //$NON-NLS-1$
                 metadataFolderPrefix, maxResults, contextLines, collectDetails);
 

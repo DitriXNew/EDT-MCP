@@ -9,11 +9,13 @@ package com.ditrix.edt.mcp.server.utils;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -21,9 +23,15 @@ import java.util.regex.Pattern;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.Status;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 
 /** Bounded real disk reads and production resource scanning/rendering without a live workspace. */
 public class TextTemplateSearchTest
@@ -36,8 +44,13 @@ public class TextTemplateSearchTest
 
     private IFile file(String displayPath, String text) throws Exception
     {
+        return file(displayPath, text.getBytes(StandardCharsets.UTF_8), "UTF-8"); //$NON-NLS-1$
+    }
+
+    private IFile file(String displayPath, byte[] bytes, String charset) throws Exception
+    {
         Path disk = temporary.newFile().toPath();
-        Files.writeString(disk, text, StandardCharsets.UTF_8);
+        Files.write(disk, bytes);
         return (IFile)Proxy.newProxyInstance(IFile.class.getClassLoader(), new Class<?>[] { IFile.class },
             (proxy, method, args) -> {
                 switch (method.getName())
@@ -51,7 +64,11 @@ public class TextTemplateSearchTest
                     case "getProjectRelativePath": //$NON-NLS-1$
                         return new org.eclipse.core.runtime.Path("src/" + displayPath); //$NON-NLS-1$
                     case "getCharset": //$NON-NLS-1$
-                        return "UTF-8"; //$NON-NLS-1$
+                        if (charset == null)
+                        {
+                            throw new CoreException(Status.error("Charset unavailable")); //$NON-NLS-1$
+                        }
+                        return charset;
                     case "getContents": //$NON-NLS-1$
                         return new ByteArrayInputStream(Files.readAllBytes(disk));
                     default:
@@ -65,7 +82,9 @@ public class TextTemplateSearchTest
     {
         Pattern pattern = Pattern.compile(Pattern.quote(query), sensitive ? 0
             : Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS);
-        ResourceTextSearch search = ResourceTextSearch.withTextTemplates(pattern, mask, prefix, limit, 5, details);
+        // Reader/rendering tests supply known eligibility; separate metadata tests use the real resolver.
+        ResourceTextSearch search = ResourceTextSearch.withTextTemplates(pattern, mask, prefix,
+            limit, 5, details, path -> true);
         for (IFile file : files)
         {
             search.visit(file);
@@ -88,6 +107,257 @@ public class TextTemplateSearchTest
         assertFalse(TextTemplateSearch.isTemplate("Reports/X/Templates/T/Other/Template.txt")); //$NON-NLS-1$
         assertFalse(TextTemplateSearch.isTemplate("CommonTemplates/T/Other/Template.txt")); //$NON-NLS-1$
         assertFalse(TextTemplateSearch.isTemplate("Reports/X/Templates/T/Template.dcs")); //$NON-NLS-1$
+        assertFalse(TextTemplateSearch.isTemplate("Arbitrary/X/Templates/T/Template.txt")); //$NON-NLS-1$
+        assertFalse(TextTemplateSearch.isTemplate("Reports/X/Forms/F/Templates/T/Template.txt")); //$NON-NLS-1$
+    }
+
+    private Configuration metadata()
+    {
+        var factory = MdClassFactory.eINSTANCE;
+        var config = factory.createConfiguration();
+        var report = factory.createReport();
+        report.setName("Отчет"); //$NON-NLS-1$
+        report.getSynonym().put("en", "Report alias"); //$NON-NLS-1$ //$NON-NLS-2$
+        config.getReports().add(report);
+        var template = factory.createTemplate();
+        template.setName("Запрос"); //$NON-NLS-1$
+        template.getSynonym().put("en", "Template alias"); //$NON-NLS-1$ //$NON-NLS-2$
+        template.setTemplateType(TemplateType.TEXT_DOCUMENT);
+        report.getTemplates().add(template);
+        var common = factory.createCommonTemplate();
+        common.setName("Query"); //$NON-NLS-1$
+        common.setTemplateType(TemplateType.TEXT_DOCUMENT);
+        config.getCommonTemplates().add(common);
+        var processor = factory.createDataProcessor();
+        processor.setName("Processor"); //$NON-NLS-1$
+        config.getDataProcessors().add(processor);
+        var nested = factory.createTemplate();
+        nested.setName("Text"); //$NON-NLS-1$
+        nested.setTemplateType(TemplateType.TEXT_DOCUMENT);
+        processor.getTemplates().add(nested);
+        return config;
+    }
+
+    @Test
+    public void testMetadataRequiresTextDocumentAndExactOwnerNames()
+    {
+        Configuration config = metadata();
+        MetadataScope scope = MetadataScope.ofConfiguration(config);
+        assertTrue(TextTemplateSearch.isTextTemplate(scope, REPORT));
+        assertTrue(TextTemplateSearch.isTextTemplate(scope, COMMON));
+        assertTrue(TextTemplateSearch.isTextTemplate(scope, "DataProcessors/Processor/Templates/Text/Template.txt"));
+        for (String path : List.of("Reports/Missing/Templates/Запрос/Template.txt",
+            "Reports/Отчет/Templates/Orphan/Template.txt", "Reports/Report alias/Templates/Запрос/Template.txt",
+            "Reports/Отчет/Templates/Template alias/Template.txt", "Reports/отчет/Templates/Запрос/Template.txt",
+            "DataProcessors/Отчет/Templates/Запрос/Template.txt", "CommonTemplates/Missing/Template.txt",
+            "Arbitrary/Отчет/Templates/Запрос/Template.txt"))
+        {
+            assertFalse(path, TextTemplateSearch.isTextTemplate(scope, path));
+        }
+        config.getReports().get(0).getTemplates().get(0).setTemplateType(TemplateType.SPREADSHEET_DOCUMENT);
+        config.getCommonTemplates().get(0).setTemplateType(TemplateType.HTML_DOCUMENT);
+        assertFalse(TextTemplateSearch.isTextTemplate(scope, REPORT));
+        assertFalse(TextTemplateSearch.isTextTemplate(scope, COMMON));
+    }
+
+    @Test
+    public void testOrphanAndNonTextFilesCannotMatchOrConsumeBudget() throws Exception
+    {
+        Configuration config = metadata();
+        config.getCommonTemplates().get(0).setTemplateType(TemplateType.DATA_COMPOSITION_SCHEMA);
+        MetadataScope scope = MetadataScope.ofConfiguration(config);
+        ResourceTextSearch search = ResourceTextSearch.withTextTemplates(Pattern.compile("needle"),
+            null, null, 10, 0, true, path -> TextTemplateSearch.isTextTemplate(scope, path));
+        search.visit(file(COMMON, "needle".repeat(50_000)));
+        search.visit(file("Reports/Отчет/Templates/Orphan/Template.txt", "needle".repeat(50_000)));
+        search.visit(file("Reports/Gone/Templates/Запрос/Template.txt", "needle"));
+        search.visit(file("Arbitrary/Отчет/Templates/Запрос/Template.txt", "needle"));
+        search.visit(file(REPORT, "needle"));
+        assertEquals(List.of(REPORT), List.copyOf(search.getMatchCountByFile().keySet()));
+        assertEquals(6, search.getTextTemplates().getBytesRead());
+        assertEquals(0, search.getTextTemplates().getOversizedFiles());
+        assertEquals(0, search.getTextTemplates().getBudgetSkippedFiles());
+        assertEquals(0, search.getSkippedFiles());
+        assertTrue(search.isComplete());
+    }
+
+    @Test
+    public void testUnavailableMetadataIsIncompleteInEveryModeBeforeAnyRead() throws Exception
+    {
+        ResourceTextSearch search = ResourceTextSearch.withTextTemplates(Pattern.compile("needle"),
+            null, null, 10, 0, true, path -> TextTemplateSearch.isTextTemplate((MetadataScope)null, path));
+        search.visit(file(REPORT, "needle"));
+        assertEquals(1, search.getSkippedFiles());
+        assertEquals(0, search.getTextTemplates().getBytesRead());
+        assertEquals(0, search.getTotalMatches());
+        assertIncomplete(search);
+    }
+
+    @Test
+    public void testProjectEligibilityUsesSharedReadBoundaryWithoutWorkspaceOrWaits() throws Exception
+    {
+        var project = org.mockito.Mockito.mock(org.eclipse.core.resources.IProject.class);
+        org.mockito.Mockito.when(project.exists()).thenReturn(true);
+        var constructor = ProjectContext.class.getDeclaredConstructor(String.class,
+            org.eclipse.core.resources.IProject.class);
+        constructor.setAccessible(true);
+        ProjectContext context = constructor.newInstance("P", project);
+        var pluginField = com.ditrix.edt.mcp.server.Activator.class.getDeclaredField("plugin");
+        pluginField.setAccessible(true);
+        Object savedPlugin = pluginField.get(null);
+        var plugin = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.Activator.class);
+        var manager = org.mockito.Mockito.mock(com._1c.g5.v8.dt.core.platform.IBmModelManager.class);
+        var model = org.mockito.Mockito.mock(com._1c.g5.v8.bm.integration.IBmModel.class);
+        var provider = org.mockito.Mockito.mock(com._1c.g5.v8.dt.core.platform.IConfigurationProvider.class);
+        org.mockito.Mockito.when(plugin.getBmModelManager()).thenReturn(manager);
+        org.mockito.Mockito.when(plugin.getConfigurationProvider()).thenReturn(provider);
+        org.mockito.Mockito.when(manager.getModel(project)).thenReturn(model);
+        int[] depth = {0};
+        int[] reads = {0};
+        Configuration config = metadata();
+        org.mockito.Mockito.when(provider.getConfiguration(project)).thenAnswer(invocation -> {
+            assertEquals(1, depth[0]);
+            return config;
+        });
+        org.mockito.Mockito.when(model.executeReadonlyTask(org.mockito.ArgumentMatchers.any()))
+            .thenAnswer(invocation -> {
+                reads[0]++;
+                depth[0]++;
+                try
+                {
+                    com._1c.g5.v8.bm.integration.IBmTask<?> task = invocation.getArgument(0);
+                    Object result = task.execute(null, null);
+                    ReadBoundaryAssertions.assertNoLiveBmValue(result);
+                    return result;
+                }
+                finally
+                {
+                    depth[0]--;
+                }
+            });
+        pluginField.set(null, plugin);
+        try
+        {
+            assertTrue(TextTemplateSearch.isTextTemplate(context, REPORT));
+            assertEquals(1, reads[0]);
+            assertEquals(0, depth[0]);
+            org.mockito.Mockito.doReturn(null).when(provider).getConfiguration(project);
+            assertThrows(IllegalStateException.class, () -> TextTemplateSearch.isTextTemplate(context, REPORT));
+            org.mockito.Mockito.when(manager.getModel(project)).thenReturn(null);
+            assertThrows(RuntimeException.class, () -> TextTemplateSearch.isTextTemplate(context, REPORT));
+        }
+        finally
+        {
+            pluginField.set(null, savedPlugin);
+        }
+    }
+
+    @Test
+    public void testFiltersAvoidMetadataChecksAndFailuresDoNotHideLaterMatches() throws Exception
+    {
+        int[] checked = {0};
+        ResourceTextSearch search = ResourceTextSearch.withTextTemplates(Pattern.compile("needle"),
+            "**/Template.txt", "Reports/", 10, 0, true, path -> {
+                checked[0]++;
+                if (path.equals(REPORT))
+                {
+                    throw new IllegalStateException("Metadata read failed");
+                }
+                return true;
+            });
+        search.visit(file(COMMON, "needle"));
+        search.visit(file("Reports/R/Templates/T/notes.txt", "needle"));
+        assertEquals(0, checked[0]);
+        search.visit(file(REPORT, "needle"));
+        search.visit(file("Reports/R/Templates/T/Template.txt", "needle"));
+        assertEquals(2, checked[0]);
+        assertEquals(1, search.getTotalMatches());
+        assertEquals(6, search.getTextTemplates().getBytesRead());
+        assertEquals(1, search.getSkippedFiles());
+        assertIncomplete(search);
+    }
+
+    private void assertIncomplete(ResourceTextSearch search)
+    {
+        assertFalse(search.isComplete());
+        for (String mode : List.of("full", "lines", "files", "count"))
+        {
+            String text = render(mode, search);
+            assertTrue(text, text.contains("INCOMPLETE"));
+            assertFalse(text, text.contains("No matches found."));
+            String capped = SearchResultFormatter.forCode().format(mode, "q".repeat(30_000), search, 1, 0);
+            assertTrue(capped, capped.contains("INCOMPLETE"));
+            assertTrue(capped.length() < OutputSizeGuard.MAX_CONTENT_CHARS);
+        }
+    }
+
+    @Test
+    public void testMalformedBytesNeverFabricateMatchesAndStillConsumeBudget() throws Exception
+    {
+        for (byte[] bytes : List.of(new byte[] {'a', (byte)0xc3, 0x28},
+            new byte[] {(byte)0xef, (byte)0xbb, (byte)0xbf, (byte)0xc3},
+            new byte[] {(byte)0xff, (byte)0xfe, 0x00, (byte)0xd8}))
+        {
+            ResourceTextSearch search = scan("\ufffd", true, null, null, 10, true,
+                file(REPORT, bytes, "UTF-8"));
+            assertEquals(0, search.getTotalMatches());
+            assertEquals(bytes.length, search.getTextTemplates().getBytesRead());
+            assertEquals(1, search.getSkippedFiles());
+            assertIncomplete(search);
+        }
+    }
+
+    @Test
+    public void testBomEncodingsOverrideWorkspaceCharsetAndKeepColumnOne() throws Exception
+    {
+        for (String encoding : List.of("UTF-8", "UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE"))
+        {
+            byte[] bytes = "\ufeffneedle\nВЫБРАТЬ".getBytes(Charset.forName(encoding));
+            ResourceTextSearch search = scan("needle", true, null, null, 10, true,
+                file(REPORT, bytes, "ISO-8859-1"));
+            assertTrue(encoding, search.isComplete());
+            assertEquals(encoding, 1, search.getTotalMatches());
+            assertEquals(encoding, 1, search.getMatchesByFile().get(REPORT).get(0).getColumn());
+            assertEquals(encoding, bytes.length, search.getTextTemplates().getBytesRead());
+        }
+        byte[] bytes = "needle ВЫБРАТЬ".getBytes(Charset.forName("windows-1251"));
+        assertEquals(1, scan("ВЫБРАТЬ", true, null, null, 10, true,
+            file(REPORT, bytes, "windows-1251")).getTotalMatches());
+    }
+
+    @Test
+    public void testUnavailableOrInvalidCharsetCannotSilentlyFallBack() throws Exception
+    {
+        for (String charset : new String[] {null, "not-a-charset", "US-ASCII"})
+        {
+            ResourceTextSearch search = scan("needle", true, null, null, 10, true,
+                file(REPORT, "needle я".getBytes(StandardCharsets.UTF_8), charset));
+            assertEquals(0, search.getTotalMatches());
+            assertEquals(1, search.getSkippedFiles());
+            assertIncomplete(search);
+        }
+    }
+
+    @Test
+    public void testUnreadableFileAndInterruptedScanCannotClaimCompleteCounts() throws Exception
+    {
+        IFile missing = file(REPORT, "needle");
+        Files.move(missing.getLocation().toFile().toPath(), temporary.newFolder().toPath().resolve("moved.txt"));
+        ResourceTextSearch search = scan("needle", true, null, null, 10, true, missing);
+        assertIncomplete(search);
+        ResourceTextSearch interrupted = scan("needle", true, null, null, 10, true);
+        IFile file = file(REPORT, "needle");
+        Thread.currentThread().interrupt();
+        try
+        {
+            interrupted.visit(file);
+            assertTrue(interrupted.wasInterrupted());
+            assertIncomplete(interrupted);
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
     }
 
     @Test
