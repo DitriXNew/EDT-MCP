@@ -959,7 +959,7 @@ def _replace1094(module_path, source, method):
         "overwrite": True,
     })
     assert_ok(written, "seed " + module_path)
-    actual = read_disk("src/" + module_path)
+    actual = read_disk("src/" + module_path).removeprefix("\ufeff")
     assert actual == source, "seed bytes differ for %s: %r" % (module_path, actual)
     wait_for_project_ready()
     deadline = time.time() + 30
