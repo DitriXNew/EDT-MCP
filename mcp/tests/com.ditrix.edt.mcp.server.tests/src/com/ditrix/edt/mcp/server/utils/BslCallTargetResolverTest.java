@@ -129,12 +129,24 @@ public class BslCallTargetResolverTest
     }
 
     @Test
-    public void variableSpellingCannotIdentifyEitherModuleKind()
+    public void unresolvedOnePartReceiversExcludeManagerButDoNotIdentifyObjectModule()
     {
-        var call = variableCall("QueryOrder", "Probe1094");
-        var resolved = unavailable.resolve(call, () -> false);
-        assertEquals(UNRESOLVED, resolved.match(target(OBJECT), false));
+        for (String receiver : List.of("DocObject", "Объект", "QueryOrder", "Documents", "Документы"))
+        {
+            var resolved = unavailable.resolve(variableCall(receiver, "Probe1094"), () -> false);
+            assertEquals(receiver, UNRESOLVED, resolved.match(target(OBJECT), false));
+            assertEquals(receiver, NO_MATCH, resolved.match(target(MANAGER), false));
+            assertEquals(receiver, NO_MATCH,
+                resolved.match(target("Catalogs/QueryOrder/ManagerModule.bsl"), false));
+        }
+    }
+
+    @Test
+    public void unresolvedNestedReceiversStillLeaveManagerCompletenessUnknown()
+    {
+        var resolved = unavailable.resolve(managerCall("Unknown", "QueryOrder", "Probe1094"), () -> false);
         assertEquals(UNRESOLVED, resolved.match(target(MANAGER), false));
+        assertEquals(UNRESOLVED, resolved.match(target(OBJECT), false));
     }
 
     @Test

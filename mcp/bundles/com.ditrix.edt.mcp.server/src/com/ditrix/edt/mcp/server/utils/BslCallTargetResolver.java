@@ -410,6 +410,15 @@ public final class BslCallTargetResolver
         }
     }
 
+    /**
+     * Classifies only receiver shapes whose module kind is known without type inference.
+     * A one-part receiver (a variable or common-module qualifier) cannot address a metadata
+     * manager's exported method: that call requires Collection.Owner.Method(). If EDT returns
+     * no source identity for such a receiver, it is a negative for a ManagerModule target,
+     * but remains unresolved for an ObjectModule target. This does not infer an object type
+     * from a variable's spelling or manufacture an object caller. Semantic identities are
+     * compared before this fallback, including any manager identity supplied by EDT.
+     */
     private static Match fallback(DynamicFeatureAccess access, Target target)
     {
         String[] path = target.modulePath().split("/"); //$NON-NLS-1$
@@ -433,7 +442,12 @@ public final class BslCallTargetResolver
         {
             return Match.MATCH;
         }
-        // A variable's spelling never identifies an ObjectModule or a manager.
+        if (path.length == 3 && "ManagerModule.bsl".equalsIgnoreCase(path[2]) //$NON-NLS-1$
+            && access.getSource() instanceof StaticFeatureAccess)
+        {
+            return Match.NO_MATCH;
+        }
+        // A variable's spelling never identifies an ObjectModule.
         return Match.UNRESOLVED;
     }
 

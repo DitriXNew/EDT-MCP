@@ -96,6 +96,57 @@ public class GetMethodCallHierarchyResolutionTest
     }
 
     @Test
+    public void singleHopVariableGapsAreSpecificToObjectTargets() throws Exception
+    {
+        for (String receiver : List.of("DocObject", "Объект"))
+        {
+            Module module = moduleWithCall(variableCall(receiver, NAME));
+            var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
+            for (String path : List.of(MANAGER, OBJECT))
+            {
+                var search = construct("CallerSearch", identity(path), 100);
+                List<Object> found = new ArrayList<>();
+                assertEquals(0, invoke(tool, "scanCandidateInvocations", module, search, false, CALLER, found));
+                assertTrue(found.isEmpty());
+                int gaps = path.equals(OBJECT) ? 1 : 0;
+                assertEquals(gaps, field(search, "unresolved"));
+                String output = (String)invoke(tool, "formatCallersOutput", path, NAME, found, 0, gaps);
+                assertEquals(output, path.equals(OBJECT), output.contains("**Complete:** no"));
+                assertEquals(output, path.equals(MANAGER), output.contains("No callers found."));
+            }
+        }
+    }
+
+    @Test
+    public void batchedVariableGapsDoNotMakeManagerOnlyWalkIncomplete() throws Exception
+    {
+        for (String receiver : List.of("DocObject", "Объект"))
+        {
+            var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
+            Module module = moduleWithCall(variableCall(receiver, NAME));
+            for (String path : List.of(MANAGER, OBJECT))
+            {
+                Map<String, List<Object>> targets = Map.of(GetMethodCallHierarchyTool.foldCase(NAME),
+                    List.of(target(path)));
+                var diag = new CallGraphTraversal.Diagnostics();
+                Map<String, Object> found = new HashMap<>();
+                assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, targets, found,
+                    diag, new HashSet<URI>(), (java.util.function.BooleanSupplier)() -> false));
+                assertTrue(found.isEmpty());
+                assertEquals(path.equals(OBJECT) ? 1 : 0, diag.getUnresolvedCalls());
+                var root = new CallGraphTraversal.Node("root", null, true);
+                var result = CallGraphTraversal.traverse(root, 2, 100, () -> false,
+                    (frontier, budget, expired) -> new CallGraphTraversal.Expansion(List.of(), diag, false));
+                assertEquals(path.equals(MANAGER), result.isComplete());
+                var request = construct("RequestArgs", "callers", NAME, "API", 100, 2);
+                String output = (String)invoke(tool, "formatTransitiveCallersOutput", path, NAME, request, result);
+                assertTrue(output, output.contains("**Complete through depth 2:** "
+                    + (path.equals(MANAGER) ? "yes" : "no - 1 same-name call(s)")));
+            }
+        }
+    }
+
+    @Test
     public void singleHopUnknownReceiverWarnsAndDoesNotClaimNoCallers() throws Exception
     {
         var module = moduleWithCall(variableCall("UnknownObject", NAME));
