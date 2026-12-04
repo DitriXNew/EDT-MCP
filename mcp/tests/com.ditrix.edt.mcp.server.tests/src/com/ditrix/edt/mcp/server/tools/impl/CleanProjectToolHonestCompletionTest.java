@@ -415,7 +415,25 @@ public class CleanProjectToolHonestCompletionTest
         IProject plain = mock(IProject.class);
         CleanProjectTool.collectNamedObservation("Plain", plain, null, true, false,
             project -> { fail("plain projects never settle a DtProject"); return null; }, collection);
-        RestartSupport support = spy(new RestartSupport(null, null));
+        AtomicBoolean edtStateAccessed = new AtomicBoolean();
+        RestartSupport support = new RestartSupport(null, null)
+        {
+            @Override Boolean contextStarted(ProjectCleanInfo project)
+            {
+                edtStateAccessed.set(true);
+                return null;
+            }
+            @Override Boolean restartQueued(ProjectCleanInfo project)
+            {
+                edtStateAccessed.set(true);
+                return null;
+            }
+            @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
+            {
+                edtStateAccessed.set(true);
+                return DerivedDataState.UNOBSERVABLE;
+            }
+        };
         AtomicBoolean cleaned = new AtomicBoolean();
         JsonObject result = JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 100, 200,
             (project, monitor) -> cleaned.set(true), support)).getAsJsonObject();
@@ -423,8 +441,6 @@ public class CleanProjectToolHonestCompletionTest
         assertTrue(cleaned.get());
         assertEquals("[\"Plain\"]", result.getAsJsonArray("projects").toString());
         assertTrue(result.get("message").getAsString().contains("not applicable"));
-        verify(support, never()).contextStarted(any());
-        verify(support, never()).restartQueued(any());
-        verify(support, never()).awaitDerivedData(any(), anyLong());
+        assertFalse("plain projects must not access EDT lifecycle or derived data", edtStateAccessed.get());
     }
 }
