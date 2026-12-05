@@ -1104,7 +1104,8 @@ public class McpServerAsyncToolCallTest
         {
             assertStoppedWhileItRan(old.get(i), "g-3-" + (i + 1));
         }
-        assertTrue(server.getDeferredHttpCalls().isEmpty());
+        // The client reads the answer before the delivery thread runs the call's cleanup.
+        waitUntil("the stopped calls are no longer deferred", () -> server.getDeferredHttpCalls().isEmpty());
         assertTrue("the row of an answered stop is still interrupted", onlyRow("g-3-1").isInterrupted());
         // and holds the answer that was delivered
         ToolAnswers.assertStoppedWhileItRan(onlyRow("g-3-1").getResponseJson());
