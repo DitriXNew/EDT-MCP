@@ -30,7 +30,7 @@ Save unsaved model edits first: clean discards them. If an earlier clean is stil
 
 ## What you get
 JSON: `success`, `projectsCleaned`, `projects`, `dependentsStillBuilding`, and a human-readable `message` on success
-(or `error` on failure). The scope includes the cleaned project and its direct dependents. The targets and started dependents must finish
+(or `error` on failure). The scope includes the cleaned project and its direct dependents. A dependent EDT registers only after the clean began joins the scope when a decision first reads it: its restart and derived data must be confirmed too, but it is never recovery-started. The targets and started dependents must finish
 derived-data recomputation. Restart requests, restart jobs and their failures count only for this scope and the
 bases of its projects, read again from the project graph at every decision; another project's restart is ignored. After an observed failed job, one bounded recovery pass may restore stopped dependents. A successful healthy clean has `dependentsStillBuilding: []`
 and reports `Clean and revalidation completed.`
@@ -39,7 +39,7 @@ One subtlety about the restart wait: STOPPED/STARTED listeners are registered be
 Each wait outcome is retained, but the final verdict uses fresh context-start and pending-restart observations.
 Completion requires a 2-second quiet window covering EDT's restart-request debounce. Missed events can still
 succeed with fresh started/idle observations, unless a restart job failed: then an observed STOPPED -> STARTED
-transition is required. An old STARTED context plus COMPUTED derived data cannot erase a failed restart.
+transition is required, seen after that project's own CLEAN_BUILD began (when several related projects are cleaned, the restart of an earlier one does not count for a later one). An old STARTED context plus COMPUTED derived data cannot erase a failed restart.
 Every observation is tied to the context generation the listener counts: a project without a listener is never
 confirmed, and `COMPUTED` counts only if the context did not change between the wait and the final snapshot.
 

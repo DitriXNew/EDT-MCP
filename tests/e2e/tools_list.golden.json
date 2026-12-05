@@ -7853,6 +7853,14 @@
         },
         "source": {
           "type": "string"
+        },
+        "syntaxErrors": {
+          "enum": [
+            "new",
+            "all",
+            "none"
+          ],
+          "type": "string"
         }
       },
       "required": [
