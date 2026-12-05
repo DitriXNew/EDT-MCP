@@ -81,7 +81,17 @@ public class PayloadMemberSchemaTest
         assertEquals("array", member(rights, "rlsFields").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         JsonObject templates = items(param("modify_metadata", "templates")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertMembers(templates, Set.of("op", "name", "condition"), Set.of("name"), true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertMembers(templates, Set.of("op", "name", "condition", "fromRole", "fromProject", "fromName"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            Set.of("name"), true); //$NON-NLS-1$
+        assertEquals(List.of("op", "name", "condition", "fromRole", "fromProject", "fromName"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            List.copyOf(templates.getAsJsonObject("properties").keySet())); //$NON-NLS-1$
+        JsonObject topLevel = JsonParser.parseString(tool("modify_metadata").getInputSchema()).getAsJsonObject() //$NON-NLS-1$
+            .getAsJsonObject("properties"); //$NON-NLS-1$
+        for (String key : List.of("fromRole", "fromProject", "fromName")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            assertEquals("string", member(templates, key).get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(key + " belongs inside templates[]", topLevel.has(key)); //$NON-NLS-1$
+        }
         assertEquals("[\"add\",\"edit\",\"delete\"]", member(templates, "op").get("enum").toString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         JsonObject roleProperties = param("modify_metadata", "roleProperties"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -270,6 +280,11 @@ public class PayloadMemberSchemaTest
             "content[0].autoRecord must be one of"); //$NON-NLS-1$
         assertRefused("modify_metadata", "{\"templates\":[{\"op\":\"add\",\"condition\":\"TRUE\"}]}", //$NON-NLS-1$ //$NON-NLS-2$
             "templates[0].name is required"); //$NON-NLS-1$
+        for (String key : List.of("fromRole", "fromProject", "fromName")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            assertRefused("modify_metadata", "{\"templates\":[{\"name\":\"T\",\"" + key + "\":{}}]}", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "templates[0]." + key + " must be a string"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
         assertRefused("modify_metadata", "{\"roleProperties\":{\"setForNewObjects\":\"yes\"}}", //$NON-NLS-1$ //$NON-NLS-2$
             "roleProperties.setForNewObjects must be true or false"); //$NON-NLS-1$
         assertRefused("modify_metadata", "{\"roleProperties\":{\"setForNewObject\":true}}", //$NON-NLS-1$ //$NON-NLS-2$
@@ -319,6 +334,10 @@ public class PayloadMemberSchemaTest
             + "{\"object\":\"Catalog.A\",\"right\":\"Update\",\"value\":\"Provided\",\"rls\":\"WHERE TRUE\"," //$NON-NLS-1$
             + "\"rlsFields\":[\"Owner\"]}],\"templates\":[{\"name\":\"T\",\"condition\":\"TRUE\"}," //$NON-NLS-1$
             + "{\"op\":\"\",\"name\":\"U\",\"condition\":\"TRUE\"}],\"roleProperties\":{\"setForNewObjects\":false}}"); //$NON-NLS-1$
+        assertAccepted("modify_metadata", "{\"templates\":[{\"name\":\"T\",\"fromRole\":\"Role.Source\"}," //$NON-NLS-1$ //$NON-NLS-2$
+            + "{\"op\":\"edit\",\"name\":\"U\",\"fromRole\":\"Role.Source\"," //$NON-NLS-1$
+            + "\"fromProject\":\"Base\",\"fromName\":\"Original\"}," //$NON-NLS-1$
+            + "{\"op\":\"delete\",\"name\":\"Old\"}]}"); //$NON-NLS-1$
         assertAccepted("modify_metadata", "{\"content\":[{\"metadata\":\"Catalog.A\",\"use\":\"dontuse\"}," //$NON-NLS-1$ //$NON-NLS-2$
             + "{\"op\":\"remove\",\"metadata\":\"Catalog.B\"},{\"metadata\":\"Catalog.C\",\"autoRecord\":\"Allow\"}]}"); //$NON-NLS-1$
         assertAccepted("modify_metadata", "{\"commands\":[{\"command\":\"CommonCommand.Print\",\"visible\":false," //$NON-NLS-1$ //$NON-NLS-2$
