@@ -52,6 +52,9 @@ import com.ditrix.edt.mcp.server.utils.ProjectContext;
  */
 public class PlatformDocumentationService
 {
+    /** The syntax helper files global functions under this bilingual tree node. */
+    private static final String GLOBAL_CONTEXT_HELP_NAME = "Global context"; //$NON-NLS-1$
+
     /**
      * Whether a rendered doc is the soft "not found" banner (it begins
      * {@code "Error: <kind> not found: <name>"} followed by an available-items
@@ -1371,11 +1374,8 @@ public class PlatformDocumentationService
         {
             sb.append(" - *optional*"); //$NON-NLS-1$
         }
-        // isOut means parameter is passed by reference (output parameter)
-        if (param.isOut())
-        {
-            sb.append(" - *out*"); //$NON-NLS-1$
-        }
+        // The platform model also marks input-only parameters out=true (#1009).
+        // Do not infer caller-visible output from that flag.
         sb.append("\n"); //$NON-NLS-1$
     }
 
@@ -1473,14 +1473,15 @@ public class PlatformDocumentationService
      * Gets documentation for built-in functions (Message, Format, FindFiles, etc.).
      * Uses McorePackage.Literals.METHOD provider to get global context methods.
      */
-    public String getBuiltinFunctionDocumentation(String functionName, boolean useRussian)
+    public String getBuiltinFunctionDocumentation(String functionName, boolean useRussian,
+        boolean detailed)
     {
         AtomicReference<String> resultRef = new AtomicReference<>();
 
         ReadToolExecution.dispatch(() -> {
             try
             {
-                String result = getBuiltinFunctionDocumentationInternal(functionName, useRussian);
+                String result = getBuiltinFunctionDocumentationInternal(functionName, useRussian, detailed);
                 resultRef.set(result);
             }
             catch (Exception e)
@@ -1496,7 +1497,8 @@ public class PlatformDocumentationService
     /**
      * Internal implementation that runs on UI thread.
      */
-    private String getBuiltinFunctionDocumentationInternal(String functionName, boolean useRussian)
+    private String getBuiltinFunctionDocumentationInternal(String functionName, boolean useRussian,
+        boolean detailed)
     {
         Version version = getProjectVersion(null);
         if (version == null)
@@ -1534,7 +1536,9 @@ public class PlatformDocumentationService
         }
 
         // Build documentation for the found method
-        return buildBuiltinMethodDocumentation(foundMethod, useRussian);
+        PlatformHelpService help = detailed ? new PlatformHelpService(version, useRussian ? "ru" : "en") //$NON-NLS-1$ //$NON-NLS-2$
+            : PlatformHelpService.disabled();
+        return buildBuiltinMethodDocumentation(foundMethod, useRussian, help);
     }
 
     /**
@@ -1654,22 +1658,34 @@ public class PlatformDocumentationService
     /**
      * Builds markdown documentation for a built-in method.
      */
-    private String buildBuiltinMethodDocumentation(Method method, boolean useRussian)
+    private String buildBuiltinMethodDocumentation(Method method, boolean useRussian, PlatformHelpService help)
     {
         StringBuilder sb = new StringBuilder();
 
         appendBuiltinMethodHeader(sb, method, useRussian);
+        appendDescription(sb, help.memberDescription(GLOBAL_CONTEXT_HELP_NAME, method.getName()));
 
         // Parameter sets (overloads)
         EList<ParamSet> paramSets = method.getParamSet();
-        appendBuiltinParamSets(sb, paramSets, useRussian);
+        appendBuiltinParamSets(sb, paramSets, useRussian, help, method.getName());
 
-        // Return type
+        // Use the same syntax-helper page as the method and parameter descriptions.
         EList<TypeItem> retValTypes = method.getRetValType();
+        String documentedReturn = help.methodReturnValue(GLOBAL_CONTEXT_HELP_NAME, method.getName());
         if (retValTypes != null && !retValTypes.isEmpty())
         {
             sb.append("## Return Type\n\n"); //$NON-NLS-1$
-            sb.append("**Returns:** ").append(joinTypeNames(retValTypes, useRussian)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("**Returns:** ").append(joinTypeNames(retValTypes, useRussian)); //$NON-NLS-1$
+            if (documentedReturn != null)
+            {
+                sb.append(" - ").append(MarkdownUtils.escapeMarkdown(documentedReturn)); //$NON-NLS-1$
+            }
+            sb.append("\n\n"); //$NON-NLS-1$
+        }
+        else if (documentedReturn != null)
+        {
+            sb.append("## Return Type\n\n**Returns (from the platform documentation):** ") //$NON-NLS-1$
+                .append(MarkdownUtils.escapeMarkdown(documentedReturn)).append("\n\n"); //$NON-NLS-1$
         }
 
         return sb.toString();
@@ -1709,7 +1725,8 @@ public class PlatformDocumentationService
      * overload (with an "Overload N" heading when there are several) or a "No parameters"
      * note when the method has none.
      */
-    private void appendBuiltinParamSets(StringBuilder sb, EList<ParamSet> paramSets, boolean useRussian)
+    private void appendBuiltinParamSets(StringBuilder sb, EList<ParamSet> paramSets, boolean useRussian,
+        PlatformHelpService help, String methodName)
     {
         if (paramSets != null && !paramSets.isEmpty())
         {
@@ -1721,7 +1738,7 @@ public class PlatformDocumentationService
                 {
                     sb.append("### Overload ").append(i + 1).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
-                appendParamSetDocumentation(sb, ps, useRussian);
+                appendBuiltinParamSet(sb, ps, useRussian, help, methodName, paramSets.size() > 1 ? i : -1);
                 sb.append("\n"); //$NON-NLS-1$
             }
         }
@@ -1730,4 +1747,28 @@ public class PlatformDocumentationService
             sb.append("## Parameters\n\n*No parameters*\n\n"); //$NON-NLS-1$
         }
     }
+
+    /** Appends one builtin signature, keeping each parameter's optional help prose beside it. */
+    private void appendBuiltinParamSet(StringBuilder sb, ParamSet paramSet, boolean useRussian,
+        PlatformHelpService help, String methodName, int overloadIndex)
+    {
+        EList<Parameter> parameters = paramSet.getParams();
+        if (parameters == null)
+        {
+            return;
+        }
+        for (int i = 0; i < parameters.size(); i++)
+        {
+            Parameter parameter = parameters.get(i);
+            appendParameterDocumentation(sb, parameter, useRussian);
+            String parameterName = useRussian ? parameter.getNameRu() : parameter.getName();
+            String description = help.methodParameterDescription(GLOBAL_CONTEXT_HELP_NAME, methodName,
+                overloadIndex, i, parameterName);
+            if (description != null)
+            {
+                sb.append("  ").append(MarkdownUtils.escapeMarkdown(description)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+    }
+
 }

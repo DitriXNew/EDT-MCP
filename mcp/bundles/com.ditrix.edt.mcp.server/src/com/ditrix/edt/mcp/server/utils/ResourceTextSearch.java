@@ -11,7 +11,10 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.eclipse.core.resources.IFile;
@@ -23,7 +26,8 @@ import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * The one line-by-line text scanner over a project's {@code src/} tree, shared by the
- * full-text search tools ({@code search_in_code} over {@code *.bsl}, {@code search_in_dcs}
+ * full-text search tools ({@code search_in_code} over {@code *.bsl} and opt-in text templates,
+ * {@code search_in_dcs}
  * over {@code *.dcs}). It is a resource visitor: walk a folder with
  * {@code folder.accept(search)} and read the result back from the accessors.
  * <p>
@@ -63,18 +67,31 @@ public final class ResourceTextSearch implements IResourceVisitor
         List<String> read(IFile file) throws Exception; // NOSONAR mirrors BslModuleUtils.readFileLines
     }
 
-    /** One matched line, as read, with its numbered context window. */
+    /** One matched line with context, or a bounded template snippet with a match column. */
     public static final class Match
     {
         private final int lineNumber;
         private final String lineText;
         private final List<String> contextLines;
+        private final int column;
 
         Match(int lineNumber, String lineText, List<String> contextLines)
+        {
+            this(lineNumber, lineText, contextLines, 0);
+        }
+
+        Match(int lineNumber, String lineText, List<String> contextLines, int column)
         {
             this.lineNumber = lineNumber;
             this.lineText = lineText;
             this.contextLines = Collections.unmodifiableList(contextLines);
+            this.column = column;
+        }
+
+        /** @return the 1-based template match column, or zero for a legacy line match */
+        public int getColumn()
+        {
+            return column;
         }
 
         /** @return the 1-based number of the matched line */
@@ -84,15 +101,15 @@ public final class ResourceTextSearch implements IResourceVisitor
         }
 
         /**
-         * @return the matched line exactly as the file holds it (no line number, no trimming, and
-         *     not the matching transform's output)
+         * @return the original matched BSL/DCS line (no line number or transform), or a template
+         *     snippet capped at 300 characters
          */
         public String getLineText()
         {
             return lineText;
         }
 
-        /** @return the context window, each line rendered as {@code "<number>: <text>"} */
+        /** @return numbered BSL/DCS context lines, or the single unnumbered template snippet */
         public List<String> getContextLines()
         {
             return contextLines;
@@ -119,6 +136,23 @@ public final class ResourceTextSearch implements IResourceVisitor
     private int filesOfExtension;
     private int filesSelectedByMask;
     private String firstPathOfExtension;
+    private TextTemplateSearch textTemplates;
+    private Predicate<String> templateValidator;
+
+    /**
+     * Creates the opt-in BSL + literal text-template scan. The validator checks project metadata
+     * inside a read boundary, after filters and before disk reads. A failed check makes the scan incomplete.
+     */
+    public static ResourceTextSearch withTextTemplates(Pattern pattern, String fileMask,
+        String folderPrefix, int maxResults, int contextLines, boolean collectDetails,
+        Predicate<String> templateValidator)
+    {
+        ResourceTextSearch search = new ResourceTextSearch(pattern, ".bsl", fileMask, folderPrefix, //$NON-NLS-1$
+            maxResults, contextLines, collectDetails);
+        search.textTemplates = new TextTemplateSearch();
+        search.templateValidator = Objects.requireNonNull(templateValidator);
+        return search;
+    }
 
     /**
      * Creates a scanner that reads files with {@link BslModuleUtils#readFileLines(IFile)}.
@@ -208,7 +242,8 @@ public final class ResourceTextSearch implements IResourceVisitor
             return true; // Continue visiting children
         }
 
-        if (!resource.getName().endsWith(extension))
+        boolean template = textTemplates != null && TextTemplateSearch.isTemplate(displayPath(resource));
+        if (!resource.getName().endsWith(extension) && !template)
         {
             return false;
         }
@@ -233,7 +268,11 @@ public final class ResourceTextSearch implements IResourceVisitor
 
         try
         {
-            searchInFile((IFile)resource, displayPath);
+            if (template && !templateValidator.test(displayPath))
+            {
+                return false; // Not a TextDocument in this owner's metadata: consume no read budget.
+            }
+            searchInFile((IFile)resource, displayPath, template);
         }
         catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
         {
@@ -244,14 +283,19 @@ public final class ResourceTextSearch implements IResourceVisitor
         return false;
     }
 
-    private void searchInFile(IFile file, String displayPath) throws Exception
+    private void searchInFile(IFile file, String displayPath, boolean template) throws Exception
     {
-        List<String> lines = lineReader.read(file);
+        List<String> lines = template ? textTemplates.read(file) : lineReader.read(file);
+        if (lines == null)
+        {
+            return; // A template limit skip is reported separately from an I/O failure.
+        }
         int fileMatches = 0;
 
         for (int i = 0; i < lines.size(); i++)
         {
-            if (pattern.matcher(matchLineTransform.apply(lines.get(i))).find())
+            Matcher matcher = pattern.matcher(matchLineTransform.apply(lines.get(i)));
+            if (matcher.find())
             {
                 totalMatches++;
                 fileMatches++;
@@ -259,6 +303,14 @@ public final class ResourceTextSearch implements IResourceVisitor
                 // Collect detailed match info only when asked and within the limit
                 if (collectDetails && collectedMatches < maxResults)
                 {
+                    if (template)
+                    {
+                        String snippet = TextTemplateSearch.snippet(lines.get(i), matcher.start());
+                        matchesByFile.computeIfAbsent(displayPath, k -> new ArrayList<>())
+                            .add(new Match(i + 1, snippet, List.of(snippet), matcher.start() + 1));
+                        collectedMatches++;
+                        continue;
+                    }
                     int from = Math.max(0, i - contextLines);
                     int to = Math.min(lines.size() - 1, i + contextLines);
                     List<String> context = new ArrayList<>();
@@ -310,7 +362,7 @@ public final class ResourceTextSearch implements IResourceVisitor
         return collectedMatches;
     }
 
-    /** @return the number of files skipped because they could not be read */
+    /** @return the number of files skipped because reading or template metadata verification failed */
     public int getSkippedFiles()
     {
         return skippedFiles;
@@ -325,7 +377,13 @@ public final class ResourceTextSearch implements IResourceVisitor
     /** @return {@code true} when every candidate file was read and the walk was not interrupted */
     public boolean isComplete()
     {
-        return !interrupted && skippedFiles == 0;
+        return !interrupted && skippedFiles == 0 && (textTemplates == null || textTemplates.isComplete());
+    }
+
+    /** @return the opt-in template budget/status, or null for the legacy scan */
+    public TextTemplateSearch getTextTemplates()
+    {
+        return textTemplates;
     }
 
     /**

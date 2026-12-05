@@ -3196,9 +3196,9 @@ def test_modify_xdto_object_type_property():
     assert_not_contains(read_disk(xdto_path), 'type="xs:string"',
                         "the old xs:string type must be replaced, not left dangling")
 
-    # MODEL read-back: the package structure render shows the Amount row with the new type/nillable.
-    d = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [pkg_fqn]})
-    assert_ok(d, "get_metadata_details read-back on the package")
+    # MODEL read-back: a direct property read shows Amount's new type/nillable.
+    d = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [prop_fqn]})
+    assert_ok(d, "get_metadata_details read-back on the modified property")
     row = next((ln for ln in d.text.splitlines() if ln.strip().startswith("| " + prop + " |")), None)
     assert row is not None, "the %s property row must be listed in the read-back: %r" % (prop, d.text[:800])
     assert_contains(row, "decimal", "the read-back row must show the new decimal type")

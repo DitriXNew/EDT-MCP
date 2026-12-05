@@ -140,6 +140,8 @@ public final class InputSchemaCompactor
     private static Map<String, Set<String>> buildKeepList()
     {
         Map<String, Set<String>> keep = new HashMap<>();
+        // Opt-in scope, regex exclusion and byte-limit incompleteness are not structural.
+        keep.put("search_in_code", asSet("includeTextTemplates")); //$NON-NLS-1$ //$NON-NLS-2$
         // This opt-in is conditionally required; a bare optional boolean cannot express that.
         keep.put("delete_project", asSet("deleteExternalContent")); //$NON-NLS-1$ //$NON-NLS-2$
         // Mode-specific requirements, selection semantics and defaults are not structural in these schemas.

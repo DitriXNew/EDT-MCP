@@ -6,9 +6,9 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.ArrayList;
 import java.util.List;
-
-import org.eclipse.emf.common.util.EList;
+import java.util.function.Function;
 
 import com._1c.g5.v8.dt.mcore.QName;
 import com._1c.g5.v8.dt.xdto.model.Enumeration;
@@ -17,12 +17,15 @@ import com._1c.g5.v8.dt.xdto.model.ObjectType;
 import com._1c.g5.v8.dt.xdto.model.Package;
 import com._1c.g5.v8.dt.xdto.model.Property;
 import com._1c.g5.v8.dt.xdto.model.ValueType;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 
 /**
  * Shared READER that renders an XDTO Package's CONTENT (issue #183 stream 1) - the model behind an
  * {@code XDTOPackage}'s lazy {@code Package} content - to a Markdown section: the package's namespace /
- * form-qualification attributes, its ObjectTypes (each with its own properties), its package-global
- * properties, its value types (with their nested enumerations), and its imported-package dependencies.
+ * form-qualification attributes, summaries of its ObjectTypes and value types, its package-global
+ * properties, and its imported-package dependencies. Direct member reads page properties/enumerations.
  * Mirrors {@link DcsStructureReader}: a pure typed-API render (the xdto.model package is NOT Tycho
  * access-restricted, unlike the DCS "default settings" subtree or the form content model, so no EMF
  * reflection is needed here), wired into {@code GetMetadataDetailsTool} the same way.
@@ -39,15 +42,15 @@ public final class XdtoStructureReader
     /** Shared Markdown table column header: an XDTO type reference. */
     private static final String COLUMN_TYPE = "Type"; //$NON-NLS-1$
 
+    private static final String PROPERTY_SEPARATOR = ".Property."; //$NON-NLS-1$
+
     private XdtoStructureReader()
     {
         // utility class
     }
 
     /**
-     * Renders the FULL package structure to a Markdown section: attributes, object types (with their
-     * properties), package-global properties, value types (with enumerations) and dependencies. Every
-     * subsection is skipped when its underlying collection is empty.
+     * Renders the default package page, with type summaries rather than nested collection expansion.
      *
      * @param fqn the (normalized) XDTOPackage FQN, for the heading
      * @param pkg the resolved package content (must still be inside the caller's read/rollback
@@ -56,19 +59,225 @@ public final class XdtoStructureReader
      */
     public static String render(String fqn, Package pkg)
     {
-        StringBuilder sb = new StringBuilder();
-        sb.append("\n## XDTO content: ").append(fqn).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        return render(fqn, pkg, Pagination.DEFAULT_LIMIT, 0);
+    }
+
+    /** Detached result; no lazy XDTO objects escape the caller's rollback transaction. */
+    public record MemberResult(String text, String error, String readAddress)
+    {
+        public MemberResult(String text, String error) { this(text, error, null); }
+    }
+
+    /** Returns a member address's owning package, preserving XML Names after its first two segments. */
+    public static String memberPackageFqn(String fqn)
+    {
+        String normalized = MetadataTypeUtils.normalizeFqn(fqn);
+        if (normalized == null) { return null; }
+        String[] parts = normalized.split("\\.", 3); //$NON-NLS-1$
+        return parts.length == 3 && "XDTOPackage".equals(parts[0]) && !parts[1].isBlank() //$NON-NLS-1$
+            ? parts[0] + "." + parts[1] : null; //$NON-NLS-1$
+    }
+
+    /**
+     * Reads one XML-named member. An exact whole ObjectType Name wins before nested Property lookup;
+     * otherwise the longest existing ObjectType prefix wins. Dots are literal Name characters.
+     * This read-only grammar deliberately does not broaden the metadata writers' accepted addresses.
+     */
+    public static MemberResult renderMember(String fqn, Package pkg, int limit, int offset)
+    {
+        String packageFqn = memberPackageFqn(fqn);
         if (pkg == null)
         {
-            sb.append("_(no package content)_\n"); //$NON-NLS-1$
+            return new MemberResult(null, "Cannot read XDTO member '" + fqn //$NON-NLS-1$
+                + "': package content is unavailable; retry when the project is ready."); //$NON-NLS-1$
+        }
+        String normalized = MetadataTypeUtils.normalizeFqn(fqn);
+        String tail = packageFqn == null ? "" : normalized.substring(packageFqn.length() + 1); //$NON-NLS-1$
+        String[] parts = tail.split("\\.", 2); //$NON-NLS-1$
+        StringBuilder sb = new StringBuilder("\n## XDTO member: ") //$NON-NLS-1$
+            .append(normalized).append("\n\n"); //$NON-NLS-1$
+        if (parts.length == 2 && !parts[1].isEmpty())
+        {
+            String name = parts[1];
+            if ("ObjectType".equalsIgnoreCase(parts[0])) //$NON-NLS-1$
+            {
+                if (name.startsWith("\"")) //$NON-NLS-1$
+                {
+                    String quoted = renderQuotedObjectMember(sb, pkg, name, limit, offset);
+                    if (quoted != null) { return new MemberResult(quoted, null); }
+                }
+                ObjectType type = findNamed(pkg.getObjects(), name, ObjectType::getName);
+                if (type != null)
+                {
+                    List<Property> properties = page(sb, type.getProperties(), limit, offset);
+                    renderObjectType(sb, type, properties);
+                    return new MemberResult(sb.toString(), null);
+                }
+                ObjectType owner = null;
+                for (ObjectType candidate : pkg.getObjects())
+                {
+                    String candidateName = candidate.getName();
+                    if (candidateName != null && name.startsWith(candidateName)
+                        && name.regionMatches(true, candidateName.length(), PROPERTY_SEPARATOR,
+                            0, PROPERTY_SEPARATOR.length())
+                        && (owner == null || candidate.getName().length() > owner.getName().length()))
+                    {
+                        owner = candidate;
+                    }
+                }
+                if (owner != null)
+                {
+                    String propertyName = name.substring(owner.getName().length() + PROPERTY_SEPARATOR.length());
+                    Property property = findNamed(owner.getProperties(), unquoteName(propertyName), Property::getName);
+                    if (property != null)
+                    {
+                        renderPropertyTable(sb, List.of(property));
+                        return new MemberResult(sb.toString(), null);
+                    }
+                }
+            }
+            else if ("ValueType".equalsIgnoreCase(parts[0])) //$NON-NLS-1$
+            {
+                ValueType type = findNamed(pkg.getTypes(), unquoteName(name), ValueType::getName);
+                if (type != null)
+                {
+                    List<Enumeration> values = page(sb, type.getEnumerations(), limit, offset);
+                    renderValueType(sb, type, values);
+                    return new MemberResult(sb.toString(), null);
+                }
+            }
+            else if ("Property".equalsIgnoreCase(parts[0])) //$NON-NLS-1$
+            {
+                Property property = findNamed(pkg.getProperties(), unquoteName(name), Property::getName);
+                if (property != null)
+                {
+                    renderPropertyTable(sb, List.of(property));
+                    return new MemberResult(sb.toString(), null);
+                }
+            }
+        }
+        return new MemberResult(null, "XDTO member not found: '" + fqn //$NON-NLS-1$
+            + "'. Read package '" + packageFqn //$NON-NLS-1$
+            + "' with limit/offset; use ObjectType.<Name>, ValueType.<Name>, Property.<Name>, or " //$NON-NLS-1$
+            + "ObjectType.<Name>.Property.<Name>. XML Names are case-sensitive; " //$NON-NLS-1$
+            + "quote a Name to disambiguate dots, e.g. ObjectType.\"A.B\"."); //$NON-NLS-1$
+    }
+
+    /** XML Names cannot contain quotes, so quoted Names need no escape grammar. */
+    private static String unquoteName(String name)
+    {
+        return name.length() > 2 && name.startsWith("\"") && name.endsWith("\"") //$NON-NLS-1$ //$NON-NLS-2$
+            ? name.substring(1, name.length() - 1) : name;
+    }
+
+    private static String renderQuotedObjectMember(StringBuilder sb, Package pkg, String name, int limit, int offset)
+    {
+        int closing = name.indexOf('"', 1);
+        if (closing <= 1) { return null; }
+        ObjectType type = findNamed(pkg.getObjects(), name.substring(1, closing), ObjectType::getName);
+        if (type == null) { return null; }
+        String tail = name.substring(closing + 1);
+        if (tail.isEmpty())
+        {
+            renderObjectType(sb, type, page(sb, type.getProperties(), limit, offset));
             return sb.toString();
         }
+        if (tail.regionMatches(true, 0, PROPERTY_SEPARATOR, 0, PROPERTY_SEPARATOR.length()))
+        {
+            String propertyName = unquoteName(tail.substring(PROPERTY_SEPARATOR.length()));
+            Property property = findNamed(type.getProperties(), propertyName, Property::getName);
+            if (property != null)
+            {
+                renderPropertyTable(sb, List.of(property));
+                return sb.toString();
+            }
+        }
+        return null;
+    }
+
+    private static <T> T findNamed(List<T> items, String name, Function<T, String> getName)
+    {
+        return items.stream().filter(item -> java.util.Objects.equals(name, getName.apply(item)))
+            .findFirst().orElse(null);
+    }
+
+    /** Pages top-level members in object-type, global-property, value-type order; imports stay visible. */
+    public static String render(String fqn, Package pkg, int limit, int offset)
+    {
+        StringBuilder sb = new StringBuilder("\n## XDTO content: ").append(fqn) //$NON-NLS-1$
+            .append("\n\n"); //$NON-NLS-1$
+        if (pkg == null)
+        {
+            return sb.append("_(no package content)_\n").toString(); //$NON-NLS-1$
+        }
+        List<Object> members = new ArrayList<>();
+        members.addAll(pkg.getObjects());
+        members.addAll(pkg.getProperties());
+        members.addAll(pkg.getTypes());
+        List<Object> selected = page(sb, members, limit, offset);
         renderPackageAttributes(sb, pkg);
-        renderObjectTypes(sb, pkg);
-        renderPackageProperties(sb, pkg);
-        renderValueTypes(sb, pkg);
+        renderObjectTypeSummaries(sb, fqn, selected.stream().filter(ObjectType.class::isInstance)
+            .map(ObjectType.class::cast).toList());
+        renderPackageProperties(sb, selected.stream().filter(Property.class::isInstance)
+            .map(Property.class::cast).toList());
+        renderValueTypeSummaries(sb, fqn, selected.stream().filter(ValueType.class::isInstance)
+            .map(ValueType.class::cast).toList());
         renderDependencies(sb, pkg);
         return sb.toString();
+    }
+
+    /** Exact follow-up for the first selected member; computed while the lazy package is still valid. */
+    public static String firstMemberAddress(String fqn, Package pkg, int offset)
+    {
+        if (pkg == null) { return null; }
+        int index = Math.max(0, offset);
+        if (index < pkg.getObjects().size())
+        {
+            return memberAddress(fqn, "ObjectType", pkg.getObjects().get(index).getName()); //$NON-NLS-1$
+        }
+        index -= pkg.getObjects().size();
+        if (index < pkg.getProperties().size())
+        {
+            return memberAddress(fqn, "Property", pkg.getProperties().get(index).getName()); //$NON-NLS-1$
+        }
+        index -= pkg.getProperties().size();
+        return index < pkg.getTypes().size()
+            ? memberAddress(fqn, "ValueType", pkg.getTypes().get(index).getName()) : null; //$NON-NLS-1$
+    }
+
+    private static String memberAddress(String fqn, String kind, String name)
+    {
+        return MetadataTypeUtils.normalizeFqn(fqn) + "." + kind //$NON-NLS-1$
+            + ".\"" + name + "\""; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** JSON arguments preserve dotted XML Names and disambiguate ObjectType/Property collisions. */
+    public static String readArguments(String address)
+    {
+        JsonArray addresses = new JsonArray();
+        addresses.add(address);
+        JsonObject arguments = new JsonObject();
+        arguments.add("objectFqns", addresses); //$NON-NLS-1$
+        arguments.addProperty(McpKeys.LIMIT, Pagination.DEFAULT_LIMIT);
+        arguments.addProperty("offset", 0); //$NON-NLS-1$
+        return arguments.toString();
+    }
+
+    private static void renderMemberSummary(StringBuilder sb, String label, int count, String address)
+    {
+        sb.append("**").append(label).append(":** ").append(count) //$NON-NLS-1$ //$NON-NLS-2$
+            .append(". Read with `") //$NON-NLS-1$
+            .append(readArguments(address)).append("`; page with limit/offset.\n\n"); //$NON-NLS-1$
+    }
+
+    private static <T> List<T> page(StringBuilder sb, List<T> items, int limit, int offset)
+    {
+        int start = Math.min(Math.max(0, offset), items.size());
+        int end = start + Math.min(Pagination.clampLimit(limit, Pagination.MAX_LIMIT), items.size() - start);
+        sb.append("**Total:** ").append(items.size()); //$NON-NLS-1$
+        sb.append(start == end && !items.isEmpty() ? " (no rows at offset " + offset + ")" //$NON-NLS-1$ //$NON-NLS-2$
+            : Pagination.pageNotice(start, end - start, items.size())).append("\n\n"); //$NON-NLS-1$
+        return items.subList(start, end);
     }
 
     // ==================== Package attributes ====================
@@ -89,9 +298,8 @@ public final class XdtoStructureReader
 
     // ==================== Object types ====================
 
-    private static void renderObjectTypes(StringBuilder sb, Package pkg)
+    private static void renderObjectTypeSummaries(StringBuilder sb, String fqn, List<ObjectType> types)
     {
-        EList<ObjectType> types = pkg.getObjects();
         if (types.isEmpty())
         {
             return;
@@ -99,11 +307,13 @@ public final class XdtoStructureReader
         sb.append("### Object types\n\n"); //$NON-NLS-1$
         for (ObjectType type : types)
         {
-            renderObjectType(sb, type);
+            renderObjectType(sb, type, List.of());
+            renderMemberSummary(sb, "Properties", type.getProperties().size(), //$NON-NLS-1$
+                memberAddress(fqn, "ObjectType", type.getName())); //$NON-NLS-1$
         }
     }
 
-    private static void renderObjectType(StringBuilder sb, ObjectType type)
+    private static void renderObjectType(StringBuilder sb, ObjectType type, List<Property> properties)
     {
         sb.append("#### ").append(nameOrUnnamed(type.getName())); //$NON-NLS-1$
         String flags = objectTypeFlagsSummary(type);
@@ -117,7 +327,7 @@ public final class XdtoStructureReader
         {
             sb.append("**Base type:** ").append(describeQName(baseType)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        renderPropertyTable(sb, type.getProperties());
+        renderPropertyTable(sb, properties);
     }
 
     /** Comma-joined list of the object type's SET (non-default) boolean flags. */
@@ -149,9 +359,8 @@ public final class XdtoStructureReader
 
     // ==================== Properties (shared: object-owned and package-global) ====================
 
-    private static void renderPackageProperties(StringBuilder sb, Package pkg)
+    private static void renderPackageProperties(StringBuilder sb, List<Property> properties)
     {
-        EList<Property> properties = pkg.getProperties();
         if (properties.isEmpty())
         {
             return;
@@ -160,7 +369,7 @@ public final class XdtoStructureReader
         renderPropertyTable(sb, properties);
     }
 
-    private static void renderPropertyTable(StringBuilder sb, EList<Property> properties)
+    private static void renderPropertyTable(StringBuilder sb, List<Property> properties)
     {
         if (properties.isEmpty())
         {
@@ -218,9 +427,8 @@ public final class XdtoStructureReader
 
     // ==================== Value types / enumerations ====================
 
-    private static void renderValueTypes(StringBuilder sb, Package pkg)
+    private static void renderValueTypeSummaries(StringBuilder sb, String fqn, List<ValueType> types)
     {
-        EList<ValueType> types = pkg.getTypes();
         if (types.isEmpty())
         {
             return;
@@ -228,42 +436,34 @@ public final class XdtoStructureReader
         sb.append("### Value types\n\n"); //$NON-NLS-1$
         for (ValueType type : types)
         {
-            sb.append("- **").append(nameOrUnnamed(type.getName())).append("**"); //$NON-NLS-1$ //$NON-NLS-2$
-            QName baseType = type.getBaseType();
-            if (baseType != null)
-            {
-                sb.append(" (base: ").append(describeQName(baseType)).append(')'); //$NON-NLS-1$
-            }
-            sb.append('\n');
-            String enumerations = enumerationsSummary(type);
-            if (!enumerations.isEmpty())
-            {
-                sb.append("  - Enumerations: ").append(enumerations).append('\n'); //$NON-NLS-1$
-            }
+            renderValueType(sb, type, List.of());
+            renderMemberSummary(sb, "Enumerations", type.getEnumerations().size(), //$NON-NLS-1$
+                memberAddress(fqn, "ValueType", type.getName())); //$NON-NLS-1$
         }
         sb.append('\n');
     }
 
-    private static String enumerationsSummary(ValueType type)
+    private static void renderValueType(StringBuilder sb, ValueType type, List<Enumeration> enumerations)
     {
-        EList<Enumeration> enumerations = type.getEnumerations();
-        if (enumerations.isEmpty())
+        sb.append("- **").append(nameOrUnnamed(type.getName())).append("**"); //$NON-NLS-1$ //$NON-NLS-2$
+        QName baseType = type.getBaseType();
+        if (baseType != null)
         {
-            return ""; //$NON-NLS-1$
+            sb.append(" (base: ").append(describeQName(baseType)).append(')'); //$NON-NLS-1$
         }
-        List<String> values = new java.util.ArrayList<>();
-        for (Enumeration enumeration : enumerations)
+        sb.append('\n');
+        if (!enumerations.isEmpty())
         {
-            values.add(emptyIfNull(enumeration.getContent()));
+            sb.append("  - Enumerations: ").append(String.join(", ", enumerations.stream() //$NON-NLS-1$ //$NON-NLS-2$
+                .map(value -> emptyIfNull(value.getContent())).toList())).append('\n');
         }
-        return String.join(", ", values); //$NON-NLS-1$
     }
 
     // ==================== Dependencies (imports) ====================
 
     private static void renderDependencies(StringBuilder sb, Package pkg)
     {
-        EList<Import> dependencies = pkg.getDependencies();
+        List<Import> dependencies = pkg.getDependencies();
         if (dependencies.isEmpty())
         {
             return;

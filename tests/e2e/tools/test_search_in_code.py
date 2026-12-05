@@ -14,9 +14,9 @@ and renders markdown. outputMode selects the shape:
             headings, no context: contextLines is ignored; limit caps the rows as in full).
 A query with no hits renders the literal sentinel "No matches found.".
 
-Being a READ tool, EVERY test ends with assert_no_diff(): search must never mutate
-the project on disk (the empty-diff guardrail also catches a tool that secretly writes
-its result file into the project tree).
+Read-only scenarios end with assert_no_diff(). Metadata-seeded scenarios compare a
+post-setup tree_snapshot(): search must never mutate files, including untracked seeds.
+The orchestrator restores disk and model after every write-metadata scenario.
 
 Fixture truth used (TestConfiguration/src, English Names — verified on disk):
   - CommonModules/Error/Module.bsl  -> a single line, the literal word "Error".
@@ -39,6 +39,10 @@ Real execute() error paths targeted by the negative matrix (SearchInCodeTool.jav
   - invalid regex + isRegex=true -> "Invalid regex pattern '<q>': <detail>".
 """
 
+import re
+
+from pathlib import Path
+
 from harness import (
     call,
     assert_ok,
@@ -49,6 +53,12 @@ from harness import (
     assert_no_diff,
     e2e_test,
     PROJECT,
+    PROJECT_DIR,
+    read_disk,
+    tree_snapshot,
+    assert_tree_unchanged,
+    poll_disk_path_gone,
+    wait_for_project_ready,
 )
 
 
@@ -314,6 +324,301 @@ def test_missing_project_name_errors_clearly():
     # mention of list_projects to discover a valid project) -> suggests=[]. Fix-card.
     assert_error_quality(e, names=["projectName"], suggests=[])
     assert_no_diff("an invalid call must not touch the project on disk")
+
+
+# #1023: these tests seed dedicated metadata through MCP; the orchestrator owns model resets.
+# Searches are checked against a post-setup disk snapshot. Model-owned seeds are removed in
+# finally; the stale/orphan-file scenario leaves its seeds to the orchestrator's fixture reset.
+def _text_search(query, **options):
+    args = {"projectName": PROJECT, "query": query, "includeTextTemplates": True}
+    args.update(options)
+    result = call("search_in_code", args)
+    assert_ok(result, "text template search")
+    return result.text
+
+
+def _text_owner(name):
+    fqn = "Report." + name
+    root = "src/Reports/" + name
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), "seed search report")
+    assert "<name>%s</name>" % name in read_disk(root + "/" + name + ".mdo")
+    return fqn, root
+
+
+def _text_template(owner, root, name, text):
+    fqn = owner + ".Template." + name
+    assert_ok(call("create_metadata", {
+        "projectName": PROJECT, "fqn": fqn,
+        "properties": [{"name": "templateType", "value": "TextDocument"}],
+    }), "seed searchable text template")
+    path = root + "/Templates/" + name + "/Template.txt"
+    assert read_disk(path) == "", "new TextDocument exports an empty Template.txt"
+    written = call("template_content", {
+        "method": "modify", "projectName": PROJECT, "fqn": fqn,
+        "template": {"mode": "replace", "text": text, "expectedSource": ""},
+    })
+    # The export bytes must already be present before another MCP round trip.
+    assert read_disk(path) == text, "seed text must be persisted exactly"
+    assert_ok(written, "seed query text")
+    details = call("get_metadata_details", {
+        "projectName": PROJECT, "objectFqns": [fqn], "assignable": True,
+    })
+    assert_ok(details, "seed template model read-back")
+    assert_contains(details.text, "TextDocument", "seed model type")
+    return path[4:]
+
+
+def _remove_text_owner(owner, root):
+    assert_ok(call("delete_metadata", {
+        "projectName": PROJECT, "fqn": owner, "confirm": True,
+    }), "remove search-owned report")
+    assert "<reports>%s</reports>" % owner not in read_disk("src/Configuration/Configuration.mdo")
+    poll_disk_path_gone(root, ctx="search-owned template files removed")
+    absent = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [owner]})
+    assert_ok(absent, "removed report has an in-band object error")
+    assert_contains(absent.text, "not found", "removed report is absent in the model")
+    assert_no_diff("search seed and all its metadata references removed")
+
+
+@e2e_test(tool="search_in_code", kind="write-metadata")
+def test_text_templates_opt_in_bilingual_coordinates_filters_and_readable_paths():
+    owner, root = _text_owner("E2EПоиск1023")
+    try:
+        path = _text_template(owner, root, "Запрос", "SELECT Temp1023\nВЫБРАТЬ ВТ1023.Поле\n")
+        before = tree_snapshot()
+        plain = _text_search("ВТ1023.Поле", includeTextTemplates=False)
+        assert_contains(plain, "**Total:** 0 matches in 0 files", "default still excludes templates")
+        for mask in ("Template.txt", "Templates", "**/Запрос/Template.txt"):
+            text = _text_search("вт1023.поле", fileMask=mask, metadataType="reports", outputMode="lines")
+            assert_contains(text, "**Total:** 1 matches in 1 files", "case-insensitive Cyrillic literal")
+            assert_contains(text, path + ":2:9 [text template]: ВЫБРАТЬ ВТ1023.Поле", "source coordinates")
+        english = _text_search("SELECT", fileMask=path, caseSensitive=True, outputMode="count")
+        assert_contains(english, "**Total matches:** 1 in **1** files", "English literal is found")
+        dialect = _text_search("SELECT", fileMask=path, outputMode="count")
+        assert_contains(dialect, "**Total matches:** 1 in **1** files", "no ru/en keyword expansion")
+        for options in ({"caseSensitive": True, "query": "вт1023.поле"},
+                        {"metadataType": "dataProcessors", "query": "ВТ1023.Поле"},
+                        {"query": "ВТ1023.*"}):
+            query = options.pop("query")
+            result = _text_search(query, fileMask=path, **options)
+            assert_contains(result, "**Total:** 0 matches in 0 files", "literal/case/type scope")
+        source = call("read_module_source", {
+            "projectName": PROJECT, "modulePath": path, "startLine": 2, "endLine": 2,
+        })
+        assert_ok(source, "search path is a readable modulePath")
+        assert_contains(source.text, "ВЫБРАТЬ ВТ1023.Поле", "read back matching template line")
+        assert_tree_unchanged(before, "template searches and source read change nothing")
+    finally:
+        _remove_text_owner(owner, root)
+
+
+@e2e_test(tool="search_in_code", kind="write-metadata")
+def test_text_templates_long_html_tail_snippet_and_all_output_modes():
+    owner, root = _text_owner("E2EHtml1023")
+    try:
+        source = "<html>" + "x" * 200000 + "Needle1023</html>"
+        path = _text_template(owner, root, "Html", source)
+        before = tree_snapshot()
+        for mode in ("full", "lines"):
+            text = _text_search("Needle1023", fileMask=path, outputMode=mode, contextLines=5)
+            assert_contains(text, "**Total:** 1 matches in 1 files", "tail hit is counted")
+            assert_contains(text, path, "tail hit uses src-relative path")
+            assert_contains(text, "200007", "tail hit uses its absolute column")
+            assert_contains(text, "Needle1023</html>", "snippet reaches the tail")
+            assert_not_contains(text, "x" * 301, "no full long line or oversized snippet")
+            fences = re.findall(r"(?m)^(`{3,})(?:text)?$", text)
+            assert fences, "details must contain a fenced snippet"
+            assert len(text) < 1500, "contextLines cannot inflate the template snippet"
+        for mode in ("files", "count"):
+            text = _text_search("Needle1023", fileMask=path, outputMode=mode)
+            assert_contains(text, "**Total matches:** 1 in **1** files", "exact template totals")
+            if mode == "files":
+                assert_contains(text, path, "matching template file row")
+                assert_contains(text, "| 1 | text template |", "template source kind")
+        assert_tree_unchanged(before, "all search modes change nothing")
+    finally:
+        _remove_text_owner(owner, root)
+
+
+@e2e_test(tool="search_in_code", kind="read")
+def test_text_templates_regex_combination_is_refused_actionably():
+    result = call("search_in_code", {
+        "projectName": PROJECT, "query": "Needle.*", "includeTextTemplates": True, "isRegex": True,
+    })
+    error = assert_error(result, "regex plus templates is not allowed")
+    assert_error_quality(error, names=["includeTextTemplates=true", "isRegex"],
+                         suggests=["set isRegex=false", "includeTextTemplates=false"])
+    assert_no_diff("invalid option combination changes nothing")
+
+
+@e2e_test(tool="search_in_code", kind="read")
+def test_text_templates_common_scope_requires_explicit_opt_in():
+    for mode in ("full", "lines", "count", "files"):
+        for spelling in ("commonTemplates", "COMMONTEMPLATES"):
+            for flag in ({}, {"includeTextTemplates": False}):
+                result = call("search_in_code", {
+                    "projectName": PROJECT, "query": "CommonNeedle1023",
+                    "metadataType": spelling, "outputMode": mode, **flag,
+                })
+                error = assert_error(result, "common template scope without opt-in")
+                assert_error_quality(error, names=[spelling],
+                                     suggests=["includeTextTemplates=true", "isRegex=false"])
+    assert_no_diff("every rejected common-template request changes nothing")
+
+
+@e2e_test(tool="search_in_code", kind="write-metadata")
+def test_text_templates_require_current_text_document_metadata_before_reading():
+    owner, root = _text_owner("E2EMetadata1023")
+    # Raw Stale/Orphan files are outside the model's TextDocument ownership. Let the
+    # write-metadata runner reset disk AND model, even on failure, instead of requiring
+    # delete_metadata to remove unmanaged files along with the report's metadata.
+    good = _text_template(owner, root, "Current", "MetadataNeedle1023")
+    stale_fqn = owner + ".Template.Stale"
+    assert_ok(call("create_metadata", {
+        "projectName": PROJECT, "fqn": stale_fqn,
+        "properties": [{"name": "templateType", "value": "SpreadsheetDocument"}],
+    }), "seed a non-text template")
+    assert "<name>Stale</name>" in read_disk(root + "/" + owner.split(".")[1] + ".mdo")
+    details = call("get_metadata_details", {
+        "projectName": PROJECT, "objectFqns": [stale_fqn], "assignable": True,
+    })
+    assert_ok(details, "non-text template model read-back")
+    assert_contains(details.text, "SpreadsheetDocument", "stale file belongs to a non-text template")
+    # Independent saved-file seeds: neither has searchable TextDocument metadata.
+    for name in ("Stale", "Orphan"):
+        disk = Path(PROJECT_DIR, root, "Templates", name, "Template.txt")
+        disk.parent.mkdir(parents=True, exist_ok=True)
+        disk.write_text("MetadataNeedle1023", encoding="utf-8")
+    assert_ok(call("clean_project", {"projectName": PROJECT}), "refresh independently seeded resources")
+    wait_for_project_ready()
+    before = tree_snapshot()
+    for mode in ("full", "lines", "count", "files"):
+        text = _text_search("MetadataNeedle1023", fileMask=root[4:], outputMode=mode)
+        total = "**Total:** 1 matches in 1 files" if mode in ("full", "lines") else (
+            "**Total matches:** 1 in **1** files")
+        assert_contains(text, total, "only the current TextDocument participates")
+        assert_not_contains(text, "INCOMPLETE", "known non-target files are excluded")
+        assert_not_contains(text, "/Stale/Template.txt", "non-text stale file cannot match")
+        assert_not_contains(text, "/Orphan/Template.txt", "orphan file cannot match")
+        if mode != "count":
+            assert_contains(text, good, "the valid owner's template still matches")
+    assert_tree_unchanged(before, "metadata eligibility checks and searches do not change files")
+
+
+@e2e_test(tool="search_in_code", kind="write-metadata")
+def test_text_templates_malformed_bytes_are_incomplete_and_bom_keeps_column_one():
+    owner, root = _text_owner("E2EDecode1023")
+    source = "DecodeNeedle1023"
+    disk = None
+    try:
+        path = _text_template(owner, root, "Bytes", source)
+        disk = Path(PROJECT_DIR, "src", path)
+        disk.write_bytes(b"\xef\xbb\xbfDecodeNeedle1023\xc3\x28")
+        before = tree_snapshot()
+        for query in (source, "\ufffd"):
+            for mode in ("full", "lines", "count", "files"):
+                text = _text_search(query, fileMask=path, outputMode=mode)
+                total = "**Total:** 0 matches in 0 files" if mode in ("full", "lines") else (
+                    "**Total matches:** 0 in **0** files")
+                assert_contains(text, total, "malformed file contributes no partial or fabricated hits")
+                assert_contains(text, "INCOMPLETE", "decode failure is explicit in every mode")
+                assert_contains(text, "1 file(s) could not be read", "existing read-failure reporting")
+                assert_not_contains(text, "No matches found.", "decode failure cannot prove absence")
+        assert_tree_unchanged(before, "strict decoding does not repair or replace bytes on disk")
+        disk.write_bytes(b"\xef\xbb\xbfDecodeNeedle1023")
+        before = tree_snapshot()
+        text = _text_search(source, fileMask=path, outputMode="lines")
+        assert_contains(text, path + ":1:1 [text template]: " + source, "BOM is not a source column")
+        assert_not_contains(text, "INCOMPLETE", "valid BOM text is complete")
+        assert_tree_unchanged(before, "BOM search leaves saved bytes unchanged")
+    finally:
+        if disk is not None:
+            disk.write_text(source, encoding="utf-8")
+        _remove_text_owner(owner, root)
+
+
+@e2e_test(tool="search_in_code", kind="write-metadata")
+def test_text_templates_file_byte_limit_is_inclusive_and_skips_are_explicit():
+    owner, root = _text_owner("E2EFileLimit1023")
+    try:
+        size = 256 * 1024
+        exact = _text_template(owner, root, "Exact", "x" * (size - 10) + "Needle1023")
+        huge = _text_template(owner, root, "Huge", "я" * (size // 2) + "Needle1023")
+        before = tree_snapshot()
+        # Needle1023 is ten ASCII bytes; Exact is exactly 256 KiB, Huge exceeds it in UTF-8.
+        text = _text_search("Needle1023", fileMask=exact, outputMode="count")
+        assert_contains(text, "**Total matches:** 1 in **1** files", "inclusive 256 KiB boundary")
+        assert_not_contains(text, "INCOMPLETE", "the exact boundary must be searched")
+        for mode in ("full", "lines", "count", "files"):
+            text = _text_search("Needle1023", fileMask=huge, outputMode=mode)
+            assert_contains(text, "INCOMPLETE", "an unread template cannot prove absence")
+            assert_contains(text, "1 template(s) skipped by the 256 KiB/file limit", "specific size skip")
+            assert_not_contains(text, "No matches found.", "no false absence sentinel")
+        assert_tree_unchanged(before, "limit refusal changes nothing")
+    finally:
+        _remove_text_owner(owner, root)
+
+
+@e2e_test(tool="search_in_code", kind="write-metadata")
+def test_text_templates_total_read_budget_keeps_counts_honest_and_filters_narrow_it():
+    owner, root = _text_owner("E2ETotalLimit1023")
+    try:
+        size = 256 * 1024
+        paths = [_text_template(owner, root, "Query%02d" % index,
+                                "x" * (size - 10) + "Needle1023") for index in range(17)]
+        before = tree_snapshot()
+        for mode in ("full", "lines", "count", "files"):
+            text = _text_search("Needle1023", fileMask=root[4:], outputMode=mode, limit=1)
+            total = "**Total:** 16 matches in 16 files" if mode in ("full", "lines") else (
+                "**Total matches:** 16 in **16** files")
+            assert_contains(text, total, "4 MiB covers exactly sixteen full templates even with limit=1")
+            assert_contains(text, "INCOMPLETE", "seventeenth template is skipped")
+            assert_contains(text, "1 template(s) skipped by the 4 MiB total read limit", "specific budget skip")
+        text = _text_search("Needle1023", fileMask=paths[-1], outputMode="count")
+        assert_contains(text, "**Total matches:** 1 in **1** files", "narrowing the mask searches the file")
+        assert_not_contains(text, "INCOMPLETE", "filtered-out templates consume no read budget")
+        assert_tree_unchanged(before, "budgeted search changes nothing")
+    finally:
+        _remove_text_owner(owner, root)
+
+
+@e2e_test(tool="search_in_code", kind="write-metadata")
+def test_text_templates_common_template_scope_and_file_kind():
+    fqn = "CommonTemplate.E2ECommonQuery1023"
+    root = "src/CommonTemplates/E2ECommonQuery1023"
+    assert_ok(call("create_metadata", {
+        "projectName": PROJECT, "fqn": fqn,
+        "properties": [{"name": "templateType", "value": "TextDocument"}],
+    }), "seed common text template")
+    try:
+        source = "SELECT CommonNeedle1023\n"
+        result = call("template_content", {
+            "method": "modify", "projectName": PROJECT, "fqn": fqn,
+            "template": {"mode": "replace", "text": source, "expectedSource": ""},
+        })
+        assert read_disk(root + "/Template.txt") == source
+        assert_ok(result, "persist common query")
+        details = call("get_metadata_details", {
+            "projectName": PROJECT, "objectFqns": [fqn], "assignable": True,
+        })
+        assert_ok(details, "common template model read-back")
+        assert_contains(details.text, "TextDocument", "common template model type")
+        before = tree_snapshot()
+        text = _text_search("CommonNeedle1023", metadataType="commonTemplates", outputMode="files")
+        assert_contains(text, "**Total matches:** 1 in **1** files", "common template hit")
+        assert_contains(text, root[4:] + "/Template.txt", "common template path")
+        assert_contains(text, "| 1 | text template |", "explicit source kind")
+        assert_tree_unchanged(before, "common template search changes nothing")
+    finally:
+        assert_ok(call("delete_metadata", {
+            "projectName": PROJECT, "fqn": fqn, "confirm": True,
+        }), "remove common search template")
+        assert "<commonTemplates>%s</commonTemplates>" % fqn not in read_disk("src/Configuration/Configuration.mdo")
+        poll_disk_path_gone(root, ctx="common query resources removed")
+        absent = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [fqn]})
+        assert_ok(absent, "removed common template has an in-band object error")
+        assert_contains(absent.text, "not found", "common template is absent in the model")
+        assert_no_diff("common template search seed removed")
 
 
 @e2e_test(tool="search_in_code", kind="read")
