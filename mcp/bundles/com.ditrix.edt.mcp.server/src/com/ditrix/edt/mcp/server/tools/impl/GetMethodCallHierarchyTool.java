@@ -48,7 +48,6 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
-import com.ditrix.edt.mcp.server.utils.BslCallPreparationDiagnostics;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver.Match;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
@@ -520,7 +519,6 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             diag, expired, ctx.unreadable);
         CallerSearch search = new CallerSearch(new BslCallTargetResolver.Target(
             root.methodUri, root.methodName, root.modulePath, root.exported), limit, expired);
-        search.preparationDiagnostics = ctx.preparationDiagnostics;
         List<CallerInfo> callers = new ArrayList<>();
         search.cutShort = scan.cutShort;
         scanSingleHopCandidates(ctx, scan.files, search, callers, diag);
@@ -612,7 +610,6 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 continue;
             }
             var resolved = callResolver.resolve(inv, search.expired);
-            search.preparationDiagnostics.capture(inv, resolved);
             if (search.expired.getAsBoolean())
             {
                 search.cutShort = true;
@@ -647,8 +644,6 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         int unresolved;
         int totalReferences;
         boolean cutShort;
-
-        BslCallPreparationDiagnostics preparationDiagnostics = new BslCallPreparationDiagnostics();
 
         CallerSearch(BslCallTargetResolver.Target target, int limit, BooleanSupplier expired)
         {
@@ -998,9 +993,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             CallerNode rootPayload = new CallerNode(modulePath, root.methodName, root.methodUri, 0, root.exported);
             if (request.depth == DEFAULT_DEPTH)
             {
-                String answer = findSingleHopCallers(context, rootPayload, request.limit, expired);
-                context.preparationDiagnostics.run(ctx.project(), request.depth, expired);
-                return answer;
+                return findSingleHopCallers(context, rootPayload, request.limit, expired);
             }
             CallGraphTraversal.Node rootNode =
                 new CallGraphTraversal.Node(root.methodUri.toString(), rootPayload, true);
@@ -1013,9 +1006,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 request.limit, expired,
                 (frontier, remainingBudget, stillRunning) -> expandCallers(context, frontier, stillRunning));
 
-            String answer = formatTransitiveCallersOutput(modulePath, root.methodName, request, result);
-            context.preparationDiagnostics.run(ctx.project(), request.depth, expired);
-            return answer;
+            return formatTransitiveCallersOutput(modulePath, root.methodName, request, result);
         }
         catch (Exception e)
         {
@@ -1095,8 +1086,6 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         final String projectName;
         final ResourceSet resourceSet;
         final java.util.function.Consumer<Runnable> readExecutor;
-
-        final BslCallPreparationDiagnostics preparationDiagnostics = new BslCallPreparationDiagnostics();
 
         /**
          * Paths already counted in each diagnostic category. The walk re-reads and re-scans the
@@ -1481,8 +1470,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             {
                 continue;
             }
-            if (scanForTargets(candidateModule, relToSrc, byName, found, diag, ctx.unresolved, expired,
-                ctx.preparationDiagnostics))
+            if (scanForTargets(candidateModule, relToSrc, byName, found, diag, ctx.unresolved, expired))
             {
                 return true;
             }
@@ -1566,8 +1554,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      */
     private boolean scanForTargets(Module candidateModule, String relToSrc,
         Map<String, List<Target>> byName, Map<String, Discovered> found,
-        CallGraphTraversal.Diagnostics diag, Set<URI> unresolved, BooleanSupplier expired,
-        BslCallPreparationDiagnostics preparationDiagnostics)
+        CallGraphTraversal.Diagnostics diag, Set<URI> unresolved, BooleanSupplier expired)
     {
         for (Iterator<EObject> iter = candidateModule.eAllContents(); iter.hasNext();)
         {
@@ -1592,7 +1579,6 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 return true;
             }
             var resolved = callResolver.resolve(inv, expired);
-            preparationDiagnostics.capture(inv, resolved);
             if (expired.getAsBoolean())
             {
                 return true;
