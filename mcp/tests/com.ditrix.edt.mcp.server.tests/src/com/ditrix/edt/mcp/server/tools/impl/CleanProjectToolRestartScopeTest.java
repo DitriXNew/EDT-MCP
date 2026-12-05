@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import org.eclipse.core.runtime.jobs.Job;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
@@ -18,6 +19,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import org.eclipse.core.resources.IProject;
+import com._1c.g5.v8.dt.lifecycle.ServiceState;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -34,6 +36,8 @@ import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartSupport;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
+import com.ditrix.edt.mcp.server.utils.CleanRestartEpoch;
+import com.ditrix.edt.mcp.server.utils.CleanRestartTestJob;
 import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -110,13 +114,20 @@ public class CleanProjectToolRestartScopeTest
 
         @Override long restartQuietMs() { return 1; }
 
+        CleanRestartEpoch receipt;
+        @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
+        {
+            receipt = CleanRestartTestJob.receipt(info.name, signal.hasFailed(), List.of(info.name),
+                dependents.getOrDefault(info.dtProject, List.of()).stream().map(IDtProject::getName).toList());
+            return receipt;
+        }
         @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope)
         {
             events.add("watch");
             return failure;
         }
 
-        @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
+        @Override Collection<String> queuedNames() { return List.of(); }
         @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
         @Override boolean isStarted(IDtProject project)
         {
@@ -133,6 +144,8 @@ public class CleanProjectToolRestartScopeTest
                 if (recover && !recoveryFailures.contains(project.name))
                 {
                     started.put(project.dtProject, true);
+                    receipt.observed(project.name, Job.getJobManager().currentJob(),
+                        ServiceState.STARTED);
                     issued.add(project.dtProject);
                 }
             }
@@ -232,7 +245,14 @@ public class CleanProjectToolRestartScopeTest
             }
             when(platform.failure.hasFailed()).thenReturn(true);
             JsonObject result = run(collection(target), platform);
-            assertTrue("report the final state, including recovery during the derived-data wait",
+            if (lateRecovery)
+            {
+                assertFalse("an unattributed later start cannot confirm this failed job", result.get("success")
+                    .getAsBoolean());
+                assertEquals("[]", result.getAsJsonArray("recovered").toString());
+                continue;
+            }
+            assertTrue("report the confirmed start by the recovery worker",
                 result.get("success").getAsBoolean());
             assertEquals("Sibling", result.getAsJsonArray("recovered").get(0).getAsString());
             assertFalse(result.has("notRestarted"));
@@ -453,8 +473,12 @@ public class CleanProjectToolRestartScopeTest
                 return waiter;
             }
             @Override long restartQuietMs() { return 1; }
+            @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
+            {
+                return CleanRestartTestJob.receipt(info.name, true, List.of(info.name), List.of("Sibling"));
+            }
             @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }
-            @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
+            @Override Collection<String> queuedNames() { return List.of(); }
             @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
             @Override boolean isStarted(IDtProject project) { return project == target; }
             @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)

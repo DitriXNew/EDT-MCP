@@ -18,6 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -29,6 +30,7 @@ import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 
 import com._1c.g5.v8.dt.core.lifecycle.ProjectRestartJob;
+import com._1c.g5.v8.dt.lifecycle.ServiceState;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com.ditrix.edt.mcp.server.Activator;
@@ -53,6 +55,51 @@ public class RestartJobFailureSignal implements AutoCloseable
     /** A non-OK completion and the projects its job restarted; a null reach is unreadable and always counts. */
     private record Failure(IStatus status, Collection<String> reach)
     {
+    }
+
+    private final List<CleanRestartEpoch> cleans = new CopyOnWriteArrayList<>();
+    private final List<Collection<String>> foreignCompletions = new ArrayList<>();
+    private boolean unknownCompletion;
+
+    /** Arms request attribution on the bounded build worker before the builder runs. */
+    public CleanRestartEpoch beginClean(String target, Object queueLock, Map<?, ?> queue,
+        BiConsumer<IDtProject, String> enqueue)
+    {
+        CleanRestartEpoch epoch = new CleanRestartEpoch(target, queueLock, queue, enqueue);
+        cleans.add(epoch);
+        return epoch;
+    }
+
+    /** Called only by a watched member. Membership at done can differ from EDT's graph at STOPPED. */
+    public void lifecycleEvent(String project, Job producer, ServiceState state)
+    {
+        if (producer != null)
+        {
+            bindRequest(producer);
+        }
+        if ((state == ServiceState.STOPPED || state == ServiceState.STARTED) && !cleans.isEmpty()
+            && cleans.stream().noneMatch(epoch -> epoch.observed(project, producer, state)))
+        {
+            synchronized (this)
+            {
+                unknownCompletion = true;
+            }
+        }
+    }
+
+    /** A completed foreign job cannot supply evidence or authorize recovery, even if the graph grew later. */
+    public boolean hasForeignCompletion()
+    {
+        List<Collection<String>> completed;
+        synchronized (this)
+        {
+            if (unknownCompletion)
+            {
+                return true;
+            }
+            completed = List.copyOf(foreignCompletions);
+        }
+        return completed.stream().anyMatch(this::relevant);
     }
 
     private final List<Failure> failures = new CopyOnWriteArrayList<>();
@@ -193,25 +240,30 @@ public class RestartJobFailureSignal implements AutoCloseable
      */
     static Collection<IDtProject> restartJobRoots(Job job)
     {
-        try
+        Map<?, ?> requests = restartJobRequests(job);
+        if (requests == null)
         {
-            java.lang.reflect.Field field = ProjectRestartJob.class.getDeclaredField("projects"); //$NON-NLS-1$
-            field.setAccessible(true);
-            Object value = field.get(job);
-            if (!(value instanceof Map))
+            return null;
+        }
+        List<IDtProject> roots = new ArrayList<>();
+        for (Object key : requests.keySet())
+        {
+            if (!(key instanceof IDtProject project))
             {
                 return null;
             }
-            List<IDtProject> roots = new ArrayList<>();
-            for (Object key : ((Map<?, ?>)value).keySet())
-            {
-                if (!(key instanceof IDtProject))
-                {
-                    return null;
-                }
-                roots.add((IDtProject)key);
-            }
-            return roots;
+            roots.add(project);
+        }
+        return roots;
+    }
+
+    private static Map<?, ?> restartJobRequests(Job job)
+    {
+        try
+        {
+            var field = ProjectRestartJob.class.getDeclaredField("projects"); //$NON-NLS-1$
+            field.setAccessible(true);
+            return field.get(job) instanceof Map<?, ?> requests ? requests : null;
         }
         catch (ReflectiveOperationException | RuntimeException e)
         {
@@ -271,7 +323,15 @@ public class RestartJobFailureSignal implements AutoCloseable
             @Override
             public void scheduled(IJobChangeEvent event)
             {
-                track(event.getJob());
+                Job job = event.getJob();
+                if (CleanRestartEpoch.isWatchdog(job))
+                {
+                    for (CleanRestartEpoch epoch : cleans)
+                    {
+                        epoch.scheduled(job);
+                    }
+                }
+                track(job);
             }
 
             @Override
@@ -366,10 +426,23 @@ public class RestartJobFailureSignal implements AutoCloseable
         }
     }
 
+    private void bindRequest(Job job)
+    {
+        if (!cleans.isEmpty() && isRestartJob(job))
+        {
+            var requests = restartJobRequests(job);
+            for (CleanRestartEpoch epoch : cleans)
+            {
+                epoch.transferred(job, requests);
+            }
+        }
+    }
+
     private void track(Job job)
     {
         if (classified(job))
         {
+            bindRequest(job);
             synchronized (this)
             {
                 unfinished.add(job);
@@ -383,16 +456,35 @@ public class RestartJobFailureSignal implements AutoCloseable
      */
     private void finished(Job job, IStatus result)
     {
+        boolean restart = classified(job);
+        if (restart)
+        {
+            bindRequest(job);
+        }
+        boolean observingClean = restart && !cleans.isEmpty();
+        boolean failedRestart = restart && result != null && !result.isOK();
+        Collection<String> projects = observingClean || failedRestart ? reachOf(job) : null;
         Failure recorded = null;
-        if (result != null && !result.isOK() && classified(job)
+        if (failedRestart
             // Unscoped: the first failure is the answer and nothing can make a later one count instead.
             && (scope != null || failures.isEmpty()))
         {
             // The reach is read from the platform: outside the lock.
-            recorded = new Failure(result, failures.size() >= MAX_SCOPED_FAILURES ? null : reachOf(job));
+            recorded = new Failure(result, failures.size() >= MAX_SCOPED_FAILURES ? null : projects);
         }
         synchronized (this)
         {
+            if (observingClean && cleans.stream().noneMatch(epoch -> epoch.finished(job, result)))
+            {
+                if (projects == null || foreignCompletions.size() >= MAX_SCOPED_FAILURES)
+                {
+                    unknownCompletion = true;
+                }
+                else
+                {
+                    foreignCompletions.add(projects);
+                }
+            }
             if (recorded != null)
             {
                 failures.add(recorded);
@@ -493,7 +585,12 @@ public class RestartJobFailureSignal implements AutoCloseable
     public boolean hasPendingRestartJobs()
     {
         Predicate<Job> counts = job -> isRestartJob.test(job) && relevant(reachOf(job));
-        if (hasPendingRestartJobs(manager, counts))
+        Job[] jobs = manager.find(null);
+        if (scope != null && jobs == null)
+        {
+            throw new IllegalStateException("The restart job queue is unavailable"); //$NON-NLS-1$
+        }
+        if (hasPendingRestartJobs(jobs, counts))
         {
             return true;
         }
@@ -518,12 +615,11 @@ public class RestartJobFailureSignal implements AutoCloseable
      */
     public static boolean anyRestartJobPending()
     {
-        return hasPendingRestartJobs(Job.getJobManager(), RestartJobFailureSignal::isRestartJob);
+        return hasPendingRestartJobs(Job.getJobManager().find(null), RestartJobFailureSignal::isRestartJob);
     }
 
-    private static boolean hasPendingRestartJobs(IJobManager manager, Predicate<Job> isRestartJob)
+    private static boolean hasPendingRestartJobs(Job[] jobs, Predicate<Job> isRestartJob)
     {
-        Job[] jobs = manager.find(null);
         if (jobs == null)
         {
             return false;

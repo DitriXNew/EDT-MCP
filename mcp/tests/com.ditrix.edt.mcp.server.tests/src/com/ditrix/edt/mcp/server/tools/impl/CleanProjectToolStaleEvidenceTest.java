@@ -5,6 +5,9 @@
  */
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.util.concurrent.atomic.AtomicReference;
+import com._1c.g5.v8.dt.lifecycle.ServiceState;
+import org.eclipse.core.runtime.jobs.Job;
 import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -31,6 +34,8 @@ import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartScope;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartSupport;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
+import com.ditrix.edt.mcp.server.utils.CleanRestartEpoch;
+import com.ditrix.edt.mcp.server.utils.CleanRestartTestJob;
 import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -53,12 +58,20 @@ public class CleanProjectToolStaleEvidenceTest
         return new ProjectCleanInfo(resource, dt, name);
     }
 
-    /** A platform of named projects whose waiters keep a restart until they are rearmed, as the real one does. */
+    /** Delivers lifecycle and done events from a distinct job for each clean. */
     private static class Platform extends RestartSupport
     {
         final Map<String, ProjectCleanInfo> projects = new LinkedHashMap<>();
         final Map<String, ProjectRestartWaiter> waiters = new HashMap<>();
-        final Map<String, AtomicBoolean> restartSeen = new HashMap<>();
+        CleanRestartTestJob active;
+        void finishPrevious()
+        {
+            if (active != null)
+            {
+                active.finish(failure.hasFailed());
+                active = null;
+            }
+        }
         final Map<String, List<String>> registeredDependents = new HashMap<>();
         final Map<String, Boolean> started = new HashMap<>();
         final Map<String, DerivedDataState> derived = new HashMap<>();
@@ -87,11 +100,7 @@ public class CleanProjectToolStaleEvidenceTest
             {
                 ProjectCleanInfo info = info(name);
                 projects.put(name, info);
-                AtomicBoolean seen = new AtomicBoolean();
-                restartSeen.put(name, seen);
                 ProjectRestartWaiter waiter = mock(ProjectRestartWaiter.class);
-                when(waiter.restartObserved()).thenAnswer(call -> seen.get());
-                doAnswer(call -> { seen.set(false); return null; }).when(waiter).rearm();
                 waiters.put(name, waiter);
             }
         }
@@ -110,11 +119,22 @@ public class CleanProjectToolStaleEvidenceTest
             {
                 return super.currentDependents(scope);
             }
+            if (cleaned && !dependentsNow.isEmpty())
+            {
+                scope.restartedBy.computeIfAbsent(targets.get(0), key -> new java.util.HashSet<>())
+                    .addAll(dependentsNow);
+            }
             return cleaned ? dependentsNow.stream().map(projects::get).toList() : List.of();
         }
         @Override ProjectRestartWaiter prepare(IDtProject project)
         {
             return withoutListener.contains(project.getName()) ? null : waiters.get(project.getName());
+        }
+        @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
+        {
+            finishPrevious();
+            active = new CleanRestartTestJob(info.name);
+            return active.epoch;
         }
         @Override RestartJobFailureSignal watchFailures(RestartScope scope)
         {
@@ -126,10 +146,11 @@ public class CleanProjectToolStaleEvidenceTest
         }
         @Override Boolean contextStarted(ProjectCleanInfo project)
         {
+            finishPrevious();
             return started.getOrDefault(project.name, true);
         }
-        @Override Boolean restartQueued(ProjectCleanInfo project) { return false; }
-        @Override boolean awaitRestarts(RestartScope scope, long timeoutMs) { return true; }
+        @Override Collection<String> queuedNames() { return List.of(); }
+        @Override boolean awaitRestarts(RestartScope scope, long timeoutMs) { finishPrevious(); return true; }
         @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
         {
             derivedAsked.add(project.getName());
@@ -171,8 +192,8 @@ public class CleanProjectToolStaleEvidenceTest
         // The restart of Base stops and starts Extension too - before Extension's own CLEAN_BUILD begins. The
         // restart Extension's clean asks for then fails before STOPPED, so Extension stays in the old context.
         platform.onClean.put("Base", () -> {
-            platform.restartSeen.get("Base").set(true);
-            platform.restartSeen.get("Extension").set(true);
+            platform.active.restarted("Base");
+            platform.active.restarted("Extension");
         });
         JsonObject result = platform.run();
         assertFalse(result.toString(), result.get("success").getAsBoolean());
@@ -185,8 +206,8 @@ public class CleanProjectToolStaleEvidenceTest
     @Test public void aRestartSeenAfterAProjectsOwnCleanBeganStillConfirmsIt()
     {
         Platform platform = twoTargetsWithAFailedRestart();
-        platform.onClean.put("Base", () -> platform.restartSeen.get("Base").set(true));
-        platform.onClean.put("Extension", () -> platform.restartSeen.get("Extension").set(true));
+        platform.onClean.put("Base", () -> platform.active.restarted("Base"));
+        platform.onClean.put("Extension", () -> platform.active.restarted("Extension"));
         JsonObject result = platform.run();
         assertTrue(result.toString(), result.get("success").getAsBoolean());
         assertTrue(result.has("restartFailure"));
@@ -200,16 +221,16 @@ public class CleanProjectToolStaleEvidenceTest
         when(platform.failure.hasFailed()).thenReturn(true);
         // Dependent restarts while First is cleaned; the restart Second's clean owes it never happens.
         platform.onClean.put("First", () -> {
-            platform.restartSeen.get("First").set(true);
-            platform.restartSeen.get("Dependent").set(true);
+            platform.active.restarted("First");
+            platform.active.restarted("Dependent");
         });
-        platform.onClean.put("Second", () -> platform.restartSeen.get("Second").set(true));
+        platform.onClean.put("Second", () -> platform.active.restarted("Second"));
         JsonObject result = platform.run();
         assertFalse(result.toString(), result.get("success").getAsBoolean());
         assertEquals("[\"Dependent\"]", result.getAsJsonArray("notRestarted").toString());
     }
 
-    @Test public void theRestartOfAnEarlierTargetIsDrainedBeforeTheNextTargetIsRearmed()
+    @Test public void theRestartOfAnEarlierTargetIsDrainedBeforeTheNextBuild()
     {
         // CLEAN_BUILD of Base returns with its restart only queued. That restart stops and starts Extension as
         // well; were Extension rearmed and cleaned first, the STOPPED -> STARTED would arrive after the rearm and
@@ -222,23 +243,19 @@ public class CleanProjectToolStaleEvidenceTest
                 order.add("drain");
                 if (order.equals(List.of("clean:Base", "drain")))
                 {
-                    restartSeen.get("Base").set(true);
-                    restartSeen.get("Extension").set(true); // The restart of Base runs here, not later.
+                    active.restarted("Base");
+                    active.restarted("Extension"); // The restart of Base runs here, not later.
                 }
+                finishPrevious();
                 return true;
             }
         };
         platform.targets.addAll(List.of("Base", "Extension"));
         when(platform.failure.hasFailed()).thenReturn(true);
-        doAnswer(call -> {
-            order.add("rearm:Extension");
-            platform.restartSeen.get("Extension").set(false);
-            return null;
-        }).when(platform.waiters.get("Extension")).rearm();
         platform.onClean.put("Base", () -> order.add("clean:Base"));
         platform.onClean.put("Extension", () -> order.add("clean:Extension"));
         JsonObject result = platform.run();
-        assertEquals(List.of("clean:Base", "drain", "rearm:Extension", "clean:Extension"), order.subList(0, 4));
+        assertEquals(List.of("clean:Base", "drain", "clean:Extension"), order.subList(0, 3));
         assertFalse(result.toString(), result.get("success").getAsBoolean());
         assertEquals("[\"Extension\"]", result.getAsJsonArray("notRestarted").toString());
     }
@@ -248,7 +265,7 @@ public class CleanProjectToolStaleEvidenceTest
         Platform platform = new Platform("Base", "Extension")
         {
             @Override boolean awaitRestarts(RestartScope scope, long timeoutMs) { return false; }
-            @Override Boolean restartQueued(ProjectCleanInfo project) { return cleaned; }
+            @Override Collection<String> queuedNames() { return cleaned ? List.of("Base") : List.of(); }
         };
         platform.targets.addAll(List.of("Base", "Extension"));
         List<String> cleanedProjects = new ArrayList<>();
@@ -278,6 +295,7 @@ public class CleanProjectToolStaleEvidenceTest
             @Override boolean awaitRestarts(RestartScope scope, long timeoutMs)
             {
                 order.add("drain");
+                finishPrevious();
                 return true;
             }
         };
@@ -305,21 +323,21 @@ public class CleanProjectToolStaleEvidenceTest
         when(platform.failure.hasFailed()).thenReturn(true);
         when(platform.failure.getFailure()).thenReturn("restart failed before STOPPED");
         platform.onClean.put("First", () -> {
-            platform.restartSeen.get("First").set(true);
-            platform.restartSeen.get("Dependent").set(true);
+            platform.active.restarted("First");
+            platform.active.restarted("Dependent");
             belongsToSecond.set(true); // The graph changes after registration, between the two clean builds.
         });
         platform.onClean.put("Second", () -> {
-            platform.restartSeen.get("Second").set(true);
+            platform.active.restarted("Second");
             if (restartedBySecond)
             {
-                platform.restartSeen.get("Dependent").set(true);
+                platform.active.restarted("Dependent");
             }
         });
         return platform;
     }
 
-    @Test public void anAlreadyWatchedDependentIsRearmedWhenItJoinsTheNextTarget()
+    @Test public void anAlreadyWatchedDependentOwesTheNewOwnersRestart()
     {
         Platform platform = withADependentThatChangesTargets(false);
         JsonObject result = platform.run();
@@ -327,7 +345,6 @@ public class CleanProjectToolStaleEvidenceTest
         assertEquals("lifecycleRestart", result.get("phase").getAsString());
         assertEquals("[\"Dependent\"]", result.getAsJsonArray("notRestarted").toString());
         assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
-        verify(platform.waiters.get("Dependent"), times(2)).rearm();
         assertFalse(platform.recovery);
     }
 
@@ -337,8 +354,58 @@ public class CleanProjectToolStaleEvidenceTest
         JsonObject result = platform.run();
         assertTrue(result.toString(), result.get("success").getAsBoolean());
         assertTrue(result.has("restartFailure"));
-        verify(platform.waiters.get("Dependent"), times(2)).rearm();
         assertEquals(List.of("First", "Second", "Dependent"), platform.derivedAsked);
+    }
+
+    @Test public void aDependentFirstSeenBeforeItsOwnersCleanCanBeRecovered()
+    {
+        IDtProjectManager manager = mock(IDtProjectManager.class);
+        var owner = new AtomicReference<CleanRestartEpoch>();
+        Platform platform = new Platform(manager, "First", "Second", "Dependent")
+        {
+            @Override Collection<IDtProject> recover(List<ProjectCleanInfo> candidates, IProgressMonitor monitor)
+            {
+                assertEquals(List.of("Dependent"), candidates.stream().map(candidate -> candidate.name).toList());
+                recovery = true;
+                started.put("Dependent", true);
+                owner.get().observed("Dependent", Job.getJobManager().currentJob(),
+                    ServiceState.STARTED);
+                return List.of(candidates.get(0).dtProject);
+            }
+        };
+        platform.targets.addAll(List.of("First", "Second"));
+        platform.projects.values().forEach(info -> when(manager.getDtProject(info.project)).thenReturn(info.dtProject));
+        AtomicBoolean joined = new AtomicBoolean();
+        when(manager.getDependentProjects(platform.projects.get("Second").dtProject)).thenAnswer(call ->
+            joined.get() ? List.of(platform.projects.get("Dependent").dtProject) : List.of());
+        when(platform.failure.hasFailed()).thenReturn(true);
+        platform.onClean.put("First", () -> {
+            platform.active.restarted("First");
+            joined.set(true);
+        });
+        platform.onClean.put("Second", () -> {
+            owner.set(platform.active.epoch);
+            platform.active.restarted("Second");
+            platform.active.stopped("Dependent");
+            platform.started.put("Dependent", false);
+        });
+        JsonObject result = platform.run();
+        assertTrue(result.toString(), result.get("success").getAsBoolean());
+        assertTrue(platform.recovery);
+        assertEquals("[\"Dependent\"]", result.getAsJsonArray("recovered").toString());
+    }
+
+    @Test public void anUnrecordedFirstRequestPreventsTheNextBuildEvenWithAnIdleQueue()
+    {
+        Platform platform = new Platform("First", "Second")
+        {
+            @Override boolean awaitRestarts(RestartScope scope, long timeoutMs) { return true; }
+        };
+        platform.targets.addAll(List.of("First", "Second"));
+        JsonObject result = platform.run();
+        assertFalse(result.get("success").getAsBoolean());
+        assertFalse(result.get("cleanBuildCompleted").getAsBoolean());
+        assertEquals("[\"First\"]", result.getAsJsonArray("projects").toString());
     }
 
     private static Platform withALateDependent()
@@ -365,7 +432,7 @@ public class CleanProjectToolStaleEvidenceTest
         platform.started.put("Late", false);
         when(platform.failure.hasFailed()).thenReturn(true);
         when(platform.failure.getFailure()).thenReturn("restart failed");
-        platform.onClean.put("Target", () -> platform.restartSeen.get("Target").set(true));
+        platform.onClean.put("Target", () -> platform.active.restarted("Target"));
         JsonObject result = platform.run();
         assertFalse(result.toString(), result.get("success").getAsBoolean());
         assertEquals("lifecycleRestart", result.get("phase").getAsString());

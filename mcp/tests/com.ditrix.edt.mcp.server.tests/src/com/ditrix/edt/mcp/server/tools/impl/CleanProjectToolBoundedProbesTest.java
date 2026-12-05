@@ -5,6 +5,9 @@
  */
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.util.Collection;
+import com.ditrix.edt.mcp.server.utils.CleanRestartTestJob;
+import com.ditrix.edt.mcp.server.utils.CleanRestartEpoch;
 import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -78,19 +81,26 @@ public class CleanProjectToolBoundedProbesTest
             {
                 when(manager.findParentProject(dt)).thenAnswer(call -> { wedge.run(); return null; });
             }
-            if (blocked.equals("queue"))
-            {
-                when(bootstrap.isDtProjectScheduledToRestart(dt)).thenAnswer(call -> { wedge.run(); return false; });
-            }
             doAnswer(call -> { cleaned.countDown(); return null; }).when(failure).close();
+            var receipt = CleanRestartTestJob.receipt("Target", false, List.of(), List.of());
             RestartSupport support = new RestartSupport(manager, workspace, bootstrap)
             {
+                @Override CleanRestartEpoch beginClean(ProjectCleanInfo info,
+                    RestartJobFailureSignal signal)
+                {
+                    return receipt;
+                }
+                @Override Collection<String> queuedNames()
+                {
+                    if (blocked.equals("queue")) { wedge.run(); }
+                    return List.of();
+                }
                 @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope)
                 {
                     if (blocked.equals("watch")) { wedge.run(); }
                     return failure;
                 }
-                @Override java.util.Collection<IDtProject> dependents(IDtProject project)
+                @Override Collection<IDtProject> dependents(IDtProject project)
                 {
                     if (blocked.equals("dependents")) { wedge.run(); }
                     return List.of();
@@ -117,9 +127,9 @@ public class CleanProjectToolBoundedProbesTest
             try
             {
                 long start = System.nanoTime();
-                JsonObject result = JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 100, 200,
+                JsonObject result = JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 200, 500,
                     (info, monitor) -> cleans.incrementAndGet(), support)).getAsJsonObject();
-                assertTrue(blocked, entered.await(1, TimeUnit.SECONDS));
+                assertTrue(blocked + result, entered.await(1, TimeUnit.SECONDS));
                 assertTrue(blocked + ": caller exceeded its allowance",
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 1_500);
                 if (!blocked.equals("cleanup"))
@@ -189,7 +199,10 @@ public class CleanProjectToolBoundedProbesTest
         AtomicInteger probes = new AtomicInteger();
         RestartSupport support = new RestartSupport(null, null)
         {
-            @Override Boolean restartQueued(ProjectCleanInfo info) { return probes.incrementAndGet() == 2; }
+            @Override Collection<String> queuedNames()
+            {
+                return probes.incrementAndGet() == 2 ? List.of("Target") : List.of();
+            }
             @Override long restartQuietMs() { return 30; }
         };
         RestartScope scope = new RestartScope();

@@ -28,6 +28,8 @@ import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartSupport;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
+import com.ditrix.edt.mcp.server.utils.CleanRestartEpoch;
+import com.ditrix.edt.mcp.server.utils.CleanRestartTestJob;
 import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -74,8 +76,12 @@ public class CleanProjectToolDependentSettleTest
         @Override ProjectRestartWaiter prepare(IDtProject project) { return mock(ProjectRestartWaiter.class); }
         @Override long restartQuietMs() { return 1; }
 
+        @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
+        {
+            return CleanRestartTestJob.receipt(info.name, false, List.of(), List.of());
+        }
         @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }
-        @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
+        @Override Collection<String> queuedNames() { return List.of(); }
         @Override Boolean contextStarted(ProjectCleanInfo info) { return started.getOrDefault(info.dtProject, true); }
         @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
         {

@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
+import com._1c.g5.v8.dt.lifecycle.ServiceState;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -38,6 +39,8 @@ import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartSupport;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
+import com.ditrix.edt.mcp.server.utils.CleanRestartEpoch;
+import com.ditrix.edt.mcp.server.utils.CleanRestartTestJob;
 import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -136,8 +139,16 @@ public class CleanProjectToolRestartReliabilityTest
             return waiter;
         }
         @Override long restartQuietMs() { return 10; }
+        CleanRestartEpoch receipt;
+        @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
+        {
+            receipt = CleanRestartTestJob.receipt(info.name, signal.hasFailed(),
+                started.entrySet().stream().filter(Map.Entry::getValue).map(e -> e.getKey().getName()).toList(),
+                started.entrySet().stream().filter(e -> !e.getValue()).map(e -> e.getKey().getName()).toList());
+            return receipt;
+        }
         @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }
-        @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
+        @Override Collection<String> queuedNames() { return List.of(); }
         @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
         @Override boolean isStarted(IDtProject project)
         {
@@ -155,10 +166,14 @@ public class CleanProjectToolRestartReliabilityTest
             for (ProjectCleanInfo project : projects)
             {
                 recoveryRequests.add(project.name);
-                if (recover) { started.put(project.dtProject, true); }
+                if (recover)
+                {
+                    started.put(project.dtProject, true);
+                    receipt.observed(project.name, Job.getJobManager().currentJob(), ServiceState.STARTED);
+                }
             }
             if (throwDuringRecovery) { throw new IllegalStateException("start request failed"); }
-            return List.of();
+            return recover ? projects.stream().map(project -> project.dtProject).toList() : List.of();
         }
 
         JsonObject run(long lifecycleTimeoutMs)
@@ -391,11 +406,9 @@ public class CleanProjectToolRestartReliabilityTest
             platform.onDerived = () -> platform.started.put(platform.sibling, true);
             platform.signal(IStatus.ERROR, "restart failed");
             JsonObject result = platform.run(5_000);
-            assertTrue(result.get("success").getAsBoolean());
-            assertEquals("Sibling", result.getAsJsonArray("recovered").get(0).getAsString());
-            String message = result.get("message").getAsString();
-            assertTrue(message.contains("Back after this call's recovery attempt: Sibling"));
-            assertFalse(message.contains("Restarted by this call"));
+            assertFalse(result.get("success").getAsBoolean());
+            assertEquals("[]", result.getAsJsonArray("recovered").toString());
+            assertEquals("[\"Sibling\"]", result.getAsJsonArray("notRestarted").toString());
         }
     }
 
@@ -404,7 +417,7 @@ public class CleanProjectToolRestartReliabilityTest
     {
         String guide = new CleanProjectTool().getGuide();
         String overview = guide.substring(guide.indexOf("## What you get"),
-            guide.indexOf("One subtlety about the restart wait"));
+            guide.indexOf("### Restart evidence"));
         assertTrue(overview.contains("and its direct dependents"));
         assertTrue(overview.contains("bounded recovery pass"));
     }

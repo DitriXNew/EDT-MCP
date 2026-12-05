@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com._1c.g5.v8.dt.core.platform.ProjectManifest;
+import org.eclipse.core.resources.IFile;
 import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -23,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import org.eclipse.core.resources.IProject;
+import com._1c.g5.v8.dt.lifecycle.ServiceState;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -37,6 +40,8 @@ import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartSupport;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
+import com.ditrix.edt.mcp.server.utils.CleanRestartEpoch;
+import com.ditrix.edt.mcp.server.utils.CleanRestartTestJob;
 import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -135,7 +140,23 @@ public class CleanProjectToolRecoveryAdmissionTest
             return waiter;
         }
         @Override long restartQuietMs() { return 10; }
+        CleanRestartEpoch receipt;
+        @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
+        {
+            receipt = CleanRestartTestJob.receipt(info.name, true, List.of(info.name),
+                siblings.stream().map(IDtProject::getName).toList());
+            return receipt;
+        }
         @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }
+        @Override Collection<IDtProject> recover(List<ProjectCleanInfo> candidates, IProgressMonitor monitor)
+        {
+            var issued = super.recover(candidates, monitor);
+            for (IDtProject project : issued)
+            {
+                receipt.observed(project.getName(), Job.getJobManager().currentJob(), ServiceState.STARTED);
+            }
+            return issued;
+        }
         @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
         {
             return DerivedDataState.COMPUTED;
@@ -143,7 +164,10 @@ public class CleanProjectToolRecoveryAdmissionTest
         final Map<String, Boolean> queued = new ConcurrentHashMap<>();
         volatile ProjectCleanInfo base;
         Runnable onClean = () -> {};
-        @Override Boolean restartQueued(ProjectCleanInfo info) { return queued.getOrDefault(info.name, false); }
+        @Override Collection<String> queuedNames()
+        {
+            return queued.keySet().stream().filter(queued::get).toList();
+        }
         @Override List<ProjectCleanInfo> relatedProjects(CleanProjectTool.RestartScope scope)
         {
             List<ProjectCleanInfo> result = new java.util.ArrayList<>(super.relatedProjects(scope));
@@ -255,7 +279,7 @@ public class CleanProjectToolRecoveryAdmissionTest
             assertTrue(firstStart.await(5, TimeUnit.SECONDS));
             secondThread.start();
             assertTrue(firstCall.get(10, TimeUnit.SECONDS).get("success").getAsBoolean());
-            assertTrue(secondCall.get(10, TimeUnit.SECONDS).get("success").getAsBoolean());
+            assertFalse(secondCall.get(10, TimeUnit.SECONDS).get("success").getAsBoolean());
             assertEquals("separate adapters must share recovery admission", List.of("Sibling"), workspace.starts);
         }
         finally
@@ -274,8 +298,26 @@ public class CleanProjectToolRecoveryAdmissionTest
         platform.onProbe = project -> {
             if (project == workspace.sibling) { workspace.started.put(project, true); }
         };
-        assertTrue(platform.run(5_000).get("success").getAsBoolean());
+        assertFalse(platform.run(5_000).get("success").getAsBoolean());
         assertTrue("admission must use the live state", workspace.starts.isEmpty());
+    }
+
+    @Test public void aContextThatBecomesUnreadableAtRecoveryAdmissionCannotBeStarted()
+    {
+        Workspace workspace = new Workspace();
+        Platform platform = new Platform(workspace)
+        {
+            @Override Boolean contextStarted(ProjectCleanInfo info)
+            {
+                if (info.dtProject == workspace.sibling && Job.getJobManager().currentJob() != null)
+                {
+                    return null;
+                }
+                return super.contextStarted(info);
+            }
+        };
+        assertFalse(platform.run(5_000).get("success").getAsBoolean());
+        assertTrue(workspace.starts.isEmpty());
     }
 
     @Test
@@ -384,6 +426,7 @@ public class CleanProjectToolRecoveryAdmissionTest
             mock(com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap.class);
         final Map<String, com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBase> manifests =
             new ConcurrentHashMap<>();
+        final List<String> pendingNames = new java.util.ArrayList<>();
         final CleanProjectTool.RestartScope scope;
         final RestartSupport support;
 
@@ -402,6 +445,10 @@ public class CleanProjectToolRecoveryAdmissionTest
             scope.failure = mock(RestartJobFailureSignal.class);
             support = new RestartSupport(manager, null, bootstrap)
             {
+                @Override Collection<String> queuedNames()
+                {
+                    return pendingNames;
+                }
                 @Override IProject projectNamed(String name)
                 {
                     return name.equals("NewBase") ? newBase.getWorkspaceProject() : mock(IProject.class);
@@ -434,7 +481,7 @@ public class CleanProjectToolRecoveryAdmissionTest
         assertEquals(List.of("Target", "Dependent", "OldBase"), List.copyOf(graph.scope.names()));
         // CLEAN_BUILD imported the dependent under another base.
         when(graph.manager.findParentProject(graph.dependent)).thenReturn(graph.newBase);
-        when(graph.bootstrap.isDtProjectScheduledToRestart(graph.newBase)).thenReturn(true);
+        graph.pendingNames.add("NewBase");
         assertEquals("a request for the new base is evidence of this call",
             Boolean.TRUE, graph.support.scopePending(graph.scope));
         assertEquals("either base can still be the one that restarts the dependent",
@@ -448,7 +495,7 @@ public class CleanProjectToolRecoveryAdmissionTest
         graph.stop(graph.dependent); // A recovery candidate: EDT has no registration to ask for its parent.
         graph.manifests.put("Dependent", Graph.manifest(
             com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject.DECLARED, "NewBase"));
-        when(graph.bootstrap.isDtProjectScheduledToRestart(graph.newBase)).thenReturn(true);
+        graph.pendingNames.add("NewBase");
         assertEquals(Boolean.TRUE, graph.support.scopePending(graph.scope));
         assertTrue(graph.scope.names().contains("NewBase"));
     }
@@ -469,6 +516,9 @@ public class CleanProjectToolRecoveryAdmissionTest
         // siblings stranded with it must still be recoverable.
         Graph graph = new Graph();
         graph.stop(graph.dependent);
+        var manifest = mock(IFile.class);
+        when(graph.dependent.getWorkspaceProject().getFile(
+            ProjectManifest.DT_PROJECT_MANIFEST)).thenReturn(manifest);
         for (var state : List.of(com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE,
             com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject.NONE))
         {
@@ -478,8 +528,21 @@ public class CleanProjectToolRecoveryAdmissionTest
         assertEquals(List.of("Target", "Dependent"), List.copyOf(graph.scope.names()));
     }
 
+    @Test public void anUnreadableExistingManifestLeavesTheBaseUnknown()
+    {
+        Graph graph = new Graph();
+        graph.stop(graph.dependent);
+        var manifest = mock(IFile.class);
+        when(graph.dependent.getWorkspaceProject().getFile(
+            ProjectManifest.DT_PROJECT_MANIFEST)).thenReturn(manifest);
+        when(manifest.exists()).thenReturn(true);
+        graph.manifests.put("Dependent", Graph.manifest(
+            com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE, null));
+        assertNull(graph.support.scopePending(graph.scope));
+    }
+
     @Test
-    public void testAnOpenBaseNeverSeenRegisteredHasAnUnknownQueue()
+    public void testAnOpenBaseNeverSeenRegisteredIsCoveredByTheExhaustiveQueue()
     {
         Graph graph = new Graph();
         graph.stop(graph.dependent);
@@ -488,7 +551,7 @@ public class CleanProjectToolRecoveryAdmissionTest
             com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject.DECLARED, "NewBase"));
         graph.manifests.put("NewBase", Graph.manifest(
             com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject.NONE, null));
-        assertNull(graph.support.scopePending(graph.scope));
+        assertEquals(Boolean.FALSE, graph.support.scopePending(graph.scope));
         when(graph.newBase.getWorkspaceProject().isAccessible()).thenReturn(false);
         assertEquals("a closed base is restarted by nobody", Boolean.FALSE, graph.support.scopePending(graph.scope));
     }

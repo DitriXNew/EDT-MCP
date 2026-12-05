@@ -518,4 +518,44 @@ public class RestartJobFailureSignalTest
             assertFalse(scoped.signal.hasFailed());
         }
     }
+    @Test public void doneRetiresAJobEvenIfItsProjectFilterChangedWhileRunning()
+    {
+        var included = new java.util.concurrent.atomic.AtomicBoolean(true);
+        IJobManager manager = mock(IJobManager.class);
+        when(manager.find(null)).thenReturn(new Job[0]);
+        Job job = job(Status.OK_STATUS);
+        try (var signal = new RestartJobFailureSignal(manager, candidate -> included.get()))
+        {
+            var listener = listenerOf(manager);
+            listener.scheduled(event(job, null));
+            included.set(false);
+            listener.done(event(job, Status.OK_STATUS));
+            included.set(true);
+            assertFalse(signal.hasPendingRestartJobs());
+        }
+    }
+
+    @Test public void aForeignCompletionCountsAfterItsProjectJoinsEvenWhenItSucceeded()
+    {
+        try (Scoped scoped = new Scoped())
+        {
+            scoped.signal.beginClean("Target", null, null, (project, reason) -> fail());
+            Job other = scoped.restart("Other");
+            scoped.listener.done(event(other, Status.OK_STATUS));
+            assertFalse(scoped.signal.hasForeignCompletion());
+            scoped.scope.add("Other");
+            assertTrue(scoped.signal.hasForeignCompletion());
+        }
+    }
+
+    @Test public void aLifecycleEventWithNoSourceCannotBeCreditedToTheOpenClean()
+    {
+        try (Scoped scoped = new Scoped())
+        {
+            scoped.signal.beginClean("Target", null, null, (project, reason) -> fail());
+            scoped.signal.lifecycleEvent("Target", null, com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
+            assertTrue(scoped.signal.hasForeignCompletion());
+        }
+    }
+
 }

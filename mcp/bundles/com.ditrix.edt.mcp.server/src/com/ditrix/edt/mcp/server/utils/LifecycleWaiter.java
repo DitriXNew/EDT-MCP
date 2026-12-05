@@ -10,6 +10,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
 
 import org.eclipse.core.resources.IProject;
@@ -23,6 +24,7 @@ import com._1c.g5.v8.dt.lifecycle.ILifecycleContext;
 import com._1c.g5.v8.dt.lifecycle.IServiceContextLifecycleListener;
 import com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator;
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
+import org.eclipse.core.runtime.jobs.Job;
 import com.ditrix.edt.mcp.server.Activator;
 
 /**
@@ -431,6 +433,13 @@ public final class LifecycleWaiter
         private long restartEpoch;
         private final IServiceContextLifecycleListener listener;
         private final long registrationTime;
+        private volatile BiConsumer<Job, ServiceState> cleanObserver;
+
+        /** Also deliver source identity to a clean that must distinguish overlapping restart requests. */
+        public void observeClean(BiConsumer<Job, ServiceState> observer)
+        {
+            cleanObserver = observer;
+        }
         /** Every lifecycle event of the project seen since the listener was registered. */
         private final java.util.concurrent.atomic.AtomicLong lifecycleEvents = new java.util.concurrent.atomic.AtomicLong();
         /** Guards {@link #cleanup()} so abandoning a wait cannot double-remove the listener. */
@@ -481,6 +490,10 @@ public final class LifecycleWaiter
         private synchronized void recordState(ServiceState state, long epoch)
         {
             lifecycleEvents.incrementAndGet();
+            if (cleanObserver != null)
+            {
+                cleanObserver.accept(Job.getJobManager().currentJob(), state);
+            }
             if (epoch != restartEpoch)
             {
                 return; // An older callback still counts as an event, but cannot satisfy the new clean's latches.
