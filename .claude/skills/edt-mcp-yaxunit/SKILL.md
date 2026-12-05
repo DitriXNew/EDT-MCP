@@ -20,10 +20,27 @@ description: How to write and run YAXUnit unit tests for a 1C configuration thro
 ## Setup (one-time)
 
 1. **EDT plugin** — install into EDT.
-2. **Engine into the infobase** — load `YAxUnit.cfe` ([releases](https://github.com/bia-technologies/yaxunit/releases)) as an extension: Designer/EDT → Extensions → Add → pick the `.cfe`; in the extension properties **clear "Safe mode" and "Protection from dangerous actions"** (otherwise the `ЮТест` export methods are blocked). The configuration does NOT need to be taken off support. The MCP server has NO "attach extension" tool — a human does this (or `DESIGNER /LoadCfg -Extension`).
-3. **Test extension** — create an EDT configuration-extension project (File → New → Configuration Extension Project) extending the target configuration.
+2. **Engine into the infobase** — load the existing `YAxUnit.cfe` from the
+   [releases](https://github.com/bia-technologies/yaxunit/releases) with `infobase_extensions`
+   `action="install"`, the exact engine `extensionName`, and an absolute `cfePath` on the EDT host.
+   Resolve the base project's application with `get_applications`. Include `safeMode=false` and
+   `protectionFromDangerousActions=false` in both preview and apply; authorize those effects explicitly.
+   Review the write preview, then apply the same arguments with `confirm=true` and its `contentHash`
+   as `expectedHash`, subject to user consent.
+   Read the current tool guide for verification/backup requirements. The configuration can stay on support.
+3. **Test extension** — create a new EDT project with
+   `create_project(projectKind="extension", name="tests", baseProjectName=<base project>, prefix="tests_")`.
+   No prebuilt `.cfe` is required for this new empty extension. Retain the returned `project` and wait for
+   that exact project to become `ready` in `list_projects`; reconcile slow/unknown creation before retrying.
    - **Extension name = `tests`** — then `run_yaxunit_tests` with no filter finds it via the default `filter.extensions=["tests"]`. Any other name means always passing `extensions=["name"]`.
    - Prefix (`namePrefix`, e.g. `tests_`) — every native object of the extension must start with it.
+4. **Deploy the test extension** — call `update_database` on the **base project's application**
+   (`projectName=<base project>`, `applicationId=<from get_applications>`). Preview without `confirm`,
+   keeping `terminateRunningClients=false`; review and authorize the base configuration and dependent
+   extensions update, then apply the same arguments with `confirm=true`. Follow current help for consent,
+   sessions and external changes. Verify `tests` with `infobase_extensions(action="list")` on the same
+   base application. Creating the project alone does not deploy it or install the separate engine.
+   This existing route needs no manual `ibcmd extension create` or manual `ibsrv` shutdown.
 
 ## Test-module structure
 
