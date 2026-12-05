@@ -77,6 +77,67 @@ public class BuildUtilsWorkspaceBuildTest
         return familyJob(runMs, Status.OK_STATUS);
     }
 
+    @Test
+    public void testScopedWatchTracksAllBuildsButOnlyTargetFailuresFromTheDoneEvent()
+    {
+        IProject target = mock(IProject.class);
+        when(target.getFullPath()).thenReturn(new Path("/Target")); //$NON-NLS-1$
+        Job job = familyJob(0);
+        AtomicReference<IJobChangeListener> listener = new AtomicReference<>();
+        IJobChangeEvent event = mock(IJobChangeEvent.class);
+        when(event.getJob()).thenReturn(job);
+        IResourceStatus targetFailure = mock(IResourceStatus.class);
+        when(targetFailure.matches(IStatus.ERROR | IStatus.CANCEL)).thenReturn(true);
+        when(targetFailure.matches(IStatus.ERROR)).thenReturn(true);
+        when(targetFailure.getPath()).thenReturn(new Path("/Target/src/Configuration.mdo")); //$NON-NLS-1$
+        when(targetFailure.getChildren()).thenReturn(new IStatus[0]);
+        IResourceStatus otherFailure = mock(IResourceStatus.class);
+        when(otherFailure.matches(IStatus.ERROR | IStatus.CANCEL)).thenReturn(true);
+        when(otherFailure.matches(IStatus.ERROR)).thenReturn(true);
+        when(otherFailure.getPath()).thenReturn(new Path("/TargetOther/src/Configuration.mdo")); //$NON-NLS-1$
+        when(otherFailure.getChildren()).thenReturn(new IStatus[0]);
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(
+            queueOf(listener, () -> new Job[0]), List.of(family),
+            (ended, result) -> BuildUtils.failedForProject(ended, target, result)))
+        {
+            listener.get().scheduled(event);
+            assertTrue(watch.snapshot().unfinished());
+            when(event.getResult()).thenReturn(otherFailure);
+            listener.get().done(event);
+            assertEquals(2L, watch.snapshot().events());
+            assertFalse(watch.snapshot().unfinished());
+            assertFalse(watch.snapshot().failed());
+            // The Job itself has no stored result; attribution must use the actual done-event status.
+            assertNull(job.getResult());
+            listener.get().scheduled(event);
+            when(event.getResult()).thenReturn(targetFailure);
+            listener.get().done(event);
+            assertTrue(watch.snapshot().failed());
+            listener.get().scheduled(event);
+            when(event.getResult()).thenReturn(Status.OK_STATUS);
+            listener.get().done(event);
+            assertFalse(watch.snapshot().failed());
+            assertEquals(6L, watch.snapshot().events());
+        }
+    }
+
+    @Test
+    public void testFailedWatchAttributionCannotBecomeAnEmptySuccessfulSnapshot()
+    {
+        AtomicReference<IJobChangeListener> listener = new AtomicReference<>();
+        IJobChangeEvent event = mock(IJobChangeEvent.class);
+        when(event.getJob()).thenReturn(familyJob(0));
+        when(event.getResult()).thenReturn(Status.CANCEL_STATUS);
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(
+            queueOf(listener, () -> new Job[0]), List.of(family), (job, result) -> {
+                throw new IllegalStateException("project is unavailable"); //$NON-NLS-1$
+            }))
+        {
+            listener.get().done(event);
+            org.junit.Assert.assertThrows(IllegalStateException.class, watch::snapshot);
+        }
+    }
+
     private Job familyJob(long runMs, IStatus outcome)
     {
         Job job = new Job("test #935 build stand-in") //$NON-NLS-1$

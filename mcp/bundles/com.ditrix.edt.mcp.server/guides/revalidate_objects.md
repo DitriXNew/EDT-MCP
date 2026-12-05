@@ -30,6 +30,9 @@ which FQNs were **Validated**, **Not found**, and **Skipped (no persistent id)**
   and faster.
 - A project that is still building is refused with a clear message - wait for it to settle.
 - Success requires observed build/derived-data completion; unobservable completion is an error, not an all-clear.
+- The owner budget is 30 minutes including queue time (`edt.mcp.revalidation.timeoutMs` overrides it).
+  Refresh/build/scheduling use a deadline-aware monitor. An expired or unobservable settlement returns
+  `mutationOutcomeUnknown` with only observed stages; an earlier operation error is retained as `operationError`.
 - `cancel_job` can prevent EDT handoff (including queued work). After refresh starts, it returns
   `alreadyCommitted`: shared EDT validation cannot be safely recalled, so the owner keeps waiting and holds the
   project. Revalidation does not edit the model; cancellation promises no rollback and never cancels workspace job

@@ -44,6 +44,139 @@ import com.ditrix.edt.mcp.server.HeadlessLifetime;
 public class ProjectRevalidationJobsTest
 {
     @Test
+    public void ownerTimeoutBeforeCommitHasApplicableRecoveryAndKeepsLiveClaim() throws Exception
+    {
+        for (boolean queued : new boolean[] {false, true})
+        {
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch finish = new CountDownLatch(1);
+            AtomicBoolean handedOver = new AtomicBoolean();
+            try (BackgroundJobs jobs = new BackgroundJobs(10, 1))
+            {
+                if (queued)
+                {
+                    jobs.start("blocker", 60_000, "accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                        entered.countDown();
+                        await(finish);
+                        return null;
+                    });
+                    assertTrue(entered.await(5, TimeUnit.SECONDS));
+                }
+                ProjectRevalidationJobs admission = new ProjectRevalidationJobs(jobs, 1_800_000);
+                Submission first = admission.start("Test", progress -> { //$NON-NLS-1$
+                    entered.countDown();
+                    boolean released = false;
+                    while (!released)
+                    {
+                        try { released = finish.await(5, TimeUnit.SECONDS); }
+                        catch (InterruptedException expected) { /* Delayed read-only resolution. */ }
+                    }
+                    handedOver.set(progress.tryCommit());
+                    return null;
+                });
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                // Execute the actual installed deadline callback; no wall-clock race or shortened budget.
+                Object record = record(jobs, first.job().getId());
+                Field deadline = record.getClass().getDeclaredField("deadlineFuture"); //$NON-NLS-1$
+                deadline.setAccessible(true);
+                ((Runnable)deadline.get(record)).run();
+                JobSnapshot timedOut = jobs.get(first.job().getId());
+                assertEquals(Status.FAILED, timedOut.getStatus());
+                String message = timedOut.getErrorMessage();
+                assertTrue(message, message.contains("EDT did not start revalidate_objects")); //$NON-NLS-1$
+                assertTrue(message, message.contains("1800000 ms")); //$NON-NLS-1$
+                assertTrue(message, message.contains("list_projects")); //$NON-NLS-1$
+                assertFalse(message, message.contains("timeoutSeconds")); //$NON-NLS-1$
+                assertFalse(message, message.contains("Workmate")); //$NON-NLS-1$
+                assertFalse(handedOver.get());
+                if (!queued)
+                {
+                    assertTrue(timedOut.isSlotHeld());
+                    assertFalse(admission.start("Test", progress -> null).admitted()); //$NON-NLS-1$
+                }
+                finish.countDown();
+                JobSnapshot barrier = jobs.start("barrier", 60_000, "", progress -> null); //$NON-NLS-1$ //$NON-NLS-2$
+                worker(jobs, barrier.getId()).get(5, TimeUnit.SECONDS);
+                assertFalse(handedOver.get());
+                assertFalse(jobs.get(first.job().getId()).isClaimed());
+                assertFalse(jobs.get(first.job().getId()).isSlotHeld());
+                Submission retry = admission.start("Test", progress -> "retried"); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(retry.admitted());
+                worker(jobs, retry.job().getId()).get(5, TimeUnit.SECONDS);
+                assertEquals(0, inFlight(jobs));
+            }
+            finally
+            {
+                finish.countDown();
+            }
+        }
+    }
+
+    @Test
+    public void ownerTimeoutAfterCommitChangesOnlyProgressAndNeverInterrupts() throws Exception
+    {
+        CountDownLatch committed = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 1))
+        {
+            ProjectRevalidationJobs admission = new ProjectRevalidationJobs(jobs, 1_800_000);
+            Submission first = admission.start("Test", progress -> { //$NON-NLS-1$
+                assertTrue(progress.tryCommit());
+                committed.countDown();
+                await(finish);
+                return "settled"; //$NON-NLS-1$
+            });
+            assertTrue(committed.await(5, TimeUnit.SECONDS));
+            Object record = record(jobs, first.job().getId());
+            Field deadline = record.getClass().getDeclaredField("deadlineFuture"); //$NON-NLS-1$
+            deadline.setAccessible(true);
+            ((Runnable)deadline.get(record)).run();
+            JobSnapshot running = jobs.get(first.job().getId());
+            assertEquals(Status.RUNNING, running.getStatus());
+            String rendered = BackgroundJobRenderer.render(running);
+            assertTrue(rendered, rendered.contains("revalidation owner budget")); //$NON-NLS-1$
+            assertFalse(rendered, rendered.contains("Workmate")); //$NON-NLS-1$
+            assertFalse(rendered, rendered.contains("timeoutSeconds")); //$NON-NLS-1$
+            assertFalse(admission.start("Test", progress -> null).admitted()); //$NON-NLS-1$
+            finish.countDown();
+            worker(jobs, first.job().getId()).get(5, TimeUnit.SECONDS);
+            assertEquals("settled", jobs.get(first.job().getId()).getResult()); //$NON-NLS-1$
+            assertEquals(0, inFlight(jobs));
+        }
+        finally
+        {
+            finish.countDown();
+        }
+    }
+
+    @Test
+    public void deadlineMonitorUsesRemainingBudgetAndLatchesCancellation()
+    {
+        java.util.concurrent.atomic.AtomicLong budget = new java.util.concurrent.atomic.AtomicLong(123);
+        var monitor = ProjectRevalidationJobs.deadlineMonitor(new BackgroundJobs.ProgressReporter()
+        {
+            @Override public void add(String message) { }
+            @Override public long remainingMillis() { return budget.get(); }
+        });
+        assertFalse(monitor.isCanceled());
+        budget.set(0);
+        assertTrue(monitor.isCanceled());
+        budget.set(123);
+        assertTrue(monitor.isCanceled());
+        var interrupted = ProjectRevalidationJobs.deadlineMonitor(message -> { });
+        try
+        {
+            Thread.currentThread().interrupt();
+            assertTrue(interrupted.isCanceled());
+            assertTrue(Thread.currentThread().isInterrupted());
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
     public void failingDrainDoesNotStrandDoneOrFailedOwners() throws Exception
     {
         for (boolean failWork : new boolean[] {false, true})

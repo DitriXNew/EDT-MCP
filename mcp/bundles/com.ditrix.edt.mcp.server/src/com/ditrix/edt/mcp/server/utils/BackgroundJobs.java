@@ -784,6 +784,29 @@ public final class BackgroundJobs implements AutoCloseable
     public JobSnapshot start(String owningTool, long timeoutMs, int maxRunning,
         String initialProgress, CancellationCapability cancellation, JobWork work)
     {
+        return start(owningTool, timeoutMs, maxRunning, initialProgress, cancellation, null, work);
+    }
+
+    /** Owner-specific deadline messages; the registry still arbitrates timeout against commit atomically. */
+    public record TimeoutMessages(String beforeCommit, String afterCommit)
+    {
+        public TimeoutMessages
+        {
+            java.util.Objects.requireNonNull(beforeCommit);
+            java.util.Objects.requireNonNull(afterCommit);
+        }
+    }
+
+    /** Starts ordinary work with deadline wording supplied by its owner, without guessing from a tool name. */
+    public JobSnapshot startWithTimeoutMessages(String owningTool, long timeoutMs, String initialProgress,
+        TimeoutMessages messages, JobWork work)
+    {
+        return start(owningTool, timeoutMs, Integer.MAX_VALUE, initialProgress, null, messages, work);
+    }
+
+    private JobSnapshot start(String owningTool, long timeoutMs, int maxRunning,
+        String initialProgress, CancellationCapability cancellation, TimeoutMessages messages, JobWork work)
+    {
         if (owningTool == null || owningTool.isBlank())
         {
             throw new IllegalArgumentException("Background job owning tool must not be blank"); //$NON-NLS-1$
@@ -849,7 +872,7 @@ public final class BackgroundJobs implements AutoCloseable
         try
         {
             ScheduledFuture<?> deadline = deadlines.schedule(
-                () -> timeOut(record, boundedTimeoutMs), boundedTimeoutMs,
+                () -> timeOut(record, boundedTimeoutMs, messages), boundedTimeoutMs,
                 TimeUnit.MILLISECONDS);
             record.setDeadlineFuture(deadline);
             workers.execute(task);
@@ -1184,17 +1207,17 @@ public final class BackgroundJobs implements AutoCloseable
         }
     }
 
-    private static void timeOut(JobRecord record, long timeoutMs)
+    private static void timeOut(JobRecord record, long timeoutMs, TimeoutMessages messages)
     {
         String timeout = formatSeconds(timeoutMs);
         // Committed-or-fail is decided under the record's own lock. Reading the flag first and
         // failing afterwards would leave a window in which the work commits in between, and
         // the job would be published as a retryable failure for a request already on its way.
         if (record.failUnlessCommitted(
-            "Job exceeded its total timeoutSeconds budget of " //$NON-NLS-1$
+            messages != null ? messages.beforeCommit() : "Job exceeded its total timeoutSeconds budget of " //$NON-NLS-1$
                 + timeout + ". Start a new job with a larger timeoutSeconds value, or check " //$NON-NLS-1$
                 + "Workmate and network status.", //$NON-NLS-1$
-            "The total timeoutSeconds budget of " + timeout //$NON-NLS-1$
+            messages != null ? messages.afterCommit() : "The total timeoutSeconds budget of " + timeout //$NON-NLS-1$
                 + " expired after the request was already handed over, so it is left to " //$NON-NLS-1$
                 + "finish instead of being reported as failed.")) //$NON-NLS-1$
         {

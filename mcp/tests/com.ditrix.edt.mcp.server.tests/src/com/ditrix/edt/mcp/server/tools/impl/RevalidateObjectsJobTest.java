@@ -24,6 +24,10 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.OperationCanceledException;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
@@ -512,7 +516,8 @@ public class RevalidateObjectsJobTest
                 assertEquals("DRAINED", error.get("buildWait").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
                 assertEquals(validation.name(), error.get("validation").getAsString()); //$NON-NLS-1$
                 assertTrue(error.get("projectBuildFailed").getAsBoolean()); //$NON-NLS-1$
-                assertFalse(error.has("mutationOutcomeUnknown")); //$NON-NLS-1$
+                assertEquals(validation == BuildUtils.Validation.UNKNOWN,
+                    error.has("mutationOutcomeUnknown")); //$NON-NLS-1$
                 assertFalse(error.has("derivedData")); //$NON-NLS-1$
             }
         }
@@ -566,6 +571,245 @@ public class RevalidateObjectsJobTest
         }
     }
 
+    @Test
+    public void settlementRuntimeFailureKeepsPriorOperationErrorAndObservedFacts() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.serviceError = "{\"success\":false,\"error\":\"Scheduler unavailable\"}"; //$NON-NLS-1$
+            f.repeatedValidation = BuildUtils.Validation.PENDING;
+            f.afterPause = () -> { throw new IllegalStateException("job manager unavailable"); }; //$NON-NLS-1$
+            String result = f.call("45", List.of("Catalog.Products")); //$NON-NLS-1$ //$NON-NLS-2$
+            var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
+            assertTrue(result, error.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+            assertEquals(com.google.gson.JsonParser.parseString(f.serviceError), error.get("operationError")); //$NON-NLS-1$
+            assertEquals("DRAINED", error.get("buildWait").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("PENDING", error.get("validation").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(result, result.contains("job manager unavailable")); //$NON-NLS-1$
+            assertTrue(f.watchClosed);
+            f.barrier();
+        }
+    }
+
+    @Test
+    public void settlementFailureBeforeFirstJoinInventsNoBuildOrValidation() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.buildFailure = new IllegalStateException("manager unavailable"); //$NON-NLS-1$
+            var error = com.google.gson.JsonParser.parseString(f.call("45", null)).getAsJsonObject(); //$NON-NLS-1$
+            assertTrue(error.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+            assertFalse(error.has("operationError")); //$NON-NLS-1$
+            assertFalse(error.has("buildWait")); //$NON-NLS-1$
+            assertFalse(error.has("validation")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void interruptedSettlementKeepsPriorErrorAndFlagWithoutFurtherProbes() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.serviceError = "{\"success\":false,\"error\":\"No model\"}"; //$NON-NLS-1$
+            f.repeatedValidation = BuildUtils.Validation.PENDING;
+            f.interruptPause = true;
+            try
+            {
+                String result = run(f, List.of("Catalog.Products"), message -> { }); //$NON-NLS-1$
+                var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
+                assertTrue(Thread.currentThread().isInterrupted());
+                assertTrue(error.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+                assertEquals(com.google.gson.JsonParser.parseString(f.serviceError), error.get("operationError")); //$NON-NLS-1$
+                assertEquals(1L, f.events.stream().filter("probe"::equals).count()); //$NON-NLS-1$
+                assertTrue(f.watchClosed);
+            }
+            finally
+            {
+                Thread.interrupted();
+            }
+        }
+    }
+
+    @Test
+    public void committedPlatformCallsSeeOneOwnerDeadlineAndReleaseTheWorker() throws Exception
+    {
+        for (String stage : List.of("refresh", "build", "schedule")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            try (Fixture f = new Fixture())
+            {
+                AtomicLong budget = new AtomicLong(1000);
+                org.mockito.stubbing.Answer<Object> call = invocation -> {
+                    IProgressMonitor monitor = invocation.getArgument(invocation.getArguments().length - 1);
+                    assertFalse(monitor.isCanceled());
+                    budget.set(0);
+                    assertTrue("blocked platform call must observe the owner's deadline", monitor.isCanceled()); //$NON-NLS-1$
+                    throw new OperationCanceledException();
+                };
+                if (stage.equals("refresh")) //$NON-NLS-1$
+                {
+                    doAnswer(call).when(f.project).refreshLocal(anyInt(), any());
+                }
+                else if (stage.equals("build")) //$NON-NLS-1$
+                {
+                    doAnswer(call).when(f.project).build(anyInt(), any());
+                }
+                else
+                {
+                    doAnswer(call).when(f.scheduler).scheduleValidation(any(), any(), any(), any());
+                }
+                var submission = f.admission.start("Test", progress -> run(f, //$NON-NLS-1$
+                    stage.equals("schedule") ? List.of("Catalog.Products") : List.of(), new ProgressReporter() //$NON-NLS-1$ //$NON-NLS-2$
+                    {
+                        @Override public void add(String message) { progress.add(message); }
+                        @Override public boolean tryCommit() { return progress.tryCommit(); }
+                        @Override public long remainingMillis() { return budget.get(); }
+                    }));
+                String result = String.valueOf(f.done(submission.job().getId()).getResult());
+                assertTrue(stage + result, result.contains("\"mutationOutcomeUnknown\":true")); //$NON-NLS-1$
+                assertFalse(f.events.contains("join")); //$NON-NLS-1$
+                assertTrue(f.watchClosed);
+                f.barrier();
+                assertFalse(f.jobs.get(submission.job().getId()).isClaimed());
+                assertFalse(f.jobs.get(submission.job().getId()).isSlotHeld());
+                var retry = f.admission.start("Test", progress -> "retried"); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(retry.admitted());
+                f.done(retry.job().getId());
+            }
+        }
+    }
+
+    @Test
+    public void ownerDeadlineAfterLookupPreventsTargetedScheduling() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            AtomicLong budget = new AtomicLong(1000);
+            IBmObject found = f.tx.getTopObjectByFqn("Catalog.Products"); //$NON-NLS-1$
+            when(f.tx.getTopObjectByFqn("Catalog.Products")).thenAnswer(invocation -> { //$NON-NLS-1$
+                budget.set(0);
+                return found;
+            });
+            String result = run(f, List.of("Catalog.Products"), new ProgressReporter() //$NON-NLS-1$
+            {
+                @Override public void add(String message) { }
+                @Override public long remainingMillis() { return budget.get(); }
+            });
+            assertTrue(result, result.contains("\"mutationOutcomeUnknown\":true")); //$NON-NLS-1$
+            verify(f.scheduler, never()).scheduleValidation(any(), any(), any(), any());
+            assertFalse(f.events.contains("join")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void buildEnteringFinalProbeForcesAnotherSettlementPass() throws Exception
+    {
+        for (boolean alreadyEnded : new boolean[] {false, true})
+        {
+            try (Fixture f = new Fixture())
+            {
+                AtomicInteger probes = new AtomicInteger();
+                f.onProbe = () -> {
+                    if (probes.incrementAndGet() == 1)
+                    {
+                        f.watchEvents += alreadyEnded ? 2 : 1;
+                        f.watchUnfinished = !alreadyEnded;
+                    }
+                };
+                f.afterPause = () -> f.watchUnfinished = false;
+                String result = f.call("45", null); //$NON-NLS-1$
+                assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+                assertEquals(2, probes.get());
+                assertEquals(2L, f.events.stream().filter("join"::equals).count()); //$NON-NLS-1$
+                assertTrue(f.watchClosed);
+            }
+        }
+    }
+
+    @Test
+    public void buildWithDelayedEndNotificationCannotPublishSuccess() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.watchUnfinished = true;
+            f.afterPause = () -> f.watchUnfinished = false;
+            assertTrue(f.call("45", null).contains("status: success")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(2L, f.events.stream().filter("probe"::equals).count()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void targetBuildFailureDuringOperationIsNotLostBeforeJoining() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.watchFailed = true;
+            String result = f.call("45", null); //$NON-NLS-1$
+            var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
+            assertTrue(error.get("projectBuildFailed").getAsBoolean()); //$NON-NLS-1$
+            assertEquals("DRAINED", error.get("buildWait").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(error.has("mutationOutcomeUnknown")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void deadlineDuringFinalProbeCannotPublishSuccess() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            AtomicLong budget = new AtomicLong(1000);
+            f.onProbe = () -> budget.set(0);
+            String result = run(f, List.of(), new ProgressReporter()
+            {
+                @Override public void add(String message) { }
+                @Override public long remainingMillis() { return budget.get(); }
+            });
+            assertTrue(result, result.contains("\"mutationOutcomeUnknown\":true")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"validation\":\"VALIDATED\"")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void failedWatchCloseDoesNotEraseTargetedRefusal() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.serviceError = "{\"success\":false,\"error\":\"Missing scheduler\"}"; //$NON-NLS-1$
+            f.failWatchClose = true;
+            String result = f.call("45", List.of("Catalog.Products")); //$NON-NLS-1$ //$NON-NLS-2$
+            var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
+            assertTrue(error.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+            assertEquals(com.google.gson.JsonParser.parseString(f.serviceError), error.get("operationError")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void failedFinalSnapshotsRetainOnlyActualPriorObservations() throws Exception
+    {
+        for (int snapshot : new int[] {1, 2})
+        {
+            try (Fixture f = new Fixture())
+            {
+                f.failSnapshot = snapshot;
+                f.serviceError = "{\"success\":false,\"error\":\"No model\"}"; //$NON-NLS-1$
+                String result = f.call("45", List.of("Catalog.Products")); //$NON-NLS-1$ //$NON-NLS-2$
+                var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
+                assertTrue(result, error.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+                assertEquals("DRAINED", error.get("buildWait").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+                assertEquals(snapshot == 2, error.has("validation")); //$NON-NLS-1$
+                assertEquals(com.google.gson.JsonParser.parseString(f.serviceError), error.get("operationError")); //$NON-NLS-1$
+                assertTrue(f.watchClosed);
+            }
+        }
+    }
+
+    private static String run(Fixture f, List<String> objects, ProgressReporter reporter) throws Exception
+    {
+        var run = RevalidateObjectsTool.class.getDeclaredMethod("runRevalidation", //$NON-NLS-1$
+            String.class, List.class, ProgressReporter.class);
+        run.setAccessible(true);
+        return (String)run.invoke(f.tool, "Test", objects, reporter); //$NON-NLS-1$
+    }
+
     private static String jobId(String pending)
     {
         for (String line : pending.split("\n")) //$NON-NLS-1$
@@ -603,6 +847,16 @@ public class RevalidateObjectsJobTest
         boolean holdSettlement;
         String refusal;
         String serviceError;
+        RuntimeException buildFailure;
+        boolean interruptPause;
+        Runnable onProbe;
+        int failSnapshot;
+        int snapshots;
+        long watchEvents;
+        boolean watchUnfinished;
+        boolean watchFailed;
+        boolean watchClosed;
+        boolean failWatchClose;
 
         Fixture() throws Exception
         {
@@ -701,10 +955,32 @@ public class RevalidateObjectsJobTest
         }
 
         @Override
+        BuildUtils.BuildWatch watchBuild(IProject ignored)
+        {
+            return new BuildUtils.BuildWatch()
+            {
+                @Override public Snapshot snapshot()
+                {
+                    if (++snapshots == failSnapshot)
+                    {
+                        throw new IllegalStateException("watch unavailable"); //$NON-NLS-1$
+                    }
+                    return new Snapshot(watchEvents, watchUnfinished, watchFailed);
+                }
+                @Override public void close()
+                {
+                    watchClosed = true;
+                    if (failWatchClose) { throw new IllegalStateException("watch close failed"); } //$NON-NLS-1$
+                }
+            };
+        }
+
+        @Override
         BuildUtils.BuildWait awaitBuild(IProject target, long timeoutMs)
         {
             assertEquals(project, target);
             assertTrue(timeoutMs >= 0 && timeoutMs <= 1000);
+            if (buildFailure != null) { throw buildFailure; }
             events.add("join"); //$NON-NLS-1$
             settling.countDown();
             if (holdSettlement)
@@ -725,12 +1001,14 @@ public class RevalidateObjectsJobTest
         BuildUtils.Validation validation(IProject ignored)
         {
             events.add("probe"); //$NON-NLS-1$
+            if (onProbe != null) { onProbe.run(); }
             return validations.isEmpty() ? repeatedValidation : validations.remove();
         }
 
         @Override
         void pause() throws InterruptedException
         {
+            if (interruptPause) { throw new InterruptedException(); }
             if (afterPause != null)
             {
                 afterPause.run();
