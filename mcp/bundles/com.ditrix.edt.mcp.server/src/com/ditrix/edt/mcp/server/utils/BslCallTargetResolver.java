@@ -98,6 +98,37 @@ public final class BslCallTargetResolver
     }
 
     /**
+     * Folds an identifier to the ONE case-insensitivity relation this tool uses.
+     * <p>
+     * It has to agree with {@link String#equalsIgnoreCase}, which is what
+     * the target resolver compares names with: a hash lookup keyed by a different folding would
+     * never offer the target to that predicate, and the caller would go
+     * missing with nothing to show it had been skipped. {@code equalsIgnoreCase} maps each CODE
+     * POINT through {@code toLowerCase(toUpperCase(cp))}, so folding the same way makes the map and
+     * the predicate agree by construction rather than by coincidence over Latin and Cyrillic.
+     * <p>
+     * No BSL identifier reaches outside the BMP, so this is defensive rather than load-bearing: it
+     * costs nothing and removes the need to argue about where the two relations part company.
+     *
+     * @param name the identifier to fold (must not be {@code null})
+     * @return the folded form, usable as a map key
+     */
+    public static String foldCase(String name)
+    {
+        StringBuilder sb = new StringBuilder(name.length());
+        // By CODE POINT, not by char: folding the halves of a surrogate pair separately leaves a
+        // supplementary letter unfolded, and the map lookup would then miss a target that
+        // equalsIgnoreCase considers equal - losing a caller with nothing to show it was skipped.
+        for (int i = 0; i < name.length();)
+        {
+            int cp = name.codePointAt(i);
+            sb.appendCodePoint(Character.toLowerCase(Character.toUpperCase(cp)));
+            i += Character.charCount(cp);
+        }
+        return sb.toString();
+    }
+
+    /**
      * Uses the same chain computation as EDT's getLastObject, with the walk's cancellation
      * signal passed to the native resolver rather than waiting until type inference returns.
      */

@@ -6,11 +6,14 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
@@ -56,25 +59,10 @@ public final class BslCallPreparation
         this.resolver = resolver;
     }
 
-    /** Inside the ordinary host/BM slice, after the text prefilter. */
-    public void collect(Module module, Set<String> foldedNames, BooleanSupplier expired)
+    /** Whether the matching pass found dynamic calls needing isolated preparation. */
+    public boolean hasPending(Module module)
     {
-        Snapshot snapshot = snapshot(module);
-        if (snapshot == null || attempted.contains(snapshot) || pending.contains(snapshot))
-        {
-            return;
-        }
-        for (var contents = module.eAllContents(); contents.hasNext() && !stopped(expired);)
-        {
-            if (contents.next() instanceof Invocation invocation
-                && invocation.getMethodAccess() instanceof DynamicFeatureAccess access
-                && access.getName() != null && foldedNames.contains(access.getName().toLowerCase(Locale.ROOT))
-                && !resolver.resolve(invocation, expired).hasSemanticTarget())
-            {
-                pending.add(snapshot);
-                return;
-            }
-        }
+        return pending.contains(snapshot(module));
     }
 
     /** Outside all host slices: never queue a linking job or wait for one under the UI/BM lock. */
@@ -135,16 +123,19 @@ public final class BslCallPreparation
     /** Called once per candidate scan, so hashing remains linear in module size, not call count. */
     public PreparedCalls preparedCalls(Module module)
     {
-        return new PreparedCalls(prepared.getOrDefault(snapshot(module), Map.of()));
+        Snapshot snapshot = snapshot(module);
+        return new PreparedCalls(snapshot, prepared.getOrDefault(snapshot, Map.of()));
     }
 
     /** Slice-local lookup view. It retains detached evidence, never the module passed above. */
     public final class PreparedCalls
     {
+        private final Snapshot snapshot;
         private final Map<Site, SemanticTargets> calls;
 
-        private PreparedCalls(Map<Site, SemanticTargets> calls)
+        private PreparedCalls(Snapshot snapshot, Map<Site, SemanticTargets> calls)
         {
+            this.snapshot = snapshot;
             this.calls = calls;
         }
 
@@ -157,7 +148,18 @@ public final class BslCallPreparation
             }
             Site site = site(invocation);
             SemanticTargets targets = site == null ? null : calls.get(site);
-            return targets == null ? fast : fast.withSemantics(targets);
+            if (targets != null)
+            {
+                return fast.withSemantics(targets);
+            }
+            // The scanner has already applied its name filter and resolved this invocation.
+            // Queue from that same pass; resolved modules need no second AST/resolver walk.
+            if (snapshot != null && !attempted.contains(snapshot)
+                && invocation.getMethodAccess() instanceof DynamicFeatureAccess)
+            {
+                pending.add(snapshot);
+            }
+            return fast;
         }
     }
 
@@ -238,11 +240,25 @@ public final class BslCallPreparation
         resource.setDeepAnalysis(true);
     }
 
-    private static Snapshot snapshot(Module module)
+    static Snapshot snapshot(Module module)
     {
         var node = NodeModelUtils.getNode(module);
         return node == null || module.eResource() == null ? null
-            : new Snapshot(module.eResource().getURI(), ContentHash.of(node.getRootNode().getText()));
+            : new Snapshot(module.eResource().getURI(), snapshotHash(node.getRootNode().getText()));
+    }
+
+    /** Raw offsets require a digest of the exact text, including every CR and LF. */
+    private static String snapshotHash(String text)
+    {
+        try
+        {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256") //$NON-NLS-1$
+                .digest(text.getBytes(StandardCharsets.UTF_8)));
+        }
+        catch (NoSuchAlgorithmException failure)
+        {
+            throw new IllegalStateException("SHA-256 algorithm not available", failure); //$NON-NLS-1$
+        }
     }
 
     static Site site(Invocation invocation)

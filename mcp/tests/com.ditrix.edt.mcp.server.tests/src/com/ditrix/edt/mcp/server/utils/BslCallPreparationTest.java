@@ -45,14 +45,26 @@ public class BslCallPreparationTest
 
     public static Invocation call(String receiver)
     {
-        Invocation call = variableCall(receiver, NAME);
+        return call(receiver, NAME);
+    }
+
+    public static Invocation call(String receiver, String name)
+    {
+        return call(receiver, name, "", ""); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static Invocation call(String receiver, String name, String prefix, String suffix)
+    {
+        Invocation call = variableCall(receiver, name);
         Module module = moduleWithCall(call);
         var nodes = new NodeModelBuilder();
-        String source = receiver + ".Probe1094();"; //$NON-NLS-1$
-        var root = nodes.newRootNode(source);
+        String text = receiver + "." + name + "();"; //$NON-NLS-1$ //$NON-NLS-2$
+        var root = nodes.newRootNode(prefix + text + suffix);
         var moduleNode = nodes.newCompositeNode(null, 0, root);
+        nodes.newLeafNode(0, prefix.length(), null, true, null, moduleNode);
         var callNode = nodes.newCompositeNode(null, 0, moduleNode);
-        nodes.newLeafNode(0, source.length(), null, false, null, callNode);
+        nodes.newLeafNode(prefix.length(), text.length(), null, false, null, callNode);
+        nodes.newLeafNode(prefix.length() + text.length(), suffix.length(), null, true, null, moduleNode);
         nodes.associateWithSemanticElement(moduleNode, module);
         nodes.associateWithSemanticElement(callNode, call);
         return call;
@@ -71,7 +83,7 @@ public class BslCallPreparationTest
     private BslCallPreparation collect(Invocation call)
     {
         var preparation = new BslCallPreparation(empty);
-        preparation.collect(module(call), Set.of(NAME.toLowerCase(java.util.Locale.ROOT)), () -> false);
+        preparation.preparedCalls(module(call)).resolve(call, () -> false);
         return preparation;
     }
 
@@ -79,10 +91,16 @@ public class BslCallPreparationTest
     public static BslCallPreparation prepared(Invocation call, URI target)
     {
         var preparation = new BslCallPreparation(new BslCallTargetResolver((a, cancel) -> List.of()));
-        preparation.collect(module(call), Set.of(NAME.toLowerCase(java.util.Locale.ROOT)), () -> false);
+        preparation.preparedCalls(module(call)).resolve(call, () -> false);
+        supplySemantics(preparation, call, target);
+        return preparation;
+    }
+
+    /** Test-only native boundary for scanner orchestration tests; must run outside their host slice. */
+    public static void supplySemantics(BslCallPreparation preparation, Invocation call, URI target)
+    {
         preparation.runPending(() -> false, () -> false, snapshot -> Map.of(BslCallPreparation.site(call),
             new BslCallTargetResolver.SemanticTargets(Set.of(target), false, true)));
-        return preparation;
     }
 
     @Test
@@ -102,8 +120,7 @@ public class BslCallPreparationTest
                 return a.eResource() == resource && resource.links > 0 ? List.of(entry) : List.of();
             });
             var preparation = new BslCallPreparation(resolver);
-            var snapshot = new Snapshot(original.eResource().getURI(),
-                ContentHash.of(NodeModelUtils.getNode(original).getRootNode().getText()));
+            var snapshot = BslCallPreparation.snapshot(module(original));
             var resources = new ResourceSetImpl()
             {
                 @Override public Resource createResource(URI uri)
@@ -114,7 +131,7 @@ public class BslCallPreparationTest
             var prepares = new AtomicInteger();
             for (int level = 0; level < 2; level++)
             {
-                preparation.collect(module(original), Set.of(NAME.toLowerCase(java.util.Locale.ROOT)), () -> false);
+                preparation.preparedCalls(module(original)).resolve(original, () -> false);
                 preparation.runPending(() -> false, () -> false, key -> {
                     prepares.incrementAndGet(); assertEquals(snapshot, key);
                     return preparation.prepareResource(key, resources, () -> false);
@@ -149,6 +166,39 @@ public class BslCallPreparationTest
     }
 
     @Test
+    public void lineEndingOnlyChangesRejectPreparedEvidenceEvenAtTheSameCallCoordinates()
+    {
+        Invocation original = call("DocObject", NAME, "", "\r\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Invocation changed = call("DocObject", NAME, "", "\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(BslCallPreparation.site(original), BslCallPreparation.site(changed));
+        assertNotEquals(BslCallPreparation.snapshot(module(original)), BslCallPreparation.snapshot(module(changed)));
+        var preparation = prepared(original, target(OBJECT).uri());
+        assertEquals(Match.UNRESOLVED, preparation.preparedCalls(module(changed)).resolve(changed, () -> false)
+            .match(target(OBJECT), false));
+    }
+
+    @Test
+    public void lineEndingOnlyChangesBeforeCallsRejectFreshResourceBeforeLinking()
+    {
+        for (String originalEol : List.of("\r\n", "\n")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String freshEol = originalEol.equals("\n") ? "\r\n" : "\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Invocation original = call("DocObject", NAME, originalEol, ""); //$NON-NLS-1$ //$NON-NLS-2$
+            Invocation fresh = call("DocObject", NAME, freshEol, ""); //$NON-NLS-1$ //$NON-NLS-2$
+            assertNotEquals(BslCallPreparation.site(original).offset(), BslCallPreparation.site(fresh).offset());
+            assertEquals(ContentHash.of(NodeModelUtils.getNode(original).getRootNode().getText()),
+                ContentHash.of(NodeModelUtils.getNode(fresh).getRootNode().getText()));
+            var resource = new RecordingResource(module(fresh));
+            var resources = resourceSet(resource);
+            assertTrue(new BslCallPreparation(empty).prepareResource(
+                BslCallPreparation.snapshot(module(original)), resources, () -> false).isEmpty());
+            assertEquals(0, resource.links);
+            assertTrue(resource.unloaded);
+            assertTrue(resources.getResources().isEmpty());
+        }
+    }
+
+    @Test
     public void sameSnapshotCannotReuseEvidenceFromAnotherCallCoordinate()
     {
         Invocation call = call("DocObject"); //$NON-NLS-1$
@@ -176,7 +226,7 @@ public class BslCallPreparationTest
         var entry = BslFactory.eINSTANCE.createFeatureEntry(); entry.setFeature(wrapper);
         var resolver = new BslCallTargetResolver((a, cancel) -> ready.get() ? List.of(entry) : List.of());
         var preparation = new BslCallPreparation(resolver);
-        preparation.collect(module(call), Set.of(NAME.toLowerCase(java.util.Locale.ROOT)), () -> false);
+        preparation.preparedCalls(module(call)).resolve(call, () -> false);
         preparation.runPending(() -> false, () -> false, key -> Map.of(BslCallPreparation.site(call),
             new BslCallTargetResolver.SemanticTargets(Set.of(target(OBJECT).uri()), false, true)));
         ready.set(true);
@@ -186,17 +236,14 @@ public class BslCallPreparationTest
     }
 
     @Test
-    public void namePrefilterAndSemanticTargetsAvoidPreparation()
+    public void semanticTargetsAvoidPreparation()
     {
         Invocation call = call("DocObject"); //$NON-NLS-1$
-        var preparation = new BslCallPreparation(empty);
-        preparation.collect(module(call), Set.of("unrelated"), () -> false); //$NON-NLS-1$
-        preparation.runPending(() -> false, () -> { fail(); return false; }, key -> { fail(); return Map.of(); });
         var entry = BslFactory.eINSTANCE.createFeatureEntry();
         var wrapper = BslContextDefFactory.eINSTANCE.createBslContextDefMockMethod();
         wrapper.setSourceUri(target(OBJECT).uri()); entry.setFeature(wrapper);
-        preparation = new BslCallPreparation(new BslCallTargetResolver((a, cancel) -> List.of(entry)));
-        preparation.collect(module(call), Set.of(NAME.toLowerCase(java.util.Locale.ROOT)), () -> false);
+        var preparation = new BslCallPreparation(new BslCallTargetResolver((a, cancel) -> List.of(entry)));
+        preparation.preparedCalls(module(call)).resolve(call, () -> false);
         preparation.runPending(() -> false, () -> { fail(); return false; }, key -> { fail(); return Map.of(); });
     }
 
@@ -239,8 +286,7 @@ public class BslCallPreparationTest
         for (boolean cancelAfterLoad : List.of(false, true))
         {
             Invocation original = call("DocObject"); //$NON-NLS-1$
-            var snapshot = new Snapshot(original.eResource().getURI(),
-                ContentHash.of(NodeModelUtils.getNode(original).getRootNode().getText()));
+            var snapshot = BslCallPreparation.snapshot(module(original));
             String receiver = cancelAfterLoad ? "DocObject" : "Changed"; //$NON-NLS-1$ //$NON-NLS-2$
             var resource = new RecordingResource(module(call(receiver)));
             AtomicBoolean expired = new AtomicBoolean();
@@ -267,8 +313,7 @@ public class BslCallPreparationTest
     public void linkCancellationUnloadsOwnedResourcesBeforeEscaping()
     {
         Invocation original = call("DocObject"); //$NON-NLS-1$
-        var snapshot = new Snapshot(original.eResource().getURI(),
-            ContentHash.of(NodeModelUtils.getNode(original).getRootNode().getText()));
+        var snapshot = BslCallPreparation.snapshot(module(original));
         var resource = new RecordingResource(module(call("DocObject"))); //$NON-NLS-1$
         var resources = resourceSet(resource);
         resource.linkFailure = new OperationCanceledException();
