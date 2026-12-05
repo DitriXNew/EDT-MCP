@@ -35,7 +35,9 @@ a base project, or an external data processors/reports project.
   immediately for metadata authoring via `create_metadata`.
 - **extension** — create a configuration extension project bound to a base configuration.
   Use this to override metadata objects (`adopt_metadata_object`) or add BSL interceptors
-  without modifying the base configuration. Its root is built the way EDT's own
+  without modifying the base configuration, or to create an empty extension such as a YAXUnit
+  test extension without a prebuilt `.cfe`. Deploy it with `update_database` on the base project's
+  application (see Workflow). Its root is built the way EDT's own
   new-extension wizard builds it — see **Extension root** below.
 - **externalObjects** — create an external data processors/reports project. The project
   may be seeded with its root `ExternalDataProcessor` / `ExternalReport` in the same call,
@@ -222,10 +224,40 @@ External objects with version:
 
 ## Workflow (extension)
 
-1. `create_project` (kind=extension) — create the extension and bind it to the base.
-2. `adopt_metadata_object` — adopt the objects/members you want to override.
-3. `create_metadata` / `modify_metadata` on the adopted objects — extend the behavior.
-4. `delete_project` — remove the extension project when it is no longer needed.
+To create and deploy a new empty extension, including a YAXUnit test extension:
+
+1. Resolve the existing open base configuration with `list_projects`. Create the extension:
+
+   ```json
+   {"projectKind":"extension","name":"tests","baseProjectName":"MyConfig","prefix":"tests_"}
+   ```
+
+   No `.cfe` is needed. Retain the returned `project` (by default `MyConfig.tests`) for authoring;
+   `name:"tests"` is the extension configuration name used by YAXUnit filters and infobase inventory.
+2. Wait until `list_projects` reports that exact project `ready`; reconcile any
+   `verificationRequired` response as described below instead of repeating creation.
+   An empty extension needs no adopted objects. For test modules, use `create_metadata` and
+   `write_module_source`; use `adopt_metadata_object` only for actual overrides.
+3. Resolve the exact target with `get_applications(projectName="MyConfig")`, then preview:
+
+   ```json
+   {"projectName":"MyConfig","applicationId":"<id from get_applications>","terminateRunningClients":false}
+   ```
+
+   Pass these arguments to `update_database` without `confirm`. Review the resolved application
+   and side effects: EDT updates the **base configuration and its dependent extensions**, not only
+   the new extension. Creation alone does not deploy anything. Obtain explicit authority for the
+   whole update; see [update_database](update_database.md) for external changes, sessions and consent.
+4. Apply with `update_database` using the same reviewed arguments plus `confirm:true`. Keep
+   `terminateRunningClients:false` unless termination of every affected EDT-launched client is
+   explicitly authorized. An unknown outcome must be reconciled before retrying.
+5. Verify the exact `name` with `infobase_extensions(action="list", projectName="MyConfig",
+   applicationId=<the same id>)`. A ready project or a successful create is not proof of installation.
+
+This route needs neither `infobase_extensions(action="install")` nor a manual `ibcmd`/`ibsrv` step.
+Use that tool to install an **existing compiled CFE**, for example the separate YAXUnit engine;
+creating an empty test extension does not supply the engine. This workflow creates an EDT project,
+not an infobase-only extension. Project deletion is a separate authorized maintenance operation.
 
 ## Workflow (configuration)
 

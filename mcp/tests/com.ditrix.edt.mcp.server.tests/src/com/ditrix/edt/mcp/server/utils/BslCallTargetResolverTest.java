@@ -16,6 +16,7 @@ import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
+import org.eclipse.xtext.service.OperationCanceledError;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.bsl.model.BslFactory;
@@ -272,6 +273,55 @@ public class BslCallTargetResolverTest
         assertEquals(UNRESOLVED, resolver.resolve(variableCall("obj", "Probe1094"), expired::get)
             .match(target(OBJECT), false));
         assertTrue(expired.get());
+    }
+
+    @Test
+    public void xtextDeadlineCancellationCanReturnPartialTraversal()
+    {
+        var expired = new java.util.concurrent.atomic.AtomicBoolean();
+        var resolver = new BslCallTargetResolver((access, signal) -> {
+            expired.set(true);
+            throw new OperationCanceledError(new OperationCanceledException());
+        });
+        var result = resolver.resolve(variableCall("obj", "Probe1094"), expired::get); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(UNRESOLVED, result.match(target(OBJECT), false));
+        assertFalse(result.hasCompleteSemanticTargets());
+        assertTrue(expired.get());
+    }
+
+    @Test
+    public void xtextActualCancellationEscapesAsOperationCanceledExceptionEvenIfDeadlineAlsoExpires()
+    {
+        for (boolean interrupted : List.of(false, true))
+        {
+            var expired = new java.util.concurrent.atomic.AtomicBoolean();
+            var error = new OperationCanceledError(new OperationCanceledException());
+            var resolver = new BslCallTargetResolver((access, signal) -> {
+                if (interrupted)
+                {
+                    expired.set(true);
+                    Thread.currentThread().interrupt();
+                }
+                throw error;
+            });
+            try
+            {
+                var canceled = assertThrows(OperationCanceledException.class,
+                    () -> resolver.resolve(variableCall("obj", "Probe1094"), expired::get)); //$NON-NLS-1$ //$NON-NLS-2$
+                if (interrupted) { assertTrue(Thread.currentThread().isInterrupted()); }
+                else { assertSame(error, canceled.getCause()); }
+            }
+            finally { Thread.interrupted(); }
+        }
+    }
+
+    @Test
+    public void nativeResolverDoesNotCatchOtherErrors()
+    {
+        var error = new AssertionError();
+        var resolver = new BslCallTargetResolver((access, signal) -> { throw error; });
+        assertSame(error, assertThrows(AssertionError.class,
+            () -> resolver.resolve(variableCall("obj", "Probe1094"), () -> false))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test

@@ -1007,12 +1007,10 @@ def _unchanged1094(snapshot, sources):
 
 @e2e_test(tool="get_method_call_hierarchy", kind="write-metadata")
 def test_manager_object_1094_exact_callers_depths_and_intermediate_targets():
-    """Manager callers are exact; unresolved object variables make the answer incomplete.
+    """Native preparation resolves both dialects without conflating manager/object modules.
 
-    Master loses the nested manager shape and source-link wrappers. The exact sites below
-    detect either loss; the Root1094 walk also forces manager/object targets into the BFS frontier.
-    Known EDT 2026.2 limit: these variable receivers provide no object source identity.
-    Require an explicit semantic gap instead of inventing their object callers.
+    Exact sites, transitive parents and a repeated request reject name-only matching,
+    stale prepared state and the former incomplete empty object answer.
     """
     sources = {OK_MODULE: CALLERS_1094, MANAGER_1094: PROBE_1094, OBJECT_1094: PROBE_1094}
     _replace1094(OK_MODULE, CALLERS_1094, "Root1094")
@@ -1027,32 +1025,13 @@ def test_manager_object_1094_exact_callers_depths_and_intermediate_targets():
     )
     for path, direct, above in groups:
         single = _hierarchy1094(path)
-        if path == OBJECT_1094:
-            assert_contains(single, "**Complete:** no - 2 same-name call(s) could not be resolved",
-                            "unresolved object variables must make the single-hop result incomplete")
-            assert_contains(single, "static callers may be missing", "explain the semantic gap")
-            assert_contains(single, "No callers were found, but the search is incomplete; retry the call.",
-                            "a partial empty answer must explain that object callers may exist")
-            assert_not_contains(single, "No callers found.", "unresolved is not proof of absence")
-            transitive = _hierarchy1094(path, depth=2)
-            assert_contains(transitive,
-                            "**Complete through depth 2:** no - 2 same-name call(s) could not be resolved",
-                            "the object semantic gap must reach the transitive header")
-            assert_contains(transitive, "static callers may be missing", "explain the semantic gap")
-            assert_contains(transitive, "NOT evidence that nothing calls this method - retry the call.",
-                            "the empty partial graph must retain the recovery hint")
-            assert_not_contains(transitive, "No callers found.", "unresolved is not proof of absence")
-            assert _hierarchy1094(path) == single, "warming the resolver changed the caller sites"
-            continue
         expected = {(OK_MODULE, name, _line1094(CALLERS_1094, site)) for name, site in direct.items()}
         assert _sites1094(single) == expected, single
         assert_contains(single, "**Total references found:** 2", "exact call-site count")
-        assert_contains(single, "**Complete:** no - 2 same-name call(s) could not be resolved",
-                        "object variables could also hold managers without semantic evidence")
+        assert_not_contains(single, "**Complete:** no", "all same-name receiver types are known")
         transitive = _hierarchy1094(path, depth=2)
         assert_contains(transitive,
-                        "**Complete through depth 2:** no - 2 same-name call(s) could not be resolved",
-                        "unresolved variable receivers also affect manager completeness")
+                        "**Complete through depth 2:** yes", "all same-name receiver types are known")
         rows = _transitive_rows(transitive)
         assert {(r["module"], r["method"]) for r in rows} == {
             (OK_MODULE, name) for name in (*direct, above)
@@ -1069,19 +1048,15 @@ def test_manager_object_1094_exact_callers_depths_and_intermediate_targets():
         assert _hierarchy1094(path) == single, "warming the resolver changed the caller sites"
 
     chain = _hierarchy1094(OK_MODULE, "Root1094", depth=2)
-    assert_contains(chain, "**Complete through depth 2:** no - 2 same-name call(s) could not be resolved",
-                    "the object frontier must retain the same two semantic gaps")
-    assert_contains(chain, "static callers may be missing", "partial frontier is not a complete impact graph")
+    assert_contains(chain, "**Complete through depth 2:** yes", "both source module identities are resolved")
     rows = _transitive_rows(chain)
     assert {(r["module"], r["method"], r["level"]) for r in rows} == {
         (MANAGER_1094, "Probe1094", "1"), (OBJECT_1094, "Probe1094", "1"),
-        *( (OK_MODULE, name, "2") for _, direct, _ in groups[:1] for name in direct ),
+        *( (OK_MODULE, name, "2") for _, direct, _ in groups for name in direct ),
     }, chain
     for path, direct, _ in groups:
         parent = next(r for r in rows if r["module"] == path)
         assert (parent["line"], parent["via"]) == ("2", "-"), parent
-        if path == OBJECT_1094:
-            continue
         for name, site in direct.items():
             row = _row_for(chain, name)
             assert (row["line"], row["via"]) == (_line1094(CALLERS_1094, site), parent["num"]), row
