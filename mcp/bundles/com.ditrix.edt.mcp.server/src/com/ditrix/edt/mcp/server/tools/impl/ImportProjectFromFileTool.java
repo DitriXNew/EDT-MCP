@@ -16,7 +16,6 @@ import static com.ditrix.edt.mcp.server.utils.ProjectImportValidation.validateBa
 
 import java.io.File;
 import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -33,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IPath;
 
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
@@ -67,6 +67,7 @@ import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.ProjectLocation;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 
 /**
@@ -176,6 +177,7 @@ public class ImportProjectFromFileTool implements IMcpTool
                 "Absolute path of the .cf, .cfe, .epf or .erf file.", true) //$NON-NLS-1$
             .stringProperty(McpKeys.PROJECT_NAME,
                 "Name of the NEW EDT project to create (must not already exist).", true) //$NON-NLS-1$
+            .stringProperty(McpKeys.LOCATION, ProjectLocation.IMPORT_PARAM_DESCRIPTION)
             .stringProperty(KEY_BASE_PROJECT_NAME,
                 "Configuration project the result depends on: REQUIRED for .cfe, optional for " //$NON-NLS-1$
                     + ".epf/.erf, refused for .cf.") //$NON-NLS-1$
@@ -209,7 +211,7 @@ public class ImportProjectFromFileTool implements IMcpTool
             return err;
         }
         String filePathText = JsonUtils.extractStringArgument(params, KEY_FILE_PATH).trim();
-        String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME).trim();
+        String requestedName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String baseProjectName = trimToNull(JsonUtils.extractStringArgument(params, KEY_BASE_PROJECT_NAME));
         String platformVersion = trimToNull(JsonUtils.extractStringArgument(params, KEY_PLATFORM_VERSION));
 
@@ -238,7 +240,18 @@ public class ImportProjectFromFileTool implements IMcpTool
         }
         SourceKind kind = SourceKind.ofFile(file);
 
-        String nameError = validateNewProjectName(projectName);
+        Path location;
+        String projectName;
+        try
+        {
+            location = ProjectLocation.parse(JsonUtils.extractStringArgument(params, McpKeys.LOCATION));
+            projectName = location == null ? requestedName.trim() : ProjectLocation.importProjectName(location, requestedName);
+        }
+        catch (IllegalArgumentException e)
+        {
+            return ToolResult.error(e.getMessage()).toJson();
+        }
+        String nameError = validateNewProjectName(projectName, location);
         if (nameError != null)
         {
             return ToolResult.error(nameError).toJson();
@@ -299,7 +312,7 @@ public class ImportProjectFromFileTool implements IMcpTool
 
         Request request = new Request(kind, file, outsideWorkspace, projectName, baseProjectName,
             baseProject.get() == null ? null : runtimeVersionOf(baseProject.get()), client,
-            effectiveLifecycle, root);
+            effectiveLifecycle, root, location);
         JobSnapshot started;
         try
         {
@@ -352,7 +365,7 @@ public class ImportProjectFromFileTool implements IMcpTool
      * @param projectName the requested name
      * @return {@code null} when a new project of that name can be created, otherwise the refusal
      */
-    private static String validateNewProjectName(String projectName)
+    private static String validateNewProjectName(String projectName, Path location)
     {
         String problem = WorkspacePaths.projectNameProblem(projectName);
         if (problem != null)
@@ -365,19 +378,30 @@ public class ImportProjectFromFileTool implements IMcpTool
         {
             return ImportConfigurationFromXmlTool.existingProjectMessage(projectName, existing,
                 "Project already exists in workspace: " + projectName + ". " + NEW_PROJECT_ADVICE, //$NON-NLS-1$ //$NON-NLS-2$
-                NEW_PROJECT_ADVICE);
+                NEW_PROJECT_ADVICE, location);
         }
-        Path folder = WorkspacePaths.defaultProjectFolder(projectName);
-        if (folder != null && Files.exists(folder))
+        if (location != null)
         {
-            return "The workspace folder " + folder + " already exists, so project '" + projectName //$NON-NLS-1$ //$NON-NLS-2$
-                + "' cannot be created there. Pass a new project name, or remove that folder."; //$NON-NLS-1$
+            String locationProblem = ProjectLocation.validate(projectName, location);
+            if (locationProblem != null)
+            {
+                return locationProblem;
+            }
+        }
+        else
+        {
+            Path folder = ProjectLocation.effectiveFolder(projectName, location);
+            if (folder != null && Files.exists(folder))
+            {
+                return "The workspace folder " + folder + " already exists, so project '" + projectName //$NON-NLS-1$ //$NON-NLS-2$
+                    + "' cannot be created there. Pass a new project name, or remove that folder."; //$NON-NLS-1$
+            }
         }
         ImportConfigurationFromXmlTool.ImportClaim runningImport =
             ImportConfigurationFromXmlTool.importClaimedAt(projectName);
         if (runningImport != null)
         {
-            return ImportConfigurationFromXmlTool.importInProgressMessage(projectName, runningImport);
+            return ImportConfigurationFromXmlTool.importInProgressMessage(projectName, location, runningImport);
         }
         return null;
     }
@@ -426,11 +450,11 @@ public class ImportProjectFromFileTool implements IMcpTool
     {
         String name = request.projectName;
         ImportConfigurationFromXmlTool.ImportClaim runningImport =
-            ImportConfigurationFromXmlTool.tryClaimImport(name);
+            ImportConfigurationFromXmlTool.tryClaimImport(name, request.location);
         if (runningImport != null)
         {
             throw new ImportFailure(
-                ImportConfigurationFromXmlTool.importInProgressMessage(name, runningImport));
+                ImportConfigurationFromXmlTool.importInProgressMessage(name, request.location, runningImport));
         }
         Path workDir = null;
         try
@@ -461,31 +485,41 @@ public class ImportProjectFromFileTool implements IMcpTool
             }
             // Asked again: the conversion took time, and the name was free only when the call came.
             IProject existing = WorkspacePaths.existingProjectVariant(name);
-            Path folder = WorkspacePaths.defaultProjectFolder(name);
-            if (existing != null || folder != null && Files.exists(folder))
+            Path folder = ProjectLocation.effectiveFolder(name, request.location);
+            if (existing != null || request.location == null && folder != null && Files.exists(folder))
             {
-                String appeared = "A project or workspace folder named '" + name + "' appeared " //$NON-NLS-1$ //$NON-NLS-2$
+                String appeared = (request.location == null
+                    ? "A project or workspace folder named '" + name + "' appeared " //$NON-NLS-1$ //$NON-NLS-2$
+                    : "Project '" + name + "' appeared ") //$NON-NLS-1$ //$NON-NLS-2$
                     + "while the file was being converted, so nothing was imported. Pass a new project " //$NON-NLS-1$
                     + "name."; //$NON-NLS-1$
                 throw new ImportFailure(existing == null ? appeared
                     : ImportConfigurationFromXmlTool.existingProjectMessage(name, existing, appeared,
                         "It appeared while the file was being converted, so nothing was imported. Pass a " //$NON-NLS-1$
-                            + "new project name.")); //$NON-NLS-1$
+                            + "new project name.", request.location)); //$NON-NLS-1$
+            }
+            if (request.location != null)
+            {
+                String locationProblem = ProjectLocation.validate(name, request.location);
+                if (locationProblem != null)
+                {
+                    throw new ImportFailure(locationProblem + " Nothing was imported."); //$NON-NLS-1$
+                }
             }
             mutation.set(Mutation.UNKNOWN);
             progress.add("Importing the XML files into new project " + name + "."); //$NON-NLS-1$ //$NON-NLS-2$
             try
             {
-                importer.importProject(xmlDir, name, request.runtimeVersion, request.baseProjectName);
+                importer.importProject(xmlDir, name, request.location, request.runtimeVersion, request.baseProjectName);
             }
             catch (Exception e) // NOSONAR the CLI API is reached by reflection
             {
-                throw importFailure(name, e);
+                throw importFailure(name, request.location, e);
             }
             IProject project = ProjectContext.of(name).project();
             if (!request.lifecycle.projectExists(project))
             {
-                throw noProjectAfterImport(name, mutation);
+                throw noProjectAfterImport(name, request.location, mutation);
             }
             mutation.set(Mutation.COMMITTED);
             progress.add("Starting project " + name + " in EDT."); //$NON-NLS-1$ //$NON-NLS-2$
@@ -519,9 +553,10 @@ public class ImportProjectFromFileTool implements IMcpTool
      * @param failure what the import raised
      * @return the failure to report
      */
-    private static ImportFailure importFailure(String name, Exception failure)
+    private static ImportFailure importFailure(String name, Path location, Exception failure)
     {
-        String head = "EDT could not import the converted XML files into project '" + name + "': " //$NON-NLS-1$ //$NON-NLS-2$
+        String head = "EDT could not import the converted XML files into project '" + name + "'" //$NON-NLS-1$ //$NON-NLS-2$
+            + (location == null ? "" : " at " + location) + ": " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + PlatformFailures.describeWithRootCause(failure) + ". "; //$NON-NLS-1$
         String whose = " This import may have created it before failing, or another operation may " //$NON-NLS-1$
             + "have created it meanwhile: check what it holds before "; //$NON-NLS-1$
@@ -536,7 +571,13 @@ public class ImportProjectFromFileTool implements IMcpTool
                 + "delete_project, closing the project in EDT or restarting EDT clears it; it is not " //$NON-NLS-1$
                 + "released here, because nothing proves the project is this import's."); //$NON-NLS-1$
         }
-        Path folder = WorkspacePaths.defaultProjectFolder(name);
+        if (location != null)
+        {
+            String observed = Files.exists(location) ? "No project exists, but the destination folder exists. " //$NON-NLS-1$
+                : "No project or destination folder is visible. "; //$NON-NLS-1$
+            return new ImportFailure(head + observed + "Check the destination and the EDT error log before importing again."); //$NON-NLS-1$
+        }
+        Path folder = ProjectLocation.effectiveFolder(name, location);
         if (folder != null && Files.exists(folder))
         {
             return new ImportFailure(head + "No project exists, but the workspace folder " + folder //$NON-NLS-1$
@@ -555,11 +596,16 @@ public class ImportProjectFromFileTool implements IMcpTool
      * @param mutation set to what the workspace holds afterwards
      * @return the failure to report
      */
-    private static ImportFailure noProjectAfterImport(String name, AtomicReference<Mutation> mutation)
+    private static ImportFailure noProjectAfterImport(String name, Path location, AtomicReference<Mutation> mutation)
     {
         String head = "The import of '" + name + "' returned without an error, but the workspace holds " //$NON-NLS-1$ //$NON-NLS-2$
             + "no project of that name. "; //$NON-NLS-1$
-        Path folder = WorkspacePaths.defaultProjectFolder(name);
+        Path folder = ProjectLocation.effectiveFolder(name, location);
+        if (location != null)
+        {
+            return new ImportFailure(head + "Check the destination folder " + folder //$NON-NLS-1$
+                + " and the EDT error log before importing again."); //$NON-NLS-1$
+        }
         if (folder != null && Files.exists(folder))
         {
             mutation.set(Mutation.COMMITTED);
@@ -611,6 +657,7 @@ public class ImportProjectFromFileTool implements IMcpTool
     private static Observation observe(IProject project, boolean ready)
     {
         Observation observation = new Observation();
+        observation.path = ProjectLocation.actual(project);
         Set<String> natures = ProjectContext.naturesOf(project);
         if (natures != null && natures.contains(NATURE_EXTENSION))
         {
@@ -681,6 +728,10 @@ public class ImportProjectFromFileTool implements IMcpTool
     {
         Map<String, String> rows = new LinkedHashMap<>();
         rows.put("Project", request.projectName); //$NON-NLS-1$
+        if (observation.path != null)
+        {
+            rows.put("Path", observation.path.toOSString()); //$NON-NLS-1$
+        }
         rows.put("State", ready ? "ready" : "starting"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         rows.put("Project kind", observation.projectKind == null ? "unknown" : observation.projectKind); //$NON-NLS-1$ //$NON-NLS-2$
         if (observation.configurationName != null)
@@ -710,6 +761,11 @@ public class ImportProjectFromFileTool implements IMcpTool
 
         StringBuilder body = new StringBuilder("# Project imported from file\n\n"); //$NON-NLS-1$
         body.append(MarkdownUtils.keyValueTable("Field", "Value", rows)).append('\n'); //$NON-NLS-1$ //$NON-NLS-2$
+        String advice = ProjectLocation.externalDeleteAdvice(observation.path);
+        if (!advice.isEmpty())
+        {
+            body.append(advice).append("\n\n"); //$NON-NLS-1$
+        }
         if (ready)
         {
             body.append("EDT has started the project. `list_projects` may still report it `building` " //$NON-NLS-1$
@@ -798,10 +854,11 @@ public class ImportProjectFromFileTool implements IMcpTool
         final IThickClient client;
         final IImportLifecycle lifecycle;
         final Path scratchRoot;
+        final Path location;
 
         Request(SourceKind kind, Path file, boolean outsideWorkspace, String projectName,
             String baseProjectName, String runtimeVersion, IThickClient client,
-            IImportLifecycle lifecycle, Path scratchRoot)
+            IImportLifecycle lifecycle, Path scratchRoot, Path location)
         {
             this.kind = kind;
             this.file = file;
@@ -812,12 +869,14 @@ public class ImportProjectFromFileTool implements IMcpTool
             this.client = client;
             this.lifecycle = lifecycle;
             this.scratchRoot = scratchRoot;
+            this.location = location;
         }
     }
 
     /** What was read back from the imported project. */
     static final class Observation
     {
+        IPath path;
         String projectKind;
         String configurationName;
         String baseProject;
@@ -849,11 +908,11 @@ public class ImportProjectFromFileTool implements IMcpTool
          * @param baseProjectName the project to link to, or {@code null}
          * @throws Exception whatever the import raises
          */
-        void importProject(Path xmlDir, String projectName, String runtimeVersion, String baseProjectName)
+        void importProject(Path xmlDir, String projectName, Path location, String runtimeVersion, String baseProjectName)
             throws Exception; // NOSONAR the CLI API is reached by reflection
     }
 
-    /** {@code IImportConfigurationFilesApi.importProject(Path, String, String, String)} by reflection. */
+    /** Invokes the EDT CLI import API by reflection. */
     private static final class CliProjectImporter implements IProjectImporter
     {
         @Override
@@ -863,7 +922,7 @@ public class ImportProjectFromFileTool implements IMcpTool
         }
 
         @Override
-        public void importProject(Path xmlDir, String projectName, String runtimeVersion,
+        public void importProject(Path xmlDir, String projectName, Path location, String runtimeVersion,
             String baseProjectName) throws Exception
         {
             Object api = api();
@@ -871,12 +930,9 @@ public class ImportProjectFromFileTool implements IMcpTool
             {
                 throw new IllegalStateException("IImportConfigurationFilesApi is not available"); //$NON-NLS-1$
             }
-            // (location, projectName, version, baseProjectName): the API derives the nature itself.
-            Method method = api.getClass().getMethod("importProject", //$NON-NLS-1$
-                Path.class, String.class, String.class, String.class);
             try
             {
-                method.invoke(api, xmlDir, projectName, runtimeVersion, baseProjectName);
+                ProjectLocation.importXml(api, xmlDir, projectName, location, runtimeVersion, baseProjectName);
             }
             catch (InvocationTargetException e)
             {

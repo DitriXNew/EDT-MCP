@@ -5,6 +5,7 @@ import glob
 import importlib.util
 import io
 import os
+import re
 import tempfile
 import threading
 import time
@@ -16,6 +17,100 @@ HARNESS_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "harness
 SPEC = importlib.util.spec_from_file_location("edt_mcp_e2e_harness", HARNESS_PATH)
 HARNESS = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HARNESS)
+
+
+class DeclaredTest(unittest.TestCase):
+    """declared() reads the server's constants from its Java sources, so the e2e keeps no copy of them."""
+
+    def sources(self, files):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        for path, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(directory.name, path)), exist_ok=True)
+            with open(os.path.join(directory.name, path), "w", encoding="utf-8") as stream:
+                stream.write(text)
+        patcher = mock.patch.object(HARNESS, "SERVER_SOURCES", directory.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_literals_expressions_and_other_constants_are_evaluated(self):
+        self.sources({
+            "Server.java": "package com.ditrix.edt.mcp.server;\n"
+                           "import com.ditrix.edt.mcp.server.protocol.Texts;\n"
+                           "public class Server {\n"
+                           "    static final long WAIT_MS = 30_000L; //$NON-NLS-1$\n"
+                           "    public static final int SLOTS = 7;\n"
+                           "    static final int HALF = -(SLOTS + 2) / 2;\n"
+                           "    static final String TOLD = Texts.HEAD + \" in \" //$NON-NLS-1$\n"
+                           "        + WAIT_MS / 1000 + 1 + \" s; \\\"quoted\\\"\u0021 \" + Helper.TAIL;\n"
+                           "    static final String FORMATTED = String.format(Locale.ROOT, Texts.FORMAT, SLOTS, \"x\");\n"
+                           "}\n",
+            "Helper.java": "class Helper { static final String TAIL = \"tail; with a semicolon\"; }\n",
+            os.path.join("protocol", "Texts.java"):
+                "class Texts { static final String HEAD = \"Head.\"; static final String FORMAT = \"%d slots, %s%n\"; }\n",
+        })
+        self.assertEqual(30000, HARNESS.declared("Server.java", "WAIT_MS"))
+        self.assertEqual(7, HARNESS.declared("Server.java", "SLOTS"))
+        self.assertEqual(-4, HARNESS.declared("Server.java", "HALF"))
+        self.assertEqual('Head. in 301 s; "quoted"! tail; with a semicolon', HARNESS.declared("Server.java", "TOLD"))
+        self.assertEqual("7 slots, x\n", HARNESS.declared("Server.java", "FORMATTED"))
+
+    def test_what_cannot_be_read_fails_instead_of_going_on(self):
+        # A stale default would let the e2e assert against a number or a text the server no longer has.
+        self.sources({"Server.java": "class Server {\n"
+                                     "    static final long CALLED = TimeUnit.SECONDS.toMillis(30);\n"
+                                     "    static final int LOOP = LOOP + 1;\n"
+                                     "    static final int GONE = Missing.VALUE;\n"
+                                     "}\n"})
+        for name in ("CALLED", "LOOP", "GONE", "UNDECLARED"):
+            with self.subTest(name=name), self.assertRaises(AssertionError):
+                HARNESS.declared("Server.java", name)
+        with self.assertRaises(AssertionError):
+            HARNESS.declared("Absent.java", "ANY")
+
+    def test_a_declaration_in_a_comment_is_none(self):
+        # A rename leaves the old declaration behind in a comment: reading it would keep the old name alive.
+        self.sources({"RenamedTool.java": "public class RenamedTool {\n"
+                                          "    // public static final String NAME = \"old_line\";\n"
+                                          "    /** Was: {@code public static final String NAME = \"old_block\";} */\n"
+                                          "    public static final String NAME = \"new_name\"; // \"not; this\"\n"
+                                          "    static final String URL = \"http://host/*not a comment*/\";\n"
+                                          "}\n"})
+        self.assertEqual("new_name", HARNESS.declared("RenamedTool.java", "NAME"))
+        self.assertEqual("http://host/*not a comment*/", HARNESS.declared("RenamedTool.java", "URL"))
+
+    def test_a_constant_declared_twice_in_a_file_fails_instead_of_reading_the_first(self):
+        # A nested type with a NAME of its own above the tool's: which one the tool publishes is not for a scan to guess.
+        self.sources({"OuterTool.java": "public class OuterTool {\n"
+                                        "    static final class Inner { static final String NAME = \"inner\"; }\n"
+                                        "    public static final String NAME = \"outer\";\n"
+                                        "}\n"})
+        with self.assertRaisesRegex(AssertionError, "NAME 2 times"):
+            HARNESS.declared("OuterTool.java", "NAME")
+
+    def test_an_absolute_path_is_read_as_it_is(self):
+        # The ratchet passes the path of each tool it lists; one on another drive than SERVER_SOURCES has no relative path.
+        self.sources({"Server.java": "class Server { static final int SLOTS = 7; }\n"})
+        self.assertEqual(7, HARNESS.declared(os.path.join(HARNESS.SERVER_SOURCES, "Server.java"), "SLOTS"))
+
+    def test_not_started_is_the_head_of_every_nothing_ran_answer(self):
+        # Every answer of a call whose operation never began - not started, not run, stopped before it started,
+        # shutting down - carries McpConstants.NOTHING_RAN, alone or as the head of NOTHING_RAN_RETRY_IS_SAFE.
+        self.assertTrue(HARNESS.declared("protocol/McpConstants.java", "NOTHING_RAN_RETRY_IS_SAFE")
+                        .startswith(HARNESS.NOT_STARTED))
+
+    def test_no_e2e_check_holds_a_copy_of_the_argument_refusal(self):
+        # The validator's text is read from its source (INVALID_ARGUMENTS): a copy goes stale when the text changes,
+        # and only a live run would show it.
+        self.assertTrue(HARNESS.INVALID_ARGUMENTS.endswith(HARNESS.NOT_STARTED))
+        head = HARNESS.INVALID_ARGUMENTS.split("'%s'")[0]
+        tools = os.path.join(os.path.dirname(os.path.dirname(__file__)), "tools")
+        copies = []
+        for path in sorted(glob.glob(os.path.join(tools, "*.py"))):
+            with open(path, encoding="utf-8") as stream:
+                copies += ["%s:%d" % (os.path.basename(path), number) for number, line in enumerate(stream, 1)
+                           if re.search(r"""["']""" + re.escape(head), line)]
+        self.assertEqual([], copies)
 
 
 class ClusterProbeCleanupTest(unittest.TestCase):

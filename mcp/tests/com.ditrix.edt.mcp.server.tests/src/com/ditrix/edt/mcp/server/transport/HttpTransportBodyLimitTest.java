@@ -1,0 +1,132 @@
+/**
+ * MCP Server for EDT - Tests
+ * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+package com.ditrix.edt.mcp.server.transport;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+import com.sun.net.httpserver.HttpServer;
+
+/**
+ * A request body over the cap is refused with {@code 413} that the client can actually read: the refusal must
+ * not be overtaken by a connection reset while the client is still sending. Driven over a raw socket against
+ * a real listener, because the reset is the JDK server's doing when an exchange is closed with its body unread.
+ */
+public class HttpTransportBodyLimitTest
+{
+    /** A body a megabyte over the cap. */
+    private static final int OVERSIZED = HttpTransport.MAX_BODY_BYTES + 1024 * 1024;
+
+    private HttpServer server;
+    private ExecutorService pool;
+
+    @Before
+    public void setUp() throws IOException
+    {
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        pool = Executors.newCachedThreadPool();
+        server.setExecutor(pool);
+        server.createContext("/", exchange -> {
+            try
+            {
+                String body = read(exchange);
+                HttpTransport.sendResponse(exchange, body == null ? 413 : 200,
+                    body == null ? "too large" : "read " + body.length());
+            }
+            finally
+            {
+                exchange.close();
+            }
+        });
+        server.start();
+    }
+
+    private volatile long drainMaxBytes = HttpTransport.DRAIN_MAX_BYTES;
+
+    private volatile long drainMaxMillis = HttpTransport.DRAIN_MAX_MILLIS;
+
+    /** How the handler under test reads a body; a test narrows the bounds of the drain. */
+    private String read(com.sun.net.httpserver.HttpExchange exchange) throws IOException
+    {
+        return HttpTransport.readBody(exchange, drainMaxBytes, drainMaxMillis);
+    }
+
+    @After
+    public void tearDown()
+    {
+        server.stop(0);
+        pool.shutdownNow();
+    }
+
+    @Test
+    public void anOversizedDeclaredBodyIsRefusedReadablyAndTheConnectionStaysUsable() throws Exception
+    {
+        assertRefusedAndStillUsable("Content-Length: " + OVERSIZED, new byte[OVERSIZED]);
+    }
+
+    @Test
+    public void anOversizedChunkedBodyIsRefusedReadablyAndTheConnectionStaysUsable() throws Exception
+    {
+        assertRefusedAndStillUsable("Transfer-Encoding: chunked", RawConnection.chunked(OVERSIZED));
+    }
+
+    @Test
+    public void aBodyBeyondTheDrainBoundIsRefusedWithoutBeingReadToItsEnd() throws Exception
+    {
+        int bound = 64 * 1024;
+        drainMaxBytes = bound;
+        try (RawConnection connection = new RawConnection(server.getAddress().getPort()))
+        {
+            // Five megabytes are announced, and only as much as the server reads off is ever sent: the answer
+            // must not wait for the rest.
+            connection.send(head("Content-Length: " + OVERSIZED));
+            connection.send(new byte[bound]);
+            RawConnection.assertRefusedAndClosing(connection.read());
+        }
+    }
+
+    @Test
+    public void aBodyThatKeepsComingPastTheDrainTimeIsRefusedWithoutWaitingForItsEnd() throws Exception
+    {
+        drainMaxMillis = 300;
+        try (RawConnection connection = new RawConnection(server.getAddress().getPort()))
+        {
+            connection.send(head("Content-Length: " + OVERSIZED));
+            // The whole body would take more than seven seconds at this pace.
+            long sent = connection.trickle(OVERSIZED, 16 * 1024, 20);
+            assertTrue("answered while the body was still coming, after " + sent + " bytes", sent < OVERSIZED);
+            RawConnection.assertRefusedAndClosing(connection.read());
+        }
+    }
+
+    private void assertRefusedAndStillUsable(String bodyHeader, byte[] body) throws Exception
+    {
+        try (RawConnection connection = new RawConnection(server.getAddress().getPort()))
+        {
+            RawConnection.Response[] answers = connection.assertRefusedAndStillUsable(head(bodyHeader), body,
+                head("Content-Length: 2"), "{}".getBytes(StandardCharsets.US_ASCII));
+            assertEquals("too large", answers[0].body());
+            assertEquals("read 2", answers[1].body());
+        }
+    }
+
+    /** The head of a request whose body the given header describes. */
+    private static byte[] head(String bodyHeader)
+    {
+        return ("POST / HTTP/1.1\r\nHost: test\r\n" + bodyHeader + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII);
+    }
+}

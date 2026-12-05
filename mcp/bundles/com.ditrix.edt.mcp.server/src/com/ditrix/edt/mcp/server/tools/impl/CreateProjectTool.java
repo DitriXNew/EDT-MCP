@@ -24,6 +24,7 @@ import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ProjectScope;
+import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
@@ -75,6 +76,7 @@ import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
+import com.ditrix.edt.mcp.server.utils.ProjectLocation;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 
 /**
@@ -285,6 +287,7 @@ public class CreateProjectTool implements IMcpTool
                 "EDT workspace project name to create. " //$NON-NLS-1$
                     + "Default: extension -> '<baseProjectName>.<name>'; " //$NON-NLS-1$
                     + "configuration/externalObjects -> 'name'.") //$NON-NLS-1$
+            .stringProperty(McpKeys.LOCATION, ProjectLocation.PARAM_DESCRIPTION)
             .stringProperty(KEY_VERSION,
                 "Platform version, e.g. '8.3.27'; default: the base runtime when bound, else the latest; " //$NON-NLS-1$
                 + "must match the base. REJECTED for an extension (inherited from the base).") //$NON-NLS-1$
@@ -345,6 +348,7 @@ public class CreateProjectTool implements IMcpTool
                 "'created' on completion; 'verificationRequired' for every slow seeded create") //$NON-NLS-1$
             .stringProperty(McpKeys.PROJECT,
                 "EDT workspace project name of the created project (round-trip key for sibling tools)") //$NON-NLS-1$
+            .stringProperty(McpKeys.PATH, "Actual project folder.") //$NON-NLS-1$
             .stringProperty(KEY_PROJECT_KIND, "Kind of project created: configuration, extension, or externalObjects") //$NON-NLS-1$
             .stringProperty("name", //$NON-NLS-1$
                 "Configuration name (configuration/extension) or the supplied identifier (externalObjects).") //$NON-NLS-1$
@@ -485,10 +489,20 @@ public class CreateProjectTool implements IMcpTool
             versionStr = null;
         }
 
+        Path location;
+        try
+        {
+            location = ProjectLocation.parse(JsonUtils.extractStringArgument(params, McpKeys.LOCATION));
+        }
+        catch (IllegalArgumentException e)
+        {
+            return ToolResult.error(e.getMessage()).toJson();
+        }
+
         // Dispatch to kind-specific handler
         CreateRequest request = new CreateRequest(configName, projectName, versionStr, baseProjectName, prefix,
             synonym, comment, purposeStr, compatModeStr, scriptVariantStr, externalObject, standardChecks,
-            commonChecks, keepMappingByIds);
+            commonChecks, keepMappingByIds, location);
         if (isExtension)
         {
             return executeExtension(request);
@@ -748,7 +762,7 @@ public class CreateProjectTool implements IMcpTool
 
         // Validate the base project and new project name (read-only)
         BaseProjectResolution baseResolution =
-            validateExtensionBaseProject(configName, req.projectName, req.baseProjectName);
+            validateExtensionBaseProject(configName, req.projectName, req.baseProjectName, req.location);
         if (baseResolution.error != null)
         {
             return baseResolution.error;
@@ -808,8 +822,9 @@ public class CreateProjectTool implements IMcpTool
             {
                 try
                 {
-                    createdHolder[0] = extMgr.create(
-                        finalEffectiveProjectName, finalVersion, finalConfig, finalBaseIProject, monitor);
+                    createdHolder[0] = req.location == null
+                        ? extMgr.create(finalEffectiveProjectName, finalVersion, finalConfig, finalBaseIProject, monitor)
+                        : extMgr.create(finalEffectiveProjectName, req.location, finalVersion, finalConfig, finalBaseIProject, monitor);
                 }
                 catch (Throwable t)
                 {
@@ -1101,7 +1116,7 @@ public class CreateProjectTool implements IMcpTool
         String effectiveProjectName = (req.projectName != null) ? req.projectName : configName;
 
         // Check the new project name is not taken - in the workspace or by a directory on disk
-        String taken = takenProjectRefusal(effectiveProjectName);
+        String taken = takenProjectRefusal(effectiveProjectName, req.location);
         if (taken != null)
         {
             return taken;
@@ -1160,8 +1175,9 @@ public class CreateProjectTool implements IMcpTool
             {
                 try
                 {
-                    createdHolder[0] = configMgr.create(
-                        finalEffectiveProjectName, finalVersion, finalConfig, monitor);
+                    createdHolder[0] = req.location == null
+                        ? configMgr.create(finalEffectiveProjectName, finalVersion, finalConfig, monitor)
+                        : configMgr.create(finalEffectiveProjectName, req.location, finalVersion, finalConfig, monitor);
                 }
                 catch (Throwable t)
                 {
@@ -1204,24 +1220,11 @@ public class CreateProjectTool implements IMcpTool
     }
 
     /**
-     * The refusal of a create whose project name is illegal or taken, or {@code null} when it is free. A name the
-     * workspace does not accept as a project name ({@code WorkspacePaths.projectNameProblem} - the same validation
-     * {@code IProject.create} applies, so EDT's create could not have used it either) is refused first, before anything
-     * looks it up: a name a path cannot hold would otherwise throw out of the call. The name is taken by a workspace
-     * project of that name, or - with none - by a directory or file at the place EDT's create would put the project.
-     * create_project passes
-     * EDT no location, and for every kind EDT's project manager then puts the project in the workspace location joined
-     * with its name ({@code ConfigurationProjectManager}, {@code AbstractDependentProjectManager} for extensions and
-     * external objects - EDT 2026.1.2, 2026.2.0 and 2026.2.1); {@code V8ProjectCreator} then creates the project over
-     * whatever that directory holds, and deletes the project WITH its content when the create fails. Such a directory
-     * is what {@code delete_project} without {@code deleteContent} leaves, and an extension created over it would find
-     * the old root file there. The check and EDT's create are not atomic: a directory made between them is not caught.
-     * Package-visible for tests.
-     *
-     * @param projectName the workspace project name the create would use
-     * @return the ready JSON refusal, or {@code null}
+     * Returns the refusal for an illegal or occupied name or destination. EDT's create builds the project over
+     * whatever its folder holds and deletes the folder WITH its content when the create fails, so an occupied folder
+     * is refused (the default folder when it exists at all, an explicit location when it is not empty).
      */
-    static String takenProjectRefusal(String projectName)
+    static String takenProjectRefusal(String projectName, Path location)
     {
         String problem = WorkspacePaths.projectNameProblem(projectName);
         if (problem != null)
@@ -1231,6 +1234,11 @@ public class CreateProjectTool implements IMcpTool
         if (ProjectContext.of(projectName).exists())
         {
             return ToolResult.error(ERR_PROJECT_EXISTS_PREFIX + projectName + ERR_PROJECT_EXISTS_SUFFIX).toJson();
+        }
+        if (location != null)
+        {
+            String refusal = ProjectLocation.validate(projectName, location);
+            return refusal == null ? null : ToolResult.error(refusal).toJson();
         }
         Path directory;
         try
@@ -1336,14 +1344,14 @@ public class CreateProjectTool implements IMcpTool
             .put(KEY_SCRIPT_VARIANT, scriptVariant.getLiteral())
             .put(KEY_VERSION, version.toString())
             .put(KEY_STATE, projectState)
-            .put(KEY_CODESTYLE, codestyleMap)
-            .put(McpKeys.MESSAGE, "Configuration project '" + effectiveProjectName + "' created."); //$NON-NLS-1$ //$NON-NLS-2$
+            .put(KEY_CODESTYLE, codestyleMap);
+        String message = "Configuration project '" + effectiveProjectName + "' created."; //$NON-NLS-1$ //$NON-NLS-2$
         if (!synonymApplied)
         {
             result.put(KEY_SYNONYM_NOTE,
                 "Synonym was not applied: synonym map was not available on the new Configuration."); //$NON-NLS-1$
         }
-        return result.toJson();
+        return reportProject(result, effectiveProjectName, message);
     }
 
     /**
@@ -1410,17 +1418,17 @@ public class CreateProjectTool implements IMcpTool
             .put(KEY_SCRIPT_VARIANT, scriptVariant.getLiteral())
             .put(KEY_VERSION, version.toString())
             .put(KEY_STATE, VAL_CREATED)
-            .put(KEY_CODESTYLE, slowPathCodestyleMap())
-            .put(McpKeys.MESSAGE, "Configuration project '" + effectiveProjectName //$NON-NLS-1$
+            .put(KEY_CODESTYLE, slowPathCodestyleMap());
+        String message = "Configuration project '" + effectiveProjectName //$NON-NLS-1$
                 + "' created (creation completed past the " //$NON-NLS-1$
-                + (CREATE_TIMEOUT_MS / 1000) + MSG_WAIT_WINDOW_SUFFIX);
+                + (CREATE_TIMEOUT_MS / 1000) + MSG_WAIT_WINDOW_SUFFIX;
         // Mirror the normal success path: report when the synonym could not be applied.
         if (!synonymApplied)
         {
             slowResult.put(KEY_SYNONYM_NOTE,
                 "Synonym was not applied: synonym map was not available on the new Configuration."); //$NON-NLS-1$
         }
-        return slowResult.toJson();
+        return reportProject(slowResult, effectiveProjectName, message);
     }
 
     // ─────────────────────── EXTERNAL OBJECTS path ───────────────────────────
@@ -1434,7 +1442,7 @@ public class CreateProjectTool implements IMcpTool
         String effectiveProjectName = (req.projectName != null) ? req.projectName : configName;
 
         // Check the new project name is not taken - in the workspace or by a directory on disk
-        String taken = takenProjectRefusal(effectiveProjectName);
+        String taken = takenProjectRefusal(effectiveProjectName, req.location);
         if (taken != null)
         {
             return taken;
@@ -1509,8 +1517,9 @@ public class CreateProjectTool implements IMcpTool
             {
                 try
                 {
-                    createdHolder[0] = extObjMgr.create(
-                        finalEffectiveProjectName, finalVersion, finalExternalObject, baseProject.get(), monitor);
+                    createdHolder[0] = req.location == null
+                        ? extObjMgr.create(finalEffectiveProjectName, finalVersion, finalExternalObject, baseProject.get(), monitor)
+                        : extObjMgr.create(finalEffectiveProjectName, req.location, finalVersion, finalExternalObject, baseProject.get(), monitor);
                 }
                 catch (Throwable t)
                 {
@@ -1635,8 +1644,7 @@ public class CreateProjectTool implements IMcpTool
             .put("name", in.configName) //$NON-NLS-1$
             .put(KEY_VERSION, in.version.toString())
             .put(KEY_STATE, in.projectState)
-            .put(KEY_CODESTYLE, in.codestyleMap)
-            .put(McpKeys.MESSAGE, message);
+            .put(KEY_CODESTYLE, in.codestyleMap);
         if (in.baseProjectName != null)
         {
             result.put(KEY_BASE_PROJECT, in.baseProjectName);
@@ -1655,7 +1663,7 @@ public class CreateProjectTool implements IMcpTool
             result.put(KEY_EXTERNAL_OBJECT, in.externalObject.canonicalFqn);
             in.externalObject.normReport.addTo(result);
         }
-        return result.toJson();
+        return reportProject(result, in.effectiveProjectName, message);
     }
 
     /**
@@ -1717,12 +1725,11 @@ public class CreateProjectTool implements IMcpTool
             .put(KEY_STATE, rootState)
             .put(KEY_EXTERNAL_OBJECT, externalObject.canonicalFqn)
             .put(KEY_EXTERNAL_OBJECT_CONFIRMED, rootConfirmed)
-            .put(KEY_CODESTYLE, slowPathCodestyleMap())
-            .put(McpKeys.MESSAGE, message);
+            .put(KEY_CODESTYLE, slowPathCodestyleMap());
         externalObject.normReport.addTo(slowResult);
         if (!putObservedExternalBase(slowResult, effectiveProjectName, baseProjectName))
         {
-            slowResult.put(McpKeys.MESSAGE, message + unconfirmedExternalBaseMessage(baseProjectName));
+            message += unconfirmedExternalBaseMessage(baseProjectName);
         }
         if (scriptVariantStr != null && !scriptVariantStr.isEmpty())
         {
@@ -1734,7 +1741,7 @@ public class CreateProjectTool implements IMcpTool
                 "setScriptVariant skipped: creation exceeded the wait window; set the project preferences manually if needed."; //$NON-NLS-1$
             slowResult.put(KEY_SCRIPT_VARIANT_NOTE, slowScriptNote);
         }
-        return slowResult.toJson();
+        return reportProject(slowResult, effectiveProjectName, message);
     }
 
     /** The original empty-project response, unless a requested base binding is unconfirmed. */
@@ -1748,16 +1755,16 @@ public class CreateProjectTool implements IMcpTool
             .put("name", configName) //$NON-NLS-1$
             .put(KEY_VERSION, version.toString())
             .put(KEY_STATE, VAL_CREATED)
-            .put(KEY_CODESTYLE, slowPathCodestyleMap())
-            .put(McpKeys.MESSAGE, "External objects project '" + effectiveProjectName //$NON-NLS-1$
+            .put(KEY_CODESTYLE, slowPathCodestyleMap());
+        String message = "External objects project '" + effectiveProjectName //$NON-NLS-1$
                 + "' created (creation completed past the " //$NON-NLS-1$
-                + (CREATE_TIMEOUT_MS / 1000) + MSG_WAIT_WINDOW_SUFFIX);
+                + (CREATE_TIMEOUT_MS / 1000) + MSG_WAIT_WINDOW_SUFFIX;
         if (!putObservedExternalBase(slowResult, effectiveProjectName, baseProjectName))
         {
-            slowResult.put(McpKeys.ACTION, VAL_VERIFICATION_REQUIRED)
-                .put(McpKeys.MESSAGE, "External objects project '" + effectiveProjectName //$NON-NLS-1$
+            slowResult.put(McpKeys.ACTION, VAL_VERIFICATION_REQUIRED);
+            message = "External objects project '" + effectiveProjectName //$NON-NLS-1$
                     + "' exists after creation exceeded the " + (CREATE_TIMEOUT_MS / 1000) //$NON-NLS-1$
-                    + "s wait window." + unconfirmedExternalBaseMessage(baseProjectName)); //$NON-NLS-1$
+                    + "s wait window." + unconfirmedExternalBaseMessage(baseProjectName); //$NON-NLS-1$
         }
         if (scriptVariantStr != null && !scriptVariantStr.isEmpty())
         {
@@ -1768,7 +1775,7 @@ public class CreateProjectTool implements IMcpTool
                 "setScriptVariant skipped: creation exceeded the wait window; set the project preferences manually if needed."; //$NON-NLS-1$
             slowResult.put(KEY_SCRIPT_VARIANT_NOTE, slowScriptNote);
         }
-        return slowResult.toJson();
+        return reportProject(slowResult, effectiveProjectName, message);
     }
 
     /** Returns true when no binding was requested or the requested runtime parent was observed. */
@@ -2124,11 +2131,12 @@ public class CreateProjectTool implements IMcpTool
         final boolean standardChecks;
         final boolean commonChecks;
         final boolean keepMappingByIds;
+        final Path location;
 
         private CreateRequest(String configName, String projectName, String versionStr, String baseProjectName, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
             String prefix, String synonym, String comment, String purposeStr, String compatModeStr,
             String scriptVariantStr, ExternalObjectSpec externalObject, boolean standardChecks, boolean commonChecks,
-                boolean keepMappingByIds)
+                boolean keepMappingByIds, Path location)
         {
             this.configName = configName;
             this.projectName = projectName;
@@ -2144,6 +2152,7 @@ public class CreateProjectTool implements IMcpTool
             this.standardChecks = standardChecks;
             this.commonChecks = commonChecks;
             this.keepMappingByIds = keepMappingByIds;
+            this.location = location;
         }
     }
 
@@ -2362,7 +2371,7 @@ public class CreateProjectTool implements IMcpTool
      *     {@link BaseProjectResolution#failure} carrying a ready-to-return JSON error
      */
     private BaseProjectResolution validateExtensionBaseProject(String configName, String projectName,
-        String baseProjectName)
+        String baseProjectName, Path location)
     {
         // baseProjectName required for extension
         if (baseProjectName == null || baseProjectName.trim().isEmpty())
@@ -2378,7 +2387,7 @@ public class CreateProjectTool implements IMcpTool
             : baseProjectName + "." + configName; //$NON-NLS-1$
 
         // Check the new project name is not taken - in the workspace or by a directory on disk
-        String taken = takenProjectRefusal(effectiveProjectName);
+        String taken = takenProjectRefusal(effectiveProjectName, location);
         if (taken != null)
         {
             return BaseProjectResolution.failure(taken);
@@ -2633,11 +2642,10 @@ public class CreateProjectTool implements IMcpTool
         ToolResult slowResult = extensionProject(VAL_VERIFICATION_REQUIRED, data)
             .put(KEY_VERSION, data.version.toString())
             .put(KEY_STATE, VAL_ROOT_UNCONFIRMED)
-            .put(KEY_CODESTYLE, slowPathCodestyleMap())
-            .put(McpKeys.MESSAGE, String.join(" ", parts)); //$NON-NLS-1$
+            .put(KEY_CODESTYLE, slowPathCodestyleMap());
         // Mirror the normal success path: report when the synonym could not be applied.
         putSynonymNote(slowResult, data);
-        return slowResult.toJson();
+        return reportProject(slowResult, data.effectiveProjectName, String.join(" ", parts));
     }
 
     /**
@@ -2649,10 +2657,9 @@ public class CreateProjectTool implements IMcpTool
     {
         ToolResult result = extensionResult(data, facts)
             .put(KEY_STATE, extensionState(facts))
-            .put(KEY_CODESTYLE, codestyleMap)
-            .put(McpKeys.MESSAGE, extensionMessage(data, facts));
+            .put(KEY_CODESTYLE, codestyleMap);
         putSynonymNote(result, data);
-        return result.toJson();
+        return reportProject(result, data.effectiveProjectName, extensionMessage(data, facts));
     }
 
     /**
@@ -3072,5 +3079,20 @@ public class CreateProjectTool implements IMcpTool
             }
         }
         return true;
+    }
+
+    private static String reportProject(ToolResult result, String name, String message)
+    {
+        IPath path = ProjectLocation.actual(ProjectContext.of(name).project());
+        if (path != null)
+        {
+            result.put(McpKeys.PATH, path.toOSString());
+            String advice = ProjectLocation.externalDeleteAdvice(path);
+            if (!advice.isEmpty())
+            {
+                message += " " + advice; //$NON-NLS-1$
+            }
+        }
+        return result.put(McpKeys.MESSAGE, message).toJson();
     }
 }

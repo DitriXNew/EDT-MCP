@@ -140,6 +140,32 @@ public final class Log
     }
 
     /**
+     * Logs without ever throwing, for a caller that is in the middle of ending something that must still end:
+     * an info line without a failure, an error with one.
+     *
+     * @param message the message
+     * @param failure the failure, or {@code null} for an info line
+     */
+    public static void quietly(String message, Throwable failure)
+    {
+        try
+        {
+            if (failure == null)
+            {
+                info(message);
+            }
+            else
+            {
+                error(message, failure);
+            }
+        }
+        catch (Throwable ignored) // NOSONAR the log line is best effort; what the caller is ending must still end
+        {
+            // nothing more to do
+        }
+    }
+
+    /**
      * The status plugin id this class logs under. Package-visible so a sibling that builds its own
      * {@link IStatus} ({@link Refusals#statusFor}) logs under the same id without repeating the
      * bundle lookup.

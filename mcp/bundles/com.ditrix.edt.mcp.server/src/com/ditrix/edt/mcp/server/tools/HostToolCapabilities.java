@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 
 /** Explicit admission inventory; moved entries name real host evidence and remaining limitations. */
 public final class HostToolCapabilities
@@ -157,6 +158,6 @@ public final class HostToolCapabilities
     {
         return "Tool '" + name + "' needs a windowed EDT; this workspace is running in a headless host. "
             + "Remove -headless from .mcp.json and close the host, or open the workspace in EDT after closing the host. "
-            + "No tool ran. The bootstrap never starts a second EDT or closes the existing host.";
+            + McpConstants.NOTHING_RAN + " The bootstrap never starts a second EDT or closes the existing host.";
     }
 }

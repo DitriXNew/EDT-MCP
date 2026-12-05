@@ -8,7 +8,10 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 
 import org.eclipse.core.filesystem.EFS;
 import org.eclipse.core.resources.IContainer;
@@ -82,6 +85,100 @@ public final class WorkspacePaths
             }
         }
         return false;
+    }
+
+    /** Whether one folder contains the other (or they are equal), by normalized absolute paths. */
+    public static boolean overlap(Path first, Path second)
+    {
+        return contains(first, second) || contains(second, first);
+    }
+
+    /**
+     * {@link #overlap} on real locations of possibly missing folders, so a link or junction alias cannot hide it;
+     * an unresolvable pair counts as overlapping.
+     */
+    public static boolean realOverlap(Path first, Path second)
+    {
+        try
+        {
+            // Missing suffixes keep the caller's spelling, so compare them with the file system's case rule.
+            return overlap(realLocation(first), realLocation(second), projectFoldersAreCaseSensitive());
+        }
+        catch (IOException | RuntimeException e)
+        {
+            return true;
+        }
+    }
+
+    /**
+     * The real location of a possibly missing path: its nearest existing entry resolved, the rest appended. A dangling
+     * link (its target missing) or any other resolution error throws, so callers fail closed instead of comparing a
+     * path that may start pointing elsewhere.
+     */
+    static Path realLocation(Path path) throws IOException
+    {
+        Path absolute = path.toAbsolutePath().normalize();
+        Path existing = absolute;
+        while (existing != null && !entryExists(existing))
+        {
+            existing = existing.getParent();
+        }
+        return existing == null ? absolute : existing.toRealPath().resolve(existing.relativize(absolute));
+    }
+
+    /** Whether the entry itself exists (a dangling link counts); errors other than "missing" propagate. */
+    private static boolean entryExists(Path path) throws IOException
+    {
+        try
+        {
+            Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return true;
+        }
+        catch (NoSuchFileException e)
+        {
+            return false;
+        }
+    }
+
+    /** Compares normalized absolute paths using the filesystem's Path rules. */
+    static boolean contains(Path parent, Path folder)
+    {
+        return folder.toAbsolutePath().normalize().startsWith(parent.toAbsolutePath().normalize());
+    }
+
+    /** {@link #overlap} where, on a case-insensitive file system, names differing only by case are one folder. */
+    static boolean overlap(Path first, Path second, boolean caseSensitive)
+    {
+        if (caseSensitive)
+        {
+            return overlap(first, second);
+        }
+        Path a = first.toAbsolutePath().normalize();
+        Path b = second.toAbsolutePath().normalize();
+        return startsWithIgnoringCase(a, b) || startsWithIgnoringCase(b, a);
+    }
+
+    private static boolean startsWithIgnoringCase(Path path, Path prefix)
+    {
+        if (prefix.getNameCount() > path.getNameCount()
+            || !String.valueOf(path.getRoot()).equalsIgnoreCase(String.valueOf(prefix.getRoot())))
+        {
+            return false;
+        }
+        for (int i = 0; i < prefix.getNameCount(); i++)
+        {
+            if (!path.getName(i).toString().equalsIgnoreCase(prefix.getName(i).toString()))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Converts an Eclipse location to a local filesystem path, if present. */
+    public static Path localPath(IPath location)
+    {
+        return location == null ? null : location.toFile().toPath();
     }
 
     /**

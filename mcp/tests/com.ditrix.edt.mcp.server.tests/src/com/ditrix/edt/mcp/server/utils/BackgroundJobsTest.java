@@ -69,6 +69,21 @@ public class BackgroundJobsTest
     }
 
     /**
+     * A deadline is usually cancelled - its job ends first - and a cancelled one must not stay queued until its time,
+     * holding its job: a long deadline would keep every job that finished early.
+     */
+    @Test public void aFinishedJobsDeadlineLeavesTheTimerAtOnce() throws Exception
+    {
+        try (var jobs = new BackgroundJobs(20, 1))
+        {
+            var started = jobs.start(60_000L, "quick", progress -> "finished"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(Status.DONE, jobs.await(started.getId(), AWAIT_BUDGET_MS).getStatus());
+            com.ditrix.edt.mcp.server.Poller.waitUntil("the cancelled deadline leaves the timer", //$NON-NLS-1$
+                () -> jobs.scheduledDeadlines() == 0);
+        }
+    }
+
+    /**
      * One budget for every wait of a test that asserts ORDER rather than speed, so a machine slow
      * enough to blow it slows the whole test uniformly instead of failing the one step that was
      * given a hard limit while every other step had room to spare (#537).

@@ -1650,7 +1650,7 @@ public class ImportConfigurationFromXmlToolTest
         }
 
         @Override
-        public void runImport(Object api, Path importPath, String projectName, String platformVersion,
+        public void runImport(Object api, Path importPath, String projectName, Path location, String platformVersion,
             String baseProjectName)
         {
             // No import: the tests are about what happens AFTER one returns.
@@ -1670,7 +1670,7 @@ public class ImportConfigurationFromXmlToolTest
         }
 
         @Override
-        public void runImport(Object api, Path importPath, String projectName, String platformVersion,
+        public void runImport(Object api, Path importPath, String projectName, Path location, String platformVersion,
             String baseProjectName) throws InterruptedException
         {
             entered.countDown();

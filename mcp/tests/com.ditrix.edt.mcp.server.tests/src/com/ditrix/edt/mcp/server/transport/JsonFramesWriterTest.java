@@ -9,6 +9,7 @@ import static org.junit.Assert.*;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -114,5 +115,22 @@ public class JsonFramesWriterTest
             frames++;
         }
         assertEquals(threads * framesEach, frames);
+    }
+
+    /**
+     * A frame is encoded before its turn under the lock that orders the frames, not during it: one the encoder
+     * refuses takes no turn, so what was to run first under the lock does not run and nothing is written.
+     */
+    @Test
+    public void testAFrameTheEncoderRefusesTakesNoTurnUnderTheLock()
+    {
+        ByteArrayOutputStream stream = new ByteArrayOutputStream();
+        JsonFrames.Writer writer = new JsonFrames.Writer(stream);
+        boolean[] ran = new boolean[1];
+
+        assertThrows(IOException.class, () -> writer.write("{\"text\":\n1}", () -> ran[0] = true)); //$NON-NLS-1$
+
+        assertFalse("nothing ran under the lock for a frame that was refused", ran[0]); //$NON-NLS-1$
+        assertEquals(0, stream.size());
     }
 }

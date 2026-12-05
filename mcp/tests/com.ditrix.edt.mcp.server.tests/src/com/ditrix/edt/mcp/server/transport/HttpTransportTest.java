@@ -59,17 +59,20 @@ public class HttpTransportTest
     }
 
     @Test
-    public void testADeclaredContentLengthOverTheCapIsRefusedWithoutReadingTheStream()
+    public void testADeclaredContentLengthOverTheCapIsRefusedAndItsBodyReadOffUnbuffered()
         throws IOException
     {
-        // The refusal has to happen BEFORE the read, or the memory is already spent by the time
-        // the answer is decided. The container drains the unread stream when the exchange closes.
-        StubExchange exchange = new StubExchange(new byte[0]);
+        // Refused on the declared length alone, before anything is buffered. What the client is still
+        // sending is read off and dropped all the same: the container reads off only 64 KB when the exchange
+        // closes, and the reset that follows can reach the client before the 413 does.
+        StubExchange exchange = new StubExchange(filled(100_000));
         exchange.getRequestHeaders().add("Content-Length", Long.toString(CAP + 1L));
 
         assertNull(HttpTransport.readBody(exchange));
-        assertFalse("an oversized declared length must not open the request body",
-            exchange.wasBodyRead());
+        assertTrue("the refused body is read off", exchange.wasBodyRead());
+        assertEquals("to its end", -1, exchange.getRequestBody().read());
+        assertNull("a body read off to its end leaves the connection usable",
+            exchange.getResponseHeaders().getFirst("Connection"));
     }
 
     @Test

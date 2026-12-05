@@ -10,8 +10,9 @@ every `tools/call` to the EDT instance that owns the requested project.
 
 The proxy is a plain Java process (no Eclipse, no OSGi). It talks to EDT-MCP servers
 over their normal `/mcp` endpoint using the same MCP Streamable HTTP wire contract.
-Current plugins report their workspace identity in `list_projects(format=json)`;
-older plugins remain routable by unique project names.
+Current plugins report their workspace identity in `list_projects(format=json)`.
+In a mixed-version fleet, a call that names only a project is refused while an EDT whose plugin is too old to
+list its projects for routing is running - pass `workspacePath` to select the EDT yourself.
 
 Workspace routing and hot-plug are supported. Backend ports and proxy startup still
 use the configuration below. Automatic port fallback and plugin-managed proxy
@@ -53,7 +54,7 @@ subcommands existed):
 
 ```bash
 java -jar edt-mcp-proxy.jar serve                 # server on :8764, scan 8765-8774 (foreground)
-java -jar edt-mcp-proxy.jar serve --port 9000 --scan 8765-8780 --refresh 30 --timeout 300
+java -jar edt-mcp-proxy.jar serve --port 9000 --scan 8765-8780 --refresh 30 --timeout 600
 java -jar edt-mcp-proxy.jar serve --bind 0.0.0.0  # requires configured client authentication
 java -jar edt-mcp-proxy.jar serve --config C:\edt\proxy.properties
 
@@ -94,7 +95,7 @@ its temporary MCP session after reading the result.
 | `--port N`       | `EDT_MCP_PROXY_PORT`    | `port`           | `8764`      | Port the proxy listens on                  |
 | `--scan FROM-TO` | `EDT_MCP_PROXY_SCAN`    | `scan`           | `8765-8774` | Backend port scan range (inclusive)        |
 | `--refresh N`    | `EDT_MCP_PROXY_REFRESH` | `refresh`        | `20`        | Periodic registry refresh interval, seconds |
-| `--timeout N`    | `EDT_MCP_PROXY_TIMEOUT` | `timeout`        | `300`       | Timeout per forwarded call, seconds        |
+| `--timeout N`    | `EDT_MCP_PROXY_TIMEOUT` | `timeout`        | `600`       | Timeout per forwarded call, seconds; keep it above EDT's own 570 s response deadline |
 | `--bind HOST`    | `EDT_MCP_PROXY_HOST`    | `bind`           | *(unset)*   | Bind `HOST` instead of loopback only (e.g. `0.0.0.0`) - see [Security](#security) |
 
 Precedence: **CLI flags &gt; environment variables &gt; config file &gt; defaults.**
@@ -112,7 +113,7 @@ file with the listener keys above and optional authentication keys:
 port=8764
 scan=8765-8780
 refresh=30
-timeout=300
+timeout=600
 bind=0.0.0.0
 authTokenEnv=PROXY_CLIENT_TOKEN
 ```
@@ -230,8 +231,14 @@ original client is local. Native TLS and OAuth are not provided by this module.
 
 Two further limits guard against resource exhaustion regardless of the bind address:
 
-- **Request body cap** - a `POST /mcp` body over 4 MiB is rejected with `413` before it is
-  fully read, so an oversized or unbounded request cannot exhaust heap.
+- **Request body cap** - a `POST /mcp` body is capped, refused with `413` and read off exactly as
+  EDT does it ([bounded request bodies](../docs/security.md); the proxy's `MirroredSourcesTest` keeps
+  the two caps and the read-off the same), so an oversized or unbounded request cannot exhaust heap.
+  What the proxy has to hold of a backend's answer is read under the same
+  cap - `/health` and `initialize` included, so a port that answers them with more is not
+  taken for a live EDT. A relayed answer is held up to it too (reading it may take twice that for a
+  moment, and rewriting it for a client that opted out of `structuredContent` a few times that);
+  what happens to one larger is said under "Other MCP methods" below.
 - **Session cap** - the proxy tracks at most 10,000 concurrently open client sessions;
   `initialize` past that cap is refused with a JSON-RPC error asking idle sessions to be closed
   (`DELETE /mcp`) first.
@@ -260,37 +267,65 @@ following redirects or using the JVM's default HTTP proxy selector.
 On startup, and then every `--refresh` seconds, the proxy scans localhost ports in the
 `--scan` range, probes `GET /health` on each, and calls `list_projects` on every live
 backend to build the *project → backend* routing table. A backend whose `list_projects`
-fails stays registered with an empty project set (it still serves unscoped calls and
-fan-out).
+gets no answer - a timeout, a broken connection, a refused request (an HTTP failure or a
+JSON-RPC error), a tool error such as `EDT did not start list_projects: ...` - stays
+registered (it still serves unscoped calls and fan-out), but its projects are **unknown**, not
+"none": `router_status` lists it under `unansweredBackends` until a later scan gets an answer,
+and project-only routing is held back meanwhile (see the rules below); it keeps the `workspacePath`
+it reported last. The projects of a backend whose list was cut by the output size cap
+(`truncatedBackends`) or whose plugin gives no machine list (`unsupportedBackends`) are unknown as
+well, and hold back project-only routing the same way; such a backend keeps no `workspacePath`, because
+the proxy reads the workspace from that same list. `router_status` says, per backend, why its
+projects are unknown (`projectsUnknownReasons`). A live backend whose
+`/health` probe times out, or answers `200` with a JSON object whose `status` is one EDT reports
+while not ready (`starting`, `degraded`), stays registered with its projects unknown, as above. One
+whose port stops taking connections, or answers `/health` otherwise - another HTTP status, a body
+that is not such a JSON object, another `status`, a proxy - is dropped. One that refuses the
+proxy's credentials is reported with its `authenticationError` and holds up nothing.
 
 ### Routing rules for `tools/call`
 
 1. **`router_status` / `router_refresh`** — answered by the proxy itself (see below).
 2. **`list_projects`** — fanned out to **all** live backends; the project arrays are
-   merged into a single response (ordered by backend port).
+   merged into a single response (ordered by backend port). Every backend whose projects the
+   response lacks is named in its `warnings` with the reason - `EDT at :<port> refused the project
+   listing: <the EDT's own words>` when it answered with a refusal or a tool error,
+   `EDT at :<port> did not answer the project listing: ...` when no answer came, or that its list was
+   cut or its plugin is too old; when none answers, the call is a tool error carrying those lines. A backend
+   that did not answer its last listing is given the short discovery timeout here.
 3. **Project-scoped call** — if the tool arguments contain `projectName` (or `project`),
    the call is routed to the backend that owns that project:
-   - owned by exactly one backend → forwarded there;
+   - owned by exactly one backend → forwarded there - unless the projects of another live backend
+     are unknown (see Discovery): it may hold a project of that name too, so the call is refused,
+     not sent, and the error names that backend and why; pass `workspacePath`. Only when every such
+     backend said nothing in time does the error add that repeating the call shortly may help;
    - owned by **more than one** backend → error naming the ports that hold the
      duplicate and their `workspacePath` values; pass the chosen workspace explicitly;
    - **unknown** → the proxy rescans **once** immediately (the hot-plug path: the AI
      agent may have just started that EDT) and retries the lookup; if still unknown it
      returns an actionable error listing the live backends with their projects and
-     suggesting a retry in ~30 s or a `router_refresh` call.
+     suggesting a later retry or a `router_refresh` call. A proxy that is stopping rescans nothing: the call is
+     told so, that it was not sent and that nothing ran.
 4. **`workspacePath` supplied** — restricts routing to that exact workspace, with or
    without `projectName`. A missing workspace triggers one immediate rescan, then an
-   actionable error. An invalid or blank selector is refused. A selector never falls
-   back to another workspace. `list_projects` with this selector lists only that workspace.
+   actionable error (a stopping proxy answers as above). An invalid or blank selector is refused. A selector never falls
+   back to another workspace. `list_projects` with this selector lists only that workspace. A
+   backend that did not answer its last project listing is selected by the workspace it reported last.
+   One whose list was cut or whose plugin gives no machine list cannot be selected by workspace at all:
+   the workspace check before the send reads the workspace from that list, so shorten that EDT's project
+   list or update its plugin. A check that meets such a list refuses the call - it is not sent.
 5. **No project or workspace argument** — forwarded to the first live backend (ascending port
-   order). With zero live backends the call errors, naming the scan range.
+   order), a backend that did not answer its last project listing last. With zero live backends
+   the call errors, naming the scan range.
 
 Routed responses are forwarded **byte-for-byte** (except the existing structured-content
 opt-out). Requests without `workspacePath` are also unchanged; the proxy consumes that
 selector before sending a selected request to the backend. It verifies the workspace
 in the same backend MCP session before forwarding, including after a stale-session
 retry, so a replacement EDT on the same port cannot receive a call for another workspace.
-The proxy maintains its own MCP session with each backend (lazy `initialize`
-handshake per backend, transparent re-handshake if a backend restarts), so clients
+The proxy maintains its own MCP sessions with each backend - one for its own requests
+and one per client it routes there (see [Other MCP methods](#other-mcp-methods)); each is
+opened lazily and re-opened transparently if the backend restarts - so clients
 only ever see the proxy's own `Mcp-Session-Id`.
 
 ### Duplicate project names
@@ -312,16 +347,101 @@ name guessing is applied. For example, these are distinct calls through the same
 If both copies report the same workspace, routing remains ambiguous and the proxy
 refuses the call. If an older plugin does not report `workspacePath`, update that
 plugin before selecting it this way. A unique project name continues to work without
-the additional argument.
+the additional argument - except while the projects of another live EDT are unknown (see
+Discovery): then the call needs `workspacePath`.
 
 ### Other MCP methods
 
 - `initialize` / `ping` — the proxy answers itself and issues its own session id.
 - `tools/list` — prefers an authenticated backend supporting the machine project-list
-  contract, with the two router tools injected. A rejected/unreachable donor is skipped;
+  contract, and one that did not answer its last project listing last, with the two router
+  tools injected. A rejected/unreachable donor is skipped;
   the next eligible backend is tried, then the last cached descriptors. With no cache
   and no eligible donor, authentication failures remain explicit in the response.
-- `notifications/*` — accepted with `202`, mirroring the plugin.
+- `notifications/*` — accepted with `202`, mirroring the plugin; never shed by the overload check.
+  Which of them take effect, and how a message that cannot be dispatched is answered, is EDT's rule,
+  stated once in [request ids, cancellation and refusals](../docs/clients.md#request-timeouts): the
+  proxy answers such a message itself, byte for byte as EDT does, and never forwards it. Which messages
+  are refused before their `Mcp-Session-Id` is checked is EDT's rule too, stated in
+  [sessions](../docs/security.md#security--trust-model).
+  A `notifications/cancelled` is also forwarded to the backend that runs the named `tools/call`, with
+  the client's own request id. What the client then gets, and what becomes of a cancellation that arrives
+  before its `tools/call`, is EDT's rule in [request timeouts](../docs/clients.md#request-timeouts), and the
+  proxy keeps it: such a call is never sent to a backend. Closing the session drops what it left waiting.
+  The same holds for a call cancelled before the proxy has sent it - while its route, its backend session or
+  the retry after a stale backend session is being resolved.
+  A backend that issues no MCP session (a plugin older than session support) cannot tell the proxy's
+  clients apart, so no cancellation is forwarded to it.
+- Backend sessions: the proxy opens one backend session per client on each backend it routes that
+  client to, so request ids - which only their client keeps unique - stay unique on the backend, and a
+  cancellation can only reach a call of the client that sent it. `DELETE /mcp` closes the client's
+  backend sessions too, before it answers - also one a call of that client still waits on, which is what
+  takes a call out of EDT's wait queue. It tells every EDT at once and waits for them for at most 10 s
+  on the request thread; at most 3 closes wait at once, and each also takes one of the requests the
+  proxy serves on its own threads (below). Any answer of an EDT to its DELETE ends the wait for it - a refusal
+  too, such as a `401` after its token changed - and so does a connection it refuses. The `200` comes before
+  that in three cases: that wait is over; no wait was possible - that many closes already wait, or every one of
+  those requests is taken - and it is answered at once; in these two its EDTs get the DELETE all the same, as
+  below. Or the proxy is stopping, and then it sends no DELETE further. Nothing is waited for at an EDT where
+  the client's backend session has no id yet - its handshake is under way, and the id it obtains is deleted once
+  it ends, in one attempt - or that the proxy closed earlier as idle. So the `200`
+  says the proxy closed the session, not that every EDT confirmed it. An EDT that has not taken the DELETE - it did
+  not answer within 10 s, or closed the connection unanswered, as its HTTP server does when its queue
+  is full - is sent it again, at most every 10 s, for up to 30 s from the first attempt: as long as EDT
+  keeps a call waiting for a slot before it drops it. EDT counts that wait from when it admits the call,
+  so a call it admitted before the first attempt can no longer start once that time is over; one whose
+  request EDT had not yet read then - admitted later - can still wait, and start, after the proxy gave
+  the DELETE up. That needs an EDT that takes no DELETE for that long while it still admits calls; the proxy
+  accepts it rather than wait without a bound. An EDT that refuses the connection lost the session with
+  its process. Past those 30 s the DELETE is given up and logged, and a proxy that stops sends none
+  further; EDT then keeps that session (its sessions do not expire) until it restarts. The DELETE of a session no call went out on - a handshake that failed or
+  was closed under way, an idle session closed to make room - is sent once. The forwarded cancellations
+  leave the request threads
+  through one pool of 4 threads, of which one EDT takes at most 2, with at most 256 waiting per EDT - so
+  one slow EDT does not hold up the others; past that bound a cancellation is dropped and logged, and a
+  dropped cancellation may be sent again. A request of the closed session that the proxy has not sent yet is
+  answered `404` and never sent; no backend session is opened or reopened for it. The proxy's own
+  traffic (discovery, `tools/list`, the `list_projects` fan-out) uses a session of its own.
+- Concurrency: at most 28 calls wait on one EDT at once - tool calls and any other method routed to
+  that EDT - each on a thread of that EDT's own, so a long call holds no request thread and the calls
+  to one EDT never keep out those to another; with several EDTs, more calls run than the proxy has
+  request threads. 28 is what each EDT's `list_projects` lane leaves: every such call checks the
+  workspace with one, and so do the requests to every EDT and one scan, and the lane takes what the
+  plugin's `LIST_PROJECTS_SLOTS + LIST_PROJECTS_QUEUE_LIMIT` allow (`MirroredSourcesTest` checks the sum).
+  That sum counts the listings the proxy waits for: one it gives up on - a workspace check or a discovery
+  poll past its 10 s, a fan-out's listing of an EDT that did not answer its last one past the discovery
+  poll's wait, any other listing past its EDT's call timeout, any listing when the proxy stops - is
+  cancelled at the EDT, and leaves its queue at once. Not covered: up to
+  `LIST_PROJECTS_SLOTS` given-up listings that already run keep their slots until they return, and one whose
+  cancellation was dropped, could not be sent or is still on its way, or that is not cancelled because its
+  connection broke, keeps its place until the plugin's queue wait ends it;
+  a call that finds the lane full meanwhile is refused by the EDT as not started, and says so.
+  The proxy sends at most 3 requests to every EDT at once - `tools/list`, the `list_projects`
+  fan-out, `router_refresh` - and one more waits up to 2 s for a place. The proxy serves at most
+  28 requests on its own threads at once - those requests, the routing of each call (with the scan an
+  unknown project calls for) up to its hand-over, the router tools, a close waiting for its EDTs - and the worker pool is 32, so
+  the rest stay free for notifications and `ping` - a client that stalls while it sends a request holds a
+  worker until the 600 s request read deadline (`sun.net.httpserver.maxReqTime`, the plugin's; an explicit
+  `-D` wins) closes its connection. The calls handed to their EDTs hold at most
+  224 MiB of requests and answers at once (28 x 2 x 4 MiB: what 28 waiting requests held before
+  each EDT had threads of its own); a call whose request does not fit is not sent, and an answer that
+  does not fit is relayed as an answer larger than the body cap is. Past any of these bounds, and when more
+  than 50 requests are in flight or queued, a `tools/call` is answered in
+  [the one form every refused tool call gets](../docs/output-formats.md#error-contract) (HTTP `200`) saying the proxy did not send it
+  (`McpWire.NOT_SENT`) and
+  [nothing ran](../docs/clients.md#nothing-ran-or-the-outcome-is-unknown) (`McpWire.NOTHING_RAN_RETRY_IS_SAFE`),
+  and naming the EDT whose calls are all taken; any other method gets
+  `503` with `Retry-After: 2` and a JSON-RPC error that says why and that nothing ran
+  (`McpWire.NOTHING_RAN`) - not that a call was not sent, nor that retrying is safe for a tool that writes - then
+  when to retry (`McpWire.RETRY_SAME_CALL_IN`). A request that waits for a thread of its EDT when the proxy stops is
+  answered with HTTP `200`, naming that EDT and saying the proxy is stopping: a `tools/call` in that one form, with
+  `McpWire.NOT_SENT` and `McpWire.NOTHING_RAN_RETRY_IS_SAFE` and no time to retry in; any other method in a JSON-RPC
+  error (`McpWire.ERROR_BACKEND_UNREACHABLE`) that says why and `McpWire.NOTHING_RAN`. A request that waits for a
+  place among the requests to every EDT when the proxy stops, or comes for one once it stops, gets the same answer,
+  naming no EDT. So does a request the proxy has no room for once it stops: it gets no `503` and no time to retry
+  in. A backend keeps at most
+  256 client sessions: past that, the least recently used idle one is closed, and its client simply
+  opens a new one on its next request.
 - Any other method — forwarded raw to the first live backend.
 
 ### Router tools
@@ -329,7 +449,10 @@ the additional argument.
 Two extra tools are injected into `tools/list` (both take no parameters):
 
 - **`router_status`** — returns the proxy port, the live backends with their workspace paths and projects,
-  detected duplicate project names, the last refresh timestamp, and the scan range.
+  detected duplicate project names, the backends whose projects cannot be routed and why
+  (`unsupportedBackends`, `truncatedBackends`, `unansweredBackends`, and the reason for each port in
+  `projectsUnknownReasons`), the last refresh timestamp, and
+  the scan range.
 - **`router_refresh`** — forces an immediate rescan, then returns the same status
   payload. Call it right after starting a new EDT instance to register it without
   waiting for the periodic refresh.
@@ -340,7 +463,7 @@ Two extra tools are injected into `tools/list` (both take no parameters):
 |------------------------|-----------------------------------------------------------------------------|
 | `GET /health`          | `200` with `{"status":"ok","role":"proxy","backends":<live count>}`  |
 | `POST /mcp`            | Requires the proxy token when configured; MCP Streamable HTTP with SSE `data:` frames and `Mcp-Session-Id` |
-| `DELETE /mcp`          | Requires the same authentication as POST; closes the client's session **on the proxy**; backend sessions are untouched |
+| `DELETE /mcp`          | Requires the same authentication as POST; closes the client's session on the proxy and, at once, the backend sessions opened for it |
 | `POST /admin/shutdown` | Requires the proxy token when configured and an immediate loopback TCP peer: `200 {"status":"stopping"}` then graceful shutdown; authenticated non-loopback peers get `403`; other authenticated HTTP methods get `405`. Reverse proxies must never forward this path. This is the `stop` subcommand's target. |
 
 ## Zero-backend behaviour
@@ -352,16 +475,58 @@ running:
 - `tools/list` serves the last cached backend list (with the router tools injected)
   or, with no cache yet, a minimal list containing only `router_status` and
   `router_refresh`;
-- `tools/call list_projects` returns a `"No running EDT backends"` JSON-RPC error;
+- `tools/call list_projects` is refused in
+  [the one form every refused tool call gets](../docs/output-formats.md#error-contract), saying so
+  (`FanOut.MSG_NO_BACKENDS`);
 - `router_status` reports 0 backends.
 
 As soon as an EDT instance comes up in the scan range it is picked up by the periodic
 refresh, by an explicit `router_refresh`, or by the on-miss rescan triggered by the
 next project-scoped call.
 
-If a backend dies mid-call, the proxy refreshes the registry and returns an error of
-the form `backend at :<port> stopped responding; refreshed registry; retry` — simply
-retry the call.
+If a backend fails **before** a call was handed to it (its handshake, the workspace check,
+a refused connection), the proxy returns an error that names the EDT (`EDT at :<port>`), says what
+failed and whether the proxy refreshed its list of EDTs, that the proxy did not send the call
+(`McpWire.NOT_SENT`), and that [nothing ran](../docs/clients.md#nothing-ran-or-the-outcome-is-unknown)
+(`McpWire.NOTHING_RAN_RETRY_IS_SAFE`). A timeout does not make the proxy rescan. A failure there once the proxy
+is stopping is the stop's: the error says that the proxy is stopping and blames no EDT, and nothing is rescanned.
+An EDT that refuses the
+proxy's own session (`initialize`), at its session limit for one, did not stop responding: the error says
+`EDT at :<port> refused the proxy's session: <the EDT's own words>`, without the advice those words give
+their own client, then `McpWire.NOT_SENT` and `McpWire.NOTHING_RAN_RETRY_IS_SAFE`, and nothing is
+rescanned. An EDT that answers the workspace check with a refusal is no workspace mismatch: the error
+says `EDT at :<port> did not confirm its workspace: it refused the project listing: <the EDT's own words>`,
+then that the proxy did not send the call (`McpWire.NOT_SENT`) and that nothing ran
+(`McpWire.NOTHING_RAN_RETRY_IS_SAFE`), and nothing is rescanned. An answer there larger than the proxy can buffer
+is said, then `McpWire.NOT_SENT` and `McpWire.NOTHING_RAN`, then to call that EDT directly. A request of another
+method that fails before it is handed over, or that routing finds no EDT for, gets a JSON-RPC error that says why
+and that nothing ran (`McpWire.NOTHING_RAN`) - not that the proxy did not send a call (`McpWire.NOT_SENT`), nor that
+retrying is safe for a tool that writes, as it runs no tool; a stop names it a request. What to do follows where the
+proxy knows it: routing that finds no EDT advises starting one, retrying in a while (`McpWire.RETRY_SAME_CALL_LATER`)
+as the EDT may still be initializing, or calling `router_refresh`; an answer too large to buffer, calling that EDT
+directly.
+
+If it fails **after** the call was handed over - no answer within `--timeout`, the
+connection breaking, the answer breaking off, the proxy stopping while it waits - the error says the
+request was sent to that EDT and what happened, then that
+[the outcome is unknown](../docs/clients.md#nothing-ran-or-the-outcome-is-unknown)
+(`McpWire.OUTCOME_UNKNOWN_SEE_HISTORY`). The text names that EDT's `workspacePath` to pass to
+`get_mcp_history` - through the proxy, that tool goes to the EDT its
+`workspacePath` selects - or, when the proxy does not know it, points to `router_status`. The
+same holds for a backend that ends a call nobody cancelled with an empty `202` - a plugin older
+than the one that answers such a call itself when its MCP server stops does so on a server
+stop. A timeout alone does not make the proxy rescan (a busy EDT is not
+a dead one), nor does a stop of the proxy; a broken connection does. Any other method that fails this
+way runs no tool: it gets a JSON-RPC error that says the request was sent to that EDT and what happened, then
+`McpWire.OUTCOME_UNKNOWN_NO_TOOL` - nothing of a tool that writes, and no `get_mcp_history`, which records only
+tool calls.
+
+The proxy holds a backend's answer before it writes any of it, up to the body cap - which is why a
+break-off can still be answered in words. An answer larger than that is relayed under the length
+its EDT gave it, so a client reads it whole or sees the connection close - never a cut answer that
+looks complete; that one break-off the client is not told about in words is logged. A larger answer
+without a length, and one larger than the proxy can rewrite for a client that opted out of
+`structuredContent`, are not relayed: the error says the outcome is unknown, as above.
 
 ## Autostart
 
@@ -435,6 +600,12 @@ does not start user services without an active login, enable lingering once with
 - **One tool surface.** Tool names are not prefixed per backend; all backends are
   assumed to expose the same EDT-MCP tool set (`tools/list` uses an eligible donor,
   preferring one that supports the machine project-list contract).
+- **Fixed budgets.** The budgets under [Other MCP methods](#other-mcp-methods) - calls per EDT,
+  requests to every EDT and on the proxy's own threads, bytes held by calls, the wait and the places of
+  a close, and how long its DELETE is sent again - are constants, not settings.
+- **Session DELETEs are best effort.** One given up, as [Other MCP methods](#other-mcp-methods)
+  describes, leaves its session open on the EDT until the EDT restarts, and a request of that session
+  EDT had not yet read may still run there.
 
 ## Development
 
@@ -447,4 +618,5 @@ mvn -f proxy/pom.xml clean verify
 ```
 
 CI: [`.github/workflows/proxy.yml`](../.github/workflows/proxy.yml) builds and tests
-the proxy on every change under `proxy/` and uploads the fat jar as a build artifact.
+the proxy on every change under `proxy/`, and to the plugin sources the proxy mirrors or is
+sized against (the files `MirroredSourcesTest` reads), and uploads the fat jar as a build artifact.

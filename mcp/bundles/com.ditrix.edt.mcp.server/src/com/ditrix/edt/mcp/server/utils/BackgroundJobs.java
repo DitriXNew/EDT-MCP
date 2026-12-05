@@ -18,14 +18,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.HeadlessLifetime;
 
 /**
  * Small bounded registry for long-running MCP work whose result is polled by id.
@@ -603,7 +603,7 @@ public final class BackgroundJobs implements AutoCloseable
     private final int maxStoredJobs;
     private final int workerThreads;
     private final ExecutorService workers;
-    private final ScheduledExecutorService deadlines;
+    private final ScheduledThreadPoolExecutor deadlines;
     private final ExecutorService cancellationHandlers;
     private final long committedCancellationHandlerTimeoutMs;
 
@@ -634,13 +634,14 @@ public final class BackgroundJobs implements AutoCloseable
         this.workerThreads = workerThreads;
         this.committedCancellationHandlerTimeoutMs = committedCancellationHandlerTimeoutMs;
         workers = Executors.newFixedThreadPool(workerThreads,
-            new NamedDaemonThreadFactory("EDT-MCP background-job-worker-")); //$NON-NLS-1$
-        deadlines = Executors.newSingleThreadScheduledExecutor(
-            new NamedDaemonThreadFactory("EDT-MCP background-job-deadline-")); //$NON-NLS-1$
+            DaemonThreads.numbered("EDT-MCP background-job-worker")); //$NON-NLS-1$
+        // A job's deadline is cancelled when the job ends first, as most do: the timer drops it at once.
+        deadlines = DaemonThreads.timer(DaemonThreads.named("EDT-MCP background-job-deadline"), //$NON-NLS-1$
+            DaemonThreads.IDLE_THREAD_SECONDS);
         // A cached daemon pool is deliberate: a handler that ignores interruption after its guard
         // expires must not occupy the only cancellation thread and wedge every unrelated job.
         cancellationHandlers = Executors.newCachedThreadPool(
-            new NamedDaemonThreadFactory("EDT-MCP background-job-cancellation-")); //$NON-NLS-1$
+            DaemonThreads.numbered("EDT-MCP background-job-cancellation")); //$NON-NLS-1$
     }
 
     /**
@@ -653,6 +654,12 @@ public final class BackgroundJobs implements AutoCloseable
     public int getWorkerThreads()
     {
         return workerThreads;
+    }
+
+    /** @return how many deadlines the timer holds, a cancelled one included until it leaves the queue */
+    int scheduledDeadlines()
+    {
+        return deadlines.getQueue().size();
     }
 
     /** @return bundle-wide registry, recreated lazily after bundle restart */
@@ -791,10 +798,8 @@ public final class BackgroundJobs implements AutoCloseable
                 throw new RejectedExecutionException("Background job registry is full with " //$NON-NLS-1$
                     + maxStoredJobs + " running jobs"); //$NON-NLS-1$
             }
-            var lifetime = Activator.getDefault() == null ? null : Activator.getDefault().getHeadlessLifetime();
             // Nested: the registry is starting work on behalf of a call that is already running.
-            lease = lifetime == null ? null : lifetime.nestedTool();
-            if (lifetime != null && lease == null) { throw new RejectedExecutionException("Headless EDT is shutting down"); }
+            lease = HeadlessLifetime.nestedToolOrRefuse();
             jobs.put(record.id, record);
             inFlight.incrementAndGet();
         }
@@ -805,7 +810,7 @@ public final class BackgroundJobs implements AutoCloseable
         // after cancellation, and a task cancelled in the queue never reaches its callable.
         record.onSlotRelease(() -> {
             inFlight.decrementAndGet();
-            if (lease != null) { lease.close(); }
+            HeadlessLifetime.Lease.release(lease);
         });
 
         FutureTask<Void> task = new FutureTask<>(() -> {
@@ -1840,24 +1845,5 @@ public final class BackgroundJobs implements AutoCloseable
     {
         DONE,
         FAILED
-    }
-
-    private static final class NamedDaemonThreadFactory implements ThreadFactory
-    {
-        private final String prefix;
-        private final AtomicInteger sequence = new AtomicInteger();
-
-        NamedDaemonThreadFactory(String prefix)
-        {
-            this.prefix = prefix;
-        }
-
-        @Override
-        public Thread newThread(Runnable runnable)
-        {
-            Thread thread = new Thread(runnable, prefix + sequence.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        }
     }
 }

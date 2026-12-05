@@ -20,7 +20,6 @@ import java.util.Base64;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -30,6 +29,7 @@ import com.ditrix.edt.mcp.server.ipc.EndpointRegistry;
 import com.ditrix.edt.mcp.server.ipc.IpcHandshake;
 import com.ditrix.edt.mcp.server.ipc.JsonFrames;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.utils.DaemonThreads;
 
 /** Independently owned plugin-side listener. Starting/stopping HTTP cannot stop IPC. */
 public final class IpcListener implements AutoCloseable
@@ -41,9 +41,8 @@ public final class IpcListener implements AutoCloseable
     private final ServerSocketChannel server;
     private final Set<JsonFrames.Socket> peers = ConcurrentHashMap.newKeySet();
     private final Semaphore slots = new Semaphore(8);
-    private final ScheduledExecutorService deadlines = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "edt-mcp-ipc-deadlines"); t.setDaemon(true); return t;
-    });
+    private final ScheduledExecutorService deadlines =
+        DaemonThreads.timer(DaemonThreads.named("edt-mcp-ipc-deadlines"), DaemonThreads.IDLE_THREAD_SECONDS);
 
     public IpcListener(EndpointRegistry registry, String pluginVersion) throws IOException
     { this(registry, pluginVersion, null); }
@@ -56,7 +55,7 @@ public final class IpcListener implements AutoCloseable
     {
         this.registry = registry;
         this.mcpServer = mcpServer;
-        this.lifetime = Activator.getDefault() == null ? null : Activator.getDefault().getHeadlessLifetime();
+        this.lifetime = HeadlessLifetime.current();
         String generation = UUID.randomUUID().toString();
         Path socket = registry.directory().resolve("s-" + generation.substring(0, 12));
         if (socket.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 100)
@@ -80,8 +79,7 @@ public final class IpcListener implements AutoCloseable
             try { registry.remove(endpoint.generation()); } catch (IOException cleanup) { e.addSuppressed(cleanup); }
             Files.deleteIfExists(socket); deadlines.shutdownNow(); throw e;
         }
-        Thread acceptor = new Thread(this::accept, "edt-mcp-ipc-listener");
-        acceptor.setDaemon(true); acceptor.start();
+        DaemonThreads.named("edt-mcp-ipc-listener").newThread(this::accept).start();
     }
 
     public boolean isRunning() { return server.isOpen(); }
@@ -98,8 +96,7 @@ public final class IpcListener implements AutoCloseable
                 var lease = lifetime == null ? null : lifetime.connect();
                 if (lifetime != null && lease == null) { peer.close(); slots.release(); continue; }
                 peers.add(peer);
-                Thread thread = new Thread(() -> { try (lease) { serve(peer); } }, "edt-mcp-ipc-peer");
-                thread.setDaemon(true); thread.start();
+                DaemonThreads.named("edt-mcp-ipc-peer").newThread(() -> { try (lease) { serve(peer); } }).start();
             }
             catch (IOException e) { return; }
         }
@@ -114,7 +111,7 @@ public final class IpcListener implements AutoCloseable
             String hello = peer.read();
             if (!IpcHandshake.accepts(hello, endpoint)) { return; }
             Boolean plainTextMode = IpcHandshake.plainTextMode(hello);
-            peer.write("{\"accepted\":true}");
+            peer.write(IpcHandshake.ACCEPTED);
             timeout.cancel(false);
             try (IpcConnection connection = new IpcConnection(mcpServer, new McpProtocolHandler(),
                 json -> writeReply(peer, json), plainTextMode, () -> closePeer(peer)))

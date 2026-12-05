@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import com.ditrix.edt.mcp.server.protocol.AgentTexts;
 
 /** WMI creates the GUI outside the client's process tree and Job Object. No system Java or PATH. */
 public final class WindowsEdtStarter implements StartupCoordinator.Starter
@@ -163,8 +164,10 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
     }
 
     @Override public String notReadyMessage()
-    { return headless ? "Headless EDT is running but IPC is not ready. Ask the user to inspect the EDT workspace log."
-        : StartupCoordinator.Starter.super.notReadyMessage(); }
+    {
+        return headless ? "Headless " + StartupCoordinator.IPC_NOT_READY + " "
+            + AgentTexts.askUserThenRetry(StartupCoordinator.INSPECT_LOG) : StartupCoordinator.Starter.super.notReadyMessage();
+    }
 
     @Override public boolean supportsStartup() { return System.getProperty("os.name").startsWith("Windows"); }
 
@@ -173,7 +176,8 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
 
     private static StartupCoordinator.Started createDetached(List<String> command, Path workingDirectory, boolean headless) throws Exception
     {
-        if (!System.getProperty("os.name").startsWith("Windows")) { throw new IOException(StartupCoordinator.OPEN_WORKSPACE); }
+        if (!System.getProperty("os.name").startsWith("Windows"))
+        { throw new StartupCoordinator.AdvisedFailure(StartupCoordinator.STARTUP_UNSUPPORTED); }
         String commandLine = command.stream().map(WindowsEdtStarter::quote).collect(java.util.stream.Collectors.joining(" "));
         String script = "$ErrorActionPreference='Stop';$s=([wmiclass]'Win32_ProcessStartup').CreateInstance();"
             + "$s.ShowWindow=" + (headless ? "0" : "1") + ";$s.CreateFlags=16777216;$r=([wmiclass]'Win32_Process').Create("
@@ -184,14 +188,14 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
             "-WindowStyle", "Hidden", "-EncodedCommand", Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE)))
             .redirectErrorStream(true).start();
         if (!provider.waitFor(15, TimeUnit.SECONDS))
-        { provider.destroyForcibly(); throw new IOException(headless ? "WMI launch timed out; inspect the EDT workspace log before retrying"
-                : "WMI launch timed out; inspect the EDT window before retrying"); }
+        { provider.destroyForcibly(); throw new StartupCoordinator.AdvisedFailure("WMI launch timed out. "
+            + AgentTexts.askUserThenRetry(StartupCoordinator.whatToInspect(headless))); }
         String result = new String(provider.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
         if (provider.exitValue() != 0)
         {
             System.err.println("EDT MCP WMI launch: " + result);
-            throw new IOException("Windows WMI refused to start EDT (exit " + provider.exitValue()
-                + "). Ask the user to open this workspace in EDT and retry the tool call");
+            throw new StartupCoordinator.AdvisedFailure("Windows WMI refused to start EDT (exit " + provider.exitValue()
+                + "). " + StartupCoordinator.ASK_TO_OPEN_WORKSPACE);
         }
         long pid;
         try { pid = Long.parseLong(result); }

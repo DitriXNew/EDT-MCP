@@ -60,6 +60,7 @@ from harness import (
     assert_no_diff,
     e2e_test,
     PROJECT,
+    NOT_STARTED,
 )
 
 # A synthetic applicationId that cannot correspond to any running session in this
@@ -207,6 +208,6 @@ def test_invalid_timeout_value_is_refused():
     waiting for the default 60 seconds."""
     r = call("wait_for_break", {"applicationId": NO_SUCH_APP, "timeout": "abc"})
     err = assert_error(r, "non-numeric timeout")
-    assert_error_quality(err, names=["timeout", "abc"], suggests=["must be an integer", "nothing was run"],
+    assert_error_quality(err, names=["timeout", "abc"], suggests=["must be an integer", NOT_STARTED],
                          ctx="the argument check refuses the value instead of using the default")
     assert_no_diff("a refused call must not touch the project on disk")

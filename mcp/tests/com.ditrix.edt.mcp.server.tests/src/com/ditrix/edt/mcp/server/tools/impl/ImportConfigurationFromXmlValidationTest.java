@@ -396,7 +396,7 @@ public class ImportConfigurationFromXmlValidationTest
         public Object importApi() { apiChecks++; return this; }
 
         @Override
-        public void runImport(Object api, Path path, String name, String version, String base)
+        public void runImport(Object api, Path path, String name, Path location, String version, String base)
         {
             calls++;
             this.version = version;

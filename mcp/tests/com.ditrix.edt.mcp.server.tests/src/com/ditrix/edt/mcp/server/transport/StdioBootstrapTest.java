@@ -10,7 +10,11 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.*;
+import com.ditrix.edt.mcp.server.McpServer;
+import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.ipc.*;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.google.gson.*;
 
 public class StdioBootstrapTest extends StdioTestSupport
@@ -26,10 +30,10 @@ public class StdioBootstrapTest extends StdioTestSupport
             assertTrue(failure.getMessage().contains("plaintext or structured"));
         }
     }
-    private static final String OCCUPIED = "This workspace is already open, but its EDT MCP IPC listener is unavailable. "
-        + "Ask the user to inspect Window > Preferences > MCP Server. This call has not executed.";
-    private static final String BLOCKING_DIALOG = "EDT is running but IPC is not ready. "
-        + "Ask the user to inspect the EDT window for a blocking dialog.";
+    private static final String OCCUPIED = StartupCoordinator.OCCUPIED;
+    /** What a live claim of an EDT whose listener is not up yet answers, with the starter's default message. */
+    private static final String BLOCKING_DIALOG = ((StartupCoordinator.Starter)() -> null).notReadyMessage() + " "
+        + McpConstants.NOTHING_RAN;
 
     @Test public void occupiedWorkspaceRefusesFirstCallAndRetry() throws Exception
     {
@@ -39,9 +43,9 @@ public class StdioBootstrapTest extends StdioTestSupport
              var lock = channel.lock();
              var bootstrap = new StdioBootstrap(registry, () -> { fail("Occupied workspace must not launch"); return null; }, output, catalog()))
         {
-            bootstrap.accept(init(1, false)); bootstrap.accept(initialized());
-            bootstrap.accept(call(2, "read")); assertRefusal(output, 2, OCCUPIED);
-            bootstrap.accept(call(3, "read")); assertRefusal(output, 3, OCCUPIED);
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call("2", "read")); assertRefusal(output, 2, OCCUPIED);
+            bootstrap.accept(TestFrames.call("3", "read")); assertRefusal(output, 3, OCCUPIED);
             assertFalse(Files.exists(registry.claimPath()));
         }
     }
@@ -55,9 +59,9 @@ public class StdioBootstrapTest extends StdioTestSupport
             Map.of("requested", "2000-01-01T00:00:00Z", "process", process)));
         try (var bootstrap = new StdioBootstrap(registry, () -> { fail("Live claim must not launch"); return null; }, output, catalog()))
         {
-            bootstrap.accept(init(1, false)); bootstrap.accept(initialized());
-            bootstrap.accept(call(2, "read")); assertRefusal(output, 2, BLOCKING_DIALOG);
-            bootstrap.accept(call(3, "read")); assertRefusal(output, 3, BLOCKING_DIALOG);
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call("2", "read")); assertRefusal(output, 2, BLOCKING_DIALOG);
+            bootstrap.accept(TestFrames.call("3", "read")); assertRefusal(output, 3, BLOCKING_DIALOG);
         }
     }
 
@@ -79,31 +83,75 @@ public class StdioBootstrapTest extends StdioTestSupport
         };
         try (var bootstrap = new StdioBootstrap(registry, starter, output, catalog()))
         {
-            bootstrap.accept(init(1, false)); bootstrap.accept(initialized()); bootstrap.accept(call(2, "read"));
-            assertRefusal(output, 2, "EDT is connecting. Retry the same call in about 2 seconds. No tool ran.");
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized()); bootstrap.accept(TestFrames.call("2", "read"));
+            assertRefusal(output, 2, StartupCoordinator.CONNECTING);
         }
     }
 
     @Test public void failedLaunchRemainsActionableAndNeverLaunchesAgainEvenAfterClaimExpires() throws Exception
     {
+        assertAFailedLaunchIsTold(new IOException("Launch provider refused EDT."),
+            "EDT connection/start failed: Launch provider refused EDT. " + INSPECT_THE_WINDOW_THEN_RETRY);
+    }
+
+    /** What the bridge of a windowed EDT asks for after a failure that does not say when to retry, and what it means. */
+    private static final String INSPECT_THE_WINDOW_THEN_RETRY = String.format(java.util.Locale.ROOT,
+        McpConstants.ASK_USER_THEN_RETRY, StartupCoordinator.INSPECT_WINDOW) + " " + McpConstants.NOTHING_RAN;
+
+    @Test public void aLaunchFailureThatOnlyMentionsRetryingIsStillToldWhenToRetry() throws Exception
+    {
+        // Whether the bridge says when to retry is decided by the failure's type, not by a word in its message.
+        String cause = "Launch provider: this request is not retryable.";
+        assertAFailedLaunchIsTold(new IOException(cause), "EDT connection/start failed: " + cause + " "
+            + INSPECT_THE_WINDOW_THEN_RETRY);
+    }
+
+    @Test public void aLaunchFailureWithoutAMessageIsToldByItsType() throws Exception
+    {
+        assertAFailedLaunchIsTold(new IOException(),
+            "EDT connection/start failed: IOException. " + INSPECT_THE_WINDOW_THEN_RETRY);
+    }
+
+    @Test public void aLaunchFailureThatSaysWhenToRetryIsNotInvitedToRetryASecondTime() throws Exception
+    {
+        // The starter's own failure already says when to retry: the bridge adds what that means for the call, once.
+        String ownAdvice = "Launch timed out. " + String.format(java.util.Locale.ROOT, McpConstants.ASK_USER_THEN_RETRY,
+            StartupCoordinator.INSPECT_LOG);
+        assertAFailedLaunchIsTold(new StartupCoordinator.AdvisedFailure(ownAdvice), "EDT connection/start failed: "
+            + ownAdvice + " " + McpConstants.NOTHING_RAN);
+        // What the Windows starter throws off Windows is the refusal of a bridge that cannot start EDT.
+        assertAFailedLaunchIsTold(new StartupCoordinator.AdvisedFailure(StartupCoordinator.STARTUP_UNSUPPORTED),
+            "EDT connection/start failed: " + StartupCoordinator.OPEN_WORKSPACE);
+    }
+
+    /**
+     * Has the starter fail so, and checks what the calls are told after it: the same, after the launch claim expired
+     * too, and never a second launch.
+     */
+    private void assertAFailedLaunchIsTold(IOException launchFailure, String failure) throws Exception
+    {
         var registry = registry(); var output = new ByteArrayOutputStream();
         AtomicInteger starts = new AtomicInteger(), opens = new AtomicInteger();
         CountDownLatch thrown = new CountDownLatch(1);
         try (var bootstrap = new StdioBootstrap(() -> { opens.incrementAndGet(); return registry; }, () -> {
-            starts.incrementAndGet(); thrown.countDown(); throw new IOException("Launch provider refused EDT.");
+            starts.incrementAndGet(); thrown.countDown(); throw launchFailure;
         }, output, catalog()))
         {
-            bootstrap.accept(init(1, false)); bootstrap.accept(initialized()); bootstrap.accept(call(2, "read"));
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized()); bootstrap.accept(TestFrames.call("2", "read"));
             assertTrue(thrown.await(3, TimeUnit.SECONDS));
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3); int id = 3;
-            while (opens.get() < 2 && System.nanoTime() < deadline) { bootstrap.accept(call(id++, "read")); Thread.yield(); }
+            AtomicInteger next = new AtomicInteger(3);
+            com.ditrix.edt.mcp.server.Poller.waitUntil("a later attach attempt", () -> {
+                if (opens.get() >= 2) { return true; }
+                try { bootstrap.accept(TestFrames.call(String.valueOf(next.getAndIncrement()), "read")); }
+                catch (IOException e) { throw new UncheckedIOException(e); }
+                return false;
+            });
             assertTrue("A later attach attempt must finish after the throwing attempt", opens.get() >= 2);
-            String failure = "EDT connection/start failed: Launch provider refused EDT. "
-                + "Ask the user to check the EDT window, then retry the same call. No tool ran.";
-            bootstrap.accept(call(id, "read")); assertRefusal(output, id++, failure);
+            int id = next.get();
+            bootstrap.accept(TestFrames.call(String.valueOf(id), "read")); assertRefusal(output, id++, failure);
             assertTrue("The uncertain launch claim must be kept", Files.exists(registry.claimPath()));
             EndpointRegistry.atomicWrite(registry.claimPath(), "{\"requested\":\"2000-01-01T00:00:00Z\"}");
-            bootstrap.accept(call(id, "read")); assertRefusal(output, id, failure);
+            bootstrap.accept(TestFrames.call(String.valueOf(id), "read")); assertRefusal(output, id, failure);
             assertEquals(1, starts.get());
         }
     }
@@ -123,10 +171,10 @@ public class StdioBootstrapTest extends StdioTestSupport
                  return registry;
              }, () -> { fail("Occupied workspace must not launch"); return null; }, output, catalog()))
         {
-            bootstrap.accept(init(1, false)); bootstrap.accept(initialized());
-            Future<?> first = executor.submit(() -> { bootstrap.accept(call(2, "read")); return null; });
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            Future<?> first = executor.submit(() -> { bootstrap.accept(TestFrames.call("2", "read")); return null; });
             assertTrue(entered.await(3, TimeUnit.SECONDS));
-            Future<?> other = executor.submit(() -> { second.countDown(); bootstrap.accept(call(3, "read")); return null; });
+            Future<?> other = executor.submit(() -> { second.countDown(); bootstrap.accept(TestFrames.call("3", "read")); return null; });
             assertTrue(second.await(3, TimeUnit.SECONDS)); release.countDown();
             first.get(3, TimeUnit.SECONDS); other.get(3, TimeUnit.SECONDS);
             assertRefusal(output, 2, OCCUPIED); assertRefusal(output, 3, OCCUPIED);
@@ -143,25 +191,31 @@ public class StdioBootstrapTest extends StdioTestSupport
         };
         try (var bootstrap = new StdioBootstrap(registry, starter, output, catalog()))
         {
-            bootstrap.accept(init(1, false)); bootstrap.accept(initialized()); bootstrap.accept(call(2, "read"));
-            assertTrue(output.toString(StandardCharsets.UTF_8).contains("Ask the user to open this workspace in EDT"));
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized()); bootstrap.accept(TestFrames.call("2", "read"));
+            awaitOutput(output, "Ask the user to open this workspace in EDT");
             assertFalse(Files.exists(registry.claimPath()));
         }
     }
 
     @Test public void stalledAttachIsBoundedAndNeverQueuesTheInvocation() throws Exception
     {
-        var registry = new EndpointRegistry(temporary.getRoot().toPath(), temporary.newFolder().toPath());
+        var registry = registry();
         var endpoint = endpoint(registry, "stalled", ProcessHandle.current().pid());
         var output = new ByteArrayOutputStream();
         try (var server = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
              var bootstrap = new StdioBootstrap(registry, () -> { fail("A live endpoint must not start another EDT"); return null; }, output, catalog()))
         {
             server.bind(UnixDomainSocketAddress.of(endpoint.socket())); registry.publish(endpoint);
-            bootstrap.accept(init(1, false)); bootstrap.accept(initialized());
-            long start = System.nanoTime(); bootstrap.accept(call(2, "read"));
-            assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 3500);
-            assertTrue(output.toString(StandardCharsets.UTF_8).contains("No tool ran"));
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            long attachWaitMs = (Long)com.ditrix.edt.mcp.server.DocumentedNumbers.constant(
+                "com.ditrix.edt.mcp.server.ipc.StdioBootstrap", "ATTACH_WAIT_MS"); //$NON-NLS-1$ //$NON-NLS-2$
+            long start = System.nanoTime(); bootstrap.accept(TestFrames.call("2", "read"));
+            // Held by the attach, the reader would return only once the attach gave up, after attachWaitMs.
+            assertTrue("the reader is not held by the attach", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < attachWaitMs);
+            awaitOutput(output, McpConstants.NOTHING_RAN);
+            // Within the bound of the attach and one more of it for a loaded machine: a longer bound still shows.
+            assertTrue("the call was answered within the bound of the attach",
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 2 * attachWaitMs);
             assertFalse(Files.exists(registry.claimPath()));
         }
     }
@@ -174,21 +228,22 @@ public class StdioBootstrapTest extends StdioTestSupport
             starts.incrementAndGet(); started.countDown(); release.await(); return null;
         }, output, catalog()))
         {
-            bootstrap.accept(init(1, false)); bootstrap.accept(initialized());
-            bootstrap.accept("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.toolsList("2"));
             assertEquals(0, starts.get());
-            long begin = System.nanoTime(); bootstrap.accept(call(3, "read"));
+            long begin = System.nanoTime(); bootstrap.accept(TestFrames.call("3", "read"));
             assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin) < 1000);
             assertTrue(started.await(3, TimeUnit.SECONDS));
-            bootstrap.accept(call(4, "read")); assertEquals(1, starts.get());
+            bootstrap.accept(TestFrames.call("4", "read")); assertEquals(1, starts.get());
             assertRefusal(output, 3, StartupCoordinator.STARTING);
             assertRefusal(output, 4, StartupCoordinator.STARTING);
-            var frames = new ByteArrayInputStream(output.toByteArray());
-            assertNotNull(JsonParser.parseString(JsonFrames.read(frames)).getAsJsonObject().get("result"));
-            assertNotNull(JsonParser.parseString(JsonFrames.read(frames)).getAsJsonObject().get("result"));
-            var result = JsonParser.parseString(JsonFrames.read(frames)).getAsJsonObject();
+            var frames = frames(output);
+            assertNotNull(JsonParser.parseString(frames.get(0)).getAsJsonObject().get("result"));
+            assertNotNull(JsonParser.parseString(frames.get(1)).getAsJsonObject().get("result"));
+            var result = JsonParser.parseString(frames.get(2)).getAsJsonObject();
             assertEquals(3, result.get("id").getAsInt()); assertTrue(result.getAsJsonObject("result").get("isError").getAsBoolean());
-            assertTrue(result.toString().contains("EDT is starting. Retry the same call in about 15 seconds. No tool ran."));
+            // The words are pinned in McpConstantsTest, the wait docs/stdio.md quotes by DocumentedNumbersTest.
+            assertTrue(result.toString().contains(StartupCoordinator.STARTING));
         }
         finally { release.countDown(); }
     }
@@ -202,10 +257,10 @@ public class StdioBootstrapTest extends StdioTestSupport
             starts.incrementAndGet(); entered.countDown(); release.await(); return null;
         }, output, catalog()))
         {
-            bootstrap.accept(init(1, false)); bootstrap.accept(initialized());
-            Future<?> first = executor.submit(() -> { bootstrap.accept(call(2, "read")); return null; });
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+            Future<?> first = executor.submit(() -> { bootstrap.accept(TestFrames.call("2", "read")); return null; });
             assertTrue(entered.await(3, TimeUnit.SECONDS));
-            Future<?> other = executor.submit(() -> { bootstrap.accept(call(3, "read")); return null; });
+            Future<?> other = executor.submit(() -> { bootstrap.accept(TestFrames.call("3", "read")); return null; });
             first.get(1, TimeUnit.SECONDS); other.get(1, TimeUnit.SECONDS);
             assertEquals(1, release.getCount()); assertEquals(1, starts.get());
             assertRefusal(output, 2, StartupCoordinator.STARTING); assertRefusal(output, 3, StartupCoordinator.STARTING);
@@ -227,9 +282,56 @@ public class StdioBootstrapTest extends StdioTestSupport
         {
             for (String frame : List.of("[1]", "{", "{\"jsonrpc\":null,\"method\":\"ping\"}",
                 "{\"jsonrpc\":\"2.0\",\"method\":{},\"id\":1}")) { bootstrap.accept(frame); }
-            var input = new ByteArrayInputStream(output.toByteArray());
-            for (int i = 0; i < 4; i++) { assertTrue(JsonParser.parseString(JsonFrames.read(input)).getAsJsonObject().has("error")); }
+            var frames = frames(output);
+            for (int i = 0; i < 4; i++) { assertTrue(JsonParser.parseString(frames.get(i)).getAsJsonObject().has("error")); }
             assertEquals(0, starts.get());
+        }
+    }
+
+    @Test public void anInitializeThatNamesNoProtocolVersionGetsTheCatalogsOwn() throws Exception
+    {
+        var output = new ByteArrayOutputStream();
+        try (var bootstrap = new StdioBootstrap(registry(), () -> { fail("No EDT is started in this test"); return null; },
+            output, catalog()))
+        {
+            bootstrap.accept(TestFrames.request("1", com.ditrix.edt.mcp.server.protocol.McpConstants.METHOD_INITIALIZE, "{}"));
+        }
+        var result = JsonParser.parseString(frames(output).get(0)).getAsJsonObject().getAsJsonObject("result");
+        assertNotNull(frames(output).get(0), result);
+        assertEquals(catalog().getAsJsonObject("initialize").get("protocolVersion"), result.get("protocolVersion"));
+    }
+
+    @Test public void theHandshakeGateIsTheSameOverIpcAndStdio() throws Exception
+    {
+        // Before notifications/initialized nothing of the connection is outstanding: a notification names nothing
+        // and is dropped unanswered, a request other than ping is refused, and so is a second initialize.
+        List<String> messages = List.of(TestFrames.cancellation("1"), TestFrames.notification("notifications/progress"),
+            TestFrames.initialized(), TestFrames.ping("2"), TestFrames.toolsList("3"), TestFrames.initialize("4"),
+            TestFrames.initialize("5"), TestFrames.toolsList("6"), TestFrames.initialized(), TestFrames.ping("7"));
+        List<String> expected = List.of(TestFrames.result("2", "{}"),
+            TestFrames.error("3", McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_NOT_INITIALIZED),
+            TestFrames.error("5", McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_ALREADY_INITIALIZED),
+            TestFrames.error("6", McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_NOT_INITIALIZED),
+            TestFrames.result("7", "{}"));
+        List<String> ipc = new CopyOnWriteArrayList<>();
+        try (var connection = new IpcConnection(new McpServer(), new McpProtocolHandler(), ipc::add))
+        {
+            for (String message : messages) { connection.accept(message); }
+        }
+        var output = new ByteArrayOutputStream();
+        try (var bootstrap = new StdioBootstrap(registry(), () -> { fail("No EDT is started in this test"); return null; },
+            output, catalog()))
+        {
+            for (String message : messages) { bootstrap.accept(message); }
+        }
+        for (List<String> answers : List.of(ipc, frames(output)))
+        {
+            // The answer to the initialize is each transport's own.
+            List<String> others = new ArrayList<>(answers);
+            var initialize = JsonParser.parseString(others.remove(2)).getAsJsonObject();
+            assertEquals(4, initialize.get("id").getAsInt());
+            assertTrue(initialize.has("result"));
+            assertEquals(expected, others);
         }
     }
 }

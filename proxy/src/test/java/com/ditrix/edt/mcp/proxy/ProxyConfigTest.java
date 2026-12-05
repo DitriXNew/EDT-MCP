@@ -34,6 +34,16 @@ public class ProxyConfigTest
     public final TemporaryFolder tempFolder = new TemporaryFolder();
 
     @Test
+    public void theDefaultTimeoutOutlastsTheBackendsOwnResponseDeadline()
+    {
+        // EDT answers a tool call that is still running after its own deadline with its own "outcome unknown"
+        // result; the proxy must still be waiting for it then. That the constant is the plugin's deadline is
+        // MirroredSourcesTest's to check.
+        assertTrue(ProxyConfig.parse(NO_ARGS, Map.of()).backendTimeoutSeconds
+            > ProxyConfig.BACKEND_RESPONSE_DEADLINE_SECONDS);
+    }
+
+    @Test
     public void testDefaults()
     {
         ProxyConfig cfg = ProxyConfig.parse(NO_ARGS, Map.of());
@@ -42,7 +52,7 @@ public class ProxyConfigTest
         assertEquals(8765, cfg.scanFrom);
         assertEquals(8774, cfg.scanTo);
         assertEquals(20, cfg.refreshSeconds);
-        assertEquals(300, cfg.backendTimeoutSeconds);
+        assertEquals(ProxyConfig.DEFAULT_BACKEND_TIMEOUT_SECONDS, cfg.backendTimeoutSeconds);
         // Security default: loopback only, no bind host configured.
         assertFalse(cfg.allowRemote);
         assertNull(cfg.bindHost);
@@ -57,7 +67,7 @@ public class ProxyConfigTest
         assertEquals(8765, cfg.scanFrom);
         assertEquals(8774, cfg.scanTo);
         assertEquals(20, cfg.refreshSeconds);
-        assertEquals(300, cfg.backendTimeoutSeconds);
+        assertEquals(ProxyConfig.DEFAULT_BACKEND_TIMEOUT_SECONDS, cfg.backendTimeoutSeconds);
         assertFalse(cfg.allowRemote);
         assertNull(cfg.bindHost);
     }
@@ -126,6 +136,27 @@ public class ProxyConfigTest
         assertTrue(e.getMessage().contains("requires a value"));
     }
 
+    /**
+     * The example file shipped next to the jar cannot name the defaults it copies: it is pinned here, so a default that
+     * moves takes the example with it.
+     */
+    @Test
+    public void theExampleConfigFileSaysTheDefaults()
+    {
+        Map<String, String> tokens = Map.of("PROXY_CLIENT_TOKEN", "client-token", //$NON-NLS-1$ //$NON-NLS-2$
+            "EDT_FIRST_TOKEN", "first-token", "EDT_SECOND_TOKEN", "second-token"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+
+        ProxyConfig example = ProxyConfig.parse(
+            new String[] { "--config", Path.of("edt-mcp-proxy.example.properties").toString() }, tokens); //$NON-NLS-1$ //$NON-NLS-2$
+        ProxyConfig defaults = ProxyConfig.parse(NO_ARGS, Map.of());
+
+        assertEquals("port", defaults.port, example.port); //$NON-NLS-1$
+        assertEquals("scan", defaults.scanFrom, example.scanFrom); //$NON-NLS-1$
+        assertEquals("scan", defaults.scanTo, example.scanTo); //$NON-NLS-1$
+        assertEquals("refresh", defaults.refreshSeconds, example.refreshSeconds); //$NON-NLS-1$
+        assertEquals("timeout", defaults.backendTimeoutSeconds, example.backendTimeoutSeconds); //$NON-NLS-1$
+    }
+
     @Test
     public void testCliArguments()
     {
@@ -174,7 +205,7 @@ public class ProxyConfigTest
         assertEquals(9110, cfg.scanTo);
         // Defaults apply where neither CLI nor env says anything.
         assertEquals(20, cfg.refreshSeconds);
-        assertEquals(300, cfg.backendTimeoutSeconds);
+        assertEquals(ProxyConfig.DEFAULT_BACKEND_TIMEOUT_SECONDS, cfg.backendTimeoutSeconds);
     }
 
     @Test
@@ -382,7 +413,7 @@ public class ProxyConfigTest
         assertEquals(8765, cfg.scanFrom);
         assertEquals(8774, cfg.scanTo);
         assertEquals(20, cfg.refreshSeconds);
-        assertEquals(300, cfg.backendTimeoutSeconds);
+        assertEquals(ProxyConfig.DEFAULT_BACKEND_TIMEOUT_SECONDS, cfg.backendTimeoutSeconds);
     }
 
     @Test
