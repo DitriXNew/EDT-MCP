@@ -83,12 +83,11 @@ import com.google.gson.JsonParser;
  * <p>The value / name / payload helpers are pure (no model, no UI) so they are unit-testable; the
  * model-touching apply methods run on the UI thread and go only through the BM boundary.</p>
  *
- * <p><b>Resolution-atomic {@code rights[]}; otherwise best effort.</b> Every {@code rights[]} entry is
- * fully resolved - object, right, value and RLS fields - before the first commit, and before a missing
- * role description is bootstrapped. A refusal from that resolution phase therefore writes nothing at
- * all. Applying the completed plan is still not one platform transaction: a rights task can fail
- * mid-batch, and {@code templates[]} / {@code roleProperties} resolve or run only after the bootstrap
- * and the rights plan has been applied. Those later failures can leave earlier entries committed; the
+ * <p><b>Resolution-atomic {@code rights[]} and {@code templates[]}; otherwise best effort.</b> Every
+ * right and template (including cross-project source text) is resolved before the first commit and
+ * before a missing role description is bootstrapped. A resolution refusal writes nothing at all.
+ * Applying the completed plan is still not one platform transaction: a native task can fail
+ * mid-batch. Those later failures can leave earlier entries committed; the
  * refusal reports the counts that had already been applied and tells the caller how to reconcile the
  * changed model.</p>
  */
@@ -329,6 +328,14 @@ public final class RoleRightsWriter
     static Result applyResolved(Context ctx, ITopObjectFqnGenerator fqnGenerator,
         List<JsonObject> rights, List<JsonObject> templates, JsonObject roleProperties)
     {
+        return applyResolved(ctx, fqnGenerator, rights, templates, roleProperties, RoleTemplatePlan::readSource);
+    }
+
+    /** Source-reader seam; production and tests share the preflight-before-write ordering. */
+    static Result applyResolved(Context ctx, ITopObjectFqnGenerator fqnGenerator,
+        List<JsonObject> rights, List<JsonObject> templates, JsonObject roleProperties,
+        RoleTemplatePlan.SourceReader sourceReader)
+    {
         // The role's Name is captured ONCE, here, inside a read boundary. Both places that need it -
         // the log line and the caller-facing refusal - sit in the catch blocks below, which run
         // AFTER the last BM task has finished, where role.getName() would be an EMF feature read on
@@ -343,10 +350,16 @@ public final class RoleRightsWriter
         String rightsFqn = null;
         try
         {
-            // Resolve the ENTIRE rights payload before the bootstrap commits anything. Neither the
-            // right-info lookup nor the DB-view RLS field pool depends on RoleDescription, so a
-            // resolution refusal can leave the role exactly as the call found it. Template resolution
-            // genuinely needs the description and therefore remains after the bootstrap.
+            // Snapshot sources outside the destination boundary: no cross-model handles or nested
+            // source/destination locks. Then simulate every template operation before any commit.
+            List<RoleTemplatePlan.Entry> sourceTemplates = RoleTemplatePlan.resolve(
+                ctx.project.getName(), templates, sourceReader);
+            List<RoleTemplatePlan.Entry> templatePlan = BmTransactions.read(ctx.model,
+                "Plan role templates", (tx, pm) -> { //$NON-NLS-1$
+                    Role current = (Role)tx.getObjectById(ctx.roleBmId);
+                    RoleDescription description = current.getRights() instanceof RoleDescription rd ? rd : null;
+                    return RoleTemplatePlan.plan(RoleTemplatePlan.snapshot(description), sourceTemplates);
+                });
             List<RightPlan> rightsPlan = planRights(ctx, rights);
             if (!rightsPlan.isEmpty())
             {
@@ -370,19 +383,24 @@ public final class RoleRightsWriter
             // one in a write boundary when the role has none, then re-resolve the role so the tasks see
             // the concrete description. Its OWN FQN is carried out for the caller's force-export.
             // Inside the try so its RoleWriteException returns a clean single-level error.
-            Bootstrap bootstrap = ensureRoleDescription(ctx, fqnGenerator);
-            rightsFqn = bootstrap.fqn;
+            boolean needsWrite = !rightsPlan.isEmpty() || roleProperties != null
+                || templatePlan.stream().anyMatch(entry -> !entry.unchanged());
+            if (needsWrite)
+            {
+                Bootstrap bootstrap = ensureRoleDescription(ctx, fqnGenerator);
+                rightsFqn = bootstrap.fqn;
+            }
 
             applyRights(ctx, rightsPlan);
-            applyTemplates(ctx, templates);
+            applyTemplates(ctx, templatePlan);
             applyRoleProperties(ctx, roleProperties);
             return Result.ok(ctx.appliedRights, ctx.appliedTemplates, ctx.appliedRoleProperties,
                 rightsFqn, ctx.hasWritten());
         }
         catch (RoleWriteException e)
         {
-            String error = reportPartialApplication(e.getErrorJson(), ctx.appliedRights,
-                ctx.appliedTemplates, ctx.appliedRoleProperties);
+            String error = ctx.hasWritten() ? reportPartialApplication(e.getErrorJson(), ctx.appliedRights,
+                ctx.appliedTemplates, ctx.appliedRoleProperties) : e.getErrorJson();
             return Result.failed(error, ctx.appliedRights, ctx.appliedTemplates,
                 ctx.appliedRoleProperties, rightsFqn, ctx.hasWritten());
         }
@@ -395,8 +413,9 @@ public final class RoleRightsWriter
             // services and so cannot be reached headless, and the scrubbing it performs has to stay
             // pinnable by a unit test.
             Activator.logError("Failed to apply role rights to " + roleName, e); //$NON-NLS-1$
-            String error = reportPartialApplication(applyFailure(roleName, e), ctx.appliedRights,
-                ctx.appliedTemplates, ctx.appliedRoleProperties);
+            String failure = applyFailure(roleName, e);
+            String error = ctx.hasWritten() ? reportPartialApplication(failure, ctx.appliedRights,
+                ctx.appliedTemplates, ctx.appliedRoleProperties) : failure;
             return Result.failed(error, ctx.appliedRights, ctx.appliedTemplates,
                 ctx.appliedRoleProperties, rightsFqn, ctx.hasWritten());
         }
@@ -613,24 +632,26 @@ public final class RoleRightsWriter
      * Applies every {@code templates[]} entry: {@code add} / {@code edit} / {@code delete} an RLS
      * restriction template on the role description, each via its own BM task.
      */
-    private static void applyTemplates(Context ctx, List<JsonObject> templates)
+    private static void applyTemplates(Context ctx, List<RoleTemplatePlan.Entry> templates)
     {
         if (templates.isEmpty())
         {
             return;
         }
-        for (JsonObject entry : templates)
+        for (RoleTemplatePlan.Entry entry : templates)
         {
-            String op = templateOp(entry);
-            String name = str(entry.get(KEY_NAME));
-            String condition = str(entry.get(KEY_CONDITION));
+            if (entry.unchanged())
+            {
+                ctx.appliedTemplates++;
+                continue;
+            }
             // Resolve the role description (and, for edit/delete, the named template) INSIDE a read
             // boundary that re-fetches by bm id, so the template collection is never walked outside a
             // boundary; only the handles the task consumes escape.
             IBmTask<?> task = BmTransactions.read(ctx.model, "ResolveTemplateTask", (tx, pm) -> //$NON-NLS-1$
             {
                 RoleDescription roleDescription = roleDescriptionInTx(tx, ctx.roleBmId);
-                return buildTemplateTask(ctx, roleDescription, op, name, condition);
+                return buildTemplateTask(ctx, roleDescription, entry.op(), entry.name(), entry.condition());
             });
             ctx.execute(task);
             ctx.appliedTemplates++;
@@ -1440,7 +1461,7 @@ public final class RoleRightsWriter
         return null;
     }
 
-    /** Validates a single {@code templates[]} entry (op valid; name required; condition for add/edit). */
+    /** Validates a template entry, including the exclusive inline / source-role condition inputs. */
     static String validateTemplateEntry(JsonObject entry)
     {
         String op = templateOp(entry);
@@ -1453,13 +1474,7 @@ public final class RoleRightsWriter
         {
             return ToolResult.error("Each 'templates' entry needs a 'name'.").toJson(); //$NON-NLS-1$
         }
-        if ((OP_ADD.equals(op) || OP_EDIT.equals(op))
-            && (str(entry.get(KEY_CONDITION)) == null || str(entry.get(KEY_CONDITION)).isEmpty()))
-        {
-            return ToolResult.error("A 'templates' " + op + " entry needs a 'condition' (the RLS " //$NON-NLS-1$ //$NON-NLS-2$
-                + "restriction text).").toJson(); //$NON-NLS-1$
-        }
-        return null;
+        return RoleTemplatePlan.validate(entry);
     }
 
     /** Validates the {@code roleProperties} object: each supplied flag must be a boolean. */

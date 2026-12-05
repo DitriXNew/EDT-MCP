@@ -821,24 +821,15 @@ public class RoleRightsWriterTest
     }
 
     @Test
-    public void testARefusalAfterTheBootstrapDeclaresTheWriteTheBootstrapMade()
+    public void testAMissingTemplateIsRefusedBeforeTheBootstrap()
     {
-        // Template resolution genuinely needs RoleDescription, so it still runs after the bootstrap.
-        // A missing template therefore refuses AFTER a fresh Rights.rights resource exists in the
-        // model. Reporting no write leaves the caller with a resource it neither drains to disk nor
-        // declares having written (WriteScope is recorded by the export submission, issue #408) - the
-        // same defect shape as #310 / #412, output describing something other than the work that
-        // happened.
-        Role role = mockRole("Reader"); //$NON-NLS-1$
+        Role role = mockRole("Reader");
         RoleRightsWriter.Result result = applyThroughMockedModel(role, null,
-            generator("Role.Reader.Rights"), List.of(templateEntry("edit", "Missing", "C1"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-
-        assertTrue("the result must still be a refusal", result.hasError()); //$NON-NLS-1$
-        assertEquals("the refusal must still name the rights model it created", //$NON-NLS-1$
-            "Role.Reader.Rights", result.rightsFqn); //$NON-NLS-1$
-        assertTrue("the bootstrap attached a fresh rights model: that is a write, and the refusal " //$NON-NLS-1$
-            + "owes the caller both its drain and its WriteScope declaration", //$NON-NLS-1$
-            result.rightsModelWritten);
+            generator("Role.Reader.Rights"), List.of(templateEntry("edit", "Missing", "C1")));
+        assertTrue(result.hasError());
+        assertNull(result.rightsFqn);
+        assertFalse(result.rightsModelWritten);
+        assertNull(role.getRights());
     }
 
     @Test
@@ -871,8 +862,7 @@ public class RoleRightsWriterTest
             generator("Role.Reader.Rights"), List.of(templateEntry("edit", "Missing", "C1"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
         assertTrue("the result must be a refusal", result.hasError()); //$NON-NLS-1$
-        assertEquals("knowing the name is not the same as having written", "Role.Reader.Rights", //$NON-NLS-1$ //$NON-NLS-2$
-            result.rightsFqn);
+        assertNull("preflight refused before bootstrap or FQN generation", result.rightsFqn);
         assertFalse("the bootstrap reused a registered description and the first entry was refused: " //$NON-NLS-1$
             + "nothing committed, so nothing may be declared", result.rightsModelWritten); //$NON-NLS-1$
     }
@@ -880,15 +870,12 @@ public class RoleRightsWriterTest
     @Test
     public void testAFirstEntryThatCommittedIsDeclaredWhenTheSecondIsRefused()
     {
-        // The case that was missing entirely. Entries are applied ONE AT A TIME, each through its own
-        // BM task, so a batch can commit its way to the middle and then be refused. The role here
-        // already has a registered rights model, so the bootstrap writes nothing at all - the ONLY
-        // write in this call is the first template, and a flag that were sourced from the bootstrap
-        // alone would report false while a committed task sat undrained and undeclared.
+        // Resolution succeeds; the second native task fails after the first one commits.
+        // The existing rights model needs no bootstrap, so only that first task records a write.
         Role role = mockRole("Reader"); //$NON-NLS-1$
         RoleRightsWriter.Result result = applyThroughMockedModel(role, mockDescription(true),
             generator("Role.Reader.Rights"), //$NON-NLS-1$
-            List.of(templateEntry("add", "T1", "C1"), templateEntry("edit", "Missing", "C2"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            List.of(templateEntry("add", "T1", "C1"), templateEntry("add", "T2", "C2")), 1); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
 
         assertTrue("the batch must be refused", result.hasError()); //$NON-NLS-1$
         assertTrue("the first template committed before the second was refused: the call wrote", //$NON-NLS-1$
@@ -919,7 +906,7 @@ public class RoleRightsWriterTest
             .thenThrow(new IllegalStateException(PERSIST_FAILURE));
 
         RoleRightsWriter.Result result = applyThroughMockedModel(role, mockDescription(true), gen,
-            List.of(templateEntry("add", "T1", "C1"), templateEntry("edit", "Missing", "C2"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            List.of(templateEntry("add", "T1", "C1"), templateEntry("add", "T2", "C2")), 1); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
 
         assertTrue("the batch must be refused", result.hasError()); //$NON-NLS-1$
         assertNull("the reuse branch degrades an unproduceable FQN to null, as it must", //$NON-NLS-1$
@@ -956,6 +943,20 @@ public class RoleRightsWriterTest
         RoleDescription existing, ITopObjectFqnGenerator fqnGenerator, List<JsonObject> rights,
         List<JsonObject> templates)
     {
+        return applyThroughMockedModel(role, existing, fqnGenerator, rights, templates, -1);
+    }
+
+    private static RoleRightsWriter.Result applyThroughMockedModel(Role role,
+        RoleDescription existing, ITopObjectFqnGenerator fqnGenerator, List<JsonObject> templates,
+        int failAfter)
+    {
+        return applyThroughMockedModel(role, existing, fqnGenerator, Collections.emptyList(), templates, failAfter);
+    }
+
+    private static RoleRightsWriter.Result applyThroughMockedModel(Role role,
+        RoleDescription existing, ITopObjectFqnGenerator fqnGenerator, List<JsonObject> rights,
+        List<JsonObject> templates, int failAfter)
+    {
         if (existing != null)
         {
             when(existing.getTemplates()).thenReturn(new BasicEList<>());
@@ -964,7 +965,15 @@ public class RoleRightsWriterTest
         IBmTransaction tx = mock(IBmTransaction.class);
         when(tx.getObjectById(ROLE_BM_ID)).thenReturn((IBmObject)role);
         IBmModel model = mock(IBmModel.class);
-        when(model.execute(any())).thenAnswer(inv -> runUnlessPlatformTask(inv.getArgument(0), tx));
+        int[] nativeTasks = {0};
+        when(model.execute(any())).thenAnswer(inv -> {
+            IBmTask<?> task = inv.getArgument(0);
+            if (task instanceof BmBasicTask && nativeTasks[0]++ == failAfter)
+            {
+                throw new RoleRightsWriter.RoleWriteException(ToolResult.error("Native template task failed").toJson());
+            }
+            return runUnlessPlatformTask(task, tx);
+        });
         when(model.executeReadonlyTask(any()))
             .thenAnswer(inv -> ((IBmTask<?>)inv.getArgument(0)).execute(tx, new NullProgressMonitor()));
 
