@@ -58,6 +58,7 @@ public class CleanProjectToolHonestCompletionTest
         final ProjectRestartWaiter siblingWaiter = mock(ProjectRestartWaiter.class);
         final RestartJobFailureSignal failure = mock(RestartJobFailureSignal.class);
         final List<Long> allowances = new ArrayList<>();
+        final List<ProjectCleanInfo> targets = new ArrayList<>(List.of(target));
         Boolean started = true;
         Boolean siblingStarted = true;
         Boolean queued = false;
@@ -67,6 +68,10 @@ public class CleanProjectToolHonestCompletionTest
         Runnable onWait = () -> {};
         Runnable onDerived = () -> {};
         Runnable onStartedRead = () -> {};
+        Runnable onPendingRead = () -> {};
+        Runnable onDrain = () -> {};
+        int drains;
+        int cleans;
         boolean missingWaiter;
         boolean recovery;
         long now;
@@ -101,8 +106,16 @@ public class CleanProjectToolHonestCompletionTest
         {
             return cleanRan || queuedBeforeClean ? queued : Boolean.FALSE;
         }
+        @Override Boolean scopePending(CleanProjectTool.RestartScope scope)
+        {
+            onPendingRead.run();
+            return super.scopePending(scope);
+        }
         @Override boolean awaitRestarts(CleanProjectTool.RestartScope scope, long timeoutMs)
         {
+            drains++;
+            onDrain.run();
+            if (Thread.currentThread().isInterrupted()) { return false; }
             allowances.add(timeoutMs);
             return !Boolean.TRUE.equals(restartQueued(target)) && !scope.failure.hasPendingRestartJobs();
         }
@@ -120,14 +133,20 @@ public class CleanProjectToolHonestCompletionTest
         }
         JsonObject run()
         {
+            return run(100, 200);
+        }
+        JsonObject run(long cleanTimeoutMs, long lifecycleTimeoutMs)
+        {
             CleanCollection collection = new CleanCollection();
-            collection.projectsToClean.add(target);
-            collection.projectNamesList.add(target.name);
-            JsonObject result = JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 100, 200,
+            collection.projectsToClean.addAll(targets);
+            targets.forEach(project -> collection.projectNamesList.add(project.name));
+            String response = CleanProjectTool.runCleanLifecycle(collection, cleanTimeoutMs, lifecycleTimeoutMs,
                 (project, monitor) -> {
                     cleanRan = true;
+                    cleans++;
                     now += TimeUnit.MILLISECONDS.toNanos(spentOnClean);
-                }, this)).getAsJsonObject();
+                }, this);
+            // Capture the tool's flag before parsing or Mockito's asynchronous-cleanup verification.
             boolean interrupted = Thread.interrupted();
             try
             {
@@ -137,12 +156,12 @@ public class CleanProjectToolHonestCompletionTest
                     verify(targetWaiter, timeout(1_000)).cleanup();
                     verify(siblingWaiter, timeout(1_000)).cleanup();
                 }
+                return JsonParser.parseString(response).getAsJsonObject();
             }
             finally
             {
                 if (interrupted) { Thread.currentThread().interrupt(); }
             }
-            return result;
         }
     }
 
@@ -370,18 +389,100 @@ public class CleanProjectToolHonestCompletionTest
     {
         Platform platform = new Platform();
         platform.onWait = () -> Thread.currentThread().interrupt();
+        when(platform.siblingWaiter.awaitUntil(anyLong(), same(platform.failure), any())).thenAnswer(call -> {
+            throw new AssertionError("must stop before waiting for the next project");
+        });
         try
         {
-            JsonObject result = platform.run();
+            JsonObject result = platform.run(10_000, 20_000);
             assertFalse(result.get("success").getAsBoolean());
             assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
             assertTrue(Thread.currentThread().isInterrupted());
+            assertTrue(result.get("cleanBuildCompleted").getAsBoolean());
+            assertEquals(0, platform.drains);
             assertFalse(platform.recovery);
         }
         finally
         {
             Thread.interrupted();
         }
+    }
+
+    @Test public void interruptedInitialQueueReadDoesNotAdmitACleanOrADrain()
+    {
+        Platform platform = new Platform();
+        Thread caller = Thread.currentThread();
+        platform.onPendingRead = caller::interrupt;
+        assertInterruptedAdmission(platform);
+        assertEquals(0, platform.drains);
+    }
+
+    @Test public void interruptedDrainBeforeTheFirstCleanLeavesEverythingUnchanged()
+    {
+        Platform platform = new Platform();
+        platform.queued = true;
+        platform.queuedBeforeClean = true;
+        platform.onDrain = () -> Thread.currentThread().interrupt();
+        assertInterruptedAdmission(platform);
+        assertEquals(1, platform.drains);
+    }
+
+    private static void assertInterruptedAdmission(Platform platform)
+    {
+        try
+        {
+            JsonObject result = platform.run(10_000, 20_000);
+            assertTrue(result.toString(), Thread.currentThread().isInterrupted());
+            assertFalse(result.get("success").getAsBoolean());
+            assertFalse(result.has("mutationOutcomeUnknown"));
+            assertTrue(result.get("error").getAsString().contains(
+                com.ditrix.edt.mcp.server.protocol.McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
+            assertEquals(0, platform.cleans);
+            assertFalse(platform.recovery);
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+        verify(platform.targetWaiter, never()).rearm();
+        verify(platform.targetWaiter, never()).awaitUntil(anyLong(), any(), any());
+        verify(platform.failure, never()).hasFailed();
+    }
+
+    @Test public void interruptedDrainBetweenCleansRetainsOnlyTheCompletedClean()
+    {
+        Platform platform = new Platform();
+        platform.targets.add(platform.sibling);
+        platform.onDrain = () -> Thread.currentThread().interrupt();
+        assertInterruptedDrain(platform, false);
+    }
+
+    @Test public void interruptedFinalDrainCannotRecoverOrConfirmSuccess()
+    {
+        Platform platform = new Platform();
+        platform.onDrain = () -> Thread.currentThread().interrupt();
+        assertInterruptedDrain(platform, true);
+    }
+
+    private static void assertInterruptedDrain(Platform platform, boolean allCleaned)
+    {
+        try
+        {
+            JsonObject result = platform.run(10_000, 20_000);
+            assertTrue(result.toString(), Thread.currentThread().isInterrupted());
+            assertFalse(result.get("success").getAsBoolean());
+            assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+            assertEquals(allCleaned, result.get("cleanBuildCompleted").getAsBoolean());
+            assertEquals("[\"Target\"]", result.getAsJsonArray("projects").toString());
+            assertEquals(1, platform.cleans);
+            assertEquals(1, platform.drains);
+            assertFalse(platform.recovery);
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+        verify(platform.failure, never()).hasFailed();
     }
 
     @Test public void anUnexpectedPostCleanExceptionKeepsTheUnknownMarkerAndCleansListeners()

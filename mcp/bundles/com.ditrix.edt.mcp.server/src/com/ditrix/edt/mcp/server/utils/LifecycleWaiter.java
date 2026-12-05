@@ -205,7 +205,15 @@ public final class LifecycleWaiter
         {
             while (true)
             {
+                if (Thread.currentThread().isInterrupted())
+                {
+                    return false;
+                }
                 boolean hasPending = pendingOrUnknown(pending);
+                if (Thread.currentThread().isInterrupted())
+                {
+                    return false;
+                }
                 long now = System.nanoTime();
                 if (hasPending)
                 {
@@ -260,11 +268,20 @@ public final class LifecycleWaiter
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
             while (true)
             {
-                if (event.getCount() == 0 || probe(alreadyThere, projectName))
+                if (Thread.currentThread().isInterrupted())
+                {
+                    return false;
+                }
+                boolean reached = event.getCount() == 0 || probe(alreadyThere, projectName);
+                if (Thread.currentThread().isInterrupted())
+                {
+                    return false;
+                }
+                if (reached)
                 {
                     return true;
                 }
-                if (abort.getAsBoolean())
+                if (abort.getAsBoolean() || Thread.currentThread().isInterrupted())
                 {
                     return false;
                 }
@@ -283,9 +300,15 @@ public final class LifecycleWaiter
         }
         catch (InterruptedException e)
         {
-            Thread.currentThread().interrupt();
-            Activator.logInfo("Lifecycle wait interrupted for: " + projectName); //$NON-NLS-1$
-            return false;
+            try
+            {
+                Activator.logInfo("Lifecycle wait interrupted for: " + projectName); //$NON-NLS-1$
+                return false;
+            }
+            finally
+            {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 

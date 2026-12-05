@@ -28,6 +28,46 @@ import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
 public class LifecycleWaiterRestartFailureTest
 {
     @Test
+    public void anInterruptedCallerCannotConfirmAFreshStartedState()
+    {
+        IServicesOrchestrator services = mock(IServicesOrchestrator.class);
+        ProjectRestartWaiter waiter = new ProjectRestartWaiter(services, "InterruptedFreshState");
+        Thread.currentThread().interrupt();
+        try
+        {
+            assertFalse(waiter.awaitUntil(System.nanoTime() + TimeUnit.SECONDS.toNanos(5), null, () -> {
+                throw new AssertionError("must not probe after interruption");
+            }));
+            assertTrue(Thread.currentThread().isInterrupted());
+        }
+        finally
+        {
+            Thread.interrupted();
+            waiter.cleanup();
+        }
+    }
+
+    @Test
+    public void interruptionWhileReadingFreshStateCannotConfirmCompletion()
+    {
+        IServicesOrchestrator services = mock(IServicesOrchestrator.class);
+        ProjectRestartWaiter waiter = new ProjectRestartWaiter(services, "InterruptedFreshProbe");
+        try
+        {
+            assertFalse(waiter.awaitUntil(System.nanoTime() + TimeUnit.SECONDS.toNanos(5), null, () -> {
+                Thread.currentThread().interrupt();
+                return true;
+            }));
+            assertTrue(Thread.currentThread().isInterrupted());
+        }
+        finally
+        {
+            Thread.interrupted();
+            waiter.cleanup();
+        }
+    }
+
+    @Test
     public void testAFailedRestartAbortsTheStoppedPhaseWithoutSpendingTheBudget()
     {
         IServicesOrchestrator services = mock(IServicesOrchestrator.class);

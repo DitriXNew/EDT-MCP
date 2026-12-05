@@ -374,6 +374,7 @@ public class CleanProjectTool implements IMcpTool
                 }
                 return scope;
             });
+            checkInterrupted();
             RestartJobFailureSignal failure = scope.failure;
             report.cleanBegan = true;
             // A restart of an earlier target can stop and start a later one before its own CLEAN_BUILD: evidence
@@ -385,7 +386,12 @@ public class CleanProjectTool implements IMcpTool
                 action.clean(info, monitor);
                 report.cleaned.add(info.name);
             }, () -> budget.getAsLong(), info -> {
-                if (restartsDrained(scope, support, budget, !report.cleaned.isEmpty()))
+                boolean drained = restartsDrained(scope, support, budget, !report.cleaned.isEmpty());
+                if (Thread.currentThread().isInterrupted())
+                {
+                    return report.interrupted(report.cleaned.isEmpty());
+                }
+                if (drained)
                 {
                     return null;
                 }
@@ -404,6 +410,7 @@ public class CleanProjectTool implements IMcpTool
                 return cleanError;
             }
             report.cleanCompleted = !collection.projectsToClean.isEmpty();
+            checkInterrupted();
             for (RestartProject project : scope.all())
             {
                 if (project.waiter != null)
@@ -411,10 +418,13 @@ public class CleanProjectTool implements IMcpTool
                     project.waitCompleted = project.waiter.awaitUntil(
                         System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budget.getAsLong()), failure,
                         () -> !snapshotWithin(project, scope, support, budget.getAsLong()).incomplete());
+                    checkInterrupted();
                 }
             }
             report.restartJobsFinished = support.awaitRestarts(scope, budget.getAsLong());
+            checkInterrupted();
             report.observe(snapshotsWithin(scope, support, budget.getAsLong()));
+            checkInterrupted();
             if (Boolean.TRUE.equals(report.restartJobsFinished) && failure.hasFailed()
                 && report.snapshots.stream().noneMatch(RestartSnapshot::pendingOrUnknown)
                 && !Thread.currentThread().isInterrupted() && budget.getAsLong() > 0)
@@ -431,11 +441,15 @@ public class CleanProjectTool implements IMcpTool
                     {
                         report.recoveryAttempted.add(snapshot.project.info);
                     }
+                    checkInterrupted();
                 }
                 report.recoveryNote = recover(report.recoveryAttempted,
                     Math.min(cleanTimeoutMs, budget.getAsLong()), support, scope);
+                checkInterrupted();
                 report.restartJobsFinished = support.awaitRestarts(scope, budget.getAsLong());
+                checkInterrupted();
                 report.observe(snapshotsWithin(scope, support, budget.getAsLong()));
+                checkInterrupted();
             }
             // A plain expiry has no failed-job evidence authorising recovery (#1106 replaces #349).
             // Never issue another CLEAN_IMPORT over a queued or still running restart.
@@ -449,6 +463,7 @@ public class CleanProjectTool implements IMcpTool
             for (RestartProject project : scope.all())
             {
                 RestartSnapshot snapshot = snapshotWithin(project, scope, support, budget.getAsLong());
+                checkInterrupted();
                 if (snapshot.incomplete())
                 {
                     continue;
@@ -457,11 +472,13 @@ public class CleanProjectTool implements IMcpTool
                     ? probe(budget.getAsLong(), () -> support.awaitDerivedData(project.info.project,
                         budget.getAsLong()), DerivedDataState.UNOBSERVABLE)
                     : DerivedDataState.COMPUTED;
+                checkInterrupted();
                 derivedFor.put(project, snapshot);
                 derived.put(project, state);
                 report.derivedData.put(project.info.name, state.name());
             }
             report.observe(snapshotsWithin(scope, support, budget.getAsLong()));
+            checkInterrupted();
             for (RestartSnapshot snapshot : report.snapshots)
             {
                 RestartProject project = snapshot.project;
@@ -489,11 +506,11 @@ public class CleanProjectTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error during project clean", e); //$NON-NLS-1$
-            if (e instanceof InterruptedException)
+            if (e instanceof InterruptedException || Thread.currentThread().isInterrupted())
             {
-                Thread.currentThread().interrupt();
+                return report.interrupted();
             }
+            Activator.logError("Error during project clean", e); //$NON-NLS-1$
             if (!report.cleanBegan)
             {
                 return cleanBuildNotStarted(PlatformFailures.describe(e)).toJson();
@@ -502,15 +519,35 @@ public class CleanProjectTool implements IMcpTool
         }
         finally
         {
-            CountDownLatch cleaned = PLATFORM.cleanup(scope::cleanup);
+            boolean interrupted = Thread.currentThread().isInterrupted();
             try
             {
-                cleaned.await(budget.getAsLong(), TimeUnit.MILLISECONDS);
+                CountDownLatch cleaned = PLATFORM.cleanup(scope::cleanup);
+                if (!interrupted)
+                {
+                    cleaned.await(budget.getAsLong(), TimeUnit.MILLISECONDS);
+                }
             }
             catch (InterruptedException e)
             {
-                Thread.currentThread().interrupt();
+                interrupted = true;
             }
+            finally
+            {
+                if (interrupted)
+                {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
+    /** Do not probe, wait or admit recovery after the caller abandoned the operation. */
+    private static void checkInterrupted() throws InterruptedException
+    {
+        if (Thread.currentThread().isInterrupted())
+        {
+            throw new InterruptedException("Project clean verification interrupted"); //$NON-NLS-1$
         }
     }
 
@@ -527,10 +564,17 @@ public class CleanProjectTool implements IMcpTool
     private static boolean restartsDrained(RestartScope scope, RestartSupport support, LongSupplier budget,
         boolean afterOwnClean)
     {
-        if (!afterOwnClean && !Boolean.TRUE.equals(
-            probe(budget.getAsLong(), () -> support.scopePending(scope), null)))
+        if (!afterOwnClean)
         {
-            return true;
+            Boolean pending = probe(budget.getAsLong(), () -> support.scopePending(scope), null);
+            if (Thread.currentThread().isInterrupted())
+            {
+                return false;
+            }
+            if (!Boolean.TRUE.equals(pending))
+            {
+                return true;
+            }
         }
         return support.awaitRestarts(scope, budget.getAsLong());
     }
@@ -588,7 +632,7 @@ public class CleanProjectTool implements IMcpTool
                 ? RestartSnapshot.unknown(project) : RestartSnapshot.notApplicable(project)).toList();
             read = probe(round == 0 ? timeoutMs : realRemainingMs(deadline),
                 () -> snapshots(projects, scope, support), unknown);
-            if (scope.all().size() == projects.size())
+            if (Thread.currentThread().isInterrupted() || scope.all().size() == projects.size())
             {
                 return read;
             }
@@ -736,6 +780,10 @@ public class CleanProjectTool implements IMcpTool
         /** The failure of a restart job that concerns the scope as it is now, or null. */
         private String restartFailure()
         {
+            if (Thread.currentThread().isInterrupted())
+            {
+                return null;
+            }
             RestartJobFailureSignal failure = scope.failure;
             if (failure == null || !failure.hasFailed())
             {
@@ -770,6 +818,32 @@ public class CleanProjectTool implements IMcpTool
                 + "Recovery was not attempted for pending or unobservable restarts. " //$NON-NLS-1$
                 + "Do not repeat clean; wait for EDT to finish or restart EDT if it stays stuck. " //$NON-NLS-1$
                 + "Use list_projects for available state; it does not expose the context phase."); //$NON-NLS-1$
+        }
+
+        /** Retain only facts already established; interruption must not trigger another platform read. */
+        String interrupted()
+        {
+            return interrupted(!cleanBegan);
+        }
+
+        private String interrupted(boolean nothingIssued)
+        {
+            Thread.currentThread().interrupt();
+            try
+            {
+                if (nothingIssued)
+                {
+                    return cleanBuildNotStarted("the waiting thread was interrupted").toJson(); //$NON-NLS-1$
+                }
+                return error(PHASE_LIFECYCLE,
+                    "Project clean verification was interrupted. " + McpConstants.OUTCOME_UNKNOWN //$NON-NLS-1$
+                    + " Do not repeat clean; check list_projects and wait for EDT to finish.", //$NON-NLS-1$
+                    cleanCompleted, cleaned);
+            }
+            finally
+            {
+                Thread.currentThread().interrupt();
+            }
         }
 
         /**

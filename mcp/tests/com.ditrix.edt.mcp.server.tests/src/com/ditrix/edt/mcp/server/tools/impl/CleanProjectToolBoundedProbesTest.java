@@ -156,6 +156,34 @@ public class CleanProjectToolBoundedProbesTest
         assertTrue(new RestartSupport(null, null).restartQuietMs() >= 2_000);
     }
 
+    @Test public void interruptionOfTheRealRestartProbeStopsTheQuietWait()
+    {
+        Thread caller = Thread.currentThread();
+        AtomicInteger probes = new AtomicInteger();
+        RestartSupport support = new RestartSupport(null, null)
+        {
+            @Override Boolean scopePending(RestartScope scope)
+            {
+                probes.incrementAndGet();
+                caller.interrupt();
+                return false;
+            }
+            @Override long restartQuietMs() { return 0; }
+        };
+        RestartScope scope = new RestartScope();
+        scope.targets.add(new CleanProjectTool.RestartProject(new ProjectCleanInfo(null, null, "Target"), null));
+        try
+        {
+            assertFalse("interruption cannot count as a quiet restart scope", support.awaitRestarts(scope, 5_000));
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertEquals(1, probes.get());
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+    }
+
     @Test public void successiveRequestWavesResetTheQuietWindow()
     {
         AtomicInteger probes = new AtomicInteger();
