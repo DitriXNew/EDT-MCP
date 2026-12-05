@@ -19,7 +19,7 @@ Single-steps a suspended debug thread - over, into, or out of the current line -
 ## Parameter details
 - `threadId` (required) - the suspended thread, from `wait_for_break`.
 - `kind` (required) - `over` (execute the current line, don't descend into calls), `into` (descend into the called method), or `out` (run until the current method returns).
-- `timeout` - seconds to wait for the step to complete (default 30, capped at 510).
+- `timeout` - seconds to wait for the step to complete (default 30, maximum 510; higher values are refused before execution).
 
 ## What you get
 The same snapshot shape as `wait_for_break`: `hit: true` with the new `threadId`, `frames` (each with `frameRef`, `name`, `line`, `modulePath`, `project`), and `topFrameRef`. On timeout: `hit: false`, `reason: "timeout"`.
