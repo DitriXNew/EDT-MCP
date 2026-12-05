@@ -78,6 +78,8 @@ and the replacement example.
 
 Whatever a tool's normal output format above, it reports a **failure** the same way: a JSON payload `{"success": false, "error": "<message>"}` that the server delivers as a structured tool error (`isError: true`) regardless of the declared response type. The `error` field is always present (a `null` exception message is coalesced to `Unknown error`) and the message carries no redundant `Error:` prefix. A client detects failure via `isError` / `success: false` and reads `error` for the reason — no markdown parsing required. Success and purely *informational* results (for example "No references found", or a not-found accompanied by a list of valid alternatives) stay in the tool's natural format.
 
+A call that ends without its tool's result for a reason outside the tool - the tool is disabled or needs a windowed EDT, the headless host is shutting down, EDT is not reachable or busy, the call did not start, or its outcome is unknown - carries the message as its only text, flagged `isError`, without `structuredContent`, whatever the tool's format: over HTTP, IPC, the stdio bridge and the Multi-EDT proxy alike. Invalid arguments are the tool's own failure and use the payload above.
+
 `tools/call` with absent, null or blank `params.name` returns JSON-RPC `-32602` with a
 `tools/list` hint; a nonblank unknown name returns `-32601`.
 

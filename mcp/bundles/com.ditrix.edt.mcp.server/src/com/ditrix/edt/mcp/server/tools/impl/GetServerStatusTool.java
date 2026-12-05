@@ -92,7 +92,7 @@ public class GetServerStatusTool implements IMcpTool
         this.activeCalls = activeCalls;
         this.runningJobs = runningJobs;
     }
-    public static final String NAME = "get_server_status"; //$NON-NLS-1$
+    public static final String NAME = McpConstants.TOOL_GET_SERVER_STATUS;
 
     /** Output key: the tool calls executing now, oldest first. */
     static final String KEY_ACTIVE_CALLS = "activeCalls"; //$NON-NLS-1$

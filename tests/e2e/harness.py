@@ -10,6 +10,8 @@ re-implement them. See SKILL.md for the full guide.
 Python stdlib only. No third-party dependencies.
 """
 
+import collections
+import contextlib
 import fnmatch
 import hashlib
 import http.client
@@ -24,6 +26,162 @@ import time
 import urllib.request
 import urllib.error
 import uuid
+
+# The plugin's sources: the e2e reads the server's numbers and texts from them (declared) instead of keeping copies.
+SERVER_SOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "mcp",
+                              "bundles", "com.ditrix.edt.mcp.server", "src", "com", "ditrix", "edt", "mcp", "server")
+
+_JAVA_TOKENS = re.compile(r'\s+|//[^\n]*|/\*.*?\*/|"((?:[^"\\\n]|\\.)*)"|([0-9][0-9_]*)[lL]?|([A-Za-z_][\w.]*)|(.)',
+                          re.S)
+_JAVA_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "0": "\0", "s": " "}
+# A string or a character literal, kept; or a comment (group 1), which declared() reads past.
+_JAVA_COMMENTS = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|(//[^\n]*|/\*.*?\*/)', re.S)
+
+
+def declared(path, name):
+    """The value of the static final constant `name` that SERVER_SOURCES/`path` (or `path`, when absolute) declares: an
+    int, a long or a String, written as a literal or built from literals and other constants (`NAME`, `Type.NAME`) with
+    + - * / and String.format. A declaration in a comment is none. A missing file or declaration, one declared more than
+    once in the file (a nested type's beside its own), or a form this does not evaluate, raises AssertionError: the e2e
+    must not go on with a stale number or text."""
+    return _java_constant(os.path.normpath(os.path.join(SERVER_SOURCES, path)), name, ())
+
+
+def _java_constant(file, name, seen):
+    if (file, name) in seen:
+        raise AssertionError("%s: %s is defined in terms of itself" % (file, name))
+    try:
+        with open(file, encoding="utf-8") as stream:
+            source = stream.read()
+    except OSError as error:
+        raise AssertionError("cannot read %s: %s" % (file, error)) from None
+    source = _JAVA_COMMENTS.sub(lambda token: " " if token.group(1) else token.group(0), source)
+    found = list(re.finditer(r"\bstatic\s+final\s+[\w.<>\[\]]+\s+" + re.escape(name)
+                             + r'\s*=\s*((?:"(?:[^"\\\n]|\\.)*"|[^;"])*);', source))
+    if not found:
+        raise AssertionError("%s declares no constant %s" % (file, name))
+    if len(found) > 1:
+        raise AssertionError("%s declares %s %d times - a nested type's beside its own? - so which one is meant is "
+                             "unknown" % (file, name, len(found)))
+    match = found[0]
+    tokens = []
+    for token in _JAVA_TOKENS.finditer(match.group(1)):
+        text, number, word, other = token.groups()
+        if text is not None:
+            tokens.append(("text", re.sub(r"\\(u+[0-9a-fA-F]{4}|.)", _java_escape, text)))
+        elif number is not None:
+            tokens.append(("number", int(number.replace("_", ""))))
+        elif word is not None:
+            tokens.append(("word", word))
+        elif other is not None:
+            tokens.append(("op", other))
+    reader = _JavaExpression(file, source, name, tokens, seen + ((file, name),))
+    value = reader.sum()
+    if reader.at < len(tokens):
+        reader.unsupported()
+    return value
+
+
+def _java_escape(escape):
+    sequence = escape.group(1)
+    if sequence[0] == "u":
+        return chr(int(sequence.lstrip("u"), 16))
+    return _JAVA_ESCAPES.get(sequence, sequence)
+
+
+class _JavaExpression:
+    """Evaluates the initializer of one constant, with the precedence and the left-to-right + that Java has."""
+
+    def __init__(self, file, source, name, tokens, seen):
+        self.file, self.source, self.name, self.tokens, self.seen, self.at = file, source, name, tokens, seen, 0
+
+    def unsupported(self):
+        raise AssertionError("%s: the initializer of %s is not a form declared() evaluates: %r"
+                             % (self.file, self.name, self.tokens))
+
+    def peek(self, op):
+        return self.at < len(self.tokens) and self.tokens[self.at] == ("op", op)
+
+    def take(self, op):
+        if not self.peek(op):
+            self.unsupported()
+        self.at += 1
+
+    def sum(self):
+        value = self.product()
+        while self.peek("+") or self.peek("-"):
+            plus = self.peek("+")
+            self.at += 1
+            right = self.product()
+            if plus and (isinstance(value, str) or isinstance(right, str)):
+                value = str(value) + str(right)
+            elif isinstance(value, int) and isinstance(right, int):
+                value = value + right if plus else value - right
+            else:
+                self.unsupported()
+        return value
+
+    def product(self):
+        value = self.operand()
+        while self.peek("*") or self.peek("/"):
+            times = self.peek("*")
+            self.at += 1
+            right = self.operand()
+            if not (isinstance(value, int) and isinstance(right, int)) or (not times and right == 0):
+                self.unsupported()
+            # Java's integer division truncates toward zero.
+            value = value * right if times else (abs(value) // abs(right)) * (1 if (value < 0) == (right < 0) else -1)
+        return value
+
+    def operand(self):
+        if self.at >= len(self.tokens):
+            self.unsupported()
+        kind, value = self.tokens[self.at]
+        self.at += 1
+        if kind in ("text", "number"):
+            return value
+        if (kind, value) == ("op", "-"):
+            right = self.operand()
+            if not isinstance(right, int):
+                self.unsupported()
+            return -right
+        if (kind, value) == ("op", "("):
+            value = self.sum()
+            self.take(")")
+            return value
+        if (kind, value) == ("word", "String.format"):
+            return self.format()
+        if kind != "word" or value.count(".") > 1:
+            self.unsupported()
+        owner, _, constant = value.rpartition(".")
+        return _java_constant(self.type_file(owner) if owner else self.file, constant, self.seen)
+
+    def format(self):
+        self.take("(")
+        if self.at < len(self.tokens) and self.tokens[self.at] == ("word", "Locale.ROOT"):
+            self.at += 1
+            self.take(",")
+        template = self.sum()
+        values = []
+        while self.peek(","):
+            self.at += 1
+            values.append(self.sum())
+        self.take(")")
+        if not isinstance(template, str) or re.search(r"%(?![sd%n])", template):
+            self.unsupported()
+        try:
+            return template.replace("%n", "\n") % tuple(values)
+        except (TypeError, ValueError):
+            self.unsupported()
+
+    def type_file(self, owner):
+        """The source of the type `owner` names: one the file imports from the plugin, else one of its package."""
+        imported = re.search(r"^import\s+com\.ditrix\.edt\.mcp\.server\.((?:\w+\.)*)" + re.escape(owner) + r"\s*;",
+                             self.source, re.M)
+        if imported:
+            return os.path.join(SERVER_SOURCES, *imported.group(1).split(".")[:-1], owner + ".java")
+        return os.path.join(os.path.dirname(self.file), owner + ".java")
+
 
 def cleanup_cluster_registration_probe(name, server, reference, registration_id=None):
     """Remove only an exact synthetic probe from the launcher file, even if EDT cannot see it.
@@ -143,6 +301,13 @@ HEALTH_URL = "http://%s:%s/health" % (MCP_HOST, MCP_PORT)
 # MCP_CALL_TIMEOUT.
 CALL_TIMEOUT = float(os.environ.get("MCP_CALL_TIMEOUT", "180"))
 
+
+def project_ready_timeout(default=180):
+    """How long a project - or a headless host - may take to become ready, in s: E2E_PROJECT_READY_TIMEOUT, read at
+    each call. 180 suits a warm local workspace; a headless host boots EDT and imports its projects first, so its
+    driver passes a longer default. A cold runner indexes for minutes and sets the variable higher."""
+    return int(os.environ.get("E2E_PROJECT_READY_TIMEOUT", str(default)))
+
 # Budget (seconds) for reset_model to out-wait the derived-data recompute a write-metadata
 # test schedules. A rename of a REFERENCED object (e.g. a common module) keeps the project
 # BUILDING for a long time while EDT revalidates its dependents; clean_project is REFUSED
@@ -153,7 +318,7 @@ CALL_TIMEOUT = float(os.environ.get("MCP_CALL_TIMEOUT", "180"))
 # mid-drain). The per-test --test-timeout must exceed it. Override with E2E_MODEL_SETTLE_TIMEOUT.
 MODEL_SETTLE_TIMEOUT = int(os.environ.get(
     "E2E_MODEL_SETTLE_TIMEOUT",
-    str(max(int(os.environ.get("E2E_PROJECT_READY_TIMEOUT", "180")), 300))))
+    str(max(project_ready_timeout(), 300))))
 
 # reset_model's POST-CONDITION probe: objects the committed fixture always has and no test
 # may leave renamed or deleted (a rename test that targets one must be reverted by the same
@@ -293,9 +458,13 @@ _RESET_CYCLE_CEILING = _SETTLE_CEILING + _LOGICAL_CALL_CEILING
 MODEL_RESET_BUDGET = int(os.environ.get(
     "E2E_MODEL_RESET_BUDGET", str(MODEL_CLEAN_ATTEMPTS * _RESET_CYCLE_CEILING)))
 
-# MCP protocol version this client speaks (sent as the MCP-Protocol-Version header,
-# per the 2025-11-25 Streamable HTTP transport spec).
-PROTOCOL_VERSION = os.environ.get("MCP_PROTOCOL_VERSION", "2025-11-25")
+# The MCP protocol version the server speaks: McpConstants.PROTOCOL_VERSION.
+SERVER_PROTOCOL_VERSION = declared("protocol/McpConstants.java", "PROTOCOL_VERSION")
+# The MCP protocol version this client speaks (sent as the MCP-Protocol-Version header, per the Streamable HTTP
+# transport spec): the server's, unless MCP_PROTOCOL_VERSION names another.
+PROTOCOL_VERSION = os.environ.get("MCP_PROTOCOL_VERSION", SERVER_PROTOCOL_VERSION)
+# The JSON-RPC error of a message that is not a valid request: McpConstants.ERROR_INVALID_REQUEST.
+INVALID_REQUEST = declared("protocol/McpConstants.java", "ERROR_INVALID_REQUEST")
 
 _REQUEST_ID = 0
 # Captured from the server's InitializeResult response (Mcp-Session-Id header). The server
@@ -303,6 +472,10 @@ _REQUEST_ID = 0
 # unknown or terminated one), so echoing it is not optional: without initialize() having run,
 # every call below would be refused.
 _SESSION_ID = None
+
+# The headers of a session and of the protocol version: McpConstants.HEADER_SESSION_ID, HEADER_PROTOCOL_VERSION.
+SESSION_HEADER = declared("protocol/McpConstants.java", "HEADER_SESSION_ID")
+PROTOCOL_VERSION_HEADER = declared("protocol/McpConstants.java", "HEADER_PROTOCOL_VERSION")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -435,27 +608,55 @@ _TIMED_OUT = False
 _ABORT_REASON = "an earlier call timed out and may still be running"
 
 
-def _post(method, params):
-    global _REQUEST_ID, _SESSION_ID
-    _REQUEST_ID += 1
-    body = json.dumps({
-        "jsonrpc": "2.0", "id": _REQUEST_ID, "method": method, "params": params,
-    }).encode("utf-8")
+def _request_headers(session=None, origin=None):
+    """The headers of every MCP request this suite sends; the session and the Origin only when given."""
     headers = {
         "Content-Type": "application/json; charset=utf-8",
         "Accept": "application/json, text/event-stream",
-        "MCP-Protocol-Version": PROTOCOL_VERSION,
+        PROTOCOL_VERSION_HEADER: PROTOCOL_VERSION,
     }
-    if _SESSION_ID:
-        headers["Mcp-Session-Id"] = _SESSION_ID
+    if session:
+        headers[SESSION_HEADER] = session
+    if origin:
+        headers["Origin"] = origin
+    return headers
+
+
+_NO_PARAMS = object()
+
+
+def rpc_message(method, params=_NO_PARAMS, request_id=None):
+    """A JSON-RPC 2.0 message: a request when `request_id` is given, a notification otherwise.
+
+    The `params` member is sent exactly as given - None as a JSON null - and left out when the argument
+    is omitted, so a wire-contract test decides the envelope."""
+    message = {"jsonrpc": "2.0"}
+    if request_id is not None:
+        message["id"] = request_id
+    message["method"] = method
+    if params is not _NO_PARAMS:
+        message["params"] = params
+    return message
+
+
+def _http_request(message=None, session=None, origin=None, http_method="POST", url=None):
+    """The urllib request of one message to the MCP endpoint; `message` None sends no body, as a DELETE does."""
+    data = json.dumps(message).encode("utf-8") if message is not None else None
+    return urllib.request.Request(url or MCP_URL, data=data, headers=_request_headers(session, origin),
+                                  method=http_method)
+
+
+def _post(method, params):
+    global _REQUEST_ID, _SESSION_ID
+    _REQUEST_ID += 1
     if _TIMED_OUT:
         raise E2ECallTimeout(
             "refusing to send %s: %s, so the run is over. (The latch, not a new timeout - see "
             "_TIMED_OUT.)" % (method, _ABORT_REASON))
-    req = urllib.request.Request(MCP_URL, data=body, headers=headers)
+    req = _http_request(rpc_message(method, params, _REQUEST_ID), session=_SESSION_ID)
     try:
         with urllib.request.urlopen(req, timeout=CALL_TIMEOUT) as resp:
-            sid = resp.headers.get("Mcp-Session-Id")
+            sid = resp.headers.get(SESSION_HEADER)
             if sid:
                 _SESSION_ID = sid
             text = resp.read().decode("utf-8", "replace")
@@ -1429,23 +1630,22 @@ def model_is_pristine():
     return _baseline_mismatch() is None
 
 
-def _notify(method, params):
-    """Send a JSON-RPC notification (no id, no response expected)."""
-    global _SESSION_ID
-    body = json.dumps({"jsonrpc": "2.0", "method": method, "params": params}).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json; charset=utf-8",
-        "Accept": "application/json, text/event-stream",
-        "MCP-Protocol-Version": PROTOCOL_VERSION,
+def _initialize_params(client_name, capabilities=None):
+    """The params of the one `initialize` every session of the suite opens with."""
+    return {
+        "protocolVersion": PROTOCOL_VERSION,
+        "capabilities": capabilities or {},
+        "clientInfo": {"name": client_name, "version": "1"},
     }
-    if _SESSION_ID:
-        headers["Mcp-Session-Id"] = _SESSION_ID
-    req = urllib.request.Request(MCP_URL, data=body, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            resp.read()  # notifications return 202 Accepted / empty body
-    except urllib.error.HTTPError:
-        pass
+
+
+# The method and params of the `notifications/initialized` that completes every handshake of the suite.
+_INITIALIZED = ("notifications/initialized", {})
+
+
+def _notify(method, params):
+    """Send a JSON-RPC notification on the suite's session; it is answered 202 with no body."""
+    raw_request(rpc_message(method, params), session=_SESSION_ID, timeout=30)
 
 
 def initialize(capabilities=None):
@@ -1456,14 +1656,211 @@ def initialize(capabilities=None):
     for the new session's capabilities and visible tools."""
     global _OUTPUT_SCHEMAS
     _OUTPUT_SCHEMAS = None
-    result = _post("initialize", {
-        "protocolVersion": PROTOCOL_VERSION,
-        "capabilities": capabilities or {},
-        "clientInfo": {"name": "edt-mcp-e2e", "version": "1"},
-    })
-    _notify("notifications/initialized", {})
+    result = _post("initialize", _initialize_params("edt-mcp-e2e", capabilities))
+    _notify(*_INITIALIZED)
     return result
 
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Raw transport access, for tests of the wire contract itself
+#
+# call() hides what these tests assert: it turns an HTTP error status into a parsed JSON-RPC payload,
+# speaks only on the suite's session and never sends a malformed or foreign request. A test of the
+# transport - sessions, the Origin allow-list, cancellation - goes through raw_request() instead, on
+# sessions it opens and closes itself, so the suite's own session is never touched. Raw requests bypass
+# the mutation bookkeeping of call(): use them for requests that change nothing.
+# ──────────────────────────────────────────────────────────────────────────────
+class RawResponse(collections.namedtuple("RawResponse", "status headers text")):
+    """What the server answered to raw_request(): the HTTP status, the response headers (an
+    http.client.HTTPMessage, so a lookup ignores the case the server spelled a name in) and the body text."""
+
+    __slots__ = ()
+
+    @property
+    def body(self):
+        """The body as JSON - a bare object, or the JSON-RPC message of an SSE frame; None when the body is
+        empty, {"_unparsed": text} when it is not JSON."""
+        if not self.text.strip():
+            return None
+        try:
+            return _parse_response(self.text)
+        except ValueError:
+            return {"_unparsed": self.text.strip()}
+
+
+def raw_request(message=None, session=None, origin=None, http_method="POST", url=None, timeout=60):
+    """One HTTP request to the MCP endpoint, answered as a RawResponse.
+
+    An HTTP error status is a result here, not an exception: the status is what such a test asserts.
+    `message` is sent as the JSON body (see rpc_message); None sends no body, as a DELETE does."""
+    req = _http_request(message, session=session, origin=origin, http_method=http_method, url=url)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return RawResponse(resp.status, resp.headers, resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        return RawResponse(e.code, e.headers, e.read().decode("utf-8", "replace"))
+
+
+def open_raw_session(client_name, url=None, opened=None):
+    """Opens a session of the test's own with a full handshake and returns its id.
+
+    The id is appended to `opened` (when given) as soon as it is issued, so the caller's cleanup closes
+    the session even when the rest of the handshake fails."""
+    response = raw_request(rpc_message("initialize", _initialize_params(client_name), request_id="init"), url=url)
+    if response.status != 200:
+        _fail("initialize must be answered 200, got %s: %s" % (response.status, response.text))
+    session = response.headers.get(SESSION_HEADER)
+    if not session:
+        _fail("initialize must issue an %s header; got headers %s" % (SESSION_HEADER, sorted(response.headers)))
+    if opened is not None:
+        opened.append(session)
+    raw_request(rpc_message(*_INITIALIZED), session=session, url=url)
+    return session
+
+
+def close_raw_session(session, url=None):
+    """DELETE of a session opened by open_raw_session(); the RawResponse of the DELETE."""
+    return raw_request(session=session, http_method="DELETE", url=url)
+
+
+def raw_tool_call(request_id, tool, arguments, session=None, timeout=None, url=None):
+    """A tools/call sent as a raw request under an id the test chose - the way to keep a call running on
+    a background thread, or to read its HTTP status. Waits for the answer, up to CALL_TIMEOUT by default."""
+    return raw_request(rpc_message("tools/call", {"name": tool, "arguments": arguments}, request_id),
+                       session=session, timeout=CALL_TIMEOUT if timeout is None else timeout, url=url)
+
+
+def has_result(answer):
+    """Whether a RawResponse carries a JSON-RPC result that is not a tool error (an SSE frame included).
+
+    A call that was not started is answered with a result flagged isError: that is not a result here."""
+    result = answer.body.get("result") if isinstance(answer.body, dict) else None
+    return isinstance(result, dict) and not result.get("isError")
+
+
+def wait_until(what, condition, seconds):
+    """Polls `condition` until it holds, and fails the test when it does not within `seconds`."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return
+        time.sleep(0.2)
+    _fail("timed out after %ss waiting for: %s" % (seconds, what))
+
+
+def running_calls(tool, project_name=None, snapshot=None):
+    """The calls of `tool` that get_server_status lists as running now.
+
+    get_server_status reports a running call by its tool and its string `projectName` argument only, so a
+    test that must tell its own call from another of the same tool passes a unique `projectName` with it
+    and filters on it here. `snapshot` is a get_server_status payload already in hand; without one the
+    server is asked."""
+    if snapshot is None:
+        status = call("get_server_status", {})
+        assert_ok(status, "get_server_status, to see the running %s calls" % tool)
+        snapshot = status.structured or {}
+    return [entry for entry in (snapshot.get("activeCalls") or [])
+            if entry.get("tool") == tool and (project_name is None or entry.get("projectName") == project_name)]
+
+
+def quietly(action):
+    """Cleanup that must not mask the failure that brought the test here."""
+    try:
+        action()
+    except Exception:  # noqa: BLE001 - best-effort cleanup
+        pass
+
+
+# How many tool operations the server runs at once: McpServer.EXECUTION_SLOTS.
+EXECUTION_SLOTS = declared("McpServer.java", "EXECUTION_SLOTS")
+# How long a call waits for a slot before it is answered "not started": McpServer.TOOL_QUEUE_WAIT_MS, in s.
+QUEUE_WAIT_SECONDS = declared("McpServer.java", "TOOL_QUEUE_WAIT_MS") // 1000
+# How long each holder of every_slot_held() keeps its slot, in s. No check measures a time against it - the tests
+# order what they see by whether a holder has its answer yet - so it only has to outlast getting the holders running
+# and the checks made while they run; half of QUEUE_WAIT_SECONDS, so a call queued behind them still gets a slot.
+SLOT_HOLD_SECONDS = QUEUE_WAIT_SECONDS // 2
+# What every answer of a call whose operation never began says - not started, not run, stopped before it started,
+# shutting down: McpConstants.NOTHING_RAN.
+NOT_STARTED = declared("protocol/McpConstants.java", "NOTHING_RAN")
+# The head of a refusal of arguments that do not match a tool's inputSchema, a format of the tool's name: it ends
+# with NOT_STARTED.
+INVALID_ARGUMENTS = declared("protocol/ToolArgumentValidator.java", "INVALID_ARGUMENTS")
+# A long call that changes nothing: wait_for_break with an applicationId no debug session can have blocks
+# for exactly its `timeout` and then answers {hit:false, reason:"timeout"} (see test_wait_for_break.py).
+SLOW_TOOL = "wait_for_break"
+
+
+@contextlib.contextmanager
+def every_slot_held(client_name):
+    """Holds all EXECUTION_SLOTS with read-only wait_for_break calls of SLOT_HOLD_SECONDS on made-up application
+    ids, and yields (session, finish, ended): finish() waits for the holders and checks that each ended with its
+    own result; ended() is how many holders have their answer so far. While they run every ordinary tool call
+    queues; list_projects and the control tools (McpServer.CONTROL_TOOLS, get_server_status among them) have slots
+    of their own. It fails when a holder had ended before all of them were running: the slots were never all held
+    at once."""
+    sessions = []
+    holders = []
+    held = {}
+
+    def hold(index, session):
+        held[index] = raw_tool_call(
+            "e2e-hold-%d-%s" % (index, uuid.uuid4().hex), SLOW_TOOL,
+            {"applicationId": "e2e-hold-" + uuid.uuid4().hex, "timeout": SLOT_HOLD_SECONDS},
+            session=session, timeout=SLOT_HOLD_SECONDS + 60)
+
+    def finish():
+        for thread in holders:
+            thread.join(SLOT_HOLD_SECONDS + 60)
+        for index in range(EXECUTION_SLOTS):
+            kept = held.get(index)
+            if kept is None:
+                _fail("holder %d never got an answer: its request failed or is still waiting" % index)
+            if kept.status != 200 or not has_result(kept):
+                _fail("holder %d must end with its own result: %s %r" % (index, kept.status, kept.text))
+
+    try:
+        session = open_raw_session(client_name, opened=sessions)
+        for i in range(EXECUTION_SLOTS):
+            thread = threading.Thread(target=hold, args=(i, session), name="e2e-hold-%d" % i, daemon=True)
+            thread.start()
+            holders.append(thread)
+        # Nothing else holds a slot in a serial e2e run: the holders are running once that many are listed.
+        wait_until("all %d holders running" % EXECUTION_SLOTS,
+                   lambda: len(running_calls(SLOW_TOOL)) >= EXECUTION_SLOTS, 30)
+        if held:
+            _fail("%d of the %d holders had ended before all of them were running: getting them running took longer "
+                  "than their %ss" % (len(held), EXECUTION_SLOTS, SLOT_HOLD_SECONDS))
+        yield session, finish, lambda: len(held)
+    finally:
+        for thread in holders:
+            quietly(lambda thread=thread: thread.join(SLOT_HOLD_SECONDS + 60))
+        for session in sessions:
+            quietly(lambda session=session: close_raw_session(session))
+
+
+
+def answered_while_every_slot_is_held(tool, client_name):
+    """A tool with slots of its own (list_projects, the control tools) is answered at once while every_slot_held()
+    holds all EXECUTION_SLOTS: with its result, not "not started", and before any holder ends."""
+    with every_slot_held(client_name) as (session, finish, ended):
+        answer = raw_tool_call("e2e-own-slot-" + uuid.uuid4().hex, tool, {},
+                               session=session, timeout=SLOT_HOLD_SECONDS + 60)
+        ended_before = ended()
+
+        if answer.status != 200 or not has_result(answer):
+            _fail("%s must be answered while the %d slots are busy: %s %r"
+                  % (tool, EXECUTION_SLOTS, answer.status, answer.text))
+        if NOT_STARTED in answer.text:
+            _fail("%s must run on its own slots, not be answered 'not started': %r" % (tool, answer.text))
+        if ended_before:
+            _fail("%s was answered only after %d of the %d holders had ended: it waited for a slot one of them gave "
+                  "back" % (tool, ended_before, EXECUTION_SLOTS))
+        # Answered while every holder still ran: it did not get a slot one of them gave back.
+        still = len(running_calls(SLOW_TOOL))
+        if still < EXECUTION_SLOTS:
+            _fail("only %d of the %d holders still ran when %s was answered: it may have taken a slot one of them "
+                  "gave back" % (still, EXECUTION_SLOTS, tool))
+        finish()
 
 def wait_for_server(timeout=60):
     deadline = time.time() + timeout
@@ -1655,7 +2052,7 @@ def wait_for_project_ready(timeout=None, failure_details=None, progress=None, ig
     fully-indexed workspace. Names in `ignore_projects` do not participate in this wait.
     """
     if timeout is None:
-        timeout = int(os.environ.get("E2E_PROJECT_READY_TIMEOUT", "180"))
+        timeout = project_ready_timeout()
     start = time.time()
     deadline = start + timeout
     # Seed last_log with `start` (not 0) so a SHORT wait stays silent: this function is

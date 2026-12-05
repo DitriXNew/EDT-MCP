@@ -79,11 +79,7 @@ public final class QueryValidationJobs implements AutoCloseable
 
     QueryValidationJobs(int threadCount, int maxCompleted, LongSupplier nanoTime)
     {
-        this(threadCount, maxCompleted, nanoTime, task -> {
-            Thread thread = new Thread(task, "MCP-Query-Validation"); //$NON-NLS-1$
-            thread.setDaemon(true);
-            return thread;
-        });
+        this(threadCount, maxCompleted, nanoTime, DaemonThreads.named("MCP-Query-Validation")); //$NON-NLS-1$
     }
 
     QueryValidationJobs(int threadCount, int maxCompleted, LongSupplier nanoTime, ThreadFactory threadFactory)
@@ -93,9 +89,7 @@ public final class QueryValidationJobs implements AutoCloseable
         this.nanoTime = nanoTime;
         // The queue covers executor handoff after a logical slot is released but before the
         // underlying worker asks for its next task. It does not add admission capacity.
-        workers = new ThreadPoolExecutor(threadCount, threadCount, 60L, TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(threadCount), threadFactory);
-        workers.allowCoreThreadTimeOut(true);
+        workers = DaemonThreads.pool(threadCount, new ArrayBlockingQueue<>(threadCount), 60L, threadFactory);
     }
 
     public static QueryValidationJobs shared()
@@ -242,9 +236,9 @@ public final class QueryValidationJobs implements AutoCloseable
         }
         finally
         {
-            if (!submitted && lease != null)
+            if (!submitted)
             {
-                lease.close();
+                Lease.release(lease);
             }
         }
         boolean interrupted = false;
@@ -302,21 +296,10 @@ public final class QueryValidationJobs implements AutoCloseable
         }
     }
 
+    /** Validation runs on behalf of an admitted call, so a drain must still let it start. */
     private static Lease acquireHostLease()
     {
-        var activator = Activator.getDefault();
-        return hostLease(activator == null ? null : activator.getHeadlessLifetime());
-    }
-
-    /** Validation runs on behalf of an admitted call, so a drain must still let it start. */
-    static Lease hostLease(HeadlessLifetime lifetime)
-    {
-        Lease lease = lifetime == null ? null : lifetime.nestedTool();
-        if (lifetime != null && lease == null)
-        {
-            throw new RejectedExecutionException("Headless EDT is shutting down."); //$NON-NLS-1$
-        }
-        return lease;
+        return HeadlessLifetime.nestedToolOrRefuse();
     }
 
     public synchronized JobSnapshot await(String id, long waitMs)

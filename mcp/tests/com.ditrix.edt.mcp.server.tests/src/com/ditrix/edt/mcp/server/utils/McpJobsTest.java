@@ -50,7 +50,9 @@ public class McpJobsTest
             assertEquals(1, drained.getCount());
             release.countDown(); job.join();
             org.junit.Assert.assertTrue(drained.await(5, java.util.concurrent.TimeUnit.SECONDS));
-            org.junit.Assert.assertThrows(IllegalStateException.class, () -> McpJobs.schedule(failingJob()));
+            // Refused as every other follow-up of a call is once the drain admits nothing.
+            assertEquals(com.ditrix.edt.mcp.server.protocol.McpConstants.HOST_SHUTTING_DOWN, org.junit.Assert.assertThrows(
+                java.util.concurrent.RejectedExecutionException.class, () -> McpJobs.schedule(failingJob())).getMessage());
         }
         finally { release.countDown(); job.join(); running.close(); lifetime.close(); field.set(null, previous); }
     }

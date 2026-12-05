@@ -45,6 +45,16 @@ public class ListProjectsTool implements IMcpTool
     /** {@link #PARAM_FORMAT} value (the default) selecting the human Markdown table. */
     private static final String FORMAT_MD = "md"; //$NON-NLS-1$
 
+    // The members of the json payload the multi-EDT proxy reads; its MirroredSourcesTest pins them.
+    private static final String KEY_PROJECTS = "projects"; //$NON-NLS-1$
+    private static final String KEY_WORKSPACE_PATH = "workspacePath"; //$NON-NLS-1$
+    private static final String KEY_NAME = "name"; //$NON-NLS-1$
+    private static final String KEY_STATE = "state"; //$NON-NLS-1$
+    private static final String KEY_PATH = "path"; //$NON-NLS-1$
+    private static final String KEY_OPEN = "open"; //$NON-NLS-1$
+    private static final String KEY_EDT_PROJECT = "edtProject"; //$NON-NLS-1$
+    private static final String KEY_NATURES = "natures"; //$NON-NLS-1$
+
 
     @Override
     public String getName()
@@ -108,13 +118,13 @@ public class ListProjectsTool implements IMcpTool
             for (IProject project : ProjectContext.allProjects())
             {
                 Map<String, Object> row = new LinkedHashMap<>();
-                row.put("name", project.getName()); //$NON-NLS-1$
+                row.put(KEY_NAME, project.getName());
                 ProjectStateResult stateResult = ProjectStateChecker.checkProjectState(project);
-                row.put("state", stateResult.getStateValue()); //$NON-NLS-1$
+                row.put(KEY_STATE, stateResult.getStateValue());
                 putReason(row, stateResult);
-                row.put("path", project.getLocation() != null //$NON-NLS-1$
+                row.put(KEY_PATH, project.getLocation() != null
                     ? project.getLocation().toOSString() : ""); //$NON-NLS-1$
-                row.put("open", project.isOpen()); //$NON-NLS-1$
+                row.put(KEY_OPEN, project.isOpen());
 
                 String edtStatus = "-"; //$NON-NLS-1$
                 String naturesStr = "-"; //$NON-NLS-1$
@@ -126,17 +136,17 @@ public class ListProjectsTool implements IMcpTool
                 }
                 if ("Yes".equals(edtStatus)) //$NON-NLS-1$
                 {
-                    row.put("edtProject", Boolean.TRUE); //$NON-NLS-1$
+                    row.put(KEY_EDT_PROJECT, Boolean.TRUE);
                 }
                 else if ("No".equals(edtStatus)) //$NON-NLS-1$
                 {
-                    row.put("edtProject", Boolean.FALSE); //$NON-NLS-1$
+                    row.put(KEY_EDT_PROJECT, Boolean.FALSE);
                 }
-                row.put("natures", naturesStr); //$NON-NLS-1$
+                row.put(KEY_NATURES, naturesStr);
                 rows.add(row);
             }
-            return ToolResult.success().put("projects", rows) //$NON-NLS-1$
-                .put("workspacePath", ProjectContext.workspaceLocation().toOSString()).toJson(); //$NON-NLS-1$
+            return ToolResult.success().put(KEY_PROJECTS, rows)
+                .put(KEY_WORKSPACE_PATH, ProjectContext.workspaceLocation().toOSString()).toJson();
         }
         catch (Exception e)
         {

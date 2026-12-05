@@ -18,7 +18,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.logging.Logger;
 
@@ -37,39 +36,16 @@ public final class CliCommands
 {
     private static final Logger LOG = Logger.getLogger(CliCommands.class.getName());
 
-    private static final String HEADER_SESSION_ID = "Mcp-Session-Id"; //$NON-NLS-1$
-    private static final String HEADER_ACCEPT = "Accept"; //$NON-NLS-1$
-    private static final String HEADER_CONTENT_TYPE = "Content-Type"; //$NON-NLS-1$
-    private static final String CONTENT_TYPE_JSON = "application/json"; //$NON-NLS-1$
 
     private static final String CLIENT_NAME = "edt-mcp-proxy-cli"; //$NON-NLS-1$
-    private static final String CLIENT_VERSION = "1"; //$NON-NLS-1$
 
-    private static final String METHOD_INITIALIZE = "initialize"; //$NON-NLS-1$
-    private static final String METHOD_INITIALIZED_NOTIFICATION = "notifications/initialized"; //$NON-NLS-1$
-    private static final String METHOD_TOOLS_CALL = "tools/call"; //$NON-NLS-1$
-    private static final String TOOL_ROUTER_STATUS = "router_status"; //$NON-NLS-1$
 
-    private static final String KEY_JSONRPC = "jsonrpc"; //$NON-NLS-1$
-    private static final String KEY_ID = "id"; //$NON-NLS-1$
-    private static final String KEY_METHOD = "method"; //$NON-NLS-1$
-    private static final String KEY_PARAMS = "params"; //$NON-NLS-1$
-    private static final String KEY_NAME = "name"; //$NON-NLS-1$
-    private static final String KEY_VERSION = "version"; //$NON-NLS-1$
-    private static final String KEY_ARGUMENTS = "arguments"; //$NON-NLS-1$
-    private static final String KEY_PROTOCOL_VERSION = "protocolVersion"; //$NON-NLS-1$
-    private static final String KEY_CAPABILITIES = "capabilities"; //$NON-NLS-1$
-    private static final String KEY_CLIENT_INFO = "clientInfo"; //$NON-NLS-1$
-    private static final String KEY_RESULT = "result"; //$NON-NLS-1$
-    private static final String KEY_STRUCTURED_CONTENT = "structuredContent"; //$NON-NLS-1$
     private static final String KEY_PORT = "port"; //$NON-NLS-1$
-    private static final String KEY_PROJECTS = "projects"; //$NON-NLS-1$
     private static final String KEY_BACKENDS = "backends"; //$NON-NLS-1$
     private static final String KEY_DUPLICATES = "duplicates"; //$NON-NLS-1$
     private static final String KEY_SCAN_RANGE = "scanRange"; //$NON-NLS-1$
     private static final String KEY_LAST_REFRESH_MS = "lastRefreshMs"; //$NON-NLS-1$
 
-    private static final String JSONRPC_VERSION = "2.0"; //$NON-NLS-1$
 
     /** Connect/response timeout for every status/stop client HTTP call. */
     private static final int CLIENT_TIMEOUT_SECONDS = 5;
@@ -125,11 +101,8 @@ public final class CliCommands
             return;
         }
 
-        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread thread = new Thread(r, "edt-mcp-proxy-refresh"); //$NON-NLS-1$
-            thread.setDaemon(true);
-            return thread;
-        });
+        ScheduledExecutorService scheduler =
+            DaemonThreads.timer(DaemonThreads.named("edt-mcp-proxy-refresh"), DaemonThreads.IDLE_THREAD_SECONDS); //$NON-NLS-1$
         registry.startPeriodicRefresh(scheduler);
 
         Runnable shutdown = () -> {
@@ -189,7 +162,7 @@ public final class CliCommands
             if (structured == null)
             {
                 err.println("edt-mcp-proxy: proxy on :" + port //$NON-NLS-1$
-                    + " is alive but router_status could not be retrieved."); //$NON-NLS-1$
+                    + " is alive but " + ProjectRouter.TOOL_ROUTER_STATUS + " could not be retrieved."); //$NON-NLS-1$ //$NON-NLS-2$
                 return 1;
             }
             printStatusTable(out, port, structured);
@@ -197,7 +170,7 @@ public final class CliCommands
         }
         catch (IOException e)
         {
-            err.println("edt-mcp-proxy: could not read router status on :" + port + ": " + e.getMessage());
+            err.println("edt-mcp-proxy: could not read router status on :" + port + ": " + Backend.describe(e));
             return 1;
         }
         catch (InterruptedException e)
@@ -240,7 +213,7 @@ public final class CliCommands
         }
         HttpRequest request = BearerAuthentication.addHeader(HttpRequest.newBuilder(options.uri("/admin/shutdown"))
             .timeout(Duration.ofSeconds(CLIENT_TIMEOUT_SECONDS))
-            .header(HEADER_CONTENT_TYPE, CONTENT_TYPE_JSON)
+            .header(McpWire.HEADER_CONTENT_TYPE, McpWire.APPLICATION_JSON)
             .POST(HttpRequest.BodyPublishers.noBody()), options.token)
             .build();
         try
@@ -257,7 +230,7 @@ public final class CliCommands
         }
         catch (IOException e)
         {
-            err.println(unreachableMessage(port) + " (" + e.getMessage() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+            err.println(unreachableMessage(port) + " (" + Backend.describe(e) + ")"); //$NON-NLS-1$ //$NON-NLS-2$
             return 1;
         }
         catch (InterruptedException e)
@@ -323,7 +296,7 @@ public final class CliCommands
                 return false;
             }
             JsonObject body = Json.parseObject(response.body());
-            return body != null && "ok".equals(Json.str(body, "status")); //$NON-NLS-1$ //$NON-NLS-2$
+            return body != null && Backend.HEALTH_STATUS_OK.equals(Json.str(body, Backend.HEALTH_KEY_STATUS));
         }
         catch (IOException e)
         {
@@ -349,21 +322,13 @@ public final class CliCommands
         URI mcpUri = options.uri("/mcp");
         String token = options.token;
 
-        JsonObject clientInfo = new JsonObject();
-        clientInfo.addProperty(KEY_NAME, CLIENT_NAME);
-        clientInfo.addProperty(KEY_VERSION, CLIENT_VERSION);
-        JsonObject initParams = new JsonObject();
-        initParams.addProperty(KEY_PROTOCOL_VERSION, Backend.PROTOCOL_VERSION);
-        initParams.add(KEY_CAPABILITIES, new JsonObject());
-        initParams.add(KEY_CLIENT_INFO, clientInfo);
-
-        HttpResponse<String> initResponse =
-            post(client, mcpUri, null, jsonRpcRequest(1, METHOD_INITIALIZE, initParams), token);
+        HttpResponse<String> initResponse = post(client, mcpUri, null,
+            JsonRpc.request(1, McpWire.METHOD_INITIALIZE, McpRequests.initializeParams(CLIENT_NAME)), token);
         if (initResponse.statusCode() != 200)
         {
             return null;
         }
-        String sessionId = initResponse.headers().firstValue(HEADER_SESSION_ID).orElse(null);
+        String sessionId = initResponse.headers().firstValue(McpWire.HEADER_SESSION_ID).orElse(null);
         if (sessionId == null)
         {
             return null;
@@ -371,29 +336,23 @@ public final class CliCommands
 
         try
         {
-            JsonObject initializedNotification = new JsonObject();
-            initializedNotification.addProperty(KEY_JSONRPC, JSONRPC_VERSION);
-            initializedNotification.addProperty(KEY_METHOD, METHOD_INITIALIZED_NOTIFICATION);
-            post(client, mcpUri, sessionId, initializedNotification, token);
+            post(client, mcpUri, sessionId, McpRequests.initializedNotification(), token);
 
-            JsonObject callParams = new JsonObject();
-            callParams.addProperty(KEY_NAME, TOOL_ROUTER_STATUS);
-            callParams.add(KEY_ARGUMENTS, new JsonObject());
-            HttpResponse<String> statusResponse =
-                post(client, mcpUri, sessionId, jsonRpcRequest(2, METHOD_TOOLS_CALL, callParams), token);
+            HttpResponse<String> statusResponse = post(client, mcpUri, sessionId, JsonRpc.request(2,
+                McpWire.METHOD_TOOLS_CALL, McpRequests.toolCallParams(ProjectRouter.TOOL_ROUTER_STATUS, null)), token);
             if (statusResponse.statusCode() != 200)
             {
                 return null;
             }
             JsonObject envelope = Json.parseObject(statusResponse.body());
-            JsonObject result = envelope == null ? null : Json.obj(envelope, KEY_RESULT);
-            return result == null ? null : Json.obj(result, KEY_STRUCTURED_CONTENT);
+            JsonObject result = envelope == null ? null : Json.obj(envelope, McpWire.KEY_RESULT);
+            return result == null ? null : Json.obj(result, McpWire.KEY_STRUCTURED_CONTENT);
         }
         finally
         {
             HttpRequest close = BearerAuthentication.addHeader(HttpRequest.newBuilder(mcpUri)
                 .timeout(Duration.ofSeconds(CLIENT_TIMEOUT_SECONDS))
-                .header(HEADER_SESSION_ID, sessionId).DELETE(), token).build();
+                .header(McpWire.HEADER_SESSION_ID, sessionId).DELETE(), token).build();
             try
             {
                 client.send(close, HttpResponse.BodyHandlers.discarding());
@@ -409,16 +368,6 @@ public final class CliCommands
         }
     }
 
-    private static JsonObject jsonRpcRequest(int id, String method, JsonObject params)
-    {
-        JsonObject request = new JsonObject();
-        request.addProperty(KEY_JSONRPC, JSONRPC_VERSION);
-        request.addProperty(KEY_ID, id);
-        request.addProperty(KEY_METHOD, method);
-        request.add(KEY_PARAMS, params);
-        return request;
-    }
-
     /**
      * Posts one JSON-RPC message with {@code Accept: application/json} (so the proxy answers
      * plain JSON rather than SSE - see {@code McpProxyHandler#sendMcpResponse}), avoiding any
@@ -430,12 +379,12 @@ public final class CliCommands
     {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
             .timeout(Duration.ofSeconds(CLIENT_TIMEOUT_SECONDS))
-            .header(HEADER_CONTENT_TYPE, CONTENT_TYPE_JSON)
-            .header(HEADER_ACCEPT, CONTENT_TYPE_JSON)
+            .header(McpWire.HEADER_CONTENT_TYPE, McpWire.APPLICATION_JSON)
+            .header(McpWire.HEADER_ACCEPT, McpWire.APPLICATION_JSON)
             .POST(HttpRequest.BodyPublishers.ofString(Json.compact(body), StandardCharsets.UTF_8));
         if (sessionId != null)
         {
-            builder.header(HEADER_SESSION_ID, sessionId);
+            builder.header(McpWire.HEADER_SESSION_ID, sessionId);
         }
         HttpResponse<String> response = client.send(BearerAuthentication.addHeader(builder, token).build(),
             HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
@@ -466,7 +415,7 @@ public final class CliCommands
                 JsonObject backend = element.getAsJsonObject();
                 int backendPort = backend.get(KEY_PORT).getAsInt();
                 out.println("  " + padRight(String.valueOf(backendPort), 8) + " " //$NON-NLS-1$ //$NON-NLS-2$
-                    + joinOrNone(asArray(backend, KEY_PROJECTS)));
+                    + joinOrNone(asArray(backend, McpWire.KEY_PROJECTS)));
                 if (backend.has("authenticationError"))
                 {
                     out.println("           " + backend.get("authenticationError").getAsString());

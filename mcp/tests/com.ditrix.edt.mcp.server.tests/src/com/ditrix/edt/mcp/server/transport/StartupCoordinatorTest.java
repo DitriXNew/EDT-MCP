@@ -8,6 +8,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.*;
 import com.ditrix.edt.mcp.server.ipc.*;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.google.gson.Gson;
 
 public class StartupCoordinatorTest extends StdioTestSupport
@@ -93,7 +94,8 @@ public class StartupCoordinatorTest extends StdioTestSupport
     {
         var registry = registry(); AtomicInteger starts = new AtomicInteger();
         String answer = new StartupCoordinator(registry, starter(starts, () -> 4242L)).ensureStarted();
-        assertTrue(answer, answer.contains("already starting (process 4242)") && answer.contains("No tool ran"));
+        assertTrue(answer, answer.contains("already starting (process 4242)")
+            && answer.endsWith(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
         assertEquals(0, starts.get());
         assertFalse("No claim is taken for an EDT this bootstrap did not start", Files.exists(registry.claimPath()));
     }
@@ -104,6 +106,18 @@ public class StartupCoordinatorTest extends StdioTestSupport
         var coordinator = new StartupCoordinator(registry, starter(starts, () -> { throw new java.io.IOException("WMI down"); }));
         assertEquals(StartupCoordinator.STARTING, coordinator.ensureStarted());
         assertEquals(1, starts.get());
+    }
+
+    @Test public void aHeadlessEdtWhoseIpcIsNotReadyIsToldWhenToRetryLikeAWindowedOne()
+    {
+        var headless = new WindowsEdtStarter(Path.of("edt"), Path.of("workspace"), null, true); //$NON-NLS-1$ //$NON-NLS-2$
+        // The windowed default, with the log in place of the window: the same fact and the same step before a retry,
+        // in the words the agent reads.
+        assertEquals("Headless EDT is running but IPC is not ready. Ask the user to inspect the EDT workspace log. " //$NON-NLS-1$
+            + "Retry the same call once that is done.", headless.notReadyMessage()); //$NON-NLS-1$
+        assertEquals("EDT is running but IPC is not ready. Ask the user to inspect the EDT window for a blocking dialog. " //$NON-NLS-1$
+            + "Retry the same call once that is done.", //$NON-NLS-1$
+            new WindowsEdtStarter(Path.of("edt"), Path.of("workspace"), null, false).notReadyMessage()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test public void workspaceLaunchMatchingFollowsWindowsArguments()

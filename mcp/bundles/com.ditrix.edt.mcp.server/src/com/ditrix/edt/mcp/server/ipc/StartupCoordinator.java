@@ -9,22 +9,57 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.time.Instant;
+import java.util.concurrent.TimeUnit;
+import com.ditrix.edt.mcp.server.protocol.AgentTexts;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.google.gson.Gson;
 
 /** Serializes first-call starts across bootstrap processes. A durable claim survives the client. */
 public final class StartupCoordinator
 {
-    public static final String STARTING = "EDT is starting. Retry the same call in about 15 seconds. No tool ran.";
-    public static final String OPEN_WORKSPACE = "Automatic EDT startup is supported only on Windows. "
-        + "Ask the user to open this workspace in EDT, then retry the same call. No tool ran.";
+    /** How long an agent is told to wait for an EDT that is starting: an estimate of a start, not a bound of it. */
+    private static final int START_RETRY_SECONDS = 15;
+    public static final String STARTING = "EDT is starting. " + AgentTexts.retrySameCallIn(START_RETRY_SECONDS) + " "
+        + McpConstants.NOTHING_RAN_RETRY_IS_SAFE;
+    /** The one step that helps where EDT is not started for the user: the user opens the workspace in EDT. */
+    static final String ASK_TO_OPEN_WORKSPACE = AgentTexts.askUserThenRetry("open this workspace in EDT");
+    /** Why EDT is not started for the user off Windows, and the step that helps. */
+    public static final String STARTUP_UNSUPPORTED = "Automatic EDT startup is supported only on Windows. " + ASK_TO_OPEN_WORKSPACE;
+    public static final String OPEN_WORKSPACE = STARTUP_UNSUPPORTED + " " + McpConstants.NOTHING_RAN;
+    /** EDT runs and its IPC listener is not up: the fact, before what the user is asked to look at. */
+    public static final String IPC_NOT_READY = "EDT is running but IPC is not ready.";
+    /** What the user looks at when a windowed EDT does not answer. */
+    public static final String INSPECT_WINDOW = "inspect the EDT window";
+    /** What the user looks at when a headless EDT does not answer: it has no window, only its log. */
+    public static final String INSPECT_LOG = "inspect the EDT workspace log";
+    /** The answer while the bridge attaches to a live EDT: the same call is worth repeating after its attach wait. */
+    public static final String CONNECTING = McpConstants.EDT_CONNECTING + " "
+        + AgentTexts.retrySameCallIn(TimeUnit.MILLISECONDS.toSeconds(StdioBootstrap.ATTACH_WAIT_MS)) + " "
+        + McpConstants.NOTHING_RAN_RETRY_IS_SAFE;
+    /** The workspace is open in an EDT whose IPC listener this bridge cannot reach. */
+    public static final String OCCUPIED = "This workspace is already open, but its EDT MCP IPC listener is unavailable. "
+        + AgentTexts.askUserThenRetry("inspect Window > Preferences > MCP Server") + " " + McpConstants.NOTHING_RAN;
     private static final Gson JSON = new Gson();
     public record Started(long pid, String startTime) { }
+
+    /**
+     * A failure to start EDT whose message already asks the user for the one step that helps and says when to retry:
+     * whoever reports it adds no invitation of its own, only what it means for the call.
+     */
+    public static final class AdvisedFailure extends java.io.IOException
+    {
+        private static final long serialVersionUID = 1L;
+
+        /** @param message why, then the step that helps, as {@link AgentTexts#askUserThenRetry} words it */
+        public AdvisedFailure(String message) { super(message); }
+    }
     private record Claim(String requested, Started process) { }
     @FunctionalInterface public interface Starter
     {
         Started start() throws Exception;
         default boolean supportsStartup() { return true; }
-        default String notReadyMessage() { return "EDT is running but IPC is not ready. Ask the user to inspect the EDT window for a blocking dialog."; }
+        default String notReadyMessage()
+        { return IPC_NOT_READY + " " + AgentTexts.askUserThenRetry(INSPECT_WINDOW + " for a blocking dialog"); }
         /** An EDT launched for this workspace by anyone else, before it locks the workspace; null when none or unknown. */
         default Long runningFor() throws Exception { return null; }
     }
@@ -49,16 +84,16 @@ public final class StartupCoordinator
             {
                 var endpoint = registry.read();
                 if (endpoint != null && EndpointRegistry.live(endpoint))
-                { return "EDT is connecting. Retry the same call in about 2 seconds. No tool ran."; }
+                { return CONNECTING; }
                 var claim = registry.readStartupClaim();
                 if (claim != null)
                 {
                     boolean live = claim.namesALiveProcess();
                     if (claim.isRecent(Instant.now()) && (claim.pid() == null || live)) { return STARTING; }
-                    if (live) { return starter.notReadyMessage(); }
+                    if (live) { return starter.notReadyMessage() + " " + McpConstants.NOTHING_RAN; }
                 }
                 // A missing listener must never cause a second EDT against an already-open workspace.
-                if (registry.workspaceLockState() != EndpointRegistry.LockState.FREE) { return occupied(); }
+                if (registry.workspaceLockState() != EndpointRegistry.LockState.FREE) { return OCCUPIED; }
                 // An EDT started outside the bootstrap takes the workspace lock seconds after launch.
                 Long running = runningFor();
                 if (running != null) { return startingElsewhere(running); }
@@ -85,13 +120,10 @@ public final class StartupCoordinator
 
     static String startingElsewhere(long pid)
     {
-        return "An EDT for this workspace is already starting (process " + pid + "). Retry the same call in about 15 seconds. "
-            + "No tool ran.";
+        return "An EDT for this workspace is already starting (process " + pid + "). "
+            + AgentTexts.retrySameCallIn(START_RETRY_SECONDS) + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE;
     }
 
-    private static String occupied()
-    {
-        return "This workspace is already open, but its EDT MCP IPC listener is unavailable. Ask the user to inspect "
-            + "Window > Preferences > MCP Server. This call has not executed.";
-    }
+    /** @return what the user looks at when an EDT of this kind does not answer */
+    public static String whatToInspect(boolean headless) { return headless ? INSPECT_LOG : INSPECT_WINDOW; }
 }

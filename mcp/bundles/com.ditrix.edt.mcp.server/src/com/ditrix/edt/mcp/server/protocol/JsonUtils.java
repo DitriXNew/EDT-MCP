@@ -14,7 +14,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -53,13 +52,6 @@ public final class JsonUtils
     /** JSON key for the status field. */
     private static final String KEY_STATUS = "status"; //$NON-NLS-1$
 
-    /** Maximum trimmed decimal/exponent length accepted before constructing an integral decimal. */
-    private static final int MAX_INTEGRAL_NUMBER_LENGTH = 64;
-
-    /** A JSON number (RFC 8259) with a fraction or exponent: the only non-plain shape a transport renders. */
-    private static final Pattern JSON_DECIMAL_NUMBER =
-        Pattern.compile("-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?"); //$NON-NLS-1$
-
     /**
      * Whether a serialized JSON-RPC response reports failure.
      * <p>
@@ -88,40 +80,6 @@ public final class JsonUtils
     }
 
     /**
-     * Builds a JSON-RPC 2.0 error response.
-     *
-     * @param code the error code
-     * @param message the error message
-     * @param requestId the request ID (can be null)
-     * @return JSON-RPC error response string
-     */
-    public static String buildJsonRpcError(int code, String message, Object requestId)
-    {
-        JsonObject response = new JsonObject();
-        response.addProperty("jsonrpc", "2.0"); //$NON-NLS-1$ //$NON-NLS-2$
-        
-        JsonObject error = new JsonObject();
-        error.addProperty("code", code); //$NON-NLS-1$
-        error.addProperty("message", message != null ? message : "Unknown error"); //$NON-NLS-1$ //$NON-NLS-2$
-        response.add("error", error); //$NON-NLS-1$
-        
-        if (requestId == null)
-        {
-            response.add("id", null); //$NON-NLS-1$
-        }
-        else if (requestId instanceof String)
-        {
-            response.addProperty("id", (String) requestId); //$NON-NLS-1$
-        }
-        else if (requestId instanceof Number)
-        {
-            response.addProperty("id", (Number) requestId); //$NON-NLS-1$
-        }
-        
-        return GsonProvider.toJson(response);
-    }
-    
-    /**
      * Builds a simple JSON error response (non-JSON-RPC).
      * 
      * @param message the error message
@@ -130,7 +88,7 @@ public final class JsonUtils
     public static String buildSimpleError(String message)
     {
         JsonObject response = new JsonObject();
-        response.addProperty("error", message != null ? message : "Unknown error"); //$NON-NLS-1$ //$NON-NLS-2$
+        response.addProperty(McpKeys.ERROR, message != null ? message : McpConstants.UNKNOWN_ERROR);
         return GsonProvider.toJson(response);
     }
     
@@ -598,9 +556,10 @@ public final class JsonUtils
         }
     }
 
+    /** A JSON number (RFC 8259), the only shape a transport renders, short enough to construct a decimal of. */
     private static boolean isJsonDecimalRendering(String text)
     {
-        return text.length() <= MAX_INTEGRAL_NUMBER_LENGTH && JSON_DECIMAL_NUMBER.matcher(text).matches();
+        return WireIds.isReadableJsonNumber(text);
     }
 
     /**

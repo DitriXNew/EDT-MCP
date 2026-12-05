@@ -45,7 +45,8 @@ public final class ExecutingToolCall
         return () -> delivered(call);
     }
 
-    private static ActiveToolCall current()
+    /** @return the call executing on the calling thread, or {@code null} when none is (null-safe) */
+    static ActiveToolCall current()
     {
         var activator = Activator.getDefault();
         var server = activator == null ? null : activator.getMcpServer();

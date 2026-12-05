@@ -46,6 +46,16 @@ public final class Main
      */
     private static final String DEFAULT_MAX_CONNECTIONS = "1024"; //$NON-NLS-1$
 
+    /** Property the JDK's HTTP server reads (once, statically) for how long a client may take to send a request, in s. */
+    private static final String PROP_MAX_REQUEST_TIME = "sun.net.httpserver.maxReqTime"; //$NON-NLS-1$
+
+    /**
+     * How long a client may take to send a request - its headers and its body - in s, when the operator has not set
+     * it: the plugin's deadline. It bounds the reading of the request only; a call waits on its EDT for as long as
+     * its own timeout says.
+     */
+    static final long REQUEST_READ_TIMEOUT_S = 600L;
+
     private Main()
     {
         // entry-point class
@@ -70,12 +80,21 @@ public final class Main
      * before the first {@code HttpServer} is created, because {@code ServerConfig} reads it in a
      * static initializer - hence the very first line of {@code main}. Package-visible so the
      * "only when unset" half is testable without launching a process.
+     * <p>
+     * The same way, and for the same reason, it bounds how long one connection may take to send its request
+     * ({@link #REQUEST_READ_TIMEOUT_S}): the JDK's default is no limit, and a client that stalls while it sends one
+     * holds a worker until the deadline closes its connection - the workers kept for cancellations and pings
+     * ({@code ProxyServer.CONTROL_THREADS}) included.
      */
     static void capOpenConnections()
     {
         if (System.getProperty(PROP_MAX_CONNECTIONS) == null)
         {
             System.setProperty(PROP_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS);
+        }
+        if (System.getProperty(PROP_MAX_REQUEST_TIME) == null)
+        {
+            System.setProperty(PROP_MAX_REQUEST_TIME, String.valueOf(REQUEST_READ_TIMEOUT_S));
         }
     }
 

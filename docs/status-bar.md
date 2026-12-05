@@ -43,8 +43,9 @@ Signal Type: CANCEL
 Tool: update_database
 Elapsed: 20s
 
-Note: The EDT operation may still be running in background.
+<McpConstants.OUTCOME_UNKNOWN_SEE_HISTORY>
 ```
+The last paragraph is EDT's text for a call whose [outcome is unknown](clients.md#nothing-ran-or-the-outcome-is-unknown).
 
 **Use cases:**
 - Long-running operations (full database update, project validation) blocking the agent

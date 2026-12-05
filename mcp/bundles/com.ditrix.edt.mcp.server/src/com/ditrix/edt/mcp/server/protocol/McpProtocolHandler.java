@@ -12,6 +12,7 @@ import com.ditrix.edt.mcp.server.tools.HostToolCapabilities;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -233,7 +234,7 @@ public class McpProtocolHandler
             {
                 EdtDialogs.getInstance().ensureInstalled();
             }
-            response = dispatch(request,
+            response = dispatch(requestBody, request,
                 sessionCapabilities != null ? sessionCapabilities : clientCapabilities.get(), execution);
             if (reportDialogs)
             {
@@ -339,6 +340,7 @@ public class McpProtocolHandler
      * body is parsed only once at the choke point. Never throws: every error is turned
      * into a JSON-RPC error response here.
      *
+     * @param requestBody the request as received, from which a message that cannot be dispatched is answered
      * @param request the parsed JSON-RPC request, or {@code null} for an unparseable
      *        body (handled as an invalid request)
      * @param capabilities the capabilities of the client this request belongs to (its session's,
@@ -346,7 +348,8 @@ public class McpProtocolHandler
      * @return JSON response with correct id from request ({@code null} for a
      *         notification answered with 202 Accepted)
      */
-    private String dispatch(JsonRpcRequest request, ClientCapabilities capabilities, HeadlessLifetime.Lease execution)
+    private String dispatch(String requestBody, JsonRpcRequest request, ClientCapabilities capabilities,
+        HeadlessLifetime.Lease execution)
     {
         // Per JSON-RPC 2.0: when the id cannot be determined (parse error /
         // invalid request) the error response id MUST be null. A real id from
@@ -357,16 +360,20 @@ public class McpProtocolHandler
         {
             if (request != null)
             {
-                requestId = normalizeId(request.getId());
+                requestId = request.getId();
             }
 
-            // Validate JSON-RPC version
-            if (request == null || !McpConstants.JSONRPC_VERSION.equals(request.getJsonrpc()))
+            if (request == null || !request.isValid())
             {
-                return buildErrorResponse(McpConstants.ERROR_INVALID_REQUEST, 
-                    "Invalid JSON-RPC version, expected 2.0", requestId); //$NON-NLS-1$
+                // The answer every transport gives a message it cannot dispatch.
+                return JsonRpcRequest.refusal(requestBody);
             }
-            
+            String refused = request.answerBeforeDispatch();
+            if (refused != null)
+            {
+                return refused;
+            }
+
             String method = request.getMethod();
             
             // Check for initialize method
@@ -417,7 +424,7 @@ public class McpProtocolHandler
                 }
                 catch (GuidedWorkflows.RequestError e)
                 {
-                    return buildErrorResponse(e.code(), e.getMessage(), requestId);
+                    return JsonRpcResponse.errorEnvelope(requestId, e.code(), e.getMessage());
                 }
             }
 
@@ -440,18 +447,24 @@ public class McpProtocolHandler
                 return GsonProvider.toJson(JsonRpcResponse.success(requestId, new JsonObject()));
             }
 
-            // Method not found
-            return buildErrorResponse(McpConstants.ERROR_METHOD_NOT_FOUND, "Method not found", requestId); //$NON-NLS-1$
+            // A notification is never answered, not even with an error (JSON-RPC 2.0, section 4.1). Any other message
+            // without an id was refused above, so what is left without one is a notifications/* method.
+            if (request.isNotification())
+            {
+                return null;
+            }
+
+            return JsonRpcResponse.methodNotFound(requestId);
         }
         catch (Exception e)
         {
             Activator.logError("Error processing MCP request", e); //$NON-NLS-1$
-            return buildErrorResponse(McpConstants.ERROR_INTERNAL, e.getMessage(), requestId);
+            return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INTERNAL, e.getMessage());
         }
     }
     
     /**
-     * Parses a JSON-RPC request using GsonProvider. Shared by both the protocol
+     * Parses a JSON-RPC request, keeping its id as written. Shared by both the protocol
      * dispatch path ({@link #processRequest}) and the transport's interruptible
      * tool executor, so JSON id/name extraction lives in one place.
      *
@@ -462,39 +475,17 @@ public class McpProtocolHandler
     {
         try
         {
-            return GsonProvider.fromJson(requestBody, JsonRpcRequest.class);
+            return JsonRpcRequest.fromJson(requestBody);
         }
         catch (JsonSyntaxException e)
         {
-            Activator.logError("Failed to parse JSON-RPC request", e); //$NON-NLS-1$
+            // The client's mistake, answered with a refusal: not a server error. The body is client data and is not
+            // logged.
+            Activator.logInfo("Refused a message that is not a readable JSON-RPC request"); //$NON-NLS-1$
             return null;
         }
     }
 
-    /**
-     * Normalizes a JSON-RPC request id. Gson deserializes JSON numbers into
-     * {@code Object} fields as {@link Double}; whole-number Doubles are converted
-     * to {@link Long} so {@code "id":0} serializes back as {@code 0} (not
-     * {@code 0.0}), which is required for JSON-RPC id matching. Strings, nulls,
-     * and non-whole numbers are returned unchanged.
-     *
-     * @param id the raw id from a parsed request (may be {@code null})
-     * @return the normalized id
-     */
-    public static Object normalizeId(Object id)
-    {
-        if (id instanceof Double)
-        {
-            double d = (Double) id;
-            if (!Double.isInfinite(d) && d == Math.floor(d)
-                && d >= Long.MIN_VALUE && d <= Long.MAX_VALUE)
-            {
-                return ((Double) id).longValue();
-            }
-        }
-        return id;
-    }
-    
     /**
      * Handles a tools/call request.
      */
@@ -504,22 +495,20 @@ public class McpProtocolHandler
         String toolName = request != null ? request.getToolName() : null;
         if (toolName == null || toolName.isBlank())
         {
-            return buildErrorResponse(McpConstants.ERROR_INVALID_PARAMS,
-                "Invalid params.name: provide a non-blank tool name from tools/list.", requestId); //$NON-NLS-1$
+            return JsonRpcResponse.noToolName(requestId);
         }
         
         // Find tool by name
         IMcpTool tool = toolRegistry.getTool(toolName);
         if (tool == null)
         {
-            return buildErrorResponse(McpConstants.ERROR_METHOD_NOT_FOUND, "Tool not found: " + toolName, requestId); //$NON-NLS-1$
+            return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_METHOD_NOT_FOUND,
+                String.format(Locale.ROOT, McpConstants.REFUSAL_TOOL_NOT_FOUND, toolName));
         }
 
         if (!HostToolCapabilities.availableOnCurrentHost(tool.getName()))
         {
-            String payload = ToolResult.error(HostToolCapabilities.refusal(tool.getName())).toJson();
-            return buildToolCallResponse(tool, payload, null, capabilities.plainTextModeOr(isPlainTextMode()),
-                requestId, extractToolParams(request), capabilities);
+            return JsonRpcResponse.toolRefusal(requestId, HostToolCapabilities.refusal(tool.getName()));
         }
 
         // Check if tool is enabled. The refusal is flagged isError: nothing ran, so a success
@@ -529,9 +518,10 @@ public class McpProtocolHandler
         if (HostKind.current() != HostKind.HEADLESS && !toolRegistry.isToolEnabled(toolName))
         {
             String msg = "Tool '" + toolName + "' is disabled by the user. " //$NON-NLS-1$ //$NON-NLS-2$
-                + "If this functionality is needed, ask the user to enable it: " //$NON-NLS-1$
-                + "EDT Preferences \u2192 MCP Server \u2192 Tools tab \u2192 check '" + toolName + "'."; //$NON-NLS-1$ //$NON-NLS-2$
-            return GsonProvider.toJson(JsonRpcResponse.success(requestId, ToolCallResult.refusal(msg)));
+                + AgentTexts.askUserThenRetry("enable it if this functionality is " //$NON-NLS-1$
+                    + "needed: EDT Preferences \u2192 MCP Server \u2192 Tools tab \u2192 check '" + toolName + "'") //$NON-NLS-1$ //$NON-NLS-2$
+                + " " + McpConstants.NOTHING_RAN; //$NON-NLS-1$
+            return JsonRpcResponse.toolRefusal(requestId, msg);
         }
         
         // A value a tool's reader would silently drop or replace is refused before anything runs.
@@ -553,25 +543,40 @@ public class McpProtocolHandler
         com.ditrix.edt.mcp.server.ActiveToolCall call = server != null ? server.getExecutingToolCall() : null;
 
         // Execute the tool (timed + logged + status-bar cleared in one place).
-        String result = executeToolTimed(tool, params, server, call, projectNameArgument(request), execution);
-
-        // PII redaction (#242): the single wire-serialization choke point.
-        // A no-op unless redaction is enabled AND the tool is flagged returnsInfobaseData -
-        // returns the same reference otherwise, so output stays byte-identical.
-        result = PiiRedactor.redactIfEnabled(tool, params, result);
-
-        // Check if user sent a signal during execution
-        UserSignal signal = null;
-        if (server != null)
+        String result;
+        try
         {
-            signal = call != null ? call.consumeUserSignal() : null;
-        }
-        
-        // Check if plain text mode is enabled (Cursor compatibility).
-        boolean plainTextMode = capabilities.plainTextModeOr(isPlainTextMode());
+            result = executeToolTimed(tool, params, server, call, projectNameArgument(request), execution);
 
-        // Return response based on tool's declared response type
-        return buildToolCallResponse(tool, result, signal, plainTextMode, requestId, params, capabilities);
+            // PII redaction (#242): the single wire-serialization choke point.
+            // A no-op unless redaction is enabled AND the tool is flagged returnsInfobaseData -
+            // returns the same reference otherwise, so output stays byte-identical.
+            result = PiiRedactor.redactIfEnabled(tool, params, result);
+
+            // Check if user sent a signal during execution
+            UserSignal signal = null;
+            if (server != null)
+            {
+                signal = call != null ? call.consumeUserSignal() : null;
+            }
+
+            // Check if plain text mode is enabled (Cursor compatibility).
+            boolean plainTextMode = capabilities.plainTextModeOr(isPlainTextMode());
+
+            // Return response based on tool's declared response type
+            return buildToolCallResponse(tool, result, signal, plainTextMode, requestId, params, capabilities);
+        }
+        catch (NotAdmittedException e)
+        {
+            // The same refusal a transport gives at its own admission, through the same delivery.
+            return shuttingDownResponse(requestId);
+        }
+        catch (RuntimeException e)
+        {
+            // The operation may have begun: answered and logged as every failure after dispatch is, never as a plain error.
+            Log.quietly("Tool execution failed: " + tool.getName(), e); //$NON-NLS-1$
+            return JsonRpcResponse.executionFailed(requestId, e);
+        }
     }
 
     /**
@@ -635,8 +640,7 @@ public class McpProtocolHandler
         }
         // IPC already admitted this particular request before the worker was started. Other
         // callers still need top-level admission here, even while an IPC call holds a lease.
-        Activator activator = execution == null ? Activator.getDefault() : null;
-        HeadlessLifetime lifetime = activator == null ? null : activator.getHeadlessLifetime();
+        HeadlessLifetime lifetime = execution == null ? HeadlessLifetime.current() : null;
         // Listed by get_server_status while the tool runs (#993). Registered only once the headless
         // lease is granted - a call refused here never ran - and removed first in the finally, so
         // every exit after it - a result, a throw, an interruption - removes it; begin() cannot
@@ -644,7 +648,7 @@ public class McpProtocolHandler
         InFlightToolCalls.Handle inFlight = null;
         try (var lease = lifetime == null ? null : lifetime.tool())
         {
-            if (lifetime != null && lease == null) { return ToolResult.error("Headless EDT is shutting down; reconnect and retry a read.").toJson(); }
+            if (lifetime != null && lease == null) { throw new NotAdmittedException(); }
             inFlight = InFlightToolCalls.begin(tool.getName(), projectName, call);
             result = tool.execute(params);
             threw = false;
@@ -855,8 +859,17 @@ public class McpProtocolHandler
             // Parse JSON and add userSignal field
             result = addUserSignalToJson(result, signal);
         }
-        // Which channels carry the payload. The only case that drops structuredContent is the
-        // client's own opt-out, which tools/list reads too - see jsonDeliveryFor.
+        return deliverJson(result, tool.getName(), plainTextMode, requestId, capabilities);
+    }
+
+    /**
+     * Puts a JSON payload into the channels this client reads. The only case that drops
+     * structuredContent is the client's own opt-out, which tools/list reads too - see
+     * {@link #jsonDeliveryFor}.
+     */
+    private String deliverJson(String result, String toolName, boolean plainTextMode, Object requestId,
+        ClientCapabilities capabilities)
+    {
         switch (jsonDeliveryFor(plainTextMode, capabilities))
         {
             case TEXT_ONLY:
@@ -865,8 +878,36 @@ public class McpProtocolHandler
                 return buildPlainTextJsonResponse(result, requestId);
             case STRUCTURED:
             default:
-                return buildToolCallJsonResponse(result, requestId, tool.getName());
+                return buildToolCallJsonResponse(result, requestId, toolName);
         }
+    }
+
+    /** What a tool call is told when the headless host is draining and admits no new operation. */
+    private static final String SHUTTING_DOWN =
+        McpConstants.HOST_SHUTTING_DOWN + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE; //$NON-NLS-1$
+
+    /** Ends {@link #executeToolTimed} for a call the draining host did not admit: its tool never ran. */
+    private static final class NotAdmittedException extends RuntimeException
+    {
+        private static final long serialVersionUID = 1L;
+
+        NotAdmittedException()
+        {
+            super(SHUTTING_DOWN, null, false, false);
+        }
+    }
+
+    /**
+     * The answer to a {@code tools/call} a draining headless host does not admit: nothing ran, so it is the one
+     * form of a call ended without its tool's result ({@link JsonRpcResponse#toolRefusal}). A transport that
+     * refuses the call at its own admission answers with this, and so does a call refused inside the dispatch.
+     *
+     * @param requestId the request id to echo
+     * @return the JSON-RPC response
+     */
+    public static String shuttingDownResponse(Object requestId)
+    {
+        return JsonRpcResponse.toolRefusal(requestId, SHUTTING_DOWN);
     }
 
     /**
@@ -1375,18 +1416,18 @@ public class McpProtocolHandler
         String uri = request != null ? request.getStringParam("uri") : null; //$NON-NLS-1$
         if (uri == null || !uri.startsWith(McpConstants.GUIDE_URI_SCHEME))
         {
-            return buildErrorResponse(McpConstants.ERROR_INVALID_PARAMS,
+            return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
                 "Unsupported resource uri: " + uri //$NON-NLS-1$
-                    + ". Expected a guide://<toolName> uri (see resources/list).", requestId); //$NON-NLS-1$
+                    + ". Expected a guide://<toolName> uri (see resources/list)."); //$NON-NLS-1$
         }
 
         String toolName = uri.substring(McpConstants.GUIDE_URI_SCHEME.length());
         IMcpTool tool = toolRegistry.getTool(toolName);
         if (tool == null)
         {
-            return buildErrorResponse(McpConstants.ERROR_INVALID_PARAMS,
+            return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
                 "Unknown guide resource: " + uri //$NON-NLS-1$
-                    + ". Call resources/list (or tools/list) for valid names.", requestId); //$NON-NLS-1$
+                    + ". Call resources/list (or tools/list) for valid names."); //$NON-NLS-1$
         }
 
         JsonObject content = new JsonObject();
@@ -1561,12 +1602,17 @@ public class McpProtocolHandler
         return EdtDialogs.getInstance().notice();
     }
 
+    /**
+     * Only a call that is dispatched gets the notice: a refusal keeps its exact bytes, which the notice would
+     * rebuild without its {@code "id":null}.
+     */
     private static boolean shouldReportDialogNotice(JsonRpcRequest request)
     {
         return com.ditrix.edt.mcp.server.HostKind.current() == com.ditrix.edt.mcp.server.HostKind.WINDOWED
-            && request != null && McpConstants.METHOD_TOOLS_CALL.equals(request.getMethod())
-            && !"get_server_status".equals(request.getToolName())
-            && !"edt_dialog".equals(request.getToolName());
+            && request != null && request.isValid() && request.answerBeforeDispatch() == null
+            && McpConstants.METHOD_TOOLS_CALL.equals(request.getMethod())
+            && !McpConstants.TOOL_GET_SERVER_STATUS.equals(request.getToolName())
+            && !McpConstants.TOOL_EDT_DIALOG.equals(request.getToolName());
     }
 
     static String appendDialogNotice(String response, String notice)
@@ -1581,16 +1627,16 @@ public class McpProtocolHandler
             JsonObject text = new JsonObject();
             text.addProperty("type", "text");
             text.addProperty("text", notice);
-            if (envelope.has("result"))
+            if (envelope.has(McpKeys.RESULT))
             {
-                envelope.getAsJsonObject("result").getAsJsonArray("content").add(text);
+                envelope.getAsJsonObject(McpKeys.RESULT).getAsJsonArray("content").add(text);
             }
-            else if (envelope.has("error"))
+            else if (envelope.has(McpKeys.ERROR))
             {
-                JsonObject error = envelope.getAsJsonObject("error");
-                String message = error.has("message") && !error.get("message").isJsonNull()
-                    ? error.get("message").getAsString() : "Tool call failed";
-                error.addProperty("message", message + "\n" + notice);
+                JsonObject error = envelope.getAsJsonObject(McpKeys.ERROR);
+                String message = error.has(McpKeys.MESSAGE) && !error.get(McpKeys.MESSAGE).isJsonNull()
+                    ? error.get(McpKeys.MESSAGE).getAsString() : McpConstants.UNKNOWN_ERROR;
+                error.addProperty(McpKeys.MESSAGE, message + "\n" + notice);
             }
             else
             {
@@ -1609,32 +1655,5 @@ public class McpProtocolHandler
     private boolean isJsonErrorPayload(String result)
     {
         return ToolResult.isErrorPayload(result);
-    }
-    
-    /**
-     * Builds error response.
-     */
-    private String buildErrorResponse(int code, String message, Object requestId)
-    {
-        if (requestId == null)
-        {
-            // JSON-RPC 2.0: when the request id cannot be determined (parse error /
-            // invalid request) the error response MUST carry id:null. The shared
-            // Gson omits null fields, so build this envelope explicitly with a
-            // serialize-nulls writer. Only this path is affected; every id-bearing
-            // response keeps the normal (null-omitting) shape.
-            com.google.gson.JsonObject envelope = new com.google.gson.JsonObject();
-            envelope.addProperty("jsonrpc", McpConstants.JSONRPC_VERSION); //$NON-NLS-1$
-            envelope.add("id", com.google.gson.JsonNull.INSTANCE); //$NON-NLS-1$
-            com.google.gson.JsonObject err = new com.google.gson.JsonObject();
-            err.addProperty("code", code); //$NON-NLS-1$
-            if (message != null)
-            {
-                err.addProperty("message", message); //$NON-NLS-1$
-            }
-            envelope.add(McpKeys.ERROR, err);
-            return GsonProvider.toJsonSerializeNulls(envelope);
-        }
-        return GsonProvider.toJson(JsonRpcResponse.error(requestId, code, message));
     }
 }

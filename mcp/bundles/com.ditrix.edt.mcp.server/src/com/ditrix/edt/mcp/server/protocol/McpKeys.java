@@ -59,4 +59,43 @@ public final class McpKeys
 
     /** Output key: an error field hand-built OUTSIDE {@link ToolResult} (see class javadoc). */
     public static final String ERROR = "error"; //$NON-NLS-1$
+
+    // --- Members of a JSON-RPC message ---
+
+    /** The protocol version of a JSON-RPC message. */
+    public static final String JSONRPC = "jsonrpc"; //$NON-NLS-1$
+
+    /** The id of a JSON-RPC request and of its response. */
+    public static final String ID = "id"; //$NON-NLS-1$
+
+    /** The method a JSON-RPC request or notification names. */
+    public static final String METHOD = "method"; //$NON-NLS-1$
+
+    /** The parameters of a JSON-RPC request or notification. */
+    public static final String PARAMS = "params"; //$NON-NLS-1$
+
+    /** The result of a JSON-RPC response that succeeded. */
+    public static final String RESULT = "result"; //$NON-NLS-1$
+
+    /** The code of the error of a JSON-RPC response that failed; its text is {@link #MESSAGE}. */
+    public static final String CODE = "code"; //$NON-NLS-1$
+
+    // --- Members of the params of a tools/call ---
+
+    /** The tool a {@code tools/call} names. */
+    public static final String NAME = "name"; //$NON-NLS-1$
+
+    /** The arguments a {@code tools/call} passes to its tool. */
+    public static final String ARGUMENTS = "arguments"; //$NON-NLS-1$
+
+    // --- Members of an initialize and of a tools/list ---
+
+    /** The protocol version an {@code initialize} asks for, and the one its result agrees on. */
+    public static final String PROTOCOL_VERSION = "protocolVersion"; //$NON-NLS-1$
+
+    /** The capabilities the params of an {@code initialize} declare. */
+    public static final String CAPABILITIES = "capabilities"; //$NON-NLS-1$
+
+    /** The descriptors the result of a {@code tools/list} holds. */
+    public static final String TOOLS = "tools"; //$NON-NLS-1$
 }

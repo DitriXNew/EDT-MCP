@@ -72,6 +72,7 @@ from harness import (
     assert_not_contains,
     assert_no_diff,
     e2e_test,
+    NOT_STARTED,
 )
 
 
@@ -252,7 +253,7 @@ def test_non_numeric_threadid_is_refused():
     instead of being read as the default and reported as missing."""
     r = call("step", {"threadId": "abc", "kind": "over"})
     err = assert_error(r, "non-numeric threadId")
-    assert_error_quality(err, names=["threadId", "abc"], suggests=["must be an integer", "nothing was run"],
+    assert_error_quality(err, names=["threadId", "abc"], suggests=["must be an integer", NOT_STARTED],
                          ctx="the argument check refuses the value instead of using the default")
     assert_no_diff("a refused call must not touch the project on disk")
 

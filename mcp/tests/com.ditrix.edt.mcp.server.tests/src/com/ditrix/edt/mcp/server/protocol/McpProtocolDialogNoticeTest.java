@@ -15,6 +15,7 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -45,11 +46,31 @@ public class McpProtocolDialogNoticeTest
                 return result;
             }
         });
+        return processed(TestFrames.call("1", name), notice);
+    }
+
+    /** @return the answer to {@code body} while {@code notice} is the pending dialog notice */
+    private static String processed(String body, String notice)
+    {
         return new McpProtocolHandler()
         {
             @Override String dialogNotice() { return notice; }
-        }.processRequest("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\","
-            + "\"params\":{\"name\":\"" + name + "\",\"arguments\":{}}}");
+        }.processRequest(body);
+    }
+
+    @Test
+    public void aRefusedToolCallKeepsItsExactBytesWithADialogOpen()
+    {
+        String withoutId = TestFrames.notification(McpConstants.METHOD_TOOLS_CALL, "{\"name\":\"notice_probe\"}");
+        String wrongVersion = TestFrames.call("7", "notice_probe").replace("\"2.0\"", "\"1.0\"");
+        for (String refused : new String[] { withoutId, wrongVersion })
+        {
+            String plain = processed(refused, null);
+            assertTrue(plain, plain.contains("\"error\":{\"code\":-32600"));
+            assertEquals("a refusal is not a dispatched call: the notice is not added, and nothing is lost", plain,
+                processed(refused, NOTICE));
+        }
+        assertTrue("the refusal keeps its null id", processed(withoutId, NOTICE).contains("\"id\":null"));
     }
 
     @Test
@@ -87,8 +108,22 @@ public class McpProtocolDialogNoticeTest
     {
         JsonObject error = JsonParser.parseString(call("notice_probe", "", NOTICE, true)).getAsJsonObject()
             .getAsJsonObject("error");
-        assertEquals("tool exploded\n" + NOTICE, error.get("message").getAsString());
+        assertEquals(EXPLODED + "\n" + NOTICE, error.get("message").getAsString());
         assertEquals(-32603, error.get("code").getAsInt());
+    }
+
+    /** What a call whose tool threw "tool exploded" is told: the one answer to a failure after dispatch. */
+    private static final String EXPLODED = McpConstants.EXECUTION_FAILED + " Cause: tool exploded";
+
+    @Test
+    public void aToolThatThrowsIsToldItsOutcomeIsUnknownAsEveryFailureAfterTheOperationBegan()
+    {
+        // The tool began and then threw: it may have changed something, so the answer must not read as a plain error.
+        JsonObject error = JsonParser.parseString(call("notice_probe", "", null, true)).getAsJsonObject()
+            .getAsJsonObject("error");
+        assertEquals(McpConstants.ERROR_INTERNAL, error.get("code").getAsInt());
+        assertEquals(EXPLODED, error.get("message").getAsString());
+        com.ditrix.edt.mcp.server.ToolAnswers.assertOutcomeUnknown(error.get("message").getAsString());
     }
 
     @Test
@@ -161,7 +196,7 @@ public class McpProtocolDialogNoticeTest
     {
         String response = McpProtocolHandler.appendDialogNotice(
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603}}", NOTICE);
-        assertEquals("Tool call failed\n" + NOTICE, JsonParser.parseString(response).getAsJsonObject()
+        assertEquals(McpConstants.UNKNOWN_ERROR + "\n" + NOTICE, JsonParser.parseString(response).getAsJsonObject()
             .getAsJsonObject("error").get("message").getAsString());
     }
 }

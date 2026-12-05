@@ -23,8 +23,8 @@ import org.junit.After;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.ActiveToolCall;
+import com.ditrix.edt.mcp.server.RecordingResponder;
 import com.ditrix.edt.mcp.server.UserSignal;
-import com.ditrix.edt.mcp.server.transport.ToolCallResponder;
 
 /** The in-flight call registry behind {@code get_server_status.activeCalls} (#993). */
 public class InFlightToolCallsTest
@@ -180,23 +180,11 @@ public class InFlightToolCallsTest
     public void testResponseSentFollowsTheInvocation()
     {
         String tool = unique("tool");
-        ActiveToolCall call = new ActiveToolCall(new ToolCallResponder()
-        {
-            @Override
-            public void send(String response)
-            {
-                // the signal response goes nowhere in a unit test
-            }
-
-            @Override
-            public void close()
-            {
-                // nothing to close
-            }
-        }, tool, 1, null);
+        ActiveToolCall call = new ActiveToolCall(new RecordingResponder(), tool, 1, null);
         open(tool, null, call);
         assertFalse("before any response", only(tool).responseSent());
-        assertTrue(call.sendSignalResponse(new UserSignal(UserSignal.SignalType.CANCEL, "stop")));
+        assertTrue(call.selectSignal(new UserSignal(UserSignal.SignalType.CANCEL, "stop")));
+        call.deliver();
         assertTrue("a call whose client already has an answer still runs and says so",
             only(tool).responseSent());
     }
@@ -209,7 +197,9 @@ public class InFlightToolCallsTest
             throw new java.io.IOException("client gone"); //$NON-NLS-1$
         }, tool, 1, null);
         open(tool, null, call);
-        assertFalse("the write failed", call.sendSignalResponse(new UserSignal(UserSignal.SignalType.CANCEL, "stop"))); //$NON-NLS-1$
+        assertTrue(call.selectSignal(new UserSignal(UserSignal.SignalType.CANCEL, "stop"))); //$NON-NLS-1$
+        call.deliver();
+        assertFalse("the write failed", call.isResponseDelivered()); //$NON-NLS-1$
         assertTrue("a response was selected", call.hasResponded());
         assertFalse("but the client has no answer, so the entry must not claim one",
             only(tool).responseSent());
