@@ -48,6 +48,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
+import com.ditrix.edt.mcp.server.utils.BslCallPreparation;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver.Match;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
@@ -519,6 +520,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             diag, expired, ctx.unreadable);
         CallerSearch search = new CallerSearch(new BslCallTargetResolver.Target(
             root.methodUri, root.methodName, root.modulePath, root.exported), limit, expired);
+        search.preparation = ctx.preparation;
         List<CallerInfo> callers = new ArrayList<>();
         search.cutShort = scan.cutShort;
         scanSingleHopCandidates(ctx, scan.files, search, callers, diag);
@@ -543,6 +545,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 break;
             }
             List<IFile> chunk = candidates.subList(from, Math.min(from + UI_CHUNK_SIZE, candidates.size()));
+            prepareChunk(ctx, chunk, Set.of(foldCase(search.target.name())), diag, search.expired);
             ctx.readExecutor.accept(() -> {
                 for (IFile file : chunk)
                 {
@@ -587,6 +590,8 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         boolean candidateIsTarget, String relToSrc, List<CallerInfo> callers)
     {
         int matched = 0;
+        var preparation = search.preparation == null ? new BslCallPreparation(callResolver) : search.preparation;
+        var prepared = preparation.preparedCalls(candidateModule);
         for (Iterator<EObject> iter = candidateModule.eAllContents(); iter.hasNext();) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
         {
             if (Thread.currentThread().isInterrupted())
@@ -609,7 +614,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             {
                 continue;
             }
-            var resolved = callResolver.resolve(inv, search.expired);
+            var resolved = prepared.resolve(inv, search.expired);
             if (search.expired.getAsBoolean())
             {
                 search.cutShort = true;
@@ -644,6 +649,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         int unresolved;
         int totalReferences;
         boolean cutShort;
+        BslCallPreparation preparation;
 
         CallerSearch(BslCallTargetResolver.Target target, int limit, BooleanSupplier expired)
         {
@@ -986,7 +992,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             // Capture the host-aware slice executor only after the root has passed validation.
             var readExecutor = transitiveExecutor(projectName);
             TransitiveContext context =
-                new TransitiveContext(ctx.project(), projectName, root.resourceSet, readExecutor);
+                new TransitiveContext(ctx.project(), projectName, root.resourceSet, readExecutor, callResolver);
             long deadline = transitiveDeadlineNanos(callStartedNanos);
             BooleanSupplier expired = () -> System.nanoTime() - deadline >= 0;
 
@@ -1086,6 +1092,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         final String projectName;
         final ResourceSet resourceSet;
         final java.util.function.Consumer<Runnable> readExecutor;
+        final BslCallPreparation preparation;
 
         /**
          * Paths already counted in each diagnostic category. The walk re-reads and re-scans the
@@ -1105,12 +1112,13 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         final Set<URI> unresolved = new HashSet<>();
 
         TransitiveContext(IProject project, String projectName, ResourceSet resourceSet,
-            java.util.function.Consumer<Runnable> readExecutor)
+            java.util.function.Consumer<Runnable> readExecutor, BslCallTargetResolver resolver)
         {
             this.project = project;
             this.projectName = projectName;
             this.resourceSet = resourceSet;
             this.readExecutor = readExecutor;
+            this.preparation = new BslCallPreparation(resolver);
         }
     }
 
@@ -1246,6 +1254,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             }
             List<IFile> chunk = candidates.subList(from, Math.min(from + UI_CHUNK_SIZE, candidates.size()));
             boolean[] chunkCut = { false };
+            prepareChunk(ctx, chunk, byName.keySet(), diag, expired);
             ctx.readExecutor.accept(() -> chunkCut[0] = matchChunk(ctx, chunk, byName, found, diag, expired));
             if (chunkCut[0])
             {
@@ -1470,12 +1479,35 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             {
                 continue;
             }
-            if (scanForTargets(candidateModule, relToSrc, byName, found, diag, ctx.unresolved, expired))
+            if (scanForTargets(candidateModule, relToSrc, byName, found, diag, ctx.unresolved, expired,
+                ctx.preparation))
             {
                 return true;
             }
         }
         return false;
+    }
+
+    /** Collect coordinates under the host boundary; prepare only after releasing that boundary. */
+    private void prepareChunk(TransitiveContext ctx, List<IFile> chunk, Set<String> foldedNames,
+        CallGraphTraversal.Diagnostics diag, BooleanSupplier expired)
+    {
+        ctx.readExecutor.accept(() -> {
+            for (IFile file : chunk)
+            {
+                if (expired.getAsBoolean())
+                {
+                    break;
+                }
+                String path = file.getProjectRelativePath().removeFirstSegments(1).toString();
+                Module module = loadCandidate(ctx, path, diag);
+                if (module != null)
+                {
+                    ctx.preparation.collect(module, foldedNames, expired);
+                }
+            }
+        });
+        ctx.preparation.preparePending(ctx.project, expired);
     }
 
     /**
@@ -1554,8 +1586,10 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      */
     private boolean scanForTargets(Module candidateModule, String relToSrc,
         Map<String, List<Target>> byName, Map<String, Discovered> found,
-        CallGraphTraversal.Diagnostics diag, Set<URI> unresolved, BooleanSupplier expired)
+        CallGraphTraversal.Diagnostics diag, Set<URI> unresolved, BooleanSupplier expired,
+        BslCallPreparation preparation)
     {
+        var prepared = preparation.preparedCalls(candidateModule);
         for (Iterator<EObject> iter = candidateModule.eAllContents(); iter.hasNext();)
         {
             EObject obj = iter.next();
@@ -1578,7 +1612,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             {
                 return true;
             }
-            var resolved = callResolver.resolve(inv, expired);
+            var resolved = prepared.resolve(inv, expired);
             if (expired.getAsBoolean())
             {
                 return true;

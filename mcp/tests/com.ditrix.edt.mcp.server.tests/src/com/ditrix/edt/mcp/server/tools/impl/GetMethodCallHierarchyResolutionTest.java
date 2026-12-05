@@ -28,6 +28,7 @@ import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.Invocation;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
+import com.ditrix.edt.mcp.server.utils.BslCallPreparation;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
 import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
 
@@ -60,12 +61,49 @@ public class GetMethodCallHierarchyResolutionTest
     {
         var method = java.util.Arrays.stream(GetMethodCallHierarchyTool.class.getDeclaredMethods())
             .filter(m -> m.getName().equals(name)).findFirst().orElseThrow();
+        if ("scanForTargets".equals(name) && args.length == 7) //$NON-NLS-1$
+        {
+            args = java.util.Arrays.copyOf(args, args.length + 1);
+            var resolver = (BslCallTargetResolver)field(tool, "callResolver"); //$NON-NLS-1$
+            args[args.length - 1] = new BslCallPreparation(resolver);
+        }
         method.setAccessible(true); return method.invoke(tool, args);
     }
 
     private static GetMethodCallHierarchyTool tool(BslCallTargetResolver resolver)
     {
         return new GetMethodCallHierarchyTool((project, path) -> null, resolver);
+    }
+
+    @Test
+    public void preparedObjectIdentitiesReachBothProductionScannersWithoutManagerFalseMatches() throws Exception
+    {
+        for (String receiver : List.of("DocObject", "Объект")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            var call = com.ditrix.edt.mcp.server.utils.BslCallPreparationTest.call(receiver);
+            Module module = (Module)call.eResource().getContents().get(0);
+            var preparation = com.ditrix.edt.mcp.server.utils.BslCallPreparationTest.prepared(
+                call, identity(OBJECT).uri());
+            var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
+            for (String path : List.of(OBJECT, MANAGER))
+            {
+                var search = construct("CallerSearch", identity(path), 100, (BooleanSupplier)() -> false); //$NON-NLS-1$
+                var field = search.getClass().getDeclaredField("preparation"); //$NON-NLS-1$
+                field.setAccessible(true); field.set(search, preparation);
+                int count = path.equals(OBJECT) ? 1 : 0;
+                assertEquals(count, invoke(tool, "scanCandidateInvocations", module, search, //$NON-NLS-1$
+                    false, CALLER, new ArrayList<>()));
+                assertEquals(0, field(search, "unresolved")); //$NON-NLS-1$
+            }
+            var diag = new CallGraphTraversal.Diagnostics();
+            Map<String, Object> found = new HashMap<>();
+            assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, //$NON-NLS-1$
+                Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(OBJECT), target(MANAGER))),
+                found, diag, new HashSet<URI>(), (BooleanSupplier)() -> false, preparation));
+            assertEquals(1, found.size()); assertEquals(0, diag.getUnresolvedCalls());
+            var parent = (CallGraphTraversal.Node)field(found.values().iterator().next(), "parent"); //$NON-NLS-1$
+            assertEquals(identity(OBJECT).uri().toString(), parent.getKey());
+        }
     }
 
     private static BslCallTargetResolver.Target identity(String path)
@@ -182,7 +220,8 @@ public class GetMethodCallHierarchyResolutionTest
                         .thenReturn(new org.eclipse.core.runtime.Path("src/" + path)); //$NON-NLS-1$
                     files.add(file);
                 }
-                var ctx = construct("TransitiveContext", null, "Ext", resources, executor); //$NON-NLS-1$ //$NON-NLS-2$
+                var ctx = construct("TransitiveContext", null, "Ext", resources, executor, //$NON-NLS-1$ //$NON-NLS-2$
+                    field(tool, "callResolver")); //$NON-NLS-1$
                 for (boolean transitive : List.of(false, true))
                 {
                     var diag = new CallGraphTraversal.Diagnostics();
@@ -474,13 +513,15 @@ public class GetMethodCallHierarchyResolutionTest
         }
         AtomicInteger slices = new AtomicInteger();
         java.util.function.Consumer<Runnable> readHost = work -> { slices.incrementAndGet(); work.run(); };
-        var ctx = construct("TransitiveContext", null, "TestConfiguration", resources, readHost);
+        var resolver = new BslCallTargetResolver((access, expired) -> List.of());
+        var ctx = construct("TransitiveContext", null, "TestConfiguration", //$NON-NLS-1$ //$NON-NLS-2$
+            resources, readHost, resolver);
         var search = construct("CallerSearch", identity(MANAGER), 1,
             (BooleanSupplier)() -> false);
-        var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
+        var tool = tool(resolver);
         List<Object> found = new ArrayList<>();
         invoke(tool, "scanSingleHopCandidates", ctx, files, search, found, new CallGraphTraversal.Diagnostics());
-        assertEquals(2, slices.get());
+        assertEquals(4, slices.get());
         assertEquals(52, field(search, "totalReferences"));
         assertEquals(1, found.size());
         assertEquals(false, field(search, "cutShort"));
@@ -488,7 +529,7 @@ public class GetMethodCallHierarchyResolutionTest
             (BooleanSupplier)() -> true);
         invoke(tool, "scanSingleHopCandidates", ctx, files, expired, new ArrayList<>(),
             new CallGraphTraversal.Diagnostics());
-        assertEquals(2, slices.get());
+        assertEquals(4, slices.get());
         assertEquals(true, field(expired, "cutShort"));
     }
 
@@ -522,7 +563,7 @@ public class GetMethodCallHierarchyResolutionTest
             }
         };
         var ctx = construct("TransitiveContext", null, "TestConfiguration", resources,
-            (java.util.function.Consumer<Runnable>)Runnable::run);
+            (java.util.function.Consumer<Runnable>)Runnable::run, field(tool, "callResolver")); //$NON-NLS-1$
         var diag = new CallGraphTraversal.Diagnostics();
         var failure = assertThrows(java.lang.reflect.InvocationTargetException.class,
             () -> invoke(tool, "loadCandidate", ctx, CALLER, diag));

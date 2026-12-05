@@ -186,6 +186,28 @@ public final class BslCallTargetResolver
         private boolean unknown;
         private boolean answered;
 
+        /** Shape fallback is not evidence that EDT resolved a receiver's type. */
+        public boolean hasSemanticTarget()
+        {
+            return answered;
+        }
+
+        /** Only detached values may leave the resource's BM read boundary. */
+        public SemanticTargets semanticTargets()
+        {
+            return new SemanticTargets(identities, unknown, answered);
+        }
+
+        /** Rebind prepared identities to the current snapshot's invocation and URI converter. */
+        ResolvedCall withSemantics(SemanticTargets targets)
+        {
+            var result = new ResolvedCall(invocation, Collections.emptyList());
+            result.identities.addAll(targets.identities());
+            result.unknown = targets.unknown();
+            result.answered = targets.answered();
+            return result;
+        }
+
         private ResolvedCall(Invocation invocation, List<FeatureEntry> entries)
         {
             this.invocation = invocation;
@@ -250,6 +272,15 @@ public final class BslCallTargetResolver
         private URI normalize(URI uri)
         {
             return resourceSet == null || uri == null ? uri : resourceSet.getURIConverter().normalize(uri);
+        }
+    }
+
+    /** Immutable semantic evidence; contains no EObject or ResourceSet. */
+    public record SemanticTargets(Set<URI> identities, boolean unknown, boolean answered)
+    {
+        public SemanticTargets
+        {
+            identities = Set.copyOf(identities);
         }
     }
 
