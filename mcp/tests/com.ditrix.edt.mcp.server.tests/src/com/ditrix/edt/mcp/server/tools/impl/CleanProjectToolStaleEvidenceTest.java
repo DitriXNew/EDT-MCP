@@ -23,6 +23,7 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.core.platform.IDtProject;
+import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanCollection;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
@@ -71,10 +72,17 @@ public class CleanProjectToolStaleEvidenceTest
         boolean cleaned;
         boolean recovery;
         boolean watchFails;
+        final boolean readCurrentGraph;
 
         Platform(String... names)
         {
-            super(null, null);
+            this(null, names);
+        }
+
+        Platform(IDtProjectManager manager, String... names)
+        {
+            super(manager, null);
+            readCurrentGraph = manager != null;
             for (String name : names)
             {
                 ProjectCleanInfo info = info(name);
@@ -89,11 +97,19 @@ public class CleanProjectToolStaleEvidenceTest
         }
         @Override Collection<IDtProject> dependents(IDtProject project)
         {
+            if (readCurrentGraph)
+            {
+                return super.dependents(project);
+            }
             return registeredDependents.getOrDefault(project.getName(), List.of()).stream()
                 .map(name -> projects.get(name).dtProject).toList();
         }
         @Override List<ProjectCleanInfo> currentDependents(RestartScope scope)
         {
+            if (readCurrentGraph)
+            {
+                return super.currentDependents(scope);
+            }
             return cleaned ? dependentsNow.stream().map(projects::get).toList() : List.of();
         }
         @Override ProjectRestartWaiter prepare(IDtProject project)
@@ -191,6 +207,59 @@ public class CleanProjectToolStaleEvidenceTest
         JsonObject result = platform.run();
         assertFalse(result.toString(), result.get("success").getAsBoolean());
         assertEquals("[\"Dependent\"]", result.getAsJsonArray("notRestarted").toString());
+    }
+
+    private static Platform withADependentThatChangesTargets(boolean restartedBySecond)
+    {
+        IDtProjectManager manager = mock(IDtProjectManager.class);
+        Platform platform = new Platform(manager, "First", "Second", "Dependent");
+        platform.targets.addAll(List.of("First", "Second"));
+        for (ProjectCleanInfo project : platform.projects.values())
+        {
+            when(manager.getDtProject(project.project)).thenReturn(project.dtProject);
+        }
+        IDtProject dependent = platform.projects.get("Dependent").dtProject;
+        AtomicBoolean belongsToSecond = new AtomicBoolean();
+        when(manager.getDependentProjects(platform.projects.get("First").dtProject)).thenReturn(List.of(dependent));
+        when(manager.getDependentProjects(platform.projects.get("Second").dtProject))
+            .thenAnswer(call -> belongsToSecond.get() ? List.of(dependent) : List.of());
+        when(platform.failure.hasFailed()).thenReturn(true);
+        when(platform.failure.getFailure()).thenReturn("restart failed before STOPPED");
+        platform.onClean.put("First", () -> {
+            platform.restartSeen.get("First").set(true);
+            platform.restartSeen.get("Dependent").set(true);
+            belongsToSecond.set(true); // The graph changes after registration, between the two clean builds.
+        });
+        platform.onClean.put("Second", () -> {
+            platform.restartSeen.get("Second").set(true);
+            if (restartedBySecond)
+            {
+                platform.restartSeen.get("Dependent").set(true);
+            }
+        });
+        return platform;
+    }
+
+    @Test public void anAlreadyWatchedDependentIsRearmedWhenItJoinsTheNextTarget()
+    {
+        Platform platform = withADependentThatChangesTargets(false);
+        JsonObject result = platform.run();
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("lifecycleRestart", result.get("phase").getAsString());
+        assertEquals("[\"Dependent\"]", result.getAsJsonArray("notRestarted").toString());
+        assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+        verify(platform.waiters.get("Dependent"), times(2)).rearm();
+        assertFalse(platform.recovery);
+    }
+
+    @Test public void aDependentThatChangesTargetsCanConfirmAFreshRestartForTheNextClean()
+    {
+        Platform platform = withADependentThatChangesTargets(true);
+        JsonObject result = platform.run();
+        assertTrue(result.toString(), result.get("success").getAsBoolean());
+        assertTrue(result.has("restartFailure"));
+        verify(platform.waiters.get("Dependent"), times(2)).rearm();
+        assertEquals(List.of("First", "Second", "Dependent"), platform.derivedAsked);
     }
 
     private static Platform withALateDependent()

@@ -372,6 +372,8 @@ public class CleanProjectTool implements IMcpTool
             // A restart of an earlier target can stop and start a later one before its own CLEAN_BUILD: evidence
             // of a restart counts for a project only from the moment the clean that owes it begins.
             String cleanError = runCleanPhase(collection.projectsToClean, cleanTimeoutMs, (info, monitor) -> {
+                // A dependent already watched for an earlier target may now belong to this one too.
+                scope.join(support.currentDependents(scope), support::prepare);
                 scope.cleanBegins(info);
                 action.clean(info, monitor);
             }, () -> budget.getAsLong());

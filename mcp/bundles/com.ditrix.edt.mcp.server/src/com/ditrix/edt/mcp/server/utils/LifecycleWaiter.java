@@ -404,6 +404,8 @@ public final class LifecycleWaiter
         private volatile CountDownLatch startedLatch = new CountDownLatch(1);
         /** Whether STOPPED was seen since the registration or the last {@link #rearm()}; guarded by this. */
         private boolean seenStopped;
+        /** Identifies the clean boundary at callback entry; guarded by this. */
+        private long restartEpoch;
         private final IServiceContextLifecycleListener listener;
         private final long registrationTime;
         /** Every lifecycle event of the project seen since the listener was registered. */
@@ -422,6 +424,11 @@ public final class LifecycleWaiter
                 @Override
                 public void contextStateChanged(ILifecycleContext context, ServiceState state)
                 {
+                    long epoch;
+                    synchronized (ProjectRestartWaiter.this)
+                    {
+                        epoch = restartEpoch;
+                    }
                     if (context instanceof ProjectContext)
                     {
                         ProjectContext projectContext = (ProjectContext) context;
@@ -430,8 +437,8 @@ public final class LifecycleWaiter
                         if (contextProject != null && projectName.equals(contextProject.getName()))
                         {
                             Activator.logInfo("Lifecycle event for " + projectName + ": " + state); //$NON-NLS-1$ //$NON-NLS-2$
-                            lifecycleEvents.incrementAndGet();
-                            recordState(state);
+                            beforeRecordState(state);
+                            recordState(state, epoch);
                         }
                     }
                 }
@@ -442,8 +449,19 @@ public final class LifecycleWaiter
             Activator.logInfo("Lifecycle listener registered for: " + projectName); //$NON-NLS-1$
         }
         
-        private synchronized void recordState(ServiceState state)
+        /** Test seam after the callback captured its epoch, before it records the event. */
+        void beforeRecordState(ServiceState state)
         {
+            // Production callbacks proceed directly to the synchronized recording below.
+        }
+
+        private synchronized void recordState(ServiceState state, long epoch)
+        {
+            lifecycleEvents.incrementAndGet();
+            if (epoch != restartEpoch)
+            {
+                return; // An older callback still counts as an event, but cannot satisfy the new clean's latches.
+            }
             if (state == ServiceState.STOPPED)
             {
                 seenStopped = true;
@@ -464,6 +482,7 @@ public final class LifecycleWaiter
          */
         public synchronized void rearm()
         {
+            restartEpoch++;
             seenStopped = false;
             stoppedLatch = new CountDownLatch(1);
             startedLatch = new CountDownLatch(1);
