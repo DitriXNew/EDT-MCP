@@ -19,10 +19,13 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
+import com.ditrix.edt.mcp.server.utils.DaemonThreads;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -289,9 +292,8 @@ public final class HostShutdownClient
             err.println("edt-mcp-shutdown: cannot reach the host of " + workspace + " over its IPC socket: " + message(e));
             return NOT_STOPPED;
         }
-        ScheduledExecutorService closer = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "edt-mcp-shutdown-timeout"); t.setDaemon(true); return t;
-        });
+        ScheduledExecutorService closer =
+            DaemonThreads.timer(DaemonThreads.named("edt-mcp-shutdown-timeout"), DaemonThreads.IDLE_THREAD_SECONDS);
         try (var socket = new JsonFrames.Socket(channel))
         {
             var awaitingDecision = new java.util.concurrent.atomic.AtomicBoolean(true);
@@ -302,15 +304,15 @@ public final class HostShutdownClient
             }, Math.max(0, decisionDeadline - System.nanoTime()), TimeUnit.NANOSECONDS);
             socket.connect(UnixDomainSocketAddress.of(endpoint.socket()));
             IpcHandshake.client(socket, endpoint);
-            socket.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
+            socket.write(JsonRpcResponse.request(1, McpConstants.METHOD_INITIALIZE, new JsonObject()));
             String reply = socket.read();
             if (!isInitializeSuccess(reply))
             {
                 err.println("edt-mcp-shutdown: the host rejected the MCP initialize; it was not asked to stop.");
                 return NOT_STOPPED;
             }
-            socket.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
-            socket.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/host_shutdown\"}");
+            socket.write(JsonRpcResponse.notification(McpConstants.METHOD_INITIALIZED, null));
+            socket.write(JsonRpcResponse.notification(McpConstants.METHOD_HOST_SHUTDOWN, null));
             // The first answer is the decision: accepted means the host is closing, refused means it
             // keeps running on purpose. Neither is a timeout, so neither has to wait one out.
             String decision = readDecision(socket);
@@ -418,7 +420,7 @@ public final class HostShutdownClient
         try
         {
             JsonObject object = JsonParser.parseString(frame).getAsJsonObject();
-            return object.has("method") ? object.get("method").getAsString() : null;
+            return object.has(McpKeys.METHOD) ? object.get(McpKeys.METHOD).getAsString() : null;
         }
         catch (RuntimeException e) { return null; }
     }
@@ -426,35 +428,28 @@ public final class HostShutdownClient
     static boolean isInitializeSuccess(String frame)
     {
         try { return frame != null && JsonParser.parseString(frame).isJsonObject()
-            && JsonParser.parseString(frame).getAsJsonObject().has("result"); }
+            && JsonParser.parseString(frame).getAsJsonObject().has(McpKeys.RESULT); }
         catch (RuntimeException e) { return false; }
+    }
+
+    /** The frame as a notification, read by the rule every transport reads one by; null for any other frame. */
+    private static JsonRpcRequest notificationOf(String frame)
+    {
+        JsonRpcRequest message = JsonRpcRequest.readValid(frame);
+        return message != null && message.isNotification() ? message : null;
     }
 
     static boolean isUnrelatedNotification(String frame)
     {
-        try
-        {
-            JsonObject object = JsonParser.parseString(frame).getAsJsonObject();
-            return object.has("jsonrpc") && "2.0".equals(object.get("jsonrpc").getAsString())
-                && object.has("method") && !object.has("id")
-                && !"notifications/host_shutdown_complete".equals(object.get("method").getAsString());
-        }
-        catch (RuntimeException e) { return false; }
+        JsonRpcRequest notification = notificationOf(frame);
+        return notification != null && !McpConstants.METHOD_HOST_SHUTDOWN_COMPLETE.equals(notification.getMethod());
     }
 
     static boolean isShutdownReceipt(String frame)
     {
-        try
-        {
-            JsonObject object = JsonParser.parseString(frame).getAsJsonObject();
-            var params = object.getAsJsonObject("params");
-            var success = params == null ? null : params.get("success");
-            return object.has("jsonrpc") && "2.0".equals(object.get("jsonrpc").getAsString())
-                && !object.has("id") && "notifications/host_shutdown_complete".equals(object.get("method").getAsString())
-                && success != null && success.isJsonPrimitive() && success.getAsJsonPrimitive().isBoolean()
-                && success.getAsBoolean();
-        }
-        catch (RuntimeException e) { return false; }
+        JsonRpcRequest notification = notificationOf(frame);
+        return notification != null && McpConstants.METHOD_HOST_SHUTDOWN_COMPLETE.equals(notification.getMethod())
+            && notification.getParams() != null && Boolean.TRUE.equals(notification.getParams().get("success"));
     }
 
     /**

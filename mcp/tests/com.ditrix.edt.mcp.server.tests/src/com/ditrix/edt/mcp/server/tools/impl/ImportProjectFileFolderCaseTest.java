@@ -230,7 +230,7 @@ public class ImportProjectFileFolderCaseTest extends ImportFolderCaseTestSupport
         }
 
         @Override
-        public void importProject(Path xmlDir, String projectName, String version, String base)
+        public void importProject(Path xmlDir, String projectName, Path location, String version, String base)
         {
             importedName = projectName;
             calls.incrementAndGet();

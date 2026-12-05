@@ -34,12 +34,19 @@ public class BootstrapPackagingTest extends StdioTestSupport
 
     private Execution runBootstrapInput(String input, String... args) throws Exception
     {
-        Path directory = temporary.newFolder().toPath(), runtime = directory.resolve("runtime.jar");
-        try (var resource = StdioBootstrap.class.getResourceAsStream("/bootstrap/edt-mcp-runtime.jar"))
-        { assertNotNull(resource); Files.copy(resource, runtime); }
+        Path directory = temporary.newFolder().toPath(), runtime = runtimeJar(directory);
         var command = new ArrayList<>(List.of(jdkBinary("java").toString(), "-cp", runtime.toString(),
             "com.ditrix.edt.mcp.server.ipc.StdioBootstrap"));
         command.addAll(List.of(args)); return executeInput(directory, input, command.toArray(String[]::new));
+    }
+
+    /** Copies the runtime jar the plugin ships into the directory, as {@code runtime.jar}. */
+    private static Path runtimeJar(Path directory) throws IOException
+    {
+        Path runtime = directory.resolve("runtime.jar");
+        try (var resource = StdioBootstrap.class.getResourceAsStream("/bootstrap/edt-mcp-runtime.jar"))
+        { assertNotNull(resource); Files.copy(resource, runtime); }
+        return runtime;
     }
 
     @Test public void missingInstallNamesTheOptionAndConfigurationFix() throws Exception
@@ -364,11 +371,11 @@ public class BootstrapPackagingTest extends StdioTestSupport
                 .redirectOutput(control.resolve("probe.stdout").toFile()).redirectError(control.resolve("probe.stderr").toFile());
             for (String variable : List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"))
             { builder.environment().remove(variable); }
-            process = builder.start();
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-            while (!Files.exists(control.resolve("paused")) && process.isAlive() && System.nanoTime() < deadline)
-            { Thread.sleep(10); }
-            if (!Files.exists(control.resolve("paused")))
+            Process started = builder.start();
+            process = started;
+            Path paused = control.resolve("paused");
+            if (!com.ditrix.edt.mcp.server.Poller.sees(() -> Files.exists(paused) || !started.isAlive(), 20_000)
+                || !Files.exists(control.resolve("paused")))
             {
                 close(); fail("Entry did not pause: " + Files.readString(control.resolve("probe.stderr")));
             }
@@ -502,35 +509,177 @@ public class BootstrapPackagingTest extends StdioTestSupport
 
     @Test public void embeddedJarContainsGeneratedSchemasAndNoPlatformClasses() throws Exception
     {
-        var saved = McpToolRegistry.getInstance().getAllTools();
-        try
+        BuiltInToolRegistrar.registerAll(McpToolRegistry.getInstance());
+        JsonObject generated = null;
+        try (var input = StdioBootstrap.class.getResourceAsStream("/bootstrap/edt-mcp-runtime.jar"))
         {
-            BuiltInToolRegistrar.registerAll(McpToolRegistry.getInstance());
-            JsonObject generated = null;
-            try (var input = StdioBootstrap.class.getResourceAsStream("/bootstrap/edt-mcp-runtime.jar"))
+            assertNotNull("The plugin must ship the bootstrap inside the bundle", input);
+            try (var jar = new java.util.jar.JarInputStream(input))
             {
-                assertNotNull("The plugin must ship the bootstrap inside the bundle", input);
-                try (var jar = new java.util.jar.JarInputStream(input))
+                java.util.jar.JarEntry entry;
+                while ((entry = jar.getNextJarEntry()) != null)
                 {
-                    java.util.jar.JarEntry entry;
-                    while ((entry = jar.getNextJarEntry()) != null)
+                    assertFalse(entry.getName(), entry.getName().startsWith("org/eclipse/"));
+                    assertFalse(entry.getName(), entry.getName().startsWith("org/osgi/"));
+                    if (entry.getName().equals("bootstrap-catalog.json"))
+                    { generated = JsonParser.parseString(new String(jar.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject(); }
+                    if (entry.getName().startsWith("com/ditrix/") && entry.getName().endsWith(".class"))
                     {
-                        assertFalse(entry.getName(), entry.getName().startsWith("org/eclipse/"));
-                        assertFalse(entry.getName(), entry.getName().startsWith("org/osgi/"));
-                        if (entry.getName().equals("bootstrap-catalog.json"))
-                        { generated = JsonParser.parseString(new String(jar.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject(); }
-                        if (entry.getName().startsWith("com/ditrix/") && entry.getName().endsWith(".class"))
-                        {
-                            byte[] bytes = jar.readAllBytes();
-                            assertEquals("Bootstrap classes must target Java 17", 61, ((bytes[6] & 255) << 8) | (bytes[7] & 255));
-                        }
+                        byte[] bytes = jar.readAllBytes();
+                        assertEquals("Bootstrap classes must target Java 17", 61, ((bytes[6] & 255) << 8) | (bytes[7] & 255));
                     }
                 }
             }
-            assertNotNull(generated);
-            assertEquals(GsonProvider.get().toJsonTree(McpProtocolHandler.toolCatalog(
-                McpToolRegistry.getInstance().getAllTools(), ClientCapabilities.ABSENT)), generated.get("tools"));
         }
-        finally { McpToolRegistry.getInstance().replaceAll(saved); }
+        assertNotNull(generated);
+        assertEquals(GsonProvider.get().toJsonTree(McpProtocolHandler.toolCatalog(
+            McpToolRegistry.getInstance().getAllTools(), ClientCapabilities.ABSENT)), generated.get("tools"));
+    }
+
+    @Test public void everyClassTheRuntimeJarsOwnClassesNameIsInsideItOrInTheJdk() throws Exception
+    {
+        // A class the bridge names only in a branch no test drives - forward, receive, the attach - would fail with
+        // NoClassDefFoundError in use. So the constant pools are read instead: every class they name must be in
+        // the jar or in the JDK.
+        Path runtime = runtimeJar(temporary.newFolder().toPath());
+        Set<String> inJar = new HashSet<>();
+        Map<String, byte[]> own = new TreeMap<>();
+        try (var jar = new JarFile(runtime.toFile()))
+        {
+            for (var entries = jar.entries(); entries.hasMoreElements();)
+            {
+                var entry = entries.nextElement();
+                if (!entry.getName().endsWith(".class")) { continue; }
+                String name = entry.getName().substring(0, entry.getName().length() - ".class".length());
+                inJar.add(name);
+                if (name.startsWith("com/ditrix/")) { try (var input = jar.getInputStream(entry)) { own.put(name, input.readAllBytes()); } }
+            }
+        }
+        assertTrue(own.keySet().toString(), own.containsKey("com/ditrix/edt/mcp/server/ipc/StdioBootstrap"));
+        List<String> missing = new ArrayList<>();
+        for (var entry : own.entrySet())
+        {
+            for (String named : namedClasses(entry.getValue()))
+            {
+                if (inJar.contains(named)) { continue; }
+                try { Class.forName(named.replace('/', '.'), false, ClassLoader.getPlatformClassLoader()); }
+                catch (ClassNotFoundException e) { missing.add(entry.getKey() + " -> " + named); }
+            }
+        }
+        assertEquals("classes the runtime jar's own classes name but cannot load from it", List.of(), missing);
+    }
+
+    /**
+     * The classes a class file uses through its constant pool: the owners of the fields and methods it reaches,
+     * its supertypes, and every type in a descriptor. A class entry nothing refers to is left out: the Eclipse
+     * compiler keeps one for the owner of each constant it inlines, and the JVM never resolves it.
+     */
+    private static Set<String> namedClasses(byte[] classFile) throws IOException
+    {
+        var input = new DataInputStream(new ByteArrayInputStream(classFile));
+        input.skipBytes(8);
+        int count = input.readUnsignedShort();
+        String[] text = new String[count];
+        int[] classNames = new int[count];
+        List<Integer> used = new ArrayList<>(), descriptors = new ArrayList<>();
+        for (int index = 1; index < count; index++)
+        {
+            int tag = input.readUnsignedByte();
+            switch (tag)
+            {
+                case 1 -> text[index] = input.readUTF();
+                case 7 -> classNames[index] = input.readUnsignedShort();
+                case 9, 10, 11 -> { used.add(input.readUnsignedShort()); input.readUnsignedShort(); }
+                case 12 -> { input.readUnsignedShort(); descriptors.add(input.readUnsignedShort()); }
+                case 16 -> descriptors.add(input.readUnsignedShort());
+                case 8, 19, 20 -> input.readUnsignedShort();
+                case 15 -> { input.readUnsignedByte(); input.readUnsignedShort(); }
+                case 3, 4, 17, 18 -> input.readInt();
+                case 5, 6 -> { input.readLong(); index++; }
+                default -> throw new IOException("Unknown constant pool tag " + tag);
+            }
+        }
+        input.readUnsignedShort();
+        input.readUnsignedShort();
+        used.add(input.readUnsignedShort());
+        for (int interfaces = input.readUnsignedShort(); interfaces > 0; interfaces--) { used.add(input.readUnsignedShort()); }
+        // The descriptors of the class's own fields, then of its methods.
+        for (int kind = 0; kind < 2; kind++)
+        {
+            for (int members = input.readUnsignedShort(); members > 0; members--)
+            {
+                input.readUnsignedShort(); input.readUnsignedShort();
+                descriptors.add(input.readUnsignedShort());
+                for (int attributes = input.readUnsignedShort(); attributes > 0; attributes--)
+                {
+                    input.readUnsignedShort();
+                    input.skipBytes(input.readInt());
+                }
+            }
+        }
+        Set<String> names = new TreeSet<>();
+        Pattern type = Pattern.compile("L([^;<]+);");
+        for (int index : used)
+        {
+            String name = index == 0 ? null : text[classNames[index]];
+            if (name == null) { continue; }
+            if (!name.startsWith("[")) { names.add(name); continue; }
+            for (var match = type.matcher(name); match.find();) { names.add(match.group(1)); }
+        }
+        for (int index : descriptors)
+        {
+            for (var match = type.matcher(text[index]); match.find();) { names.add(match.group(1)); }
+        }
+        return names;
+    }
+
+    @Test public void runtimeJarAloneResolvesTheProtocolClassesTheBridgeUses() throws Exception
+    {
+        Path runtime = runtimeJar(temporary.newFolder().toPath());
+        // The bridge runs from this jar with nothing else on its class path: a class it names must be inside,
+        // together with everything that class needs.
+        try (var loader = new java.net.URLClassLoader(new java.net.URL[] { runtime.toUri().toURL() },
+            ClassLoader.getPlatformClassLoader()))
+        {
+            Class<?> ids = Class.forName("com.ditrix.edt.mcp.server.protocol.WireIds", true, loader);
+            assertSame("loaded from the jar, not from the test's class path", loader, ids.getClassLoader());
+            assertEquals("n:7", ids.getMethod("key", Object.class).invoke(null, 7L));
+            Class<?> results = Class.forName("com.ditrix.edt.mcp.server.protocol.ToolResult", true, loader);
+            Object refusal = results.getMethod("error", String.class).invoke(null, "refused");
+            assertTrue(String.valueOf(results.getMethod("toJson").invoke(refusal)).contains("refused"));
+
+            // The bridge itself, driven the way its reader drives it: the refusal of a tool call goes through
+            // the shared result builder, and a cancellation is recognised by a name that lives in a class the
+            // jar does not carry - it must have been compiled in, not looked up.
+            Class<?> bridge = Class.forName("com.ditrix.edt.mcp.server.ipc.StdioBootstrap", true, loader);
+            Object noId = Class.forName("com.google.gson.JsonNull", true, loader).getField("INSTANCE").get(null);
+            String refused = (String)Class.forName("com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse", true, loader)
+                .getMethod("toolRefusal", Object.class, String.class).invoke(null, noId, "refused");
+            assertEquals("{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"refused\"}],"
+                + "\"isError\":true}}", refused);
+            Class<?> registries = Class.forName("com.ditrix.edt.mcp.server.ipc.StdioBootstrap$RegistryProvider", true, loader);
+            Class<?> starter = Class.forName("com.ditrix.edt.mcp.server.ipc.StartupCoordinator$Starter", true, loader);
+            java.lang.reflect.InvocationHandler unused = (proxy, method, arguments) -> {
+                throw new IllegalStateException("no EDT in this test");
+            };
+            Object catalog = Class.forName("com.google.gson.JsonParser", true, loader)
+                .getMethod("parseString", String.class)
+                .invoke(null, "{\"versions\":[],\"initialize\":{},\"tools\":{\"tools\":[]}}");
+            var written = new ByteArrayOutputStream();
+            Object instance = bridge.getConstructor(registries, starter, OutputStream.class,
+                Class.forName("com.google.gson.JsonObject", true, loader)).newInstance(
+                    java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[] { registries }, unused),
+                    java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[] { starter }, unused), written, catalog);
+            var accept = bridge.getMethod("accept", String.class);
+            accept.invoke(instance, com.ditrix.edt.mcp.server.TestFrames.cancellation("7"));
+            accept.invoke(instance, com.ditrix.edt.mcp.server.TestFrames.ping("8"));
+            // The cold tool list asks the client's capabilities, through the class the server itself uses.
+            accept.invoke(instance, com.ditrix.edt.mcp.server.TestFrames.initialize("1"));
+            accept.invoke(instance, com.ditrix.edt.mcp.server.TestFrames.initialized());
+            accept.invoke(instance, com.ditrix.edt.mcp.server.TestFrames.toolsList("3"));
+            assertTrue(written.toString(StandardCharsets.UTF_8), written.toString(StandardCharsets.UTF_8).contains("\"id\":3,\"result\""));
+            assertTrue(written.toString(StandardCharsets.UTF_8), written.toString(StandardCharsets.UTF_8).contains("\"id\":8"));
+            bridge.getMethod("close").invoke(instance);
+        }
     }
 }

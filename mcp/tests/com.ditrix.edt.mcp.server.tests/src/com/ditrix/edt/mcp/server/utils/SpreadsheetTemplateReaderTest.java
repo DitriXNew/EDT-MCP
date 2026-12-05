@@ -51,12 +51,13 @@ public class SpreadsheetTemplateReaderTest
         JsonObject literal = at(first, "cells", 0);
         assertEquals("text", literal.get("type").getAsString());
         assertEquals("<LooksLikeParameter>", literal.get("text").getAsString());
-        JsonObject param = at(first, "cells", 1);
+        assertTrue(at(first, "cells", 1).has("valueAnchor")); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject param = at(SpreadsheetTemplateReader.read(doc, "Header", 3, 2), "cells", 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("parameter", param.get("type").getAsString());
         assertEquals("ДолжностьРуководителя", param.get("parameter").getAsString());
         assertEquals(3, at(first, "merges", 0).get("toCol").getAsInt());
         assertEquals(2, first.get("nextOffset").getAsInt());
-        JsonObject last = SpreadsheetTemplateReader.read(doc, "Header", 2, 2);
+        JsonObject last = SpreadsheetTemplateReader.read(doc, "Header", 8, 2); //$NON-NLS-1$
         assertEquals(1, last.getAsJsonArray("cells").size());
         assertEquals("template", at(last, "cells", 0).get("type").getAsString());
         assertEquals("Номер [НомерДокумента]", at(last, "cells", 0).get("text").getAsString());

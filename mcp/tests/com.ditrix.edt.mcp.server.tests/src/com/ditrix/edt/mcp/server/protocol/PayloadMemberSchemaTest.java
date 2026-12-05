@@ -110,7 +110,8 @@ public class PayloadMemberSchemaTest
             "cells", "merges", "areas", "columnWidths", "rowHeights", "unmerges", "removeAreas", "renameAreas"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
             Set.of(), true);
         JsonObject cells = items(member(template, "cells")); //$NON-NLS-1$
-        assertMembers(cells, Set.of("row", "col", "replace", "text", "parameter", "bold", "fontSize", "hAlign", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
+        assertMembers(cells, Set.of("row", "col", "replace", "containsValue", "protection", "valueType", "format", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+            "text", "parameter", "bold", "fontSize", "hAlign", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
             "vAlign", "wrap", "textOrientation", "autoIndent", "autoMarkIncomplete", "borders", "borderColor", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
             "backColor", "textColor"), Set.of("row", "col"), false); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         for (String lenient : List.of("bold", "autoMarkIncomplete", "borders", "borderColor", "backColor", "textColor")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
@@ -136,6 +137,69 @@ public class PayloadMemberSchemaTest
         assertEquals("string", items(member(template, "removeAreas")).get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertMembers(items(member(template, "renameAreas")), Set.of("name", "newName"), Set.of("name", "newName"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
             true);
+    }
+
+    @Test
+    public void cellValueMembersKeepTheirOrderTypesAndDocumentedPatchSemantics()
+    {
+        JsonObject template = param("template_content", "template"); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject cells = items(member(template, "cells")); //$NON-NLS-1$
+        assertEquals(List.of("row", "col", "replace", "containsValue", "protection", "valueType", "format", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+            "text", "parameter", "bold", "fontSize", "hAlign", "vAlign", "wrap", "textOrientation", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
+            "autoIndent", "autoMarkIncomplete", "borders", "borderColor", "backColor", "textColor"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            List.copyOf(cells.getAsJsonObject("properties").keySet())); //$NON-NLS-1$
+        for (String key : List.of("containsValue", "protection")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            assertEquals(JsonParser.parseString("[\"boolean\",\"null\"]"), member(cells, key).get("type")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        assertEquals(JsonParser.parseString("[\"object\",\"null\"]"), member(cells, "valueType").get("type")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(JsonParser.parseString("[\"string\",\"object\",\"null\"]"), member(cells, "format").get("type")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+        String description = template.get("description").getAsString(); //$NON-NLS-1$
+        assertTrue(description, description.contains("containsValue? / protection? (boolean), valueType? " //$NON-NLS-1$
+            + "({types:[{kind:'Number', precision:15, scale:2, nonNegative:false}]}), " //$NON-NLS-1$
+            + "format? (string or language-code map)")); //$NON-NLS-1$
+        assertTrue(description, description.contains("Omitted or null cell keys keep their values; replace:true " //$NON-NLS-1$
+            + "resets them")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void cellValueMembersAcceptFalseNullAndLocalizedFormats()
+    {
+        // Keep explicit nulls in JSON text rather than serializing a Map that omits null values.
+        String payload = """
+            {"cells":[{"row":0,"col":0,"containsValue":false,"protection":false,
+            "valueType":{"types":[{"kind":"Number","precision":15,"scale":0,"nonNegative":false}]},
+            "format":{"en":"NFD=2","ru":"NFD=0"}},{"row":1,"col":0,"containsValue":true,"protection":true,
+            "format":""},{"row":2,"col":0,"containsValue":null,"protection":null,"valueType":null,"format":null}]}
+            """;
+        assertNull(ToolArgumentValidator.validate("template_content", tool("template_content").getInputSchema(), //$NON-NLS-1$ //$NON-NLS-2$
+            Map.of("template", payload))); //$NON-NLS-1$
+    }
+
+    @Test
+    public void cellValueMembersRefuseWrongShapesAndTemplateLevelPlacement()
+    {
+        for (String key : List.of("containsValue", "protection")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            for (String value : List.of("1", "\"yes\"")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                assertRefused("template_content", //$NON-NLS-1$
+                    "{\"template\":{\"cells\":[{\"row\":0,\"col\":0,\"" + key + "\":" + value + "}]}}", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    "template.cells[0]." + key + " must be true or false"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+        for (String key : List.of("containsValue", "protection", "valueType", "format")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            assertRefused("template_content", "{\"template\":{\"" + key + "\":true}}", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "template." + key + " is not a known key"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        assertRefused("template_content", //$NON-NLS-1$
+            "{\"template\":{\"cells\":[{\"row\":0,\"col\":0,\"valueType\":\"Number\"}]}}", //$NON-NLS-1$
+            "template.cells[0].valueType must be an object"); //$NON-NLS-1$
+        assertRefused("template_content", //$NON-NLS-1$
+            "{\"template\":{\"cells\":[{\"row\":0,\"col\":0,\"format\":[]}]}}", //$NON-NLS-1$
+            "template.cells[0].format must be a string"); //$NON-NLS-1$
     }
 
     @Test

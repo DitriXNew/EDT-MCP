@@ -6,12 +6,12 @@
 
 package com.ditrix.edt.mcp.proxy;
 
+import static com.ditrix.edt.mcp.proxy.McpTestClient.errorText;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.isToolError;
+import static com.ditrix.edt.mcp.proxy.McpTestClient.projectArgs;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.PROJECT_A;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.PROJECT_B;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.TOOL_ECHO_PORT;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.errorText;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.isToolError;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.projectArgs;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.reserveFreePorts;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.stopQuietly;
 import static org.junit.Assert.assertFalse;
@@ -25,7 +25,6 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.Timeout;
 
-import com.ditrix.edt.mcp.proxy.ProxyRoutingIT.McpTestClient;
 import com.ditrix.edt.mcp.proxy.ProxyRoutingIT.ProxyFixture;
 import com.google.gson.JsonObject;
 
@@ -130,7 +129,7 @@ public class HotplugFailoverIT
         assertTrue("a call to a stopped backend must be an error: " + fail, //$NON-NLS-1$
             isToolError(fail) || fail.has("error")); //$NON-NLS-1$
         String failText = errorText(fail);
-        boolean mentionsStopped = failText.contains(":" + ports[0] + " stopped responding"); //$NON-NLS-1$ //$NON-NLS-2$
+        boolean mentionsStopped = failText.contains(Backend.label(ports[0]) + McpProxyHandler.STOPPED_RESPONDING); //$NON-NLS-1$ //$NON-NLS-2$
         boolean mentionsNoInstance =
             failText.contains("No running EDT instance serves project '" + PROJECT_A + "'"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the error must mention the dead backend :" + ports[0] //$NON-NLS-1$

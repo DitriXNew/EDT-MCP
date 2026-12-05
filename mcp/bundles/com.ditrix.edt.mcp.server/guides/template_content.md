@@ -4,6 +4,14 @@
 - `read`: inspect one SpreadsheetDocument without changing it. Supply `projectName` and `fqn`.
 - `modify`: edit an existing SpreadsheetDocument or TextDocument. Supply `projectName`, `fqn` and the `template` object. Use the English or Russian type/kind tokens and the programmatic object name, not its synonym. The former `modify_metadata` singular `template` payload now belongs here.
 
+Form spreadsheets use `CommonForm.F.Attribute.A` or `<Type>.<Owner>.Form.F.Attribute.A`.
+The top-level attribute must have the single `SpreadsheetDocument` type. Create it without a type,
+then select it with `modify_metadata` properties `valueType:{types:[{kind:'SpreadsheetDocument'}]}`.
+Reads leave missing SpreadsheetData empty; writes attach and export
+`Forms/F/Attributes/A/ExtInfo/SpreadsheetData.mxlx` through BM. Local attributes in own or adopted
+extension forms work; editing inherited attributes is refused (create a local attribute instead).
+Unresolved resources are refused, never overwritten. Screenshot tools still address templates only.
+
 Create and delete the template object with `create_metadata` and `delete_metadata`; rename it with `rename_metadata_object`. Edit its content here. Binary, graphical and DCS content are not supported by this tool; use `dcs` for data composition schemas. Vendor locks and extension restrictions still apply.
 
 ## Reading a spreadsheet template
@@ -22,32 +30,56 @@ All indexes are 0-based, and range bounds are inclusive:
   `template`). A cell may have `text` or `parameter`, and independently `detailParameter` (drill-down)
   and `pictureParameter`. Cells carrying only a detail or picture parameter are included.
   `template` means stored mixed template text, not parsed or evaluated parameters. Text carries the
-  selected `language` (current, default, neutral `#`, then first nonempty translation). Formatting-only
-  cells and non-text typed values are not enumerated.
+  selected `language` (current, default, neutral `#`, then first nonempty translation).
+  Empty cells with value settings are included. Each returned cell has effective `containsValue`,
+  `valueType`, `format` (language-code map of dataFormat strings), and `protection`, combining document,
+  column, row and cell settings. `valueOverrides` describes explicit settings on the value cell
+  (the anchor for a covered coordinate). Rectangle merges use the top-left value settings; covered cells
+  include `valueAnchor:{row,col}`.
+  Runtime values and unrelated formatting-only cells are not enumerated.
 - `merges`: stored rectangle/row/column merge declarations with the same bounds as areas, not a
   computed rendering of inherited merges or unmerge overrides.
 - `drawings`: top-level `id`, model `type`, `name` where defined, and bounding cell `anchor` where
   both positions exist. `detailParameter` is included when present; text drawings with PARAMETER fill
   can also have `parameter`. Image bytes, object contents, and anchor offsets are not returned.
 
+A rectangular `areaName` enumerates every coordinate, including missing cells, in row order without
+materializing them. Rectangles over 2,147,483,647 cells or coordinates are refused; use smaller areas.
+Whole-row/column areas enumerate only stored cells with content or value settings.
 A filter narrows cells to the area and returns intersecting merges/drawings with their original bounds.
 Use `limit` (default 100, maximum 200) and `offset` (default 0) applied to **each** collection after
 filtering. Use the returned `nextOffset` unchanged until it is absent; a shorter collection may
 already be empty. A page can contain fewer items than requested to keep both JSON and text-only
-clients below the response size limit. Pages are in model order; read them while the template is unchanged.
+clients below the response size limit. Unfiltered pages are in model order; read them while the template is unchanged.
 The tool remains disabled in read-only presets because it also has a write method.
 Truncated strings are marked with `<key>Truncated:true`: the limit is 2048 UTF-16 units, or 1024
 for detail/picture parameters and drawing parameter names. The read never creates a missing content
-resource or exports a write.
+resource or exports a write. Format maps have a 4096-character JSON budget (`formatTruncated:true`);
+existing types beyond four alternatives or 256-character names carry `valueType.truncated:true`.
+These bounds keep the page cursor progressing even on large legacy payloads.
 
 ## Authoring a spreadsheet template
 First create a **SpreadsheetDocument** (the default template type) with `create_metadata`: `CommonTemplate.<Name>` (shared) or `<Type>.<Owner>.Template.<Name>` (owned). Writes use a BM transaction and force-export `.mxlx` before a persisted success; no `clean_project` is needed. Visually verify with `get_template_screenshot`.
 
 The `template` object takes any of these arrays (all optional; an omitted array leaves that aspect untouched; indices are 0-based, ranges inclusive):
-- `cells` - `[{row, col, replace?, text?, parameter?, bold?, fontSize?, hAlign?, vAlign?, wrap?, textOrientation?, autoIndent?, autoMarkIncomplete?, borders?, borderColor?, backColor?, textColor?}]`; `row`, `col` required:
+- `cells`: coordinates `row`, `col` are required (0-based). Optional keys:
+  `replace`, `text`, `parameter`, `bold`, `fontSize`, `hAlign`, `vAlign`, `wrap`, `textOrientation`,
+  `autoIndent`, `autoMarkIncomplete`, `borders`, `borderColor`, `backColor`, `textColor`,
+  `containsValue`, `valueType`, `format`, `protection`.
   - `text` - static text (or the text of an existing mixed template cell; a patch keeps its fill kind). The neutral value and the project's language-code values are stored so both EDT and 1C can display the text. For extensions this includes base languages.
   - A text patch updates the active sheet language (or the project default), fills missing languages and refreshes copies of the previous neutral value; other translations are kept. `replace:true` resets them.
   - `parameter` - a print-time PARAMETER name filled by BSL (`ОбластьМакета.Параметры.<Name>`). A cell holds text or a parameter, not both.
+  - `containsValue` and `protection` are independent strict booleans; explicit `false` overrides inheritance.
+  - `valueType` uses `{types:[{kind:'Number',precision:15,scale:2,nonNegative:false}]}`. Supported cell
+    types (English/Russian): Number/Число (`precision` 1..38, `scale` 0..precision, `nonNegative`),
+    String/Строка (`length` 0..1024, `fixed`), Date/Дата (`fractions`: DateTime/Date/Time), Boolean/Булево.
+    Up to four primitive alternatives are supported. Runtime/reference types are refused; setting a type
+    does not toggle `containsValue`. Qualifiers use the shared metadata type builder.
+  - `format` is dataFormat, not editFormat: a string sets the active/default project language (neutral `#`
+    when none is configured); a language-code map patches only named translations (up to 8, each up to
+    2048 characters). Codes must be configured or `#`. Other translations are kept; `""` writes an explicit
+    empty format. Null/omission preserves all four properties; `replace:true` resets them with the format.
+    Shared formats and contained types/LocalStrings are copied before editing, preserving neighboring cells.
   - `bold` (`false` disables), `fontSize` (points, positive), `hAlign` `Left` / `Center` / `Right` / `Auto` / `Width`, `vAlign` `Top` / `Center` / `Bottom`.
   - `wrap` - `true` word-wraps; `false` unsets placement (inherits); also `Auto` / `Cut` / `Block` / `Wrap`.
   - `textOrientation` - rotation in **tenths of a degree**, `0..3600`, unscaled (`900` = 90 degrees; EDT's editor shows degrees). `autoIndent` `0..100` (greyed out while rotated). `autoMarkIncomplete` - `true` marks the cell incomplete while empty.

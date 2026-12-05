@@ -905,4 +905,36 @@ public class GetMethodCallHierarchyToolTest
 
         assertEquals("No callers found.", GetMethodCallHierarchyTool.emptyTransitiveCallersLine(true)); //$NON-NLS-1$
     }
+    @Test
+    public void testPartialResultCatchPropagatesStacklessFailureOnlyWithProjectEvidence() throws Exception
+    {
+        var pluginField = com.ditrix.edt.mcp.server.Activator.class.getDeclaredField("plugin"); //$NON-NLS-1$
+        pluginField.setAccessible(true);
+        Object savedPlugin = pluginField.get(null);
+        try (var journal = new com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence())
+        {
+            var activator = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.Activator.class);
+            org.mockito.Mockito.when(activator.getProjectRestartEvidence()).thenReturn(journal);
+            pluginField.set(null, activator);
+            var context = com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.context("Base"); //$NON-NLS-1$
+            journal.record(context, com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
+            NullPointerException failure = new NullPointerException();
+            failure.setStackTrace(new StackTraceElement[0]);
+            try
+            {
+                GetMethodCallHierarchyTool.rethrowIfContextRestart(failure, "Base"); //$NON-NLS-1$
+                org.junit.Assert.fail("must reach the dispatcher instead of a partial result"); //$NON-NLS-1$
+            }
+            catch (NullPointerException thrown)
+            {
+                org.junit.Assert.assertSame(failure, thrown);
+            }
+            GetMethodCallHierarchyTool.rethrowIfContextRestart(failure, "Other"); //$NON-NLS-1$
+            GetMethodCallHierarchyTool.rethrowIfContextRestart(new NullPointerException(), "Base"); //$NON-NLS-1$
+        }
+        finally
+        {
+            pluginField.set(null, savedPlugin);
+        }
+    }
 }

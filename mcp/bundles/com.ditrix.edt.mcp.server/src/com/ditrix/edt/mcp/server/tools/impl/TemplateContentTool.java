@@ -38,6 +38,8 @@ import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.SpreadsheetTemplateReader;
+import com.ditrix.edt.mcp.server.utils.SpreadsheetContentTarget;
+import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.SpreadsheetTemplateWriter;
 import com.ditrix.edt.mcp.server.utils.TemplateContentSupport;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
@@ -46,7 +48,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-/** Reads spreadsheet content or edits the content of an existing metadata template. */
+/** Reads or edits spreadsheet content in templates and form attributes, or edits text templates. */
 public class TemplateContentTool extends AbstractMetadataWriteTool
 {
     public static final String NAME = "template_content";
@@ -80,6 +82,10 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         + "\"overwrite\":{\"type\":\"boolean\"}," //$NON-NLS-1$
         + "\"cells\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{" //$NON-NLS-1$
         + "\"row\":" + INDEX_SCHEMA + ",\"col\":" + INDEX_SCHEMA + ",\"replace\":{\"type\":\"boolean\"}," //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        + "\"containsValue\":{\"type\":[\"boolean\",\"null\"]}," //$NON-NLS-1$
+        + "\"protection\":{\"type\":[\"boolean\",\"null\"]}," //$NON-NLS-1$
+        + "\"valueType\":{\"type\":[\"object\",\"null\"]}," //$NON-NLS-1$
+        + "\"format\":{\"type\":[\"string\",\"object\",\"null\"]}," //$NON-NLS-1$
         + "\"text\":{\"type\":\"string\"},\"parameter\":{\"type\":\"string\"},\"bold\":{}," //$NON-NLS-1$
         + "\"fontSize\":{\"type\":\"integer\",\"minimum\":1}," //$NON-NLS-1$
         + "\"hAlign\":{\"type\":\"string\",\"enum\":[\"Auto\",\"Left\",\"Right\",\"Center\",\"Width\"]}," //$NON-NLS-1$
@@ -123,7 +129,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
     @Override
     public String getDescription()
     {
-        return "Read a SpreadsheetDocument template's areas, cells, parameters, merges and drawings, "
+        return "Read a SpreadsheetDocument template or form attribute's areas, cells, values, merges and drawings, " //$NON-NLS-1$
             + "or edit spreadsheet or text template content. Use method='read', 'modify' or 'help'. "
             + "Use metadata tools for the template object itself. "
             + "Full parameters and examples: call get_tool_guide('template_content').";
@@ -133,10 +139,11 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
     public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
-            .enumProperty(KEY_METHOD, "help: show usage; modify: edit an existing template; read: inspect one spreadsheet template.",
+            .enumProperty(KEY_METHOD, "help: usage; modify: edit content; read: inspect spreadsheet content.", //$NON-NLS-1$
                 true, HELP, MODIFY, READ)
             .stringProperty(McpKeys.PROJECT_NAME, "Required for read and modify: EDT project name.")
-            .stringProperty(KEY_FQN, "Required for read and modify: CommonTemplate.Name or Type.Owner.Template.Name.")
+            .stringProperty(KEY_FQN, "Required: CommonTemplate.Name, Type.Owner.Template.Name, or form Attribute FQN " //$NON-NLS-1$
+                + "(CommonForm.F.Attribute.A / Type.Owner.Form.F.Attribute.A).") //$NON-NLS-1$
             .stringProperty(KEY_AREA_NAME, "Read only: named cell area (case-insensitive).")
             .property(KEY_OFFSET, "Read only: per-collection offset (default 0).",
                 "{\"type\":\"integer\",\"minimum\":0,\"maximum\":" + Integer.MAX_VALUE + "}")
@@ -152,6 +159,8 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
                 + "0-based, required), replace?, text? | parameter?, bold?, fontSize?, hAlign? " //$NON-NLS-1$
                 + "(Left/Center/Right/Auto/Width), vAlign? (Top/Center/Bottom), wrap?, textOrientation? " //$NON-NLS-1$
                 + "(TENTHS of a degree: 90 degrees = 900), autoIndent? (0..100), autoMarkIncomplete?, " //$NON-NLS-1$
+                + "containsValue? / protection? (boolean), valueType? ({types:[{kind:'Number', precision:15, " //$NON-NLS-1$
+                + "scale:2, nonNegative:false}]}), format? (string or language-code map), " //$NON-NLS-1$
                 + "borders? ('Solid' or {style, width? 1..3}, or {left?, top?, right?, bottom?} of those), " //$NON-NLS-1$
                 + "borderColor? / backColor? / textColor? ({red, green, blue}, 'Web.Red', 'Style.<Name>', " //$NON-NLS-1$
                 + "'auto')}]; merges [{fromRow, " //$NON-NLS-1$
@@ -176,7 +185,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
             .stringProperty("error", "Actionable refusal on failure.")
             .enumProperty(KEY_METHOD, "Requested operation.", HELP, MODIFY, READ)
             .stringProperty(HELP, "Markdown usage guide for method='help'.")
-            .stringProperty(KEY_FQN, "Canonical FQN of the addressed template.")
+            .stringProperty(KEY_FQN, "Canonical FQN of the addressed template or form attribute.") //$NON-NLS-1$
             .stringProperty(McpKeys.ACTION, "'modified' after a write.")
             .objectProperty(KEY_TEMPLATE, "For read: paged areas, cells, merges and drawings. For a template content change: the applied counts object " //$NON-NLS-1$
                 + "{cells, merges, areas, columnWidths, rowHeights, unmerges, removedAreas, renamedAreas}, or " //$NON-NLS-1$
@@ -331,6 +340,10 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String normFqn = MetadataTypeUtils.normalizeFqn(JsonUtils.extractStringArgument(params, KEY_FQN));
+        if (FormElementWriter.parse(normFqn) != null)
+        {
+            return formSpreadsheetContent(projectName, normFqn, params);
+        }
         if (READ.equals(JsonUtils.extractStringArgument(params, KEY_METHOD)))
         {
             // Resolve only the identity in the read transaction; no vendor write-intent check.
@@ -354,6 +367,81 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         TemplateWriteContext plan = readPreparation(ctx.project,
             () -> prepareTemplateWrite(ctx, normFqn, templateSpec));
         return modifyTemplateContent(ctx, plan, templateSpec);
+    }
+
+    private String formSpreadsheetContent(String projectName, String fqn, Map<String, String> params)
+    {
+        boolean read = READ.equals(JsonUtils.extractStringArgument(params, KEY_METHOD));
+        ProjectContext ctx = read ? resolveProjectAndScope(projectName) : resolveProjectAndScope(projectName, fqn);
+        if (ctx.hasError()) return ctx.error;
+        try
+        {
+            var target = readPreparation(ctx.project,
+                () -> SpreadsheetContentTarget.resolve(preparationScope(ctx), fqn));
+            IBmModelManager manager = Activator.getDefault().getBmModelManager();
+            if (manager == null) return ToolResult.error(ERR_NO_BM_MANAGER).toJson();
+            IBmModel model = BmModelResolver.resolve(ctx.project, manager).getModel();
+            if (model == null) return ToolResult.error(ERR_NO_BM_MODEL + projectName).toJson();
+            IDtProjectManager projects = Activator.getDefault().getDtProjectManager();
+            IDtProject project = projects == null ? null : projects.getDtProject(ctx.project);
+            ITopObjectFqnGenerator names = Activator.getDefault().getTopObjectFqnGenerator();
+            if (read)
+            {
+                return readFormSpreadsheetContent(model, target, params, project, names);
+            }
+            Version version = com.ditrix.edt.mcp.server.utils.ProjectContext.platformVersion(ctx.project);
+            List<String> languages = TemplateContentSupport.spreadsheetLanguageCodes(
+                Activator.getDefault().getV8ProjectManager(), ctx.project);
+            JsonObject spec = parseTemplateSpec(params.get(KEY_TEMPLATE));
+            List<String> exports = new ArrayList<>();
+            var applied = BmTransactions.write(model, "Modify form spreadsheet", (tx, monitor) -> { //$NON-NLS-1$
+                MdObject form = SpreadsheetContentTarget.formInTransaction(tx, target);
+                var scope = transactionScope(ctx, tx);
+                String refusal = vendorSupportRefusal(form, scope, target.member().formPath, fqn, "changed"); //$NON-NLS-1$
+                EObject owner = form.eContainer();
+                if (refusal == null && owner instanceof MdObject && !(owner instanceof Configuration))
+                    refusal = vendorSupportRefusal(owner, scope, target.member().formPath, fqn, "changed"); //$NON-NLS-1$
+                if (refusal != null) throw new TemplateWriteException(refusal);
+                EObject content = SpreadsheetContentTarget.contentForm(form, fqn);
+                var info = SpreadsheetContentTarget.attribute(content, target, true);
+                exports.add(SpreadsheetContentTarget.exportFqn(content, fqn));
+                var spreadsheet = SpreadsheetContentTarget.create(info, tx, project, names, fqn);
+                exports.add(spreadsheet.exportFqn());
+                var result = SpreadsheetTemplateWriter.apply(spreadsheet.document(), spec, version,
+                    SpreadsheetTemplateWriter.projectColors(scope.isExternalObjects() ? null
+                        : () -> (Configuration)tx.getTopObjectByFqn("Configuration"), version), languages); //$NON-NLS-1$
+                if (result.hasError()) throw new TemplateWriteException(result.error);
+                return result;
+            });
+            WriteScope.recordWrite(ctx.project);
+            boolean persisted = BmTransactions.forceExportToDisk(ctx.project, exports);
+            return buildTemplateResult(target.fqn(), applied, persisted);
+        }
+        catch (TemplateWriteException error)
+        {
+            return error.getErrorJson();
+        }
+        catch (Exception error)
+        {
+            Refusals.log("Cannot access form spreadsheet", error); //$NON-NLS-1$
+            return ToolResult.error("Cannot access spreadsheet '" + fqn + "': " + unwrapCauseMessage(error)).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    static String readFormSpreadsheetContent(IBmModel model, SpreadsheetContentTarget.Identity target,
+        Map<String, String> params, IDtProject project, ITopObjectFqnGenerator names)
+    {
+        String fqn = target.fqn();
+        return BmTransactions.executeAndRollback(model, "Inspect form spreadsheet", (tx, monitor) -> { //$NON-NLS-1$
+            MdObject form = SpreadsheetContentTarget.formInTransaction(tx, target);
+            EObject content = SpreadsheetContentTarget.contentForm(form, fqn);
+            var info = SpreadsheetContentTarget.attribute(content, target, false);
+            var document = SpreadsheetContentTarget.document(info, tx, project, names, fqn);
+            JsonObject data = SpreadsheetTemplateReader.read(document,
+                JsonUtils.extractStringArgument(params, KEY_AREA_NAME), readOffset(params), readLimit(params));
+            return ToolResult.success().put(KEY_METHOD, READ).put(KEY_FQN, target.fqn())
+                .put(KEY_TEMPLATE, data).toJson();
+        });
     }
 
     record TemplateReadTarget(IBmModel model, long id, String fqn, String error)
@@ -539,7 +627,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         return buildTemplateResult(normFqn, result, persisted);
     }
 
-    /** Parameter-only and formatting-only edits do not need to consult project languages. */
+    /** Text and data-format edits need the configured project language codes. */
     private static boolean containsSpreadsheetText(JsonObject spec)
     {
         JsonElement cells = spec.get("cells"); //$NON-NLS-1$
@@ -548,6 +636,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
             for (JsonElement cell : cells.getAsJsonArray())
             {
                 JsonElement text = cell.isJsonObject() ? cell.getAsJsonObject().get("text") : null; //$NON-NLS-1$
+                if (cell.isJsonObject() && cell.getAsJsonObject().has("format")) return true; //$NON-NLS-1$
                 if (text != null && text.isJsonPrimitive()
                     && text.getAsJsonPrimitive().isString() && !text.getAsString().isEmpty())
                 {

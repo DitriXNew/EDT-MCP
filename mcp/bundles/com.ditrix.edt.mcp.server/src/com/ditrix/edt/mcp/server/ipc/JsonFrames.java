@@ -15,12 +15,12 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 
 /** Newline-delimited UTF-8. Socket reads and writes deliberately do not use Channels streams:
  * those streams share a blocking lock and can deadlock a full-duplex connection. */
 public final class JsonFrames
 {
-    public static final int MAX_BYTES = 16 * 1024 * 1024;
     private JsonFrames() { }
 
     public static String read(InputStream input) throws IOException
@@ -30,7 +30,7 @@ public final class JsonFrames
         while ((next = input.read()) != -1)
         {
             if (next == '\n') { return decode(bytes.toByteArray()); }
-            if (bytes.size() >= MAX_BYTES) { throw new IOException("Frame exceeds 16 MiB"); }
+            if (bytes.size() >= McpConstants.FRAME_LIMIT_BYTES) { throw new IOException(McpConstants.FRAME_EXCEEDS_FRAME_LIMIT); }
             bytes.write(next);
         }
         if (bytes.size() != 0) { throw new EOFException("Truncated JSON-RPC frame"); }
@@ -70,13 +70,25 @@ public final class JsonFrames
             byte[] bytes = encode(json);
             synchronized (writeLock) { output.write(bytes); output.flush(); }
         }
+
+        /**
+         * Writes a frame once {@code first} has run under the lock that orders the frames: no other frame comes
+         * between the two, and every frame written after it began comes after this one. The frame is encoded before
+         * the lock is taken, as {@link #write(String)} encodes its own: the other writers do not wait on that, and a
+         * frame the encoder refuses runs nothing under the lock.
+         */
+        public void write(String json, Runnable first) throws IOException
+        {
+            byte[] bytes = encode(json);
+            synchronized (writeLock) { first.run(); output.write(bytes); output.flush(); }
+        }
     }
 
     private static byte[] encode(String json) throws IOException
     {
         if (json.indexOf('\n') >= 0 || json.indexOf('\r') >= 0) { throw new IOException("Noncompact frame"); }
         byte[] bytes = (json + "\n").getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > MAX_BYTES + 1) { throw new IOException("Frame exceeds 16 MiB"); }
+        if (bytes.length > McpConstants.FRAME_LIMIT_BYTES + 1) { throw new IOException(McpConstants.FRAME_EXCEEDS_FRAME_LIMIT); }
         return bytes;
     }
 
@@ -106,7 +118,7 @@ public final class JsonFrames
                 {
                     byte next = buffer.get();
                     if (next == '\n') { return decode(bytes.toByteArray()); }
-                    if (bytes.size() >= MAX_BYTES) { throw new IOException("Frame exceeds 16 MiB"); }
+                    if (bytes.size() >= McpConstants.FRAME_LIMIT_BYTES) { throw new IOException(McpConstants.FRAME_EXCEEDS_FRAME_LIMIT); }
                     bytes.write(next);
                 }
             }

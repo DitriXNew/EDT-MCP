@@ -29,6 +29,7 @@ The `name` must not already exist as a workspace project (the tool rejects dupli
 - **projectName** (optional): the EDT workspace project name. Defaults to:
   - extension: `<baseProjectName>.<name>`
   - configuration/externalObjects: `<name>`
+- **location** (optional): absolute project folder. Use a new or empty directory with no workspace overlap. The folder name can differ from `projectName`.
 - **standardChecks** (optional, default `true`): enable 1C:Standards BSL checks. Only
   applied when `com.e1c.v8codestyle` is installed; otherwise ignored.
 - **commonChecks** (optional, default `true`): enable common project-level BSL checks.
@@ -224,6 +225,7 @@ On success the response includes:
   path); `verificationRequired` when a seeded create, or an extension's create, exceeded the
   wait window.
 - `project` — the workspace project name (the round-trip key for sibling tools).
+- `path` — the actual project folder. Erasing an external folder with `delete_project` requires `deleteExternalContent=true`.
 - `projectKind` — kind of project created.
 - `name` — the Configuration name (configuration and extension only; not reported by a slow
   extension create).
@@ -247,7 +249,7 @@ On success the response includes:
   flag and the name, name prefix, purpose and extension compatibility mode this call set (a
   purpose of `Patch`, EDT's default, which EDT does not write, may be absent). No earlier
   project's `Configuration.mdo` is left there to confirm it: `create_project` refuses a
-  project whose directory already exists on disk (see Gotchas); for a
+  project whose destination already contains files (see Gotchas). For a
   configuration or externalObjects project nothing on disk is checked, and EDT may still
   be saving the new project's files for a few seconds. `created` when that was not
   confirmed (for an extension, `message` says what was not); `rootConfirmed` /
@@ -269,7 +271,7 @@ On success the response includes:
 
 - **Project name must be new.** The call is rejected if a workspace project with the
   computed name already exists. Use a unique `name` or pass an explicit `projectName`.
-  It is also rejected, for every kind, when the project's directory
+  With the default location, the call is also rejected when the project's directory
   `<workspace>/<project>` already exists on disk without a workspace project of that name
   (as `delete_project` without `deleteContent` leaves it): EDT would create the new project
   over the files there, and delete them with it if that create failed. Nothing is created:

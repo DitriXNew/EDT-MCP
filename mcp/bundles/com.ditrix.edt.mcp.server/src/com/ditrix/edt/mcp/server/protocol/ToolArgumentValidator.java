@@ -41,6 +41,9 @@ public final class ToolArgumentValidator
     /** How many violations one refusal lists. */
     static final int MAX_REPORTED = 8;
 
+    /** The head of a refusal: a format of the tool's name. The e2e reads it from here. */
+    static final String INVALID_ARGUMENTS = "Invalid arguments for '%s'. " + McpConstants.NOTHING_RAN; //$NON-NLS-1$
+
     private static final int MAX_CACHED_SCHEMAS = 512;
 
     private static final Map<String, JsonObject> SCHEMAS = new ConcurrentHashMap<>();
@@ -129,8 +132,7 @@ public final class ToolArgumentValidator
 
     private static String message(String toolName, List<String> problems)
     {
-        StringBuilder sb = new StringBuilder("Invalid arguments for '").append(toolName) //$NON-NLS-1$
-            .append("'; nothing was run:"); //$NON-NLS-1$
+        StringBuilder sb = new StringBuilder(String.format(Locale.ROOT, INVALID_ARGUMENTS, toolName));
         int shown = Math.min(problems.size(), MAX_REPORTED);
         for (int i = 0; i < shown; i++)
         {

@@ -17,7 +17,6 @@ import com.ditrix.edt.mcp.server.ipc.*;
 import com.ditrix.edt.mcp.server.protocol.*;
 import com.ditrix.edt.mcp.server.tools.*;
 import com.google.gson.*;
-import com.sun.net.httpserver.*;
 
 /** Real authenticated IPC frames with controlled tool completion; no EDT work is started. */
 public class IpcInterruptTest extends StdioTestSupport
@@ -47,6 +46,9 @@ public class IpcInterruptTest extends StdioTestSupport
             stage.release.countDown(); f.awaitWaiter(active); p.barrier(); p.assertIds(71, "barrier");
             assertFalse(stage.interrupted.get());
             assertEquals(1, f.history.snapshot().stream().filter(r -> TOOL.equals(r.getToolName())).count());
+            // The signal ended the delivery long ago; the worker attaches the late outcome when the tool returns.
+            Poller.waitUntil("the late outcome on the signal's row", () -> f.history.snapshot().stream()
+                .filter(r -> TOOL.equals(r.getToolName())).findFirst().orElseThrow().getBackgroundOutcome() != null);
             assertEquals("success", f.history.snapshot().stream().filter(r -> TOOL.equals(r.getToolName()))
                 .findFirst().orElseThrow().getBackgroundOutcome().getStatus());
         }
@@ -71,7 +73,7 @@ public class IpcInterruptTest extends StdioTestSupport
             stage.release.countDown(); assertNormal(p.await(73), stage);
             assertFalse(f.signal(UserSignal.SignalType.CANCEL));
             assertNotNull("The shared executor must register normal calls too", active);
-            assertFalse(active.sendSignalResponse(new UserSignal(UserSignal.SignalType.CANCEL, "Late signal")));
+            assertFalse(active.selectSignal(new UserSignal(UserSignal.SignalType.CANCEL, "Late signal")));
             f.awaitWaiter(active); p.barrier(); p.assertIds(73, "barrier");
         }
     }
@@ -85,14 +87,10 @@ public class IpcInterruptTest extends StdioTestSupport
                 Stage stage = f.stage("race-" + attempt); int id = 80 + attempt;
                 p.call(id, stage); stage.awaitEntered(); ActiveToolCall active = f.server.getActiveToolCall();
                 assertNotNull(active);
-                CyclicBarrier start = new CyclicBarrier(3); AtomicBoolean sent = new AtomicBoolean();
-                AtomicReference<Throwable> failure = new AtomicReference<>();
-                Thread signal = race(start, failure, () -> sent.set(f.signal(UserSignal.SignalType.CANCEL)));
-                Thread finish = race(start, failure, stage.release::countDown);
-                start.await(3, TimeUnit.SECONDS); signal.join(3000); finish.join(3000);
-                assertFalse(signal.isAlive()); assertFalse(finish.isAlive()); assertNull(failure.get());
+                boolean sent = Race.run(() -> f.signal(UserSignal.SignalType.CANCEL),
+                    () -> { stage.release.countDown(); return null; }).first();
                 JsonObject response = p.await(id);
-                if (sent.get()) { assertSignal(response); } else { assertNormal(response, stage); }
+                if (sent) { assertSignal(response); } else { assertNormal(response, stage); }
                 f.awaitWaiter(active);
             }
             p.barrier(); p.assertIds(80, 81, 82, 83, 84, 85, 86, 87, "barrier");
@@ -196,26 +194,19 @@ public class IpcInterruptTest extends StdioTestSupport
         try (Fixture f = new Fixture(); Peer p = f.peer())
         {
             Stage a = f.stage("http"); Stage b = f.stage("ipc");
-            HttpCall http = new HttpCall(f.server, a, 97);
+            MockedExchange http = MockedExchange.post(MockedExchange.route(f.server, new McpProtocolHandler()), request(97, a));
             if (httpFirst) { http.start(); a.awaitEntered(); p.call(98, b); b.awaitEntered(); }
             else { p.call(98, b); b.awaitEntered(); http.start(); a.awaitEntered(); }
             ActiveToolCall newest = f.server.getActiveToolCall(); assertNotNull(newest);
-            if (httpFirst) { a.release.countDown(); http.await(); assertNormal(http.response(), a); }
+            if (httpFirst) { a.release.countDown(); http.awaitAnswer(); assertNormal(http.json(), a); }
             else { b.release.countDown(); assertNormal(p.await(98), b); }
             assertSame(newest, f.server.getActiveToolCall()); assertTrue(f.signal(UserSignal.SignalType.CANCEL));
             if (httpFirst) { assertSignal(p.await(98)); b.release.countDown(); f.awaitWaiter(newest); }
-            else { http.await(); assertSignal(http.response()); a.release.countDown(); }
+            else { http.awaitAnswer(); assertSignal(http.json()); a.release.countDown(); }
             p.barrier(); p.assertIds(98, "barrier");
-            assertEquals(1, http.headersSent.get()); assertEquals(97, http.response().get("id").getAsInt());
+            verify(http.exchange, times(1)).sendResponseHeaders(anyInt(), anyLong()); assertEquals(200, http.status());
+            assertEquals(97, http.json().get("id").getAsInt());
         }
-    }
-
-    private static Thread race(CyclicBarrier start, AtomicReference<Throwable> failure, Runnable action)
-    {
-        Thread thread = new Thread(() -> {
-            try { start.await(3, TimeUnit.SECONDS); action.run(); }
-            catch (Throwable e) { failure.set(e); }
-        }, "test-ipc-race"); thread.setDaemon(true); thread.start(); return thread;
     }
 
     private static void assertSignal(JsonObject response)
@@ -225,13 +216,12 @@ public class IpcInterruptTest extends StdioTestSupport
     {
         JsonObject result = response.getAsJsonObject("result");
         assertFalse(result.has("isError") && result.get("isError").getAsBoolean());
-        assertEquals("finished:" + stage.key, result.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString());
+        assertEquals("finished:" + stage.key, ToolAnswers.textOf(result));
     }
 
     private static String request(Object id, Stage stage)
     {
-        return GsonProvider.toJson(Map.of("jsonrpc", "2.0", "id", id, "method", "tools/call",
-            "params", Map.of("name", TOOL, "arguments", Map.of("key", stage.key))));
+        return TestFrames.call(GsonProvider.toJson(id), TOOL, GsonProvider.toJson(Map.of("key", stage.key)));
     }
 
     private static final class Stage
@@ -244,7 +234,7 @@ public class IpcInterruptTest extends StdioTestSupport
         String execute()
         {
             worker.set(Thread.currentThread()); invocations.incrementAndGet(); entered.countDown();
-            try { assertTrue("Tool was not released", release.await(10, TimeUnit.SECONDS)); return "finished:" + key; }
+            try { assertTrue("Tool was not released", release.await(GatedDispatcher.RELEASE_TIMEOUT_S, TimeUnit.SECONDS)); return "finished:" + key; }
             catch (InterruptedException e) { interrupted.set(true); Thread.currentThread().interrupt(); throw new AssertionError(e); }
             finally { finished.countDown(); }
         }
@@ -252,27 +242,30 @@ public class IpcInterruptTest extends StdioTestSupport
 
     private static final class TrackingServer extends McpServer
     {
-        final Map<ActiveToolCall, Thread> waiters = new ConcurrentHashMap<>();
-        @Override public void setActiveToolCall(ActiveToolCall call)
-        { waiters.put(call, Thread.currentThread()); super.setActiveToolCall(call); }
+        /** Counted down by the call's own cleanup, which runs once after its outcome was delivered. */
+        final Map<ActiveToolCall, CountDownLatch> finished = new ConcurrentHashMap<>();
+        @Override public void publishActiveToolCall(ActiveToolCall call)
+        { finished.putIfAbsent(call, new CountDownLatch(1)); super.publishActiveToolCall(call); }
+        /** How many times each call's cleanup unregistered it: exactly once, whichever outcome won. */
+        final Map<ActiveToolCall, AtomicInteger> unregistered = new ConcurrentHashMap<>();
+        @Override public void unregisterToolCall(Object session, ActiveToolCall call)
+        {
+            super.unregisterToolCall(session, call);
+            unregistered.computeIfAbsent(call, c -> new AtomicInteger()).incrementAndGet();
+            finished.computeIfAbsent(call, c -> new CountDownLatch(1)).countDown();
+        }
     }
 
     private final class Fixture implements AutoCloseable
     {
-        final TrackingServer server = new TrackingServer(); final McpToolRegistry tools = McpToolRegistry.getInstance();
-        final Collection<IMcpTool> saved = tools.getAllTools(); final Map<String, Stage> stages = new ConcurrentHashMap<>();
-        final McpCallHistory history = McpCallHistory.getInstance(); final boolean recording = history.isRecordingEnabled();
+        final TrackingServer server = new TrackingServer(); final Map<String, Stage> stages = new ConcurrentHashMap<>();
+        final McpCallHistory history = McpCallHistory.getInstance();
         final IpcListener listener; final EndpointRegistry.Endpoint endpoint;
         Fixture() throws Exception
         {
             history.clear(); history.setRecordingEnabled(true);
-            tools.replaceAll(List.of(new IMcpTool() {
-                public String getName() { return TOOL; }
-                public String getDescription() { return "Interrupt test"; }
-                public String getInputSchema() { return "{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}}}"; }
-                public ResponseType getResponseType() { return ResponseType.TEXT; }
-                public String execute(Map<String, String> args) { return stages.get(args.get("key")).execute(); }
-            }));
+            tools.replaceAll(List.of(tool(TOOL, "{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}}}",
+                IMcpTool.ResponseType.TEXT, args -> stages.get(args.get("key")).execute())));
             EndpointRegistry registry = registry(); listener = new IpcListener(registry, "test", null, server); endpoint = registry.read();
         }
         Stage stage(String key) { Stage value = new Stage(key); stages.put(key, value); return value; }
@@ -280,22 +273,19 @@ public class IpcInterruptTest extends StdioTestSupport
         boolean signal(UserSignal.SignalType type) { return server.interruptToolCall(new UserSignal(type, "Return control")); }
         void awaitWaiter(ActiveToolCall call) throws Exception
         {
-            assertNotNull(call); Thread waiter = server.waiters.get(call); assertNotNull(waiter);
-            waiter.join(3000); assertFalse("Tool waiter must return", waiter.isAlive());
+            assertNotNull(call); CountDownLatch done = server.finished.get(call); assertNotNull(done);
+            assertTrue("The call must finish its delivery", done.await(3, TimeUnit.SECONDS));
         }
         @Override public void close() throws Exception
         {
             stages.values().forEach(s -> s.release.countDown());
-            try
+            listener.close();
+            for (Stage stage : stages.values())
             {
-                listener.close();
-                for (Stage stage : stages.values())
-                {
-                    if (stage.worker.get() != null) { stage.worker.get().join(3000); assertFalse(stage.worker.get().isAlive()); }
-                }
-                for (Thread waiter : server.waiters.values()) { waiter.join(3000); assertFalse(waiter.isAlive()); }
+                if (stage.worker.get() != null) { stage.worker.get().join(3000); assertFalse(stage.worker.get().isAlive()); }
             }
-            finally { tools.replaceAll(saved); history.clear(); history.setRecordingEnabled(recording); }
+            for (CountDownLatch done : server.finished.values()) { assertTrue(done.await(3, TimeUnit.SECONDS)); }
+            for (AtomicInteger count : server.unregistered.values()) { assertEquals("one cleanup per call", 1, count.get()); }
         }
     }
 
@@ -320,22 +310,22 @@ public class IpcInterruptTest extends StdioTestSupport
                 }
                 catch (Throwable e) { if (!closing) { failure.set(e); } }
             }, "test-ipc-reader"); reader.setDaemon(true); reader.start();
-            socket.write(init(0, false)); await(0); frames.clear(); socket.write(initialized());
+            socket.write(TestFrames.initialize("0")); await(0); frames.clear(); socket.write(TestFrames.initialized());
         }
         void call(Object id, Stage stage) throws Exception { socket.write(request(id, stage)); }
         JsonObject await(Object id) throws Exception
         {
-            JsonElement value = GsonProvider.get().toJsonTree(id); long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-            while (System.nanoTime() < deadline)
-            {
+            JsonElement value = GsonProvider.get().toJsonTree(id); AtomicReference<JsonObject> found = new AtomicReference<>();
+            boolean answered = Poller.sees(() -> {
                 assertNull("Malformed or broken frame", failure.get());
-                for (JsonObject frame : frames) { if (value.equals(frame.get("id"))) { return frame; } }
-                Thread.sleep(5);
-            }
-            throw new AssertionError("No response for id=" + id + "; received=" + frames);
+                frames.stream().filter(frame -> value.equals(frame.get("id"))).findFirst().ifPresent(found::set);
+                return found.get() != null;
+            }, 3000);
+            if (!answered) { throw new AssertionError("No response for id=" + id + "; received=" + frames); }
+            return found.get();
         }
         void barrier() throws Exception
-        { socket.write("{\"jsonrpc\":\"2.0\",\"id\":\"barrier\",\"method\":\"ping\"}"); await("barrier"); }
+        { socket.write(TestFrames.ping(TestFrames.quoted("barrier"))); await("barrier"); }
         void assertIds(Object... ids)
         {
             assertNull(failure.get()); assertEquals(ids.length, frames.size());
@@ -345,27 +335,5 @@ public class IpcInterruptTest extends StdioTestSupport
         }
         @Override public void close() throws Exception
         { closing = true; socket.close(); reader.join(3000); assertFalse(reader.isAlive()); }
-    }
-
-    private static final class HttpCall
-    {
-        final HttpExchange exchange = mock(HttpExchange.class); final ByteArrayOutputStream output = new ByteArrayOutputStream();
-        final AtomicInteger headersSent = new AtomicInteger(); final AtomicReference<Throwable> failure = new AtomicReference<>(); final Thread request;
-        HttpCall(McpServer server, Stage stage, int id) throws Exception
-        {
-            McpProtocolHandler protocol = new McpProtocolHandler();
-            McpHttpHandler http = new McpHttpHandler(server, protocol, new InterruptibleToolExecutor(server, protocol), false);
-            Headers headers = new Headers(); headers.add(McpConstants.HEADER_SESSION_ID, http.getSessions().create(ClientCapabilities.ABSENT));
-            when(exchange.getRequestMethod()).thenReturn("POST"); when(exchange.getRequestHeaders()).thenReturn(headers);
-            when(exchange.getResponseHeaders()).thenReturn(new Headers()); when(exchange.getResponseBody()).thenReturn(output);
-            when(exchange.getRequestBody()).thenReturn(new ByteArrayInputStream(request(id, stage).getBytes(StandardCharsets.UTF_8)));
-            doAnswer(invocation -> { assertEquals(200, (int)invocation.getArgument(0)); headersSent.incrementAndGet(); return null; })
-                .when(exchange).sendResponseHeaders(anyInt(), anyLong());
-            request = new Thread(() -> { try { http.handle(exchange); } catch (Throwable e) { failure.set(e); } }, "test-http-overlap");
-            request.setDaemon(true);
-        }
-        void start() { request.start(); }
-        void await() throws Exception { request.join(3000); assertFalse(request.isAlive()); assertNull(failure.get()); }
-        JsonObject response() { return JsonParser.parseString(output.toString(StandardCharsets.UTF_8)).getAsJsonObject(); }
     }
 }

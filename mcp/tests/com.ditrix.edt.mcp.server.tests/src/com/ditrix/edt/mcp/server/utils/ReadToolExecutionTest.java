@@ -665,4 +665,250 @@ public class ReadToolExecutionTest
         assertTrue(errorText(result), errorText(result).contains("Proj"));
         assertEquals(1, logged(org.eclipse.core.runtime.IStatus.WARNING));
     }
+    private static NullPointerException stacklessNpe()
+    {
+        NullPointerException failure = new NullPointerException();
+        failure.setStackTrace(new StackTraceElement[0]);
+        return failure;
+    }
+
+    @Test
+    public void stacklessNpeWithEvidenceRetriesOffHostAndEmitsResolvedWarning()
+    {
+        Refusals.setSink(logged::add);
+        int[] attempts = {0};
+        boolean[] onHost = {false};
+        java.util.List<String> scopes = new java.util.ArrayList<>();
+        String result = ReadToolExecution.dispatchReadTool("Ext", "Base", //$NON-NLS-1$ //$NON-NLS-2$
+            "Error test", () -> { //$NON-NLS-1$
+            if (++attempts[0] == 1) { throw stacklessNpe(); }
+            return "ok"; //$NON-NLS-1$
+        }, e -> "mapped", work -> { //$NON-NLS-1$
+            onHost[0] = true;
+            try { work.run(); }
+            finally { onHost[0] = false; }
+        }, (name, budget) -> {
+            scopes.add(name);
+            return java.util.List.of();
+        }, () -> true, ms -> true, () -> false, name -> {
+            assertFalse(onHost[0]);
+            assertEquals(1, attempts[0]);
+            assertTrue(logged.isEmpty());
+            scopes.add(name);
+            return "Base".equals(name) ? "lifecycle STARTED 7 ms ago" : null; //$NON-NLS-1$ //$NON-NLS-2$
+        });
+        assertEquals("ok", result); //$NON-NLS-1$
+        assertEquals(2, attempts[0]);
+        assertEquals(java.util.List.of("Ext", "Base", "Base"), scopes); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(1, logged(org.eclipse.core.runtime.IStatus.WARNING));
+        assertEquals(0, logged(org.eclipse.core.runtime.IStatus.ERROR));
+        assertTrue(logged.get(0).getMessage().contains("stackless NPE recognised by restart evidence")); //$NON-NLS-1$
+        assertTrue(logged.get(0).getMessage().contains("STARTED 7 ms ago")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void repeatedStacklessNpeWithEvidenceAnswersRestartingError()
+    {
+        Refusals.setSink(logged::add);
+        int[] attempts = {0};
+        String result = ReadToolExecution.dispatchReadTool("Ext", "Base", //$NON-NLS-1$ //$NON-NLS-2$
+            "Error test", () -> { //$NON-NLS-1$
+            attempts[0]++;
+            throw stacklessNpe();
+        }, e -> "mapped", Runnable::run, (name, budget) -> java.util.List.of(), //$NON-NLS-1$
+            () -> true, ms -> true, () -> false, name -> "lifecycle STARTED 7 ms ago"); //$NON-NLS-1$
+        assertEquals(2, attempts[0]);
+        String error = errorText(result);
+        assertTrue(error, error.contains("'Ext'")); //$NON-NLS-1$
+        assertTrue(error, error.contains("list_projects")); //$NON-NLS-1$
+        assertEquals(2, logged(org.eclipse.core.runtime.IStatus.WARNING));
+        assertEquals(0, logged(org.eclipse.core.runtime.IStatus.ERROR));
+    }
+
+    @Test
+    public void retryKeepsFirstLifecycleEvidenceAfterTheEventExpires()
+    {
+        Refusals.setSink(logged::add);
+        var now = new java.util.concurrent.atomic.AtomicLong(1_000L);
+        try (var journal = new ProjectRestartEvidence(now::get))
+        {
+            journal.record(RestartEvidenceTestSupport.context("Base"), //$NON-NLS-1$
+                com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
+            now.addAndGet(5_000L);
+            String firstEvidence = journal.evidence("Base"); //$NON-NLS-1$
+            assertTrue(firstEvidence, firstEvidence.contains("STARTED 5000 ms ago")); //$NON-NLS-1$
+            String retainedEvidence = "retained from the first attempt (event age at first attempt): " //$NON-NLS-1$
+                + firstEvidence;
+            int[] attempts = {0};
+            String result = ReadToolExecution.dispatchReadTool("Ext", "Base", //$NON-NLS-1$ //$NON-NLS-2$
+                "Error test", () -> { //$NON-NLS-1$
+                    var failure = stacklessNpe();
+                    if (++attempts[0] == 2)
+                    {
+                        assertNull(journal.evidence("Base")); //$NON-NLS-1$
+                        assertEquals(retainedEvidence, PlatformFailures.restartReason(failure, "Ext")); //$NON-NLS-1$
+                    }
+                    throw failure;
+                }, e -> "mapped", Runnable::run, (name, budget) -> { //$NON-NLS-1$
+                    now.addAndGet(budget);
+                    return java.util.List.of();
+                }, () -> true, ms -> { now.addAndGet(ms); return true; }, () -> false, journal::evidence);
+            assertEquals(2, attempts[0]);
+            assertEquals(16_750L, now.get());
+            assertTrue(errorText(result), errorText(result).contains("list_projects")); //$NON-NLS-1$
+            assertTrue(errorText(result), errorText(result).contains("'Ext'")); //$NON-NLS-1$
+            assertEquals(2, logged(org.eclipse.core.runtime.IStatus.WARNING));
+            assertEquals(0, logged(org.eclipse.core.runtime.IStatus.ERROR));
+            assertTrue(logged.get(0).getMessage().endsWith(firstEvidence));
+            assertTrue(logged.get(1).getMessage().endsWith(retainedEvidence));
+
+            // The retained reason belongs only to that retry, never to a later invocation.
+            logged.clear();
+            attempts[0] = 0;
+            result = ReadToolExecution.dispatchReadTool("Ext", "Base", //$NON-NLS-1$ //$NON-NLS-2$
+                "Error test", () -> { attempts[0]++; throw stacklessNpe(); }, //$NON-NLS-1$
+                e -> "mapped", Runnable::run, //$NON-NLS-1$
+                (name, budget) -> { throw new AssertionError("must not settle without evidence"); }, //$NON-NLS-1$
+                () -> true, ms -> { throw new AssertionError("must not pause"); }, //$NON-NLS-1$
+                () -> false, journal::evidence);
+            assertEquals("mapped", result); //$NON-NLS-1$
+            assertEquals(1, attempts[0]);
+            assertEquals(1, logged(org.eclipse.core.runtime.IStatus.ERROR));
+            assertEquals(0, logged(org.eclipse.core.runtime.IStatus.WARNING));
+            assertNull(ProjectRestartEvidence.inReadScope("Ext", name -> null)); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void retryPrefersANewLifecycleEventToTheFirstEvidence()
+    {
+        Refusals.setSink(logged::add);
+        var now = new java.util.concurrent.atomic.AtomicLong(1_000L);
+        try (var journal = new ProjectRestartEvidence(now::get))
+        {
+            var base = RestartEvidenceTestSupport.context("Base"); //$NON-NLS-1$
+            journal.record(base, com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
+            now.addAndGet(5_000L);
+            int[] attempts = {0};
+            String result = ReadToolExecution.dispatchReadTool("Ext", "Base", //$NON-NLS-1$ //$NON-NLS-2$
+                "Error test", () -> { //$NON-NLS-1$
+                    var failure = stacklessNpe();
+                    if (++attempts[0] == 2)
+                    {
+                        assertEquals(journal.evidence("Base"), //$NON-NLS-1$
+                            PlatformFailures.restartReason(failure, "Ext")); //$NON-NLS-1$
+                    }
+                    throw failure;
+                }, e -> "mapped", Runnable::run, (name, budget) -> { //$NON-NLS-1$
+                    now.addAndGet(budget);
+                    journal.record(base, com._1c.g5.v8.dt.lifecycle.ServiceState.STOPPED);
+                    return java.util.List.of();
+                }, () -> true, ms -> { now.addAndGet(ms); return true; }, () -> false, journal::evidence);
+            assertEquals(2, attempts[0]);
+            assertTrue(errorText(result), errorText(result).contains("list_projects")); //$NON-NLS-1$
+            assertEquals(2, logged(org.eclipse.core.runtime.IStatus.WARNING));
+            assertEquals(0, logged(org.eclipse.core.runtime.IStatus.ERROR));
+            assertTrue(logged.get(0).getMessage().endsWith("STARTED 5000 ms ago")); //$NON-NLS-1$
+            assertTrue(logged.get(1).getMessage().endsWith("STOPPED 0 ms ago")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void signatureOnlyFirstFailureCannotSupplyLifecycleEvidenceForAStacklessRetry()
+    {
+        Refusals.setSink(logged::add);
+        int[] attempts = {0};
+        String result = ReadToolExecution.dispatchReadTool("Proj", "Proj", //$NON-NLS-1$ //$NON-NLS-2$
+            "Error test", () -> { //$NON-NLS-1$
+                if (++attempts[0] == 1) { throw restartNpe(); }
+                throw stacklessNpe();
+            }, e -> "mapped", Runnable::run, (name, budget) -> java.util.List.of(), //$NON-NLS-1$
+            () -> true, ms -> true, () -> false, name -> null);
+        assertEquals("mapped", result); //$NON-NLS-1$
+        assertEquals(2, attempts[0]);
+        assertEquals(1, logged(org.eclipse.core.runtime.IStatus.WARNING));
+        assertEquals(1, logged(org.eclipse.core.runtime.IStatus.ERROR));
+    }
+
+    @Test
+    public void retainedLifecycleEvidenceCannotDemoteAnOrdinaryRetryFailure()
+    {
+        Refusals.setSink(logged::add);
+        int[] attempts = {0};
+        String result = ReadToolExecution.dispatchReadTool("Proj", "Proj", //$NON-NLS-1$ //$NON-NLS-2$
+            "Error test", () -> { //$NON-NLS-1$
+                if (++attempts[0] == 1) { throw stacklessNpe(); }
+                throw new NullPointerException("ordinary failure"); //$NON-NLS-1$
+            }, e -> "mapped", Runnable::run, (name, budget) -> java.util.List.of(), //$NON-NLS-1$
+            () -> true, ms -> true, () -> false,
+            name -> attempts[0] == 1 ? "lifecycle STARTED 5000 ms ago" : null); //$NON-NLS-1$
+        assertEquals("mapped", result); //$NON-NLS-1$
+        assertEquals(2, attempts[0]);
+        assertEquals(1, logged(org.eclipse.core.runtime.IStatus.WARNING));
+        assertEquals(1, logged(org.eclipse.core.runtime.IStatus.ERROR));
+    }
+
+    @Test
+    public void stacklessNpeWithoutEvidenceIsMappedAndLoggedAtErrorWithoutRetry()
+    {
+        Refusals.setSink(logged::add);
+        int[] attempts = {0};
+        String result = ReadToolExecution.dispatchReadTool("Proj", null, //$NON-NLS-1$
+            "Error test", () -> { //$NON-NLS-1$
+            attempts[0]++;
+            throw stacklessNpe();
+        }, e -> "mapped", Runnable::run, //$NON-NLS-1$
+            (name, budget) -> { throw new AssertionError("must not settle"); }, //$NON-NLS-1$
+            () -> true, ms -> true, () -> false, name -> {
+                assertEquals("Proj", name); //$NON-NLS-1$
+                return null;
+            });
+        assertEquals("mapped", result); //$NON-NLS-1$
+        assertEquals(1, attempts[0]);
+        assertEquals(1, logged(org.eclipse.core.runtime.IStatus.ERROR));
+        assertEquals(0, logged(org.eclipse.core.runtime.IStatus.WARNING));
+    }
+
+    @Test
+    public void ordinaryNpeIsNeverRetriedEvenWhenEvidenceWouldBePositive()
+    {
+        Refusals.setSink(logged::add);
+        int[] attempts = {0};
+        int[] evidenceCalls = {0};
+        String result = ReadToolExecution.dispatchReadTool("Proj", "Proj", //$NON-NLS-1$ //$NON-NLS-2$
+            "Error test", () -> { //$NON-NLS-1$
+            attempts[0]++;
+            throw new NullPointerException();
+        }, e -> "mapped", Runnable::run, //$NON-NLS-1$
+            (name, budget) -> { throw new AssertionError("must not settle"); }, //$NON-NLS-1$
+            () -> true, ms -> true, () -> false,
+            name -> {
+                evidenceCalls[0]++;
+                return "STARTED 7 ms ago"; //$NON-NLS-1$
+            });
+        assertEquals("mapped", result); //$NON-NLS-1$
+        assertEquals(1, attempts[0]);
+        assertEquals(0, evidenceCalls[0]);
+        assertEquals(1, logged(org.eclipse.core.runtime.IStatus.ERROR));
+    }
+
+    @Test
+    public void nestedDispatcherCannotBorrowAnEnclosingReadsEvidence()
+    {
+        Refusals.setSink(logged::add);
+        int[] attempts = {0};
+        String result = ProjectRestartEvidence.withReadEvidence(name -> "outer event", () -> //$NON-NLS-1$
+            ReadToolExecution.dispatchReadTool("Other", "OtherBase", //$NON-NLS-1$ //$NON-NLS-2$
+                "Error test", () -> { //$NON-NLS-1$
+                    attempts[0]++;
+                    throw stacklessNpe();
+                }, e -> "mapped", Runnable::run, //$NON-NLS-1$
+                (name, budget) -> { throw new AssertionError("must not settle"); }, //$NON-NLS-1$
+                () -> true, ms -> true, () -> false, name -> null));
+        assertEquals("mapped", result); //$NON-NLS-1$
+        assertEquals(1, attempts[0]);
+        assertEquals(1, logged(org.eclipse.core.runtime.IStatus.ERROR));
+        assertEquals(0, logged(org.eclipse.core.runtime.IStatus.WARNING));
+    }
+
 }

@@ -36,6 +36,7 @@ from harness import (
     PROJECT_DIR,
     TESTS_PROJECT,
     TESTS_PROJECT_REL,
+    NOT_STARTED,
 )
 
 RU_SUBSYSTEM = "Подсистема"
@@ -130,7 +131,7 @@ def test_subsys_930_properties_of_another_shape_are_refused_not_dropped():
     })
     e = assert_error(r, "an object instead of an array of properties")
     assert_error_quality(e, names=["properties"],
-                         suggests=["must be an array of {name, value", "nothing was run"],
+                         suggests=["must be an array of {name, value", NOT_STARTED],
                          ctx="the refusal says what shape is expected")
     r = call("modify_metadata", {
         "projectName": PROJECT, "fqn": "Subsystem." + PARENT,

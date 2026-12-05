@@ -7,6 +7,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import java.util.Map;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
@@ -16,7 +17,7 @@ import com.ditrix.edt.mcp.server.utils.EdtDialogs;
 /** Lists EDT modal dialogs and explicitly presses an allowlisted dialog's button. */
 public class EdtDialogTool implements IMcpTool
 {
-    public static final String NAME = "edt_dialog";
+    public static final String NAME = McpConstants.TOOL_EDT_DIALOG;
     private final EdtDialogs dialogs;
 
     public EdtDialogTool()

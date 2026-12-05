@@ -16,7 +16,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /**
- * Tests for {@link InitializeResult} and {@link JsonRpcError} DTOs.
+ * Tests for {@link InitializeResult} and the JSON-RPC error envelope.
  */
 public class InitializeResultAndErrorTest
 {
@@ -80,51 +80,16 @@ public class InitializeResultAndErrorTest
         assertNotNull(parsed.get("result"));
     }
 
-    // ========== JsonRpcError ==========
-
-    @Test
-    public void testJsonRpcErrorConstructor()
-    {
-        JsonRpcError error = new JsonRpcError(-32600, "Invalid Request");
-        assertEquals(-32600, error.getCode());
-        assertEquals("Invalid Request", error.getMessage());
-    }
-
-    @Test
-    public void testJsonRpcErrorSerialization()
-    {
-        JsonRpcError error = new JsonRpcError(-32601, "Method not found");
-        String json = GsonProvider.toJson(error);
-
-        JsonObject parsed = JsonParser.parseString(json).getAsJsonObject();
-        assertEquals(-32601, parsed.get("code").getAsInt());
-        assertEquals("Method not found", parsed.get("message").getAsString());
-    }
-
-    @Test
-    public void testJsonRpcErrorInResponse()
-    {
-        JsonRpcResponse response = JsonRpcResponse.error(1, -32603, "Internal error");
-        String json = GsonProvider.toJson(response);
-
-        JsonObject parsed = JsonParser.parseString(json).getAsJsonObject();
-        assertNull("Error response should not have result", parsed.get("result"));
-        assertNotNull(parsed.get("error"));
-        assertEquals(-32603, parsed.getAsJsonObject("error").get("code").getAsInt());
-    }
+    // ========== The error envelope ==========
 
     @Test
     public void testJsonRpcErrorNullIdNotFabricated()
     {
-        // The DTO path (used for id-bearing responses) omits a null id via the
-        // shared null-omitting Gson. The wire path for an undeterminable id is
-        // McpProtocolHandler.buildErrorResponse, which writes "id":null explicitly
-        // (covered in McpProtocolHandlerTest).
-        JsonRpcResponse response = JsonRpcResponse.error(null, -32600, "Invalid Request");
-        String json = GsonProvider.toJson(response);
-
-        JsonObject parsed = JsonParser.parseString(json).getAsJsonObject();
-        assertFalse("null id must not be serialized as a fabricated value", parsed.has("id"));
+        // An error for a request whose id could not be determined says so with an explicit null, as JSON-RPC
+        // requires; no value is made up for it.
+        JsonObject parsed = JsonParser.parseString(JsonRpcResponse.errorEnvelope(null, -32600, "Invalid Request"))
+            .getAsJsonObject();
+        assertTrue("the id is there, and it is null", parsed.get("id").isJsonNull());
         assertNotNull(parsed.get("error"));
     }
 

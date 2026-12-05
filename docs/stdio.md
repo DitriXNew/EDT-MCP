@@ -49,7 +49,7 @@ The stdio drivers share 22 windowed response pins through `tests/e2e/read_host_c
 
 An idle timeout is not a control channel: a wrapper that has to release a workspace cannot wait 30 minutes, and killing the JVM leaves the workspace lock held and the model unsaved. A client can therefore ask for the same clean close the idle timer performs, with `notifications/host_shutdown` - a plugin extension to MCP, not a protocol method.
 
-An initialized IPC client can send this notification without an `id`. The host answers immediately with `notifications/host_shutdown_accepted` when it will shut down, or `notifications/host_shutdown_refused` when it will not, and only then begins closing: the decision must reach the client before the teardown it describes. An `id` on the method gets a JSON-RPC error rather than being left unanswered, because the method is a notification.
+An initialized IPC client can send this notification without an `id`. The host answers immediately with `notifications/host_shutdown_accepted` when it will shut down, or `notifications/host_shutdown_refused` when it will not, and only then begins closing: the decision must reach the client before the teardown it describes. An `id` on the method makes it a request for a method that does not exist: it gets `-32601`, as any `notifications/` method with an id does, and starts nothing. An `"id": null` does not start a shutdown either; it is answered `refused`.
 
 After `accepted` the host stops admitting new operations and waits for active tools and tracked background jobs to finish before closing the project contexts, saving the workspace and releasing its lock. Work that a *running* operation schedules for itself - the follow-up a tool posts after its own commit - is still admitted, or the operation would be left half-done. When cleanup ends, the host sends `notifications/host_shutdown_complete` with `params.success` to the requesting connection and then closes the transport. Repeated requests do not start another shutdown, and each is answered as accepted while the first one owns the completion.
 
@@ -79,15 +79,13 @@ The host and bootstrap have separate standard streams. EDT's log4j console appen
 
 ## First call and reconnect
 
-The first `tools/call` attaches to an existing compatible EDT, waiting up to two seconds for connection setup before dispatching that invocation. It needs no preliminary retry when the connection is ready within that limit. A slow or unavailable connection returns an actionable error without queuing the invocation.
+The first `tools/call` attaches to an existing compatible EDT, waiting up to 2 s for connection setup before dispatching that invocation. It needs no preliminary retry when the connection is ready within that limit. A slow or unavailable connection returns an actionable error without queuing the invocation.
 
-On Windows, when no live endpoint exists, the first call starts a normal EDT window and returns promptly:
-
-> EDT is starting. Retry the same call in about 15 seconds. No tool ran.
+On Windows, when no live endpoint exists, the first call starts a normal EDT window and returns promptly with `StartupCoordinator.STARTING`: EDT is starting, retry the same call in about 15 seconds, and [nothing ran](clients.md#nothing-ran-or-the-outcome-is-unknown).
 
 Retry explicitly after the interval. A cold workspace may need several attempts while EDT indexes projects or waits for a startup dialog. The startup mutex and durable claim prevent two racing clients from starting two EDTs for one workspace. An EDT started outside the bootstrap (by hand or by a script) is recognized by its `-data` argument while it is still starting, before it locks the workspace, and the call answers that EDT is already starting instead of launching another. If automatic startup is unavailable or blocked by Windows policy, ask the user to open that workspace in EDT, then retry.
 
-Closing the client closes its bootstrap and leaves windowed EDT open. A headless host follows the idle policy above. A later client attaches to that EDT. Each connection keeps its own capabilities, request ids and response/notification sinks. A dropped connection never replays a tool invocation. An interrupted call reports an unknown outcome: a write may have committed, so read back its state before deciding whether to retry.
+Closing the client closes its bootstrap and leaves windowed EDT open. A headless host follows the idle policy above. A later client attaches to that EDT. Each connection keeps its own capabilities, request ids and response/notification sinks. A dropped connection never replays a tool invocation: how a call EDT was running then is answered, and what replaces an answer that does not fit the 16 MiB frame limit, are stated in [Request timeouts](clients.md#request-timeouts).
 
 Windows automatic startup uses local WMI `Win32_Process.Create` with `CREATE_BREAKAWAY_FROM_JOB`. EDT runs outside the client's process tree and kill-on-close Job Object. There is no ordinary child-process fallback. This requires WMI access in the interactive user's session. EDT started this way suppresses HTTP auto-start for that launch without changing the saved preference. Attaching to an open EDT leaves its HTTP listener as configured.
 
