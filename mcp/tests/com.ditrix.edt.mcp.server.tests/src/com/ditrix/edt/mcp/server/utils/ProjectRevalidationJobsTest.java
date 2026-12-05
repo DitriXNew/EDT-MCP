@@ -5,18 +5,30 @@ package com.ditrix.edt.mcp.server.utils;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 
 import java.lang.reflect.Field;
+import java.util.AbstractSet;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
 
@@ -30,16 +42,157 @@ public class ProjectRevalidationJobsTest
     @Test
     public void doneOwnerKeepsProjectAndRecordUntilSlotRelease() throws Exception
     {
-        assertAdmissionUntilSlotRelease(false);
+        assertAdmissionUntilSlotRelease(false, false);
     }
 
     @Test
     public void failedOwnerKeepsProjectAndRecordUntilSlotRelease() throws Exception
     {
-        assertAdmissionUntilSlotRelease(true);
+        assertAdmissionUntilSlotRelease(true, false);
     }
 
-    private static void assertAdmissionUntilSlotRelease(boolean failWork) throws Exception
+    @Test
+    public void doneOwnerKeepsProjectAndRecordDuringSlotCallback() throws Exception
+    {
+        assertAdmissionUntilSlotRelease(false, true);
+    }
+
+    @Test
+    public void failedOwnerKeepsProjectAndRecordDuringSlotCallback() throws Exception
+    {
+        assertAdmissionUntilSlotRelease(true, true);
+    }
+
+    @Test
+    public void shutdownAfterPublicationReleasesSlotBeforeWorkerInstallation() throws Exception
+    {
+        CountDownLatch published = new CountDownLatch(1);
+        CountDownLatch finishInsertion = new CountDownLatch(1);
+        AtomicReference<Object> publishedRecord = new AtomicReference<>();
+        AtomicBoolean workRan = new AtomicBoolean();
+        Thread caller = null;
+        try (BackgroundJobs jobs = new BackgroundJobs(1, 1))
+        {
+            try
+            {
+                Field records = BackgroundJobs.class.getDeclaredField("jobs"); //$NON-NLS-1$
+                records.setAccessible(true);
+                records.set(jobs, new LinkedHashMap<String, Object>()
+                {
+                    private static final long serialVersionUID = 1L;
+
+                    @Override
+                    public Object put(String id, Object record)
+                    {
+                        Object previous = super.put(id, record);
+                        publishedRecord.set(record);
+                        published.countDown();
+                        await(finishInsertion);
+                        return previous;
+                    }
+                });
+                Field registryLock = BackgroundJobs.class.getDeclaredField("jobsLock"); //$NON-NLS-1$
+                registryLock.setAccessible(true);
+                FutureTask<JobSnapshot> start = new FutureTask<>(() -> jobs.start(
+                    "revalidate_objects", Long.MAX_VALUE, "accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                        workRan.set(true);
+                        return "must not run"; //$NON-NLS-1$
+                    }));
+                caller = new Thread(start, "revalidation-shutdown-test"); //$NON-NLS-1$
+                caller.setDaemon(true);
+                caller.start();
+                assertTrue(published.await(5, TimeUnit.SECONDS));
+                synchronized (publishedRecord.get())
+                {
+                    finishInsertion.countDown();
+                    // Let insertion leave the registry monitor; the caller then waits on this record.
+                    synchronized (registryLock.get(jobs)) { }
+                    jobs.close();
+                }
+                ExecutionException failure = assertThrows(ExecutionException.class,
+                    () -> start.get(5, TimeUnit.SECONDS));
+                assertTrue(failure.getCause() instanceof RejectedExecutionException);
+                assertEquals("shutdown must return the published record's slot", 0, inFlight(jobs)); //$NON-NLS-1$
+                assertFalse(workRan.get());
+            }
+            finally
+            {
+                finishInsertion.countDown();
+                if (caller != null)
+                {
+                    caller.join(5000);
+                    assertFalse(caller.isAlive());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void duplicateKeepsObservedIdentityWhenRecordIsEvictedAfterAdmissionRead() throws Exception
+    {
+        CountDownLatch finishWork = new CountDownLatch(1);
+        CountDownLatch inspected = new CountDownLatch(1);
+        CountDownLatch returnAdmission = new CountDownLatch(1);
+        AtomicBoolean duplicateRan = new AtomicBoolean();
+        Thread caller = null;
+        try (BackgroundJobs jobs = new BackgroundJobs(1, 2))
+        {
+            try
+            {
+                ProjectRevalidationJobs admission = new ProjectRevalidationJobs(jobs);
+                Submission first = admission.start("Test", progress -> { //$NON-NLS-1$
+                    assertTrue(finishWork.await(5, TimeUnit.SECONDS));
+                    return "first result"; //$NON-NLS-1$
+                });
+                String id = first.job().getId();
+                Future<?> worker = worker(jobs, id);
+                Field projects = ProjectRevalidationJobs.class.getDeclaredField("running"); //$NON-NLS-1$
+                projects.setAccessible(true);
+                projects.set(admission, new AdmissionReadBarrier(id, inspected, returnAdmission));
+                FutureTask<Submission> duplicate = new FutureTask<>(() -> admission.start("Test", progress -> { //$NON-NLS-1$
+                    duplicateRan.set(true);
+                    return "must not run"; //$NON-NLS-1$
+                }));
+                caller = new Thread(duplicate, "revalidation-duplicate-test"); //$NON-NLS-1$
+                caller.setDaemon(true);
+                caller.start();
+                assertTrue(inspected.await(5, TimeUnit.SECONDS));
+
+                // The project decision saw a claimed job. Release and evict it before that decision returns.
+                finishWork.countDown();
+                worker.get(5, TimeUnit.SECONDS);
+                assertFalse(jobs.get(id).isClaimed());
+                JobSnapshot other = jobs.start("other_tool", Long.MAX_VALUE, "other", progress -> "other"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                worker(jobs, other.getId()).get(5, TimeUnit.SECONDS);
+                assertNull("another tool must really have evicted the old record", jobs.get(id)); //$NON-NLS-1$
+
+                returnAdmission.countDown();
+                Submission refused = duplicate.get(5, TimeUnit.SECONDS);
+                assertFalse(refused.admitted());
+                assertNotNull("duplicate admission must retain its observed snapshot", refused.job()); //$NON-NLS-1$
+                assertEquals(id, refused.job().getId());
+                assertFalse(duplicateRan.get());
+
+                // A later decision sees the eviction and admits a new identity instead of a null duplicate.
+                Submission retry = admission.start("Test", progress -> "retry result"); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(retry.admitted());
+                assertNotEquals(id, retry.job().getId());
+                assertEquals("retry result", jobs.await(retry.job().getId(), 5000).getResult()); //$NON-NLS-1$
+            }
+            finally
+            {
+                finishWork.countDown();
+                returnAdmission.countDown();
+                if (caller != null)
+                {
+                    caller.join(5000);
+                    assertFalse(caller.isAlive());
+                }
+            }
+        }
+    }
+
+    private static void assertAdmissionUntilSlotRelease(boolean failWork, boolean holdCallback) throws Exception
     {
         CountDownLatch finishWork = new CountDownLatch(1);
         CountDownLatch published = new CountDownLatch(1);
@@ -59,13 +212,24 @@ public class ProjectRevalidationJobsTest
                 });
                 assertTrue(first.admitted());
                 String id = first.job().getId();
-                Future<?> worker = holdAfterTerminalStatus(jobs, id, published, releaseWorker);
+                Future<?> worker = holdCallback ? holdSlotCallback(jobs, id, published, releaseWorker)
+                    : holdAfterTerminalStatus(jobs, id, published, releaseWorker);
                 finishWork.countDown();
                 assertTrue(published.await(5, TimeUnit.SECONDS));
 
                 JobSnapshot terminal = jobs.get(id);
                 assertEquals(failWork ? Status.FAILED : Status.DONE, terminal.getStatus());
                 assertFalse(worker.isDone());
+                assertTrue("the worker retains its claim until the slot callback returns", terminal.isClaimed()); //$NON-NLS-1$
+                if (holdCallback)
+                {
+                    // A second release attempt cannot take the callback already running on the worker.
+                    Object record = record(jobs, id);
+                    var release = record.getClass().getDeclaredMethod("releaseSlot"); //$NON-NLS-1$
+                    release.setAccessible(true);
+                    release.invoke(record);
+                    assertNull(jobs.start("other_tool", Long.MAX_VALUE, 1, "must not run", progress -> null)); //$NON-NLS-1$ //$NON-NLS-2$
+                }
                 Submission duplicate = admission.start("Test", progress -> "must not run"); //$NON-NLS-1$ //$NON-NLS-2$
                 assertFalse("terminal status must not release the project", duplicate.admitted()); //$NON-NLS-1$
                 assertEquals(id, duplicate.job().getId());
@@ -86,6 +250,7 @@ public class ProjectRevalidationJobsTest
                 // Future completion follows the callable's slot-release finally, unlike status publication.
                 worker.get(5, TimeUnit.SECONDS);
                 assertFalse(jobs.get(id).isClaimed());
+                assertEquals("the callback must return exactly one slot", 0, inFlight(jobs)); //$NON-NLS-1$
                 Submission retry = admission.start("Test", progress -> "retry result"); //$NON-NLS-1$ //$NON-NLS-2$
                 assertTrue(retry.admitted());
                 assertNotEquals(id, retry.job().getId());
@@ -106,13 +271,9 @@ public class ProjectRevalidationJobsTest
     {
         // Intercept the existing deadline cancellation, after DONE/FAILED but before runWork returns.
         // Inspect the hidden record only in tests; no production delay or lifecycle hook is needed.
-        Field recordsField = BackgroundJobs.class.getDeclaredField("jobs"); //$NON-NLS-1$
-        recordsField.setAccessible(true);
-        Object record = ((Map<?, ?>)recordsField.get(jobs)).get(id);
+        Object record = record(jobs, id);
         Field deadlineField = record.getClass().getDeclaredField("deadlineFuture"); //$NON-NLS-1$
         deadlineField.setAccessible(true);
-        Field workerField = record.getClass().getDeclaredField("workFuture"); //$NON-NLS-1$
-        workerField.setAccessible(true);
         synchronized (record)
         {
             ScheduledFuture<?> realDeadline = (ScheduledFuture<?>)deadlineField.get(record);
@@ -124,7 +285,127 @@ public class ProjectRevalidationJobsTest
                 return cancelled;
             }).when(heldDeadline).cancel(false);
             deadlineField.set(record, heldDeadline);
-            return (Future<?>)workerField.get(record);
+            return worker(jobs, id);
+        }
+    }
+
+    private static Future<?> holdSlotCallback(BackgroundJobs jobs, String id,
+        CountDownLatch entered, CountDownLatch returnCallback) throws Exception
+    {
+        Object record = record(jobs, id);
+        Field callback = record.getClass().getDeclaredField("slotRelease"); //$NON-NLS-1$
+        callback.setAccessible(true);
+        AtomicInteger calls = new AtomicInteger();
+        synchronized (record)
+        {
+            Runnable realCallback = (Runnable)callback.get(record);
+            callback.set(record, (Runnable)() -> {
+                assertEquals("the release callback must be taken only once", 1, calls.incrementAndGet()); //$NON-NLS-1$
+                entered.countDown();
+                await(returnCallback);
+                realCallback.run();
+            });
+        }
+        return worker(jobs, id);
+    }
+
+    private static Object record(BackgroundJobs jobs, String id) throws Exception
+    {
+        Field records = BackgroundJobs.class.getDeclaredField("jobs"); //$NON-NLS-1$
+        records.setAccessible(true);
+        return ((Map<?, ?>)records.get(jobs)).get(id);
+    }
+
+    private static Future<?> worker(BackgroundJobs jobs, String id) throws Exception
+    {
+        Object record = record(jobs, id);
+        Field worker = record.getClass().getDeclaredField("workFuture"); //$NON-NLS-1$
+        worker.setAccessible(true);
+        return (Future<?>)worker.get(record);
+    }
+
+    private static int inFlight(BackgroundJobs jobs) throws Exception
+    {
+        Field inFlight = BackgroundJobs.class.getDeclaredField("inFlight"); //$NON-NLS-1$
+        inFlight.setAccessible(true);
+        return ((AtomicInteger)inFlight.get(jobs)).get();
+    }
+
+    private static void await(CountDownLatch latch)
+    {
+        try
+        {
+            assertTrue(latch.await(5, TimeUnit.SECONDS));
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
+    }
+
+    /** Pauses after the claim read in both the old two-lookup and the single-pass implementations. */
+    private static final class AdmissionReadBarrier extends HashMap<String, String>
+    {
+        private static final long serialVersionUID = 1L;
+        private final CountDownLatch inspected;
+        private final CountDownLatch returnAdmission;
+        private final AtomicBoolean armed = new AtomicBoolean(true);
+
+        AdmissionReadBarrier(String id, CountDownLatch inspected, CountDownLatch returnAdmission)
+        {
+            put("Test", id); //$NON-NLS-1$
+            this.inspected = inspected;
+            this.returnAdmission = returnAdmission;
+        }
+
+        @Override
+        public String get(Object key)
+        {
+            afterRead();
+            return super.get(key);
+        }
+
+        @Override
+        public Set<Map.Entry<String, String>> entrySet()
+        {
+            Set<Map.Entry<String, String>> entries = super.entrySet();
+            return new AbstractSet<>()
+            {
+                @Override
+                public int size() { return entries.size(); }
+
+                @Override
+                public Iterator<Map.Entry<String, String>> iterator()
+                {
+                    Iterator<Map.Entry<String, String>> iterator = entries.iterator();
+                    return new Iterator<>()
+                    {
+                        @Override
+                        public boolean hasNext()
+                        {
+                            boolean more = iterator.hasNext();
+                            if (!more) { afterRead(); }
+                            return more;
+                        }
+
+                        @Override
+                        public Map.Entry<String, String> next() { return iterator.next(); }
+
+                        @Override
+                        public void remove() { iterator.remove(); }
+                    };
+                }
+            };
+        }
+
+        private void afterRead()
+        {
+            if (armed.compareAndSet(true, false))
+            {
+                inspected.countDown();
+                await(returnAdmission);
+            }
         }
     }
 }

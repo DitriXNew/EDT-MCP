@@ -3,6 +3,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Map;
 
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -33,14 +34,24 @@ public final class ProjectRevalidationJobs
     /** A duplicate gets the existing identity; full and targeted work share the same key. */
     public synchronized Submission start(String projectName, JobWork work)
     {
-        running.values().removeIf(id -> {
-            JobSnapshot job = jobs.get(id);
-            return job == null || !job.isClaimed();
-        });
-        String existing = running.get(projectName);
+        JobSnapshot existing = null;
+        for (Iterator<Map.Entry<String, String>> entries = running.entrySet().iterator(); entries.hasNext();)
+        {
+            Map.Entry<String, String> entry = entries.next();
+            JobSnapshot job = jobs.get(entry.getValue());
+            if (job == null || !job.isClaimed())
+            {
+                entries.remove();
+            }
+            else if (entry.getKey().equals(projectName))
+            {
+                // Use this admission decision's snapshot: release/eviction may follow this read.
+                existing = job;
+            }
+        }
         if (existing != null)
         {
-            return new Submission(jobs.get(existing), false);
+            return new Submission(existing, false);
         }
         JobSnapshot started = jobs.start("revalidate_objects", Long.MAX_VALUE, //$NON-NLS-1$
             "Accepted revalidation. Cancellation can prevent EDT handoff; after handoff, " //$NON-NLS-1$

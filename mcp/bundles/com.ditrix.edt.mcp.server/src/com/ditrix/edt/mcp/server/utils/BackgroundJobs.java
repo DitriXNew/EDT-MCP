@@ -779,7 +779,6 @@ public final class BackgroundJobs implements AutoCloseable
         JobRecord record = new JobRecord(UUID.randomUUID().toString(), owningTool,
             initialProgress, cancellation);
 
-        com.ditrix.edt.mcp.server.HeadlessLifetime.Lease lease;
         synchronized (jobsLock)
         {
             ensureOpen();
@@ -799,19 +798,15 @@ public final class BackgroundJobs implements AutoCloseable
                     + maxStoredJobs + " running jobs"); //$NON-NLS-1$
             }
             // Nested: the registry is starting work on behalf of a call that is already running.
-            lease = HeadlessLifetime.nestedToolOrRefuse();
+            HeadlessLifetime.Lease lease = HeadlessLifetime.nestedToolOrRefuse();
+            // Install ownership before publication: shutdown may cancel a newly visible record.
+            record.onSlotRelease(() -> {
+                inFlight.decrementAndGet();
+                HeadlessLifetime.Lease.release(lease);
+            });
             jobs.put(record.id, record);
             inFlight.incrementAndGet();
         }
-
-        // The slot is given back by whichever side can PROVE the worker thread is free: the
-        // callable when it unwinds, or the cancelling side when the callable will never run.
-        // Neither alone is enough - a callable that ignores interruption keeps its thread long
-        // after cancellation, and a task cancelled in the queue never reaches its callable.
-        record.onSlotRelease(() -> {
-            inFlight.decrementAndGet();
-            HeadlessLifetime.Lease.release(lease);
-        });
 
         FutureTask<Void> task = new FutureTask<>(() -> {
             if (record.beginWork())
@@ -1368,18 +1363,24 @@ public final class BackgroundJobs implements AutoCloseable
             Runnable release;
             synchronized (this)
             {
-                if (slotReleased || slotRelease == null)
+                if (slotRelease == null)
                 {
                     return;
                 }
+                // Take the callback exactly once, but retain the claim until it has returned.
+                release = slotRelease;
+                slotRelease = null;
+            }
+            // Lease release can run shutdown callbacks; hold neither record nor registry monitor.
+            release.run();
+            synchronized (this)
+            {
                 slotReleased = true;
                 if (status == Status.RUNNING && cancellationRequested)
                 {
                     markCancelled(cancellationResult);
                 }
-                release = slotRelease;
             }
-            release.run();
         }
 
         /**
