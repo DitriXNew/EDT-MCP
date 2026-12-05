@@ -657,6 +657,47 @@ public class GetMethodCallHierarchyResolutionTest
     }
 
     @Test
+    public void xtextDeadlineCancellationCutsBothProductionScannersWithoutPublishingMatches() throws Exception
+    {
+        for (boolean transitive : List.of(false, true))
+        {
+            var expired = new java.util.concurrent.atomic.AtomicBoolean();
+            var resolver = new BslCallTargetResolver((access, signal) -> {
+                expired.set(true);
+                throw new org.eclipse.xtext.service.OperationCanceledError(
+                    new org.eclipse.core.runtime.OperationCanceledException());
+            });
+            var tool = tool(resolver);
+            Module module = moduleWithCall(managerCall("Documents", "QueryOrder", NAME)); //$NON-NLS-1$ //$NON-NLS-2$
+            if (transitive)
+            {
+                Map<String, Object> found = new HashMap<>();
+                var diag = new CallGraphTraversal.Diagnostics();
+                assertEquals(true, invoke(tool, "scanForTargets", module, CALLER, //$NON-NLS-1$
+                    Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(MANAGER))), found, diag,
+                    new HashSet<URI>(), (BooleanSupplier)expired::get));
+                assertTrue(found.isEmpty());
+                assertEquals(0, diag.getUnresolvedCalls());
+            }
+            else
+            {
+                var search = construct("CallerSearch", identity(MANAGER), 100, //$NON-NLS-1$
+                    (BooleanSupplier)expired::get);
+                List<Object> found = new ArrayList<>();
+                assertEquals(0, invoke(tool, "scanCandidateInvocations", module, //$NON-NLS-1$
+                    search, false, CALLER, found));
+                assertTrue(found.isEmpty());
+                assertEquals(true, field(search, "cutShort")); //$NON-NLS-1$
+                assertEquals(0, field(search, "unresolved")); //$NON-NLS-1$
+                String output = (String)invoke(tool, "formatCallersOutput", MANAGER, NAME, found, 0, //$NON-NLS-1$
+                    "the 45s time budget cut the search, so the true number of callers is unknown"); //$NON-NLS-1$
+                assertTrue(output, output.contains("**Complete:** no - the 45s time budget")); //$NON-NLS-1$
+                assertFalse(output, output.contains("No callers found.")); //$NON-NLS-1$
+            }
+        }
+    }
+
+    @Test
     public void singleHopReadsMultipleSlicesAndCountsEverySiteBeyondRowLimit() throws Exception
     {
         var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();

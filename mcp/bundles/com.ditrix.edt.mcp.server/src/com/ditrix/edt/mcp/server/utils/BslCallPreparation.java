@@ -27,6 +27,7 @@ import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
+import org.eclipse.xtext.service.OperationCanceledError;
 import org.eclipse.xtext.util.CancelIndicator;
 
 import com._1c.g5.v8.dt.bm.xtext.BmAwareResourceSetProvider;
@@ -104,10 +105,23 @@ public final class BslCallPreparation
                     prepared.put(snapshot, Map.copyOf(result));
                 }
             }
+            catch (OperationCanceledError | OperationCanceledException failure)
+            {
+                // Xtext uses an Error for cancellation as well as Eclipse's RuntimeException.
+                // A deadline leaves the snapshot unresolved; actual cancellation must escape.
+                if (stopped(expired))
+                {
+                    return;
+                }
+                if (failure instanceof OperationCanceledException canceled)
+                {
+                    throw canceled;
+                }
+                throw (OperationCanceledException)new OperationCanceledException().initCause(failure);
+            }
             catch (RuntimeException failure)
             {
-                if (Thread.currentThread().isInterrupted() || (failure instanceof OperationCanceledException
-                    && !expired.getAsBoolean()) || PlatformFailures.restartReason(failure, null) != null)
+                if (Thread.currentThread().isInterrupted() || PlatformFailures.restartReason(failure, null) != null)
                 {
                     throw failure;
                 }
@@ -142,7 +156,7 @@ public final class BslCallPreparation
         public ResolvedCall resolve(Invocation invocation, BooleanSupplier expired)
         {
             ResolvedCall fast = resolver.resolve(invocation, expired);
-            if (fast.hasSemanticTarget() || stopped(expired))
+            if (fast.hasCompleteSemanticTargets() || stopped(expired))
             {
                 return fast;
             }

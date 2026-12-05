@@ -20,6 +20,7 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
+import org.eclipse.xtext.service.OperationCanceledError;
 
 import com._1c.g5.v8.dt.bsl.model.BslContextDefMethod;
 import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
@@ -187,6 +188,15 @@ public final class BslCallTargetResolver
             checkInterrupted();
             return new ResolvedCall(invocation, entries == null ? Collections.emptyList() : entries);
         }
+        catch (OperationCanceledError failure)
+        {
+            checkInterrupted();
+            if (!expired.getAsBoolean())
+            {
+                throw (OperationCanceledException)new OperationCanceledException().initCause(failure);
+            }
+            return new ResolvedCall(invocation, Collections.emptyList());
+        }
         catch (RuntimeException failure)
         {
             // Context restart and actual cancellation belong to the existing read-tool handler.
@@ -217,10 +227,10 @@ public final class BslCallTargetResolver
         private boolean unknown;
         private boolean answered;
 
-        /** Shape fallback is not evidence that EDT resolved a receiver's type. */
-        public boolean hasSemanticTarget()
+        /** Every semantic entry must be known; shape fallback never proves completeness. */
+        public boolean hasCompleteSemanticTargets()
         {
-            return answered;
+            return answered && !unknown;
         }
 
         /** Only detached values may leave the resource's BM read boundary. */
@@ -236,6 +246,13 @@ public final class BslCallTargetResolver
             result.identities.addAll(targets.identities());
             result.unknown = targets.unknown();
             result.answered = targets.answered();
+            if (!targets.answered() || targets.unknown())
+            {
+                // Partial preparation cannot discard identities already proved in the host slice.
+                result.identities.addAll(identities);
+                result.unknown |= unknown;
+                result.answered |= answered;
+            }
             return result;
         }
 

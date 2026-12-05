@@ -23,11 +23,13 @@ import org.eclipse.xtext.nodemodel.impl.NodeModelBuilder;
 import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
 import org.eclipse.xtext.parser.IParseResult;
 import org.eclipse.xtext.parser.ParseResult;
+import org.eclipse.xtext.service.OperationCanceledError;
 import org.eclipse.xtext.util.CancelIndicator;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.bsl.model.BslContextDefFactory;
 import com._1c.g5.v8.dt.bsl.model.BslFactory;
+import com._1c.g5.v8.dt.bsl.model.FeatureEntry;
 import com._1c.g5.v8.dt.bsl.model.Invocation;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.bsl.resource.BslResource;
@@ -248,6 +250,70 @@ public class BslCallPreparationTest
     }
 
     @Test
+    public void mixedKnownAndUnknownSemanticEntriesStillQueuePreparation()
+    {
+        for (String receiver : List.of("DocObject", "Объект")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            // Cover missing URI, relative URI, absent fragment and an unrecognized feature.
+            for (FeatureEntry unknown : List.of(sourceEntry(null),
+                sourceEntry(URI.createURI("relative#method")), //$NON-NLS-1$
+                sourceEntry(uri(OBJECT)), BslFactory.eINSTANCE.createFeatureEntry()))
+            {
+                Invocation call = call(receiver);
+                var resolver = new BslCallTargetResolver((a, cancel) ->
+                    List.of(sourceEntry(target(MANAGER).uri()), unknown));
+                var preparation = new BslCallPreparation(resolver);
+                var initial = preparation.preparedCalls(module(call)).resolve(call, () -> false);
+                assertEquals(Match.MATCH, initial.match(target(MANAGER), false));
+                assertEquals(Match.UNRESOLVED, initial.match(target(OBJECT), false));
+                assertTrue(preparation.hasPending(module(call)));
+                var attempts = new AtomicInteger();
+                preparation.runPending(() -> false, () -> false, key -> {
+                    attempts.incrementAndGet();
+                    return Map.of(BslCallPreparation.site(call), new BslCallTargetResolver.SemanticTargets(
+                        Set.of(target(OBJECT).uri(), target(MANAGER).uri()), false, true));
+                });
+                var prepared = preparation.preparedCalls(module(call)).resolve(call, () -> false);
+                assertEquals(1, attempts.get());
+                assertEquals(Match.MATCH, prepared.match(target(OBJECT), false));
+                assertEquals(Match.MATCH, prepared.match(target(MANAGER), false));
+                assertFalse(preparation.hasPending(module(call)));
+            }
+        }
+    }
+
+    private static FeatureEntry sourceEntry(URI uri)
+    {
+        var method = BslContextDefFactory.eINSTANCE.createBslContextDefMockMethod();
+        method.setSourceUri(uri);
+        var entry = BslFactory.eINSTANCE.createFeatureEntry();
+        entry.setFeature(method);
+        return entry;
+    }
+
+    @Test
+    public void incompletePreparationPreservesKnownFastTargetsAndUnknownGaps()
+    {
+        var other = new Target(uri("CommonModules/Other/Module.bsl").appendFragment("m"), //$NON-NLS-1$ //$NON-NLS-2$
+            NAME, "CommonModules/Other/Module.bsl", true); //$NON-NLS-1$
+        for (var targets : List.of(new BslCallTargetResolver.SemanticTargets(Set.of(), false, false),
+            new BslCallTargetResolver.SemanticTargets(Set.of(target(OBJECT).uri()), true, true)))
+        {
+            Invocation call = call("DocObject"); //$NON-NLS-1$
+            var resolver = new BslCallTargetResolver((a, cancel) ->
+                List.of(sourceEntry(target(MANAGER).uri()), sourceEntry(null)));
+            var preparation = new BslCallPreparation(resolver);
+            preparation.preparedCalls(module(call)).resolve(call, () -> false);
+            preparation.runPending(() -> false, () -> false,
+                key -> Map.of(BslCallPreparation.site(call), targets));
+            var prepared = preparation.preparedCalls(module(call)).resolve(call, () -> false);
+            assertEquals(Match.MATCH, prepared.match(target(MANAGER), false));
+            assertEquals(targets.answered() ? Match.MATCH : Match.UNRESOLVED, prepared.match(target(OBJECT), false));
+            assertEquals(Match.UNRESOLVED, prepared.match(other, false));
+        }
+    }
+
+    @Test
     public void uiAndExpiredBudgetDoNotStartPreparation()
     {
         var preparation = collect(call("Объект")); //$NON-NLS-1$
@@ -323,6 +389,112 @@ public class BslCallPreparationTest
         assertSame(CancelIndicator.NullImpl, resource.getGlobalResourceOperationCancelIndicator());
     }
 
+    @Test
+    public void deadlineCancellationDuringLoadLinkOrExtractionLeavesUnresolvedEvidence()
+    {
+        cancellationDuringPreparation(true, false);
+        cancellationDuringPreparation(true, true);
+    }
+
+    @Test
+    public void actualCancellationDuringLoadLinkOrExtractionEscapesAsOperationCanceledException()
+    {
+        cancellationDuringPreparation(false, false);
+        cancellationDuringPreparation(false, true);
+    }
+
+    private void cancellationDuringPreparation(boolean deadline, boolean xtext)
+    {
+        for (int phase = 0; phase < 3; phase++)
+        {
+            Invocation original = call("DocObject"); //$NON-NLS-1$
+            var resource = new RecordingResource(module(call("DocObject"))); //$NON-NLS-1$
+            var resources = resourceSet(resource);
+            var expired = new AtomicBoolean();
+            var canceled = new OperationCanceledException();
+            var error = new OperationCanceledError(canceled);
+            Runnable cancel = () -> {
+                expired.set(deadline);
+                if (xtext) { throw error; }
+                throw canceled;
+            };
+            boolean extraction = phase == 2;
+            var resolver = new BslCallTargetResolver((access, signal) -> {
+                if (extraction && access.eResource() == resource) { cancel.run(); }
+                return List.of();
+            });
+            var preparation = new BslCallPreparation(resolver);
+            preparation.preparedCalls(module(original)).resolve(original, () -> false);
+            if (phase == 0) { resource.afterLoad = cancel; }
+            if (phase == 1) { resource.beforeLink = cancel; }
+            Runnable prepare = () -> preparation.runPending(expired::get, () -> false,
+                key -> preparation.prepareResource(key, resources, expired::get));
+            if (deadline)
+            {
+                prepare.run();
+                assertTrue(expired.get());
+                assertEquals(Match.UNRESOLVED,
+                    preparation.preparedCalls(module(original)).resolve(original, () -> false)
+                        .match(target(OBJECT), false));
+                assertFalse(preparation.hasPending(module(original)));
+            }
+            else
+            {
+                var actual = assertThrows(OperationCanceledException.class, prepare::run);
+                assertSame(xtext ? error : canceled, xtext ? actual.getCause() : actual);
+            }
+            assertTrue(resource.unloaded);
+            assertTrue(resources.getResources().isEmpty());
+            assertSame(CancelIndicator.NullImpl, resource.getGlobalResourceOperationCancelIndicator());
+        }
+    }
+
+    @Test
+    public void xtextCancellationOutsideResourceLoadingAlsoHonorsDeadlineAndInterruption()
+    {
+        for (boolean interrupted : List.of(false, true))
+        {
+            var preparation = collect(call("DocObject")); //$NON-NLS-1$
+            var expired = new AtomicBoolean();
+            var error = new OperationCanceledError(new OperationCanceledException());
+            Runnable prepare = () -> preparation.runPending(expired::get, () -> false, key -> {
+                expired.set(true);
+                if (interrupted) { Thread.currentThread().interrupt(); }
+                throw error;
+            });
+            try
+            {
+                if (interrupted)
+                {
+                    assertThrows(OperationCanceledException.class, prepare::run);
+                    assertTrue(Thread.currentThread().isInterrupted());
+                }
+                else { prepare.run(); }
+            }
+            finally { Thread.interrupted(); }
+        }
+        var preparation = collect(call("DocObject")); //$NON-NLS-1$
+        var error = new OperationCanceledError(new OperationCanceledException());
+        assertSame(error, assertThrows(OperationCanceledException.class,
+            () -> preparation.runPending(() -> false, () -> false, key -> { throw error; })).getCause());
+    }
+
+    @Test
+    public void nonCancellationErrorEscapesAfterOwnedResourcesAreUnloaded()
+    {
+        var preparation = collect(call("DocObject")); //$NON-NLS-1$
+        var resource = new RecordingResource(module(call("DocObject"))); //$NON-NLS-1$
+        var resources = resourceSet(resource);
+        var error = new AssertionError();
+        resource.beforeLink = () -> { throw error; };
+        assertSame(error, assertThrows(AssertionError.class,
+            () -> preparation.runPending(() -> false, () -> false,
+                key -> preparation.prepareResource(key, resources, () -> false))));
+        assertTrue(resource.unloaded);
+        assertTrue(resources.getResources().isEmpty());
+        assertSame(CancelIndicator.NullImpl, resource.getGlobalResourceOperationCancelIndicator());
+    }
+
     private static ResourceSetImpl resourceSet(RecordingResource resource)
     {
         return new ResourceSetImpl()
@@ -363,6 +535,7 @@ public class BslCallPreparationTest
         boolean deepAtLink;
         boolean unloaded;
         Runnable afterLoad = () -> { };
+        Runnable beforeLink = () -> { };
         RuntimeException linkFailure;
 
         RecordingResource(Module module) { this.module = module; }
@@ -383,6 +556,7 @@ public class BslCallPreparationTest
         @Override public void resolveLazyCrossReferences(CancelIndicator cancel)
         {
             assertFalse(cancel.isCanceled()); links++; deepAtLink = isDeepAnalysing();
+            beforeLink.run();
             if (linkFailure != null) { throw linkFailure; }
         }
 
