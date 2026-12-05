@@ -45,6 +45,7 @@ import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.bm.integration.IBmTask;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.SavedToolsAndHistory;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
@@ -52,6 +53,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ProjectRevalidationJobs;
 import com.e1c.g5.v8.dt.check.ICheckScheduler;
 
@@ -879,6 +881,63 @@ public class RevalidateObjectsJobTest
     }
 
     @Test
+    public void boundedDeadlineBeforeStartReportsRetrySafeAndReleasesAdmission() throws Exception
+    {
+        for (List<String> objects : java.util.Arrays.asList(null, List.of("Catalog.Products"))) //$NON-NLS-1$
+        {
+            try (Fixture f = new Fixture())
+            {
+                f.holdResolution = true;
+                AtomicReference<Job> queued = new AtomicReference<>();
+                f.boundedScheduler = job -> {
+                    queued.set(job);
+                    job.schedule(60_000);
+                };
+                try
+                {
+                    // Keep the zero-wait branch pending until the job identity has been returned.
+                    String id = jobId(f.call("0", objects)); //$NON-NLS-1$
+                    f.releaseResolution.countDown();
+                    String result = String.valueOf(f.done(id).getResult());
+                    var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
+                    assertFalse(result, error.get("success").getAsBoolean()); //$NON-NLS-1$
+                    assertTrue(result, result.contains(String.format(java.util.Locale.ROOT,
+                        McpConstants.EDT_DID_NOT_START, RevalidateObjectsTool.NAME,
+                        "the revalidation deadline elapsed before its platform job started"))); //$NON-NLS-1$
+                    assertTrue(result, result.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
+                    assertTrue(result, result.contains("retry revalidate_objects")); //$NON-NLS-1$
+                    for (String key : List.of("mutationOutcomeUnknown", "mutationCommitted", "buildWait", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        "validation", "projectBuildFailed", "operationError")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    {
+                        assertFalse(result, error.has(key));
+                    }
+                    assertEquals(Job.NONE, queued.get().getState());
+                    assertTrue(queued.get().join(5000, new NullProgressMonitor()));
+                    assertEquals(List.of("resolve"), f.events); //$NON-NLS-1$
+                    f.events.clear();
+                    assertFalse(f.watchClosed);
+                    f.barrier();
+                    assertFalse(f.jobs.get(id).isClaimed());
+                    assertFalse(f.jobs.get(id).isSlotHeld());
+                    String polled = new GetJobStatusTool(f.jobs).execute(Map.of("jobId", id, "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    assertTrue(polled, polled.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
+                    assertEquals(result, f.call("45", objects)); //$NON-NLS-1$
+                    f.barrier();
+                    verify(f.project, never()).refreshLocal(anyInt(), any());
+                    verify(f.project, never()).build(anyInt(), any());
+                    verify(f.scheduler, never()).scheduleValidation(any(), any(), any(), any());
+                    f.boundedScheduler = null;
+                    assertTrue(f.call("45", null).contains("# Full project revalidation completed")); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+                finally
+                {
+                    if (queued.get() != null) { queued.get().cancel(); }
+                }
+            }
+        }
+    }
+
+    @Test
     public void suspendedBoundedJobCannotRefreshAfterTheOwnerHasReturned() throws Exception
     {
         AtomicReference<Job> queued = new AtomicReference<>();
@@ -1046,6 +1105,7 @@ public class RevalidateObjectsJobTest
         boolean queuePending;
         int queueProbes;
         String blockedStage;
+        BoundedJob.IJobScheduler boundedScheduler;
         final CountDownLatch blocked = new CountDownLatch(1);
         final CountDownLatch releaseBlocked = new CountDownLatch(1);
 
@@ -1105,6 +1165,14 @@ public class RevalidateObjectsJobTest
         void barrier()
         {
             done(jobs.start("barrier", Long.MAX_VALUE, "", progress -> "settled").getId()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+
+        @Override
+        BoundedJob.Result runBounded(String name, long timeoutMs, BoundedJob.IBoundedWork work,
+            Runnable beforeCancellation)
+        {
+            return boundedScheduler == null ? super.runBounded(name, timeoutMs, work, beforeCancellation)
+                : BoundedJob.run(name, 1L, work, null, boundedScheduler);
         }
 
         @Override

@@ -216,7 +216,7 @@ public class RevalidateObjectsTool implements IMcpTool
                 checkBudget(monitor);
                 // Even service acquisition, BM read entry, job-manager locks and watch close can block
                 // without polling a monitor. Only this bounded caller owns the registry claim/slot.
-                BoundedJob.Result bounded = BoundedJob.runWithCancellation("Revalidate " + projectName, //$NON-NLS-1$
+                BoundedJob.Result bounded = support.runBounded("Revalidate " + projectName, //$NON-NLS-1$
                     progress.remainingMillis(), ignored -> {
                         try
                         {
@@ -228,6 +228,14 @@ public class RevalidateObjectsTool implements IMcpTool
                             state.interrupted = Thread.currentThread().isInterrupted();
                         }
                     }, () -> monitor.setCanceled(true));
+                if (bounded.getOutcome() == BoundedJob.Outcome.TIMED_OUT_BEFORE_START)
+                {
+                    // BoundedJob proved cancellation before work entry; no watch/refresh could run.
+                    return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START,
+                        NAME, "the revalidation deadline elapsed before its platform job started") //$NON-NLS-1$
+                        + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
+                        + " Check EDT services and retry revalidate_objects.").toJson(); //$NON-NLS-1$
+                }
                 if (bounded.getOutcome() == BoundedJob.Outcome.COMPLETED)
                 {
                     if (state.interrupted)
@@ -240,8 +248,7 @@ public class RevalidateObjectsTool implements IMcpTool
                     }
                 }
                 return state.unknown(projectName, bounded.getFailure(),
-                    bounded.getOutcome() == BoundedJob.Outcome.TIMED_OUT
-                        || bounded.getOutcome() == BoundedJob.Outcome.TIMED_OUT_BEFORE_START);
+                    bounded.getOutcome() == BoundedJob.Outcome.TIMED_OUT);
             }
             finally
             {
@@ -586,6 +593,12 @@ public class RevalidateObjectsTool implements IMcpTool
     /** Narrow platform boundary; tests use manual subclasses rather than mocking bundle-local classes. */
     static class Support
     {
+        BoundedJob.Result runBounded(String name, long timeoutMs, BoundedJob.IBoundedWork work,
+            Runnable beforeCancellation)
+        {
+            return BoundedJob.runWithCancellation(name, timeoutMs, work, beforeCancellation);
+        }
+
         IProject resolveProject(String projectName)
         {
             String building = ProjectStateChecker.buildingErrorOrNull(projectName);

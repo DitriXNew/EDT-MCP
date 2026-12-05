@@ -232,9 +232,15 @@ public final class BuildUtils
 
     static boolean failedForProject(Job job, IProject project, IStatus result)
     {
+        if (result == null || !result.matches(IStatus.ERROR | IStatus.CANCEL))
+        {
+            return false;
+        }
         ISchedulingRule rule = job.getRule();
-        // A build can lock the project, a containing workspace/MultiRule, or a resource inside the project.
-        return (rule != null && (rule.contains(project) || project.contains(rule)))
+        // Only a project-local rule establishes attribution. AutoBuildJob locks the workspace root;
+        // that and a MultiRule containing other projects require an affected path in the status.
+        // An unattributed failure is not proof of settlement: the caller still probes queue/DD state.
+        return (rule != null && (project.equals(rule) || project.contains(rule)))
             || failedInProject(result, project);
     }
 
