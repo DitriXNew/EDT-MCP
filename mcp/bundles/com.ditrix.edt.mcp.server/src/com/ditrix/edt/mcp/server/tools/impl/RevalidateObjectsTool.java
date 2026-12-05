@@ -40,6 +40,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
@@ -198,21 +199,79 @@ public class RevalidateObjectsTool implements IMcpTool
 
     private String runRevalidation(String projectName, List<String> objectFqns, ProgressReporter progress)
     {
-        boolean handedOver = false;
-        String result = null;
+        CommittedState state = new CommittedState();
+        boolean committed = false;
         try
         {
             progress.add("Resolving project '" + projectName + "'."); //$NON-NLS-1$ //$NON-NLS-2$
             IProject project = support.resolveProject(projectName);
-            // Watch before refresh: even a build that finishes during the operation must leave evidence.
+            if (!progress.tryCommit())
+            {
+                return null;
+            }
+            committed = true;
+            IProgressMonitor monitor = ProjectRevalidationJobs.deadlineMonitor(progress);
+            try
+            {
+                checkBudget(monitor);
+                // Even service acquisition, BM read entry, job-manager locks and watch close can block
+                // without polling a monitor. Only this bounded caller owns the registry claim/slot.
+                BoundedJob.Result bounded = BoundedJob.runWithCancellation("Revalidate " + projectName, //$NON-NLS-1$
+                    progress.remainingMillis(), ignored -> {
+                        try
+                        {
+                            checkBudget(monitor);
+                            state.result = runCommitted(projectName, project, objectFqns, progress, monitor, state);
+                        }
+                        finally
+                        {
+                            state.interrupted = Thread.currentThread().isInterrupted();
+                        }
+                    }, () -> monitor.setCanceled(true));
+                if (bounded.getOutcome() == BoundedJob.Outcome.COMPLETED)
+                {
+                    if (state.interrupted)
+                    {
+                        Thread.currentThread().interrupt();
+                    }
+                    if (bounded.getFailure() == null)
+                    {
+                        return state.result;
+                    }
+                }
+                return state.unknown(projectName, bounded.getFailure(),
+                    bounded.getOutcome() == BoundedJob.Outcome.TIMED_OUT
+                        || bounded.getOutcome() == BoundedJob.Outcome.TIMED_OUT_BEFORE_START);
+            }
+            finally
+            {
+                // Also revokes a NOT_RUN job retained by a suspended manager. If a blocked call returns
+                // late, the next checkpoint refuses further platform stages; its result is never published.
+                monitor.setCanceled(true);
+            }
+        }
+        catch (Exception e)
+        {
+            if (e instanceof InterruptedException)
+            {
+                Thread.currentThread().interrupt();
+            }
+            return committed ? state.unknown(projectName, e, progress.remainingMillis() <= 0)
+                : e instanceof IllegalArgumentException ? ToolResult.error(e.getMessage()).toJson()
+                    : revalidationFailure(projectName, e);
+        }
+    }
+
+    private String runCommitted(String projectName, IProject project, List<String> objectFqns,
+        ProgressReporter progress, IProgressMonitor monitor, CommittedState state)
+    {
+        String result = null;
+        try
+        {
+            // Open inside the bounded job, before refresh: neither watch acquisition nor close can
+            // hold the owner forever, and builds finishing during the operation leave evidence.
             try (BuildUtils.BuildWatch watch = support.watchBuild(project))
             {
-                if (!progress.tryCommit())
-                {
-                    return null;
-                }
-                handedOver = true;
-                IProgressMonitor monitor = ProjectRevalidationJobs.deadlineMonitor(progress);
                 try
                 {
                     checkBudget(monitor);
@@ -247,7 +306,8 @@ public class RevalidateObjectsTool implements IMcpTool
                     result = revalidationFailure(projectName, e);
                 }
                 // A refusal after refresh still needs settlement; never discard either error.
-                String unsettled = awaitValidation(projectName, project, progress, watch);
+                state.operation = result;
+                String unsettled = awaitValidation(projectName, project, progress, monitor, watch, state);
                 result = combineSettlementError(unsettled, result);
             }
             return result;
@@ -258,13 +318,33 @@ public class RevalidateObjectsTool implements IMcpTool
             {
                 Thread.currentThread().interrupt();
             }
-            if (handedOver)
-            {
-                // Includes a failed watch close: success is no longer independently observable.
-                return combineSettlementError(unobservableSettlement(projectName, e, null, null, false), result);
-            }
-            return e instanceof IllegalArgumentException ? ToolResult.error(e.getMessage()).toJson()
-                : revalidationFailure(projectName, e);
+            // Includes a failed watch close: success is no longer independently observable.
+            return state.unknown(projectName, e, false);
+        }
+    }
+
+    /** Immutable observations cross the bounded-wait boundary; never read a live lookup collection. */
+    private record SettlementObservation(BuildUtils.BuildWait build, BuildUtils.Validation validation,
+        boolean buildFailed) { }
+
+    private static final class CommittedState
+    {
+        volatile SettlementObservation observation = new SettlementObservation(null, null, false);
+        volatile String operation;
+        String result;
+        boolean interrupted;
+
+        String unknown(String projectName, Throwable failure, boolean expired)
+        {
+            SettlementObservation observed = observation;
+            String unsettled = expired ? withSettlementObservations(ToolResult.errorWithUnknownMutationOutcome(
+                "Revalidation settlement deadline expired for '" + projectName //$NON-NLS-1$
+                    + "'. A platform call may still be running in EDT; no shared jobs were cancelled. " //$NON-NLS-1$
+                    + "Check get_project_errors and wait for EDT to settle before retrying revalidate_objects."), //$NON-NLS-1$
+                observed.build(), observed.validation(), observed.buildFailed()).toJson()
+                : unobservableSettlement(projectName, failure, observed.build(), observed.validation(),
+                    observed.buildFailed());
+            return combineSettlementError(unsettled, operation);
         }
     }
 
@@ -377,9 +457,9 @@ public class RevalidateObjectsTool implements IMcpTool
         return fm.wrapContent(body.toString());
     }
 
-    /** No child waiter outlives the owner; one budget covers workspace calls, joins and final observations. */
+    /** Runs inside the bounded platform job; one budget covers joins and final observations. */
     private String awaitValidation(String projectName, IProject project, ProgressReporter progress,
-        BuildUtils.BuildWatch watch)
+        IProgressMonitor monitor, BuildUtils.BuildWatch watch, CommittedState state)
     {
         boolean buildFailed = false;
         BuildUtils.BuildWait build = null;
@@ -389,6 +469,7 @@ public class RevalidateObjectsTool implements IMcpTool
             progress.add("Waiting for workspace builds and derived data; no shared jobs are cancelled."); //$NON-NLS-1$
             while (progress.remainingMillis() > 0)
             {
+                checkBudget(monitor);
                 if (Thread.currentThread().isInterrupted())
                 {
                     throw new InterruptedException();
@@ -399,6 +480,7 @@ public class RevalidateObjectsTool implements IMcpTool
                     throw new InterruptedException();
                 }
                 buildFailed |= build == BuildUtils.BuildWait.FAILED;
+                state.observation = new SettlementObservation(build, validation, buildFailed);
                 if (build != BuildUtils.BuildWait.DRAINED)
                 {
                     support.pause();
@@ -406,15 +488,31 @@ public class RevalidateObjectsTool implements IMcpTool
                 }
                 BuildUtils.BuildWatch.Snapshot before = watch.snapshot();
                 buildFailed |= before.failed();
+                state.observation = new SettlementObservation(build, validation, buildFailed);
                 if (progress.remainingMillis() <= 0)
                 {
                     break;
                 }
+                checkBudget(monitor);
                 validation = support.validation(project);
+                state.observation = new SettlementObservation(build, validation, buildFailed);
                 BuildUtils.BuildWatch.Snapshot after = watch.snapshot();
                 buildFailed |= after.failed();
-                // An empty queue alone misses a build scheduled (even finished) inside the DD probe.
-                if (before.events() != after.events() || after.unfinished())
+                state.observation = new SettlementObservation(build, validation, buildFailed);
+                checkBudget(monitor);
+                // Linearize the settled observation at this final queue pass, AFTER the DD snapshot.
+                // A build queued before this pass is either still found (even with scheduled delivery
+                // delayed), or has started/ended and changed the watch. Confirm after the pass too:
+                // events during it, or a removed job whose done notification is delayed, force a retry.
+                // Builds scheduled after this observation are concurrent external work, not a promise
+                // that the workspace will stay idle until the response reaches the client.
+                boolean pending = support.buildPending();
+                checkBudget(monitor);
+                BuildUtils.BuildWatch.Snapshot confirmed = watch.snapshot();
+                buildFailed |= confirmed.failed();
+                state.observation = new SettlementObservation(build, validation, buildFailed);
+                if (pending || before.events() != after.events() || after.events() != confirmed.events()
+                    || after.unfinished() || confirmed.unfinished())
                 {
                     support.pause();
                     continue;
@@ -456,7 +554,7 @@ public class RevalidateObjectsTool implements IMcpTool
         }
     }
 
-    private static String unobservableSettlement(String projectName, Exception failure, BuildUtils.BuildWait build,
+    private static String unobservableSettlement(String projectName, Throwable failure, BuildUtils.BuildWait build,
         BuildUtils.Validation validation, boolean buildFailed)
     {
         String detail = failure == null ? "" : ": " + PlatformFailures.describe(failure); //$NON-NLS-1$ //$NON-NLS-2$
@@ -525,6 +623,11 @@ public class RevalidateObjectsTool implements IMcpTool
         BuildUtils.Validation validation(IProject project)
         {
             return BuildUtils.probeValidation(project);
+        }
+
+        boolean buildPending()
+        {
+            return BuildUtils.isWorkspaceBuildPending();
         }
 
         void pause() throws InterruptedException

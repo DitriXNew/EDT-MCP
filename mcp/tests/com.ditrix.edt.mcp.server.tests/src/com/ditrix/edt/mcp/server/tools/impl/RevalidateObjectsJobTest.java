@@ -25,9 +25,13 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
+import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
@@ -810,6 +814,186 @@ public class RevalidateObjectsJobTest
         return (String)run.invoke(f.tool, "Test", objects, reporter); //$NON-NLS-1$
     }
 
+    @Test
+    public void delayedScheduledNotificationIsCaughtByQueueProbeAfterSnapshot() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.afterSnapshot = () -> {
+                if (f.snapshots == 2)
+                {
+                    // The job is visible to find(family), but scheduled has not reached the watch.
+                    f.queuePending = true;
+                    assertEquals(0L, f.watchEvents);
+                    assertFalse(f.watchUnfinished);
+                }
+            };
+            f.afterPause = () -> { f.queuePending = false; f.watchEvents += 2; };
+            String result = f.call("45", null); //$NON-NLS-1$
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+            assertEquals(2, f.queueProbes);
+            assertEquals(2L, f.events.stream().filter("probe"::equals).count()); //$NON-NLS-1$
+            assertEquals(2L, f.events.stream().filter("join"::equals).count()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void buildNotifiedDuringFinalQueueProbeForcesAnotherPass() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.onQueueProbe = () -> {
+                if (f.queueProbes == 1)
+                {
+                    // It ran and ended after the family's find returned empty.
+                    f.watchEvents += 2;
+                }
+            };
+            assertTrue(f.call("45", null).contains("status: success")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(2, f.queueProbes);
+            assertEquals(2L, f.events.stream().filter("probe"::equals).count()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void failedFinalQueueProbePreservesRefusalAndActualObservations() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.serviceError = "{\"success\":false,\"error\":\"Missing scheduler\"}"; //$NON-NLS-1$
+            f.onQueueProbe = () -> { throw new IllegalStateException("queue lock failed"); }; //$NON-NLS-1$
+            var error = com.google.gson.JsonParser.parseString(
+                f.call("45", List.of("Catalog.Products"))).getAsJsonObject(); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(error.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+            assertEquals("DRAINED", error.get("buildWait").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("VALIDATED", error.get("validation").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(com.google.gson.JsonParser.parseString(f.serviceError), error.get("operationError")); //$NON-NLS-1$
+        }
+    }
+
+    @Test(timeout = 60000)
+    public void blockedBmEntryAndExecutionCannotRetainClaimOrSharedWorker() throws Exception
+    {
+        assertBlockedCommittedCall("bm-entry"); //$NON-NLS-1$
+        assertBlockedCommittedCall("bm-lookup"); //$NON-NLS-1$
+    }
+
+    @Test
+    public void suspendedBoundedJobCannotRefreshAfterTheOwnerHasReturned() throws Exception
+    {
+        AtomicReference<Job> queued = new AtomicReference<>();
+        JobChangeAdapter listener = new JobChangeAdapter()
+        {
+            @Override public void scheduled(IJobChangeEvent event)
+            {
+                if (event.getJob().getName().equals("Revalidate Test")) { queued.set(event.getJob()); } //$NON-NLS-1$
+            }
+        };
+        Job.getJobManager().addJobChangeListener(listener);
+        try (Fixture f = new Fixture())
+        {
+            Job.getJobManager().suspend();
+            try
+            {
+                String result = f.call("45", null); //$NON-NLS-1$
+                assertTrue(result, result.contains("\"mutationOutcomeUnknown\":true")); //$NON-NLS-1$
+                assertNotNull(queued.get());
+                f.barrier();
+            }
+            finally
+            {
+                Job.getJobManager().resume();
+                if (queued.get() != null) { assertTrue(queued.get().join(5000, new NullProgressMonitor())); }
+            }
+            verify(f.project, never()).refreshLocal(anyInt(), any());
+            assertFalse(f.watchClosed);
+        }
+        finally
+        {
+            Job.getJobManager().removeJobChangeListener(listener);
+        }
+    }
+
+    @Test(timeout = 60000)
+    public void blockedCommittedCallsReleaseOwnerAndCannotPublishOrScheduleLate() throws Exception
+    {
+        // Both BM entry (before its callback) and execution (inside the transaction) ignore monitors.
+        // Other cases cover every platform boundary and the final watch monitor acquisition/close.
+        for (String stage : List.of("watch-open", "refresh", "build", "services", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "schedule", "join", "snapshot", "probe", "queue", "watch-close")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        {
+            assertBlockedCommittedCall(stage);
+        }
+    }
+
+    private static void assertBlockedCommittedCall(String stage) throws Exception
+    {
+        CountDownLatch platformDone = new CountDownLatch(1);
+        AtomicReference<Job> platformJob = new AtomicReference<>();
+        JobChangeAdapter listener = new JobChangeAdapter()
+        {
+            @Override public void scheduled(IJobChangeEvent event)
+            {
+                if (event.getJob().getName().equals("Revalidate Test")) { platformJob.set(event.getJob()); } //$NON-NLS-1$
+            }
+            @Override public void done(IJobChangeEvent event)
+            {
+                if (event.getJob() == platformJob.get()) { platformDone.countDown(); }
+            }
+        };
+        Job.getJobManager().addJobChangeListener(listener);
+        try (Fixture f = new Fixture(2000))
+        {
+            f.blockedStage = stage;
+            List<String> objects = stage.equals("build") ? null : List.of("Catalog.Products"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (stage.equals("queue")) //$NON-NLS-1$
+            {
+                f.serviceError = "{\"success\":false,\"error\":\"Missing scheduler\"}"; //$NON-NLS-1$
+            }
+            String id = jobId(f.call("0", objects)); //$NON-NLS-1$
+            assertTrue(stage, f.blocked.await(5, TimeUnit.SECONDS));
+            try
+            {
+                assertEquals(BackgroundJobs.CancellationOutcome.ALREADY_COMMITTED, f.jobs.cancel(id).getOutcome());
+                String result = String.valueOf(f.done(id).getResult());
+                var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
+                assertTrue(stage + result, error.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+                assertTrue(stage + result, result.contains("deadline expired")); //$NON-NLS-1$
+                assertEquals(1L, platformDone.getCount());
+                if (f.serviceError != null)
+                {
+                    assertEquals(com.google.gson.JsonParser.parseString(f.serviceError), error.get("operationError")); //$NON-NLS-1$
+                    assertEquals("VALIDATED", error.get("validation").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+                if (stage.equals("bm-entry") || stage.equals("bm-lookup")) //$NON-NLS-1$ //$NON-NLS-2$
+                {
+                    assertFalse(error.has("buildWait")); //$NON-NLS-1$
+                    assertFalse(error.has("validation")); //$NON-NLS-1$
+                }
+                f.barrier();
+                assertFalse(stage, f.jobs.get(id).isClaimed());
+                assertFalse(stage, f.jobs.get(id).isSlotHeld());
+                var retry = f.admission.start("Test", progress -> "readmitted"); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(stage, retry.admitted());
+                f.done(retry.job().getId());
+                long schedules = f.events.stream().filter("schedule"::equals).count(); //$NON-NLS-1$
+                f.releaseBlocked.countDown();
+                assertTrue(stage, platformDone.await(5, TimeUnit.SECONDS));
+                assertEquals(stage, result, f.jobs.get(id).getResult());
+                assertEquals(stage, schedules, f.events.stream().filter("schedule"::equals).count()); //$NON-NLS-1$
+            }
+            finally
+            {
+                f.releaseBlocked.countDown();
+                if (platformJob.get() != null) { assertTrue(stage, platformDone.await(5, TimeUnit.SECONDS)); }
+            }
+        }
+        finally
+        {
+            Job.getJobManager().removeJobChangeListener(listener);
+        }
+    }
+
     private static String jobId(String pending)
     {
         for (String line : pending.split("\n")) //$NON-NLS-1$
@@ -857,6 +1041,13 @@ public class RevalidateObjectsJobTest
         boolean watchFailed;
         boolean watchClosed;
         boolean failWatchClose;
+        Runnable afterSnapshot;
+        Runnable onQueueProbe;
+        boolean queuePending;
+        int queueProbes;
+        String blockedStage;
+        final CountDownLatch blocked = new CountDownLatch(1);
+        final CountDownLatch releaseBlocked = new CountDownLatch(1);
 
         Fixture() throws Exception
         {
@@ -869,19 +1060,22 @@ public class RevalidateObjectsJobTest
             tool = new RevalidateObjectsTool(admission, this);
             boundedPauses = timeoutMs < TimeUnit.MINUTES.toMillis(30);
             when(project.getName()).thenReturn("Test"); //$NON-NLS-1$
-            doAnswer(inv -> { events.add("refresh"); return null; }) //$NON-NLS-1$
+            doAnswer(inv -> { events.add("refresh"); block("refresh"); return null; }) //$NON-NLS-1$ //$NON-NLS-2$
                 .when(project).refreshLocal(eq(IResource.DEPTH_INFINITE), any());
-            doAnswer(inv -> { events.add("build"); return null; }) //$NON-NLS-1$
+            doAnswer(inv -> { events.add("build"); block("build"); return null; }) //$NON-NLS-1$ //$NON-NLS-2$
                 .when(project).build(eq(IncrementalProjectBuilder.INCREMENTAL_BUILD), any());
             when(model.executeReadonlyTask(any())).thenAnswer(inv -> {
                 events.add("lookup"); //$NON-NLS-1$
+                block("bm-entry"); //$NON-NLS-1$
                 IBmTask<?> task = inv.getArgument(0);
                 return task.execute(tx, new NullProgressMonitor());
             });
             IBmObject object = mock(IBmObject.class);
             when(object.bmGetId()).thenReturn(17L);
-            when(tx.getTopObjectByFqn("Catalog.Products")).thenReturn(object); //$NON-NLS-1$
-            doAnswer(inv -> { events.add("schedule"); return null; }) //$NON-NLS-1$
+            when(tx.getTopObjectByFqn("Catalog.Products")).thenAnswer(inv -> { //$NON-NLS-1$
+                block("bm-lookup"); return object; //$NON-NLS-1$
+            });
+            doAnswer(inv -> { events.add("schedule"); block("schedule"); return null; }) //$NON-NLS-1$ //$NON-NLS-2$
                 .when(scheduler).scheduleValidation(any(), any(), any(), any());
         }
 
@@ -947,6 +1141,7 @@ public class RevalidateObjectsJobTest
         RevalidateObjectsTool.RevalidateServices resolveServices(IProject ignored, String name)
         {
             events.add("services"); //$NON-NLS-1$
+            block("services"); //$NON-NLS-1$
             RevalidateObjectsTool.RevalidateServices services = new RevalidateObjectsTool.RevalidateServices();
             services.bmModel = model;
             services.checkScheduler = scheduler;
@@ -957,6 +1152,7 @@ public class RevalidateObjectsJobTest
         @Override
         BuildUtils.BuildWatch watchBuild(IProject ignored)
         {
+            block("watch-open"); //$NON-NLS-1$
             return new BuildUtils.BuildWatch()
             {
                 @Override public Snapshot snapshot()
@@ -965,10 +1161,13 @@ public class RevalidateObjectsJobTest
                     {
                         throw new IllegalStateException("watch unavailable"); //$NON-NLS-1$
                     }
+                    block("snapshot"); //$NON-NLS-1$
+                    if (afterSnapshot != null) { afterSnapshot.run(); }
                     return new Snapshot(watchEvents, watchUnfinished, watchFailed);
                 }
                 @Override public void close()
                 {
+                    block("watch-close"); //$NON-NLS-1$
                     watchClosed = true;
                     if (failWatchClose) { throw new IllegalStateException("watch close failed"); } //$NON-NLS-1$
                 }
@@ -982,6 +1181,7 @@ public class RevalidateObjectsJobTest
             assertTrue(timeoutMs >= 0 && timeoutMs <= 1000);
             if (buildFailure != null) { throw buildFailure; }
             events.add("join"); //$NON-NLS-1$
+            block("join"); //$NON-NLS-1$
             settling.countDown();
             if (holdSettlement)
             {
@@ -1001,8 +1201,39 @@ public class RevalidateObjectsJobTest
         BuildUtils.Validation validation(IProject ignored)
         {
             events.add("probe"); //$NON-NLS-1$
+            block("probe"); //$NON-NLS-1$
             if (onProbe != null) { onProbe.run(); }
             return validations.isEmpty() ? repeatedValidation : validations.remove();
+        }
+
+        @Override
+        boolean buildPending()
+        {
+            block("queue"); //$NON-NLS-1$
+            queueProbes++;
+            if (onQueueProbe != null) { onQueueProbe.run(); }
+            return queuePending;
+        }
+
+        void block(String stage)
+        {
+            if (!stage.equals(blockedStage)) { return; }
+            blocked.countDown();
+            boolean interrupted = false;
+            while (true)
+            {
+                try
+                {
+                    assertTrue(stage, releaseBlocked.await(8, TimeUnit.SECONDS));
+                    break;
+                }
+                catch (InterruptedException e)
+                {
+                    // Deliberately emulate platform code that ignores cancellation/interruption.
+                    interrupted = true;
+                }
+            }
+            if (interrupted) { Thread.currentThread().interrupt(); }
         }
 
         @Override
@@ -1031,6 +1262,7 @@ public class RevalidateObjectsJobTest
             repeatedValidation = BuildUtils.Validation.VALIDATED;
             releaseResolution.countDown();
             releaseSettlement.countDown();
+            releaseBlocked.countDown();
             jobs.close();
         }
     }
