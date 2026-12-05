@@ -19,6 +19,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -55,8 +56,8 @@ public class RestartJobFailureSignal implements AutoCloseable
     }
 
     private final List<CleanRestartEpoch> cleans = new CopyOnWriteArrayList<>();
-    /** Null until the first foreign completion with readable reach, which may itself be empty. */
-    private Set<String> foreignProjects;
+    /** Roots and dependents reached by completed foreign requests, including those in an owned job. */
+    private final Set<String> foreignProjects = new LinkedHashSet<>();
     private boolean unknownCompletion;
 
     /** Arms request attribution on the bounded build worker before the builder runs. */
@@ -73,14 +74,21 @@ public class RestartJobFailureSignal implements AutoCloseable
     {
         if (producer != null)
         {
-            bindRequest(producer);
+            bindRequest(producer, null);
         }
-        if ((state == ServiceState.STOPPED || state == ServiceState.STARTED) && !cleans.isEmpty()
-            && cleans.stream().noneMatch(epoch -> epoch.observed(project, producer, state)))
+        if ((state == ServiceState.STOPPED || state == ServiceState.STARTED) && !cleans.isEmpty())
         {
-            synchronized (this)
+            boolean owned = false;
+            for (CleanRestartEpoch epoch : cleans)
             {
-                unknownCompletion = true;
+                owned |= epoch.observed(project, producer, state);
+            }
+            if (!owned)
+            {
+                synchronized (this)
+                {
+                    unknownCompletion = true;
+                }
             }
         }
     }
@@ -95,7 +103,7 @@ public class RestartJobFailureSignal implements AutoCloseable
             {
                 return true;
             }
-            if (foreignProjects == null)
+            if (foreignProjects.isEmpty())
             {
                 return false;
             }
@@ -123,7 +131,7 @@ public class RestartJobFailureSignal implements AutoCloseable
     private final IJobManager manager;
     private final Predicate<Job> isRestartJob;
     /** Null for a signal whose job predicate alone decides; otherwise the projects a job restarts. */
-    private final Function<Job, Collection<String>> reach;
+    private final BiFunction<Job, Set<IDtProject>, Collection<String>> reach;
     /** Null for a signal whose job predicate alone decides; otherwise the caller's live project scope. */
     private final Supplier<Collection<String>> scope;
     private final JobChangeAdapter listener;
@@ -172,7 +180,8 @@ public class RestartJobFailureSignal implements AutoCloseable
     public static RestartJobFailureSignal forScope(Supplier<Collection<String>> scope)
     {
         return new RestartJobFailureSignal(Job.getJobManager(), RestartJobFailureSignal::isRestartJob,
-            job -> reach(job, RestartJobFailureSignal::restartJobRoots, RestartJobFailureSignal::dependentsOf),
+            (job, excluded) -> reach(job, RestartJobFailureSignal::restartJobRoots,
+                RestartJobFailureSignal::dependentsOf, excluded),
             scope);
     }
 
@@ -182,9 +191,10 @@ public class RestartJobFailureSignal implements AutoCloseable
      *
      * @param rootsOf the projects the job lists; null = unreadable
      * @param dependentsOf the names of the projects EDT restarts together with a listed one; null = unreadable
+     * @param excluded exact root identities whose requests are already attributed to this clean
      */
     static Collection<String> reach(Job job, Function<Job, Collection<IDtProject>> rootsOf,
-        Function<IDtProject, Collection<String>> dependentsOf)
+        Function<IDtProject, Collection<String>> dependentsOf, Set<IDtProject> excluded)
     {
         Collection<IDtProject> roots = rootsOf.apply(job);
         if (roots == null)
@@ -194,6 +204,10 @@ public class RestartJobFailureSignal implements AutoCloseable
         Set<String> names = new LinkedHashSet<>();
         for (IDtProject root : roots)
         {
+            if (root != null && excluded.contains(root))
+            {
+                continue;
+            }
             Collection<String> dependents = root == null ? null : dependentsOf.apply(root);
             if (dependents == null)
             {
@@ -312,12 +326,12 @@ public class RestartJobFailureSignal implements AutoCloseable
     /**
      * {@link #forScope} with its collaborators given; package-visible for tests.
      *
-     * @param reach the names of the projects a restart job restarts (null result = unreadable); null when the
-     *     job predicate alone decides
+     * @param reach projects reached by the job after excluding the given roots (null result = unreadable),
+     *     or null when the job predicate alone decides
      * @param scope the caller's live project names; null when the job predicate alone decides
      */
     RestartJobFailureSignal(IJobManager manager, Predicate<Job> isRestartJob,
-        Function<Job, Collection<String>> reach, Supplier<Collection<String>> scope)
+        BiFunction<Job, Set<IDtProject>, Collection<String>> reach, Supplier<Collection<String>> scope)
     {
         this.manager = manager;
         this.isRestartJob = isRestartJob;
@@ -431,14 +445,18 @@ public class RestartJobFailureSignal implements AutoCloseable
         }
     }
 
-    private void bindRequest(Job job)
+    private void bindRequest(Job job, Set<IDtProject> ownedRoots)
     {
         if (!cleans.isEmpty() && isRestartJob(job))
         {
             var requests = restartJobRequests(job);
             for (CleanRestartEpoch epoch : cleans)
             {
-                epoch.transferred(job, requests);
+                IDtProject root = epoch.transferred(job, requests);
+                if (ownedRoots != null && root != null)
+                {
+                    ownedRoots.add(root);
+                }
             }
         }
     }
@@ -447,7 +465,7 @@ public class RestartJobFailureSignal implements AutoCloseable
     {
         if (classified(job))
         {
-            bindRequest(job);
+            bindRequest(job, null);
             synchronized (this)
             {
                 unfinished.add(job);
@@ -464,28 +482,33 @@ public class RestartJobFailureSignal implements AutoCloseable
         Job job = event.getJob();
         IStatus result = event.getResult();
         boolean restart = classified(job);
-        if (restart)
-        {
-            bindRequest(job);
-        }
         boolean observingClean = restart && !cleans.isEmpty();
+        Set<IDtProject> ownedRoots = Collections.emptySet();
+        if (observingClean)
+        {
+            ownedRoots = Collections.newSetFromMap(new IdentityHashMap<>());
+            bindRequest(job, ownedRoots);
+        }
         boolean failedRestart = restart && result != null && !result.isOK();
-        Collection<String> projects = observingClean || failedRestart ? reachOf(job) : null;
+        Collection<String> projects = failedRestart || observingClean && ownedRoots.isEmpty()
+            ? reachOf(job, Set.of()) : null;
+        // A job may carry both our request and a competing root. Keep the latter's reach as of done.
+        Collection<String> foreign = ownedRoots.isEmpty() ? projects : reachOf(job, ownedRoots);
         synchronized (this)
         {
-            if (observingClean && cleans.stream().noneMatch(epoch -> epoch.finished(event)))
+            if (observingClean)
             {
-                if (projects == null)
+                for (CleanRestartEpoch epoch : cleans)
+                {
+                    epoch.finished(event);
+                }
+                if (foreign == null)
                 {
                     unknownCompletion = true;
                 }
                 else
                 {
-                    if (foreignProjects == null)
-                    {
-                        foreignProjects = new LinkedHashSet<>();
-                    }
-                    foreignProjects.addAll(projects);
+                    foreignProjects.addAll(foreign);
                 }
             }
             if (failedRestart && !unscopedFailure)
@@ -523,15 +546,17 @@ public class RestartJobFailureSignal implements AutoCloseable
     }
 
     /** The projects {@code job} restarts; null (always relevant) when unscoped or unreadable. */
-    private Collection<String> reachOf(Job job)
+    private Collection<String> reachOf(Job job, Set<IDtProject> excluded)
     {
-        if (reach == null)
+        if (reach == null && excluded.isEmpty())
         {
             return null;
         }
         try
         {
-            Collection<String> projects = reach.apply(job);
+            Collection<String> projects = reach == null
+                ? reach(job, RestartJobFailureSignal::restartJobRoots, RestartJobFailureSignal::dependentsOf, excluded)
+                : reach.apply(job, excluded);
             return projects == null ? null : Set.copyOf(projects);
         }
         catch (RuntimeException e)
@@ -602,7 +627,7 @@ public class RestartJobFailureSignal implements AutoCloseable
      */
     public boolean hasPendingRestartJobs()
     {
-        Predicate<Job> counts = job -> isRestartJob.test(job) && relevant(reachOf(job));
+        Predicate<Job> counts = job -> isRestartJob.test(job) && relevant(reachOf(job, Set.of()));
         Job[] jobs = manager.find(null);
         if (scope != null && jobs == null)
         {

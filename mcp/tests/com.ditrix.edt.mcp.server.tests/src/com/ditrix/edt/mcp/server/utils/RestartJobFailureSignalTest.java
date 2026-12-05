@@ -9,6 +9,12 @@ package com.ditrix.edt.mcp.server.utils;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -21,6 +27,7 @@ import org.mockito.ArgumentCaptor;
 
 import com._1c.g5.v8.dt.core.lifecycle.ProjectRestartJob;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
+import com._1c.g5.v8.dt.lifecycle.ServiceState;
 
 public class RestartJobFailureSignalTest
 {
@@ -217,7 +224,8 @@ public class RestartJobFailureSignalTest
         Scoped(String... names)
         {
             scope.addAll(java.util.List.of(names));
-            signal = new RestartJobFailureSignal(manager, reach::containsKey, reach::get, () -> scope);
+            signal = new RestartJobFailureSignal(manager, reach::containsKey,
+                (job, excluded) -> reach.get(job), () -> scope);
             ArgumentCaptor<IJobChangeListener> captured = ArgumentCaptor.forClass(IJobChangeListener.class);
             verify(manager).addJobChangeListener(captured.capture());
             listener = captured.getValue();
@@ -317,7 +325,7 @@ public class RestartJobFailureSignalTest
             elsewhere.restart("Elsewhere");
             assertFalse(elsewhere.signal.hasPendingRestartJobs());
             RestartJobFailureSignal unreadableScope = new RestartJobFailureSignal(elsewhere.manager,
-                elsewhere.reach::containsKey, elsewhere.reach::get,
+                elsewhere.reach::containsKey, (job, excluded) -> elsewhere.reach.get(job),
                 () -> { throw new IllegalStateException("scope unavailable"); });
             assertTrue(unreadableScope.hasPendingRestartJobs());
         }
@@ -330,10 +338,11 @@ public class RestartJobFailureSignalTest
         Job job = job(Status.OK_STATUS);
         assertEquals(java.util.List.of("Base", "Extension", "Other"), java.util.List.copyOf(
             RestartJobFailureSignal.reach(job, any -> java.util.List.of(base, other),
-                root -> root == base ? java.util.List.of("Extension") : java.util.List.of())));
-        assertNull("unreadable roots", RestartJobFailureSignal.reach(job, any -> null, root -> java.util.List.of()));
+                root -> root == base ? java.util.List.of("Extension") : java.util.List.of(), Set.of())));
+        assertNull("unreadable roots",
+            RestartJobFailureSignal.reach(job, any -> null, root -> java.util.List.of(), Set.of()));
         assertNull("unreadable dependents",
-            RestartJobFailureSignal.reach(job, any -> java.util.List.of(base), root -> null));
+            RestartJobFailureSignal.reach(job, any -> java.util.List.of(base), root -> null, Set.of()));
     }
 
     private static IJobChangeEvent event(Job job, IStatus result)
@@ -545,6 +554,64 @@ public class RestartJobFailureSignalTest
             assertFalse(scoped.signal.hasForeignCompletion());
             scoped.scope.add("Other");
             assertTrue(scoped.signal.hasForeignCompletion());
+        }
+    }
+
+    @Test public void everyStampedEpochReceivesTheSharedJobsLifecycleAndCompletion()
+    {
+        var manager = mock(IJobManager.class);
+        when(manager.find(null)).thenReturn(new Job[0]);
+        var first = dtProject("First");
+        var second = dtProject("Second");
+        var queue = new HashMap<>(Map.of(first, "UserStartedProjectCleanup", second, "UserStartedProjectCleanup"));
+        Object lock = new Object();
+        try (var signal = new RestartJobFailureSignal(manager, RestartJobFailureSignal::isRestartJob))
+        {
+            var firstEpoch = signal.beginClean("First", lock, queue, queue::put);
+            var secondEpoch = signal.beginClean("Second", lock, queue, queue::put);
+            synchronized (lock)
+            {
+                assertTrue(firstEpoch.claimRequest(first));
+                assertTrue(secondEpoch.claimRequest(second));
+            }
+            firstEpoch.endBuild();
+            secondEpoch.endBuild();
+            var job = new ProjectRestartJob(queue, null);
+            for (var project : List.of(first, second))
+            {
+                signal.lifecycleEvent(project.getName(), job, ServiceState.STOPPED);
+                signal.lifecycleEvent(project.getName(), job, ServiceState.STARTED);
+            }
+            listenerOf(manager).done(event(job, Status.CANCEL_STATUS));
+            assertTrue(firstEpoch.confirmed("First"));
+            assertTrue(secondEpoch.confirmed("Second"));
+            assertFalse(signal.hasForeignCompletion());
+        }
+    }
+
+    @Test public void aCoalescedForeignRootStillCountsIfItsDependentsJoinTheCleanScope()
+    {
+        IJobManager manager = mock(IJobManager.class);
+        when(manager.find(null)).thenReturn(new Job[0]);
+        var target = dtProject("Target");
+        var other = dtProject("Other");
+        var scope = new HashSet<>(Set.of("Target"));
+        var queue = new HashMap<>(Map.of(target, "UserStartedProjectCleanup"));
+        try (var signal = new RestartJobFailureSignal(manager, RestartJobFailureSignal::isRestartJob,
+            (job, excluded) -> RestartJobFailureSignal.reach(job, RestartJobFailureSignal::restartJobRoots,
+                root -> root == other ? List.of("Extension") : List.of(), excluded), () -> scope))
+        {
+            Object lock = new Object();
+            var epoch = signal.beginClean("Target", lock, queue, queue::put);
+            synchronized (lock) { assertTrue(epoch.claimRequest(null)); }
+            epoch.endBuild();
+            queue.put(other, "UserStartedProjectCleanup");
+            var job = new ProjectRestartJob(queue, null);
+            listenerOf(manager).done(event(job, Status.OK_STATUS));
+            assertTrue(epoch.confirmed("Target"));
+            assertFalse("the second request is outside the current scope", signal.hasForeignCompletion());
+            scope.add("Extension");
+            assertTrue("the other root reached a newly discovered dependent", signal.hasForeignCompletion());
         }
     }
 

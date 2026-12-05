@@ -395,6 +395,69 @@ public class CleanProjectToolStaleEvidenceTest
         assertEquals("[\"Dependent\"]", result.getAsJsonArray("recovered").toString());
     }
 
+    @Test public void recoveryAttributionCoversOnlyItsOwnStartThroughTheWait()
+    {
+        for (String delivery : List.of("inWait", "otherJob", "otherProject", "noEvent", "waitThrows", "noRequest"))
+        {
+            var owner = new AtomicReference<CleanRestartEpoch>();
+            var worker = new AtomicReference<Job>();
+            var waited = new AtomicBoolean();
+            Platform platform = new Platform("Base", "Dependent")
+            {
+                @Override Collection<IDtProject> recover(List<ProjectCleanInfo> candidates, IProgressMonitor monitor)
+                {
+                    worker.set(Job.getJobManager().currentJob());
+                    if (delivery.equals("noRequest"))
+                    {
+                        owner.get().observed("Dependent", worker.get(), ServiceState.STARTED);
+                        return List.of();
+                    }
+                    return List.of(candidates.get(0).dtProject);
+                }
+
+                @Override boolean isStarted(IDtProject project) { return false; }
+
+                @Override boolean awaitStarted(IDtProject project, long timeoutMs)
+                {
+                    waited.set(true);
+                    assertSame(projects.get("Dependent").dtProject, project);
+                    if (delivery.equals("waitThrows"))
+                    {
+                        throw new IllegalStateException("wait failed");
+                    }
+                    started.put("Dependent", true);
+                    if (!delivery.equals("noEvent"))
+                    {
+                        String name = delivery.equals("otherProject") ? "Elsewhere" : "Dependent";
+                        Job producer = delivery.equals("otherJob") ? Job.create("foreign", m -> {})
+                            : Job.getJobManager().currentJob();
+                        owner.get().observed(name, producer, ServiceState.STARTED);
+                    }
+                    return true;
+                }
+            };
+            platform.targets.add("Base");
+            platform.registeredDependents.put("Base", List.of("Dependent"));
+            when(platform.failure.hasFailed()).thenReturn(true);
+            platform.onClean.put("Base", () -> {
+                owner.set(platform.active.epoch);
+                platform.active.restarted("Base");
+                platform.active.stopped("Dependent");
+                platform.started.put("Dependent", false);
+            });
+
+            JsonObject result = platform.run();
+            assertNotNull(delivery, worker.get());
+            assertEquals(delivery, !delivery.equals("noRequest"), waited.get());
+            boolean confirmed = delivery.equals("inWait");
+            assertEquals(delivery + result, confirmed, result.get("success").getAsBoolean());
+            assertEquals(delivery, confirmed ? "[\"Dependent\"]" : "[]", result.getAsJsonArray("recovered").toString());
+            assertFalse("the same worker after exit no longer owns the start",
+                owner.get().observed("Dependent", worker.get(), ServiceState.STARTED));
+            assertEquals(delivery, confirmed, owner.get().confirmed("Dependent"));
+        }
+    }
+
     @Test public void anUnrecordedFirstRequestPreventsTheNextBuildEvenWithAnIdleQueue()
     {
         Platform platform = new Platform("First", "Second")

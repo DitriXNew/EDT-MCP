@@ -160,22 +160,54 @@ public class CleanRestartEpoch
 
     boolean claimRequest(IDtProject expected)
     {
-        if (queue == null || queue.size() != 1)
+        IDtProject project = queue == null ? null : uniqueTargetRequest(queue, CLEAN_REASON);
+        if (project == null || expected != null && expected != project)
         {
             return false;
         }
-        var entry = queue.entrySet().iterator().next();
-        // Only EDT's literal can be marked. In particular, never replace another clean's equal-text token.
-        if (entry.getKey() instanceof IDtProject project && (expected == null || expected == project)
-            && target.equals(project.getName())
-            && CLEAN_REASON == entry.getValue())
+        deferredReceipt = expected != null;
+        root = project;
+        enqueue.accept(project, token);
+        return true;
+    }
+
+    /** Match one registration for the target name. Other projects may enqueue the same native reason. */
+    private IDtProject uniqueTargetRequest(Map<?, ?> requests, String reason)
+    {
+        IDtProject match = null;
+        for (var entry : requests.entrySet())
         {
-            deferredReceipt = expected != null;
-            root = project;
-            enqueue.accept(project, token);
-            return true;
+            if (!(entry.getKey() instanceof IDtProject project))
+            {
+                return null;
+            }
+            String name;
+            try
+            {
+                name = project.getName();
+            }
+            catch (RuntimeException e)
+            {
+                return null; // An unreadable registration could be a second identity for the target.
+            }
+            if (name == null)
+            {
+                return null;
+            }
+            if (target.equals(name))
+            {
+                if (match != null || entry.getValue() != reason)
+                {
+                    return null;
+                }
+                match = project;
+            }
+            else if (entry.getValue() == token)
+            {
+                return null; // This epoch's private token cannot also identify a different root.
+            }
         }
-        return false;
+        return match;
     }
 
     /** On assisted delivery submit our identified request only into the native build's still-open batch. */
@@ -206,14 +238,16 @@ public class CleanRestartEpoch
     }
 
     /** EDT copies the token to the job before clearing the queue. Delivery thread and timing are immaterial. */
-    synchronized void transferred(Job job, Map<?, ?> requests)
+    synchronized IDtProject transferred(Job job, Map<?, ?> requests)
     {
         if (root != null && requests != null && requests.entrySet().stream()
             .anyMatch(entry -> entry.getKey() == root && entry.getValue() == token))
         {
-            ambiguous |= (restart != null && restart != job) || requests.size() != 1;
+            ambiguous |= (restart != null && restart != job) || uniqueTargetRequest(requests, token) != root;
             restart = job;
+            return root;
         }
+        return null;
     }
 
     boolean builderWatchdog(Job job)
@@ -227,18 +261,17 @@ public class CleanRestartEpoch
         witnessedWatchdogs.clear();
     }
 
-    synchronized boolean finished(IJobChangeEvent event)
+    synchronized void finished(IJobChangeEvent event)
     {
         Job job = event.getJob();
         IStatus status = event.getResult();
         if (restart == null || job != restart)
         {
-            return false;
+            return;
         }
         ambiguous |= status == null || completion != null && (completion != event || result != status);
         completion = event;
         result = status;
-        return true;
     }
 
     /** A delayed or foreign callback cannot supply either half of a failed job's transition. */
@@ -285,7 +318,7 @@ public class CleanRestartEpoch
 
     public synchronized boolean confirmed(String project)
     {
-        // Only the explicit root is in the request. EDT resolves dependents when the job runs.
+        // Only this epoch's explicit root owns its token. EDT resolves dependents when the job runs.
         // A post-build submission also requires its own observed transition on the explicit root.
         return recorded() && ((!deferredReceipt && target.equals(project) && result.isOK())
             || states.get(project) == ServiceState.STARTED || recovered.contains(project));

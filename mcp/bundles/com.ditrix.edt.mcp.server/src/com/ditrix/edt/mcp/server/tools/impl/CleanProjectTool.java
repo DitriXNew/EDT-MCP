@@ -1113,24 +1113,22 @@ public class CleanProjectTool implements IMcpTool
                 {
                     continue;
                 }
-                Collection<IDtProject> requests = List.of();
+                boolean issued = false;
                 CleanRestartEpoch owner = candidate.recoveryOwner;
                 owner.beginRecovery(info.name, Job.getJobManager().currentJob());
                 try
                 {
-                    requests = support.recover(Collections.singletonList(info), monitor);
+                    issued = support.recover(Collections.singletonList(info), monitor).stream()
+                        .anyMatch(request -> request == info.dtProject);
+                    if (issued && !support.isStarted(info.dtProject))
+                    {
+                        long remaining = Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
+                        support.awaitStarted(info.dtProject, remaining);
+                    }
                 }
                 finally
                 {
-                    owner.endRecovery(requests.contains(info.dtProject));
-                }
-                for (IDtProject issued : requests)
-                {
-                    long remaining = Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
-                    if (!support.isStarted(issued))
-                    {
-                        support.awaitStarted(issued, remaining);
-                    }
+                    owner.endRecovery(issued);
                 }
             }
             return ""; //$NON-NLS-1$

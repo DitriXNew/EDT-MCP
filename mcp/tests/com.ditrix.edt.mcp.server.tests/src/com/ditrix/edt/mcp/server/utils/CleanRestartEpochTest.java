@@ -290,6 +290,88 @@ public class CleanRestartEpochTest
         }
     }
 
+    @Test public void anUnrelatedRequestMayJoinBeforeOrAfterTheAssistedStamp() throws Exception
+    {
+        var worker = Executors.newSingleThreadExecutor();
+        try
+        {
+            for (boolean beforeStamp : new boolean[] {true, false})
+            {
+                Delivery call = new Delivery();
+                call.enqueue(worker, true);
+                String otherReason = "UserStartedProjectCleanup";
+                if (beforeStamp) { call.queue.put(call.other, otherReason); }
+                call.stamp();
+                if (!beforeStamp) { call.queue.put(call.other, otherReason); }
+                assertSame("only the target entry may be marked", otherReason, call.queue.get(call.other));
+                call.complete();
+            }
+        }
+        finally
+        {
+            worker.shutdownNow();
+        }
+    }
+
+    @Test public void aSharedRestartKeepsTheDirectReceiptAndRejectsACopiedToken()
+    {
+        for (boolean copiedToken : new boolean[] {false, true})
+        {
+            var call = new Delivery();
+            var epoch = new CleanRestartEpoch("Ext", call.lock, call.queue, call.queue::put)
+            {
+                @Override boolean builderWatchdog(Job job) { return job == call.own; }
+            };
+            call.queue.put(call.target, "UserStartedProjectCleanup");
+            synchronized (call.lock) { epoch.scheduled(call.own); }
+            epoch.endBuild();
+            call.queue.put(call.other, copiedToken ? call.queue.get(call.target) : "UserStartedProjectCleanup");
+            epoch.transferred(call.restart, Map.copyOf(call.queue));
+            epoch.finished(done(call.restart, Status.OK_STATUS));
+            assertEquals(!copiedToken, epoch.confirmed("Ext"));
+            assertFalse(epoch.confirmed("Elsewhere"));
+        }
+    }
+
+    @Test public void onlyTargetEventsCountForAFailedSharedRestart()
+    {
+        for (String stopped : new String[] {"Ext", "Elsewhere"})
+        {
+            for (String started : new String[] {"Ext", "Elsewhere"})
+            {
+                var call = new Delivery();
+                call.queue.put(call.target, "UserStartedProjectCleanup");
+                synchronized (call.lock) { assertTrue(call.epoch.claimRequest(null)); }
+                call.queue.put(call.other, "UserStartedProjectCleanup");
+                call.epoch.endBuild();
+                call.epoch.transferred(call.restart, Map.copyOf(call.queue));
+                call.epoch.observed(stopped, call.restart, ServiceState.STOPPED);
+                call.epoch.observed(started, call.restart, ServiceState.STARTED);
+                call.epoch.finished(done(call.restart, Status.CANCEL_STATUS));
+                assertTrue(call.epoch.recorded());
+                assertEquals(stopped.equals("Ext") && started.equals("Ext"), call.epoch.confirmed("Ext"));
+            }
+        }
+    }
+
+    @Test public void anUnreadableCoalescedRootCannotProveTheTargetUnique()
+    {
+        var call = new Delivery();
+        call.queue.put(call.target, "UserStartedProjectCleanup");
+        when(call.other.getName()).thenThrow(new IllegalStateException("registration disposed"));
+        synchronized (call.lock)
+        {
+            call.queue.put(call.other, "another request");
+            assertFalse(call.epoch.claimRequest(null));
+            call.queue.remove(call.other);
+            assertTrue(call.epoch.claimRequest(null));
+        }
+        call.queue.put(call.other, "another request");
+        call.epoch.transferred(call.restart, Map.copyOf(call.queue));
+        call.epoch.finished(done(call.restart, Status.OK_STATUS));
+        assertFalse(call.epoch.recorded());
+    }
+
     @Test public void aDelayedForeignWatchdogDuringTheNativeScheduleCannotStampANewerBatch() throws Exception
     {
         var worker = Executors.newSingleThreadExecutor();
