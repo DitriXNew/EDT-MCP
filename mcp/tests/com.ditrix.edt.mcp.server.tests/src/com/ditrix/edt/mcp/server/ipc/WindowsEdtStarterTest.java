@@ -166,7 +166,7 @@ public class WindowsEdtStarterTest
         AtomicInteger launching = new AtomicInteger();
         String answer = coordinator.ensureStarted(launching::incrementAndGet);
         assertTrue(answer, answer.contains(reason));
-        assertTrue(answer, answer.contains(StartupCoordinator.ASK_TO_OPEN_WORKSPACE));
+        assertWaitAndCheck(answer);
         assertTrue(answer, answer.endsWith(McpConstants.NOTHING_RAN));
         assertEquals(1, providers.get());
         assertEquals(0, launching.get());
@@ -186,6 +186,30 @@ public class WindowsEdtStarterTest
     {
         listingFailurePreventsLaunch(new ProviderProcess("", "WMI policy denied", 1, true), //$NON-NLS-1$ //$NON-NLS-2$
             "WMI policy denied"); //$NON-NLS-1$
+    }
+
+    @Test public void unavailableListingProviderDoesNotInviteManualLaunch() throws Exception
+    {
+        AtomicInteger providers = new AtomicInteger();
+        AtomicInteger launching = new AtomicInteger();
+        var coordinator = new StartupCoordinator(registry, starter(script -> {
+            providers.incrementAndGet(); throw new IOException(OTHER_COMMAND);
+        }, 1000));
+        String answer = coordinator.ensureStarted(launching::incrementAndGet);
+        assertTrue(answer, answer.contains("Cannot start Windows WMI provider.")); //$NON-NLS-1$
+        assertWaitAndCheck(answer);
+        assertTrue(answer, answer.endsWith(McpConstants.NOTHING_RAN));
+        assertNoProcessData(answer);
+        assertEquals(1, providers.get());
+        assertEquals(0, launching.get());
+        assertNull(registry.readStartupClaim());
+    }
+
+    @Test public void aListingRefusalMarkerCannotProveWorkspaceAbsence() throws Exception
+    {
+        listingFailurePreventsLaunch(new ProviderProcess("", //$NON-NLS-1$
+            "WMI Create failed: 2", 64, true), //$NON-NLS-1$
+            "process listing failed (exit 64)"); //$NON-NLS-1$
     }
 
     @Test public void partialListingFailureReportsOnlySanitizedStderr() throws Exception
@@ -273,8 +297,16 @@ public class WindowsEdtStarterTest
     private static void assertUncertain(String message)
     {
         assertTrue(message, message.endsWith(StartupCoordinator.UNCERTAIN_START));
+        assertWaitAndCheck(message);
+    }
+
+    private static void assertWaitAndCheck(String message)
+    {
+        assertTrue(message, message.contains(StartupCoordinator.UNCERTAIN_START));
         assertTrue(message, message.contains(McpConstants.OUTCOME_UNKNOWN_NO_TOOL));
         assertTrue(message, message.contains("in about 15 seconds")); //$NON-NLS-1$
+        assertTrue(message, message.contains("Do not start EDT manually until you have confirmed")); //$NON-NLS-1$
+        assertTrue(message, message.contains("that it is not running for this workspace.")); //$NON-NLS-1$
         assertFalse(message, message.contains(StartupCoordinator.ASK_TO_OPEN_WORKSPACE));
     }
 
@@ -612,7 +644,7 @@ public class WindowsEdtStarterTest
                 assertTrue(text, text.contains(reason));
                 assertTrue(text, text.endsWith(McpConstants.NOTHING_RAN));
                 if (advice.equals(StartupCoordinator.UNCERTAIN_START))
-                { assertFalse(text, text.contains(StartupCoordinator.ASK_TO_OPEN_WORKSPACE)); }
+                { assertWaitAndCheck(text); }
                 advised = true;
             }
             assertTrue(advised);
@@ -645,10 +677,22 @@ public class WindowsEdtStarterTest
             "WMI Create failed: 2", false, StartupCoordinator.ASK_TO_OPEN_WORKSPACE); //$NON-NLS-1$
     }
 
-    @Test public void wmiListingFailureDegradesToOpenWorkspaceOnTheWire() throws Exception
+    @Test public void wmiListingFailureWarnsAgainstManualLaunchOnTheWire() throws Exception
     {
         assertBootstrapAdvice(() -> new ProviderProcess(otherRow(),
             "Access denied\n" + OTHER_COMMAND + "\n" + otherRow(), 1, true), //$NON-NLS-1$ //$NON-NLS-2$
-            "process listing failed (exit 1)", true, StartupCoordinator.ASK_TO_OPEN_WORKSPACE); //$NON-NLS-1$
+            "process listing failed (exit 1)", true, StartupCoordinator.UNCERTAIN_START); //$NON-NLS-1$
+    }
+
+    @Test public void wmiListingTimeoutWarnsAgainstManualLaunchOnTheWire() throws Exception
+    {
+        assertBootstrapAdvice(() -> new ProviderProcess("", 0, false), //$NON-NLS-1$
+            "process listing timed out", true, StartupCoordinator.UNCERTAIN_START); //$NON-NLS-1$
+    }
+
+    @Test public void malformedWmiListingWarnsAgainstManualLaunchOnTheWire() throws Exception
+    {
+        assertBootstrapAdvice(() -> new ProviderProcess(otherRow() + "\n" + OTHER_COMMAND, 0, true), //$NON-NLS-1$
+            "Invalid WMI process listing.", true, StartupCoordinator.UNCERTAIN_START); //$NON-NLS-1$
     }
 }

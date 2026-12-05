@@ -91,12 +91,15 @@ Windows automatic startup uses local WMI `Win32_Process.Create` with `CREATE_BRE
 
 WMI process listing and launch each have a 15-second budget, including reading provider output. A slow, hung
 or denied process listing, or malformed/unreadable output, is an unknown running-process state. Automatic
-startup stops without creating a launch claim or invoking WMI `Create`; the response includes the reason and
-asks the user to open this workspace in EDT, then retry. Only a successful listing with no matching EDT permits
-automatic launch. This also protects an EDT that has started but has not yet acquired the workspace lock.
+startup stops without creating a launch claim or invoking WMI `Create`; the response includes the reason,
+asks for the same call in about 15 seconds, and prohibits a manual launch until EDT's absence for this workspace
+is confirmed. An unreadable startup claim or an unknown workspace-lock state uses the same wait/check advice
+without listing processes or attempting a launch. No tool invocation ran. Only a successful listing with no
+matching EDT permits automatic launch. This protects an EDT that has started but has not acquired the workspace lock.
 
-If PowerShell cannot be started, or WMI `Create` explicitly returns a nonzero result, the client is asked to
-open this workspace in EDT, then retry. The explicit refusal carries `WMI Create failed: <ReturnValue>` and
+After a successful empty listing, if the launch's PowerShell provider cannot be started or WMI `Create`
+explicitly returns a nonzero result, the client is asked to open this workspace in EDT, then retry.
+The explicit refusal carries `WMI Create failed: <ReturnValue>` and
 provider exit code 64. Other nonzero exits carry the provider's exit code and sanitized diagnostics but do not
 prove that no EDT was created. A launch timeout, unreadable or invalid response, missing process identity,
 or other uncertain failure says EDT may already have started: retry the same call in about 15 seconds, and do
@@ -125,8 +128,11 @@ launch injection separate so a failed listing does not accidentally stand in for
 1. With EDT closed and WMI healthy, call a tool through stdio. One EDT starts; the response asks for a retry
    in about 15 seconds. Retry after startup and confirm the call attaches and succeeds.
 2. Before WMI listing, inject a delay longer than 15 seconds, a nonzero exit, malformed listing output, or a
-   pipe read failure. Expect the listing reason and advice to open this workspace, with no launch attempt
-   and no new claim. Restore listing and retry; only a confirmed empty listing may launch EDT.
+   pipe read failure. Expect the listing reason, retry of the same call in about 15 seconds, and a warning
+   against manual launch until absence is confirmed. Verify no launch attempt, no new claim and no tool ran.
+   Include an EDT already created but paused before its workspace lock; no second EDT may be started.
+   Restore listing and retry; only a confirmed empty listing may launch EDT. Repeat with an unreadable
+   startup claim or an unprobeable workspace lock: the same wait/check advice, with no listing or launch.
    Also emit process rows before a nonzero exit and include a command line/source excerpt in stderr. Verify
    the response and logs contain only the exit code and safe diagnostics, with no process rows or command lines.
 3. With a successful empty listing, force WMI Create to return a nonzero ReturnValue. Expect exit 64, the

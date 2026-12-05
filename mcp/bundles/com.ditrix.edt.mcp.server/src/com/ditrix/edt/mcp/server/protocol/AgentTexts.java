@@ -31,7 +31,7 @@ public final class AgentTexts
     }
 
     /**
-     * @param seconds the wait before checking whether the uncertain launch produced an EDT
+     * @param seconds the wait before checking whether EDT is already running
      * @return {@link McpConstants#EDT_STARTUP_UNCERTAIN} of it
      */
     public static String uncertainEdtStartup(long seconds)

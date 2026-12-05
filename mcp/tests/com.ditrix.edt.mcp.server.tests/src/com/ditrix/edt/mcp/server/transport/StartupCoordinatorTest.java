@@ -1,13 +1,16 @@
 package com.ditrix.edt.mcp.server.transport;
 
 import static org.junit.Assert.*;
+import java.io.ByteArrayOutputStream;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.time.Instant;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.*;
+import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.ipc.*;
+import com.ditrix.edt.mcp.server.protocol.AgentTexts;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.google.gson.Gson;
 
@@ -110,12 +113,67 @@ public class StartupCoordinatorTest extends StdioTestSupport
         }));
         String answer = coordinator.ensureStarted();
         assertTrue(answer, answer.contains("WMI down")); //$NON-NLS-1$
-        assertTrue(answer, answer.contains("open this workspace in EDT")); //$NON-NLS-1$
-        assertTrue(answer, answer.endsWith(McpConstants.NOTHING_RAN));
+        assertUnknownStartupAdvice(answer);
         assertEquals(0, starts.get());
         assertFalse(Files.exists(registry.claimPath()));
         assertEquals(StartupCoordinator.STARTING, coordinator.ensureStarted());
         assertEquals(1, starts.get());
+    }
+
+    private static void assertUnknownStartupAdvice(String answer)
+    {
+        assertTrue(answer, answer.contains(AgentTexts.uncertainEdtStartup(15)));
+        assertTrue(answer, answer.endsWith(McpConstants.NOTHING_RAN));
+        assertFalse(answer, answer.contains("open this workspace in EDT")); //$NON-NLS-1$
+    }
+
+    private void assertUnknownStartupOnTheWire(EndpointRegistry registry, StartupCoordinator.Starter starter,
+        String answer) throws Exception
+    {
+        var output = new ByteArrayOutputStream();
+        try (var bootstrap = new StdioBootstrap(registry, starter, output, catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized()); //$NON-NLS-1$
+            bootstrap.accept(TestFrames.call("2", "read")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertRefusal(output, 2, answer);
+            bootstrap.accept(TestFrames.call("3", "read")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertRefusal(output, 3, answer);
+        }
+    }
+
+    @Test public void anUnreadableClaimAsksForARecheckWithoutProbingOrLaunching() throws Exception
+    {
+        var registry = registry(); var starts = new AtomicInteger(); var launching = new AtomicInteger();
+        Files.createDirectory(registry.claimPath());
+        assertThrows(java.io.IOException.class, registry::readStartupClaim);
+        var starter = starter(starts, () -> {
+            fail("An unreadable claim must prevent the listing as well as the launch"); return null; //$NON-NLS-1$
+        });
+        var coordinator = new StartupCoordinator(registry, starter);
+        String answer = coordinator.ensureStarted(launching::incrementAndGet);
+        assertTrue(answer, answer.contains("Cannot probe the EDT startup claim")); //$NON-NLS-1$
+        assertUnknownStartupAdvice(answer);
+        assertUnknownStartupOnTheWire(registry, starter, answer);
+        assertEquals(0, starts.get());
+        assertEquals(0, launching.get());
+        assertTrue(Files.isDirectory(registry.claimPath()));
+    }
+
+    @Test public void anUnknownWorkspaceLockAsksForARecheckWithoutProbingOrLaunching() throws Exception
+    {
+        var registry = registry(); var starts = new AtomicInteger(); var launching = new AtomicInteger();
+        Files.createDirectories(registry.workspace().resolve(".metadata/.lock")); //$NON-NLS-1$
+        assertEquals(EndpointRegistry.LockState.UNKNOWN, registry.workspaceLockState());
+        var starter = starter(starts, () -> {
+            fail("An unknown workspace lock must prevent the listing as well as the launch"); return null; //$NON-NLS-1$
+        });
+        var coordinator = new StartupCoordinator(registry, starter);
+        String answer = coordinator.ensureStarted(launching::incrementAndGet);
+        assertUnknownStartupAdvice(answer);
+        assertUnknownStartupOnTheWire(registry, starter, answer);
+        assertEquals(0, starts.get());
+        assertEquals(0, launching.get());
+        assertFalse(Files.exists(registry.claimPath()));
     }
 
     @Test public void aHeadlessEdtWhoseIpcIsNotReadyIsToldWhenToRetryLikeAWindowedOne()
