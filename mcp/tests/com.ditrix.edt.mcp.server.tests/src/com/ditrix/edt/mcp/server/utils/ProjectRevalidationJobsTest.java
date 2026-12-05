@@ -220,7 +220,8 @@ public class ProjectRevalidationJobsTest
                 JobSnapshot terminal = jobs.get(id);
                 assertEquals(failWork ? Status.FAILED : Status.DONE, terminal.getStatus());
                 assertFalse(worker.isDone());
-                assertTrue("the worker retains its claim until the slot callback returns", terminal.isClaimed()); //$NON-NLS-1$
+                assertFalse("terminal work keeps the original unclaimed contract", terminal.isClaimed()); //$NON-NLS-1$
+                assertTrue("revalidation retains admission until the slot callback returns", terminal.isSlotHeld()); //$NON-NLS-1$
                 if (holdCallback)
                 {
                     // A second release attempt cannot take the callback already running on the worker.
@@ -233,7 +234,7 @@ public class ProjectRevalidationJobsTest
                 Submission duplicate = admission.start("Test", progress -> "must not run"); //$NON-NLS-1$ //$NON-NLS-2$
                 assertFalse("terminal status must not release the project", duplicate.admitted()); //$NON-NLS-1$
                 assertEquals(id, duplicate.job().getId());
-                assertTrue(terminal.isClaimed());
+                assertTrue(terminal.isSlotHeld());
                 assertThrows("a claimed terminal record must not be evicted", RejectedExecutionException.class, //$NON-NLS-1$
                     () -> admission.start("Other", progress -> "must not run")); //$NON-NLS-1$ //$NON-NLS-2$
                 assertEquals(id, jobs.get(id).getId());
@@ -250,6 +251,7 @@ public class ProjectRevalidationJobsTest
                 // Future completion follows the callable's slot-release finally, unlike status publication.
                 worker.get(5, TimeUnit.SECONDS);
                 assertFalse(jobs.get(id).isClaimed());
+                assertFalse(jobs.get(id).isSlotHeld());
                 assertEquals("the callback must return exactly one slot", 0, inFlight(jobs)); //$NON-NLS-1$
                 Submission retry = admission.start("Test", progress -> "retry result"); //$NON-NLS-1$ //$NON-NLS-2$
                 assertTrue(retry.admitted());

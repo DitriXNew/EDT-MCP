@@ -363,8 +363,63 @@ public class RevalidateObjectsJobTest
             f.builds.add(BuildUtils.BuildWait.FAILED);
             String result = f.call("45", null); //$NON-NLS-1$
             assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
-            assertTrue(result, result.contains("workspace build failed")); //$NON-NLS-1$
+            assertTrue(result, result.contains("project build failed")); //$NON-NLS-1$
             assertEquals(List.of("resolve", "refresh", "build", "join", "pause", "join", "probe"), f.events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+        }
+    }
+
+    @Test
+    public void suspendedBuildCannotHoldCommittedOwnerBeyondItsBudget() throws Exception
+    {
+        assertSettlementDeadline(BuildUtils.BuildWait.SUSPENDED, BuildUtils.Validation.VALIDATED);
+    }
+
+    @Test
+    public void pendingDerivedDataCannotHoldCommittedOwnerBeyondItsBudget() throws Exception
+    {
+        assertSettlementDeadline(BuildUtils.BuildWait.DRAINED, BuildUtils.Validation.PENDING);
+    }
+
+    @Test
+    public void settlementDeadlinePreservesAnEarlierTargetedRefusal() throws Exception
+    {
+        try (Fixture f = new Fixture(2000))
+        {
+            f.serviceError = "{\"success\":false,\"error\":\"Scheduler unavailable; retry after EDT starts\"}"; //$NON-NLS-1$
+            f.repeatedValidation = BuildUtils.Validation.PENDING;
+            String result = f.call("45", List.of("Catalog.Products")); //$NON-NLS-1$ //$NON-NLS-2$
+            com.google.gson.JsonObject error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
+            assertTrue(result, error.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+            assertEquals("PENDING", error.get("derivedData").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(com.google.gson.JsonParser.parseString(f.serviceError), error.get("operationError")); //$NON-NLS-1$
+        }
+    }
+
+    private static void assertSettlementDeadline(BuildUtils.BuildWait build, BuildUtils.Validation validation)
+        throws Exception
+    {
+        try (Fixture f = new Fixture(2000))
+        {
+            f.holdSettlement = true;
+            f.repeatedBuild = build;
+            f.repeatedValidation = validation;
+            String id = jobId(f.call("0", null)); //$NON-NLS-1$
+            assertTrue(f.settling.await(5, TimeUnit.SECONDS));
+            assertEquals(BackgroundJobs.CancellationOutcome.ALREADY_COMMITTED, f.jobs.cancel(id).getOutcome());
+            assertTrue(f.call("0", null).contains(id)); //$NON-NLS-1$
+            f.releaseSettlement.countDown();
+            String result = String.valueOf(f.done(id).getResult());
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"mutationOutcomeUnknown\":true")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"derivedData\":\"PENDING\"")); //$NON-NLS-1$
+            assertTrue(result, result.contains("deadline expired")); //$NON-NLS-1$
+            assertTrue(result, result.contains("no shared jobs were cancelled")); //$NON-NLS-1$
+            f.barrier();
+            assertFalse(f.jobs.get(id).isClaimed());
+            assertFalse(f.jobs.get(id).isSlotHeld());
+            f.repeatedBuild = BuildUtils.BuildWait.DRAINED;
+            f.repeatedValidation = BuildUtils.Validation.VALIDATED;
+            assertTrue(f.call("45", null).contains("status: success")); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
@@ -410,8 +465,8 @@ public class RevalidateObjectsJobTest
     private static final class Fixture extends RevalidateObjectsTool.Support implements AutoCloseable
     {
         final BackgroundJobs jobs = new BackgroundJobs(100, 1);
-        final ProjectRevalidationJobs admission = new ProjectRevalidationJobs(jobs);
-        final RevalidateObjectsTool tool = new RevalidateObjectsTool(admission, this);
+        final ProjectRevalidationJobs admission;
+        final RevalidateObjectsTool tool;
         final IProject project = mock(IProject.class);
         final IBmModel model = mock(IBmModel.class);
         final IBmTransaction tx = mock(IBmTransaction.class);
@@ -424,6 +479,9 @@ public class RevalidateObjectsJobTest
         final CountDownLatch releaseSettlement = new CountDownLatch(1);
         final ArrayDeque<BuildUtils.BuildWait> builds = new ArrayDeque<>();
         final ArrayDeque<BuildUtils.Validation> validations = new ArrayDeque<>();
+        volatile BuildUtils.BuildWait repeatedBuild = BuildUtils.BuildWait.DRAINED;
+        volatile BuildUtils.Validation repeatedValidation = BuildUtils.Validation.VALIDATED;
+        boolean boundedPauses;
         boolean holdResolution;
         boolean holdSettlement;
         String refusal;
@@ -431,6 +489,14 @@ public class RevalidateObjectsJobTest
 
         Fixture() throws Exception
         {
+            this(TimeUnit.MINUTES.toMillis(30));
+        }
+
+        Fixture(long timeoutMs) throws Exception
+        {
+            admission = new ProjectRevalidationJobs(jobs, timeoutMs);
+            tool = new RevalidateObjectsTool(admission, this);
+            boundedPauses = timeoutMs < TimeUnit.MINUTES.toMillis(30);
             when(project.getName()).thenReturn("Test"); //$NON-NLS-1$
             doAnswer(inv -> { events.add("refresh"); return null; }) //$NON-NLS-1$
                 .when(project).refreshLocal(eq(IResource.DEPTH_INFINITE), any());
@@ -518,8 +584,10 @@ public class RevalidateObjectsJobTest
         }
 
         @Override
-        BuildUtils.BuildWait awaitBuild()
+        BuildUtils.BuildWait awaitBuild(IProject target, long timeoutMs)
         {
+            assertEquals(project, target);
+            assertTrue(timeoutMs >= 0 && timeoutMs <= 1000);
             events.add("join"); //$NON-NLS-1$
             settling.countDown();
             if (holdSettlement)
@@ -533,25 +601,35 @@ public class RevalidateObjectsJobTest
                     throw new AssertionError("Committed validation was interrupted", e); //$NON-NLS-1$
                 }
             }
-            return builds.isEmpty() ? BuildUtils.BuildWait.DRAINED : builds.remove();
+            return builds.isEmpty() ? repeatedBuild : builds.remove();
         }
 
         @Override
         BuildUtils.Validation validation(IProject ignored)
         {
             events.add("probe"); //$NON-NLS-1$
-            return validations.isEmpty() ? BuildUtils.Validation.VALIDATED : validations.remove();
+            return validations.isEmpty() ? repeatedValidation : validations.remove();
         }
 
         @Override
-        void pause()
+        void pause() throws InterruptedException
         {
-            events.add("pause"); //$NON-NLS-1$
+            if (boundedPauses)
+            {
+                Thread.sleep(10);
+            }
+            else
+            {
+                events.add("pause"); //$NON-NLS-1$
+            }
         }
 
         @Override
         public void close()
         {
+            // A failing deadline regression must still release its committed worker on test teardown.
+            repeatedBuild = BuildUtils.BuildWait.DRAINED;
+            repeatedValidation = BuildUtils.Validation.VALIDATED;
             releaseResolution.countDown();
             releaseSettlement.countDown();
             jobs.close();

@@ -5,6 +5,7 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobWork;
@@ -13,12 +14,22 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobWork;
 public final class ProjectRevalidationJobs
 {
     private static ProjectRevalidationJobs shared;
+    private static final long DEFAULT_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(30);
     private final BackgroundJobs jobs;
+    private final long timeoutMs;
     private final Map<String, String> running = new HashMap<>();
 
+    /** Uses a 30-minute budget; edt.mcp.revalidation.timeoutMs can set another positive millisecond limit. */
     public ProjectRevalidationJobs(BackgroundJobs jobs)
     {
+        this(jobs, Long.getLong("edt.mcp.revalidation.timeoutMs", DEFAULT_TIMEOUT_MS)); //$NON-NLS-1$
+    }
+
+    /** Total owner budget, including queue time; committed work must observe remainingMillis itself. */
+    public ProjectRevalidationJobs(BackgroundJobs jobs, long timeoutMs)
+    {
         this.jobs = jobs;
+        this.timeoutMs = timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
     }
 
     public static synchronized ProjectRevalidationJobs shared()
@@ -39,7 +50,7 @@ public final class ProjectRevalidationJobs
         {
             Map.Entry<String, String> entry = entries.next();
             JobSnapshot job = jobs.get(entry.getValue());
-            if (job == null || !job.isClaimed())
+            if (job == null || (!job.isClaimed() && !job.isSlotHeld()))
             {
                 entries.remove();
             }
@@ -53,7 +64,7 @@ public final class ProjectRevalidationJobs
         {
             return new Submission(existing, false);
         }
-        JobSnapshot started = jobs.start("revalidate_objects", Long.MAX_VALUE, //$NON-NLS-1$
+        JobSnapshot started = jobs.start("revalidate_objects", timeoutMs, //$NON-NLS-1$
             "Accepted revalidation. Cancellation can prevent EDT handoff; after handoff, " //$NON-NLS-1$
                 + "shared validation is left to finish. No model edits are rolled back.", work); //$NON-NLS-1$
         running.put(projectName, started.getId());

@@ -21,9 +21,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResourceStatus;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -209,6 +211,43 @@ public final class BuildUtils
     public static BuildWait awaitWorkspaceBuild(long timeoutMs)
     {
         return awaitJobFamilies(Job.getJobManager(), WORKSPACE_BUILD_FAMILIES, timeoutMs);
+    }
+
+    /**
+     * Waits for the same workspace families, but attributes failures only to this project.
+     * Unscoped workspace failures cannot establish that this project's validation failed.
+     */
+    public static BuildWait awaitWorkspaceBuild(IProject project, long timeoutMs)
+    {
+        return awaitJobFamilies(Job.getJobManager(), WORKSPACE_BUILD_FAMILIES, timeoutMs,
+            job -> failedForProject(job, project));
+    }
+
+    static boolean failedForProject(Job job, IProject project)
+    {
+        return project.equals(job.getRule()) || failedInProject(job.getResult(), project);
+    }
+
+    /** Eclipse builder failures can carry the affected resource path inside a MultiStatus. */
+    static boolean failedInProject(IStatus status, IProject project)
+    {
+        if (status == null || !status.matches(IStatus.ERROR | IStatus.CANCEL))
+        {
+            return false;
+        }
+        if (status instanceof IResourceStatus resource && resource.getPath() != null
+            && project.getFullPath().isPrefixOf(resource.getPath()))
+        {
+            return true;
+        }
+        for (IStatus child : status.getChildren())
+        {
+            if (failedInProject(child, project))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -673,6 +712,12 @@ public final class BuildUtils
      */
     static BuildWait awaitJobFamilies(IJobManager manager, List<Object> families, long timeoutMs)
     {
+        return awaitJobFamilies(manager, families, timeoutMs, job -> true);
+    }
+
+    static BuildWait awaitJobFamilies(IJobManager manager, List<Object> families, long timeoutMs,
+        Predicate<Job> failureApplies)
+    {
         if (Thread.currentThread().isInterrupted())
         {
             return BuildWait.INTERRUPTED;
@@ -711,7 +756,7 @@ public final class BuildUtils
                     Thread.currentThread().interrupt();
                     return BuildWait.INTERRUPTED;
                 }
-                if (endedUnsuccessfully(pending))
+                if (endedUnsuccessfully(pending, failureApplies))
                 {
                     return BuildWait.FAILED;
                 }
@@ -733,13 +778,14 @@ public final class BuildUtils
      * Whether one of the joined jobs ended canceled or with an error. A job that is pending again
      * is not judged here: the next pass waits for its new run.
      */
-    private static boolean endedUnsuccessfully(Job[] joined)
+    private static boolean endedUnsuccessfully(Job[] joined, Predicate<Job> failureApplies)
     {
         for (Job job : joined)
         {
             IStatus result = job.getResult();
             if (job.getState() == Job.NONE && result != null
-                && (result.getSeverity() == IStatus.CANCEL || result.matches(IStatus.ERROR)))
+                && (result.getSeverity() == IStatus.CANCEL || result.matches(IStatus.ERROR))
+                && failureApplies.test(job))
             {
                 return true;
             }

@@ -230,12 +230,22 @@ public final class BackgroundJobs implements AutoCloseable
         private final String errorMarker;
         private final String cancellationPreview;
         private final boolean claimed;
+        private final boolean slotHeld;
         private final boolean cancellationHandlerInFlight;
 
         JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
             long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
             String errorMarker, String cancellationPreview, boolean claimed,
             boolean cancellationHandlerInFlight)
+        {
+            this(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs, progress, result,
+                errorMessage, errorMarker, cancellationPreview, claimed, cancellationHandlerInFlight, claimed);
+        }
+
+        JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
+            long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
+            String errorMarker, String cancellationPreview, boolean claimed,
+            boolean cancellationHandlerInFlight, boolean slotHeld)
         {
             this.id = id;
             this.owningTool = owningTool;
@@ -249,6 +259,7 @@ public final class BackgroundJobs implements AutoCloseable
             this.errorMarker = errorMarker;
             this.cancellationPreview = cancellationPreview;
             this.claimed = claimed;
+            this.slotHeld = slotHeld;
             this.cancellationHandlerInFlight = cancellationHandlerInFlight;
         }
 
@@ -320,6 +331,12 @@ public final class BackgroundJobs implements AutoCloseable
         public boolean isClaimed()
         {
             return claimed;
+        }
+
+        /** @return whether the worker's admission-slot release callback has not yet returned */
+        public boolean isSlotHeld()
+        {
+            return slotHeld;
         }
 
         /** @return {@code true} until the owner cancellation handler thread actually exits */
@@ -1820,7 +1837,7 @@ public final class BackgroundJobs implements AutoCloseable
         {
             // Terminal publication precedes the worker's slot-release finally. Keep its record
             // until that handshake and any abandoned destructive handler have both finished.
-            return isClaimed() ? 0L : completedAtMs;
+            return !slotReleased || isClaimed() ? 0L : completedAtMs;
         }
 
         synchronized JobSnapshot snapshot()
@@ -1831,12 +1848,12 @@ public final class BackgroundJobs implements AutoCloseable
             return new JobSnapshot(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs,
                 new ArrayList<>(progress), result, errorMessage, errorMarker,
                 cancellation != null ? cancellation.previewWarning : null, isClaimed(),
-                cancellationHandlerInFlight);
+                cancellationHandlerInFlight, !slotReleased);
         }
 
         private boolean isClaimed()
         {
-            return !slotReleased || status == Status.RUNNING || cancellationHandlerInFlight
+            return status == Status.RUNNING || cancellationHandlerInFlight
                 || terminalOutcomeDeferred;
         }
     }

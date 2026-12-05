@@ -28,8 +28,12 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResourceStatus;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.MultiStatus;
+import org.eclipse.core.runtime.Path;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.IJobChangeListener;
@@ -642,6 +646,84 @@ public class BuildUtilsWorkspaceBuildTest
         job.schedule();
 
         assertEquals(BuildWait.FAILED, BuildUtils.awaitJobFamilies(Job.getJobManager(), List.of(family), CEILING_MS));
+    }
+
+    @Test
+    public void testProjectWaitIgnoresUnrelatedErrorsAndCancellations() throws Exception
+    {
+        IProject target = mock(IProject.class);
+        when(target.getFullPath()).thenReturn(new Path("/Target")); //$NON-NLS-1$
+        for (IStatus failure : List.of(Status.CANCEL_STATUS,
+            new Status(IStatus.ERROR, "test", "unscoped workspace failure"), //$NON-NLS-1$ //$NON-NLS-2$
+            resourceFailure(IStatus.ERROR, "/Other/src/module.bsl"), //$NON-NLS-1$
+            resourceFailure(IStatus.CANCEL, "/TargetOther/src/module.bsl"))) //$NON-NLS-1$
+        {
+            Job job = familyJob(0, failure);
+            IJobManager manager = completingManager(job);
+            assertEquals(BuildWait.DRAINED, BuildUtils.awaitJobFamilies(manager, List.of(family), CEILING_MS,
+                joined -> BuildUtils.failedForProject(joined, target)));
+            assertNotNull(job.getResult());
+            assertFalse(BuildUtils.failedForProject(job, target));
+        }
+    }
+
+    @Test
+    public void testProjectWaitKeepsTargetErrorsAndCancellationsIncludingNestedStatuses() throws Exception
+    {
+        IProject target = mock(IProject.class);
+        when(target.getFullPath()).thenReturn(new Path("/Target")); //$NON-NLS-1$
+        when(target.contains(target)).thenReturn(true);
+        when(target.isConflicting(target)).thenReturn(true);
+        for (int severity : new int[] {IStatus.ERROR, IStatus.CANCEL})
+        {
+            IStatus nested = new MultiStatus("test", 0, new IStatus[] { //$NON-NLS-1$
+                resourceFailure(severity, "/Other/src/module.bsl"), //$NON-NLS-1$
+                new MultiStatus("test", 0, new IStatus[] { //$NON-NLS-1$
+                    resourceFailure(severity, "/Target/src/module.bsl")}, "nested", null)}, "build", null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Job job = familyJob(0, nested);
+            assertEquals(BuildWait.FAILED,
+                BuildUtils.awaitJobFamilies(completingManager(job), List.of(family), CEILING_MS,
+                    joined -> BuildUtils.failedForProject(joined, target)));
+        }
+        Job cancelled = familyJob(0, Status.CANCEL_STATUS);
+        cancelled.setRule(target);
+        assertEquals(BuildWait.FAILED,
+            BuildUtils.awaitJobFamilies(completingManager(cancelled), List.of(family), CEILING_MS,
+                joined -> BuildUtils.failedForProject(joined, target)));
+    }
+
+    private static IResourceStatus resourceFailure(int severity, String path)
+    {
+        IResourceStatus status = mock(IResourceStatus.class);
+        when(status.matches(IStatus.ERROR | IStatus.CANCEL)).thenReturn(true);
+        when(status.matches(IStatus.ERROR)).thenReturn(severity == IStatus.ERROR);
+        when(status.getSeverity()).thenReturn(severity);
+        when(status.getChildren()).thenReturn(new IStatus[0]);
+        when(status.getPath()).thenReturn(new Path(path));
+        return status;
+    }
+
+    /** The join runs a real job, so the wait reads its real final state/result without a timing race. */
+    private static IJobManager completingManager(Job job)
+    {
+        java.util.concurrent.atomic.AtomicBoolean pending = new java.util.concurrent.atomic.AtomicBoolean(true);
+        return (IJobManager)Proxy.newProxyInstance(IJobManager.class.getClassLoader(),
+            new Class<?>[] {IJobManager.class}, (proxy, method, args) -> {
+                switch (method.getName())
+                {
+                case "find": //$NON-NLS-1$
+                    return pending.get() ? new Job[] {job} : new Job[0];
+                case "isSuspended": //$NON-NLS-1$
+                    return false;
+                case "join": //$NON-NLS-1$
+                    job.schedule();
+                    job.join();
+                    pending.set(false);
+                    return null;
+                default:
+                    throw new UnsupportedOperationException(method.getName());
+                }
+            });
     }
 
     @Test
