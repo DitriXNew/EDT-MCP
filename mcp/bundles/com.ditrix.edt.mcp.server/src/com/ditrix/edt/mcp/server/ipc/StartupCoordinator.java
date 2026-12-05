@@ -18,7 +18,7 @@ import com.google.gson.Gson;
 public final class StartupCoordinator
 {
     /** How long an agent is told to wait for an EDT that is starting: an estimate of a start, not a bound of it. */
-    private static final int START_RETRY_SECONDS = 15;
+    static final int START_RETRY_SECONDS = 15;
     public static final String STARTING = "EDT is starting. " + AgentTexts.retrySameCallIn(START_RETRY_SECONDS) + " "
         + McpConstants.NOTHING_RAN_RETRY_IS_SAFE;
     /** The one step that helps where EDT is not started for the user: the user opens the workspace in EDT. */
@@ -26,6 +26,8 @@ public final class StartupCoordinator
     /** Why EDT is not started for the user off Windows, and the step that helps. */
     public static final String STARTUP_UNSUPPORTED = "Automatic EDT startup is supported only on Windows. " + ASK_TO_OPEN_WORKSPACE;
     public static final String OPEN_WORKSPACE = STARTUP_UNSUPPORTED + " " + McpConstants.NOTHING_RAN;
+    /** EDT may already have started even though its running state could not be confirmed. */
+    static final String UNCERTAIN_START = AgentTexts.uncertainEdtStartup(START_RETRY_SECONDS);
     /** EDT runs and its IPC listener is not up: the fact, before what the user is asked to look at. */
     public static final String IPC_NOT_READY = "EDT is running but IPC is not ready.";
     /** What the user looks at when a windowed EDT does not answer. */
@@ -60,9 +62,11 @@ public final class StartupCoordinator
         default boolean supportsStartup() { return true; }
         default String notReadyMessage()
         { return IPC_NOT_READY + " " + AgentTexts.askUserThenRetry(INSPECT_WINDOW + " for a blocking dialog"); }
-        /** An EDT launched for this workspace by anyone else, before it locks the workspace; null when none or unknown. */
+        /** An EDT launched for this workspace before it locks it; null only for a successful listing with no match. */
         default Long runningFor() throws Exception { return null; }
     }
+    private enum RunningState { ABSENT, PRESENT, UNKNOWN }
+    private record Running(RunningState state, Long pid, String reason) { }
     private final EndpointRegistry registry;
     private final Starter starter;
     public StartupCoordinator(EndpointRegistry registry, Starter starter)
@@ -85,7 +89,9 @@ public final class StartupCoordinator
                 var endpoint = registry.read();
                 if (endpoint != null && EndpointRegistry.live(endpoint))
                 { return CONNECTING; }
-                var claim = registry.readStartupClaim();
+                EndpointRegistry.StartupClaim claim;
+                try { claim = registry.readStartupClaim(); }
+                catch (java.io.IOException e) { return unknownStartup(e.getMessage()); }
                 if (claim != null)
                 {
                     boolean live = claim.namesALiveProcess();
@@ -93,10 +99,18 @@ public final class StartupCoordinator
                     if (live) { return starter.notReadyMessage() + " " + McpConstants.NOTHING_RAN; }
                 }
                 // A missing listener must never cause a second EDT against an already-open workspace.
-                if (registry.workspaceLockState() != EndpointRegistry.LockState.FREE) { return OCCUPIED; }
+                EndpointRegistry.LockState workspaceLock = registry.workspaceLockState();
+                if (workspaceLock == EndpointRegistry.LockState.UNKNOWN)
+                { return unknownStartup("Cannot probe the EDT workspace lock."); } //$NON-NLS-1$
+                if (workspaceLock == EndpointRegistry.LockState.HELD) { return OCCUPIED; }
                 // An EDT started outside the bootstrap takes the workspace lock seconds after launch.
-                Long running = runningFor();
-                if (running != null) { return startingElsewhere(running); }
+                Running running = runningFor();
+                if (running.state() == RunningState.UNKNOWN)
+                {
+                    return unknownStartup("Cannot determine whether EDT is already running: " //$NON-NLS-1$
+                        + running.reason());
+                }
+                if (running.state() == RunningState.PRESENT) { return startingElsewhere(running.pid()); }
                 EndpointRegistry.atomicWrite(registry.claimPath(), JSON.toJson(new Claim(Instant.now().toString(), null)));
                 // Keep the claim if the provider outcome is uncertain. Never blindly retry a launch.
                 launching.run();
@@ -107,14 +121,22 @@ public final class StartupCoordinator
         }
     }
 
-    private Long runningFor()
+    private static String unknownStartup(String reason)
+    { return reason + " " + UNCERTAIN_START + " " + McpConstants.NOTHING_RAN; } //$NON-NLS-1$ //$NON-NLS-2$
+
+    private Running runningFor()
     {
-        try { return starter.runningFor(); }
+        try
+        {
+            Long pid = starter.runningFor();
+            return new Running(pid == null ? RunningState.ABSENT : RunningState.PRESENT, pid, null);
+        }
         catch (Exception e)
         {
-            // Best effort: the workspace lock still stops a second EDT once the first one owns it.
-            System.err.println("EDT MCP: cannot list running EDT processes: " + e.getMessage());
-            return null;
+            if (e instanceof InterruptedException) { Thread.currentThread().interrupt(); }
+            String reason = e.getMessage();
+            return new Running(RunningState.UNKNOWN, null,
+                reason == null || reason.isBlank() ? e.getClass().getSimpleName() : reason);
         }
     }
 

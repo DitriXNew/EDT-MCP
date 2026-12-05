@@ -88,7 +88,7 @@ public class StdioBootstrapTest extends StdioTestSupport
         }
     }
 
-    @Test public void failedLaunchRemainsActionableAndNeverLaunchesAgainEvenAfterClaimExpires() throws Exception
+    @Test public void failedLaunchRemainsActionableDuringRetryDelayEvenIfClaimExpires() throws Exception
     {
         assertAFailedLaunchIsTold(new IOException("Launch provider refused EDT."),
             "EDT connection/start failed: Launch provider refused EDT. " + INSPECT_THE_WINDOW_THEN_RETRY);
@@ -125,8 +125,8 @@ public class StdioBootstrapTest extends StdioTestSupport
     }
 
     /**
-     * Has the starter fail so, and checks what the calls are told after it: the same, after the launch claim expired
-     * too, and never a second launch.
+     * During the retry delay the launch diagnostic remains available, even if the claim expires meanwhile.
+     * WindowsEdtStarterTest advances the monotonic clock to verify recovery after that delay.
      */
     private void assertAFailedLaunchIsTold(IOException launchFailure, String failure) throws Exception
     {

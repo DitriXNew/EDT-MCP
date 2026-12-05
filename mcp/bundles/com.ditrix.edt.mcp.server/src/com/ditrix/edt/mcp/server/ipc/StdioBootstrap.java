@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.LongSupplier;
 import com.ditrix.edt.mcp.server.protocol.AgentTexts;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
@@ -57,6 +58,7 @@ public final class StdioBootstrap implements AutoCloseable
     private final JsonObject catalog;
     private final boolean headless;
     private final Boolean plainTextMode;
+    private final LongSupplier nanoTime;
     /**
      * The attach threads: one for the attach that holds {@link #attaching}, and one for an attach that published its
      * connection, gave {@link #attaching} up and writes {@code tools/list_changed} - {@link #announcing} lets no more
@@ -158,7 +160,9 @@ public final class StdioBootstrap implements AutoCloseable
      */
     static final long CLIENT_STALL_MS = ATTACH_WAIT_MS;
     private volatile String status = StartupCoordinator.CONNECTING;
-    private volatile String launchFailure;
+    private record LaunchFailure(String message, long recordedAt) { }
+    /** The launch diagnostic is retained only until the same call is due to be retried. */
+    private volatile LaunchFailure launchFailure;
     private CompletableFuture<String> preparation;
     private JsonObject initialize;
     private final Handshake handshake = new Handshake();
@@ -178,9 +182,14 @@ public final class StdioBootstrap implements AutoCloseable
 
     public StdioBootstrap(RegistryProvider registries, StartupCoordinator.Starter starter, OutputStream output,
         JsonObject catalog, boolean headless, Boolean plainTextMode)
+    { this(registries, starter, output, catalog, headless, plainTextMode, System::nanoTime); }
+
+    StdioBootstrap(RegistryProvider registries, StartupCoordinator.Starter starter, OutputStream output,
+        JsonObject catalog, boolean headless, Boolean plainTextMode, LongSupplier nanoTime)
     {
         this.registries = registries; this.starter = starter; this.output = new JsonFrames.Writer(output);
         this.catalog = catalog; this.headless = headless; this.plainTextMode = plainTextMode;
+        this.nanoTime = nanoTime;
     }
 
     public static boolean headlessRequested(String[] args) { return java.util.Arrays.asList(args).contains("-headless"); }
@@ -464,11 +473,12 @@ public final class StdioBootstrap implements AutoCloseable
             if (current != null) { reply = forward(call.request, call.id, current); }
             else
             {
-                String failure = launchFailure;
+                LaunchFailure failure = launchFailure;
                 // What the attach said when it ended; the status at the call's arrival while it has not.
                 boolean said = call.prepared.isDone() && !call.prepared.isCompletedExceptionally();
                 reply = new Reply(call.id, true, McpConstants.NOTHING_RAN,
-                    JsonRpcResponse.toolRefusal(call.id, failure != null ? failure : said ? call.prepared.join() : call.told));
+                    JsonRpcResponse.toolRefusal(call.id,
+                        failure != null ? failure.message() : said ? call.prepared.join() : call.told));
             }
             // Handed over under the monitor, so the answers of the parked calls keep the order they are settled in.
             if (reply != null) { decide(reply.id()); answerLater(reply); }
@@ -808,11 +818,19 @@ public final class StdioBootstrap implements AutoCloseable
         boolean released = false;
         try
         {
+            LaunchFailure previous = launchFailure;
+            if (previous != null && nanoTime.getAsLong() - previous.recordedAt()
+                >= TimeUnit.SECONDS.toNanos(StartupCoordinator.START_RETRY_SECONDS))
+            {
+                // Retry the coordinator, which still owns the claim and duplicate-start checks.
+                launchFailure = null;
+            }
             var registry = registries.open();
             var endpoint = registry.read();
             if (endpoint == null || !EndpointRegistry.live(endpoint))
             {
-                if (launchFailure != null) { status = launchFailure; return; }
+                LaunchFailure failure = launchFailure;
+                if (failure != null) { status = failure.message(); return; }
                 if (!starter.supportsStartup())
                 { status = StartupCoordinator.OPEN_WORKSPACE; return; }
                 status = new StartupCoordinator(registry, starter).ensureStarted(() -> {
@@ -879,7 +897,7 @@ public final class StdioBootstrap implements AutoCloseable
         catch (Exception e)
         {
             status = attachFailed(e);
-            if (launching.get()) { launchFailure = status; }
+            if (launching.get()) { launchFailure = new LaunchFailure(status, nanoTime.getAsLong()); }
         }
         finally
         {
