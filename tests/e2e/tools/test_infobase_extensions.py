@@ -47,7 +47,7 @@ def test_action_and_write_validation_precede_platform_access():
     guide = call("get_tool_guide", {"toolName": "infobase_extensions"})
     assert_ok(guide, "infobase extensions guide")
     assert_contains(guide.text, "10..390", "publish the transport-safe operation range")
-    assert_contains(guide.text, "prompt capped at 55 seconds", "publish consent's separate allowance")
+    assert_contains(guide.text, "prompt capped at 55s", "publish consent's separate allowance")
     assert_no_diff("invalid extension operations")
 
 
