@@ -23,14 +23,8 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 
 /**
  * Tests for {@link RevalidateObjectsTool}.
- * <p>
- * {@code projectName} is optional in the schema, but the static
- * {@link RevalidateObjectsTool#revalidateObjects(String, List)} entry point guards a
- * null/blank {@code projectName} BEFORE any workspace or platform-services access, and
- * {@code execute()} reaches that same guard when {@code projectName} is missing/blank
- * (the only branch it skips for a blank name is the {@code ProjectStateChecker} call).
- * Everything past a non-empty name needs a live EDT workspace and is covered by the
- * E2E suite. These tests pin the metadata contract plus that headless guard.
+ * Headless argument/schema guards; the owner pipeline and its platform seams are exercised by
+ * {@link RevalidateObjectsJobTest}. Successful inline and pending responses are Markdown.
  */
 public class RevalidateObjectsToolTest
 {
@@ -49,8 +43,7 @@ public class RevalidateObjectsToolTest
     @Test
     public void testResponseTypeMarkdown()
     {
-        // revalidate_objects is an action tool with no round-trip ID and no
-        // machine-structured payload, so it returns MARKDOWN (see the
+        // Both inline results and pending job identities are Markdown (see the
         // "Response format policy" in edt-mcp-tool-conventions).
         assertEquals(ResponseType.MARKDOWN, new RevalidateObjectsTool().getResponseType());
     }
@@ -70,6 +63,7 @@ public class RevalidateObjectsToolTest
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"objects\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"waitSeconds\"")); //$NON-NLS-1$
     }
 
     @Test
@@ -82,6 +76,7 @@ public class RevalidateObjectsToolTest
         assertTrue("projectName must be required", tail.contains("\"projectName\"")); //$NON-NLS-1$ //$NON-NLS-2$
         // The objects filter is optional (empty/absent = full-project revalidation).
         assertFalse("objects must NOT be required", tail.contains("\"objects\"")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("waitSeconds must remain optional", tail.contains("\"waitSeconds\"")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test

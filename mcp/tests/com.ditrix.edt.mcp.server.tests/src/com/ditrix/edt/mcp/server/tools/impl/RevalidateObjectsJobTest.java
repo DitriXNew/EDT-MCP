@@ -1,0 +1,560 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 DitriX
+package com.ditrix.edt.mcp.server.tools.impl;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.IncrementalProjectBuilder;
+import org.eclipse.core.runtime.NullProgressMonitor;
+import org.junit.Rule;
+import org.junit.Test;
+
+import com._1c.g5.v8.bm.core.IBmObject;
+import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.bm.integration.IBmTask;
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.SavedToolsAndHistory;
+import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.BuildUtils;
+import com.ditrix.edt.mcp.server.utils.ProjectRevalidationJobs;
+import com.e1c.g5.v8.dt.check.ICheckScheduler;
+
+/** Exercises the real owner pipeline, including both platform branches, without an EDT workspace. */
+public class RevalidateObjectsJobTest
+{
+    @Rule
+    public final SavedToolsAndHistory savedTools = new SavedToolsAndHistory();
+
+    @Test
+    public void pendingAndTerminalKeepMarkdownWireContract() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.holdResolution = true;
+            McpToolRegistry registry = McpToolRegistry.getInstance();
+            registry.clear();
+            registry.register(f.tool);
+            registry.register(new GetJobStatusTool(f.jobs));
+            McpProtocolHandler handler = new McpProtocolHandler();
+            String request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{" //$NON-NLS-1$
+                + "\"name\":\"revalidate_objects\",\"arguments\":{\"projectName\":\"Test\",\"waitSeconds\":0}}}"; //$NON-NLS-1$
+            com.google.gson.JsonObject result = com.google.gson.JsonParser.parseString(handler.processRequest(request))
+                .getAsJsonObject().getAsJsonObject("result"); //$NON-NLS-1$
+            assertFalse(result.toString(), result.has("structuredContent")); //$NON-NLS-1$
+            com.google.gson.JsonObject item = result.getAsJsonArray("content").get(0).getAsJsonObject(); //$NON-NLS-1$
+            assertEquals("resource", item.get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("text/markdown", item.getAsJsonObject("resource").get("mimeType").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String id = jobId(item.getAsJsonObject("resource").get("text").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            f.releaseResolution.countDown();
+            f.done(id);
+            String polled = handler.processRequest("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\"," //$NON-NLS-1$
+                + "\"params\":{\"name\":\"get_job_status\",\"arguments\":{\"jobId\":\"" + id + "\"}}}"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(polled, polled.contains("# Background job: done")); //$NON-NLS-1$
+            assertTrue(polled, polled.contains("# Full project revalidation completed")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void simultaneousCallsAdmitOneOwnerAtomically() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.holdResolution = true;
+            java.util.concurrent.ExecutorService callers = java.util.concurrent.Executors.newFixedThreadPool(2);
+            CountDownLatch start = new CountDownLatch(1);
+            try
+            {
+                java.util.concurrent.Callable<String> call = () -> { start.await(); return f.call("0", null); }; //$NON-NLS-1$
+                java.util.concurrent.Future<String> first = callers.submit(call);
+                java.util.concurrent.Future<String> second = callers.submit(call);
+                start.countDown();
+                String a = first.get(5, TimeUnit.SECONDS);
+                String b = second.get(5, TimeUnit.SECONDS);
+                String pending = a.startsWith("---") ? a : b; //$NON-NLS-1$
+                String refused = a.startsWith("---") ? b : a; //$NON-NLS-1$
+                String id = jobId(pending);
+                assertTrue(refused, refused.contains("\"success\":false")); //$NON-NLS-1$
+                assertTrue(refused, refused.contains(id));
+                f.releaseResolution.countDown();
+                f.done(id);
+                assertEquals(1, f.resolutionCalls.get());
+            }
+            finally
+            {
+                callers.shutdownNow();
+                assertTrue(callers.awaitTermination(5, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    @Test
+    public void targetedServiceRefusalStillHoldsOwnerUntilBuildsDrain() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.serviceError = "{\"success\":false,\"error\":\"Scheduler unavailable; retry after EDT starts\"}"; //$NON-NLS-1$
+            f.holdSettlement = true;
+            String id = jobId(f.call("0", List.of("Catalog.Products"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(f.settling.await(5, TimeUnit.SECONDS));
+            assertTrue(f.call("0", null).contains(id)); //$NON-NLS-1$
+            f.releaseSettlement.countDown();
+            assertEquals(f.serviceError, f.done(id).getResult());
+            verify(f.scheduler, never()).scheduleValidation(any(), any(), any(), any());
+        }
+    }
+
+    @Test
+    public void zeroWaitFullReturnsIdentityThenPollingRetainsExactResult() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.holdResolution = true;
+            String pending = f.call("0", null); //$NON-NLS-1$
+            String id = jobId(pending);
+            assertTrue(f.resolving.await(5, TimeUnit.SECONDS));
+            assertTrue(pending.contains("status: running")); //$NON-NLS-1$
+            assertTrue(pending.contains("# Background job: running")); //$NON-NLS-1$
+            assertTrue(pending.contains("get_job_status")); //$NON-NLS-1$
+            assertEquals("revalidate_objects", f.jobs.get(id).getOwningTool()); //$NON-NLS-1$
+            f.releaseResolution.countDown();
+            String expected = "---\ntool: revalidate_objects\nstatus: success\nproject: Test\nmode: full\n---\n" //$NON-NLS-1$
+                + "# Full project revalidation completed\n\n- Project: Test\n"; //$NON-NLS-1$
+            assertEquals(expected, f.done(id).getResult());
+            String polled = new GetJobStatusTool(f.jobs).execute(Map.of("jobId", id, "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertTrue(polled, polled.startsWith("# Background job: done")); //$NON-NLS-1$
+            assertTrue(polled, polled.contains("## Result\n\n" + expected)); //$NON-NLS-1$
+            assertEquals(List.of("resolve", "refresh", "build", "join", "probe"), f.events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        }
+    }
+
+    @Test
+    public void zeroWaitTargetedRunsReadonlyLookupAndSchedulesOnlyPersistentIds() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.holdResolution = true;
+            IBmObject transientObject = mock(IBmObject.class);
+            when(f.tx.getTopObjectByFqn("Catalog.Transient")).thenReturn(transientObject); //$NON-NLS-1$
+            String id = jobId(f.call("0", List.of("Catalog.Products", "Catalog.Absent", "Catalog.Transient"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            f.releaseResolution.countDown();
+            String result = String.valueOf(f.done(id).getResult());
+            assertTrue(result, result.contains("objectsRequested: 3")); //$NON-NLS-1$
+            assertTrue(result, result.contains("objectsFound: 1")); //$NON-NLS-1$
+            assertTrue(result, result.contains("## Not found (1)")); //$NON-NLS-1$
+            assertTrue(result, result.contains("Catalog.Absent")); //$NON-NLS-1$
+            assertTrue(result, result.contains("## Skipped (no persistent id) (1)")); //$NON-NLS-1$
+            assertTrue(result, result.contains("Catalog.Transient")); //$NON-NLS-1$
+            verify(f.scheduler).scheduleValidation(eq(f.project), eq(java.util.Collections.emptySet()),
+                eq(List.of(Long.valueOf(17))), any());
+            verify(f.project, never()).build(anyInt(), any());
+            verify(f.model).executeReadonlyTask(any());
+            verify(f.model, never()).execute(any());
+            assertEquals(List.of("resolve", "refresh", "services", "lookup", "schedule", "join", "probe"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+                f.events);
+        }
+    }
+
+    @Test
+    public void fastFullWorkKeepsInlineMarkdownAtDefaultAndUpperBoundary() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            for (String wait : new String[] {null, "45"}) //$NON-NLS-1$
+            {
+                String result = f.call(wait, null);
+                assertTrue(result, result.contains("# Full project revalidation completed")); //$NON-NLS-1$
+                assertFalse(result, result.contains("jobId:")); //$NON-NLS-1$
+                f.barrier();
+            }
+        }
+    }
+
+    @Test
+    public void fastTargetedWorkPreservesBilingualTypeNamesAndRejectsSynonyms() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            IBmObject cyrillic = mock(IBmObject.class);
+            when(cyrillic.bmGetId()).thenReturn(18L);
+            when(f.tx.getTopObjectByFqn("Catalog.Товар")).thenReturn(cyrillic); //$NON-NLS-1$
+            String result = f.call("45", List.of("Catalog.Товар", "Справочник.Товар", "Catalog.Product synonym")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            assertTrue(result, result.contains("objectsFound: 2")); //$NON-NLS-1$
+            assertTrue(result, result.contains("## Validated (2)")); //$NON-NLS-1$
+            assertTrue(result, result.contains("## Not found (1)")); //$NON-NLS-1$
+            assertTrue(result, result.contains("Catalog.Product synonym")); //$NON-NLS-1$
+            verify(f.tx, times(2)).getTopObjectByFqn("Catalog.Товар"); //$NON-NLS-1$
+            assertFalse(result, result.contains("jobId:")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void invalidWaitRefusesBeforeResolutionOrSubmission() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            for (String value : new String[] {"-1", "46", "0.5", "2147483648", "no", "null", "", "true"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
+            {
+                String result = f.call(value, null);
+                assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+                assertTrue(result, result.contains("integer from 0 to 45")); //$NON-NLS-1$
+                assertTrue(result, result.contains("Pass 0")); //$NON-NLS-1$
+            }
+            assertEquals(0, f.resolutionCalls.get());
+            assertTrue(f.jobs.running().isEmpty());
+            verify(f.project, never()).refreshLocal(anyInt(), any());
+        }
+    }
+
+    @Test
+    public void duplicateAcrossInstancesAndModesReturnsOriginalIdUntilSettlement() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.holdSettlement = true;
+            String id = jobId(f.call("0", null)); //$NON-NLS-1$
+            assertTrue(f.settling.await(5, TimeUnit.SECONDS));
+            RevalidateObjectsTool second = new RevalidateObjectsTool(f.admission, f);
+            String duplicate = second.execute(Map.of("projectName", "Test", "objects", "[\"Catalog.Products\"]", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(duplicate, duplicate.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(duplicate, duplicate.contains(id));
+            assertEquals(1, f.resolutionCalls.get());
+            f.releaseSettlement.countDown();
+            f.done(id);
+            f.barrier();
+            assertTrue(f.call("45", List.of("Catalog.Products")).contains("mode: objects")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+    }
+
+    @Test
+    public void distinctProjectIsAdmittedWhileFirstProjectWaits() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.holdResolution = true;
+            String first = jobId(f.call("0", null)); //$NON-NLS-1$
+            String second = jobId(f.tool.execute(Map.of("projectName", "Other", "waitSeconds", "0"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            assertNotEquals(first, second);
+            f.releaseResolution.countDown();
+            f.done(first);
+            f.done(second);
+        }
+    }
+
+    @Test
+    public void queuedCancellationNeverResolvesOrHandsWorkToEdt() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            CountDownLatch occupied = new CountDownLatch(1);
+            f.jobs.start("occupy", Long.MAX_VALUE, "", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                occupied.countDown();
+                f.releaseResolution.await();
+                return "released"; //$NON-NLS-1$
+            });
+            assertTrue(occupied.await(5, TimeUnit.SECONDS));
+            String id = jobId(f.call("0", null)); //$NON-NLS-1$
+            assertEquals(BackgroundJobs.CancellationOutcome.CANCELLED, f.jobs.cancel(id).getOutcome());
+            f.releaseResolution.countDown();
+            f.barrier();
+            assertEquals(0, f.resolutionCalls.get());
+            verify(f.project, never()).refreshLocal(anyInt(), any());
+        }
+    }
+
+    @Test
+    public void cancellationWinningResolutionRacePreventsRefreshAndKeepsAdmissionUntilWorkerExits() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.holdResolution = true;
+            String id = jobId(f.call("0", null)); //$NON-NLS-1$
+            assertTrue(f.resolving.await(5, TimeUnit.SECONDS));
+            assertEquals(BackgroundJobs.CancellationOutcome.CANCELLED, f.jobs.cancel(id).getOutcome());
+            assertTrue(f.jobs.get(id).isClaimed());
+            assertTrue(f.call("0", null).contains(id)); //$NON-NLS-1$
+            f.releaseResolution.countDown();
+            f.barrier();
+            verify(f.project, never()).refreshLocal(anyInt(), any());
+            assertEquals(BackgroundJobs.Status.CANCELLED, f.jobs.get(id).getStatus());
+        }
+    }
+
+    @Test
+    public void cancellationAfterHandoffDoesNotCancelSharedValidationOrReleaseProject() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.holdSettlement = true;
+            String id = jobId(f.call("0", null)); //$NON-NLS-1$
+            assertTrue(f.settling.await(5, TimeUnit.SECONDS));
+            assertEquals(BackgroundJobs.CancellationOutcome.ALREADY_COMMITTED, f.jobs.cancel(id).getOutcome());
+            assertEquals(BackgroundJobs.Status.RUNNING, f.jobs.get(id).getStatus());
+            assertTrue(f.call("0", List.of("Catalog.Products")).contains(id)); //$NON-NLS-1$ //$NON-NLS-2$
+            f.releaseSettlement.countDown();
+            assertTrue(String.valueOf(f.done(id).getResult()).contains("status: success")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void pendingBuildAndDerivedDataCannotBecomePrematureSuccess() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.builds.add(BuildUtils.BuildWait.TIMED_OUT);
+            f.validations.add(BuildUtils.Validation.PENDING);
+            String result = f.call("45", null); //$NON-NLS-1$
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+            assertEquals(List.of("resolve", "refresh", "build", "join", "pause", "join", "probe", "pause", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
+                "join", "probe"), f.events); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Test
+    public void unobservableDerivedDataIsRetainedAsDomainRefusal() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.validations.add(BuildUtils.Validation.UNKNOWN);
+            f.holdResolution = true;
+            String id = jobId(f.call("0", null)); //$NON-NLS-1$
+            f.releaseResolution.countDown();
+            String result = String.valueOf(f.done(id).getResult());
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("unobservable")); //$NON-NLS-1$
+            assertFalse(result, result.contains("revalidation completed")); //$NON-NLS-1$
+            String poll = new GetJobStatusTool(f.jobs).execute(Map.of("jobId", id, "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertTrue(poll, poll.contains(result));
+        }
+    }
+
+    @Test
+    public void failedBuildDrainsBeforeReturningRefusal() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.builds.add(BuildUtils.BuildWait.FAILED);
+            String result = f.call("45", null); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("workspace build failed")); //$NON-NLS-1$
+            assertEquals(List.of("resolve", "refresh", "build", "join", "pause", "join", "probe"), f.events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+        }
+    }
+
+    @Test
+    public void resolutionFailureIsPreservedAndReservationAllowsRetry() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.refusal = "Project not found: Test. Use list_projects to see available projects."; //$NON-NLS-1$
+            String result = f.call("45", null); //$NON-NLS-1$
+            assertTrue(result, result.contains(f.refusal));
+            f.barrier();
+            f.refusal = null;
+            assertTrue(f.call("45", null).contains("status: success")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Test
+    public void registryRejectionIsActionableWithoutStartingWork() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.jobs.close();
+            String result = f.call("0", null); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("get_job_status")); //$NON-NLS-1$
+            assertEquals(0, f.resolutionCalls.get());
+        }
+    }
+
+    private static String jobId(String pending)
+    {
+        for (String line : pending.split("\n")) //$NON-NLS-1$
+        {
+            if (line.startsWith("jobId: ")) //$NON-NLS-1$
+            {
+                return line.substring("jobId: ".length()); //$NON-NLS-1$
+            }
+        }
+        throw new AssertionError("Expected pending Markdown with jobId: " + pending); //$NON-NLS-1$
+    }
+
+    private static final class Fixture extends RevalidateObjectsTool.Support implements AutoCloseable
+    {
+        final BackgroundJobs jobs = new BackgroundJobs(100, 1);
+        final ProjectRevalidationJobs admission = new ProjectRevalidationJobs(jobs);
+        final RevalidateObjectsTool tool = new RevalidateObjectsTool(admission, this);
+        final IProject project = mock(IProject.class);
+        final IBmModel model = mock(IBmModel.class);
+        final IBmTransaction tx = mock(IBmTransaction.class);
+        final ICheckScheduler scheduler = mock(ICheckScheduler.class);
+        final List<String> events = new ArrayList<>();
+        final AtomicInteger resolutionCalls = new AtomicInteger();
+        final CountDownLatch resolving = new CountDownLatch(1);
+        final CountDownLatch releaseResolution = new CountDownLatch(1);
+        final CountDownLatch settling = new CountDownLatch(1);
+        final CountDownLatch releaseSettlement = new CountDownLatch(1);
+        final ArrayDeque<BuildUtils.BuildWait> builds = new ArrayDeque<>();
+        final ArrayDeque<BuildUtils.Validation> validations = new ArrayDeque<>();
+        boolean holdResolution;
+        boolean holdSettlement;
+        String refusal;
+        String serviceError;
+
+        Fixture() throws Exception
+        {
+            when(project.getName()).thenReturn("Test"); //$NON-NLS-1$
+            doAnswer(inv -> { events.add("refresh"); return null; }) //$NON-NLS-1$
+                .when(project).refreshLocal(eq(IResource.DEPTH_INFINITE), any());
+            doAnswer(inv -> { events.add("build"); return null; }) //$NON-NLS-1$
+                .when(project).build(eq(IncrementalProjectBuilder.INCREMENTAL_BUILD), any());
+            when(model.executeReadonlyTask(any())).thenAnswer(inv -> {
+                events.add("lookup"); //$NON-NLS-1$
+                IBmTask<?> task = inv.getArgument(0);
+                return task.execute(tx, new NullProgressMonitor());
+            });
+            IBmObject object = mock(IBmObject.class);
+            when(object.bmGetId()).thenReturn(17L);
+            when(tx.getTopObjectByFqn("Catalog.Products")).thenReturn(object); //$NON-NLS-1$
+            doAnswer(inv -> { events.add("schedule"); return null; }) //$NON-NLS-1$
+                .when(scheduler).scheduleValidation(any(), any(), any(), any());
+        }
+
+        String call(String wait, List<String> objects)
+        {
+            Map<String, String> params = new java.util.HashMap<>();
+            params.put("projectName", "Test"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (wait != null)
+            {
+                params.put("waitSeconds", wait); //$NON-NLS-1$
+            }
+            if (objects != null)
+            {
+                params.put("objects", GsonProvider.toJson(objects)); //$NON-NLS-1$
+            }
+            return tool.execute(params);
+        }
+
+        JobSnapshot done(String id)
+        {
+            JobSnapshot result = jobs.await(id, 5000);
+            assertNotNull(result);
+            assertEquals(BackgroundJobs.Status.DONE, result.getStatus());
+            return result;
+        }
+
+        void barrier()
+        {
+            done(jobs.start("barrier", Long.MAX_VALUE, "", progress -> "settled").getId()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+
+        @Override
+        IProject resolveProject(String name)
+        {
+            resolutionCalls.incrementAndGet();
+            events.add("resolve"); //$NON-NLS-1$
+            resolving.countDown();
+            if (holdResolution)
+            {
+                // Deliberately ignore cancellation until released to test the commit race and claimed slot.
+                boolean released = false;
+                while (!released)
+                {
+                    try
+                    {
+                        assertTrue(releaseResolution.await(5, TimeUnit.SECONDS));
+                        released = true;
+                    }
+                    catch (InterruptedException expected)
+                    {
+                        // The production tryCommit checkpoint must still prevent refresh after this returns.
+                    }
+                }
+            }
+            if (refusal != null)
+            {
+                throw new IllegalArgumentException(refusal);
+            }
+            return project;
+        }
+
+        @Override
+        RevalidateObjectsTool.RevalidateServices resolveServices(IProject ignored, String name)
+        {
+            events.add("services"); //$NON-NLS-1$
+            RevalidateObjectsTool.RevalidateServices services = new RevalidateObjectsTool.RevalidateServices();
+            services.bmModel = model;
+            services.checkScheduler = scheduler;
+            services.error = serviceError;
+            return services;
+        }
+
+        @Override
+        BuildUtils.BuildWait awaitBuild()
+        {
+            events.add("join"); //$NON-NLS-1$
+            settling.countDown();
+            if (holdSettlement)
+            {
+                try
+                {
+                    assertTrue(releaseSettlement.await(5, TimeUnit.SECONDS));
+                }
+                catch (InterruptedException e)
+                {
+                    throw new AssertionError("Committed validation was interrupted", e); //$NON-NLS-1$
+                }
+            }
+            return builds.isEmpty() ? BuildUtils.BuildWait.DRAINED : builds.remove();
+        }
+
+        @Override
+        BuildUtils.Validation validation(IProject ignored)
+        {
+            events.add("probe"); //$NON-NLS-1$
+            return validations.isEmpty() ? BuildUtils.Validation.VALIDATED : validations.remove();
+        }
+
+        @Override
+        void pause()
+        {
+            events.add("pause"); //$NON-NLS-1$
+        }
+
+        @Override
+        public void close()
+        {
+            releaseResolution.countDown();
+            releaseSettlement.countDown();
+            jobs.close();
+        }
+    }
+}

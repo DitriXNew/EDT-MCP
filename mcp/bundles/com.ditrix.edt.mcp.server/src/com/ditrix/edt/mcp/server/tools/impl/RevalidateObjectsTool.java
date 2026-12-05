@@ -11,11 +11,11 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.RejectedExecutionException;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IncrementalProjectBuilder;
-import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
 
@@ -26,16 +26,25 @@ import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.ProjectRevalidationJobs;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.e1c.g5.v8.dt.check.ICheckScheduler;
 
@@ -57,6 +66,22 @@ public class RevalidateObjectsTool implements IMcpTool
     /** Result {@code mode} value: a targeted object-list revalidation (vs. full project). */
     private static final String MODE_OBJECTS = "objects"; //$NON-NLS-1$
 
+    private static final int DEFAULT_WAIT_SECONDS = 20;
+    private static final int MAX_WAIT_SECONDS = 45;
+    private final ProjectRevalidationJobs submissions;
+    private final Support support;
+
+    public RevalidateObjectsTool()
+    {
+        this(null, new Support());
+    }
+
+    RevalidateObjectsTool(ProjectRevalidationJobs submissions, Support support)
+    {
+        this.submissions = submissions;
+        this.support = support;
+    }
+
     @Override
     public String getName()
     {
@@ -68,15 +93,17 @@ public class RevalidateObjectsTool implements IMcpTool
     {
         return "Revalidate a project or a named list of objects, picking up .mdo edits made outside EDT. " //$NON-NLS-1$
             + "Targeted, lightweight alternative to clean_project - no full rebuild, nothing discarded. " //$NON-NLS-1$
-            + "Parameters and examples: get_tool_guide('revalidate_objects')."; //$NON-NLS-1$
+            + "Returns a jobId when not finished within waitSeconds; poll get_job_status."; //$NON-NLS-1$
     }
     
     @Override
     public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
-            .stringProperty("projectName", "EDT project name (required)", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty(McpKeys.PROJECT_NAME, "EDT project name (required)", true) //$NON-NLS-1$
             .stringArrayProperty(KEY_OBJECTS, "FQNs to revalidate (e.g. ['Document.SalesOrder']). Russian type names supported (e.g. 'Документ.ПродажаТоваров'). Empty array = full project revalidation") //$NON-NLS-1$
+            .integerProperty("waitSeconds", //$NON-NLS-1$
+                "Per-call wait, default 20, integer 0..45; expiry does not cancel revalidation") //$NON-NLS-1$
             .build();
     }
     
@@ -89,31 +116,64 @@ public class RevalidateObjectsTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
-
-        // Refuse only the transient BUILDING state; a missing/closed project
-        // falls through to the value-naming 'Project not found' below.
-        if (projectName != null && !projectName.isEmpty())
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, "waitSeconds", //$NON-NLS-1$
+            DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
+        if (waitSeconds == null)
         {
-            String building = ProjectStateChecker.buildingErrorOrNull(projectName);
-            if (building != null)
-            {
-                return ToolResult.error(building).toJson();
-            }
+            return BackgroundJobPolling.waitSecondsError("waitSeconds", params.get("waitSeconds"), //$NON-NLS-1$ //$NON-NLS-2$
+                DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         }
-
-        // Objects filter: accepts a JSON array (["Document.SalesOrder"]) or a
-        // comma-separated string, via the shared extractArrayArgument helper.
-        // null (param absent) is normalized to an empty list = full-project revalidation.
+        String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
+        if (projectName == null || projectName.isBlank())
+        {
+            return ToolResult.error("projectName is required. Use list_projects to select a project.").toJson(); //$NON-NLS-1$
+        }
         List<String> objects = JsonUtils.extractArrayArgument(params, KEY_OBJECTS);
-        if (objects == null)
+        List<String> requested = objects == null ? List.of() : List.copyOf(objects);
+        ProjectRevalidationJobs owner = submissions == null ? ProjectRevalidationJobs.shared() : submissions;
+        try
         {
-            objects = new ArrayList<>();
+            ProjectRevalidationJobs.Submission submission = owner.start(projectName,
+                progress -> runRevalidation(projectName, requested, progress));
+            if (!submission.admitted())
+            {
+                return ToolResult.error("Project '" + projectName + "' already has a revalidate_objects job. " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "Poll get_job_status with this jobId; no second revalidation was started.") //$NON-NLS-1$
+                    .put("jobId", submission.job().getId()).toJson(); //$NON-NLS-1$
+            }
+            JobSnapshot latest = owner.await(submission.job().getId(), waitSeconds);
+            if (latest == null)
+            {
+                return ToolResult.error("Revalidation job is no longer available. Check get_project_errors " //$NON-NLS-1$
+                    + "before retrying revalidate_objects.").toJson(); //$NON-NLS-1$
+            }
+            if (latest.getStatus() == BackgroundJobs.Status.DONE)
+            {
+                return String.valueOf(latest.getResult());
+            }
+            if (latest.getStatus() == BackgroundJobs.Status.FAILED)
+            {
+                return ToolResult.error(latest.getErrorMessage()).toJson();
+            }
+            if (latest.getStatus() == BackgroundJobs.Status.CANCELLED)
+            {
+                return ToolResult.error("Revalidation was cancelled before EDT handoff. " //$NON-NLS-1$
+                    + "No validation was submitted; retry revalidate_objects if needed.") //$NON-NLS-1$
+                    .put("jobId", latest.getId()).toJson(); //$NON-NLS-1$
+            }
+            // Keep both successful branches Markdown; the job identity is round-trippable front matter.
+            return FrontMatter.create().put("tool", NAME).put("status", "running") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                .put("jobId", latest.getId()).wrapContent( //$NON-NLS-1$
+                    "Poll get_job_status with this jobId. Revalidation continues independently of this call.\n\n" //$NON-NLS-1$
+                        + BackgroundJobRenderer.render(latest));
         }
-
-        return revalidateObjects(projectName, objects);
+        catch (RejectedExecutionException e)
+        {
+            return ToolResult.error("Could not start revalidate_objects: " + PlatformFailures.describe(e) //$NON-NLS-1$
+                + ". Poll existing jobs with get_job_status and retry.").toJson(); //$NON-NLS-1$
+        }
     }
-    
+
     /**
      * Revalidates specific objects in a project or full project.
      * 
@@ -124,48 +184,38 @@ public class RevalidateObjectsTool implements IMcpTool
      */
     public static String revalidateObjects(String projectName, List<String> objectFqns)
     {
-        // Validate parameters
-        if (projectName == null || projectName.isEmpty())
+        Map<String, String> params = new java.util.HashMap<>();
+        params.put(McpKeys.PROJECT_NAME, projectName);
+        if (objectFqns != null)
         {
-            return ToolResult.error("projectName is required").toJson(); //$NON-NLS-1$
+            params.put(KEY_OBJECTS, GsonProvider.toJson(objectFqns));
         }
-        
-        // Empty objects list = full project revalidation
-        boolean fullProjectRevalidation = (objectFqns == null || objectFqns.isEmpty());
-        
+        return new RevalidateObjectsTool().execute(params);
+    }
+
+    private String runRevalidation(String projectName, List<String> objectFqns, ProgressReporter progress)
+    {
+        IProject project = null;
+        boolean handedOver = false;
+        String result;
         try
         {
+            progress.add("Resolving project '" + projectName + "'."); //$NON-NLS-1$ //$NON-NLS-2$
+            project = support.resolveProject(projectName);
+            // Refresh can hand work to shared EDT builders. It cannot be recalled by cancelling our waiter.
+            if (!progress.tryCommit())
+            {
+                return null;
+            }
+            handedOver = true;
             IProgressMonitor monitor = new NullProgressMonitor();
-
-            // Find project
-            ProjectContext ctx = ProjectContext.of(projectName);
-            if (!ctx.exists())
-            {
-                return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
-            }
-
-            if (!ctx.isOpen())
-            {
-                return ToolResult.error("Project is closed: " + projectName).toJson(); //$NON-NLS-1$
-            }
-            IProject project = ctx.project();
-            
-            // Refresh from disk
+            progress.add("Refreshing project from disk."); //$NON-NLS-1$
             project.refreshLocal(IResource.DEPTH_INFINITE, monitor);
-            
-            if (fullProjectRevalidation)
+            if (objectFqns.isEmpty())
             {
-                // Full project revalidation - use INCREMENTAL_BUILD
-                Activator.logInfo("Revalidating entire project: " + project.getName()); //$NON-NLS-1$
+                progress.add("Running the incremental project build."); //$NON-NLS-1$
                 project.build(IncrementalProjectBuilder.INCREMENTAL_BUILD, monitor);
-                
-                // Wait for build jobs and derived data to complete
-                BuildUtils.waitForBuildAndDerivedData(project, monitor);
-
-                // Action result: revalidation status only, no round-trip ID or
-                // machine-structured payload, so MARKDOWN is the right format (see the
-                // "Response format policy" in docs/output-formats.md / edt-mcp-tool-conventions).
-                return FrontMatter.create()
+                result = FrontMatter.create()
                     .put("tool", NAME) //$NON-NLS-1$
                     .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
                     .put("project", projectName) //$NON-NLS-1$
@@ -175,17 +225,48 @@ public class RevalidateObjectsTool implements IMcpTool
             }
             else
             {
-                // Partial revalidation - find objects and schedule validation
-                return revalidateSpecificObjects(project, objectFqns, monitor);
+                progress.add("Resolving and scheduling targeted validation."); //$NON-NLS-1$
+                result = revalidateSpecificObjects(project, objectFqns, monitor);
             }
+        }
+        catch (IllegalArgumentException e)
+        {
+            result = ToolResult.error(e.getMessage()).toJson();
         }
         catch (Exception e)
         {
             Activator.logError("Error during project revalidation", e); //$NON-NLS-1$
-            return ToolResult.error(e.getMessage()).toJson();
+            result = revalidationFailure(projectName, e);
         }
+        // A refusal/exception after refresh does not release admission while builds are still outstanding.
+        if (handedOver)
+        {
+            try
+            {
+                String unsettled = awaitValidation(project, progress);
+                if (unsettled != null && !ToolResult.isErrorPayload(result))
+                {
+                    return unsettled;
+                }
+            }
+            catch (Exception e)
+            {
+                if (e instanceof InterruptedException)
+                {
+                    Thread.currentThread().interrupt();
+                }
+                return ToolResult.isErrorPayload(result) ? result : revalidationFailure(projectName, e);
+            }
+        }
+        return result;
     }
-    
+
+    private static String revalidationFailure(String projectName, Exception failure)
+    {
+        return ToolResult.error("Revalidation of '" + projectName + "' could not be confirmed: " //$NON-NLS-1$ //$NON-NLS-2$
+            + PlatformFailures.describe(failure) + ". Check get_project_errors and retry after EDT settles.").toJson(); //$NON-NLS-1$
+    }
+
     /**
      * Revalidates specific objects using ICheckScheduler.
      * 
@@ -194,16 +275,16 @@ public class RevalidateObjectsTool implements IMcpTool
      * @param monitor progress monitor
      * @return MARKDOWN summary on success, or a {@link ToolResult#error} JSON payload
      *     on failure
-     * @throws CoreException on error
+     * @throws Exception on platform or interruption failure
      */
-    private static String revalidateSpecificObjects(IProject project, List<String> objectFqns,
-            IProgressMonitor monitor) throws CoreException
+    private String revalidateSpecificObjects(IProject project, List<String> objectFqns,
+            IProgressMonitor monitor) throws Exception
     {
         String projectName = project.getName();
 
         // Resolve the required services / BM model (read-only: returns an error payload
         // when a service or the model is unavailable). No validation is scheduled here.
-        RevalidateServices services = resolveServices(project, projectName);
+        RevalidateServices services = support.resolveServices(project, projectName);
         if (services.error != null)
         {
             return services.error;
@@ -241,9 +322,6 @@ public class RevalidateObjectsTool implements IMcpTool
             }
         }
         
-        // Wait for build jobs and derived data to complete
-        BuildUtils.waitForBuildAndDerivedData(project, monitor);
-
         // Action result: counts + per-object outcome lists. No round-trip ID or
         // machine-structured payload, so MARKDOWN is the right format (see the
         // "Response format policy" in docs/output-formats.md / edt-mcp-tool-conventions). FQNs are
@@ -268,6 +346,83 @@ public class RevalidateObjectsTool implements IMcpTool
         appendFqnSection(body, "Skipped (no persistent id)", skippedNullUri); //$NON-NLS-1$
 
         return fm.wrapContent(body.toString());
+    }
+
+    /** No child waiter outlives the owner: bounded joins plus the shared non-blocking DD probe. */
+    private String awaitValidation(IProject project, ProgressReporter progress) throws InterruptedException
+    {
+        progress.add("Waiting for workspace builds and derived data; no shared jobs are cancelled."); //$NON-NLS-1$
+        boolean buildFailed = false;
+        while (true)
+        {
+            BuildUtils.BuildWait build = support.awaitBuild();
+            if (build == BuildUtils.BuildWait.INTERRUPTED)
+            {
+                throw new InterruptedException();
+            }
+            buildFailed |= build == BuildUtils.BuildWait.FAILED;
+            if (build != BuildUtils.BuildWait.DRAINED)
+            {
+                support.pause();
+                continue;
+            }
+            BuildUtils.Validation validation = support.validation(project);
+            if (validation == BuildUtils.Validation.UNKNOWN
+                || (validation == BuildUtils.Validation.VALIDATED && buildFailed))
+            {
+                return ToolResult.error("Revalidation completion is unobservable or a workspace build failed " //$NON-NLS-1$
+                    + "for '" + project.getName() + "'. Check get_project_errors and EDT services before retrying.") //$NON-NLS-1$ //$NON-NLS-2$
+                    .toJson();
+            }
+            if (validation == BuildUtils.Validation.VALIDATED)
+            {
+                return null;
+            }
+            support.pause();
+        }
+    }
+
+    /** Narrow platform boundary; tests use manual subclasses rather than mocking bundle-local classes. */
+    static class Support
+    {
+        IProject resolveProject(String projectName)
+        {
+            String building = ProjectStateChecker.buildingErrorOrNull(projectName);
+            if (building != null)
+            {
+                throw new IllegalArgumentException(building);
+            }
+            ProjectContext ctx = ProjectContext.of(projectName);
+            if (!ctx.exists())
+            {
+                throw new IllegalArgumentException(ProjectContext.notFoundMessage(projectName));
+            }
+            if (!ctx.isOpen())
+            {
+                throw new IllegalArgumentException("Project is closed: " + projectName); //$NON-NLS-1$
+            }
+            return ctx.project();
+        }
+
+        RevalidateServices resolveServices(IProject project, String projectName)
+        {
+            return RevalidateObjectsTool.resolveServices(project, projectName);
+        }
+
+        BuildUtils.BuildWait awaitBuild()
+        {
+            return BuildUtils.awaitWorkspaceBuild(1000);
+        }
+
+        BuildUtils.Validation validation(IProject project)
+        {
+            return BuildUtils.probeValidation(project);
+        }
+
+        void pause() throws InterruptedException
+        {
+            Thread.sleep(100);
+        }
     }
 
     /**
@@ -387,7 +542,7 @@ public class RevalidateObjectsTool implements IMcpTool
      * Holder for {@link #resolveServices}: the resolved scheduler + BM model, or an
      * {@code error} JSON payload the caller returns as-is.
      */
-    private static class RevalidateServices
+    static class RevalidateServices
     {
         ICheckScheduler checkScheduler;
         IBmModel bmModel;
