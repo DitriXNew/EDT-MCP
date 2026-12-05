@@ -15,6 +15,7 @@ import org.eclipse.debug.core.model.IStep;
 import org.eclipse.debug.core.model.IThread;
 
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -48,8 +49,8 @@ public class StepTool implements IMcpTool
 
     private static final int DEFAULT_TIMEOUT = 30;
 
-    /** Hard cap on the wait window, prevents a worker thread blocking for hours. */
-    static final int MAX_TIMEOUT = 600;
+    /** Hard cap on the wait window, leaving room for the HTTP response. */
+    static final int MAX_TIMEOUT = McpServer.MAX_TOOL_WAIT_SECONDS;
 
     @Override
     public String getName()
@@ -70,7 +71,7 @@ public class StepTool implements IMcpTool
             .integerProperty(KEY_THREAD_ID, "Thread id from wait_for_break (required)", true) //$NON-NLS-1$
             .enumProperty("kind", "Step kind: over, into, out (required)", true, //$NON-NLS-1$ //$NON-NLS-2$
                 "over", "into", "out") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            .integerProperty(KEY_TIMEOUT, "Wait window in seconds (default: 30)") //$NON-NLS-1$
+            .integerProperty(KEY_TIMEOUT, "Wait window in seconds (default: 30, max: " + MAX_TIMEOUT + ")") //$NON-NLS-1$
             .build();
     }
 

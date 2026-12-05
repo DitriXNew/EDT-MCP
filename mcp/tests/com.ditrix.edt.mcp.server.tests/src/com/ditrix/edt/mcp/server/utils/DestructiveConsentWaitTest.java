@@ -27,7 +27,7 @@ import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentArbiter;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 
 /**
- * Issue #997: the consent wait is the "Confirmation wait" preference (45 s by default, 15..600 s),
+ * Issue #997: the consent wait is the "Confirmation wait" preference (45 s by default, 15..510 s),
  * the gate reads it, and a dialog whose call has already timed out is never shown.
  */
 public class DestructiveConsentWaitTest
@@ -78,7 +78,8 @@ public class DestructiveConsentWaitTest
         store.setValue(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 10);
         assertEquals(15, DestructiveConsentGate.promptWaitSeconds());
         store.setValue(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 9999);
-        assertEquals(600, DestructiveConsentGate.promptWaitSeconds());
+        assertEquals(PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS,
+            DestructiveConsentGate.promptWaitSeconds());
         store.setValue(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, "garbage"); //$NON-NLS-1$
         assertEquals(45, DestructiveConsentGate.promptWaitSeconds());
     }
@@ -86,13 +87,14 @@ public class DestructiveConsentWaitTest
     @Test
     public void theClampKeepsInRangeValuesAndMovesTheRestToTheNearerBound()
     {
+        int max = PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS;
         assertEquals(15, ConsentSettingsService.clampPromptWaitSeconds("15")); //$NON-NLS-1$
         assertEquals(30, ConsentSettingsService.clampPromptWaitSeconds(" 30 ")); //$NON-NLS-1$
-        assertEquals(600, ConsentSettingsService.clampPromptWaitSeconds("600")); //$NON-NLS-1$
+        assertEquals(max, ConsentSettingsService.clampPromptWaitSeconds("600")); //$NON-NLS-1$
         assertEquals(15, ConsentSettingsService.clampPromptWaitSeconds("14")); //$NON-NLS-1$
         assertEquals(15, ConsentSettingsService.clampPromptWaitSeconds("-5")); //$NON-NLS-1$
-        assertEquals(600, ConsentSettingsService.clampPromptWaitSeconds("601")); //$NON-NLS-1$
-        assertEquals(600, ConsentSettingsService.clampPromptWaitSeconds("99999999999999")); //$NON-NLS-1$
+        assertEquals(max, ConsentSettingsService.clampPromptWaitSeconds("601")); //$NON-NLS-1$
+        assertEquals(max, ConsentSettingsService.clampPromptWaitSeconds("99999999999999")); //$NON-NLS-1$
         assertEquals(45, ConsentSettingsService.clampPromptWaitSeconds("")); //$NON-NLS-1$
         assertEquals(45, ConsentSettingsService.clampPromptWaitSeconds(null));
         assertEquals(45, ConsentSettingsService.clampPromptWaitSeconds("1.5")); //$NON-NLS-1$

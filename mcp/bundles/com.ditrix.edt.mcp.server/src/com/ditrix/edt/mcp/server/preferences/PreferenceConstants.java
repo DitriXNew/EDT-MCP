@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.preferences;
 
+import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.utils.privacy.PiiRuleCodec;
 
 /**
@@ -218,8 +219,8 @@ public final class PreferenceConstants
     /** Shortest accepted consent wait, in seconds: enough to read the preview and press a button. */
     public static final int MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS = 15;
 
-    /** Longest accepted consent wait, in seconds. */
-    public static final int MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS = 600;
+    /** Longest accepted consent wait, in seconds, leaving room for the HTTP response. */
+    public static final int MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS = McpServer.MAX_TOOL_WAIT_SECONDS;
 
     // === PII redaction preferences ===
 

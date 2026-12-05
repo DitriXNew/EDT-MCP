@@ -12,6 +12,7 @@ import org.eclipse.debug.core.model.IDebugTarget;
 import org.eclipse.debug.core.model.IThread;
 
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -57,8 +58,8 @@ public class WaitForBreakTool implements IMcpTool
 
     private static final int DEFAULT_TIMEOUT = 60;
 
-    /** Hard cap on the wait window, prevents a worker thread blocking for hours. */
-    static final int MAX_TIMEOUT = 600;
+    /** Hard cap on the wait window, leaving room for the HTTP response. */
+    static final int MAX_TIMEOUT = McpServer.MAX_TOOL_WAIT_SECONDS;
 
     @Override
     public String getName()
@@ -81,7 +82,7 @@ public class WaitForBreakTool implements IMcpTool
                 "Application id of the running debug session (real, 'attach:<configName>', " //$NON-NLS-1$
                     + "'launch:<configName>', or 'ServerApplication.<app>'). " //$NON-NLS-1$
                     + "Optional if exactly one debug session is active.") //$NON-NLS-1$
-            .integerProperty(KEY_TIMEOUT, "Wait window in seconds (default: 60)") //$NON-NLS-1$
+            .integerProperty(KEY_TIMEOUT, "Wait window in seconds (default: 60, max: " + MAX_TIMEOUT + ")") //$NON-NLS-1$
             .build();
     }
 

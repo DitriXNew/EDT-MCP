@@ -62,7 +62,7 @@ public class DebugPauseToolTest
         assertEquals(2, properties.size());
         assertEquals("string", properties.getAsJsonObject("applicationId").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("integer", properties.getAsJsonObject("timeout").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertEquals("Seconds to wait for the pause to take effect (default: 10, max: 600)", //$NON-NLS-1$
+        assertEquals("Seconds to wait for the pause to take effect (default: 10, max: 510)", //$NON-NLS-1$
             properties.getAsJsonObject("timeout").get("description").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("both parameters are optional", //$NON-NLS-1$
             !schema.has("required") || schema.getAsJsonArray("required").isEmpty()); //$NON-NLS-1$ //$NON-NLS-2$

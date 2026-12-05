@@ -13,7 +13,7 @@ DebugSessionRegistry.java.
 Declared parameters (StepTool.getInputSchema):
   - threadId (integer, REQUIRED) — a thread id from wait_for_break.
   - kind     (enum,    REQUIRED) — one of {over, into, out}.
-  - timeout  (integer, optional, default 30; clamped to [1, 600]).
+  - timeout  (integer, optional, default 30; clamped to [1, 510]).
 
 CONTROL FLOW (StepTool.execute), in branch order — this ordering is itself under test:
   1. threadId <= 0  (absent -> extractLongArgument default -1L; or 0; or negative;
@@ -66,6 +66,7 @@ written by these tests, by design.
 
 from harness import (
     call,
+    assert_ok,
     assert_error,
     assert_error_quality,
     assert_contains,
@@ -272,16 +273,19 @@ def test_unknown_kind_is_refused_before_the_thread_lookup():
 
 @e2e_test(tool="step", kind="read")
 def test_out_of_range_timeout_does_not_mask_missing_thread():
-    """An absurd timeout (clamped to [1, 600]) does not change the no-session verdict.
+    """An absurd timeout (clamped to [1, 510]) does not change the no-session verdict.
 
     timeout is clamped by clampTimeout BEFORE the thread lookup, so an out-of-range
-    value (here 100000, which clamps to MAX_TIMEOUT=600) is harmless and must NOT
+    value (here 100000, which clamps to MAX_TIMEOUT=510) is harmless and must NOT
     alter the diagnosis: with no live thread the call still returns the stale-thread
     sentinel, and crucially it must NOT block for the (clamped) timeout because the
     thread lookup fails fast, long before waitForSuspend is ever reached. A
     regression that consulted timeout before validating the thread (or that surfaced
     a timeout/benign-success response) would fail this assertion.
     """
+    guide = call("get_tool_guide", {"toolName": "step"})
+    assert_ok(guide, "step guide")
+    assert_contains(guide.text, "default 30, capped at 510", "wait cap leaves room for the HTTP response")
     r = call("step", {"threadId": 333333, "kind": "out", "timeout": 100000})
     err = assert_error(r, "out-of-range timeout with a stale threadId")
     assert_contains(err, "stale threadId",

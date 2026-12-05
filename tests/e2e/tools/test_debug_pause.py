@@ -23,6 +23,8 @@ import time
 from harness import (
     E2ESkip,
     call,
+    assert_ok,
+    assert_contains,
     assert_error,
     assert_error_quality,
     assert_no_diff,
@@ -92,9 +94,13 @@ def test_empty_string_app_is_treated_as_omitted():
 # Explicit unknown id: refused at once, never a wait and never a fallback
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="debug_pause", kind="read")
-def test_unknown_launch_id_is_refused_promptly_even_with_max_timeout():
+def test_unknown_launch_id_is_refused_promptly_even_with_legacy_max_timeout():
     """A launch:<name> id that matches no session is refused by name without opening the
-    wait window: timeout 600 must not turn a missing session into a 10-minute call."""
+    wait window: legacy timeout 600 must not turn a missing session into a long call.
+    The guide must publish the reduced wait cap, below the HTTP response deadline."""
+    guide = call("get_tool_guide", {"toolName": "debug_pause"})
+    assert_ok(guide, "debug_pause guide")
+    assert_contains(guide.text, "default 10, capped at 510", "wait cap leaves room for the HTTP response")
     app_id = "launch:NoSuchPause_e2e"
     started = time.time()
     r = call("debug_pause", {"applicationId": app_id, "timeout": 600})

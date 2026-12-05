@@ -57,7 +57,7 @@ The decision uses `HostKind`, not display availability: a headless client attach
 keeps every windowed gate, and a windowed EDT without a live shell still refuses.
 
 **The prompt is time-bounded.** A confirmation dialog waits for an answer for the **Confirmation
-wait** (General tab, next to the consent level): **45 seconds** by default, 15–600 s. The default sits
+wait** (General tab, next to the consent level): **45 seconds** by default, 15–510 s. The default sits
 below the request timeout of common MCP clients (Claude Code gives an HTTP server about 60 s), so the
 caller receives the gate's own error instead of a bare client timeout; keep the setting below your
 client's timeout. The dialog says when it closes by itself. If nobody answers in time, the call is

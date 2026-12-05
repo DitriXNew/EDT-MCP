@@ -37,7 +37,7 @@ git-tracked project source. EVERY test asserts assert_no_diff() on TestConfigura
 (a read/debug tool that mutated project source would be a bug, and this catches it).
 
 TIMING (verified against WaitForBreakTool.clampTimeout): the requested wait window is
-clamped to [1, MAX_TIMEOUT=600] seconds. timeout:1 -> ~1s wait; timeout:0 is floored
+clamped to [1, MAX_TIMEOUT=510] seconds. timeout:1 -> ~1s wait; timeout:0 is floored
 to 1 (NOT an instant return and NOT an unbounded block). We always pass a tiny timeout
 on the no-session timeout paths so the suite stays fast.
 
@@ -108,6 +108,9 @@ def test_explicit_unknown_app_times_out_with_clean_status():
     A broken tool that invented a suspend, dropped the reason, or swapped the appId
     would fail one of these. timeout:1 keeps the wait ~1s (clampTimeout floor is 1).
     """
+    guide = call("get_tool_guide", {"toolName": "wait_for_break"})
+    assert_ok(guide, "wait_for_break guide")
+    assert_contains(guide.text, "default 60, capped at 510", "wait cap leaves room for the HTTP response")
     r = call("wait_for_break", {"applicationId": NO_SUCH_APP, "timeout": 1})
     assert_ok(r, "explicit-unknown-app timeout is a benign success, not an error")
     sc = r.structured or {}
