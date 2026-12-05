@@ -28,6 +28,7 @@ import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.Invocation;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
+import com.ditrix.edt.mcp.server.utils.BslCallPreparation;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
 import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
 
@@ -60,12 +61,53 @@ public class GetMethodCallHierarchyResolutionTest
     {
         var method = java.util.Arrays.stream(GetMethodCallHierarchyTool.class.getDeclaredMethods())
             .filter(m -> m.getName().equals(name)).findFirst().orElseThrow();
+        if ("scanForTargets".equals(name) && args.length == 7) //$NON-NLS-1$
+        {
+            args = java.util.Arrays.copyOf(args, args.length + 1);
+            var resolver = (BslCallTargetResolver)field(tool, "callResolver"); //$NON-NLS-1$
+            args[args.length - 1] = new BslCallPreparation(resolver);
+        }
+        if ("matchChunk".equals(name) && args.length == 6) //$NON-NLS-1$
+        {
+            args = java.util.Arrays.copyOf(args, args.length + 1);
+        }
         method.setAccessible(true); return method.invoke(tool, args);
     }
 
     private static GetMethodCallHierarchyTool tool(BslCallTargetResolver resolver)
     {
         return new GetMethodCallHierarchyTool((project, path) -> null, resolver);
+    }
+
+    @Test
+    public void preparedObjectIdentitiesReachBothProductionScannersWithoutManagerFalseMatches() throws Exception
+    {
+        for (String receiver : List.of("DocObject", "Объект")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            var call = com.ditrix.edt.mcp.server.utils.BslCallPreparationTest.call(receiver);
+            Module module = (Module)call.eResource().getContents().get(0);
+            var preparation = com.ditrix.edt.mcp.server.utils.BslCallPreparationTest.prepared(
+                call, identity(OBJECT).uri());
+            var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
+            for (String path : List.of(OBJECT, MANAGER))
+            {
+                var search = construct("CallerSearch", identity(path), 100, (BooleanSupplier)() -> false); //$NON-NLS-1$
+                var field = search.getClass().getDeclaredField("preparation"); //$NON-NLS-1$
+                field.setAccessible(true); field.set(search, preparation);
+                int count = path.equals(OBJECT) ? 1 : 0;
+                assertEquals(count, invoke(tool, "scanCandidateInvocations", module, search, //$NON-NLS-1$
+                    false, CALLER, new ArrayList<>()));
+                assertEquals(0, field(search, "unresolved")); //$NON-NLS-1$
+            }
+            var diag = new CallGraphTraversal.Diagnostics();
+            Map<String, Object> found = new HashMap<>();
+            assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, //$NON-NLS-1$
+                Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(OBJECT), target(MANAGER))),
+                found, diag, new HashSet<URI>(), (BooleanSupplier)() -> false, preparation));
+            assertEquals(1, found.size()); assertEquals(0, diag.getUnresolvedCalls());
+            var parent = (CallGraphTraversal.Node)field(found.values().iterator().next(), "parent"); //$NON-NLS-1$
+            assertEquals(identity(OBJECT).uri().toString(), parent.getKey());
+        }
     }
 
     private static BslCallTargetResolver.Target identity(String path)
@@ -78,6 +120,166 @@ public class GetMethodCallHierarchyResolutionTest
         var payload = construct("CallerNode", path, NAME, identity(path).uri(), 0, true);
         var node = new CallGraphTraversal.Node(identity(path).uri().toString(), payload, true);
         return construct("Target", payload, node);
+    }
+
+    @Test
+    public void unicodeCaseEquivalentNamesQueuePreparationInBothMatchingPasses() throws Exception
+    {
+        for (String name : List.of("\u0130", "\u0131", //$NON-NLS-1$ //$NON-NLS-2$
+            "I", "i")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            assertEquals(GetMethodCallHierarchyTool.foldCase("i"), BslCallTargetResolver.foldCase(name)); //$NON-NLS-1$
+            for (boolean transitive : List.of(false, true))
+            {
+                var call = com.ditrix.edt.mcp.server.utils.BslCallPreparationTest.call("Object", name); //$NON-NLS-1$
+                Module module = (Module)call.eResource().getContents().get(0);
+                var resolver = new BslCallTargetResolver((access, expired) -> List.of());
+                var preparation = new BslCallPreparation(resolver);
+                var tool = tool(resolver);
+                var identity = new BslCallTargetResolver.Target(
+                    identity(OBJECT).uri(), "i", OBJECT, true); //$NON-NLS-1$
+                if (transitive)
+                {
+                    var payload = construct("CallerNode", OBJECT, "i", //$NON-NLS-1$ //$NON-NLS-2$
+                        identity.uri(), 0, true);
+                    var node = new CallGraphTraversal.Node(identity.uri().toString(), payload, true);
+                    var target = construct("Target", payload, node); //$NON-NLS-1$
+                    invoke(tool, "scanForTargets", module, CALLER, //$NON-NLS-1$
+                        Map.of(BslCallTargetResolver.foldCase("i"), List.of(target)), new HashMap<>(), //$NON-NLS-1$
+                        new CallGraphTraversal.Diagnostics(), new HashSet<>(),
+                        (BooleanSupplier)() -> false, preparation);
+                }
+                else
+                {
+                    var search = construct("CallerSearch", identity, 100, (BooleanSupplier)() -> false); //$NON-NLS-1$
+                    var field = search.getClass().getDeclaredField("preparation"); //$NON-NLS-1$
+                    field.setAccessible(true); field.set(search, preparation);
+                    invoke(tool, "scanCandidateInvocations", module, search, //$NON-NLS-1$
+                        false, CALLER, new ArrayList<>());
+                }
+                assertTrue(preparation.hasPending(module));
+            }
+        }
+    }
+
+    @Test
+    public void resolvedCandidatesUseOneHostSliceAndOneNativeLookupPerCallInBothPaths() throws Exception
+    {
+        for (boolean transitive : List.of(false, true))
+        {
+            var call = com.ditrix.edt.mcp.server.utils.BslCallPreparationTest.call("DocObject"); //$NON-NLS-1$
+            Module module = (Module)call.eResource().getContents().get(0);
+            var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
+            resources.getResources().add(module.eResource());
+            var entry = BslFactory.eINSTANCE.createFeatureEntry();
+            var wrapper = com._1c.g5.v8.dt.bsl.model.BslContextDefFactory.eINSTANCE.createBslContextDefMockMethod();
+            wrapper.setSourceUri(identity(OBJECT).uri()); entry.setFeature(wrapper);
+            AtomicInteger lookups = new AtomicInteger();
+            var resolver = new BslCallTargetResolver((access, expired) -> {
+                lookups.incrementAndGet(); return List.of(entry);
+            });
+            var tool = tool(resolver);
+            var file = org.mockito.Mockito.mock(org.eclipse.core.resources.IFile.class);
+            String path = module.eResource().getURI().segmentsList().stream().skip(3)
+                .collect(java.util.stream.Collectors.joining("/")); //$NON-NLS-1$
+            org.mockito.Mockito.when(file.getProjectRelativePath())
+                .thenReturn(new org.eclipse.core.runtime.Path("src/" + path)); //$NON-NLS-1$
+            AtomicInteger slices = new AtomicInteger();
+            Consumer<Runnable> host = work -> { slices.incrementAndGet(); work.run(); };
+            var ctx = construct("TransitiveContext", null, "TestConfiguration", //$NON-NLS-1$ //$NON-NLS-2$
+                resources, host, resolver);
+            var diag = new CallGraphTraversal.Diagnostics();
+            if (transitive)
+            {
+                Map<String, Object> found = new HashMap<>();
+                assertEquals(false, invoke(tool, "scanAndPrepareChunk", ctx, List.of(file), //$NON-NLS-1$
+                    Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(OBJECT))), found, diag,
+                    (BooleanSupplier)() -> false));
+                assertEquals(1, found.size()); assertEquals(0, diag.getUnresolvedCalls());
+            }
+            else
+            {
+                var search = construct("CallerSearch", identity(OBJECT), //$NON-NLS-1$
+                    100, (BooleanSupplier)() -> false);
+                List<Object> found = new ArrayList<>();
+                invoke(tool, "scanSingleHopCandidates", ctx, List.of(file), search, found, diag); //$NON-NLS-1$
+                assertEquals(1, found.size()); assertEquals(1, field(search, "totalReferences")); //$NON-NLS-1$
+                assertEquals(0, field(search, "unresolved")); //$NON-NLS-1$
+            }
+            assertEquals(1, lookups.get()); assertEquals(1, slices.get());
+            assertFalse(((BslCallPreparation)field(ctx, "preparation")).hasPending(module)); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void mixedChunkRevisitsOnlyUnresolvedModulesAndPublishesEachResultOnce() throws Exception
+    {
+        for (boolean transitive : List.of(false, true))
+        {
+            var resolved = com.ditrix.edt.mcp.server.utils.BslCallPreparationTest.call("Known"); //$NON-NLS-1$
+            var unresolved = com.ditrix.edt.mcp.server.utils.BslCallPreparationTest.call("Unknown"); //$NON-NLS-1$
+            Module mixed = (Module)unresolved.eResource().getContents().get(0);
+            var statement = BslFactory.eINSTANCE.createSimpleStatement();
+            var second = variableCall("Known", NAME); statement.setLeft(second); //$NON-NLS-1$
+            mixed.getMethods().get(0).getStatements().add(statement);
+            unresolved.eResource().setURI(uri("CommonModules/Mixed/Module.bsl")); //$NON-NLS-1$
+            var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
+            resources.getResources().add(resolved.eResource()); resources.getResources().add(unresolved.eResource());
+            var entry = BslFactory.eINSTANCE.createFeatureEntry();
+            var wrapper = com._1c.g5.v8.dt.bsl.model.BslContextDefFactory.eINSTANCE.createBslContextDefMockMethod();
+            wrapper.setSourceUri(identity(OBJECT).uri()); entry.setFeature(wrapper);
+            Map<DynamicFeatureAccess, Integer> lookups = new java.util.IdentityHashMap<>();
+            var resolver = new BslCallTargetResolver((access, expired) -> {
+                lookups.merge(access, 1, Integer::sum);
+                return access == unresolved.getMethodAccess() ? List.of() : List.of(entry);
+            });
+            List<org.eclipse.core.resources.IFile> files = new ArrayList<>();
+            for (String path : List.of("CommonModules/Mixed/Module.bsl", CALLER)) //$NON-NLS-1$
+            {
+                var file = org.mockito.Mockito.mock(org.eclipse.core.resources.IFile.class);
+                org.mockito.Mockito.when(file.getProjectRelativePath())
+                    .thenReturn(new org.eclipse.core.runtime.Path("src/" + path)); //$NON-NLS-1$
+                files.add(file);
+            }
+            var tool = tool(resolver);
+            AtomicInteger slices = new AtomicInteger();
+            var preparation = new java.util.concurrent.atomic.AtomicReference<BslCallPreparation>();
+            Consumer<Runnable> host = work -> {
+                work.run();
+                if (slices.incrementAndGet() == 1)
+                {
+                    // Supply detached evidence after the matching boundary; native inference is tested on the stand.
+                    com.ditrix.edt.mcp.server.utils.BslCallPreparationTest.supplySemantics(
+                        preparation.get(), unresolved, identity(OBJECT).uri());
+                }
+            };
+            var ctx = construct("TransitiveContext", null, "TestConfiguration", //$NON-NLS-1$ //$NON-NLS-2$
+                resources, host, resolver);
+            preparation.set((BslCallPreparation)field(ctx, "preparation")); //$NON-NLS-1$
+            var diag = new CallGraphTraversal.Diagnostics();
+            if (transitive)
+            {
+                Map<String, Object> found = new HashMap<>();
+                assertEquals(false, invoke(tool, "scanAndPrepareChunk", ctx, files, //$NON-NLS-1$
+                    Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(OBJECT))), found, diag,
+                    (BooleanSupplier)() -> false));
+                assertEquals(2, found.size()); assertEquals(0, diag.getUnresolvedCalls());
+            }
+            else
+            {
+                var search = construct("CallerSearch", identity(OBJECT), 1, (BooleanSupplier)() -> false); //$NON-NLS-1$
+                List<Object> found = new ArrayList<>();
+                invoke(tool, "scanSingleHopCandidates", ctx, files, search, found, diag); //$NON-NLS-1$
+                assertEquals(1, found.size()); assertEquals(3, field(search, "totalReferences")); //$NON-NLS-1$
+                assertEquals("CommonModules/Mixed/Module.bsl", //$NON-NLS-1$
+                    field(found.get(0), "modulePath")); //$NON-NLS-1$
+                assertEquals(0, field(search, "unresolved")); //$NON-NLS-1$
+            }
+            assertEquals(Integer.valueOf(1), lookups.get(resolved.getMethodAccess()));
+            assertEquals(Integer.valueOf(2), lookups.get(unresolved.getMethodAccess()));
+            assertEquals(Integer.valueOf(2), lookups.get(second.getMethodAccess()));
+            assertEquals(2, slices.get());
+        }
     }
 
     @Test
@@ -182,7 +384,8 @@ public class GetMethodCallHierarchyResolutionTest
                         .thenReturn(new org.eclipse.core.runtime.Path("src/" + path)); //$NON-NLS-1$
                     files.add(file);
                 }
-                var ctx = construct("TransitiveContext", null, "Ext", resources, executor); //$NON-NLS-1$ //$NON-NLS-2$
+                var ctx = construct("TransitiveContext", null, "Ext", resources, executor, //$NON-NLS-1$ //$NON-NLS-2$
+                    field(tool, "callResolver")); //$NON-NLS-1$
                 for (boolean transitive : List.of(false, true))
                 {
                     var diag = new CallGraphTraversal.Diagnostics();
@@ -454,6 +657,47 @@ public class GetMethodCallHierarchyResolutionTest
     }
 
     @Test
+    public void xtextDeadlineCancellationCutsBothProductionScannersWithoutPublishingMatches() throws Exception
+    {
+        for (boolean transitive : List.of(false, true))
+        {
+            var expired = new java.util.concurrent.atomic.AtomicBoolean();
+            var resolver = new BslCallTargetResolver((access, signal) -> {
+                expired.set(true);
+                throw new org.eclipse.xtext.service.OperationCanceledError(
+                    new org.eclipse.core.runtime.OperationCanceledException());
+            });
+            var tool = tool(resolver);
+            Module module = moduleWithCall(managerCall("Documents", "QueryOrder", NAME)); //$NON-NLS-1$ //$NON-NLS-2$
+            if (transitive)
+            {
+                Map<String, Object> found = new HashMap<>();
+                var diag = new CallGraphTraversal.Diagnostics();
+                assertEquals(true, invoke(tool, "scanForTargets", module, CALLER, //$NON-NLS-1$
+                    Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(MANAGER))), found, diag,
+                    new HashSet<URI>(), (BooleanSupplier)expired::get));
+                assertTrue(found.isEmpty());
+                assertEquals(0, diag.getUnresolvedCalls());
+            }
+            else
+            {
+                var search = construct("CallerSearch", identity(MANAGER), 100, //$NON-NLS-1$
+                    (BooleanSupplier)expired::get);
+                List<Object> found = new ArrayList<>();
+                assertEquals(0, invoke(tool, "scanCandidateInvocations", module, //$NON-NLS-1$
+                    search, false, CALLER, found));
+                assertTrue(found.isEmpty());
+                assertEquals(true, field(search, "cutShort")); //$NON-NLS-1$
+                assertEquals(0, field(search, "unresolved")); //$NON-NLS-1$
+                String output = (String)invoke(tool, "formatCallersOutput", MANAGER, NAME, found, 0, //$NON-NLS-1$
+                    "the 45s time budget cut the search, so the true number of callers is unknown"); //$NON-NLS-1$
+                assertTrue(output, output.contains("**Complete:** no - the 45s time budget")); //$NON-NLS-1$
+                assertFalse(output, output.contains("No callers found.")); //$NON-NLS-1$
+            }
+        }
+    }
+
+    @Test
     public void singleHopReadsMultipleSlicesAndCountsEverySiteBeyondRowLimit() throws Exception
     {
         var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
@@ -474,10 +718,12 @@ public class GetMethodCallHierarchyResolutionTest
         }
         AtomicInteger slices = new AtomicInteger();
         java.util.function.Consumer<Runnable> readHost = work -> { slices.incrementAndGet(); work.run(); };
-        var ctx = construct("TransitiveContext", null, "TestConfiguration", resources, readHost);
+        var resolver = new BslCallTargetResolver((access, expired) -> List.of());
+        var ctx = construct("TransitiveContext", null, "TestConfiguration", //$NON-NLS-1$ //$NON-NLS-2$
+            resources, readHost, resolver);
         var search = construct("CallerSearch", identity(MANAGER), 1,
             (BooleanSupplier)() -> false);
-        var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
+        var tool = tool(resolver);
         List<Object> found = new ArrayList<>();
         invoke(tool, "scanSingleHopCandidates", ctx, files, search, found, new CallGraphTraversal.Diagnostics());
         assertEquals(2, slices.get());
@@ -522,7 +768,7 @@ public class GetMethodCallHierarchyResolutionTest
             }
         };
         var ctx = construct("TransitiveContext", null, "TestConfiguration", resources,
-            (java.util.function.Consumer<Runnable>)Runnable::run);
+            (java.util.function.Consumer<Runnable>)Runnable::run, field(tool, "callResolver")); //$NON-NLS-1$
         var diag = new CallGraphTraversal.Diagnostics();
         var failure = assertThrows(java.lang.reflect.InvocationTargetException.class,
             () -> invoke(tool, "loadCandidate", ctx, CALLER, diag));

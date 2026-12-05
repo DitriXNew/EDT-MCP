@@ -20,6 +20,7 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
+import org.eclipse.xtext.service.OperationCanceledError;
 
 import com._1c.g5.v8.dt.bsl.model.BslContextDefMethod;
 import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
@@ -98,6 +99,37 @@ public final class BslCallTargetResolver
     }
 
     /**
+     * Folds an identifier to the ONE case-insensitivity relation this tool uses.
+     * <p>
+     * It has to agree with {@link String#equalsIgnoreCase}, which is what
+     * the target resolver compares names with: a hash lookup keyed by a different folding would
+     * never offer the target to that predicate, and the caller would go
+     * missing with nothing to show it had been skipped. {@code equalsIgnoreCase} maps each CODE
+     * POINT through {@code toLowerCase(toUpperCase(cp))}, so folding the same way makes the map and
+     * the predicate agree by construction rather than by coincidence over Latin and Cyrillic.
+     * <p>
+     * No BSL identifier reaches outside the BMP, so this is defensive rather than load-bearing: it
+     * costs nothing and removes the need to argue about where the two relations part company.
+     *
+     * @param name the identifier to fold (must not be {@code null})
+     * @return the folded form, usable as a map key
+     */
+    public static String foldCase(String name)
+    {
+        StringBuilder sb = new StringBuilder(name.length());
+        // By CODE POINT, not by char: folding the halves of a surrogate pair separately leaves a
+        // supplementary letter unfolded, and the map lookup would then miss a target that
+        // equalsIgnoreCase considers equal - losing a caller with nothing to show it was skipped.
+        for (int i = 0; i < name.length();)
+        {
+            int cp = name.codePointAt(i);
+            sb.appendCodePoint(Character.toLowerCase(Character.toUpperCase(cp)));
+            i += Character.charCount(cp);
+        }
+        return sb.toString();
+    }
+
+    /**
      * Uses the same chain computation as EDT's getLastObject, with the walk's cancellation
      * signal passed to the native resolver rather than waiting until type inference returns.
      */
@@ -156,6 +188,15 @@ public final class BslCallTargetResolver
             checkInterrupted();
             return new ResolvedCall(invocation, entries == null ? Collections.emptyList() : entries);
         }
+        catch (OperationCanceledError failure)
+        {
+            checkInterrupted();
+            if (!expired.getAsBoolean())
+            {
+                throw (OperationCanceledException)new OperationCanceledException().initCause(failure);
+            }
+            return new ResolvedCall(invocation, Collections.emptyList());
+        }
         catch (RuntimeException failure)
         {
             // Context restart and actual cancellation belong to the existing read-tool handler.
@@ -185,6 +226,35 @@ public final class BslCallTargetResolver
         private final Set<URI> identities = new HashSet<>();
         private boolean unknown;
         private boolean answered;
+
+        /** Every semantic entry must be known; shape fallback never proves completeness. */
+        public boolean hasCompleteSemanticTargets()
+        {
+            return answered && !unknown;
+        }
+
+        /** Only detached values may leave the resource's BM read boundary. */
+        public SemanticTargets semanticTargets()
+        {
+            return new SemanticTargets(identities, unknown, answered);
+        }
+
+        /** Rebind prepared identities to the current snapshot's invocation and URI converter. */
+        ResolvedCall withSemantics(SemanticTargets targets)
+        {
+            var result = new ResolvedCall(invocation, Collections.emptyList());
+            result.identities.addAll(targets.identities());
+            result.unknown = targets.unknown();
+            result.answered = targets.answered();
+            if (!targets.answered() || targets.unknown())
+            {
+                // Partial preparation cannot discard identities already proved in the host slice.
+                result.identities.addAll(identities);
+                result.unknown |= unknown;
+                result.answered |= answered;
+            }
+            return result;
+        }
 
         private ResolvedCall(Invocation invocation, List<FeatureEntry> entries)
         {
@@ -250,6 +320,15 @@ public final class BslCallTargetResolver
         private URI normalize(URI uri)
         {
             return resourceSet == null || uri == null ? uri : resourceSet.getURIConverter().normalize(uri);
+        }
+    }
+
+    /** Immutable semantic evidence; contains no EObject or ResourceSet. */
+    public record SemanticTargets(Set<URI> identities, boolean unknown, boolean answered)
+    {
+        public SemanticTargets
+        {
+            identities = Set.copyOf(identities);
         }
     }
 
