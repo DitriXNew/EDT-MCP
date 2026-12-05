@@ -5871,7 +5871,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Revalidate a project or a named list of objects, picking up .mdo edits made outside EDT. Targeted, lightweight alternative to clean_project - no full rebuild, nothing discarded. Parameters and examples: get_tool_guide('revalidate_objects').",
+    "description": "Revalidate a project or a named list of objects, picking up .mdo edits made outside EDT. Targeted, lightweight alternative to clean_project - no full rebuild, nothing discarded. Returns a jobId when not finished within waitSeconds; poll get_job_status.",
     "inputSchema": {
       "properties": {
         "objects": {
@@ -5882,6 +5882,9 @@
         },
         "projectName": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "type": "integer"
         }
       },
       "required": [
