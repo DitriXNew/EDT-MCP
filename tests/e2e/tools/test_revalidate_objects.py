@@ -253,7 +253,9 @@ def test_invalid_wait_seconds_refused_without_work():
         assert not (r.structured or {}).get("jobId"), r.structured
     # Values of the wrong type are refused earlier by the shared inputSchema validator, which names the
     # parameter and says nothing ran; either refusal must name the parameter and start no job.
-    for bad in (0.5, 2147483648, "bad", None, True):
+    # JSON null is treated as an omitted argument by the transport (the default wait applies), so it is
+    # not a refusal case here.
+    for bad in (0.5, 2147483648, "bad", True):
         r = call("revalidate_objects", {"projectName": PROJECT, "waitSeconds": bad})
         err = assert_error(r, "wrongly typed waitSeconds")
         assert_error_quality(err, names=["waitSeconds"], ctx="wrongly typed wait names the parameter")
