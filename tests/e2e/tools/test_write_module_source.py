@@ -40,6 +40,142 @@ from harness import (
 
 MODULE = "CommonModules/OK/Module.bsl"
 
+
+def _syntax_errors_rows(result):
+    match = re.search(r"^syntaxErrors: (.*)$", result.text or "", re.MULTILINE)
+    if not match:
+        raise E2EAssertion("missing synchronous syntaxErrors report:\n" + (result.text or ""))
+    rows = json.loads(match.group(1))
+    if not isinstance(rows, list):
+        raise E2EAssertion("syntaxErrors must be a list of position objects: %r" % rows)
+    for row in rows:
+        if set(row) != {"line", "column", "message"}:
+            raise E2EAssertion("unexpected syntax error shape: %r" % row)
+        if row["line"] < 1 or row["column"] < 1 or not row["message"]:
+            raise E2EAssertion("invalid syntax error position/message: %r" % row)
+    return rows
+
+
+def _syntax_errors_replace(source, selection=None, **extra):
+    args = {"projectName": PROJECT, "modulePath": MODULE, "mode": "replace", "overwrite": True,
+            "source": source, "awaitMarkers": False, "rejectOnNewMarkers": "none"}
+    if selection is not None:
+        args["syntaxErrors"] = selection
+    args.update(extra)
+    result = call("write_module_source", args)
+    assert_ok(result, "write module for synchronous parser report")
+    _assert_module_disk_text(source, "synchronous syntax diagnostics keep the actual write")
+    return result
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_syntax_errors_searchreplace_reports_expression_error_both_dialects():
+    for start, statement, end in (
+        ("Function Double(Amount)", "Return Amount * 2;", "EndFunction"),
+        ("\u0424\u0443\u043d\u043a\u0446\u0438\u044f \u0423\u0434\u0432\u043e\u0438\u0442\u044c(\u041a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e)",
+         "\u0412\u043e\u0437\u0432\u0440\u0430\u0442 \u041a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e * 2;",
+         "\u041a\u043e\u043d\u0435\u0446\u0424\u0443\u043d\u043a\u0446\u0438\u0438"),
+    ):
+        valid = start + "\n    " + statement + "\n" + end + "\n"
+        seeded = _syntax_errors_replace(valid, "none")
+        bad_statement = statement.replace("* 2;", "* ;")
+        result = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE,
+                      "mode": "searchReplace", "oldSource": statement, "source": bad_statement,
+                      "expectedHash": _HASH_RE.search(seeded.text).group(1),
+                      "awaitMarkers": False, "rejectOnNewMarkers": "none"})
+        assert_ok(result, "an expression syntax error is reported without blocking the write")
+        _assert_module_disk_text(valid.replace(statement, bad_statement), "bad expression persisted")
+        rows = _syntax_errors_rows(result)
+        if len(rows) != 1 or rows[0]["line"] != 2 or rows[0]["column"] != 5 + bad_statement.index(";"):
+            raise E2EAssertion("expected one parser error at the semicolon: %r" % rows)
+        assert_contains(result.text, "1 new syntax error", "the new parser error is a warning")
+        assert_contains(result.text, "syntaxCheckScope: block balance and repeated method names only",
+                        "legacy syntaxCheck does not claim full syntax validity")
+        assert_diff_contains(bad_statement, "bad expression is visible in the git diff")
+        assert_contains(_read_module_text(), bad_statement, "read-back confirms the written error")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_syntax_errors_old_shifted_error_is_empty_in_new_and_present_in_all():
+    broken = "Function Double(Amount)\n    Return Amount * ;\nEndFunction\n"
+    _syntax_errors_replace(broken, "none")
+    shifted = "// shift one\n// shift two\n" + broken
+    result = _syntax_errors_replace(shifted)
+    if _syntax_errors_rows(result) != []:
+        raise E2EAssertion("a shifted old error was incorrectly counted as new")
+    assert_not_contains(result.text, "new syntax errors", "no false warning for a line shift")
+    result = _syntax_errors_replace(shifted + "// unrelated edit\n", "all")
+    rows = _syntax_errors_rows(result)
+    if len(rows) != 1 or rows[0]["line"] != 4:
+        raise E2EAssertion("all must return the shifted old error on line 4: %r" % rows)
+    assert_contains(result.text, "1 syntax error in the module", "all does not claim old errors are new")
+    assert_diff_contains("// unrelated edit", "unrelated edit was actually written")
+    assert_contains(_read_module_text(), "Return Amount * ;", "the pre-existing error is still present")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_syntax_errors_second_identical_occurrence_is_new():
+    line = "    Return Amount * ;\n"
+    _syntax_errors_replace("Function Double(Amount)\n" + line + "EndFunction\n", "none")
+    result = _syntax_errors_replace("Function Double(Amount)\n" + line + line + "EndFunction\n")
+    rows = _syntax_errors_rows(result)
+    if len(rows) != 1 or rows[0]["line"] != 3:
+        raise E2EAssertion("only the second identical occurrence is new: %r" % rows)
+    assert_diff_contains("Return Amount * ;", "the invalid statements are persisted")
+    if _read_module_text().count("Return Amount * ;") != 2:
+        raise E2EAssertion("both invalid statements must be readable")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_syntax_errors_fixed_error_disappears_from_new():
+    broken = "Function Double(Amount)\n    Return Amount * ;\nEndFunction\n"
+    _syntax_errors_replace(broken, "none")
+    result = _syntax_errors_replace(broken.replace("* ;", "* 2;"))
+    if _syntax_errors_rows(result) != []:
+        raise E2EAssertion("a fixed syntax error must not be returned")
+    assert_diff_contains("Return Amount * 2;", "the fix was persisted")
+    assert_not_contains(_read_module_text(), "Return Amount * ;", "the broken expression is gone")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_syntax_errors_none_omits_report_and_explicitly_says_not_checked():
+    result = _syntax_errors_replace("Function Double(Amount)\nReturn Amount * ;\nEndFunction\n", "none")
+    assert_not_contains(result.text, "syntaxErrors:", "none omits the parser error field")
+    assert_contains(result.text, "syntaxParser: notChecked", "none explicitly skips the parser")
+    assert_contains(result.text, "syntaxCheckScope: block balance and repeated method names only",
+                    "the response states the narrow guard scope")
+    assert_diff_contains("Return Amount * ;", "opt-out still writes the supplied code")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_syntax_errors_skip_block_checks_still_reports_parser_errors():
+    result = _syntax_errors_replace("Function Double(Amount)\nReturn Amount * ;\nEndFunction\n",
+                                   "all", skipSyntaxCheck=True)
+    if len(_syntax_errors_rows(result)) != 1:
+        raise E2EAssertion("skipSyntaxCheck must not skip the independent parser report")
+    assert_contains(result.text, "syntaxCheck: skipped", "text guards were skipped")
+    assert_contains(result.text, "syntaxParser: checked", "the parser was checked")
+    assert_diff_contains("Return Amount * ;", "the invalid expression was written")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_syntax_errors_parser_does_not_report_semantic_errors():
+    result = _syntax_errors_replace("Procedure Work()\nMissingSymbol.UnknownMethod();\nEndProcedure\n", "all")
+    if _syntax_errors_rows(result) != []:
+        raise E2EAssertion("unresolved references are semantic errors, outside this parser report")
+    assert_diff_contains("MissingSymbol.UnknownMethod();", "semantic-only error was written")
+
+
+@e2e_test(tool="write_module_source", kind="write")
+def test_syntax_errors_invalid_enum_refuses_without_mutation():
+    for value in ("old", "ALL", ""):
+        result = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE,
+                      "mode": "append", "source": "// must not land\n", "syntaxErrors": value,
+                      "awaitMarkers": False, "rejectOnNewMarkers": "none"})
+        error = assert_error(result, "invalid syntaxErrors enum")
+        assert_error_quality(error, names=["syntaxErrors", value], suggests=["new", "all", "none"])
+        assert_no_diff()
+
 # The opaque revision token read_module_source / read_method_source emit in their
 # YAML frontmatter (16 lowercase hex chars, possibly double-quoted by the YAML escaper).
 _HASH_RE = re.compile(r'contentHash:\s*"?([0-9a-f]{16})"?')

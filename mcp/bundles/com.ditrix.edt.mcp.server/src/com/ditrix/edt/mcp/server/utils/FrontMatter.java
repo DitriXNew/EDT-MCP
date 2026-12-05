@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+
 /**
  * Builder for YAML frontmatter blocks prepended to Markdown tool responses.
  * <p>
@@ -150,6 +152,38 @@ public final class FrontMatter
         public String toString()
         {
             return values.toString();
+        }
+    }
+
+    /** Adds object rows as a JSON flow sequence, which is also valid YAML. */
+    public FrontMatter putObjectList(String key, List<? extends Map<String, ?>> values)
+    {
+        validateKey(key);
+        // JSON permits some raw characters YAML forbids (C1 controls, for example). Apply the same
+        // printable-character rule as string lists without quoting the whole sequence as a scalar.
+        String json = GsonProvider.toJson(values);
+        StringBuilder safe = new StringBuilder(json.length());
+        for (int i = 0; i < json.length(); i++)
+        {
+            if (mustEscape(json, i))
+            {
+                safe.append(String.format("\\u%04x", (int) json.charAt(i))); //$NON-NLS-1$
+            }
+            else
+            {
+                safe.append(json.charAt(i));
+            }
+        }
+        fields.put(key, new ObjectSequence(safe.toString()));
+        return this;
+    }
+
+    private record ObjectSequence(String json)
+    {
+        @Override
+        public String toString()
+        {
+            return json;
         }
     }
 
@@ -301,7 +335,7 @@ public final class FrontMatter
             return ""; //$NON-NLS-1$
         }
         if (value instanceof Boolean || value instanceof Integer || value instanceof Long
-            || value instanceof FlowSequence || value instanceof IntegerSequence)
+            || value instanceof FlowSequence || value instanceof IntegerSequence || value instanceof ObjectSequence)
         {
             return value.toString();
         }

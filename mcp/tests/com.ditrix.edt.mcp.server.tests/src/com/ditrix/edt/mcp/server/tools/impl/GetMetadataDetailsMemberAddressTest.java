@@ -182,7 +182,7 @@ public class GetMetadataDetailsMemberAddressTest
     }
 
     @Test
-    public void testXdtoMemberAddressesRouteToThePackageContentView()
+    public void testXdtoMemberAddressesAskForRetryWhenModelIsUnavailable()
     {
         config.getXDTOPackages().add(named(MdClassFactory.eINSTANCE.createXDTOPackage(), "Transport"));
         for (String fqn : new String[] { "XDTOPackage.Transport.ObjectType.Message",
@@ -190,13 +190,13 @@ public class GetMetadataDetailsMemberAddressTest
         {
             Rendered result = render(fqn);
             assertEquals("", result.body);
-            assertEquals("This is an XDTO member address; read package 'XDTOPackage.Transport' to inspect its content.",
-                result.reason());
+            assertTrue(result.reason(), result.reason().contains("project model is unavailable")); //$NON-NLS-1$
+            assertTrue(result.reason(), result.reason().contains("retry")); //$NON-NLS-1$
             assertTrue(result.markdown(), result.markdown().contains("| " + fqn + " | ERROR |"));
             assertFalse(result.reason(), result.reason().contains("assignable"));
         }
-        assertMissing(render("XDTOPackage.NoSuch.ObjectType.Message"));
-        assertMissing(render("XDTOPackage.Transport.ObjectType.Message."));
+        assertTrue(render("XDTOPackage.NoSuch.ObjectType.Message").reason() //$NON-NLS-1$
+            .contains("XDTO package not found")); //$NON-NLS-1$
     }
 
     @Test

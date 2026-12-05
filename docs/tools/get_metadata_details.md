@@ -12,8 +12,8 @@ Inspect metadata objects and members, including managed-form root properties and
 | assignable | — | boolean | Instead of the details view, return the ASSIGNABLE-property schema (default false): per property its value kind, current value and ALLOWED values (enum literals). This is what modify_metadata can set; FQNs may address managed-form roots ('Catalog.Products.Form.ItemForm' / 'CommonForm.Main') and members (e.g. 'Catalog.Products.Attribute.Weight'), and 'Configuration' the configuration root (only the properties modify_metadata sets on it). For CommonForm.Main the mdclass properties remain first and content-root properties are added in a labeled second section. This mode does NOT cover a predefined item ('...Predefined.<Item>' is not resolvable in this mode - its settable surface is FIXED and depends on the OWNER: description / code everywhere; isFolder on a Catalog / ChartOfCharacteristicTypes; valueType (alias 'type') on a ChartOfCharacteristicTypes; accountType / offBalance / order / accountingFlags / extDimensionTypes on a ChartOfAccounts; base / displaced / leading / actionPeriodIsBase on a ChartOfCalculationTypes; and 'parent' at CREATE time only (Catalog / ChartOfCharacteristicTypes / ChartOfAccounts). modify_metadata names the same set in its own description, and its guide says which owner each belongs to). |
 | language | — | string | Synonym language code, e.g. 'en'/'ru' (default: configuration default) |
 | controlledMismatches | — | boolean | Compare adopted objects and nested members with the base project (extension only, excludes full and assignable). |
-| limit | — | integer | Rows per controlledMismatches page (default 100, max 1000). |
-| offset | — | integer | Zero-based row offset for controlledMismatches (default 0). |
+| limit | — | integer | Rows per controlledMismatches or XDTO page (default 100, max 1000). |
+| offset | — | integer | Zero-based offset for controlledMismatches or XDTO contents (default 0). |
 
 ## Guide
 Return the detailed properties of one or more 1C metadata objects. By default you get a compact basic view; with `full: true` every reflected section (attributes, tabular sections, forms, commands, and other reflected properties) is rendered.
@@ -71,7 +71,10 @@ Return the detailed properties of one or more 1C metadata objects. By default yo
 - An **ExchangePlan**'s `### Content` table lists each member as `Object | AutoRecord`: the member's address (`Catalog.X`, `CalculationRegister.R.Recalculation.Y`) and its `Allow` / `Deny` flag - what `modify_metadata`'s `content[]` writes - in both views. It shows the first 200 members; a `[truncated]` row then counts the rest by flag. A member that no longer resolves is marked `[unresolved metadata]`, followed by the address its reference still carries.
 - A predefined ITEM FQN (`Catalog.X.Predefined.ItemName`) renders that single item's properties instead of an mdclass object section, headed `## Predefined item: <fqn>`.
 - Per-object failures (malformed FQN or object not found) do NOT fail the whole call. They are collected into a dedicated `## Errors` table at the end with an `ERROR` status row carrying the FQN and reason, so a client can tell a failed object from data.
-- Other member/deeper addresses produce an `ERROR` row instead of the owner's details, in both basic and `full` views. An existing member (e.g. `Catalog.X.Attribute.Weight`) points to `assignable: true` for its properties and `Catalog.X` for the owner; a missing member says `Object not found`. XDTO member addresses point to the package's content view, not an assignable view.
+- Other member/deeper addresses produce an `ERROR` row instead of the owner's details, in both basic and `full` views.
+  An existing member (e.g. `Catalog.X.Attribute.Weight`) points to `assignable: true` for its properties and `Catalog.X`
+  for the owner; a missing member says `Object not found`. XDTO member addresses read the member's content,
+  not an assignable view.
 
 ## Form standard command exclusions
 
@@ -112,6 +115,31 @@ Read an owner's FQN with `full: true` to see its `### Templates` table (name, lo
 ## Text templates
 
 A TextDocument template FQN (`CommonTemplate.Name` or `<Type>.<Owner>.Template.Name`) returns a `## Text template` section with the exact text in a fenced block and a `contentHash` from the same helper as `write_module_source`. Pass that hash as `template_content.template.expectedHash`. Long text is bounded using the standard `[OUTPUT TRUNCATED]` notice; the hash always covers the full text, including the part omitted from the response. Request a single template FQN to keep its section within the overall response budget. This read does not write the model or the file.
+
+## XDTO contents
+
+`XDTOPackage.P` reads package contents; `XDTOPackage.P.ObjectType.T`, `.ValueType.T`,
+`.Property.P` and `.ObjectType.T.Property.P` read one member without its siblings.
+XML Names are exact and case-sensitive; dots are literal, e.g.
+`XDTOPackage.P.ObjectType.Catalog.Organizations`. An exact whole type Name wins before
+nested `.Property.` lookup; otherwise the longest existing type prefix wins.
+Quote individual Names to select explicitly: `ObjectType."A.Property.B"` or
+`ObjectType."A".Property."B"` (in JSON, escape those double quotes). Quoted Names cannot
+contain quotes themselves. Only the package TYPE token is bilingual; no synonym lookup. `assignable:true` does not
+cover XDTO members. These read addresses do not extend the writers' address grammar.
+
+`limit` (default 100, max 1000) and `offset` (default 0) page package members in stored
+ObjectType, global Property, ValueType order; imports remain visible. For one ObjectType
+they page its properties; for one ValueType, its enumerations. A single Property ignores
+paging. `full:true` keeps these bounds. The total and next offset precede the rows.
+Package pages summarize each type (Name, flags/base type and property/enumeration count)
+without expanding its nested collections. Each summary gives exact JSON `objectFqns`
+arguments for a separate member read, with quoted Names to avoid address collisions.
+For example, `{"objectFqns":["XDTOPackage.P.ObjectType.\"T\""],"limit":100,"offset":0}`
+reads the first property page of T; keep the same `projectName`.
+If a response is size-truncated, reduce `limit` and retry the same `offset` before
+advancing, or request fewer `objectFqns`. The notice includes a concrete XDTO member
+address when available. Very large scalar values or imports can still reach the size cap.
 
 ## External data source members
 

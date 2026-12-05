@@ -36,7 +36,8 @@ Passing both is rejected; passing neither is rejected. `moduleType` is meaningfu
 | `methodName` | method-targeted modes | existing unambiguous method anchor; REQUIRED. |
 | `formName` | moduleType=FormModule | except CommonForm. |
 | `commandName` | moduleType=CommandModule | except CommonCommand. |
-| `skipSyntaxCheck` | optional | default false. |
+| `skipSyntaxCheck` | optional | default false; skips blocking block-balance and duplicate-name guards only. |
+| `syntaxErrors` | optional | `new` (default), `all`, `none`: synchronous EDT parser report; independent of skipSyntaxCheck/awaitMarkers. |
 | `normalizeInvalidCharacters` | optional | Code/comments only; default true. See Forbidden characters. |
 | `expectedSource` | mode=replace | lost-update guard. |
 | `overwrite` | mode=replace | force without expectedSource. |
@@ -129,6 +130,24 @@ A bare `replace` over an existing module with none of these is rejected and stee
 Every successful write of module text answers `contentHash` in its frontmatter: the token of the text it just wrote, equal to what `read_module_source` reports for the module right after. Chain the next guarded edit on it (`expectedHash`) without reading the module again; it goes stale as soon as anything else changes the module. An error with `mutationCommitted:true` carries it too, since that text is written.
 
 ## BSL syntax check
+
+`syntaxCheck: passed` means only that the blocking block-balance and duplicate-method-name guards passed;
+`syntaxCheckScope` states this in the response. `skipSyntaxCheck=true` skips those guards, not the parser report.
+
+`syntaxErrors` selects synchronous EDT BSL parser diagnostics, without waiting for project markers:
+- `new` (default): capture errors before writing, then parse the written text and return only added errors.
+  Match by exact message + source-line text, ignoring line/column shifts, with occurrence counts: a second
+  identical error is new; a fixed error disappears. Equal removed/added occurrences cancel each other.
+- `all`: every parser error in the resulting module.
+- `none`: do not invoke the parser; omit `syntaxErrors` and report `syntaxParser: notChecked` explicitly.
+
+Successful markdown frontmatter carries `syntaxErrors: [{"line": 5, "column": 24, "message": "..."}]`
+(a YAML list of objects; positions are 1-based), or `[]` when the selection is empty. Parser errors add a
+`warning` but preserve the write and `status: success`. `syntaxParser: checked` confirms the report;
+`unavailable` with a warning means it could not be collected, never a clean verdict. `deleteModule` has no report.
+This is syntax only: unknown references, types and code-style checks are asynchronous and still require
+`get_project_errors`. `awaitMarkers=false` skips marker observation, not this parser report. Explicit
+`rejectOnNewMarkers` still independently may undo a write based on its marker report.
 
 Before writing, the resulting content is checked for balanced block keywords (Procedure/EndProcedure, Function/EndFunction, If/EndIf, While/EndDo, For/EndDo, Try/EndTry). On error the write is BLOCKED and the errors are returned. Pass `skipSyntaxCheck=true` to force.
 

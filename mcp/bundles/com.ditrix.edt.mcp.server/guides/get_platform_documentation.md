@@ -25,9 +25,10 @@ Russian equivalent when it differs). Such a type is not constructible, so it has
 section.
 
 `detailed` output is enriched from the platform's own documentation (the syntax helper) when it is
-available: the description of the type, of each method and of each property, plus what a method
-returns. A documented return is rendered next to the modelled type (`**Returns:** ChartValue - <what
-it means>`); when the model records no return at all but the documentation describes one, it is
+available: descriptions of types, methods, properties and global functions, plus documented returns.
+Global functions also include parameter prose when the documented names match the model signature.
+A documented return is rendered next to the modelled type (`**Returns:** ChartValue - <what it means>`);
+when the model records no return at all but the documentation describes one, it is
 labelled `**Returns (from the platform documentation):**` so a documented sentence is never mistaken
 for a modelled type. A method the documentation describes as a procedure has neither, and nothing is
 invented for it. On an EDT where the syntax helper is unavailable the output is exactly the
@@ -36,7 +37,8 @@ model-only one.
 ## Parameter details
 
 - **typeName** (required): the type or symbol name. Both the English name and its Russian equivalent are accepted (e.g. the English 'ValueTable' or its Russian name).
-- **category**: `type` (platform types, the default) or `builtin` (global built-in functions). For `builtin` only `typeName` and `language` apply; the member filters are ignored.
+- **category**: `type` (platform types, the default) or `builtin` (global built-in functions).
+  For `builtin`, member filters and `limit` are ignored; the default platform version is used.
 - **memberName**: filter the returned members by name, partial (substring) match. Example: 'Add', 'Insert', 'Count'.
 - **memberType**: one of `method`, `property`, `constructor`, `event`, `all`. Default `all`. An out-of-set value is rejected with an error rather than silently matching nothing.
 - **projectName**: an EDT project name used to pin which platform version's documentation to read. Optional; omit to use the default.
@@ -56,6 +58,8 @@ model-only one.
 
 ## Notes
 
+- Parameter direction is omitted because the model marks every parameter as out; use the available method/parameter
+  prose in `detailed` output (e.g. `InputString` / `ВвестиСтроку`). If absent, consult the syntax helper.
 - Resolution is bilingual on `typeName`: an English or Russian platform name resolves to the same type. The `language` parameter controls only the output text, not which name you may pass in.
 - A name that resolves to nothing is answered with an error that states how many names exist, lists a sample, and offers the closest ones (`Did you mean: ...`). Every name it lists does resolve.
 - Output is Markdown.

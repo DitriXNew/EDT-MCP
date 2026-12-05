@@ -295,10 +295,11 @@ public class BslModulePathCaseTest
 
         IFile resolved = tree.resolve("CommonModules/" + RUSSIAN_UPPER + "/module.bsl");
         Method writeFile = WriteModuleSourceTool.class.getDeclaredMethod("writeFile",
-            IFile.class, List.class, boolean.class, boolean.class, String.class, boolean.class, List.class);
+            IFile.class, List.class, boolean.class, boolean.class, String.class, boolean.class, List.class,
+            BslSyntaxDiagnostics.Check.class);
         writeFile.setAccessible(true);
         writeFile.invoke(new WriteModuleSourceTool(), resolved, List.of("// case-550"), false, resolved.exists(), "\n",
-            false, new ArrayList<>());
+            false, new ArrayList<>(), null);
 
         assertSame(canonical, resolved);
         assertEquals("// case-550\n", written.get());

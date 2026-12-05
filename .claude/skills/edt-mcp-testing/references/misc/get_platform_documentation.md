@@ -14,11 +14,15 @@ get_platform_documentation(
   typeName="Array",
   projectName="TestConfiguration",
   memberType="method",
+  responseFormat="detailed",
   limit=8)
 ```
+`responseFormat` defaults to `concise`; use `detailed` to inspect the parameter lines shown below.
 Required arg is only `typeName`. Others: `category` (`type` default | `builtin`), `memberName` (case-insensitive partial filter on method/property/event names — matches EN name, RU name, or display name), `memberType` (`all` default | `method` | `property` | `constructor` | `event`), `language` (`en` default | `ru` — switches which of EN/RU is the primary `# Header` and member name; both are always shown as `EN / RU`), `limit` (default 50, hard cap 200), `projectName` (version only).
 
-**Result.** `ResponseType.MARKDOWN` — delivered as a resource (`embedded://doc-<typename>.md`, e.g. `doc-array.md`; the name is `getResultFileName`), NOT JSON, NO YAML frontmatter (plain Markdown body). Real output for the call above:
+**Result.** `ResponseType.MARKDOWN` — delivered as a resource (`embedded://doc-<typename>.md`,
+e.g. `doc-array.md`; the name is `getResultFileName`), NOT JSON, NO YAML frontmatter (plain Markdown body).
+The excerpt below illustrates the detailed output contract, adapted from an earlier live capture:
 ```
 # Array / Массив
 
@@ -34,7 +38,7 @@ Required arg is only `typeName`. Others: `category` (`type` default | `builtin`)
 ### Add / Добавить
 
 **Parameters:**
-- `Value` (Arbitrary) - *optional* - *out*
+- `Value` (Arbitrary) - *optional*
 
 ### Count / Количество
 
@@ -47,12 +51,13 @@ Required arg is only `typeName`. Others: `category` (`type` default | `builtin`)
 *Returns a value*
 
 **Parameters:**
-- `Value` (Arbitrary) - *out*
+- `Value` (Arbitrary)
 **Returns:** Number | Undefined
 
 *Results limited to 8 items.*
 ```
-A **builtin** (`category="builtin"`, real, `typeName="Message"`):
+A **builtin** excerpt (`category="builtin"`, `typeName="Message"`, `responseFormat="detailed"`),
+adapted to the same contract:
 ```
 # Message / Сообщить
 
@@ -63,10 +68,20 @@ A **builtin** (`category="builtin"`, real, `typeName="Message"`):
 ## Parameters
 
 **Parameters:**
-- `MessageText` (String) - *out*
-- `Status` (MessageStatus) - *optional* - *out*
+- `MessageText` (String)
+- `Status` (MessageStatus) - *optional*
 ```
-Section order for a type: `# <Name>` → `**Type set:** …` (only when the query named a metadata type set) → `**Type Info:**` → `**Collection element types:**` (only if any) → `## Constructors` → `## Methods` → `## Properties` → `## Events` (sections appear only when present and when `memberType` allows them). Param lines read `` - `Name` (Type1 | Type2) - *optional* - *out* `` (`*optional*` = has default value, `*out*` = passed by reference). A trailing `*Results limited to N items.*` is appended only when the combined member count hits `limit`.
+Section order for a type: `# <Name>` → `**Type set:** …` (only when the query named a metadata type set)
+→ `**Type Info:**` → `**Collection element types:**` (only if any) → `## Constructors` → `## Methods`
+→ `## Properties` → `## Events` (sections appear only when present and when `memberType` allows them).
+Parameter lines have this form:
+```
+- `Name` (Type1 | Type2) - *optional*
+```
+`*optional*` appears when the model records a default value.
+Parameter direction is omitted because the model marks every parameter as out; use available method/parameter
+prose in detailed output (e.g. `InputString` / `ВвестиСтроку`), or consult the syntax helper when prose is absent.
+A trailing `*Results limited to N items.*` is appended only when the combined member count hits `limit`.
 
 **Gotchas.**
 - **A metadata TYPE SET resolves to the generic type behind it.** `CatalogObject`/`СправочникОбъект`, `CatalogRef`, `DocumentObject`, `EnumRef`, the `*Manager` / `*RecordSet` / `*RecordKey` sets — all bilingual — render the API every object of that kind shares. The `# <Name>` header is the generic platform type (`CatalogObjectCatalogName / СправочникОбъектИмяСправочника`) and a `**Type set:** <what you asked for>` line follows it (kept in `concise` too). Ask for the SET, never for a concrete object (`CatalogObject`, not `CatalogObject.Валюты`). `AnyRef`/`ЛюбаяСсылка` is the one set that documents nothing and says so.

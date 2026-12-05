@@ -116,6 +116,7 @@ public class PlatformHelpServiceTest
         assertNull(off.typeDescription("AccessToken"));
         assertNull(off.memberDescription("AccessToken", "Sign"));
         assertNull(off.methodReturnValue("AccessToken", "Sign"));
+        assertNull(off.methodParameterDescription("Global context", "InputString", -1, 0, "String")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Test
@@ -131,5 +132,6 @@ public class PlatformHelpServiceTest
         assertNull(service.typeDescription("Z299NoSuchType"));
         assertNull(service.memberDescription("Z299NoSuchType", "Z299NoSuchMember"));
         assertNull(service.methodReturnValue("Z299NoSuchType", "Z299NoSuchMember"));
+        assertNull(service.methodParameterDescription("Z299NoSuchType", "Z299NoSuchMember", -1, 0, "Value")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 }
