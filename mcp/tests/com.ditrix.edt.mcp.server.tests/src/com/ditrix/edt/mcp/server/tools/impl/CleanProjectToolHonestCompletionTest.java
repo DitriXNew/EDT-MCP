@@ -103,7 +103,7 @@ public class CleanProjectToolHonestCompletionTest
         {
             List<String> restarted = new ArrayList<>();
             if (targetWaiter.restartObserved()) { restarted.add(target.name); }
-            if (siblingWaiter.restartObserved()) { restarted.add(sibling.name); }
+            if (!failedReceipt || siblingWaiter.restartObserved()) { restarted.add(sibling.name); }
             return CleanRestartTestJob.receipt(info.name, failedReceipt, restarted, List.of());
         }
         @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }

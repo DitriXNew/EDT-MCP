@@ -78,7 +78,8 @@ public class CleanProjectToolDependentSettleTest
 
         @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
         {
-            return CleanRestartTestJob.receipt(info.name, false, List.of(), List.of());
+            return CleanRestartTestJob.receipt(info.name, false,
+                dependents(info.dtProject).stream().map(IDtProject::getName).toList(), List.of());
         }
         @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }
         @Override Collection<String> queuedNames() { return List.of(); }

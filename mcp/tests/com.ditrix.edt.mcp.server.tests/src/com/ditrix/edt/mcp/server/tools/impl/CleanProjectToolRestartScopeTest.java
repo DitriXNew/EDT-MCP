@@ -117,8 +117,14 @@ public class CleanProjectToolRestartScopeTest
         CleanRestartEpoch receipt;
         @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
         {
-            receipt = CleanRestartTestJob.receipt(info.name, signal.hasFailed(), List.of(info.name),
-                dependents.getOrDefault(info.dtProject, List.of()).stream().map(IDtProject::getName).toList());
+            var siblings = dependents(info.dtProject).stream().map(IDtProject::getName).toList();
+            List<String> restarted = new ArrayList<>(List.of(info.name));
+            if (!signal.hasFailed())
+            {
+                restarted.addAll(siblings);
+            }
+            receipt = CleanRestartTestJob.receipt(info.name, signal.hasFailed(), restarted,
+                signal.hasFailed() ? siblings : List.of());
             return receipt;
         }
         @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope)

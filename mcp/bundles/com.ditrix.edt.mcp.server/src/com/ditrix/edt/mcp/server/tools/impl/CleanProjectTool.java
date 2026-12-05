@@ -364,6 +364,10 @@ public class CleanProjectTool implements IMcpTool
                 {
                     scope.cleanBegins(info, epoch);
                     action.clean(info, monitor);
+                    if (epoch != null)
+                    {
+                        epoch.buildReturned(info.dtProject, monitor);
+                    }
                 }
                 finally
                 {
@@ -1694,6 +1698,7 @@ public class CleanProjectTool implements IMcpTool
             {
                 if (restartedBy.getOrDefault(entry.getKey(), java.util.Set.of()).contains(project.info.name))
                 {
+                    // Record what this owner owes. Its OK status alone cannot discharge a dependent.
                     project.follow(entry.getValue(), false);
                 }
             }

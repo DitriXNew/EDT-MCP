@@ -1,5 +1,5 @@
 """
-e2e tests for clean_project (kind: action).
+e2e tests for clean_project, including one write into the extension fixture.
 
 What the tool does
 ------------------
@@ -163,6 +163,32 @@ def test_clean_named_project_succeeds_and_does_not_mutate_tree():
 
     # The ground truth: a clean clears workspace markers, NOT the committed source tree.
     assert_no_diff("clean_project must clear markers, never rewrite tracked project files")
+
+
+@e2e_test(tool="clean_project", kind="write-metadata")
+def test_clean_extension_after_a_write_reimports_the_restored_fixture():
+    """A clean of the extension itself must confirm the restart and discard its reverted model change."""
+    name = "tests_CleanReloadProbe"
+    fqn = "Subsystem." + name
+    args = {"projectName": TESTS_PROJECT, "fqn": fqn}
+    assert_ok(call("create_metadata", args), "create a subsystem in the extension")
+    harness.poll_disk_contains_all("src/Subsystems/%s/%s.mdo" % (name, name), [name],
+                                   fixture_rel=harness.TESTS_PROJECT_REL, ctx="extension change exported")
+    lookup = {"projectName": TESTS_PROJECT, "objectFqns": [fqn]}
+    before = call("get_metadata_details", lookup)
+    assert_ok(before, "subsystem present in the live model before the revert")
+    assert name in before.text and "## Errors" not in before.text, before.text
+
+    # Match the failing cleanup sequence. The harness owns fixture recovery if this test fails or times out.
+    if not harness.reset_all_fixtures():
+        raise AssertionError("extension fixture revert was refused")
+    cleaned = call("clean_project", {"projectName": TESTS_PROJECT})
+    assert_ok(cleaned, "clean the written extension after reverting its files")
+    assert _success_envelope(cleaned, "written extension") == ([TESTS_PROJECT], 1)
+    assert cleaned.structured["dependentsStillBuilding"] == []
+    model = call("get_metadata_details", lookup)
+    assert_ok(model, "read the rebuilt extension model")
+    assert fqn in model.text and "Object not found" in model.text, model.text
 
 
 @e2e_test(tool="clean_project", kind="action")

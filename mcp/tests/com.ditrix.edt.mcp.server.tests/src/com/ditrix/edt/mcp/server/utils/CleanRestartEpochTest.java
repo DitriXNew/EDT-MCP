@@ -13,6 +13,7 @@ import java.util.Map;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.NullProgressMonitor;
 import org.mockito.ArgumentCaptor;
 import com._1c.g5.v8.dt.lifecycle.IServiceContextLifecycleListener;
 import com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator;
@@ -68,6 +69,65 @@ public class CleanRestartEpochTest
         }
     }
 
+    @Test public void assistedSchedulingStampsOnlyTheStillQueuedNativeExtensionClean() throws Exception
+    {
+        String dt = "com._1c.g5.v8.dt.";
+        StackTraceElement[] enqueue = {
+            new StackTraceElement(Job.class.getName(), "schedule", null, -1),
+            new StackTraceElement(dt + "internal.core.lifecycle.DtProjectResourceLifecycleBootstrap",
+                "scheduleDtProjectRestart", null, -1),
+            new StackTraceElement(dt + "bm.xtext.CustomXtextBuilder", "clean", null, -1)
+        };
+        IDtProject extension = mock(IDtProject.class);
+        when(extension.getName()).thenReturn("Base.tests");
+        IDtProject other = mock(IDtProject.class);
+        when(other.getName()).thenReturn("Base.tests");
+        Job watchdog = Job.create("watchdog", monitor -> {});
+        Object lock = new Object();
+        for (String fault : new String[] {"none", "foreign", "changed", "identity", "mixed", "transferred",
+            "newBatch", "anotherToken", "overwrittenAfterStamp", "noJob", "noTransition", "canceled"})
+        {
+            var queue = new HashMap<>(Map.of(extension, "UserStartedProjectCleanup"));
+            CleanRestartEpoch epoch = new CleanRestartEpoch("Base.tests", lock, queue, (project, reason) -> {
+                assertTrue(Thread.holdsLock(lock));
+                assertNotNull(queue.put(project, reason));
+            })
+            {
+                @Override StackTraceElement[] builderStack(Thread issuingThread)
+                {
+                    return fault.equals("foreign") ? Thread.currentThread().getStackTrace() : enqueue;
+                }
+            };
+            Thread worker = new Thread(() -> epoch.scheduled(watchdog));
+            synchronized (lock)
+            {
+                worker.start();
+                worker.join(2_000);
+                assertFalse("a worker delivering scheduled must not take EDT's monitor", worker.isAlive());
+            }
+            if (fault.equals("transferred")) { epoch.transferred(watchdog, Map.copyOf(queue)); }
+            if (fault.equals("newBatch")) { epoch.scheduled(watchdog); }
+            if (fault.equals("changed")) { queue.put(extension, "CompatibilityModeChange"); }
+            if (fault.equals("anotherToken")) { queue.put(extension, new String("UserStartedProjectCleanup")); }
+            if (fault.equals("mixed")) { queue.put(other, "another request"); }
+            var monitor = new NullProgressMonitor();
+            monitor.setCanceled(fault.equals("canceled"));
+            epoch.buildReturned(fault.equals("identity") ? other : extension, monitor);
+            epoch.endBuild();
+            if (fault.equals("overwrittenAfterStamp")) { queue.put(extension, "UserStartedProjectCleanup"); }
+            Job job = new ProjectRestartJob(queue, null);
+            if (!fault.equals("noJob")) { epoch.transferred(job, Map.copyOf(queue)); }
+            if (!fault.equals("noTransition"))
+            {
+                epoch.observed("Base.tests", job, ServiceState.STOPPED);
+            }
+            epoch.observed("Base.tests", job, ServiceState.STARTED);
+            assertFalse("events without done cannot confirm " + fault, epoch.confirmed("Base.tests"));
+            epoch.finished(job, Status.OK_STATUS);
+            assertEquals(fault, fault.equals("none"), epoch.confirmed("Base.tests"));
+        }
+    }
+
     @Test public void theRealJobManagerDeliversTheStampedJobToTheWaiterAndRecordsItsOutcome() throws Exception
     {
         Object lock = new Object();
@@ -86,7 +146,7 @@ public class CleanRestartEpochTest
                 assertNotNull("a tag must only replace an existing request", queue.put(project, reason));
                 assertEquals(1, queue.size());
             });
-            synchronized (lock) { epoch.claimRequest(); }
+            synchronized (lock) { epoch.claimRequest(null); }
             epoch.endBuild();
             Job restart = new ProjectRestartJob(queue, null)
             {

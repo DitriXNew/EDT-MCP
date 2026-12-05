@@ -412,6 +412,7 @@ public class CleanProjectToolStaleEvidenceTest
     {
         Platform platform = new Platform("Target", "Late");
         platform.targets.add("Target");
+        platform.onClean.put("Target", () -> platform.active.restarted("Late"));
         platform.dependentsNow.add("Late"); // EDT registers it as a dependent during CLEAN_BUILD.
         return platform;
     }
@@ -424,6 +425,49 @@ public class CleanProjectToolStaleEvidenceTest
         assertEquals("its derived data is awaited too", List.of("Target", "Late"), platform.derivedAsked);
         verify(platform.waiters.get("Late"), timeout(1_000)).cleanup();
         verify(platform.waiters.get("Target"), timeout(1_000)).cleanup();
+    }
+
+    @Test public void aDependentDiscoveredAfterAnOkJobNeedsItsOwnTransition()
+    {
+        Platform platform = withALateDependent();
+        platform.onClean.put("Target", () -> {
+            platform.active.restarted("Target");
+            platform.finishPrevious(); // No listener or job evidence for Late before done.
+        });
+        JsonObject result = platform.run();
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("lifecycleRestart", result.get("phase").getAsString());
+        assertEquals("[\"Late\"]", result.getAsJsonArray("notRestarted").toString());
+        assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+        assertFalse(platform.recovery);
+    }
+
+    @Test public void anEarlierReceiptCannotCoverAnOwnerDiscoveredAfterItsJobFinished()
+    {
+        AtomicBoolean joinedSecond = new AtomicBoolean();
+        Platform platform = new Platform("First", "Second", "Dependent")
+        {
+            @Override List<ProjectCleanInfo> currentDependents(RestartScope scope)
+            {
+                if (joinedSecond.get())
+                {
+                    scope.restartedBy.put("Second", java.util.Set.of("Dependent"));
+                    return List.of(projects.get("Dependent"));
+                }
+                return List.of();
+            }
+        };
+        platform.targets.addAll(List.of("First", "Second"));
+        platform.registeredDependents.put("First", List.of("Dependent"));
+        platform.onClean.put("First", () -> platform.active.restarted("Dependent"));
+        platform.onClean.put("Second", () -> {
+            platform.finishPrevious();
+            joinedSecond.set(true);
+        });
+        JsonObject result = platform.run();
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("[\"Dependent\"]", result.getAsJsonArray("notRestarted").toString());
+        assertFalse(platform.recovery);
     }
 
     @Test public void aStoppedLateDependentFailsTheVerdictAndIsNotRecovered()

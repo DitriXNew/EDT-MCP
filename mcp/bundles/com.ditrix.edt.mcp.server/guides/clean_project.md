@@ -27,12 +27,15 @@ bounded recovery pass for dependents that this job stopped. A healthy clean retu
 
 ### Restart evidence
 
-Each CLEAN_BUILD has its own restart request. The tool marks the existing queue entry while EDT submits it and
-follows that mark into the restart job. Success requires the recorded job result, a started context and
-`COMPUTED` derived data in the same observed lifecycle generation. After a failed job, a project needs either
-STOPPED and STARTED from that job or a confirmed recovery of its stopped context. A missing, replaced or
-ambiguous request leaves the restart unconfirmed. So does a competing restart that reaches the scope during
-the clean.
+Each CLEAN_BUILD has its own restart request. The tool marks the queued request and follows that mark into
+the restart job. When Eclipse delivers the scheduling event on another worker, the build worker can mark
+the same project's pending cleanup when the build returns. That handoff requires STOPPED and STARTED
+from the marked job. A dependent also needs its own transition, even when its base's job succeeds.
+After a failed job, a confirmed recovery can complete a dependent's interrupted restart.
+
+Success requires the recorded job result, a started context and `COMPUTED` derived data in the same
+observed lifecycle generation. A missing, replaced or ambiguous request leaves the restart unconfirmed.
+So does a competing restart that reaches the scope during the clean.
 
 If the first scope reading is unavailable, the call ends immediately and reports that nothing ran. If a restart
 is already pending, the call waits within its budget. For multiple targets, the preceding job must finish and
