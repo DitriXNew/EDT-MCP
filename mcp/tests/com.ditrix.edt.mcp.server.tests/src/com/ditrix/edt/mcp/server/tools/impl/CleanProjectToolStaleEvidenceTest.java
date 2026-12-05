@@ -1,0 +1,286 @@
+/**
+ * MCP Server for EDT - Tests
+ * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+package com.ditrix.edt.mcp.server.tools.impl;
+
+import static org.junit.Assert.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.junit.Test;
+
+import com._1c.g5.v8.dt.core.platform.IDtProject;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanCollection;
+import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
+import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartScope;
+import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartSupport;
+import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
+import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
+import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+/**
+ * Evidence and project sets must not be older than the decision they serve (#1106): a restart seen before a
+ * project's own CLEAN_BUILD, and a set of projects captured before a dependent joined it.
+ */
+public class CleanProjectToolStaleEvidenceTest
+{
+    private static ProjectCleanInfo info(String name)
+    {
+        IProject resource = mock(IProject.class);
+        when(resource.getName()).thenReturn(name);
+        when(resource.exists()).thenReturn(true);
+        when(resource.isOpen()).thenReturn(true);
+        IDtProject dt = mock(IDtProject.class);
+        when(dt.getName()).thenReturn(name);
+        when(dt.getWorkspaceProject()).thenReturn(resource);
+        return new ProjectCleanInfo(resource, dt, name);
+    }
+
+    /** A platform of named projects whose waiters keep a restart until they are rearmed, as the real one does. */
+    private static class Platform extends RestartSupport
+    {
+        final Map<String, ProjectCleanInfo> projects = new LinkedHashMap<>();
+        final Map<String, ProjectRestartWaiter> waiters = new HashMap<>();
+        final Map<String, AtomicBoolean> restartSeen = new HashMap<>();
+        final Map<String, List<String>> registeredDependents = new HashMap<>();
+        final Map<String, Boolean> started = new HashMap<>();
+        final Map<String, DerivedDataState> derived = new HashMap<>();
+        final List<String> derivedAsked = new ArrayList<>();
+        final List<String> withoutListener = new ArrayList<>();
+        final List<String> targets = new ArrayList<>();
+        /** The dependents the targets have once the clean has run. */
+        final List<String> dependentsNow = new ArrayList<>();
+        final RestartJobFailureSignal failure = mock(RestartJobFailureSignal.class);
+        Map<String, Runnable> onClean = new HashMap<>();
+        boolean cleaned;
+        boolean recovery;
+        boolean watchFails;
+
+        Platform(String... names)
+        {
+            super(null, null);
+            for (String name : names)
+            {
+                ProjectCleanInfo info = info(name);
+                projects.put(name, info);
+                AtomicBoolean seen = new AtomicBoolean();
+                restartSeen.put(name, seen);
+                ProjectRestartWaiter waiter = mock(ProjectRestartWaiter.class);
+                when(waiter.restartObserved()).thenAnswer(call -> seen.get());
+                doAnswer(call -> { seen.set(false); return null; }).when(waiter).rearm();
+                waiters.put(name, waiter);
+            }
+        }
+        @Override Collection<IDtProject> dependents(IDtProject project)
+        {
+            return registeredDependents.getOrDefault(project.getName(), List.of()).stream()
+                .map(name -> projects.get(name).dtProject).toList();
+        }
+        @Override List<ProjectCleanInfo> currentDependents(RestartScope scope)
+        {
+            return cleaned ? dependentsNow.stream().map(projects::get).toList() : List.of();
+        }
+        @Override ProjectRestartWaiter prepare(IDtProject project)
+        {
+            return withoutListener.contains(project.getName()) ? null : waiters.get(project.getName());
+        }
+        @Override RestartJobFailureSignal watchFailures(RestartScope scope)
+        {
+            if (watchFails)
+            {
+                throw new IllegalStateException("the job manager is unavailable.");
+            }
+            return failure;
+        }
+        @Override Boolean contextStarted(ProjectCleanInfo project)
+        {
+            return started.getOrDefault(project.name, true);
+        }
+        @Override Boolean restartQueued(ProjectCleanInfo project) { return false; }
+        @Override boolean awaitRestarts(RestartScope scope, long timeoutMs) { return true; }
+        @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
+        {
+            derivedAsked.add(project.getName());
+            return derived.getOrDefault(project.getName(), DerivedDataState.COMPUTED);
+        }
+        @Override Collection<IDtProject> recover(List<ProjectCleanInfo> candidates, IProgressMonitor monitor)
+        {
+            recovery = true;
+            return List.of();
+        }
+        JsonObject run()
+        {
+            CleanCollection collection = new CleanCollection();
+            for (String name : targets)
+            {
+                collection.projectsToClean.add(projects.get(name));
+                collection.projectNamesList.add(name);
+            }
+            return JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 5_000, 5_000,
+                (project, monitor) -> {
+                    cleaned = true;
+                    onClean.getOrDefault(project.name, () -> { }).run();
+                }, this)).getAsJsonObject();
+        }
+    }
+
+    private static Platform twoTargetsWithAFailedRestart()
+    {
+        Platform platform = new Platform("Base", "Extension");
+        platform.targets.addAll(List.of("Base", "Extension"));
+        when(platform.failure.hasFailed()).thenReturn(true);
+        when(platform.failure.getFailure()).thenReturn("restart failed before STOPPED");
+        return platform;
+    }
+
+    @Test public void aRestartSeenBeforeAProjectsOwnCleanIsNoEvidenceForIt()
+    {
+        Platform platform = twoTargetsWithAFailedRestart();
+        // The restart of Base stops and starts Extension too - before Extension's own CLEAN_BUILD begins. The
+        // restart Extension's clean asks for then fails before STOPPED, so Extension stays in the old context.
+        platform.onClean.put("Base", () -> {
+            platform.restartSeen.get("Base").set(true);
+            platform.restartSeen.get("Extension").set(true);
+        });
+        JsonObject result = platform.run();
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("lifecycleRestart", result.get("phase").getAsString());
+        assertEquals("[\"Extension\"]", result.getAsJsonArray("notRestarted").toString());
+        assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+        assertFalse(platform.recovery);
+    }
+
+    @Test public void aRestartSeenAfterAProjectsOwnCleanBeganStillConfirmsIt()
+    {
+        Platform platform = twoTargetsWithAFailedRestart();
+        platform.onClean.put("Base", () -> platform.restartSeen.get("Base").set(true));
+        platform.onClean.put("Extension", () -> platform.restartSeen.get("Extension").set(true));
+        JsonObject result = platform.run();
+        assertTrue(result.toString(), result.get("success").getAsBoolean());
+        assertTrue(result.has("restartFailure"));
+    }
+
+    @Test public void aDependentsRestartCountsOnlyFromTheCleanOfItsOwnTarget()
+    {
+        Platform platform = new Platform("First", "Second", "Dependent");
+        platform.targets.addAll(List.of("First", "Second"));
+        platform.registeredDependents.put("Second", List.of("Dependent"));
+        when(platform.failure.hasFailed()).thenReturn(true);
+        // Dependent restarts while First is cleaned; the restart Second's clean owes it never happens.
+        platform.onClean.put("First", () -> {
+            platform.restartSeen.get("First").set(true);
+            platform.restartSeen.get("Dependent").set(true);
+        });
+        platform.onClean.put("Second", () -> platform.restartSeen.get("Second").set(true));
+        JsonObject result = platform.run();
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("[\"Dependent\"]", result.getAsJsonArray("notRestarted").toString());
+    }
+
+    private static Platform withALateDependent()
+    {
+        Platform platform = new Platform("Target", "Late");
+        platform.targets.add("Target");
+        platform.dependentsNow.add("Late"); // EDT registers it as a dependent during CLEAN_BUILD.
+        return platform;
+    }
+
+    @Test public void aDependentRegisteredDuringTheCleanIsConfirmedLikeAnyOther()
+    {
+        Platform platform = withALateDependent();
+        JsonObject result = platform.run();
+        assertTrue(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("its derived data is awaited too", List.of("Target", "Late"), platform.derivedAsked);
+        verify(platform.waiters.get("Late"), timeout(1_000)).cleanup();
+        verify(platform.waiters.get("Target"), timeout(1_000)).cleanup();
+    }
+
+    @Test public void aStoppedLateDependentFailsTheVerdictAndIsNotRecovered()
+    {
+        Platform platform = withALateDependent();
+        platform.started.put("Late", false);
+        when(platform.failure.hasFailed()).thenReturn(true);
+        when(platform.failure.getFailure()).thenReturn("restart failed");
+        platform.onClean.put("Target", () -> platform.restartSeen.get("Target").set(true));
+        JsonObject result = platform.run();
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("lifecycleRestart", result.get("phase").getAsString());
+        assertEquals("[\"Late\"]", result.getAsJsonArray("notRestarted").toString());
+        assertFalse("nothing ties its stopped context to this clean", platform.recovery);
+    }
+
+    @Test public void pendingDerivedDataOfALateDependentFailsTheVerdict()
+    {
+        Platform platform = withALateDependent();
+        platform.derived.put("Late", DerivedDataState.PENDING);
+        JsonObject result = platform.run();
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("derivedData", result.get("phase").getAsString());
+        assertEquals("PENDING", result.getAsJsonObject("derivedData").get("Late").getAsString());
+        assertEquals("[\"Late (PENDING)\"]", result.getAsJsonArray("dependentsStillBuilding").toString());
+    }
+
+    @Test public void aLateDependentWithoutAListenerIsNeverConfirmed()
+    {
+        Platform platform = withALateDependent();
+        platform.withoutListener.add("Late");
+        JsonObject result = platform.run();
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("[\"Late\"]", result.getAsJsonArray("notRestarted").toString());
+        assertTrue(result.get("error").getAsString().contains("No lifecycle listener could be registered for [Late]"));
+    }
+
+    @Test public void aReadingThatOutlivesTheCallRegistersNoListener()
+    {
+        Platform platform = new Platform("Target", "Late");
+        RestartScope scope = new RestartScope();
+        scope.cleanup();
+        scope.join(List.of(platform.projects.get("Late")), project -> {
+            throw new AssertionError("a closed scope must not register a listener");
+        });
+        assertTrue(scope.all().isEmpty());
+    }
+
+    @Test public void aCallThatEndsBeforeAnyCleanBuildSaysNothingRanInTheOwnersWords()
+    {
+        Platform platform = new Platform("Target");
+        platform.targets.add("Target");
+        platform.watchFails = true;
+        JsonObject result = platform.run();
+        assertFalse(platform.cleaned);
+        assertFalse(result.get("success").getAsBoolean());
+        assertFalse(result.has("mutationOutcomeUnknown"));
+        assertEquals(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, "the clean build",
+            "the job manager is unavailable") + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE
+            + " Wait for EDT to finish first, or restart EDT if it stays stuck.", result.get("error").getAsString());
+    }
+
+    @Test public void anUnconfirmedRestartSaysTheOutcomeIsUnknownInTheOwnersWordsAndForbidsARepeat()
+    {
+        Platform platform = new Platform("Target");
+        platform.targets.add("Target");
+        platform.started.put("Target", false);
+        JsonObject result = platform.run();
+        String error = result.get("error").getAsString();
+        assertTrue(error, error.contains(". " + McpConstants.OUTCOME_UNKNOWN + " "));
+        assertTrue(error,
+            error.contains("Do not repeat clean; wait for EDT to finish or restart EDT if it stays stuck."));
+        assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+    }
+}

@@ -117,4 +117,41 @@ public class LifecycleWaiterRestartFailureTest
         }
         verify(services).removeListener(listener);
     }
+
+    @Test
+    public void testRearmForgetsARestartSeenBeforeTheOperationBegan()
+    {
+        IServicesOrchestrator services = mock(IServicesOrchestrator.class);
+        ProjectRestartWaiter waiter = new ProjectRestartWaiter(services, "Target");
+        ArgumentCaptor<IServiceContextLifecycleListener> capture =
+            ArgumentCaptor.forClass(IServiceContextLifecycleListener.class);
+        verify(services).addListener(capture.capture());
+        IDtProject target = mock(IDtProject.class);
+        when(target.getName()).thenReturn("Target");
+        IServiceContextLifecycleListener listener = capture.getValue();
+        try
+        {
+            // The restart of another project's clean stops and starts this one before its own clean.
+            listener.contextStateChanged(new ProjectContext(target), ServiceState.STOPPED);
+            listener.contextStateChanged(new ProjectContext(target), ServiceState.STARTED);
+            assertTrue(waiter.restartObserved());
+            long events = waiter.lifecycleEvents();
+
+            waiter.rearm();
+            assertFalse("a restart from before the operation is no evidence for it", waiter.restartObserved());
+            assertEquals("the generation counter is not reset", events, waiter.lifecycleEvents());
+            listener.contextStateChanged(new ProjectContext(target), ServiceState.STARTED);
+            assertFalse("STARTED needs a STOPPED seen after the rearm", waiter.restartObserved());
+            assertFalse("the waits take the new latches",
+                waiter.awaitUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(20), null));
+            listener.contextStateChanged(new ProjectContext(target), ServiceState.STOPPED);
+            listener.contextStateChanged(new ProjectContext(target), ServiceState.STARTED);
+            assertTrue(waiter.restartObserved());
+            assertTrue(waiter.awaitUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(20), null));
+        }
+        finally
+        {
+            waiter.cleanup();
+        }
+    }
 }

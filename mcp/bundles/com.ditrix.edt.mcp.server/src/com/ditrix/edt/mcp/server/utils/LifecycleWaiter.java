@@ -399,8 +399,11 @@ public final class LifecycleWaiter
     {
         private final IServicesOrchestrator orchestrator;
         private final String projectName;
-        private final CountDownLatch stoppedLatch = new CountDownLatch(1);
-        private final CountDownLatch startedLatch = new CountDownLatch(1);
+        /** Replaced by {@link #rearm()}: a wait takes the latch that is current when it begins. */
+        private volatile CountDownLatch stoppedLatch = new CountDownLatch(1);
+        private volatile CountDownLatch startedLatch = new CountDownLatch(1);
+        /** Whether STOPPED was seen since the registration or the last {@link #rearm()}; guarded by this. */
+        private boolean seenStopped;
         private final IServiceContextLifecycleListener listener;
         private final long registrationTime;
         /** Every lifecycle event of the project seen since the listener was registered. */
@@ -416,8 +419,6 @@ public final class LifecycleWaiter
             
             this.listener = new IServiceContextLifecycleListener()
             {
-                private volatile boolean seenStopped = false;
-                
                 @Override
                 public void contextStateChanged(ILifecycleContext context, ServiceState state)
                 {
@@ -430,16 +431,7 @@ public final class LifecycleWaiter
                         {
                             Activator.logInfo("Lifecycle event for " + projectName + ": " + state); //$NON-NLS-1$ //$NON-NLS-2$
                             lifecycleEvents.incrementAndGet();
-                            
-                            if (state == ServiceState.STOPPED)
-                            {
-                                seenStopped = true;
-                                stoppedLatch.countDown();
-                            }
-                            else if (state == ServiceState.STARTED && seenStopped)
-                            {
-                                startedLatch.countDown();
-                            }
+                            recordState(state);
                         }
                     }
                 }
@@ -450,6 +442,33 @@ public final class LifecycleWaiter
             Activator.logInfo("Lifecycle listener registered for: " + projectName); //$NON-NLS-1$
         }
         
+        private synchronized void recordState(ServiceState state)
+        {
+            if (state == ServiceState.STOPPED)
+            {
+                seenStopped = true;
+                stoppedLatch.countDown();
+            }
+            else if (state == ServiceState.STARTED && seenStopped)
+            {
+                startedLatch.countDown();
+            }
+        }
+
+        /**
+         * Forgets every STOPPED and STARTED seen so far: from now on {@link #restartObserved()} and the waits answer
+         * only for a restart that BEGINS after this call. For a caller whose listener was registered before an
+         * earlier operation that can restart the same project (a clean of its base): a restart latched then is no
+         * evidence for the operation that starts now. {@link #lifecycleEvents()} is not reset. Call it before the
+         * operation and before any wait; a wait already running keeps the latch it began with.
+         */
+        public synchronized void rearm()
+        {
+            seenStopped = false;
+            stoppedLatch = new CountDownLatch(1);
+            startedLatch = new CountDownLatch(1);
+        }
+
         /**
          * Waits for the project restart to complete.
          * Call this AFTER triggering the operation that causes the restart.
@@ -529,7 +548,7 @@ public final class LifecycleWaiter
             return lifecycleEvents.get();
         }
 
-        /** Whether this listener observed STOPPED followed by STARTED after registration. */
+        /** Whether STOPPED followed by STARTED was observed after registration or the last {@link #rearm()}. */
         public boolean restartObserved()
         {
             return startedLatch.getCount() == 0;
