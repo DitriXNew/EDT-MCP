@@ -244,11 +244,19 @@ def test_nonexistent_project_with_full_mode_errors_clearly():
 
 @e2e_test(tool="revalidate_objects", kind="action")
 def test_invalid_wait_seconds_refused_without_work():
-    for bad in (-1, 46, 0.5, 2147483648, "bad", None, True):
+    # Out-of-range integers reach the tool, which names the range and the recovery.
+    for bad in (-1, 46):
         r = call("revalidate_objects", {"projectName": PROJECT, "waitSeconds": bad})
-        err = assert_error(r, "invalid waitSeconds")
+        err = assert_error(r, "out-of-range waitSeconds")
         assert_error_quality(err, names=["waitSeconds", "0 to 45"], suggests=["Pass 0", "omit"],
                              ctx="invalid wait names the range and recovery")
+        assert not (r.structured or {}).get("jobId"), r.structured
+    # Values of the wrong type are refused earlier by the shared inputSchema validator, which names the
+    # parameter and says nothing ran; either refusal must name the parameter and start no job.
+    for bad in (0.5, 2147483648, "bad", None, True):
+        r = call("revalidate_objects", {"projectName": PROJECT, "waitSeconds": bad})
+        err = assert_error(r, "wrongly typed waitSeconds")
+        assert_error_quality(err, names=["waitSeconds"], ctx="wrongly typed wait names the parameter")
         assert not (r.structured or {}).get("jobId"), r.structured
     assert_no_diff("invalid waits cannot refresh or validate")
 
