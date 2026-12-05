@@ -204,4 +204,135 @@ public class RestartJobFailureSignalTest
             release.countDown();
         }
     }
+
+    /** A scoped signal over a mocked job manager whose jobs restart exactly the projects given per job. */
+    private static final class Scoped implements AutoCloseable
+    {
+        final IJobManager manager = mock(IJobManager.class);
+        final java.util.Map<Job, java.util.Collection<String>> reach = new java.util.HashMap<>();
+        final java.util.Set<String> scope = new java.util.LinkedHashSet<>();
+        final RestartJobFailureSignal signal;
+        final IJobChangeListener listener;
+
+        Scoped(String... names)
+        {
+            scope.addAll(java.util.List.of(names));
+            signal = new RestartJobFailureSignal(manager, reach::containsKey, reach::get, () -> scope);
+            ArgumentCaptor<IJobChangeListener> captured = ArgumentCaptor.forClass(IJobChangeListener.class);
+            verify(manager).addJobChangeListener(captured.capture());
+            listener = captured.getValue();
+            when(manager.find(null)).thenAnswer(call -> reach.keySet().toArray(new Job[0]));
+        }
+
+        /** A sleeping restart job of the given projects; {@code null} names = its projects cannot be read. */
+        Job restart(String... names)
+        {
+            Job job = job(Status.OK_STATUS);
+            job.setSystem(true);
+            job.schedule(600_000); // Job.getState() is final: a real delayed job is the SLEEPING one.
+            reach.put(job, names == null ? null : java.util.List.of(names));
+            return job;
+        }
+
+        void fail(Job job, String message)
+        {
+            job.cancel();
+            IJobChangeEvent event = mock(IJobChangeEvent.class);
+            when(event.getJob()).thenReturn(job);
+            when(event.getResult()).thenReturn(new Status(IStatus.ERROR, "test", message));
+            listener.done(event);
+        }
+
+        @Override
+        public void close()
+        {
+            reach.keySet().forEach(Job::cancel);
+        }
+    }
+
+    @Test
+    public void testARestartJobOutsideTheScopeIsNeitherPendingNorAFailure()
+    {
+        try (Scoped scoped = new Scoped("Target", "Dependent", "Base"))
+        {
+            Job unrelated = scoped.restart("Elsewhere", "ElsewhereExtension");
+            assertEquals(Job.SLEEPING, unrelated.getState());
+            assertFalse("another project's delayed restart does not make this scope pending",
+                scoped.signal.hasPendingRestartJobs());
+            scoped.fail(unrelated, "unrelated failure");
+            assertFalse("another project's failed restart proves nothing about this scope",
+                scoped.signal.hasFailed());
+            assertNull(scoped.signal.getFailure());
+            assertEquals(IStatus.OK, scoped.signal.getSeverity());
+        }
+    }
+
+    @Test
+    public void testARestartJobOfATargetADependentOrABaseCounts()
+    {
+        for (String member : java.util.List.of("Target", "Dependent", "Base"))
+        {
+            try (Scoped scoped = new Scoped("Target", "Dependent", "Base"))
+            {
+                Job related = scoped.restart("Elsewhere", member);
+                assertTrue(member, scoped.signal.hasPendingRestartJobs());
+                scoped.fail(related, "failed for " + member);
+                assertFalse(scoped.signal.hasPendingRestartJobs());
+                assertEquals("failed for " + member, scoped.signal.getFailure());
+            }
+        }
+    }
+
+    @Test
+    public void testAFailureRecordedBeforeTheScopeGrewCountsOnceItsProjectJoins()
+    {
+        try (Scoped scoped = new Scoped("Target"))
+        {
+            Job pending = scoped.restart("NewBase");
+            scoped.fail(scoped.restart("Elsewhere"), "unrelated failure");
+            scoped.fail(scoped.restart("NewBase"), "the new base failed to restart");
+            assertFalse(scoped.signal.hasFailed());
+            assertFalse(scoped.signal.hasPendingRestartJobs());
+            scoped.scope.add("NewBase"); // CLEAN_BUILD imported the target under another base.
+            assertTrue("the scope is asked when the signal is read, not when the job ended",
+                scoped.signal.hasFailed());
+            assertEquals("the new base failed to restart", scoped.signal.getFailure());
+            assertTrue(scoped.signal.hasPendingRestartJobs());
+            assertEquals(Job.SLEEPING, pending.getState());
+        }
+    }
+
+    @Test
+    public void testWhatCannotBeReadCountsForAScopedSignal()
+    {
+        try (Scoped unreadableJob = new Scoped("Target"))
+        {
+            Job job = unreadableJob.restart((String[])null);
+            assertTrue(unreadableJob.signal.hasPendingRestartJobs());
+            unreadableJob.fail(job, "unreadable job failed");
+            assertEquals("unreadable job failed", unreadableJob.signal.getFailure());
+        }
+        try (Scoped elsewhere = new Scoped("Target"))
+        {
+            elsewhere.restart("Elsewhere");
+            assertFalse(elsewhere.signal.hasPendingRestartJobs());
+            RestartJobFailureSignal unreadableScope = new RestartJobFailureSignal(elsewhere.manager,
+                elsewhere.reach::containsKey, elsewhere.reach::get,
+                () -> { throw new IllegalStateException("scope unavailable"); });
+            assertTrue(unreadableScope.hasPendingRestartJobs());
+        }
+    }
+
+    @Test
+    public void testTheReachOfARestartJobIsItsProjectsAndTheirDependents()
+    {
+        IDtProject base = dtProject("Base"), other = dtProject("Other");
+        Job job = job(Status.OK_STATUS);
+        assertEquals(java.util.List.of("Base", "Extension", "Other"), java.util.List.copyOf(
+            RestartJobFailureSignal.reach(job, any -> java.util.List.of(base, other),
+                root -> root == base ? java.util.List.of("Extension") : java.util.List.of())));
+        assertNull("unreadable roots", RestartJobFailureSignal.reach(job, any -> null, root -> java.util.List.of()));
+        assertNull("unreadable dependents",
+            RestartJobFailureSignal.reach(job, any -> java.util.List.of(base), root -> null));
+    }
 }

@@ -63,10 +63,10 @@ public class CleanProjectToolDependentSettleTest
         {
             return project == target ? List.of(extension, external) : List.of();
         }
-        @Override ProjectRestartWaiter prepare(IDtProject project) { return null; }
+        @Override ProjectRestartWaiter prepare(IDtProject project) { return mock(ProjectRestartWaiter.class); }
         @Override long restartQuietMs() { return 1; }
 
-        @Override RestartJobFailureSignal watchFailures() { return failure; }
+        @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }
         @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
         @Override Boolean contextStarted(ProjectCleanInfo info) { return started.getOrDefault(info.dtProject, true); }
         @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)

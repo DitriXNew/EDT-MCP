@@ -10,15 +10,17 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
@@ -34,11 +36,23 @@ import com.ditrix.edt.mcp.server.Activator;
 /** Observes the first non-OK EDT restart completion while a clean is in flight. */
 public class RestartJobFailureSignal implements AutoCloseable
 {
-    private final AtomicReference<IStatus> failure = new AtomicReference<>();
+    /** Past this many recorded completions a failure is kept without its reach, which always counts. */
+    private static final int MAX_SCOPED_FAILURES = 256;
+
+    /** A non-OK completion and the projects its job restarted; a null reach is unreadable and always counts. */
+    private record Failure(IStatus status, Collection<String> reach)
+    {
+    }
+
+    private final List<Failure> failures = new CopyOnWriteArrayList<>();
     private final CountDownLatch failed = new CountDownLatch(1);
     private final AtomicBoolean closed = new AtomicBoolean();
     private final IJobManager manager;
     private final Predicate<Job> isRestartJob;
+    /** Null for a signal whose job predicate alone decides; otherwise the projects a job restarts. */
+    private final Function<Job, Collection<String>> reach;
+    /** Null for a signal whose job predicate alone decides; otherwise the caller's live project scope. */
+    private final Supplier<Collection<String>> scope;
     private final JobChangeAdapter listener;
 
     public RestartJobFailureSignal()
@@ -69,6 +83,53 @@ public class RestartJobFailureSignal implements AutoCloseable
         Collection<String> related = bases == null ? List.of() : List.copyOf(bases);
         return new RestartJobFailureSignal(Job.getJobManager(), job -> restarts(job, projectName, related,
             RestartJobFailureSignal::restartJobRoots, RestartJobFailureSignal::dependentsOf));
+    }
+
+    /**
+     * A signal over the restart jobs that reach a LIVE set of projects: {@code scope} is asked again every time
+     * the signal is read, never when a job ends. Every non-OK restart completion is kept together with the
+     * projects its job restarted ({@link #reach}), so a job that ended before the caller learnt that one of its
+     * projects belongs to the scope (a base that changed while the caller was working) still counts afterwards,
+     * and a job that reaches none of the scope's projects never does - neither as pending nor as failed.
+     *
+     * <p>A job whose reach cannot be read, or a scope that cannot be asked, counts (the safe side).
+     *
+     * @param scope the names of the caller's projects right now: its targets, their dependents and their bases
+     */
+    public static RestartJobFailureSignal forScope(Supplier<Collection<String>> scope)
+    {
+        return new RestartJobFailureSignal(Job.getJobManager(), RestartJobFailureSignal::isRestartJob,
+            job -> reach(job, RestartJobFailureSignal::restartJobRoots, RestartJobFailureSignal::dependentsOf),
+            scope);
+    }
+
+    /**
+     * The names of the projects {@code job} restarts: the ones it lists and the ones registered as depending on
+     * them ({@code WorkspaceOrchestrator.cleanRestartProjects} restarts those along); null when unreadable.
+     *
+     * @param rootsOf the projects the job lists; null = unreadable
+     * @param dependentsOf the names of the projects EDT restarts together with a listed one; null = unreadable
+     */
+    static Collection<String> reach(Job job, Function<Job, Collection<IDtProject>> rootsOf,
+        Function<IDtProject, Collection<String>> dependentsOf)
+    {
+        Collection<IDtProject> roots = rootsOf.apply(job);
+        if (roots == null)
+        {
+            return null;
+        }
+        Set<String> names = new LinkedHashSet<>();
+        for (IDtProject root : roots)
+        {
+            Collection<String> dependents = root == null ? null : dependentsOf.apply(root);
+            if (dependents == null)
+            {
+                return null;
+            }
+            names.add(root.getName());
+            names.addAll(dependents);
+        }
+        return names;
     }
 
     /**
@@ -167,25 +228,103 @@ public class RestartJobFailureSignal implements AutoCloseable
     /** Injectable classification avoids localized job names and permits real headless marker jobs. */
     public RestartJobFailureSignal(IJobManager manager, Predicate<Job> isRestartJob)
     {
+        this(manager, isRestartJob, null, null);
+    }
+
+    /**
+     * {@link #forScope} with its collaborators given; package-visible for tests.
+     *
+     * @param reach the names of the projects a restart job restarts (null result = unreadable); null when the
+     *     job predicate alone decides
+     * @param scope the caller's live project names; null when the job predicate alone decides
+     */
+    RestartJobFailureSignal(IJobManager manager, Predicate<Job> isRestartJob,
+        Function<Job, Collection<String>> reach, Supplier<Collection<String>> scope)
+    {
         this.manager = manager;
         this.isRestartJob = isRestartJob;
+        this.reach = reach;
+        this.scope = scope;
         listener = new JobChangeAdapter()
         {
             @Override
             public void done(IJobChangeEvent event)
             {
                 IStatus result = event.getResult();
-                if (isRestartJob.test(event.getJob()) && result != null && !result.isOK()
-                    && failure.compareAndSet(null, result))
+                if (result != null && !result.isOK() && isRestartJob.test(event.getJob()))
                 {
-                    failed.countDown();
-                    String outcome = result.getSeverity() == IStatus.CANCEL ? "was cancelled" //$NON-NLS-1$
-                        : result.getSeverity() == IStatus.ERROR ? "failed" : "did not complete"; //$NON-NLS-1$ //$NON-NLS-2$
-                    Activator.logWarning("EDT project services restart " + outcome + ": " + getFailure()); //$NON-NLS-1$ //$NON-NLS-2$
+                    record(event.getJob(), result);
                 }
             }
         };
         manager.addJobChangeListener(listener);
+    }
+
+    private void record(Job job, IStatus result)
+    {
+        if (scope == null && !failures.isEmpty())
+        {
+            return; // Unscoped: the first failure is the answer and nothing can make a later one count instead.
+        }
+        Failure recorded = new Failure(result,
+            failures.size() >= MAX_SCOPED_FAILURES ? null : reachOf(job));
+        failures.add(recorded);
+        if (relevant(recorded.reach()))
+        {
+            failed.countDown();
+            String outcome = result.getSeverity() == IStatus.CANCEL ? "was cancelled" //$NON-NLS-1$
+                : result.getSeverity() == IStatus.ERROR ? "failed" : "did not complete"; //$NON-NLS-1$ //$NON-NLS-2$
+            Activator.logWarning("EDT project services restart " + outcome //$NON-NLS-1$
+                + ": " + describe(result)); //$NON-NLS-1$
+        }
+    }
+
+    /** The projects {@code job} restarts; null (always relevant) when unscoped or unreadable. */
+    private Collection<String> reachOf(Job job)
+    {
+        if (reach == null)
+        {
+            return null;
+        }
+        try
+        {
+            return reach.apply(job);
+        }
+        catch (RuntimeException e)
+        {
+            return null;
+        }
+    }
+
+    /** Whether a job with this reach concerns the scope as it is NOW; what cannot be decided counts. */
+    private boolean relevant(Collection<String> jobReach)
+    {
+        if (scope == null || jobReach == null)
+        {
+            return true;
+        }
+        try
+        {
+            Collection<String> names = scope.get();
+            return names == null || !Collections.disjoint(jobReach, names);
+        }
+        catch (RuntimeException e)
+        {
+            return true;
+        }
+    }
+
+    /** The first recorded non-OK completion that concerns the scope as it is now, or null. */
+    private IStatus current()
+    {
+        for (Failure recorded : failures)
+        {
+            if (relevant(recorded.reach()))
+            {
+                return recorded.status();
+            }
+        }
+        return null;
     }
 
     static boolean isRestartJob(Job job)
@@ -195,26 +334,26 @@ public class RestartJobFailureSignal implements AutoCloseable
 
     public boolean hasFailed()
     {
-        return failure.get() != null;
+        return current() != null;
     }
 
     public String getFailure()
     {
-        IStatus status = failure.get();
+        IStatus status = current();
         return status == null ? null : describe(status);
     }
 
     /** Severity and text belong to the same first non-OK completion, including cancellation. */
     public int getSeverity()
     {
-        IStatus status = failure.get();
+        IStatus status = current();
         return status == null ? IStatus.OK : status.getSeverity();
     }
 
     /** Uses exactly the classification used by the failure listener, including restart subclasses. */
     public boolean hasPendingRestartJobs()
     {
-        return hasPendingRestartJobs(manager, isRestartJob);
+        return hasPendingRestartJobs(manager, job -> isRestartJob.test(job) && relevant(reachOf(job)));
     }
 
     /**
@@ -239,6 +378,10 @@ public class RestartJobFailureSignal implements AutoCloseable
         return false;
     }
 
+    /**
+     * Waits for a non-OK completion that concerned the scope when it was recorded. A scoped signal can come to
+     * count an earlier completion later, as its scope grows: read {@link #hasFailed()} for the current answer.
+     */
     public boolean await(long timeoutMs) throws InterruptedException
     {
         return failed.await(Math.max(0L, timeoutMs), TimeUnit.MILLISECONDS);

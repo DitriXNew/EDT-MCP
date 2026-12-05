@@ -85,7 +85,7 @@ public class CleanProjectToolBoundedProbesTest
             doAnswer(call -> { cleaned.countDown(); return null; }).when(failure).close();
             RestartSupport support = new RestartSupport(manager, workspace, bootstrap)
             {
-                @Override RestartJobFailureSignal watchFailures()
+                @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope)
                 {
                     if (blocked.equals("watch")) { wedge.run(); }
                     return failure;
@@ -166,9 +166,10 @@ public class CleanProjectToolBoundedProbesTest
         };
         RestartScope scope = new RestartScope();
         scope.targets.add(new CleanProjectTool.RestartProject(new ProjectCleanInfo(null, null, "Target"), null));
-        assertTrue(support.awaitRestarts(scope, mock(RestartJobFailureSignal.class), 500));
+        scope.failure = mock(RestartJobFailureSignal.class);
+        assertTrue(support.awaitRestarts(scope, 500));
         assertTrue("an idle gap before a second request is not completion", probes.get() >= 5);
         assertFalse("a short budget cannot replace the quiet window",
-            support.awaitRestarts(scope, mock(RestartJobFailureSignal.class), 5));
+            support.awaitRestarts(scope, 5));
     }
 }

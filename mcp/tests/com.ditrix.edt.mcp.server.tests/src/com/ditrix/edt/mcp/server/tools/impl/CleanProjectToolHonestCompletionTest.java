@@ -63,6 +63,7 @@ public class CleanProjectToolHonestCompletionTest
         Boolean queued = false;
         Runnable onWait = () -> {};
         Runnable onDerived = () -> {};
+        Runnable onStartedRead = () -> {};
         boolean missingWaiter;
         boolean recovery;
         long now;
@@ -87,17 +88,17 @@ public class CleanProjectToolHonestCompletionTest
         {
             return missingWaiter ? null : project == target.dtProject ? targetWaiter : siblingWaiter;
         }
-        @Override RestartJobFailureSignal watchFailures() { return failure; }
+        @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }
         @Override Boolean contextStarted(ProjectCleanInfo project)
         {
+            onStartedRead.run();
             return project.dtProject == target.dtProject ? started : siblingStarted;
         }
         @Override Boolean restartQueued(ProjectCleanInfo project) { return queued; }
-        @Override boolean awaitRestarts(CleanProjectTool.RestartScope scope,
-            RestartJobFailureSignal signal, long timeoutMs)
+        @Override boolean awaitRestarts(CleanProjectTool.RestartScope scope, long timeoutMs)
         {
             allowances.add(timeoutMs);
-            return !Boolean.TRUE.equals(queued) && !signal.hasPendingRestartJobs();
+            return !Boolean.TRUE.equals(queued) && !scope.failure.hasPendingRestartJobs();
         }
         @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
         {
@@ -225,11 +226,49 @@ public class CleanProjectToolHonestCompletionTest
         assertEquals("UNOBSERVABLE", result.getAsJsonObject("derivedData").get("Target").getAsString());
     }
 
-    @Test public void missingWaiterCanUseConfirmedCurrentState()
+    @Test public void aStartedContextWithoutALifecycleListenerIsNeverConfirmed()
+    {
+        // No listener = no context generation: STARTED + idle + COMPUTED may all belong to the context from
+        // before the clean, or straddle a restart nobody saw. That is unknown, not success.
+        Platform platform = new Platform();
+        platform.missingWaiter = true;
+        JsonObject result = platform.run();
+        incomplete(result, "Target");
+        assertEquals("unknown", result.getAsJsonArray("restartStates").get(0).getAsJsonObject()
+            .get("contextStarted").getAsString());
+        assertEquals("unavailable", result.getAsJsonObject("lifecycleWaits").get("Target").getAsString());
+        assertFalse("derived data is not consulted for an unconfirmed context", result.has("derivedData"));
+        assertFalse(platform.recovery);
+    }
+
+    @Test public void aStoppedContextWithoutALifecycleListenerIsStillReportedAsStopped()
     {
         Platform platform = new Platform();
         platform.missingWaiter = true;
-        assertTrue(platform.run().get("success").getAsBoolean());
+        platform.started = false;
+        JsonObject result = platform.run();
+        incomplete(result, "Target");
+        assertFalse(result.getAsJsonArray("restartStates").get(0).getAsJsonObject()
+            .get("contextStarted").getAsBoolean());
+    }
+
+    @Test public void derivedDataCountsOnlyForTheGenerationTheFinalSnapshotConfirmed()
+    {
+        // The restart completes between the pre-DD snapshot and the DD wait: every later reading is stable and
+        // started, yet COMPUTED was read for a generation the pre-DD snapshot did not confirm.
+        Platform platform = new Platform();
+        AtomicLong generation = new AtomicLong();
+        when(platform.siblingWaiter.lifecycleEvents()).thenAnswer(call -> generation.get());
+        AtomicLong waits = new AtomicLong();
+        platform.onDerived = () -> generation.set(waits.incrementAndGet() == 2 ? 2 : generation.get());
+        JsonObject result = platform.run();
+        assertFalse(result.get("success").getAsBoolean());
+        assertEquals("derivedData", result.get("phase").getAsString());
+        assertEquals("UNOBSERVABLE", result.getAsJsonObject("derivedData").get("Sibling").getAsString());
+        assertEquals("Sibling (UNOBSERVABLE)",
+            result.getAsJsonArray("dependentsStillBuilding").get(0).getAsString());
+        assertEquals("[]", result.getAsJsonArray("notRestarted").toString());
+        assertTrue(result.get("restartJobsFinished").getAsBoolean());
     }
 
     @Test public void unavailableStartedServiceIsUnknown()
@@ -258,8 +297,13 @@ public class CleanProjectToolHonestCompletionTest
     @Test public void lifecycleGenerationChangingInsideSnapshotIsUnknown()
     {
         Platform platform = new Platform();
-        when(platform.targetWaiter.lifecycleEvents()).thenReturn(0L, 0L, 1L);
-        incomplete(platform.run(), "Target");
+        AtomicLong generation = new AtomicLong();
+        when(platform.targetWaiter.lifecycleEvents()).thenAnswer(call -> generation.get());
+        platform.onStartedRead = generation::incrementAndGet;
+        JsonObject result = platform.run();
+        incomplete(result, "Target");
+        assertEquals("unknown", result.getAsJsonArray("restartStates").get(0).getAsJsonObject()
+            .get("contextStarted").getAsString());
     }
 
     @Test public void interruptedWaitIsAnErrorAndPreservesInterruption()
@@ -292,6 +336,11 @@ public class CleanProjectToolHonestCompletionTest
         assertEquals(1, result.get("projectsCleaned").getAsInt());
         assertEquals("[\"Target\"]", result.getAsJsonArray("projects").toString());
         assertFalse(platform.recovery);
+        // Everything established before the exception is still reported.
+        assertTrue(result.get("restartJobsFinished").getAsBoolean());
+        assertTrue(result.has("lifecycleWaits"));
+        assertEquals("[]", result.getAsJsonArray("notRestarted").toString());
+        assertFalse(result.has("phase"));
     }
 
     @Test public void lifecycleJobsAndDerivedDataShareOneBudget()
@@ -398,8 +447,7 @@ public class CleanProjectToolHonestCompletionTest
     {
         Platform platform = new Platform()
         {
-            @Override boolean awaitRestarts(CleanProjectTool.RestartScope scope,
-                RestartJobFailureSignal signal, long timeoutMs)
+            @Override boolean awaitRestarts(CleanProjectTool.RestartScope scope, long timeoutMs)
             {
                 return false;
             }

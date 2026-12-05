@@ -85,6 +85,7 @@ public class CleanProjectToolRestartScopeTest
         final List<String> derived = new ArrayList<>();
         final List<String> recoveryFailures = new ArrayList<>();
         Runnable onDerived = () -> {};
+        final Map<String, DerivedDataState> derivedStates = new LinkedHashMap<>();
         boolean recover;
 
         Platform()
@@ -109,7 +110,7 @@ public class CleanProjectToolRestartScopeTest
 
         @Override long restartQuietMs() { return 1; }
 
-        @Override RestartJobFailureSignal watchFailures()
+        @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope)
         {
             events.add("watch");
             return failure;
@@ -147,7 +148,7 @@ public class CleanProjectToolRestartScopeTest
         {
             derived.add(project.getName());
             onDerived.run();
-            return DerivedDataState.COMPUTED;
+            return derivedStates.getOrDefault(project.getName(), DerivedDataState.COMPUTED);
         }
 
         void cleanedUp()
@@ -285,8 +286,57 @@ public class CleanProjectToolRestartScopeTest
         when(platform.failure.hasFailed()).thenReturn(true);
         JsonObject result = run(collection(project("Target")), platform);
         assertTrue(result.get("success").getAsBoolean());
-        assertEquals("Clean and revalidation completed.", result.get("message").getAsString());
-        assertFalse(result.has("restartFailure"));
+        assertTrue(result.get("message").getAsString(), result.get("message").getAsString().startsWith(
+            "Clean and revalidation completed. Project services restart reported: INITIALIZATION: Broken"));
+        assertTrue(result.get("message").getAsString().endsWith("Every context was confirmed restarted afterwards."));
+        assertTrue("a known restart failure is reported on every way out", result.has("restartFailure"));
+        assertFalse("nothing was recovered by this call", result.has("recovered"));
+        platform.cleanedUp();
+    }
+
+    @Test
+    public void testRecoveryFactsSurviveADerivedDataFailureAfterRecovery()
+    {
+        for (DerivedDataState unsettled : List.of(DerivedDataState.PENDING, DerivedDataState.UNOBSERVABLE))
+        {
+            Platform platform = new Platform();
+            IDtProject target = project("Target"), sibling = project("Sibling");
+            platform.dependents.put(target, List.of(sibling));
+            platform.started.put(sibling, false);
+            platform.recover = true;
+            platform.derivedStates.put("Sibling", unsettled);
+            when(platform.failure.hasFailed()).thenReturn(true);
+            JsonObject result = run(collection(target), platform);
+            assertFalse(result.get("success").getAsBoolean());
+            assertEquals("derivedData", result.get("phase").getAsString());
+            assertEquals(List.of("Sibling"), platform.recoveryRequests);
+            assertEquals("the caller must learn that this call started the project",
+                "[\"Sibling\"]", result.getAsJsonArray("recovered").toString());
+            assertTrue("and why", result.get("restartFailure").getAsString().startsWith("INITIALIZATION: Broken"));
+            assertEquals(unsettled.name(), result.getAsJsonObject("derivedData").get("Sibling").getAsString());
+            assertTrue(result.get("cleanBuildCompleted").getAsBoolean());
+            assertTrue(result.get("restartJobsFinished").getAsBoolean());
+            assertEquals("[]", result.getAsJsonArray("notRestarted").toString());
+            platform.cleanedUp();
+        }
+    }
+
+    @Test
+    public void testRecoveryFactsSurviveAnExceptionAfterRecovery()
+    {
+        Platform platform = new Platform();
+        IDtProject target = project("Target"), sibling = project("Sibling");
+        platform.dependents.put(target, List.of(sibling));
+        platform.started.put(sibling, false);
+        platform.recover = true;
+        platform.onDerived = () -> { throw new IllegalStateException("DD service failed"); };
+        when(platform.failure.hasFailed()).thenReturn(true);
+        JsonObject result = run(collection(target), platform);
+        assertFalse(result.get("success").getAsBoolean());
+        assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+        assertEquals("[\"Sibling\"]", result.getAsJsonArray("recovered").toString());
+        assertTrue(result.has("restartFailure"));
+        assertTrue(result.get("cleanBuildCompleted").getAsBoolean());
         platform.cleanedUp();
     }
 
@@ -403,7 +453,7 @@ public class CleanProjectToolRestartScopeTest
                 return waiter;
             }
             @Override long restartQuietMs() { return 1; }
-            @Override RestartJobFailureSignal watchFailures() { return failure; }
+            @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }
             @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
             @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
             @Override boolean isStarted(IDtProject project) { return project == target; }

@@ -135,7 +135,7 @@ public class CleanProjectToolRestartReliabilityTest
             return waiter;
         }
         @Override long restartQuietMs() { return 10; }
-        @Override RestartJobFailureSignal watchFailures() { return failure; }
+        @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }
         @Override Boolean restartQueued(ProjectCleanInfo info) { return false; }
         @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
         @Override boolean isStarted(IDtProject project)
