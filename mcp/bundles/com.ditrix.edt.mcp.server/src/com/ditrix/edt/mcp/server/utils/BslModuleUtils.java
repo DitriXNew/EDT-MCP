@@ -422,7 +422,7 @@ public final class BslModuleUtils
 
     /**
      * Same as {@link #loadModule(IProject, String)} except that the transient EDT context-restart
-     * failure ({@link PlatformFailures#isContextRestartArtifact}) is rethrown instead of being
+     * failure ({@link PlatformFailures#restartReason(Throwable, String)}) is rethrown instead of being
      * logged and turned into {@code null}. For tools that run under
      * {@code ReadToolExecution.dispatchReadTool}: the rethrown failure reaches the dispatcher,
      * which retries the read once. Every other failure behaves exactly as in
@@ -504,7 +504,7 @@ public final class BslModuleUtils
 
         URI uri = moduleUri(file);
         Activator.logInfo("Loading BSL module: " + uri.toString()); //$NON-NLS-1$
-        return readModule(resourceSet, uri, rethrowRestart);
+        return readModule(resourceSet, uri, rethrowRestart, project.getName(), ProjectRestartEvidence::forProject);
     }
 
     /**
@@ -519,6 +519,18 @@ public final class BslModuleUtils
      * @return the module or null
      */
     static Module readModule(ResourceSet resourceSet, URI uri, boolean rethrowRestart)
+    {
+        return readModule(resourceSet, uri, rethrowRestart, null, name -> null);
+    }
+
+    /**
+     * Scoped load seam. Inside a dispatcher the classifier checks only its captured requested/base
+     * names on this host thread, including retained evidence on the single retry. The file's owner
+     * cannot widen that scope. Without a dispatcher it checks only the file's owning project:
+     * resolving a base inside a UI/BM catch could acquire EDT locks.
+     */
+    static Module readModule(ResourceSet resourceSet, URI uri, boolean rethrowRestart,
+        String scopeProject, java.util.function.Function<String, String> evidence)
     {
         try
         {
@@ -542,7 +554,8 @@ public final class BslModuleUtils
         }
         catch (Exception e)
         {
-            if (rethrowRestart && PlatformFailures.isContextRestartArtifact(e))
+            if (rethrowRestart && PlatformFailures.restartReason(e, scopeProject,
+                name -> ProjectRestartEvidence.inReadScope(name, evidence)) != null)
             {
                 throw e;
             }

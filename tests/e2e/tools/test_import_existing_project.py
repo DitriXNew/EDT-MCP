@@ -168,9 +168,17 @@ def test_a_project_folder_is_imported_in_place_and_unregistered_without_losing_f
         error = assert_error(again, "import the same folder twice")
         assert_error_quality(error, names=[name], suggests=["already imported"])
 
-        # delete_project with deleteContent=true must name the folder it would erase, and say
-        # that it lies outside the workspace: this is the guard for a git clone.
-        preview = call("delete_project", {"projectName": name, "deleteContent": True})
+        # delete_project with deleteContent=true on a folder outside the workspace is refused
+        # until deleteExternalContent=true is passed (#1084), and the refusal names the folder.
+        refused = call("delete_project", {"projectName": name, "deleteContent": True})
+        refusal = assert_error(refused, "content delete of an external folder without the opt-in")
+        assert_error_quality(refusal, names=[os.path.basename(folder)], suggests=["deleteExternalContent"])
+        assert os.path.isdir(folder), "a refused delete deletes nothing"
+
+        # With the opt-in, the preview must name the folder it would erase, and say that it lies
+        # outside the workspace: this is the guard for a git clone.
+        preview = call("delete_project", {"projectName": name, "deleteContent": True,
+                                          "deleteExternalContent": True})
         assert_ok(preview, "preview of a content delete")
         # result.text of a JSON tool is only a "OK - keys: ..." summary; the sentence is in the
         # structured payload.

@@ -294,4 +294,29 @@ public class RefusalsTest
         Refusals.log(CONTEXT, new IllegalStateException("unmarked")); //$NON-NLS-1$
         Refusals.log(CONTEXT, null);
     }
+    @Test
+    public void testEvidenceAwareLogEmitsTheResolvedStatusThroughSink()
+    {
+        NullPointerException failure = new NullPointerException();
+        failure.setStackTrace(new StackTraceElement[0]);
+        java.util.List<IStatus> emitted = new java.util.ArrayList<>();
+        Refusals.setSink(emitted::add);
+        try
+        {
+            Refusals.log("read", failure, "STARTED 7 ms ago"); //$NON-NLS-1$ //$NON-NLS-2$
+            Refusals.log("read", failure, null); //$NON-NLS-1$
+            Refusals.log("read", new NullPointerException(), "STARTED 7 ms ago"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        finally
+        {
+            Refusals.setSink(null);
+        }
+        assertEquals(3, emitted.size());
+        assertEquals(IStatus.WARNING, emitted.get(0).getSeverity());
+        assertSame(failure, emitted.get(0).getException());
+        assertTrue(emitted.get(0).getMessage().contains("STARTED 7 ms ago")); //$NON-NLS-1$
+        assertEquals(IStatus.ERROR, emitted.get(1).getSeverity());
+        assertEquals(IStatus.ERROR, emitted.get(2).getSeverity());
+    }
+
 }

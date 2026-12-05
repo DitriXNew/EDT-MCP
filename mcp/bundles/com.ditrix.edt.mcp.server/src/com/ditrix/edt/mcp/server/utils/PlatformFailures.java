@@ -69,8 +69,10 @@ import com.e1c.g5.dt.applications.ApplicationException;
  * recogniser, not a message selector, and is deliberately narrow: an ordinary
  * {@code NullPointerException} stays an ordinary failure.
  *
- * <p>Pure and side-effect-free (logging stays with the caller, which knows the context), so the
- * whole decision is unit-testable without an EDT runtime.
+ * <p>{@link #restartReason(Throwable, String)} also recognises a stackless NPE when a scoped
+ * lifecycle event supplies evidence, including first-attempt evidence retained for one read retry.
+ * Logging stays with the caller. Message/shape helpers are pure; evidence-aware classification
+ * only reads the journal, without EDT state queries or waits, and has a deterministic test seam.
  */
 public final class PlatformFailures
 {
@@ -149,24 +151,78 @@ public final class PlatformFailures
      */
     public static boolean isContextRestartArtifact(Throwable failure)
     {
+        NullPointerException npe = transparentNpe(failure);
+        StackTraceElement[] trace = npe == null ? null : npe.getStackTrace();
+        return trace != null && trace.length > 0
+            && XTEXT_RESTART_FRAME_CLASS.equals(trace[0].getClassName())
+            && XTEXT_RESTART_FRAME_METHOD.equals(trace[0].getMethodName());
+    }
+
+    /**
+     * Recognises only the shape of a HotSpot fast-throw NPE, without claiming a restart.
+     * Uses exactly the transparent-wrapper rules of {@link #isContextRestartArtifact(Throwable)}.
+     *
+     * @param failure the failure to inspect, possibly null
+     * @return whether the first transparently reached NPE has neither message nor frames
+     */
+    public static boolean isStacklessNpe(Throwable failure)
+    {
+        NullPointerException npe = transparentNpe(failure);
+        if (npe == null || npe.getMessage() != null)
+        {
+            return false;
+        }
+        StackTraceElement[] trace = npe.getStackTrace();
+        return trace == null || trace.length == 0;
+    }
+
+    /**
+     * Classifies a restart by its known signature or by stackless shape plus restart evidence: a recent lifecycle
+     * event for the scope, or, during the single retry of a read dispatch, the event that admitted the first attempt
+     * (retained for that retry even if it has since left the evidence window).
+     * Inner catches check only the read dispatcher's captured requested/base names, without querying EDT
+     * or adding the module's owner. Outside a dispatcher, only the supplied project name is checked.
+     * Retained evidence labels its event age as observed at the first attempt.
+     *
+     * @param failure the caught failure
+     * @param scopeProject the known project name (the dispatcher also includes its settle base)
+     * @return a short restart reason, or null when a restart has not been proved
+     */
+    public static String restartReason(Throwable failure, String scopeProject)
+    {
+        return restartReason(failure, scopeProject,
+            name -> ProjectRestartEvidence.inReadScope(name, ProjectRestartEvidence::forProject));
+    }
+
+    /** Classification seam: evidence is queried only for a stackless candidate. */
+    static String restartReason(Throwable failure, String scopeProject,
+        java.util.function.Function<String, String> evidence)
+    {
+        if (isContextRestartArtifact(failure))
+        {
+            return "known EDT context-restart signature"; //$NON-NLS-1$
+        }
+        return isStacklessNpe(failure) ? evidence.apply(scopeProject) : null;
+    }
+
+    /** The first NPE reached through the shared bounded transparent-wrapper walk. */
+    private static NullPointerException transparentNpe(Throwable failure)
+    {
         Throwable current = failure;
         for (int depth = 0; current != null && depth < MAX_CAUSE_CHAIN_DEPTH; depth++)
         {
             if (current instanceof NullPointerException)
             {
-                StackTraceElement[] trace = current.getStackTrace();
-                return trace != null && trace.length > 0
-                    && XTEXT_RESTART_FRAME_CLASS.equals(trace[0].getClassName())
-                    && XTEXT_RESTART_FRAME_METHOD.equals(trace[0].getMethodName());
+                return (NullPointerException)current;
             }
             Throwable cause = current.getCause();
             if (cause == null || cause == current || !isTransparentWrapper(current, cause))
             {
-                return false;
+                return null;
             }
             current = cause;
         }
-        return false;
+        return null;
     }
 
     /** Whether {@code wrapper} only forwards {@code cause} and adds no message of its own. */

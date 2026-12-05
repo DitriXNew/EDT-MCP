@@ -43,10 +43,10 @@ public class ImportConfigurationFolderCaseTest extends ImportFolderCaseTestSuppo
         RecordingRunner first = new RecordingRunner()
         {
             @Override
-            public void runImport(Object api, Path path, String project, String version, String base)
+            public void runImport(Object api, Path path, String project, Path location, String version, String base)
                 throws Exception
             {
-                super.runImport(api, path, project, version, base);
+                super.runImport(api, path, project, location, version, base);
                 entered.countDown();
                 assertTrue("release the first import", release.await(30, TimeUnit.SECONDS));
             }

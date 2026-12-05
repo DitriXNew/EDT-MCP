@@ -54,6 +54,7 @@ call must never touch the committed fixture on disk.
 import os
 import shutil
 import tempfile
+import uuid
 
 from harness import (
     call,
@@ -106,6 +107,70 @@ def _project_state(list_projects_markdown, project_name):
         if len(cells) >= 2 and cells[0] == project_name:
             return cells[1].strip().lower()
     return None
+
+
+@e2e_test(tool="import_configuration_from_xml", kind="action")
+def test_xml_import_into_an_external_location():
+    name = "ZZXmlLocation" + uuid.uuid4().hex[:8]
+    with tempfile.TemporaryDirectory(prefix="edt_xml_location_") as root:
+        dump = os.path.join(root, "dump")
+        folder = os.path.join(root, name)
+        try:
+            settle_or_fail("export the XML source for the location test")
+            assert_ok(call("export_configuration_to_xml", {"projectName": PROJECT, "outputPath": dump}),
+                      "export the fixture to XML")
+            assert os.path.isfile(os.path.join(dump, "Configuration.xml"))
+            result = call("import_configuration_from_xml", {"importPath": dump, "projectName": name,
+                                                             "location": folder})
+            assert_ok(result, "import the fixture XML at an explicit location")
+            assert_contains(result.text, "- Path: " + folder)
+            assert_contains(result.text, "deleteExternalContent=true")
+            assert os.path.isfile(os.path.join(folder, ".project"))
+            assert os.path.isfile(os.path.join(folder, "src", "Configuration", "Configuration.mdo"))
+            settle_or_fail("verify the project imported at its explicit location")
+            projects = call("list_projects", {"format": "json"})
+            assert_ok(projects, "verify the imported project independently")
+            row = next(row for row in projects.structured["projects"] if row["name"] == name)
+            assert row["path"] == folder and row["state"] == "ready", row
+            assert not os.path.exists(os.path.join(projects.structured["workspacePath"], name))
+        finally:
+            projects = call("list_projects", {"format": "json"})
+            assert_ok(projects, "find the imported project for cleanup")
+            default_folder = os.path.join(projects.structured["workspacePath"], name)
+            for row in projects.structured["projects"]:
+                if row["name"] == name:
+                    assert_ok(call("delete_project", {"projectName": name, "confirm": True,
+                                                      "deleteContent": row["path"] == default_folder}),
+                              "clean up the throwaway project")
+    assert_no_diff("external XML import must leave the fixture unchanged")
+
+
+@e2e_test(tool="import_configuration_from_xml", kind="action")
+def test_xml_import_rejects_a_location_name_mismatch():
+    suffix = uuid.uuid4().hex[:8]
+    name, other = "ZZXmlLocation" + suffix, "ZZXmlFolder" + suffix
+    with tempfile.TemporaryDirectory(prefix="edt_xml_mismatch_") as root:
+        folder = os.path.join(root, other)
+        try:
+            error = assert_error(call("import_configuration_from_xml",
+                                      {"importPath": _EXISTING_DIR, "projectName": name,
+                                       "location": folder}), "XML import project name mismatch")
+            assert_error_quality(error, names=[name, other, folder],
+                                 suggests=["Make projectName and the last folder equal"])
+            assert not os.path.exists(folder)
+            projects = call("list_projects", {"format": "json"})
+            assert_ok(projects, "check that the mismatch left no project")
+            assert all(row["name"] not in (name, other) for row in projects.structured["projects"])
+        finally:
+            projects = call("list_projects", {"format": "json"})
+            assert_ok(projects, "find any throwaway projects for cleanup")
+            for row in projects.structured["projects"]:
+                if row["name"] in (name, other):
+                    default_folder = os.path.join(projects.structured["workspacePath"], row["name"])
+                    assert_ok(call("delete_project", {"projectName": row["name"], "confirm": True,
+                                                      "deleteContent": row["path"] == default_folder}),
+                              "clean up a throwaway project")
+    assert_no_diff("a refused XML import must leave the fixture unchanged")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
