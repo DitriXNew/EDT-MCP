@@ -336,6 +336,13 @@ public class CleanProjectTool implements IMcpTool
      * <li>ONE report ({@link CleanReport}) collects what the call established and builds the result on every way
      * out after CLEAN_BUILD.</li>
      * <li>Recovery is admitted only by evidence in the scope as it is when the start is issued.</li>
+     * <li>Evidence is counted only once every restart that reaches the scope has ENDED AND HAS ITS OUTCOME ON
+     * RECORD. That is one rule with three sides: a CLEAN_BUILD begins (and the evidence of its projects is
+     * rearmed) only when nothing in the scope is about to restart ({@link #restartsDrained}), so the restart an
+     * earlier target caused cannot be taken for a later one's; a restart job counts as pending until its end was
+     * notified ({@link RestartJobFailureSignal}); and a queued request is looked for under every identity a
+     * project had during the call ({@link RestartSupport#restartQueued}). What cannot be established within the
+     * call budget is reported as unknown.</li>
      * </ol>
      */
     private static String runCleanLifecycle(CleanCollection collection, long cleanTimeoutMs,
@@ -376,7 +383,22 @@ public class CleanProjectTool implements IMcpTool
                 scope.join(support.currentDependents(scope), support::prepare);
                 scope.cleanBegins(info);
                 action.clean(info, monitor);
-            }, () -> budget.getAsLong());
+                report.cleaned.add(info.name);
+            }, () -> budget.getAsLong(), info -> {
+                if (restartsDrained(scope, support, budget, !report.cleaned.isEmpty()))
+                {
+                    return null;
+                }
+                if (report.cleaned.isEmpty())
+                {
+                    return cleanBuildNotStarted("a restart of the project services of " + scope.names() //$NON-NLS-1$
+                        + " that was already under way is still pending at the end of the call budget") //$NON-NLS-1$
+                            .toJson();
+                }
+                report.restartJobsFinished = Boolean.FALSE;
+                report.observe(snapshotsWithin(scope, support, budget.getAsLong()));
+                return report.restartsNotDrained(info);
+            });
             if (cleanError != null)
             {
                 return cleanError;
@@ -490,6 +512,27 @@ public class CleanProjectTool implements IMcpTool
                 Thread.currentThread().interrupt();
             }
         }
+    }
+
+    /**
+     * Whether nothing is about to restart a project of the scope, so that the next CLEAN_BUILD may begin and the
+     * evidence of its projects may be rearmed: a restart still queued or running then would stop and start them
+     * AFTER the rearm and pass for the restart this clean owes them.
+     *
+     * <p>After a CLEAN_BUILD of this call the scope must stay idle for the whole quiet window (the request that
+     * build queued becomes a job only after EDT's debounce) and what cannot be read counts as pending. Before the
+     * first one nothing of this call is in flight: a single reading decides, and only a restart that is positively
+     * pending - somebody else's - is waited for.
+     */
+    private static boolean restartsDrained(RestartScope scope, RestartSupport support, LongSupplier budget,
+        boolean afterOwnClean)
+    {
+        if (!afterOwnClean && !Boolean.TRUE.equals(
+            probe(budget.getAsLong(), () -> support.scopePending(scope), null)))
+        {
+            return true;
+        }
+        return support.awaitRestarts(scope, budget.getAsLong());
     }
 
     private static long remainingMs(long deadline, RestartSupport support)
@@ -647,6 +690,8 @@ public class CleanProjectTool implements IMcpTool
         /** Set before the first CLEAN_BUILD may be issued: until then the call has provably changed nothing. */
         boolean cleanBegan;
         boolean cleanCompleted;
+        /** The targets whose CLEAN_BUILD returned, in order; written by the clean job, read by the caller. */
+        final List<String> cleaned = new java.util.concurrent.CopyOnWriteArrayList<>();
         /** Null until the restart request/job wait has run. */
         Boolean restartJobsFinished;
         /** The latest reading of every project of the scope; empty until one was taken. */
@@ -727,6 +772,24 @@ public class CleanProjectTool implements IMcpTool
                 + "Use list_projects for available state; it does not expose the context phase."); //$NON-NLS-1$
         }
 
+        /**
+         * The restart an earlier CLEAN_BUILD of this call caused did not end within the budget, so the CLEAN_BUILD
+         * of {@code next} and of every target behind it was not issued.
+         */
+        String restartsNotDrained(ProjectCleanInfo next)
+        {
+            List<String> notCleaned = new ArrayList<>(collection.projectNamesList);
+            notCleaned.removeAll(cleaned);
+            return error(PHASE_LIFECYCLE, "CLEAN_BUILD completed for " + cleaned //$NON-NLS-1$
+                + ", but the restart it caused was not confirmed finished within the call budget: " //$NON-NLS-1$
+                + restartStates() + ". No CLEAN_BUILD was issued for " + notCleaned //$NON-NLS-1$
+                + " (the call ended ahead of '" + next.name //$NON-NLS-1$
+                + "'): a restart still in flight could be taken for theirs. " //$NON-NLS-1$
+                + McpConstants.OUTCOME_UNKNOWN
+                + " Do not repeat clean; wait for EDT to finish or restart EDT if it stays stuck, " //$NON-NLS-1$
+                + "then clean the projects that were left out if they still need it.", false, cleaned); //$NON-NLS-1$
+        }
+
         String derivedDataError()
         {
             return error(PHASE_DERIVED_DATA,
@@ -771,15 +834,20 @@ public class CleanProjectTool implements IMcpTool
         /** An error after CLEAN_BUILD: the same facts whichever phase could not be confirmed. */
         private String error(String phase, String text)
         {
+            return error(phase, text, true, collection.projectNamesList);
+        }
+
+        private String error(String phase, String text, boolean allCleaned, List<String> cleanedProjects)
+        {
             String message = text + recoveryNote;
             if (Thread.currentThread().isInterrupted())
             {
                 message += " The waiting thread was interrupted; EDT work may continue."; //$NON-NLS-1$
             }
             ToolResult result = ToolResult.errorWithUnknownMutationOutcome(message)
-                .put("cleanBuildCompleted", true) //$NON-NLS-1$
-                .put("projectsCleaned", collection.projectNamesList.size()) //$NON-NLS-1$
-                .put("projects", collection.projectNamesList); //$NON-NLS-1$
+                .put("cleanBuildCompleted", allCleaned) //$NON-NLS-1$
+                .put("projectsCleaned", cleanedProjects.size()) //$NON-NLS-1$
+                .put("projects", new ArrayList<>(cleanedProjects)); //$NON-NLS-1$
             if (phase != null)
             {
                 result.put("phase", phase); //$NON-NLS-1$
@@ -1587,6 +1655,13 @@ public class CleanProjectTool implements IMcpTool
         private final IDtProjectManager manager;
         private final IWorkspaceOrchestrator workspace;
         private final IDtProjectResourceLifecycleBootstrap bootstrap;
+        /**
+         * Every {@link IDtProject} instance this call has seen for a project name. EDT keys a queued restart
+         * request by the instance that was registered when the request was made, and a project that is registered
+         * again gets a new one: the request can wait under any of them.
+         */
+        private final Map<String, java.util.Set<IDtProject>> identities =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
         RestartSupport(IDtProjectManager manager, IWorkspaceOrchestrator workspace)
         {
@@ -1664,6 +1739,7 @@ public class CleanProjectTool implements IMcpTool
                 {
                     for (IDtProject dependent : manager.getDependentProjects(current))
                     {
+                        seen(dependent);
                         scope.restartedBy.computeIfAbsent(target.info.name,
                             name -> new java.util.concurrent.CopyOnWriteArraySet<>()).add(dependent.getName());
                         dependents.putIfAbsent(dependent.getName(), new ProjectCleanInfo(
@@ -1676,7 +1752,38 @@ public class CleanProjectTool implements IMcpTool
 
         private IDtProject registered(ProjectCleanInfo info)
         {
-            return info.project == null ? null : manager.getDtProject(info.project);
+            return seen(info.name, info.project == null ? null : manager.getDtProject(info.project));
+        }
+
+        /** Remembers an identity EDT has just shown for a project; returns it. */
+        private IDtProject seen(IDtProject project)
+        {
+            return seen(project == null ? null : project.getName(), project);
+        }
+
+        private IDtProject seen(String name, IDtProject project)
+        {
+            if (name != null && project != null)
+            {
+                identities.computeIfAbsent(name, key -> Collections.synchronizedSet(
+                    Collections.newSetFromMap(new java.util.IdentityHashMap<>()))).add(project);
+            }
+            return project;
+        }
+
+        /** Every identity seen for {@code info} during the call, the one it was collected with included. */
+        private List<IDtProject> identitiesOf(ProjectCleanInfo info)
+        {
+            seen(info.name, info.dtProject);
+            java.util.Set<IDtProject> known = identities.get(info.name);
+            if (known == null)
+            {
+                return List.of();
+            }
+            synchronized (known)
+            {
+                return new ArrayList<>(known);
+            }
         }
 
         /** The base of {@code info} right now, or null when it has none or the base is already in the scope. */
@@ -1689,7 +1796,7 @@ public class CleanProjectTool implements IMcpTool
             IDtProject current = registered(info);
             if (current != null)
             {
-                IDtProject parent = manager.findParentProject(current);
+                IDtProject parent = seen(manager.findParentProject(current));
                 return parent == null || known.containsKey(parent.getName()) ? null
                     : new ProjectCleanInfo(parent.getWorkspaceProject(), parent, parent.getName());
             }
@@ -1704,7 +1811,8 @@ public class CleanProjectTool implements IMcpTool
                 return null;
             }
             IProject base = projectNamed(declared.name());
-            return new ProjectCleanInfo(base, base == null ? null : manager.getDtProject(base), declared.name());
+            return new ProjectCleanInfo(base, base == null ? null : seen(manager.getDtProject(base)),
+                declared.name());
         }
 
         /** The workspace handle of a project named in a manifest; a seam for the headless tests. */
@@ -1833,28 +1941,112 @@ public class CleanProjectTool implements IMcpTool
             }
         }
 
+        /**
+         * Whether a restart request for {@code info} is waiting in EDT's queue; {@code null} when that cannot be
+         * known. The queue is keyed by {@link IDtProject} INSTANCE, and EDT's interface can only be asked about
+         * an instance the caller holds, so:
+         * <ol>
+         * <li>every instance the call has seen for the project is asked - the one it was collected with (EDT
+         * removes its registration during disposal), the one registered now and every one in between;</li>
+         * <li>the queue itself is read by project NAME ({@link #queuedNames}), which also finds a request under
+         * an instance the call never saw - one that was registered and replaced between two readings;</li>
+         * <li>when the queue cannot be read by name, the instances are all there is: with ONE instance seen the
+         * answer stands, with several (the project was registered again, so there may have been more) or none
+         * (an open project never seen registered) it is unknown.</li>
+         * </ol>
+         */
         Boolean restartQueued(ProjectCleanInfo info)
         {
             if (bootstrap == null || manager == null)
             {
                 return null;
             }
-            // Keep the original identity too: EDT removes its registration during disposal.
-            if (info.dtProject != null && bootstrap.isDtProjectScheduledToRestart(info.dtProject))
+            registered(info);
+            List<IDtProject> known = identitiesOf(info);
+            boolean queuedByIdentity = false;
+            for (IDtProject identity : known)
+            {
+                queuedByIdentity |= bootstrap.isDtProjectScheduledToRestart(identity);
+            }
+            if (queuedByIdentity)
             {
                 return true;
             }
-            IDtProject current = registered(info);
-            if (current != null)
+            Collection<String> queued = queuedNames();
+            if (queued != null)
             {
-                return current != info.dtProject && bootstrap.isDtProjectScheduledToRestart(current);
+                return queued.contains(info.name);
             }
-            if (info.dtProject != null || info.project == null || !info.project.isAccessible())
+            if (known.size() == 1)
             {
                 return false;
             }
-            // An open project this call has never seen registered: the queue is keyed by an identity
-            // nobody can name here, so whether a request for it is waiting is not known.
+            if (known.isEmpty() && (info.project == null || !info.project.isAccessible()))
+            {
+                return false; // A closed or deleted project that was never registered is restarted by nobody.
+            }
+            return null;
+        }
+
+        /**
+         * The names of the projects that have a restart request waiting in EDT's queue, or {@code null} when the
+         * queue cannot be read; a seam for the headless tests.
+         */
+        Collection<String> queuedNames()
+        {
+            return queuedNames(bootstrap);
+        }
+
+        /**
+         * Reads the keys of {@code DtProjectResourceLifecycleBootstrap.projectRestartQueue} under its own lock
+         * ({@code projectRestartQueueLock}, the monitor {@code isDtProjectScheduledToRestart} takes; verified in
+         * EDT 2026.2). Reflective because EDT offers no accessor; any other shape answers {@code null}.
+         */
+        static Collection<String> queuedNames(Object bootstrap)
+        {
+            try
+            {
+                Object queue = fieldOf(bootstrap, "projectRestartQueue"); //$NON-NLS-1$
+                Object lock = fieldOf(bootstrap, "projectRestartQueueLock"); //$NON-NLS-1$
+                if (!(queue instanceof Map) || lock == null)
+                {
+                    return null;
+                }
+                List<String> names = new ArrayList<>();
+                synchronized (lock)
+                {
+                    for (Object key : ((Map<?, ?>)queue).keySet())
+                    {
+                        if (!(key instanceof IDtProject))
+                        {
+                            return null;
+                        }
+                        names.add(((IDtProject)key).getName());
+                    }
+                }
+                return names;
+            }
+            catch (ReflectiveOperationException | RuntimeException e)
+            {
+                return null;
+            }
+        }
+
+        private static Object fieldOf(Object owner, String name) throws ReflectiveOperationException
+        {
+            for (Class<?> type = owner == null ? null : owner.getClass(); type != null; type = type.getSuperclass())
+            {
+                try
+                {
+                    java.lang.reflect.Field field = type.getDeclaredField(name);
+                    field.setAccessible(true);
+                    return field.get(owner);
+                }
+                catch (NoSuchFieldException e)
+                {
+                    // Look in the superclass.
+                }
+            }
             return null;
         }
 
@@ -1911,17 +2103,26 @@ public class CleanProjectTool implements IMcpTool
      */
     static String runCleanPhase(List<ProjectCleanInfo> projectsToClean, long timeoutMs, ICleanAction action)
     {
-        return runCleanPhase(projectsToClean, timeoutMs, action, () -> timeoutMs);
+        return runCleanPhase(projectsToClean, timeoutMs, action, () -> timeoutMs, info -> null);
     }
 
+    /**
+     * @param admit asked before each project's clean is queued; a non-null answer is the error JSON that ends the
+     *     phase with that project and the ones behind it not started
+     */
     private static String runCleanPhase(List<ProjectCleanInfo> projectsToClean, long timeoutMs, ICleanAction action,
-        java.util.function.LongSupplier remaining)
+        java.util.function.LongSupplier remaining, Function<ProjectCleanInfo, String> admit)
     {
         // Each build has its own bound, capped by the call's remaining budget. A timed-out build
         // ends the phase immediately; projects behind it must never be started.
         boolean completedAny = false;
         for (ProjectCleanInfo info : projectsToClean)
         {
+            String refused = admit.apply(info);
+            if (refused != null)
+            {
+                return refused;
+            }
             String error = cleanOneBounded(info, Math.min(timeoutMs, remaining.getAsLong()), action);
             if (error != null)
             {

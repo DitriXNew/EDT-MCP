@@ -61,6 +61,9 @@ public class CleanProjectToolHonestCompletionTest
         Boolean started = true;
         Boolean siblingStarted = true;
         Boolean queued = false;
+        /** Whether the queue already answers {@link #queued} before this call's CLEAN_BUILD has run. */
+        boolean queuedBeforeClean;
+        volatile boolean cleanRan;
         Runnable onWait = () -> {};
         Runnable onDerived = () -> {};
         Runnable onStartedRead = () -> {};
@@ -94,11 +97,14 @@ public class CleanProjectToolHonestCompletionTest
             onStartedRead.run();
             return project.dtProject == target.dtProject ? started : siblingStarted;
         }
-        @Override Boolean restartQueued(ProjectCleanInfo project) { return queued; }
+        @Override Boolean restartQueued(ProjectCleanInfo project)
+        {
+            return cleanRan || queuedBeforeClean ? queued : Boolean.FALSE;
+        }
         @Override boolean awaitRestarts(CleanProjectTool.RestartScope scope, long timeoutMs)
         {
             allowances.add(timeoutMs);
-            return !Boolean.TRUE.equals(queued) && !scope.failure.hasPendingRestartJobs();
+            return !Boolean.TRUE.equals(restartQueued(target)) && !scope.failure.hasPendingRestartJobs();
         }
         @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
         {
@@ -118,7 +124,10 @@ public class CleanProjectToolHonestCompletionTest
             collection.projectsToClean.add(target);
             collection.projectNamesList.add(target.name);
             JsonObject result = JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 100, 200,
-                (project, monitor) -> now += TimeUnit.MILLISECONDS.toNanos(spentOnClean), this)).getAsJsonObject();
+                (project, monitor) -> {
+                    cleanRan = true;
+                    now += TimeUnit.MILLISECONDS.toNanos(spentOnClean);
+                }, this)).getAsJsonObject();
             boolean interrupted = Thread.interrupted();
             try
             {
@@ -160,6 +169,57 @@ public class CleanProjectToolHonestCompletionTest
         assertFalse(platform.recovery);
     }
 
+    @Test public void aRestartAlreadyPendingThatNeverEndsLeavesTheProjectUncleaned()
+    {
+        // A restart somebody else asked for is in flight when the call begins: its STOPPED -> STARTED would arrive
+        // after the rearm and pass for the restart this clean owes. The clean must not begin over it.
+        Platform platform = new Platform();
+        platform.queued = true;
+        platform.queuedBeforeClean = true;
+        JsonObject result = platform.run();
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertFalse("no CLEAN_BUILD was issued", platform.cleanRan);
+        assertFalse(result.has("mutationOutcomeUnknown"));
+        String error = result.get("error").getAsString();
+        assertTrue(error, error.startsWith("EDT did not start the clean build: a restart of the project services"));
+        assertTrue(error, error.contains(com.ditrix.edt.mcp.server.protocol.McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
+        verify(platform.targetWaiter, never()).rearm();
+    }
+
+    @Test public void aRestartAlreadyPendingIsWaitedOutBeforeTheCleanBegins()
+    {
+        Platform platform = new Platform()
+        {
+            @Override boolean awaitRestarts(CleanProjectTool.RestartScope scope, long timeoutMs)
+            {
+                if (Boolean.TRUE.equals(queued))
+                {
+                    assertFalse("the earlier restart is drained before the CLEAN_BUILD", cleanRan);
+                    verify(targetWaiter, never()).rearm();
+                    queued = false; // The earlier restart ends while the call waits for it.
+                }
+                return super.awaitRestarts(scope, timeoutMs);
+            }
+        };
+        platform.queued = true;
+        platform.queuedBeforeClean = true;
+        JsonObject result = platform.run();
+        assertTrue(result.toString(), result.get("success").getAsBoolean());
+        assertTrue(platform.cleanRan);
+    }
+
+    @Test public void anUnreadableQueueBeforeTheFirstCleanDoesNotSpendTheBudgetWaiting()
+    {
+        // Before the first CLEAN_BUILD nothing of this call is in flight: "unknown" is decided by the verdict after
+        // the clean, as before, and is not waited for.
+        Platform platform = new Platform();
+        platform.queued = null;
+        platform.queuedBeforeClean = true;
+        JsonObject result = platform.run();
+        assertTrue(platform.cleanRan);
+        incomplete(result, "Target");
+    }
+
     @Test public void falseWaitWithoutFailureForStoppedSiblingIsAnError()
     {
         Platform platform = new Platform();
@@ -171,7 +231,7 @@ public class CleanProjectToolHonestCompletionTest
     @Test public void pendingJobAtDeadlineCannotHideBehindOldStartedState()
     {
         Platform platform = new Platform();
-        when(platform.failure.hasPendingRestartJobs()).thenReturn(true);
+        when(platform.failure.hasPendingRestartJobs()).thenAnswer(call -> platform.cleanRan);
         when(platform.failure.hasFailed()).thenReturn(true);
         JsonObject result = platform.run();
         incomplete(result, "Target");
@@ -411,6 +471,104 @@ public class CleanProjectToolHonestCompletionTest
         assertEquals(Boolean.TRUE, support.contextStarted(project));
         verify(bootstrap).isDtProjectScheduledToRestart(project.dtProject);
         verify(bootstrap).isDtProjectScheduledToRestart(current);
+    }
+
+    private static IDtProject identity(String name)
+    {
+        IDtProject identity = mock(IDtProject.class);
+        when(identity.getName()).thenReturn(name);
+        return identity;
+    }
+
+    @Test public void everyIdentitySeenDuringTheCallIsAskedForAQueuedRequest()
+    {
+        // The project is registered again twice during the call. The request was queued while the SECOND
+        // instance was the registered one, and is still waiting under it when the third has replaced it.
+        ProjectCleanInfo project = info("Target");
+        IDtProject second = identity("Target"), third = identity("Target");
+        IDtProjectManager manager = mock(IDtProjectManager.class);
+        IDtProjectResourceLifecycleBootstrap bootstrap = mock(IDtProjectResourceLifecycleBootstrap.class);
+        AtomicBoolean queuedUnderSecond = new AtomicBoolean();
+        when(bootstrap.isDtProjectScheduledToRestart(second)).thenAnswer(call -> queuedUnderSecond.get());
+        RestartSupport support = new RestartSupport(manager, null, bootstrap)
+        {
+            @Override Collection<String> queuedNames() { return null; } // No way to read the queue by name.
+        };
+        when(manager.getDtProject(project.project)).thenReturn(second);
+        assertNull("registered again and the queue is unreadable: an instance in between may hold a request",
+            support.restartQueued(project));
+        when(manager.getDtProject(project.project)).thenReturn(third);
+        queuedUnderSecond.set(true);
+        assertEquals("neither the first nor the latest identity holds the request", Boolean.TRUE,
+            support.restartQueued(project));
+        verify(bootstrap, atLeastOnce()).isDtProjectScheduledToRestart(project.dtProject);
+        verify(bootstrap, atLeastOnce()).isDtProjectScheduledToRestart(third);
+    }
+
+    @Test public void aRequestUnderAnIdentityTheCallNeverSawIsFoundByName()
+    {
+        ProjectCleanInfo project = info("Target");
+        IDtProject latest = identity("Target");
+        IDtProjectManager manager = mock(IDtProjectManager.class);
+        when(manager.getDtProject(project.project)).thenReturn(latest);
+        IDtProjectResourceLifecycleBootstrap bootstrap = mock(IDtProjectResourceLifecycleBootstrap.class);
+        List<String> queue = new ArrayList<>();
+        RestartSupport support = new RestartSupport(manager, null, bootstrap)
+        {
+            @Override Collection<String> queuedNames() { return queue; }
+        };
+        assertEquals("the queue was read whole: nothing waits for the project", Boolean.FALSE,
+            support.restartQueued(project));
+        queue.add("Target"); // Keyed by an instance registered and replaced between two readings.
+        assertEquals(Boolean.TRUE, support.restartQueued(project));
+        queue.clear();
+        queue.add("Another");
+        assertEquals(Boolean.FALSE, support.restartQueued(project));
+    }
+
+    @Test public void oneIdentityAndAnUnreadableQueueStillAnswer()
+    {
+        ProjectCleanInfo project = info("Target");
+        IDtProjectManager manager = mock(IDtProjectManager.class);
+        IDtProjectResourceLifecycleBootstrap bootstrap = mock(IDtProjectResourceLifecycleBootstrap.class);
+        RestartSupport support = new RestartSupport(manager, null, bootstrap);
+        when(manager.getDtProject(project.project)).thenReturn(project.dtProject);
+        assertEquals(Boolean.FALSE, support.restartQueued(project));
+        when(manager.getDtProject(project.project)).thenReturn(null); // Disposed for its restart.
+        assertEquals(Boolean.FALSE, support.restartQueued(project));
+        when(manager.getDtProject(project.project)).thenReturn(project.dtProject); // EDT reuses the instance.
+        assertEquals(Boolean.FALSE, support.restartQueued(project));
+    }
+
+    /** The two fields of EDT's bootstrap the queue is read from. */
+    private static class QueueShape
+    {
+        @SuppressWarnings("unused")
+        private final java.util.Map<Object, String> projectRestartQueue = new java.util.HashMap<>();
+        @SuppressWarnings("unused")
+        private final Object projectRestartQueueLock = new Object();
+    }
+
+    @Test public void theRestartQueueIsReadByNameFromEdtsOwnFields()
+    {
+        QueueShape bootstrap = new QueueShape();
+        assertEquals(List.of(), RestartSupport.queuedNames(bootstrap));
+        bootstrap.projectRestartQueue.put(identity("Target"), "clean");
+        assertEquals(List.of("Target"), List.copyOf(RestartSupport.queuedNames(bootstrap)));
+        assertEquals("fields of a superclass are found", List.of("Target"),
+            List.copyOf(RestartSupport.queuedNames(new QueueShape()
+            {
+                { ((java.util.Map<Object, String>)fieldMap(this)).put(identity("Target"), "clean"); }
+            })));
+        bootstrap.projectRestartQueue.put("not a project", "clean");
+        assertNull("another shape is unreadable, not empty", RestartSupport.queuedNames(bootstrap));
+        assertNull(RestartSupport.queuedNames(mock(IDtProjectResourceLifecycleBootstrap.class)));
+        assertNull(RestartSupport.queuedNames(null));
+    }
+
+    private static Object fieldMap(QueueShape shape)
+    {
+        return shape.projectRestartQueue;
     }
 
     @Test public void platformProbeExceptionsStayUnknown()

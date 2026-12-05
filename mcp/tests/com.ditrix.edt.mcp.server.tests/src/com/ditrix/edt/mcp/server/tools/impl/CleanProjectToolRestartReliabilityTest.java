@@ -100,6 +100,7 @@ public class CleanProjectToolRestartReliabilityTest
         Runnable onScan = () -> {};
         Runnable beforeProbe = () -> {};
         Runnable onDerived = () -> {};
+        Runnable onClean = () -> {};
         boolean recover;
         boolean throwDuringRecovery;
 
@@ -167,7 +168,7 @@ public class CleanProjectToolRestartReliabilityTest
             collection.projectNamesList.add("Target");
             return JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection,
                 Math.min(5_000, lifecycleTimeoutMs), lifecycleTimeoutMs,
-                (info, monitor) -> {}, this)).getAsJsonObject();
+                (info, monitor) -> onClean.run(), this)).getAsJsonObject();
         }
 
         @Override public void close() { failure.close(); }
@@ -264,7 +265,8 @@ public class CleanProjectToolRestartReliabilityTest
             {
                 pending.schedule();
                 assertTrue(entered.await(5, TimeUnit.SECONDS));
-                platform.jobs.set(new Job[] {pending});
+                // The restart is the one this clean causes: one already pending would keep the clean from beginning.
+                platform.onClean = () -> platform.jobs.set(new Job[] {pending});
                 platform.signal(IStatus.ERROR, "earlier restart failed");
                 long start = System.nanoTime();
                 JsonObject result = platform.run(150);

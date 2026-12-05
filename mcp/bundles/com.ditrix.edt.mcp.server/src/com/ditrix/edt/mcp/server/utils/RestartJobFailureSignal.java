@@ -33,7 +33,18 @@ import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com.ditrix.edt.mcp.server.Activator;
 
-/** Observes the first non-OK EDT restart completion while a clean is in flight. */
+/**
+ * Observes the EDT restart jobs while a clean is in flight: which of them have not ended yet, and the non-OK
+ * completions.
+ *
+ * <p><b>A job is pending until its outcome is on record.</b> The job manager takes a job out of its queue BEFORE it
+ * notifies the listeners of the job's end (the same interval {@link BuildUtils#watchWorkspaceBuild} covers for
+ * builds): for a moment the queue no longer holds the job and its failure is not recorded yet. The signal therefore
+ * tracks every restart job from the first notification about it (scheduled, about to run, running, awake, sleeping)
+ * - or from the queue as it was when the signal was opened - until the notification of its end, and records the
+ * outcome and stops tracking the job in ONE step. So {@link #hasPendingRestartJobs()} answering {@code false} means
+ * that every restart job the signal has seen has its outcome recorded: read it first, {@link #hasFailed()} after.
+ */
 public class RestartJobFailureSignal implements AutoCloseable
 {
     /** Past this many recorded completions a failure is kept without its reach, which always counts. */
@@ -45,6 +56,16 @@ public class RestartJobFailureSignal implements AutoCloseable
     }
 
     private final List<Failure> failures = new CopyOnWriteArrayList<>();
+    /**
+     * Guarded by this: the restart jobs that were in the queue when the signal was opened, or were notified as
+     * scheduled, woken, put to sleep or started since, and whose end has not been notified yet.
+     */
+    private final Set<Job> unfinished = Collections.newSetFromMap(new IdentityHashMap<>());
+    /**
+     * Guarded by this: while the signal is being opened, the jobs whose end was notified since it started to
+     * listen; {@code null} once {@link #trackQueued} is through.
+     */
+    private Set<Job> endedWhileOpening = Collections.newSetFromMap(new IdentityHashMap<>());
     private final CountDownLatch failed = new CountDownLatch(1);
     private final AtomicBoolean closed = new AtomicBoolean();
     private final IJobManager manager;
@@ -248,28 +269,141 @@ public class RestartJobFailureSignal implements AutoCloseable
         listener = new JobChangeAdapter()
         {
             @Override
+            public void scheduled(IJobChangeEvent event)
+            {
+                track(event.getJob());
+            }
+
+            @Override
+            public void awake(IJobChangeEvent event)
+            {
+                track(event.getJob());
+            }
+
+            @Override
+            public void sleeping(IJobChangeEvent event)
+            {
+                track(event.getJob());
+            }
+
+            @Override
+            public void aboutToRun(IJobChangeEvent event)
+            {
+                track(event.getJob());
+            }
+
+            @Override
+            public void running(IJobChangeEvent event)
+            {
+                track(event.getJob());
+            }
+
+            @Override
             public void done(IJobChangeEvent event)
             {
-                IStatus result = event.getResult();
-                if (result != null && !result.isOK() && isRestartJob.test(event.getJob()))
-                {
-                    record(event.getJob(), result);
-                }
+                finished(event.getJob(), event.getResult());
             }
         };
+        // Listening first, then the jobs already in the queue: one that ends in between has its end notified to
+        // the listener, which is how trackQueued tells it from one that is still to end.
         manager.addJobChangeListener(listener);
+        try
+        {
+            trackQueued();
+        }
+        catch (RuntimeException | Error e)
+        {
+            // The caller never receives this signal and so cannot close it: unregister the listener here.
+            manager.removeJobChangeListener(listener);
+            throw e;
+        }
     }
 
-    private void record(Job job, IStatus result)
+    /** Whether the signal's classification takes {@code job} for a restart job; what cannot be decided counts. */
+    private boolean classified(Job job)
     {
-        if (scope == null && !failures.isEmpty())
+        try
         {
-            return; // Unscoped: the first failure is the answer and nothing can make a later one count instead.
+            return isRestartJob.test(job);
         }
-        Failure recorded = new Failure(result,
-            failures.size() >= MAX_SCOPED_FAILURES ? null : reachOf(job));
-        failures.add(recorded);
-        if (relevant(recorded.reach()))
+        catch (RuntimeException e)
+        {
+            return true;
+        }
+    }
+
+    /**
+     * Tracks the restart jobs that are already in the queue: nothing was notified of them to this signal, yet their
+     * end is still to come, and until it is notified their outcome is unknown. A job whose end was notified before
+     * it got here is left out - it is finished - unless it was scheduled again, and then the notification of that
+     * has tracked it or will.
+     */
+    private void trackQueued()
+    {
+        List<Job> queued = new ArrayList<>();
+        // Asked outside the lock: the job manager takes its own.
+        Job[] jobs = manager.find(null);
+        if (jobs != null)
+        {
+            for (Job job : jobs)
+            {
+                if (job.getState() != Job.NONE && classified(job))
+                {
+                    queued.add(job);
+                }
+            }
+        }
+        synchronized (this)
+        {
+            for (Job job : queued)
+            {
+                if (!endedWhileOpening.contains(job))
+                {
+                    unfinished.add(job);
+                }
+            }
+            endedWhileOpening = null;
+        }
+    }
+
+    private void track(Job job)
+    {
+        if (classified(job))
+        {
+            synchronized (this)
+            {
+                unfinished.add(job);
+            }
+        }
+    }
+
+    /**
+     * The end of a job: its non-OK outcome goes on record and the job stops being unfinished in one step, so no
+     * reader can find the job gone and its failure missing.
+     */
+    private void finished(Job job, IStatus result)
+    {
+        Failure recorded = null;
+        if (result != null && !result.isOK() && classified(job)
+            // Unscoped: the first failure is the answer and nothing can make a later one count instead.
+            && (scope != null || failures.isEmpty()))
+        {
+            // The reach is read from the platform: outside the lock.
+            recorded = new Failure(result, failures.size() >= MAX_SCOPED_FAILURES ? null : reachOf(job));
+        }
+        synchronized (this)
+        {
+            if (recorded != null)
+            {
+                failures.add(recorded);
+            }
+            unfinished.remove(job);
+            if (endedWhileOpening != null)
+            {
+                endedWhileOpening.add(job);
+            }
+        }
+        if (recorded != null && relevant(recorded.reach()))
         {
             failed.countDown();
             String outcome = result.getSeverity() == IStatus.CANCEL ? "was cancelled" //$NON-NLS-1$
@@ -350,10 +484,32 @@ public class RestartJobFailureSignal implements AutoCloseable
         return status == null ? IStatus.OK : status.getSeverity();
     }
 
-    /** Uses exactly the classification used by the failure listener, including restart subclasses. */
+    /**
+     * Whether a restart job that concerns the scope has not ended yet: it is in the job manager's queue, or it has
+     * just left the queue and the notification of its end - which carries its outcome - is still on its way. Uses
+     * exactly the classification used by the failure listener, including restart subclasses. While this answers
+     * {@code true} a {@code false} from {@link #hasFailed()} proves nothing.
+     */
     public boolean hasPendingRestartJobs()
     {
-        return hasPendingRestartJobs(manager, job -> isRestartJob.test(job) && relevant(reachOf(job)));
+        Predicate<Job> counts = job -> isRestartJob.test(job) && relevant(reachOf(job));
+        if (hasPendingRestartJobs(manager, counts))
+        {
+            return true;
+        }
+        List<Job> tracked;
+        synchronized (this)
+        {
+            tracked = new ArrayList<>(unfinished);
+        }
+        for (Job job : tracked)
+        {
+            if (counts.test(job))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -367,7 +523,12 @@ public class RestartJobFailureSignal implements AutoCloseable
 
     private static boolean hasPendingRestartJobs(IJobManager manager, Predicate<Job> isRestartJob)
     {
-        for (Job job : manager.find(null))
+        Job[] jobs = manager.find(null);
+        if (jobs == null)
+        {
+            return false;
+        }
+        for (Job job : jobs)
         {
             if (isRestartJob.test(job) && job.getState() != Job.NONE)
             {

@@ -335,4 +335,187 @@ public class RestartJobFailureSignalTest
         assertNull("unreadable dependents",
             RestartJobFailureSignal.reach(job, any -> java.util.List.of(base), root -> null));
     }
+
+    private static IJobChangeEvent event(Job job, IStatus result)
+    {
+        IJobChangeEvent event = mock(IJobChangeEvent.class);
+        when(event.getJob()).thenReturn(job);
+        when(event.getResult()).thenReturn(result);
+        return event;
+    }
+
+    private static IJobChangeListener listenerOf(IJobManager manager)
+    {
+        ArgumentCaptor<IJobChangeListener> captured = ArgumentCaptor.forClass(IJobChangeListener.class);
+        verify(manager).addJobChangeListener(captured.capture());
+        return captured.getValue();
+    }
+
+    @Test
+    public void testAJobThatLeftTheQueueIsPendingUntilItsEndIsNotified()
+    {
+        // The job manager takes a job out of its queue before it notifies its end: in between the queue is empty
+        // and the failure is not on record. "No pending job and no failure" must not be readable then.
+        IJobManager manager = mock(IJobManager.class);
+        when(manager.find(null)).thenReturn(new Job[0]);
+        Job job = job(Status.OK_STATUS);
+        try (RestartJobFailureSignal signal = new RestartJobFailureSignal(manager, job::equals))
+        {
+            IJobChangeListener listener = listenerOf(manager);
+            assertFalse(signal.hasPendingRestartJobs());
+            listener.scheduled(event(job, null));
+            listener.aboutToRun(event(job, null));
+            listener.running(event(job, null));
+            assertTrue("gone from the queue, its end not notified yet", signal.hasPendingRestartJobs());
+            assertFalse(signal.hasFailed());
+            listener.done(event(job, new Status(IStatus.ERROR, "test", "failed before STOPPED")));
+            assertFalse(signal.hasPendingRestartJobs());
+            assertTrue("no longer pending only with its outcome on record", signal.hasFailed());
+            assertEquals("failed before STOPPED", signal.getFailure());
+        }
+    }
+
+    @Test
+    public void testEveryNotificationBeforeTheEndTracksTheJob()
+    {
+        IJobManager manager = mock(IJobManager.class);
+        when(manager.find(null)).thenReturn(new Job[0]);
+        Job restart = job(Status.OK_STATUS), other = job(Status.OK_STATUS);
+        try (RestartJobFailureSignal signal = new RestartJobFailureSignal(manager, restart::equals))
+        {
+            IJobChangeListener listener = listenerOf(manager);
+            java.util.List<java.util.function.Consumer<IJobChangeEvent>> notifications = java.util.List.of(
+                listener::scheduled, listener::awake, listener::sleeping, listener::aboutToRun, listener::running);
+            for (java.util.function.Consumer<IJobChangeEvent> notification : notifications)
+            {
+                notification.accept(event(other, null));
+                assertFalse("another job is not tracked", signal.hasPendingRestartJobs());
+                notification.accept(event(restart, null));
+                assertTrue(signal.hasPendingRestartJobs());
+                listener.done(event(restart, Status.OK_STATUS));
+                assertFalse(signal.hasPendingRestartJobs());
+                assertFalse(signal.hasFailed());
+            }
+        }
+    }
+
+    @Test
+    public void testAJobInTheQueueWhenTheSignalOpensIsPendingUntilItsEndIsNotified() throws Exception
+    {
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Job running = new Job("marker")
+        {
+            @Override
+            protected IStatus run(IProgressMonitor monitor)
+            {
+                entered.countDown();
+                try
+                {
+                    release.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+                return Status.OK_STATUS;
+            }
+        };
+        running.setSystem(true);
+        running.schedule();
+        try
+        {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            IJobManager manager = mock(IJobManager.class);
+            // In the queue when the signal opens, gone from it at every later look.
+            when(manager.find(null)).thenReturn(new Job[] {running}, new Job[0]);
+            try (RestartJobFailureSignal signal = new RestartJobFailureSignal(manager, running::equals))
+            {
+                assertTrue("nothing was notified about it, yet its end is still to come",
+                    signal.hasPendingRestartJobs());
+                listenerOf(manager).done(event(running, new Status(IStatus.CANCEL, "test", "cancelled")));
+                assertFalse(signal.hasPendingRestartJobs());
+                assertEquals(IStatus.CANCEL, signal.getSeverity());
+            }
+        }
+        finally
+        {
+            release.countDown();
+            running.join();
+        }
+    }
+
+    @Test
+    public void testAJobThatEndedWhileTheSignalWasOpeningIsNotTracked() throws Exception
+    {
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Job job = new Job("marker")
+        {
+            @Override
+            protected IStatus run(IProgressMonitor monitor)
+            {
+                try
+                {
+                    release.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+                return Status.OK_STATUS;
+            }
+        };
+        job.setSystem(true);
+        job.schedule();
+        try
+        {
+            IJobManager manager = mock(IJobManager.class);
+            java.util.concurrent.atomic.AtomicReference<IJobChangeListener> listener =
+                new java.util.concurrent.atomic.AtomicReference<>();
+            doAnswer(call -> {
+                listener.set(call.getArgument(0));
+                return null;
+            }).when(manager).addJobChangeListener(any());
+            java.util.concurrent.atomic.AtomicBoolean first = new java.util.concurrent.atomic.AtomicBoolean(true);
+            when(manager.find(null)).thenAnswer(call -> {
+                if (first.getAndSet(false))
+                {
+                    // The queue is read with the job in it; its end is notified before the reading is used.
+                    listener.get().done(event(job, new Status(IStatus.ERROR, "test", "ended while opening")));
+                    return new Job[] {job};
+                }
+                return new Job[0];
+            });
+            try (RestartJobFailureSignal signal = new RestartJobFailureSignal(manager, job::equals))
+            {
+                assertFalse("its end was notified: it is finished, not pending for ever",
+                    signal.hasPendingRestartJobs());
+                assertEquals("ended while opening", signal.getFailure());
+            }
+        }
+        finally
+        {
+            release.countDown();
+            job.join();
+        }
+    }
+
+    @Test
+    public void testATrackedJobOutsideTheScopeIsNotPending()
+    {
+        try (Scoped scoped = new Scoped("Target"))
+        {
+            Job elsewhere = job(Status.OK_STATUS), ours = job(Status.OK_STATUS);
+            // Neither is in the queue (never scheduled): only the notifications say they have not ended.
+            scoped.reach.put(elsewhere, java.util.List.of("Elsewhere"));
+            scoped.listener.scheduled(event(elsewhere, null));
+            assertFalse(scoped.signal.hasPendingRestartJobs());
+            scoped.reach.put(ours, java.util.List.of("Base", "Target"));
+            scoped.listener.running(event(ours, null));
+            assertTrue(scoped.signal.hasPendingRestartJobs());
+            scoped.listener.done(event(ours, Status.OK_STATUS));
+            assertFalse(scoped.signal.hasPendingRestartJobs());
+            assertFalse(scoped.signal.hasFailed());
+        }
+    }
 }

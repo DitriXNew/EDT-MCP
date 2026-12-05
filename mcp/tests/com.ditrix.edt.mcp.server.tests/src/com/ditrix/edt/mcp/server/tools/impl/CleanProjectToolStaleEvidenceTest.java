@@ -209,6 +209,85 @@ public class CleanProjectToolStaleEvidenceTest
         assertEquals("[\"Dependent\"]", result.getAsJsonArray("notRestarted").toString());
     }
 
+    @Test public void theRestartOfAnEarlierTargetIsDrainedBeforeTheNextTargetIsRearmed()
+    {
+        // CLEAN_BUILD of Base returns with its restart only queued. That restart stops and starts Extension as
+        // well; were Extension rearmed and cleaned first, the STOPPED -> STARTED would arrive after the rearm and
+        // pass for the restart of Extension's own clean - which fails before STOPPED.
+        List<String> order = new ArrayList<>();
+        Platform platform = new Platform("Base", "Extension")
+        {
+            @Override boolean awaitRestarts(RestartScope scope, long timeoutMs)
+            {
+                order.add("drain");
+                if (order.equals(List.of("clean:Base", "drain")))
+                {
+                    restartSeen.get("Base").set(true);
+                    restartSeen.get("Extension").set(true); // The restart of Base runs here, not later.
+                }
+                return true;
+            }
+        };
+        platform.targets.addAll(List.of("Base", "Extension"));
+        when(platform.failure.hasFailed()).thenReturn(true);
+        doAnswer(call -> {
+            order.add("rearm:Extension");
+            platform.restartSeen.get("Extension").set(false);
+            return null;
+        }).when(platform.waiters.get("Extension")).rearm();
+        platform.onClean.put("Base", () -> order.add("clean:Base"));
+        platform.onClean.put("Extension", () -> order.add("clean:Extension"));
+        JsonObject result = platform.run();
+        assertEquals(List.of("clean:Base", "drain", "rearm:Extension", "clean:Extension"), order.subList(0, 4));
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("[\"Extension\"]", result.getAsJsonArray("notRestarted").toString());
+    }
+
+    @Test public void aRestartThatDoesNotEndKeepsTheNextTargetFromBeingCleaned()
+    {
+        Platform platform = new Platform("Base", "Extension")
+        {
+            @Override boolean awaitRestarts(RestartScope scope, long timeoutMs) { return false; }
+            @Override Boolean restartQueued(ProjectCleanInfo project) { return cleaned; }
+        };
+        platform.targets.addAll(List.of("Base", "Extension"));
+        List<String> cleanedProjects = new ArrayList<>();
+        platform.onClean.put("Base", () -> cleanedProjects.add("Base"));
+        platform.onClean.put("Extension", () -> cleanedProjects.add("Extension"));
+        JsonObject result = platform.run();
+        assertEquals("no CLEAN_BUILD over a restart still in flight", List.of("Base"), cleanedProjects);
+        verify(platform.waiters.get("Extension"), never()).rearm();
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+        assertEquals("lifecycleRestart", result.get("phase").getAsString());
+        assertFalse("not every listed project was cleaned", result.get("cleanBuildCompleted").getAsBoolean());
+        assertEquals(1, result.get("projectsCleaned").getAsInt());
+        assertEquals("[\"Base\"]", result.getAsJsonArray("projects").toString());
+        assertFalse(result.get("restartJobsFinished").getAsBoolean());
+        String error = result.get("error").getAsString();
+        assertTrue(error, error.contains("No CLEAN_BUILD was issued for [Extension]"));
+        assertTrue(error, error.contains(McpConstants.OUTCOME_UNKNOWN));
+        assertTrue(error, error.contains("Do not repeat clean"));
+    }
+
+    @Test public void theFirstTargetIsCleanedWithoutAQuietWindowWhenNothingIsPending()
+    {
+        List<String> order = new ArrayList<>();
+        Platform platform = new Platform("Target")
+        {
+            @Override boolean awaitRestarts(RestartScope scope, long timeoutMs)
+            {
+                order.add("drain");
+                return true;
+            }
+        };
+        platform.targets.add("Target");
+        platform.onClean.put("Target", () -> order.add("clean"));
+        JsonObject result = platform.run();
+        assertTrue(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("only the wait after the clean", List.of("clean", "drain"), order);
+    }
+
     private static Platform withADependentThatChangesTargets(boolean restartedBySecond)
     {
         IDtProjectManager manager = mock(IDtProjectManager.class);
