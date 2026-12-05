@@ -100,10 +100,20 @@ public class StartupCoordinatorTest extends StdioTestSupport
         assertFalse("No claim is taken for an EDT this bootstrap did not start", Files.exists(registry.claimPath()));
     }
 
-    @Test public void anUnreadableProcessListStillStartsOnce() throws Exception
+    @Test public void anUnreadableProcessListPreventsStartupUntilListingRecovers() throws Exception
     {
         var registry = registry(); AtomicInteger starts = new AtomicInteger();
-        var coordinator = new StartupCoordinator(registry, starter(starts, () -> { throw new java.io.IOException("WMI down"); }));
+        AtomicInteger listings = new AtomicInteger();
+        var coordinator = new StartupCoordinator(registry, starter(starts, () -> {
+            if (listings.incrementAndGet() == 1) { throw new java.io.IOException("WMI down"); } //$NON-NLS-1$
+            return null;
+        }));
+        String answer = coordinator.ensureStarted();
+        assertTrue(answer, answer.contains("WMI down")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("open this workspace in EDT")); //$NON-NLS-1$
+        assertTrue(answer, answer.endsWith(McpConstants.NOTHING_RAN));
+        assertEquals(0, starts.get());
+        assertFalse(Files.exists(registry.claimPath()));
         assertEquals(StartupCoordinator.STARTING, coordinator.ensureStarted());
         assertEquals(1, starts.get());
     }

@@ -64,7 +64,7 @@ public class WindowsEdtStarterTest
         private final InputStream output;
         private final int exit;
         private final boolean exits;
-        private boolean killed;
+        protected boolean killed;
         private long budget;
 
         ProviderProcess(String output, int exit, boolean exits)
@@ -78,7 +78,7 @@ public class WindowsEdtStarterTest
         @Override public InputStream getErrorStream() { return InputStream.nullInputStream(); }
         @Override public int waitFor() { throw new AssertionError("Unbounded process wait"); } //$NON-NLS-1$
         @Override public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException
-        { budget = unit.toMillis(timeout); return exits; }
+        { budget = unit.toMillis(timeout); return exits || killed; }
         @Override public int exitValue() { return exit; }
         @Override public void destroy() { destroyForcibly(); }
         @Override public Process destroyForcibly() { killed = true; return this; }
@@ -121,34 +121,59 @@ public class WindowsEdtStarterTest
         assertFalse(Files.exists(registry.claimPath()));
     }
 
-    private void listingFailureCanStillLaunch(ProviderProcess listing) throws Exception
+    private void listingFailurePreventsLaunch(ProviderProcess listing, String reason) throws Exception
     {
         AtomicInteger providers = new AtomicInteger();
         var starter = starter(script -> providers.incrementAndGet() == 1
             ? listing : new ProviderProcess(pid(), 0, true), 1000);
         var coordinator = new StartupCoordinator(registry, starter);
-        assertEquals(StartupCoordinator.STARTING, coordinator.ensureStarted());
-        assertEquals(StartupCoordinator.STARTING, coordinator.ensureStarted());
-        assertEquals(2, providers.get());
-        assertEquals(Long.valueOf(ProcessHandle.current().pid()), registry.readStartupClaim().pid());
+        AtomicInteger launching = new AtomicInteger();
+        String answer = coordinator.ensureStarted(launching::incrementAndGet);
+        assertTrue(answer, answer.contains(reason));
+        assertTrue(answer, answer.contains(StartupCoordinator.ASK_TO_OPEN_WORKSPACE));
+        assertTrue(answer, answer.endsWith(McpConstants.NOTHING_RAN));
+        assertEquals(1, providers.get());
+        assertEquals(0, launching.get());
+        assertNull(registry.readStartupClaim());
     }
 
-    @Test public void listingTimeoutIsNonfatalAndKillsTheProvider() throws Exception
+    @Test public void listingTimeoutPreventsLaunchAndKillsTheProvider() throws Exception
     {
         var listing = new ProviderProcess("", 0, false); //$NON-NLS-1$
-        listingFailureCanStillLaunch(listing);
+        listingFailurePreventsLaunch(listing, "process listing timed out"); //$NON-NLS-1$
         assertTrue(listing.killed);
         assertTrue(listing.budget >= 0 && listing.budget <= 1000);
     }
 
-    @Test public void listingRefusalIsNonfatal() throws Exception
-    { listingFailureCanStillLaunch(new ProviderProcess("WMI policy denied", 1, true)); } //$NON-NLS-1$
-
-    @Test public void listingReadFailureIsNonfatal() throws Exception
+    @Test public void listingRefusalPreventsLaunch() throws Exception
     {
-        listingFailureCanStillLaunch(new ProviderProcess(new InputStream() {
+        listingFailurePreventsLaunch(new ProviderProcess("WMI policy denied", 1, true), //$NON-NLS-1$
+            "WMI policy denied"); //$NON-NLS-1$
+    }
+
+    @Test public void listingReadFailurePreventsLaunch() throws Exception
+    {
+        listingFailurePreventsLaunch(new ProviderProcess(new InputStream() {
             @Override public int read() throws IOException { throw new IOException("broken pipe"); } //$NON-NLS-1$
-        }, 0, true));
+        }, 0, true), "Cannot read Windows WMI process listing output"); //$NON-NLS-1$
+    }
+
+    @Test public void malformedListingIsUnknownRatherThanEmpty() throws Exception
+    {
+        for (String output : List.of("unexpected text", "0\tYQ==", "123\t%%%", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "not-a-pid\tYQ==", "123\t/w==", "123\t")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        { listingFailurePreventsLaunch(new ProviderProcess(output, 0, true), "Cannot determine"); } //$NON-NLS-1$
+    }
+
+    @Test public void confirmedEmptyListingAllowsExactlyOneLaunch() throws Exception
+    {
+        AtomicInteger calls = new AtomicInteger();
+        var coordinator = new StartupCoordinator(registry, starter(script -> new ProviderProcess(
+            calls.incrementAndGet() == 1 ? "" : pid(), 0, true), 1000)); //$NON-NLS-1$
+        assertEquals(StartupCoordinator.STARTING, coordinator.ensureStarted());
+        assertEquals(StartupCoordinator.STARTING, coordinator.ensureStarted());
+        assertEquals(2, calls.get());
+        assertEquals(Long.valueOf(ProcessHandle.current().pid()), registry.readStartupClaim().pid());
     }
 
     @Test public void launchRetainsBreakawayAndCapturesTheProcessIdentity() throws Exception
@@ -168,11 +193,28 @@ public class WindowsEdtStarterTest
     @Test public void launchRefusalCarriesReturnValueAndStderrToTheUser() throws Exception
     {
         var refused = assertThrows(StartupCoordinator.AdvisedFailure.class,
-            () -> starter(script -> new ProviderProcess("WMI Create failed: 2\nAccess denied by policy", //$NON-NLS-1$
-                1, true), 1000).start());
-        assertTrue(refused.getMessage().contains("launch failed (exit 1)")); //$NON-NLS-1$
-        assertTrue(refused.getMessage().contains("WMI Create failed: 2\nAccess denied by policy")); //$NON-NLS-1$
+            () -> starter(script -> new ProviderProcess("WMI Create failed: 2", //$NON-NLS-1$
+                64, true), 1000).start());
+        assertTrue(refused.getMessage().contains("launch failed (exit 64)")); //$NON-NLS-1$
+        assertTrue(refused.getMessage().contains("WMI Create failed: 2")); //$NON-NLS-1$
         assertTrue(refused.getMessage().endsWith(StartupCoordinator.ASK_TO_OPEN_WORKSPACE));
+    }
+
+    private static void assertUncertain(String message)
+    {
+        assertTrue(message, message.endsWith(StartupCoordinator.UNCERTAIN_START));
+        assertTrue(message, message.contains(McpConstants.OUTCOME_UNKNOWN_NO_TOOL));
+        assertTrue(message, message.contains("in about 15 seconds")); //$NON-NLS-1$
+        assertFalse(message, message.contains(StartupCoordinator.ASK_TO_OPEN_WORKSPACE));
+    }
+
+    @Test public void genericProviderExitDoesNotProveCreateWasRefused() throws Exception
+    {
+        var failure = assertThrows(StartupCoordinator.AdvisedFailure.class,
+            () -> starter(script -> new ProviderProcess("Access denied after Create", //$NON-NLS-1$
+                1, true), 1000).start());
+        assertTrue(failure.getMessage().contains("launch failed (exit 1): Access denied after Create")); //$NON-NLS-1$
+        assertUncertain(failure.getMessage());
     }
 
     @Test public void providerUnavailableAsksTheUserToOpenTheWorkspace() throws Exception
@@ -185,14 +227,14 @@ public class WindowsEdtStarterTest
         assertTrue(refused.getMessage().endsWith(StartupCoordinator.ASK_TO_OPEN_WORKSPACE));
     }
 
-    @Test public void invalidLaunchResponseAsksTheUserToOpenTheWorkspace() throws Exception
+    @Test public void invalidLaunchResponseOrMissingIdentityWarnsAgainstManualLaunch() throws Exception
     {
         for (String output : List.of("", "not a PID", //$NON-NLS-1$ //$NON-NLS-2$
             "0", "-1", Long.toString(Long.MAX_VALUE))) //$NON-NLS-1$ //$NON-NLS-2$
         {
             var refused = assertThrows(StartupCoordinator.AdvisedFailure.class,
                 () -> starter(script -> new ProviderProcess(output, 0, true), 1000).start());
-            assertTrue(refused.getMessage(), refused.getMessage().endsWith(StartupCoordinator.ASK_TO_OPEN_WORKSPACE));
+            assertUncertain(refused.getMessage());
         }
     }
 
@@ -203,10 +245,124 @@ public class WindowsEdtStarterTest
         var refused = assertThrows(StartupCoordinator.AdvisedFailure.class,
             () -> starter(script -> process, 200).start());
         assertTrue(refused.getMessage().contains("WMI launch timed out")); //$NON-NLS-1$
-        assertTrue(refused.getMessage().endsWith(StartupCoordinator.ASK_TO_OPEN_WORKSPACE));
+        assertUncertain(refused.getMessage());
         assertTrue(process.killed);
         assertTrue(output.entered.await(1, TimeUnit.SECONDS));
         assertTrue(output.closed.await(1, TimeUnit.SECONDS));
+    }
+
+    @Test public void launchReadFailureWarnsAgainstManualLaunch() throws Exception
+    {
+        var failure = assertThrows(StartupCoordinator.AdvisedFailure.class,
+            () -> starter(script -> new ProviderProcess(new InputStream() {
+                @Override public int read() throws IOException { throw new IOException("broken pipe"); } //$NON-NLS-1$
+            }, 0, true), 1000).start());
+        assertUncertain(failure.getMessage());
+    }
+
+    private static final class DelayedOutput extends InputStream
+    {
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        volatile Thread reader;
+        @Override public int read()
+        {
+            reader = Thread.currentThread(); entered.countDown();
+            boolean interrupted = false;
+            while (true)
+            {
+                try { release.await(); break; }
+                catch (InterruptedException e) { interrupted = true; }
+            }
+            if (interrupted) { Thread.currentThread().interrupt(); }
+            return -1;
+        }
+    }
+
+    @Test(timeout = 3000) public void cleanupReapsForcedProviderAndJoinsItsOutputReader() throws Exception
+    {
+        var output = new DelayedOutput();
+        AtomicInteger waits = new AtomicInteger();
+        var warnings = new ArrayList<String>();
+        var process = new ProviderProcess(output, 0, false) {
+            @Override public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException
+            {
+                assertTrue(timeout > 0);
+                if (waits.incrementAndGet() == 1)
+                {
+                    assertTrue(output.entered.await(1, TimeUnit.SECONDS));
+                    return false;
+                }
+                assertTrue(killed);
+                output.release.countDown();
+                return true;
+            }
+        };
+        try
+        {
+            var probe = new WindowsEdtStarter.WmiProbe(true, script -> process, 1000, 100, warnings::add);
+            assertThrows(IOException.class, () -> probe.run("", "launch")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(2, waits.get());
+            assertFalse("Cleanup must join the actual thread, not just cancel its Future", //$NON-NLS-1$
+                output.reader.isAlive());
+            assertTrue(warnings.toString(), warnings.isEmpty());
+        }
+        finally { output.release.countDown(); }
+    }
+
+    @Test(timeout = 3000) public void cleanupLogsAnUnresponsiveProviderAndReaderWithinItsBounds() throws Exception
+    {
+        var output = new DelayedOutput();
+        var warnings = new ArrayList<String>();
+        AtomicInteger waits = new AtomicInteger();
+        var process = new ProviderProcess(output, 0, false) {
+            @Override public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException
+            {
+                assertTrue(output.entered.await(1, TimeUnit.SECONDS));
+                if (waits.incrementAndGet() == 2)
+                {
+                    assertTrue(killed);
+                    assertEquals(20, unit.toMillis(timeout));
+                }
+                return false;
+            }
+        };
+        try
+        {
+            var probe = new WindowsEdtStarter.WmiProbe(true, script -> process, 1000, 20, warnings::add);
+            assertThrows(IOException.class, () -> probe.run("", "launch")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(2, waits.get());
+            assertEquals(2, warnings.size());
+            assertTrue(warnings.get(0).contains("provider did not exit")); //$NON-NLS-1$
+            assertTrue(warnings.get(1).contains("reader did not exit")); //$NON-NLS-1$
+        }
+        finally
+        {
+            output.release.countDown();
+            if (output.reader != null) { output.reader.join(1000); assertFalse(output.reader.isAlive()); }
+        }
+    }
+
+    @Test public void interruptedLaunchStillCleansUpAndPreservesTheInterrupt() throws Exception
+    {
+        AtomicInteger waits = new AtomicInteger();
+        var process = new ProviderProcess("", 0, false) { //$NON-NLS-1$
+            @Override public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException
+            {
+                if (waits.incrementAndGet() == 1) { throw new InterruptedException("cancelled"); } //$NON-NLS-1$
+                assertTrue(killed);
+                return true;
+            }
+        };
+        try
+        {
+            var failure = assertThrows(StartupCoordinator.AdvisedFailure.class,
+                () -> starter(script -> process, 1000).start());
+            assertUncertain(failure.getMessage());
+            assertEquals(2, waits.get());
+            assertTrue(Thread.currentThread().isInterrupted());
+        }
+        finally { Thread.interrupted(); }
     }
 
     @Test(timeout = 3000) public void outputDrainsWhileTheProviderIsStillRunning() throws Exception
@@ -253,7 +409,8 @@ public class WindowsEdtStarterTest
     {
         AtomicInteger calls = new AtomicInteger();
         var coordinator = new StartupCoordinator(registry, starter(script -> {
-            calls.incrementAndGet(); return new ProviderProcess("WMI refused", 1, true); //$NON-NLS-1$
+            String reply = calls.incrementAndGet() == 1 ? "" : "invalid launch reply"; //$NON-NLS-1$ //$NON-NLS-2$
+            return new ProviderProcess(reply, 0, true);
         }, 1000));
         assertThrows(StartupCoordinator.AdvisedFailure.class, coordinator::ensureStarted);
         assertNotNull(registry.readStartupClaim());
@@ -261,7 +418,8 @@ public class WindowsEdtStarterTest
         assertEquals("One listing and one WMI launch; no ordinary child fallback", 2, calls.get()); //$NON-NLS-1$
     }
 
-    private void assertBootstrapOpenWorkspace(java.util.function.Supplier<ProviderProcess> failure, String reason)
+    private void assertBootstrapAdvice(java.util.function.Supplier<ProviderProcess> failure, String reason,
+        boolean listingFails, String advice)
         throws Exception
     {
         AtomicInteger calls = new AtomicInteger();
@@ -271,19 +429,20 @@ public class WindowsEdtStarterTest
             + "\"serverInfo\":{\"name\":\"test\",\"version\":\"1\"}},\"tools\":{\"tools\":[{" //$NON-NLS-1$
             + "\"name\":\"read\",\"inputSchema\":{\"type\":\"object\"}}]}}").getAsJsonObject(); //$NON-NLS-1$
         try (var bootstrap = new StdioBootstrap(registry, starter(script -> {
-            calls.incrementAndGet(); return failure.get();
+            return calls.incrementAndGet() == 1 && !listingFails
+                ? new ProviderProcess("", 0, true) : failure.get(); //$NON-NLS-1$
         }, 200), output, catalog))
         {
             bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized()); //$NON-NLS-1$
             AtomicInteger request = new AtomicInteger(2);
-            Poller.waitUntil("WMI failure asks the user to open the workspace", () -> { //$NON-NLS-1$
+            Poller.waitUntil("WMI failure reports the appropriate recovery advice", () -> { //$NON-NLS-1$
                 try
                 {
                     String id = Integer.toString(request.getAndIncrement());
                     bootstrap.accept(TestFrames.call(id, "read")); //$NON-NLS-1$
                 }
                 catch (IOException e) { throw new AssertionError(e); }
-                return output.toString(StandardCharsets.UTF_8).contains(StartupCoordinator.ASK_TO_OPEN_WORKSPACE);
+                return output.toString(StandardCharsets.UTF_8).contains(advice);
             });
             var frames = new ByteArrayInputStream(output.toByteArray());
             boolean advised = false;
@@ -295,33 +454,45 @@ public class WindowsEdtStarterTest
                 if (!result.has("isError")) { continue; } //$NON-NLS-1$
                 String text = result.getAsJsonArray("content").get(0).getAsJsonObject() //$NON-NLS-1$
                     .get("text").getAsString(); //$NON-NLS-1$
-                if (!text.contains(StartupCoordinator.ASK_TO_OPEN_WORKSPACE)) { continue; }
+                if (!text.contains(advice)) { continue; }
                 assertTrue(result.get("isError").getAsBoolean()); //$NON-NLS-1$
                 assertTrue(text, text.contains(reason));
                 assertTrue(text, text.endsWith(McpConstants.NOTHING_RAN));
+                if (advice.equals(StartupCoordinator.UNCERTAIN_START))
+                { assertFalse(text, text.contains(StartupCoordinator.ASK_TO_OPEN_WORKSPACE)); }
                 advised = true;
             }
             assertTrue(advised);
-            assertEquals(2, calls.get());
+            if (listingFails)
+            {
+                assertTrue(calls.get() >= 1);
+                assertNull(registry.readStartupClaim());
+            }
+            else { assertEquals(2, calls.get()); }
         }
     }
 
-    @Test public void wmiTimeoutDegradesToOpenWorkspaceOnTheWire() throws Exception
+    @Test public void wmiLaunchTimeoutWarnsAgainstManualLaunchOnTheWire() throws Exception
     {
-        assertBootstrapOpenWorkspace(() -> new ProviderProcess("", 0, false), //$NON-NLS-1$
-            "WMI launch timed out"); //$NON-NLS-1$
+        assertBootstrapAdvice(() -> new ProviderProcess("", 0, false), //$NON-NLS-1$
+            "WMI launch timed out", false, StartupCoordinator.UNCERTAIN_START); //$NON-NLS-1$
     }
 
-    @Test(timeout = 5000) public void wmiOutputHangDegradesToOpenWorkspaceOnTheWire() throws Exception
+    @Test(timeout = 5000) public void wmiOutputHangWarnsAgainstManualLaunchOnTheWire() throws Exception
     {
-        assertBootstrapOpenWorkspace(() -> new ProviderProcess(new HungOutput(), 0, true),
-            "WMI launch timed out"); //$NON-NLS-1$
+        assertBootstrapAdvice(() -> new ProviderProcess(new HungOutput(), 0, true),
+            "WMI launch timed out", false, StartupCoordinator.UNCERTAIN_START); //$NON-NLS-1$
     }
 
     @Test public void wmiRefusalDegradesToOpenWorkspaceOnTheWire() throws Exception
     {
-        assertBootstrapOpenWorkspace(
-            () -> new ProviderProcess("WMI Create failed: 2; Access denied", 1, true), //$NON-NLS-1$
-            "WMI Create failed: 2; Access denied"); //$NON-NLS-1$
+        assertBootstrapAdvice(() -> new ProviderProcess("WMI Create failed: 2", 64, true), //$NON-NLS-1$
+            "WMI Create failed: 2", false, StartupCoordinator.ASK_TO_OPEN_WORKSPACE); //$NON-NLS-1$
+    }
+
+    @Test public void wmiListingFailureDegradesToOpenWorkspaceOnTheWire() throws Exception
+    {
+        assertBootstrapAdvice(() -> new ProviderProcess("Access denied", 1, true), //$NON-NLS-1$
+            "process listing failed (exit 1)", true, StartupCoordinator.ASK_TO_OPEN_WORKSPACE); //$NON-NLS-1$
     }
 }
