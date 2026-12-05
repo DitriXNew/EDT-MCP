@@ -53,12 +53,12 @@ After a forced md-refactoring delete, the tool waits for export and reads the re
 - `atomic` (batch only, default true) - must be true. Non-atomic execution is not supported.
 - `confirm` (optional, default false) - false previews, true applies.
 - `force` (optional, default false) - on confirm=true, delete despite blocking incoming references or platform prohibitions. Incoming references are left dangling; prohibitions are overridden - except a vendor-support lock, which is never overridden. Does nothing in preview.
-- `timeout` (optional, default 330) - how long to wait for the UI-thread delete work, in seconds, clamped to 60..330. It does NOT cover the pre-flight cascade settle, which has its own separate 60s bound, or consent. A windowed confirm reserves an additional 60s for consent (prompt capped at 55s, plus its probe); the outer UI bound is timeout + 60s. Headless calls never prompt. The cap reserves preflight, consent, exports and HTTP response margins; the default can also be changed in Preferences > MCP Server > Tools > `delete_metadata`.
+- `timeout` (optional, default 330) - how long to wait for the UI-thread delete work, in seconds, clamped to 60..330. On confirm, preflight and preparation share 60s; consent takes its actual time, up to 60s windowed (prompt capped at 55s plus its probe). The full timeout starts when consent returns; unused consent time never extends it. Headless calls never prompt. The cap reserves preflight, consent, exports and HTTP response margins; the default can also be changed in Preferences > MCP Server > Tools > `delete_metadata`.
 
 ## Timeout, and what the model is left in
 This section describes single-`fqn` calls. A batch rejects `timeout` and waits for its UI work to finish; an HTTP client disconnect does not cancel EDT work. Inspect the form before retrying a disconnected call.
 
-The delete work runs on EDT's UI thread and cannot be preempted, so `timeout` bounds only how long the CALL waits - it does not stop work that has started. The pre-flight cascade settle runs first on the caller thread under its existing separate 60s bound and is not counted against `timeout`.
+The delete work runs on EDT's UI thread and cannot be preempted, so `timeout` bounds only how long the CALL waits - it does not stop work that has started. Confirm preflight starts on the caller thread; expiry before consent returns prevents a later mutation.
 
 - If the delete never STARTED (the deadline elapsed while its UI-thread work was still queued and cancelling it kept it from starting), NOTHING was deleted, the model is untouched, and no check or cleanup is needed. Retry when EDT's job scheduler is less busy or raise `timeout`.
 - A PREVIEW (`confirm` omitted / false) never writes on any branch. If it times out, nothing was deleted and the model is unchanged; EDT may still finish computing that preview, but there is no mutation to inspect or clean up.
