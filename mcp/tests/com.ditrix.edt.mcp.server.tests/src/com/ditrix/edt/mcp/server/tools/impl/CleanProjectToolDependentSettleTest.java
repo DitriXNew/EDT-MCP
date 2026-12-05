@@ -14,8 +14,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
+import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.core.platform.IDtProject;
@@ -31,6 +35,10 @@ import com.google.gson.JsonParser;
 /** #1106 replaces #349's logged-only settlement with observed completion for the whole scope. */
 public class CleanProjectToolDependentSettleTest
 {
+    // These tests judge DD state, not real Eclipse scheduling or cold Mockito class-loading latency.
+    private static final long CLEAN_TIMEOUT_MS = 10_000;
+    private static final long LIFECYCLE_TIMEOUT_MS = 20_000;
+
     private static IDtProject project(String name)
     {
         IProject resource = mock(IProject.class);
@@ -86,7 +94,8 @@ public class CleanProjectToolDependentSettleTest
                     project.getName()));
                 collection.projectNamesList.add(project.getName());
             }
-            return JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 100, 200,
+            return JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection,
+                CLEAN_TIMEOUT_MS, LIFECYCLE_TIMEOUT_MS,
                 (info, monitor) -> {}, this)).getAsJsonObject();
         }
     }
@@ -108,13 +117,56 @@ public class CleanProjectToolDependentSettleTest
             Platform platform = new Platform();
             platform.states.put(name, DerivedDataState.PENDING);
             JsonObject result = platform.run();
-            assertFalse(result.get("success").getAsBoolean());
+            assertFalse(result.toString(), result.get("success").getAsBoolean());
+            assertTrue(result.toString(), result.has("mutationOutcomeUnknown"));
             assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
             assertEquals("derivedData", result.get("phase").getAsString());
             assertEquals("PENDING", result.getAsJsonObject("derivedData").get(name).getAsString());
             assertTrue(result.get("error").getAsString().contains("Do not repeat clean"));
             verify(platform.failure).close();
         }
+    }
+
+    @Test public void delayedCleanAdmissionStillReachesTheDerivedDataVerdict()
+    {
+        Platform platform = new Platform();
+        String targetName = "DelayedTarget" + System.nanoTime();
+        when(platform.target.getName()).thenReturn(targetName);
+        when(platform.target.getWorkspaceProject().getName()).thenReturn(targetName);
+        platform.states.put(targetName, DerivedDataState.PENDING);
+        String jobName = CleanProjectTool.NAME + ": clean build " + targetName;
+        AtomicBoolean delayed = new AtomicBoolean();
+        AtomicBoolean held = new AtomicBoolean();
+        JobChangeAdapter delay = new JobChangeAdapter()
+        {
+            @Override public void aboutToRun(IJobChangeEvent event)
+            {
+                if (jobName.equals(event.getJob().getName()) && delayed.compareAndSet(false, true))
+                {
+                    held.set(event.getJob().sleep());
+                    event.getJob().wakeUp(350);
+                }
+            }
+        };
+        Job.getJobManager().addJobChangeListener(delay);
+        JsonObject result;
+        try
+        {
+            result = platform.run();
+        }
+        finally
+        {
+            Job.getJobManager().removeJobChangeListener(delay);
+        }
+        assertTrue("the test must delay this clean job before it starts", held.get());
+        assertTrue(result.toString(), result.has("phase"));
+        assertEquals(result.toString(), "derivedData", result.get("phase").getAsString());
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertTrue(result.toString(), result.get("cleanBuildCompleted").getAsBoolean());
+        assertTrue(result.toString(), result.get("mutationOutcomeUnknown").getAsBoolean());
+        assertEquals("PENDING", result.getAsJsonObject("derivedData").get(targetName).getAsString());
+        assertEquals(List.of(targetName, "Ext", "ExtObj"), platform.derived);
+        verify(platform.failure).close();
     }
 
     @Test public void unobservableDoesNotMeanComputed()
@@ -150,16 +202,17 @@ public class CleanProjectToolDependentSettleTest
     @Test public void oneRemainingBudgetIsSharedAcrossAllProjects()
     {
         Platform platform = new Platform();
-        platform.spentPerWait = 120;
+        long totalBudget = CLEAN_TIMEOUT_MS + LIFECYCLE_TIMEOUT_MS;
+        platform.spentPerWait = totalBudget * 2 / 5;
         JsonObject result = platform.run();
         assertFalse("no budget remains for a fresh final lifecycle probe", result.get("success").getAsBoolean());
         assertEquals("lifecycleRestart", result.get("phase").getAsString());
         assertEquals(3, platform.budgets.size());
         for (int i = 0; i < 3; i++)
         {
-            assertTrue(platform.budgets.get(i) <= 300L - i * 120L);
+            assertTrue(platform.budgets.get(i) <= totalBudget - i * platform.spentPerWait);
         }
-        assertTrue(platform.now <= TimeUnit.MILLISECONDS.toNanos(300));
+        assertEquals(TimeUnit.MILLISECONDS.toNanos(totalBudget), platform.now);
     }
 
     @Test public void schemaAndGuideDeclareSettlementAndUnknownOutcomes()
