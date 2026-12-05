@@ -43,11 +43,12 @@ which FQNs were **Validated**, **Not found**, and **Skipped (no persistent id)**
 - A project that is still building is refused with a clear message - wait for it to settle.
 - Success requires observed build/derived-data completion; unobservable completion is an error, not an all-clear.
 - The owner budget is 30 minutes including queue time (`edt.mcp.revalidation.timeoutMs` overrides it).
-  Refresh/build/scheduling use a deadline-aware monitor. An expired or unobservable settlement returns
-  `mutationOutcomeUnknown` with only observed stages; an earlier operation error is retained as `operationError`.
+  All post-commit platform work has a bounded wait plus a deadline-aware monitor. Expiry releases the owner;
+  a blocked platform call may outlive it. `mutationOutcomeUnknown` retains only observed stages and any earlier
+  `operationError`. Wait for EDT to settle before retrying.
 - `cancel_job` can prevent EDT handoff (including queued work). After refresh starts, it returns
-  `alreadyCommitted`: shared EDT validation cannot be safely recalled, so the owner keeps waiting and holds the
-  project. Revalidation does not edit the model; cancellation promises no rollback and never cancels workspace job
+  `alreadyCommitted`: shared EDT validation cannot be safely recalled, so the owner holds the project until
+  completion or its budget expires. Revalidation does not edit the model; cancellation never cancels workspace job
   families.
 - After terminal success, read the results with `get_problem_summary` (counts) or `get_project_errors` (per-marker
   detail). To recover from a genuinely stuck/stale state, use `clean_project` instead (it discards unsaved
