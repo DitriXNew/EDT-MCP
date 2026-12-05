@@ -377,7 +377,9 @@ public class DeleteProjectExternalContentTest
         assertTrue(refusal, refusal.contains("including .git")); //$NON-NLS-1$
         String preview = DeleteProjectTool.executeForProject(project, true, true, false,
             ignored -> { fail("preview must not ask consent"); return null; }, () -> null); //$NON-NLS-1$
-        assertTrue(preview, preview.contains(folder.toString()) && preview.contains("contains .git")); //$NON-NLS-1$
+        // Read the decoded text: the raw JSON escapes a Windows path's backslashes.
+        String previewText = JsonParser.parseString(preview).getAsJsonObject().get("message").getAsString(); //$NON-NLS-1$
+        assertTrue(preview, previewText.contains(folder.toString()) && previewText.contains("contains .git")); //$NON-NLS-1$
         AtomicReference<ConsentPreview> consent = new AtomicReference<>();
         assertEquals("deleted", DeleteProjectTool.executeForProject(project, true, true, true, //$NON-NLS-1$
             warning -> { consent.set(warning); return ConsentDecision.ALLOW; }, () -> "deleted")); //$NON-NLS-1$
@@ -389,7 +391,7 @@ public class DeleteProjectExternalContentTest
     {
         JsonObject json = JsonParser.parseString(result).getAsJsonObject();
         assertFalse(result, json.get("success").getAsBoolean()); //$NON-NLS-1$
-        assertTrue(result, result.contains(folder.toString()));
+        assertTrue(result, json.get("error").getAsString().contains(folder.toString())); //$NON-NLS-1$
         assertTrue(result, result.contains("entire folder")); //$NON-NLS-1$
         assertTrue(result, result.contains("deleteContent=false")); //$NON-NLS-1$
         assertTrue(result, result.contains("deleteExternalContent=true")); //$NON-NLS-1$

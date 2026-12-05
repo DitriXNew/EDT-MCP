@@ -141,7 +141,7 @@ public class ImportProjectFromFileToolTest
     {
         String schema = new ImportProjectFromFileTool().getInputSchema();
         for (String key : List.of("filePath", "projectName", "baseProjectName", "platformVersion", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "waitSeconds")) //$NON-NLS-1$
+            "waitSeconds", "location")) //$NON-NLS-1$
         {
             assertTrue("schema must declare " + key, schema.contains("\"" + key + "\"")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
@@ -461,6 +461,67 @@ public class ImportProjectFromFileToolTest
         assertError(result, "appeared while the file was being converted"); //$NON-NLS-1$
         assertNoMutationMarker(result);
         assertTrue(importer.calls.isEmpty());
+    }
+
+    @Test
+    public void testLocationNameMismatchIsRefusedBeforeResolvingConverter() throws IOException
+    {
+        String name = uniqueName();
+        Map<String, String> args = params(tempFile(".epf").toString(), name, FULL_WAIT);
+        Path location = Files.createTempDirectory("binary-location-");
+        foldersToDelete.add(location);
+        args.put("location", location.toString());
+        assertError(tool().execute(args), "projectName '" + name + "' differs from the last folder '"
+            + location.getFileName() + "'");
+        assertEquals(0, providerCalls);
+        assertTrue(importer.calls.isEmpty());
+    }
+
+    @Test
+    public void testExternalLocationIsRecheckedAfterConversion() throws IOException
+    {
+        String name = uniqueName();
+        Path root = Files.createTempDirectory("binary-location-");
+        foldersToDelete.add(root);
+        Path location = Files.createDirectory(root.resolve(name));
+        Path keep = location.resolve("keep.txt");
+        client.onDump = () -> {
+            try
+            {
+                Files.writeString(keep, "keep");
+            }
+            catch (IOException e)
+            {
+                throw new IllegalStateException(e);
+            }
+        };
+        Map<String, String> args = params(tempFile(".cf").toString(), name, FULL_WAIT);
+        args.put("location", location.toString());
+        String result = tool().execute(args);
+        assertError(result, "is a non-empty directory.");
+        assertEquals("location '" + location + "' is a non-empty directory. Choose a new or empty folder. Nothing was imported.",
+            JsonParser.parseString(result).getAsJsonObject().get("error").getAsString());
+        assertNoMutationMarker(result);
+        assertTrue(importer.calls.isEmpty());
+        assertEquals("keep", Files.readString(keep));
+    }
+
+    @Test
+    public void testImportFailureNamesTheExplicitLocation() throws IOException
+    {
+        String name = uniqueName();
+        Path root = Files.createTempDirectory("binary-location-");
+        foldersToDelete.add(root);
+        Path location = Files.createDirectory(root.resolve(name));
+        Map<String, String> args = params(tempFile(".cf").toString(), name, FULL_WAIT);
+        args.put("location", location.toString());
+        importer.failure = new IllegalStateException("CLI failed");
+        String result = tool().execute(args);
+        assertError(result, "CLI failed");
+        String error = JsonParser.parseString(result).getAsJsonObject().get("error").getAsString();
+        assertTrue(error, error.contains("at " + location + ":"));
+        assertEquals(location, importer.destination);
+        assertFalse(error, error.contains(WorkspacePaths.defaultProjectFolder(name).toString()));
     }
 
     @Test
@@ -831,6 +892,7 @@ public class ImportProjectFromFileToolTest
         final List<String> calls = new CopyOnWriteArrayList<>();
         volatile boolean available = true;
         volatile boolean sawConfigurationXml;
+        volatile Path destination;
         volatile boolean createProjectThenFail;
         volatile boolean createFolderThenFail;
         volatile Exception failure;
@@ -842,9 +904,10 @@ public class ImportProjectFromFileToolTest
         }
 
         @Override
-        public void importProject(Path xmlDir, String projectName, String runtimeVersion,
+        public void importProject(Path xmlDir, String projectName, Path location, String runtimeVersion,
             String baseProjectName) throws Exception
         {
+            destination = location;
             calls.add(projectName + "|" + runtimeVersion + "|" + baseProjectName); //$NON-NLS-1$ //$NON-NLS-2$
             sawConfigurationXml = Files.exists(xmlDir.resolve("Configuration.xml")); //$NON-NLS-1$
             if (createProjectThenFail)
