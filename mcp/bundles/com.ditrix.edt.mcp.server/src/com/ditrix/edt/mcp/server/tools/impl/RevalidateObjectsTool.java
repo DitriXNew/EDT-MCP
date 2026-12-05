@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
 
@@ -29,6 +30,7 @@ import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -169,8 +171,9 @@ public class RevalidateObjectsTool implements IMcpTool
         }
         catch (RejectedExecutionException e)
         {
-            return ToolResult.error("Could not start revalidate_objects: " + PlatformFailures.describe(e) //$NON-NLS-1$
-                + ". Poll existing jobs with get_job_status and retry.").toJson(); //$NON-NLS-1$
+            return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START,
+                NAME, PlatformFailures.describe(e)) + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
+                + " Poll existing jobs with get_job_status and retry.").toJson(); //$NON-NLS-1$
         }
     }
 
