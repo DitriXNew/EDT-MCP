@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.function.Function;
 
 import org.eclipse.emf.ecore.resource.Resource;
@@ -87,36 +88,47 @@ public final class BslSyntaxDiagnostics
         }
     }
 
-    /** The parser snapshot captured before the write, using precisely the revision the write replaces. */
+    /** Baseline text captured before the write; both texts are parsed after the write. */
     public static final class Check
     {
         private final Mode mode;
         private final Function<String, List<Error>> parser;
-        private final List<Error> before;
-        private final String failure;
+        private String before;
+        private String failure;
 
         private Check(Mode mode, String source, Function<String, List<Error>> parser)
         {
             this.mode = mode;
             this.parser = parser;
-            List<Error> captured = List.of();
-            String problem = null;
+            this.before = source;
+        }
+
+        /**
+         * Re-read at the final pre-write point, without parsing under the workspace rule. A failed observation
+         * makes diagnostics unavailable; it must not block a write or silently reuse a stale baseline.
+         * None and all do not need a baseline and never invoke the reader.
+         */
+        public void captureBaseline(Callable<String> reader)
+        {
             if (mode == Mode.NEW)
             {
                 try
                 {
-                    captured = List.copyOf(parser.apply(source));
+                    String current = reader.call();
+                    if (!current.equals(before))
+                    {
+                        before = current;
+                    }
+                    failure = null;
                 }
-                catch (RuntimeException e)
+                catch (Exception e)
                 {
-                    problem = PlatformFailures.describe(e);
+                    failure = PlatformFailures.describe(e);
                 }
             }
-            this.before = captured;
-            this.failure = problem;
         }
 
-        /** Parse the text actually written after the file operation, outside the workspace modify rule. */
+        /** Parse the captured baseline and the written text, outside the workspace modify rule. */
         public Report finish(String source)
         {
             if (mode == Mode.NONE || failure != null)
@@ -125,8 +137,9 @@ public final class BslSyntaxDiagnostics
             }
             try
             {
+                List<Error> baseline = mode == Mode.NEW ? List.copyOf(parser.apply(before)) : List.of();
                 List<Error> after = List.copyOf(parser.apply(source));
-                return new Report(mode, mode == Mode.NEW ? newErrors(before, after) : after, null);
+                return new Report(mode, mode == Mode.NEW ? newErrors(baseline, after) : after, null);
             }
             catch (RuntimeException e)
             {
@@ -140,7 +153,7 @@ public final class BslSyntaxDiagnostics
         // Utility class.
     }
 
-    /** Capture before a write; none and all need no baseline parse. */
+    /** Retain baseline text before a write; parsing is deferred until finish, outside the workspace rule. */
     public static Check start(Mode mode, String source)
     {
         return start(mode, source, BslSyntaxDiagnostics::parse);

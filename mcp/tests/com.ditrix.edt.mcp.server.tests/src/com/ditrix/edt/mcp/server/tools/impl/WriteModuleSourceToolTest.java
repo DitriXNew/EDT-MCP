@@ -1211,10 +1211,10 @@ public class WriteModuleSourceToolTest
                     IFile file = Mockito.mock(IFile.class);
                     java.lang.reflect.Method writer = WriteModuleSourceTool.class.getDeclaredMethod(
                         "writeFile", IFile.class, List.class, boolean.class, boolean.class, String.class, //$NON-NLS-1$
-                        boolean.class, List.class);
+                        boolean.class, List.class, com.ditrix.edt.mcp.server.utils.BslSyntaxDiagnostics.Check.class);
                     writer.setAccessible(true);
                     writer.invoke(new WriteModuleSourceTool(), file, result, false, true, detected, false,
-                        new ArrayList<>());
+                        new ArrayList<>(), null);
                     ArgumentCaptor<InputStream> written = ArgumentCaptor.forClass(InputStream.class);
                     Mockito.verify(file).setContents(written.capture(),
                         Mockito.eq(IResource.FORCE | IResource.KEEP_HISTORY), Mockito.isNull());

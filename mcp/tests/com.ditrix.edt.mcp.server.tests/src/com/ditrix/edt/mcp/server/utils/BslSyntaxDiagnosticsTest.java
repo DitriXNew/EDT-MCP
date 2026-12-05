@@ -69,7 +69,7 @@ public class BslSyntaxDiagnosticsTest
     }
 
     @Test
-    public void newCapturesBeforeAndParsesAfterWhileAllOnlyParsesAfter()
+    public void newDefersBothParsesWhileAllOnlyParsesAfter()
     {
         AtomicInteger calls = new AtomicInteger();
         var check = BslSyntaxDiagnostics.start(Mode.NEW, "before", source -> //$NON-NLS-1$
@@ -77,7 +77,7 @@ public class BslSyntaxDiagnosticsTest
             calls.incrementAndGet();
             return List.of(error("before".equals(source) ? 1 : 10, "A = ;")); //$NON-NLS-1$ //$NON-NLS-2$
         });
-        assertEquals(1, calls.get());
+        assertEquals(0, calls.get());
         assertTrue(check.finish("after").errors().isEmpty()); //$NON-NLS-1$
         assertEquals(2, calls.get());
         var all = BslSyntaxDiagnostics.start(Mode.ALL, "before", source -> //$NON-NLS-1$
@@ -88,6 +88,48 @@ public class BslSyntaxDiagnosticsTest
         assertEquals(2, calls.get());
         assertEquals(1, all.finish("after").errors().size()); //$NON-NLS-1$
         assertEquals(3, calls.get());
+    }
+
+    @Test
+    public void refreshedBaselineReplacesThePlanningTextWithoutParsingBeforeTheWrite()
+    {
+        AtomicInteger calls = new AtomicInteger();
+        var check = BslSyntaxDiagnostics.start(Mode.NEW, "A = ;", source -> //$NON-NLS-1$
+        {
+            calls.incrementAndGet();
+            return source.contains("A = ;") ? List.of(error(1, source)) : List.of(); //$NON-NLS-1$
+        });
+        check.captureBaseline(() -> "A = 1;"); //$NON-NLS-1$
+        assertEquals(0, calls.get());
+        assertEquals(List.of(error(1, "A = ;")), check.finish("A = ;").errors()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(2, calls.get());
+    }
+
+    @Test
+    public void noneAndAllNeverReadTheBaseline()
+    {
+        for (Mode mode : List.of(Mode.NONE, Mode.ALL))
+        {
+            var check = BslSyntaxDiagnostics.start(mode, "before", source -> List.of(error(1, source))); //$NON-NLS-1$
+            check.captureBaseline(() -> {
+                throw new AssertionError("Baseline must not be read"); //$NON-NLS-1$
+            });
+            var report = check.finish("after"); //$NON-NLS-1$
+            assertNull(report.failure());
+            assertEquals(mode == Mode.ALL ? 1 : 0, report.errors().size());
+        }
+    }
+
+    @Test
+    public void failedFinalReadIsUnavailableWithoutUsingTheStaleBaseline()
+    {
+        var check = BslSyntaxDiagnostics.start(Mode.NEW, "before", source -> { //$NON-NLS-1$
+            throw new AssertionError("Unknown baseline must not reach the parser"); //$NON-NLS-1$
+        });
+        check.captureBaseline(() -> {
+            throw new java.io.IOException("Parser offline"); //$NON-NLS-1$
+        });
+        assertUnavailable(check.finish("after")); //$NON-NLS-1$
     }
 
     @Test

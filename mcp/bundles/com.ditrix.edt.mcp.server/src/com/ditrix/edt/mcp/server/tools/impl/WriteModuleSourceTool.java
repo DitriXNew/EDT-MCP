@@ -946,15 +946,15 @@ public class WriteModuleSourceTool implements IMcpTool
                 + "planning its edit (saved from outside EDT). Nothing was written. Read it again with " //$NON-NLS-1$
                 + "read_module_source and repeat the call.").toJson()); //$NON-NLS-1$
         }
-        // After the final plan and right before setContents: the rule excludes other workspace writers, so no save
-        // can land between this check and the write.
+        // The rule excludes workspace writers, but saves outside Eclipse can still land before setContents.
         byte[] before = guarded ? readBeforeBytes(file, current.readHash) : null;
         confirmBaseline.run();
         mutationEntered.set(true);
         Written written;
         try
         {
-            written = writeFile(file, current.newLines, current.hasBom, true, current.lineDelimiter, guarded, null);
+            written = writeFile(file, current.newLines, current.hasBom, true, current.lineDelimiter, guarded, null,
+                current.syntaxCheck);
         }
         catch (Exception e)
         {
@@ -1008,7 +1008,7 @@ public class WriteModuleSourceTool implements IMcpTool
         try
         {
             written = writeFile(file, plan.newLines, plan.hasBom, false, plan.lineDelimiter, guarded,
-                guarded ? createdFolders : null);
+                guarded ? createdFolders : null, null);
         }
         catch (Exception e)
         {
@@ -1438,7 +1438,7 @@ public class WriteModuleSourceTool implements IMcpTool
         private String readHash;
         /** Character report computed for exactly the module revision this plan writes. */
         private InvalidFileCharacters.Result characters;
-        /** Exact pre-write text for synchronous syntax comparison, detached from EDT's live model. */
+        /** Planning text; the syntax baseline is refreshed at the final pre-write point. */
         private String originalText;
         private BslSyntaxDiagnostics.Check syntaxCheck;
 
@@ -1482,7 +1482,7 @@ public class WriteModuleSourceTool implements IMcpTool
             return this;
         }
 
-        /** Capture the baseline only on the final plan, immediately before the file operation. */
+        /** Retain text from the final plan; refresh it before writing and parse only after the write. */
         WritePlan withSyntaxCheck(String mode)
         {
             if (error == null)
@@ -3475,15 +3475,24 @@ public class WriteModuleSourceTool implements IMcpTool
      *     {@link #writeBytes})
      * @param createdFolders for a guarded creation: receives the folders this call creates, deepest first; else
      *     {@code null}
+     * @param syntaxCheck existing-module syntax comparison, refreshed immediately before writing; else null
      * @return the bytes written and the {@code contentHash} of their text (#978): {@link ContentHash#of} over the
      *     written bytes decoded as read_module_source decodes the file ({@link BslModuleUtils#decodeWrittenText}).
      *     Both come from the bytes handed to the workspace, not from reading the file again: a re-read could vouch
      *     for a later write by someone else, which the next guarded edit - and a rollback - must refuse.
      */
     private static Written writeFile(IFile file, List<String> lines, boolean withBom,
-        boolean fileExists, String lineDelimiter, boolean guarded, List<IFolder> createdFolders) throws Exception
+        boolean fileExists, String lineDelimiter, boolean guarded, List<IFolder> createdFolders,
+        BslSyntaxDiagnostics.Check syntaxCheck) throws Exception
     {
         byte[] output = moduleBytes(lines, withBom, lineDelimiter);
+        if (syntaxCheck != null)
+        {
+            // FORCE may overwrite an external save since planning. Compare syntax with the latest readable text,
+            // without adding a refusal. No parser work here: it would widen the read-to-write window. IFile has
+            // no compare-and-swap, so an external save after this final read still cannot be excluded.
+            syntaxCheck.captureBaseline(() -> BslModuleUtils.readFileText(file));
+        }
         writeBytes(file, output, fileExists, guarded, createdFolders);
         // The written bytes decoded the way read_module_source decodes the file (a leading EF BB BF is a BOM even
         // when the text itself began with U+FEFF; without a BOM the file's declared charset applies), so the token
