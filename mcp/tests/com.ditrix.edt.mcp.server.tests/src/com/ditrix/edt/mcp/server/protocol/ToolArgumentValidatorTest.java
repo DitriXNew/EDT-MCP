@@ -110,7 +110,7 @@ public class ToolArgumentValidatorTest
             items.add(map("value", "x")); //$NON-NLS-1$ //$NON-NLS-2$
         }
         String message = check("rights", items, "limit", "abc"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertTrue(message, message.startsWith("Invalid arguments for 'demo'; nothing was run:")); //$NON-NLS-1$
+        assertTrue(message, message.startsWith("Invalid arguments for 'demo'. " + McpConstants.NOTHING_RAN + "\n- ")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(message, message.contains("- ... and ")); //$NON-NLS-1$
         assertTrue(message, message.endsWith("Fix the values to match the tool's inputSchema and call again.")); //$NON-NLS-1$
     }

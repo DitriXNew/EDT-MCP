@@ -9,26 +9,45 @@ package com.ditrix.edt.mcp.server;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 import java.util.function.Consumer;
 
 import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.protocol.WireIds;
 import com.ditrix.edt.mcp.server.tools.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
+import com.ditrix.edt.mcp.server.tools.impl.CancelJobTool;
+import com.ditrix.edt.mcp.server.tools.impl.EdtDialogTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetJobStatusTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetMcpHistoryTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetServerStatusTool;
+import com.ditrix.edt.mcp.server.tools.impl.ListProjectsTool;
+import com.ditrix.edt.mcp.server.tools.impl.TerminateLaunchTool;
+import com.ditrix.edt.mcp.server.transport.CancellationSlots;
 import com.ditrix.edt.mcp.server.transport.HealthHandler;
 import com.ditrix.edt.mcp.server.transport.HttpTransport;
 import com.ditrix.edt.mcp.server.transport.InterruptibleToolExecutor;
 import com.ditrix.edt.mcp.server.transport.McpHttpHandler;
+import com.ditrix.edt.mcp.server.transport.ToolLane;
+import com.ditrix.edt.mcp.server.transport.TrackedCalls;
+import com.ditrix.edt.mcp.server.utils.DaemonThreads;
 import com.sun.net.httpserver.HttpServer;
 
 /**
@@ -60,6 +79,185 @@ public class McpServer
     private final AtomicReference<ActiveToolCall> activeToolCall = new AtomicReference<>();
 
     /**
+     * The calls in progress and the cancellations that arrived before their call, per (session, request id):
+     * the session is an HTTP session id or an IPC connection, the id is keyed by {@link WireIds}.
+     */
+    private final CancellationSlots<ActiveToolCall> callSlots =
+        new CancellationSlots<>(WireIds.MAX_MARK_KEY_CHARS, () -> this.clock.getAsLong(), ActiveToolCall::hasResponded);
+
+    /** How many tool operations the HTTP transport runs at once. */
+    public static final int EXECUTION_SLOTS = 8;
+
+    /**
+     * How many HTTP tool calls the transport takes on at once, running or waiting: the requests it let in at once
+     * before it had execution permits. Kept, not derived from a resource, so no client is refused earlier than it
+     * was then.
+     */
+    private static final int TOOL_CALLS_TAKEN_ON = 50;
+
+    /** How many HTTP tool calls may wait for one of the {@link #EXECUTION_SLOTS}. */
+    public static final int TOOL_QUEUE_LIMIT = TOOL_CALLS_TAKEN_ON - EXECUTION_SLOTS;
+
+    /** How long an HTTP tool call waits for a permit before it is answered "not started", in ms. */
+    public static final long TOOL_QUEUE_WAIT_MS = 30_000L;
+
+    /**
+     * How many {@code list_projects} calls the HTTP transport runs at once, on slots of their own. The call
+     * only reads the workspace's project list, and the Multi-EDT proxy needs its answer from an EDT whose
+     * execution slots are all taken - to see that EDT's projects, and to check the workspace before it
+     * forwards a call there. In the common queue it would wait behind the very operations the proxy is
+     * routing around, and time out.
+     */
+    public static final int LIST_PROJECTS_SLOTS = 2;
+
+    /**
+     * How many {@code list_projects} calls may wait for one of those slots. Sized for the burst of one proxy,
+     * which asks one EDT for {@code list_projects} at once: the workspace check of each of its calls to that EDT
+     * ({@code Backend.MAX_CALLS}), each of its requests to every EDT ({@code McpProxyHandler.FAN_OUTS}) and one
+     * scan. The {@link #LIST_PROJECTS_SLOTS} running and these waiting must take all of them:
+     * {@code MAX_CALLS + FAN_OUTS + 1 <= LIST_PROJECTS_SLOTS + LIST_PROJECTS_QUEUE_LIMIT}, today with no room
+     * left. This plugin does not compile against the proxy, so the proxy's {@code MirroredSourcesTest} reads both
+     * numbers here and fails when they fall below that sum.
+     */
+    public static final int LIST_PROJECTS_QUEUE_LIMIT = 30;
+
+    /**
+     * The tools that inspect or end stuck work. A slot stays taken until its operation and every job it scheduled
+     * have ended, so all of them can be held by work that does not end - and these tools are how an agent gets out
+     * of that: they are admitted on slots of their own, not in the queue of the operations they are about. Among
+     * them the call history, which every answer that leaves a call's outcome open, or says it did not start, sends
+     * the agent to.
+     */
+    public static final Set<String> CONTROL_TOOLS = Set.of(CancelJobTool.NAME, EdtDialogTool.NAME,
+        TerminateLaunchTool.NAME, GetJobStatusTool.NAME, GetServerStatusTool.NAME, GetMcpHistoryTool.NAME);
+
+    /**
+     * How many {@link #CONTROL_TOOLS} calls the HTTP transport runs at once, on slots of their own. A choice, not
+     * derived from a resource: these tools read a status or ask for a cancellation and return.
+     */
+    public static final int CONTROL_SLOTS = 2;
+
+    /**
+     * How many {@link #CONTROL_TOOLS} calls may wait for one of those slots. A choice, not derived from a resource:
+     * a call past it is answered "not started" at once, which a client may repeat safely.
+     */
+    public static final int CONTROL_QUEUE_LIMIT = 6;
+
+    /** {@link #TOOL_QUEUE_WAIT_MS}; package-visible so a test can shorten it. */
+    long toolQueueWaitMs = TOOL_QUEUE_WAIT_MS;
+
+    /**
+     * HTTP tool executions in flight and the calls waiting for one. A permit is taken when a {@code tools/call}
+     * starts and given back only when its EDT operation has returned and its result was written - not when a
+     * cancellation or a signal ends the client's wait - so the permits count operations, not waiters. It belongs to
+     * this object, not to one start: the operations of a stopped listener still run, and a restarted one must
+     * count them.
+     */
+    private final ToolLane executionLane = new ToolLane(EXECUTION_SLOTS, TOOL_QUEUE_LIMIT);
+
+    /** The slots of {@code list_projects} and their queue; see {@link #LIST_PROJECTS_SLOTS}. */
+    private final ToolLane listProjectsLane = new ToolLane(LIST_PROJECTS_SLOTS,
+        LIST_PROJECTS_QUEUE_LIMIT, "slots for " + ListProjectsTool.NAME); //$NON-NLS-1$
+
+    /** The slots of the {@link #CONTROL_TOOLS} and their queue. */
+    private final ToolLane controlLane = new ToolLane(CONTROL_SLOTS, CONTROL_QUEUE_LIMIT,
+        "control slots"); //$NON-NLS-1$
+
+    /** Every lane of the HTTP tool calls. */
+    private final List<ToolLane> lanes = List.of(executionLane, listProjectsLane, controlLane);
+
+    /**
+     * The HTTP tool calls of the live listener whose exchange is still owned by the call. One per listener:
+     * stopping it closes the set, which ends the calls in it and refuses any handoff still on its way - each with
+     * {@link #abortToolCall}.
+     */
+    private volatile TrackedCalls httpCalls = new TrackedCalls(this::abortToolCall);
+
+    /** The clock of the cancellation marks; package-visible so a test can move it past their lifetime. */
+    LongSupplier clock = System::currentTimeMillis;
+
+    /**
+     * How many HTTP tool calls whose answer - "not started", a cancellation's empty 202 - is on its way may own an
+     * exchange beyond those that run or wait: the room of {@link #DEFERRED_EXCHANGE_LIMIT} above its lanes.
+     * Headroom, not derived: any number is correct, since a call past the limit is answered by the thread of its
+     * own request; 14 brings the common admission, {@link #TOOL_CALLS_TAKEN_ON}, up to 64.
+     */
+    private static final int ANSWERS_ON_THEIR_WAY = 14;
+
+    /**
+     * How many HTTP tool calls may own an exchange at once: the running and the waiting ones of every lane -
+     * {@link #EXECUTION_SLOTS} and {@link #TOOL_QUEUE_LIMIT}, {@link #LIST_PROJECTS_SLOTS} and
+     * {@link #LIST_PROJECTS_QUEUE_LIMIT}, {@link #CONTROL_SLOTS} and {@link #CONTROL_QUEUE_LIMIT} - and
+     * {@link #ANSWERS_ON_THEIR_WAY}. A call past it is answered by the thread of its own request and takes nothing
+     * on, so the exchanges and the request bodies kept until a delivery are bounded. A compile-time constant: it
+     * sizes the delivery pool and the closer's queue as well.
+     */
+    public static final int DEFERRED_EXCHANGE_LIMIT = EXECUTION_SLOTS + TOOL_QUEUE_LIMIT
+        + LIST_PROJECTS_SLOTS + LIST_PROJECTS_QUEUE_LIMIT + CONTROL_SLOTS + CONTROL_QUEUE_LIMIT
+        + ANSWERS_ON_THEIR_WAY;
+
+    /** The places of {@link #DEFERRED_EXCHANGE_LIMIT}: taken before a call takes its exchange on, free again once it is delivered. */
+    private final Semaphore deferredExchanges = new Semaphore(DEFERRED_EXCHANGE_LIMIT);
+
+    /**
+     * How long an idle thread of a delivery pool stays, in s. A pool of {@link #boundedPool} starts a thread for
+     * every task until it has all of its threads, idle ones notwithstanding, so it keeps about as many idle threads
+     * as it was given tasks within this time: short, so a burst of deliveries does not leave a thread per place.
+     */
+    public static final long IDLE_DELIVERY_THREAD_S = 5L;
+
+    /**
+     * Delivers the outcomes of HTTP calls selected on threads that must not do socket I/O: the HTTP dispatch pool
+     * (cancellation, a refusal to queue), the UI thread (signal), the timers (deadline, queue wait), a stopping
+     * listener. A thread for every place of {@link #DEFERRED_EXCHANGE_LIMIT}, so a client that does not read
+     * holds up nobody else's answer, and as many places in the queue in front of them. Every outcome handed here
+     * belongs to a call that holds a place until its own delivery gives it back, at the end of that delivery's
+     * task: so the outcomes queued, the one handed over and the deliveries still running are never more than the
+     * places, and the queue always takes it. It refuses only when it cannot create a thread, or after it was shut
+     * down. The calls of a transport without places deliver on an executor of their own
+     * ({@link ActiveToolCall#deliveredOn}). Package-visible so a test can make it refuse.
+     */
+    ExecutorService deliveries = boundedPool(DEFERRED_EXCHANGE_LIMIT, "MCP-Tool-Delivery"); //$NON-NLS-1$
+
+    /**
+     * Closes, without writing, the exchange of an outcome no delivery executor took. One thread: a close
+     * that hangs holds up other closes only. An HTTP exchange keeps its place until its close has run, so what
+     * of them waits here is bounded by the places; what an executor of a call's own refuses after it was shut down
+     * is closed at once (an IPC call has nothing to close), and past the queue the cleanup runs on the caller.
+     * Package-visible so a test can make it refuse.
+     */
+    ExecutorService deliveryCloser = boundedPool(1, "MCP-Tool-Delivery-Close"); //$NON-NLS-1$
+
+    /** Deadlines of deferred HTTP exchanges. */
+    private final ScheduledThreadPoolExecutor deadlines = newDeadlineTimer();
+
+    /**
+     * How long the JDK's listener lets a response take, in s ({@code sun.net.httpserver.maxRspTime}, set in
+     * {@link #start}). Past it the JDK closes the socket without running any of the call's cleanup.
+     */
+    static final long RESPONSE_TIMEOUT_S = 600L;
+
+    /**
+     * How long the JDK's listener lets a client take to send a request - its headers and its body - in s
+     * ({@code sun.net.httpserver.maxReqTime}, set in {@link #start}). It bounds the reading of the request only:
+     * the time a tool runs falls under {@link #RESPONSE_TIMEOUT_S}.
+     */
+    static final long REQUEST_READ_TIMEOUT_S = 600L;
+
+    /**
+     * How long an HTTP tool call may own its exchange before a deadline response ends the wait: below
+     * {@link #RESPONSE_TIMEOUT_S} by a margin that covers writing the response to a slow client and the JDK
+     * timer's coarse tick.
+     */
+    public static final long DEFERRED_RESPONSE_DEADLINE_MS = (RESPONSE_TIMEOUT_S - 30L) * 1000L;
+
+    /** The deadline the next {@link #start} hands its handlers; package-visible so a test can shorten it. */
+    long deferredResponseDeadlineMs = DEFERRED_RESPONSE_DEADLINE_MS;
+
+    /** Creates the tool worker threads; package-visible so a test can make the start fail. */
+    ThreadFactory toolWorkerThreads = InterruptibleToolExecutor.DEFAULT_WORKER_THREADS;
+
+    /**
      * The host's shutdown channel, or {@code null} when this host has none. Armed only by the
      * headless application: the windowed IDE must never be closed by a client's request, so it
      * leaves this empty and the notification is refused in the log.
@@ -68,6 +266,24 @@ public class McpServer
 
     /** Whether the shutdown channel has already been fired; a repeat request is a no-op. */
     private final AtomicBoolean hostShutdownRequested = new AtomicBoolean();
+
+    /**
+     * The threads of {@link #mainExecutor}: every request but a GET stream is read on one, and a {@code tools/call}
+     * holds it only until it handed its exchange to a worker of its own.
+     */
+    private static final int REQUEST_THREADS = 8;
+
+    /**
+     * The requests that may wait for one of {@link #REQUEST_THREADS}: a memory bound, not a load policy - nothing is
+     * shed before its method is known, and a request past it is dropped by the JDK, which closes its connection.
+     */
+    private static final int REQUEST_QUEUE_LIMIT = 200;
+
+    /** The SSE streams open at once: each holds a thread of {@link #sseExecutor} while it lasts; one more is answered 503. */
+    private static final int SSE_STREAMS = 10;
+
+    /** How long an idle thread of {@link #mainExecutor} or {@link #sseExecutor} stays, in s. */
+    private static final long IDLE_REQUEST_THREAD_S = 60L;
 
     /** Main thread pool for POST/OPTIONS/DELETE requests */
     private ThreadPoolExecutor mainExecutor;
@@ -83,6 +299,19 @@ public class McpServer
      *             unauthenticated server to the network (see {@link #remoteBindRefusal})
      */
     public synchronized void start(int port) throws IOException
+    {
+        start(port, null);
+    }
+
+    /**
+     * Starts the server with a given dispatcher. Package-visible so a test can drive the real listener,
+     * dispatch pool and handlers against a dispatcher whose tool calls it controls; port {@code 0}
+     * binds a free port, which {@link #boundPort} then reports.
+     *
+     * @param port the port number, or {@code 0} for any free port
+     * @param dispatcher the protocol handler, or {@code null} for the real one
+     */
+    synchronized void start(int port, McpProtocolHandler dispatcher) throws IOException
     {
         // ONE read of the configuration decides both the refusal and the bind address below.
         // Reading the preference twice would let a flip in between bind every interface on a
@@ -106,7 +335,7 @@ public class McpServer
         registerTools();
         
         // Create protocol handler
-        McpProtocolHandler protocolHandler = new McpProtocolHandler();
+        McpProtocolHandler protocolHandler = dispatcher != null ? dispatcher : new McpProtocolHandler();
 
         this.port = port;
 
@@ -115,10 +344,9 @@ public class McpServer
         System.setProperty("sun.net.httpserver.idleInterval", "300"); //$NON-NLS-1$ //$NON-NLS-2$
         // Increase max idle connections to handle concurrent MCP clients
         System.setProperty("sun.net.httpserver.maxIdleConnections", "32"); //$NON-NLS-1$ //$NON-NLS-2$
-        // Increase max request time to allow long-running tool operations (10 minutes)
-        System.setProperty("sun.net.httpserver.maxReqTime", "600"); //$NON-NLS-1$ //$NON-NLS-2$
+        System.setProperty("sun.net.httpserver.maxReqTime", String.valueOf(REQUEST_READ_TIMEOUT_S)); //$NON-NLS-1$
         // Increase max response time to allow large responses (10 minutes)
-        System.setProperty("sun.net.httpserver.maxRspTime", "600"); //$NON-NLS-1$ //$NON-NLS-2$
+        System.setProperty("sun.net.httpserver.maxRspTime", String.valueOf(RESPONSE_TIMEOUT_S)); //$NON-NLS-1$
 
         // Bind to loopback only by default: the tool surface includes arbitrary-BSL
         // (evaluate_expression) and destructive tools, so it must not be reachable
@@ -137,54 +365,44 @@ public class McpServer
         // MCP endpoints. The transport handlers read the live executors and
         // execution state back through this server instance.
         InterruptibleToolExecutor interruptibleExecutor =
-            new InterruptibleToolExecutor(this, protocolHandler);
+            new InterruptibleToolExecutor(this, protocolHandler, toolWorkerThreads);
         // The handler is told what kind of listener it serves, once. Asking the server per
         // request instead would race its own shutdown: a request admitted through the remote
         // listener could read "loopback" while stop() is closing the socket, and with the token
         // erased that answer authorizes it.
+        long deadline = deferredResponseDeadlineMs;
+        TrackedCalls listenerCalls = new TrackedCalls(this::abortToolCall);
+        httpCalls = listenerCalls;
         server.createContext("/mcp", //$NON-NLS-1$
-            new McpHttpHandler(this, protocolHandler, interruptibleExecutor, allowRemote));
+            new McpHttpHandler(this, protocolHandler, interruptibleExecutor, allowRemote, null, deadline, listenerCalls));
         server.createContext("/mcp/plaintext", //$NON-NLS-1$
-            new McpHttpHandler(this, protocolHandler, interruptibleExecutor, allowRemote, true));
+            new McpHttpHandler(this, protocolHandler, interruptibleExecutor, allowRemote, true, deadline, listenerCalls));
         // The same snapshot the handler got, kept so the preferences page can tell whether the
         // endpoint it advertises is one this listener would still serve.
         boundRemotely = allowRemote;
         server.createContext("/health", new HealthHandler()); //$NON-NLS-1$
 
-        // Main thread pool for POST/OPTIONS/DELETE requests (finite-duration only).
-        // Two-level overload protection:
-        //   1. Admission control in handle() at threshold 50 — returns 503 instantly
-        //   2. Bounded queue (200) — memory safety net; gap of 150 between admission
-        //      threshold and queue capacity ensures admission control always drains
-        //      the queue before executor rejection can occur.
+        // Main thread pool for POST/OPTIONS/DELETE requests (finite-duration only): a tools/call
+        // hands its exchange to its own worker and returns, so no request holds a thread while a
+        // tool runs. Overload protection:
+        //   1. Tool calls: at most EXECUTION_SLOTS run at once; up to TOOL_QUEUE_LIMIT more
+        //      wait for a permit without holding a thread, and are answered "not started" after
+        //      TOOL_QUEUE_WAIT_MS or when the queue is full. A cancellation is never shed.
+        //   2. REQUEST_QUEUE_LIMIT - a memory safety net, see there.
         // SSE (the only infinite-duration request type) is handled by the dedicated
         // sseExecutor and never enters this pool.
         // Daemon threads: a worker still handling a request at EDT shutdown
         // must not keep the JVM alive after the workbench has closed (#135).
-        AtomicInteger mainThreadCounter = new AtomicInteger();
-        mainExecutor = new ThreadPoolExecutor(
-            8, 8, 60L, TimeUnit.SECONDS,
-            new LinkedBlockingQueue<>(200),
-            r -> {
-                Thread t = new Thread(r, "MCP-Main-" + mainThreadCounter.incrementAndGet()); //$NON-NLS-1$
-                t.setDaemon(true);
-                return t;
-            });
-        mainExecutor.allowCoreThreadTimeOut(true);
+        mainExecutor = DaemonThreads.pool(REQUEST_THREADS, new LinkedBlockingQueue<>(REQUEST_QUEUE_LIMIT),
+            IDLE_REQUEST_THREAD_S, DaemonThreads.numbered("MCP-Main")); //$NON-NLS-1$
         server.setExecutor(mainExecutor);
 
         // Dedicated bounded pool for SSE streams (long-lived heartbeat connections).
-        // Hard limit of 10 concurrent SSE connections prevents unbounded thread growth.
+        // SSE_STREAMS concurrent SSE connections at most prevents unbounded thread growth.
         // SynchronousQueue ensures immediate handoff; rejection is caught in
         // handleSseInDedicatedPool() and returned as HTTP 503.
-        sseExecutor = new ThreadPoolExecutor(
-            0, 10, 60L, TimeUnit.SECONDS,
-            new SynchronousQueue<>(),
-            r -> {
-                Thread t = new Thread(r, "MCP-SSE-" + System.currentTimeMillis()); //$NON-NLS-1$
-                t.setDaemon(true);
-                return t;
-            });
+        sseExecutor = DaemonThreads.pool(SSE_STREAMS, new SynchronousQueue<>(), IDLE_REQUEST_THREAD_S,
+            DaemonThreads.numbered("MCP-SSE")); //$NON-NLS-1$
         server.start();
         running = true;
         
@@ -268,13 +486,27 @@ public class McpServer
     }
 
     /**
+     * How long {@link #stop} lets the listener's exchanges end before it closes their connections, in seconds. The
+     * deferred calls were just handed their "not started" or "outcome unknown" answer, which their delivery threads
+     * write in milliseconds: this bounds a client that reads it slower, and how long the caller of a stop - a restart
+     * from the preferences page among them - waits for that. The proxy's own stop grace bounds the same for its own
+     * clients and is not tied to this one: neither stop waits for the other.
+     */
+    private static final int STOP_GRACE_SECONDS = 1;
+
+    /**
      * Stops the MCP server.
      */
     public synchronized void stop()
     {
         if (server != null)
         {
-            server.stop(1);
+            // The deferred exchanges belong to this listener: answer them before it goes - "not started" or
+            // "outcome unknown" - so their client learns what became of its call and their cleanup (delivery
+            // lease, registration, deadline) runs instead of the socket just vanishing. Their EDT operations
+            // keep running and keep their permits until they return.
+            abortDeferredHttpCalls();
+            server.stop(STOP_GRACE_SECONDS);
             server = null;
             running = false;
             // Nothing is bound any more, so nothing is bound remotely. Leaving it set would have
@@ -414,6 +646,16 @@ public class McpServer
     }
 
     /**
+     * The port the live listener actually bound - the OS-chosen one after {@code start(0, ...)}.
+     *
+     * @return the bound port, or {@code -1} when stopped
+     */
+    synchronized int boundPort()
+    {
+        return server != null ? server.getAddress().getPort() : -1;
+    }
+
+    /**
      * Whether the running listener accepts connections from other hosts.
      * <p>
      * This is the bind SNAPSHOT, not {@code PREF_ALLOW_REMOTE_ACCESS}: the preference can be
@@ -529,13 +771,23 @@ public class McpServer
     }
 
     /**
-     * Sets the interrupt target to the most recently registered call; older calls are not restored.
-     * 
-     * @param toolCall the active tool call
+     * Publishes a call that is being started as the interrupt target, replacing the current one - unless it has
+     * already ended: then nothing is published and the current target stays, so an ended call never displaces
+     * a live one. A target that is replaced is not put back when the newer call ends.
+     *
+     * @param toolCall the call being started
      */
-    public void setActiveToolCall(ActiveToolCall toolCall)
+    public void publishActiveToolCall(ActiveToolCall toolCall)
     {
-        this.activeToolCall.set(toolCall);
+        // Under the same lock as clearActiveToolCall: a call that ended before this point is never shown,
+        // and one that ends after it is cleared by its own cleanup, never in between.
+        synchronized (activeToolCall)
+        {
+            if (!toolCall.hasResponded())
+            {
+                activeToolCall.set(toolCall);
+            }
+        }
     }
 
     /**
@@ -555,7 +807,10 @@ public class McpServer
      */
     public void clearActiveToolCall(ActiveToolCall toolCall)
     {
-        this.activeToolCall.compareAndSet(toolCall, null);
+        synchronized (activeToolCall)
+        {
+            this.activeToolCall.compareAndSet(toolCall, null);
+        }
     }
 
     /**
@@ -566,23 +821,260 @@ public class McpServer
      * @param signal the user signal
      * @return true if the call was interrupted successfully
      */
-    public synchronized boolean interruptToolCall(UserSignal signal)
+    public boolean interruptToolCall(UserSignal signal)
     {
         return interruptToolCall(this.activeToolCall.get(), signal);
     }
 
-    /** Interrupts the selected invocation, even if another call has since started. */
-    public synchronized boolean interruptToolCall(ActiveToolCall call, UserSignal signal)
+    /**
+     * Makes a call reachable by {@code notifications/cancelled} from its session - unless that session
+     * already cancelled it (the mark is consumed), or another of its calls still under way holds the same request
+     * id: then the call is not registered, and the caller must not start the operation. A call holds its id until its
+     * outcome is selected ({@link ActiveToolCall#hasResponded}), though it stays registered until it is delivered.
+     *
+     * @param session the HTTP session id or the IPC connection; {@code null} leaves the call unregistered
+     * @param call the call, unregistered when it has no request id
+     * @return {@link CancellationSlots.Registration#REGISTERED}, also for a call left unregistered; otherwise why
+     *         the call must not start
+     */
+    public CancellationSlots.Registration registerToolCall(Object session, ActiveToolCall call)
     {
-        if (call != null && !call.hasResponded())
+        return callSlots.claim(session, WireIds.key(call.getRequestId()), call);
+    }
+
+    /**
+     * @param session the session of a call not registered yet
+     * @param requestId its request id
+     * @return whether another call of that session still under way holds that request id, as
+     *         {@link #registerToolCall} would find it
+     */
+    public boolean holdsToolCallId(Object session, Object requestId)
+    {
+        return callSlots.holds(session, WireIds.key(requestId));
+    }
+
+    /** Removes the call registered by {@link #registerToolCall}, leaving a newer call with the same key. */
+    public void unregisterToolCall(Object session, ActiveToolCall call)
+    {
+        callSlots.unregister(session, WireIds.key(call.getRequestId()), call);
+    }
+
+    /**
+     * Handles {@code notifications/cancelled}: ends the named call without a response, or - when the
+     * call has not arrived yet - marks it so that it never starts. The EDT operation of a call already
+     * running is not stopped. Performs no I/O on the calling thread.
+     *
+     * @param session the session the notification arrived on
+     * @param requestId {@code params.requestId} of the notification
+     * @return true if a call in progress was found and this cancellation ended it
+     */
+    public boolean cancelToolCall(Object session, Object requestId)
+    {
+        ActiveToolCall call = callSlots.cancel(session, WireIds.key(requestId));
+        return call != null && endCancelled(call);
+    }
+
+    /**
+     * Ends the tool calls of a session that still wait for an execution permit: none of them starts. They
+     * leave their queue in one step, under its lock, so a permit freeing meanwhile cannot start one of them.
+     *
+     * @param session the HTTP session that was closed
+     */
+    public void endQueuedCallsOf(Object session)
+    {
+        for (ToolLane lane : lanes)
         {
-            boolean sent = call.sendSignalResponse(signal);
-            if (sent)
+            for (ActiveToolCall waiting : lane.removeQueuedOf(session))
             {
-                clearActiveToolCall(call);
+                endCancelled(waiting);
             }
-            return sent;
         }
-        return false;
+    }
+
+    /**
+     * Takes one of the {@link #DEFERRED_EXCHANGE_LIMIT} places for a call that is about to own its exchange.
+     *
+     * @return false when none is free: the call must be answered without taking its exchange on
+     */
+    public boolean reserveDeferredExchange()
+    {
+        return deferredExchanges.tryAcquire();
+    }
+
+    /** Gives back the place taken by {@link #reserveDeferredExchange}, once its call was delivered. */
+    public void releaseDeferredExchange()
+    {
+        deferredExchanges.release();
+    }
+
+    /** @return how many places for deferred exchanges are free; package-visible for tests */
+    int freeDeferredExchanges()
+    {
+        return deferredExchanges.availablePermits();
+    }
+
+    /**
+     * Drops the cancellation marks of a session that was closed: its ids can no longer arrive.
+     *
+     * @param session the closed session
+     */
+    public void forgetCancellations(Object session)
+    {
+        callSlots.forget(session);
+    }
+
+    /** @return how many deadline and queue-wait timers are scheduled; package-visible for tests */
+    int scheduledTimers()
+    {
+        return deadlines.getQueue().size();
+    }
+
+    /** @return how many early-cancellation marks are kept; package-visible for tests */
+    int cancellationMarkCount()
+    {
+        return callSlots.markCount();
+    }
+
+    /** @return how many calls are registered for cancellation; package-visible for tests */
+    int registeredCallCount()
+    {
+        return callSlots.registeredCount();
+    }
+
+    /**
+     * The permits an HTTP tool call must take, and their queue: the one place that decides it.
+     *
+     * @param toolName the tool the call names
+     * @return the slots of {@code list_projects} for that tool, the control slots for one of the
+     *         {@link #CONTROL_TOOLS}, the execution slots for any other
+     */
+    public ToolLane laneFor(String toolName)
+    {
+        if (ListProjectsTool.NAME.equals(toolName))
+        {
+            return listProjectsLane;
+        }
+        return toolName != null && CONTROL_TOOLS.contains(toolName) ? controlLane : executionLane;
+    }
+
+    /** @return how long an HTTP tool call waits for a permit, in ms */
+    public long getToolQueueWaitMs()
+    {
+        return toolQueueWaitMs;
+    }
+
+    /**
+     * The HTTP calls of the live listener whose exchange is still owned by the call; a test seam, and what the
+     * handlers built without a listener of their own track their calls in.
+     *
+     * @return the calls
+     */
+    public TrackedCalls getDeferredHttpCalls()
+    {
+        return httpCalls;
+    }
+
+    /**
+     * The abort action of the HTTP listener's calls ({@link TrackedCalls}): ends a call that was stopped by its
+     * listener, or refused because the listener closed first, if it has no outcome yet. It is answered whether its
+     * operation had begun ({@link ActiveToolCall#selectAborted}), and the answer is delivered off the calling thread.
+     *
+     * @param call the call
+     */
+    private void abortToolCall(ActiveToolCall call)
+    {
+        ActiveToolCall.handOver(call.selectAborted(), call, this::deliverLater);
+    }
+
+    /**
+     * Ends a call as cancelled, if it has no outcome yet: nothing is sent for it, the selection retires what the
+     * call was published to, and the delivery runs off the calling thread.
+     *
+     * @param call the call
+     * @return true if this ended the call; false if it had ended another way
+     */
+    public boolean endCancelled(ActiveToolCall call)
+    {
+        return ActiveToolCall.handOver(call.select(ActiveToolCall.Outcome.CANCELLED, null), call, this::deliverLater);
+    }
+
+    /**
+     * Delivers a selected outcome off the calling thread. Never blocks and never writes on the calling
+     * thread, whatever happens.
+     *
+     * @param call the call whose selection won
+     */
+    public void deliverLater(ActiveToolCall call)
+    {
+        Executor own = call.deliveredOn();
+        try
+        {
+            (own != null ? own : deliveries).execute(call::deliver);
+        }
+        catch (RuntimeException | OutOfMemoryError e)
+        {
+            // No delivery thread can be created, or the executor was shut down (an IPC connection's, once it closed).
+            // The caller is a dispatch thread, the UI thread or a timer and must not write to a socket, so the
+            // call ends unanswered: its exchange is closed elsewhere without a write, and its cleanup runs after.
+            call.abandonDelivery(deliveryCloser);
+        }
+    }
+
+    /**
+     * Schedules a deadline.
+     *
+     * @param task what to run when it passes
+     * @param delayMillis the delay
+     * @return the handle; {@code cancel(false)} it once the call has ended
+     */
+    public ScheduledFuture<?> scheduleDeadline(Runnable task, long delayMillis)
+    {
+        return deadlines.schedule(task, delayMillis, TimeUnit.MILLISECONDS);
+    }
+
+    private void abortDeferredHttpCalls()
+    {
+        // Closing the set and taking its calls is one step: a handoff still on its way is refused, and so is
+        // a call of this listener that gets its permit only now - neither starts. Each is ended by
+        // abortToolCall, whose delivery runs off this thread, which holds the server's monitor.
+        httpCalls.close();
+    }
+
+    /**
+     * A pool of delivery threads: {@code threads} of them, and a queue of {@link #DEFERRED_EXCHANGE_LIMIT} tasks in
+     * front of them. An idle thread goes after {@link #IDLE_DELIVERY_THREAD_S}.
+     * <p>
+     * For {@link #deliveries} and {@link #deliveryCloser} that queue is the most that can be outstanding: every task
+     * belongs to an HTTP call that holds one of the places until its delivery, or its close, has run. The calls of
+     * an IPC connection hold no place and are not delivered here: the connection has a pool of its own, whose queue
+     * takes every outcome selected off a call's worker (a result is written by the worker itself) and whose reader
+     * holds new calls instead
+     * ({@link com.ditrix.edt.mcp.server.transport.IpcConnection#UNDELIVERED_OUTCOMES}).
+     *
+     * @param threads how many tasks run at once
+     * @param name what the threads' names start with
+     * @return the pool
+     */
+    public static ExecutorService boundedPool(int threads, String name)
+    {
+        return DaemonThreads.pool(threads, new LinkedBlockingQueue<>(DEFERRED_EXCHANGE_LIMIT), IDLE_DELIVERY_THREAD_S,
+            DaemonThreads.numbered(name));
+    }
+
+    private static ScheduledThreadPoolExecutor newDeadlineTimer()
+    {
+        return DaemonThreads.timer(DaemonThreads.numbered("MCP-Tool-Deadline"), IDLE_DELIVERY_THREAD_S); //$NON-NLS-1$
+    }
+
+    /**
+     * Interrupts the selected invocation, even if another call has since started. The signal is
+     * selected here and written off the calling thread: the caller is the UI thread, and a slow client
+     * must not freeze the workbench.
+     *
+     * @return true if the signal won; false if the call had already ended another way
+     */
+    public boolean interruptToolCall(ActiveToolCall call, UserSignal signal)
+    {
+        return call != null && ActiveToolCall.handOver(call.selectSignal(signal), call, this::deliverLater);
     }
 }

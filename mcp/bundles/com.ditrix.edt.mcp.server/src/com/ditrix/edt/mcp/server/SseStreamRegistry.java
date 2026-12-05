@@ -13,6 +13,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
+
 /**
  * Registry of the open server-initiated SSE streams (the standalone {@code GET}
  * {@code text/event-stream} connections per the MCP Streamable HTTP transport),
@@ -96,7 +99,7 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
             return 0;
         }
         long id = eventId.incrementAndGet();
-        String frame = "event: message\nid: " + id + "\ndata: " + jsonRpcMessage + "\n\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String frame = com.ditrix.edt.mcp.server.transport.ToolCallResponder.Http.sseEvent(id, jsonRpcMessage);
         int delivered = 0;
         for (SseStream stream : streams)
         {
@@ -124,7 +127,7 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
     public int notifyToolsListChanged()
     {
         com.ditrix.edt.mcp.server.transport.ToolsChangedListeners.notifyChanged();
-        return broadcast("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}"); //$NON-NLS-1$
+        return broadcast(JsonRpcResponse.notification(McpConstants.METHOD_TOOLS_LIST_CHANGED, null));
     }
 
     /**

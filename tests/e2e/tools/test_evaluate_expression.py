@@ -58,6 +58,7 @@ from harness import (
     assert_contains,
     assert_no_diff,
     e2e_test,
+    NOT_STARTED,
 )
 
 
@@ -224,6 +225,6 @@ def test_non_numeric_frameref_is_refused():
     instead of being read as the default and reported as missing."""
     r = call("evaluate_expression", {"frameRef": "abc", "expression": "Add(1, 2)"})
     err = assert_error(r, "non-numeric frameRef")
-    assert_error_quality(err, names=["frameRef", "abc"], suggests=["must be an integer", "nothing was run"],
+    assert_error_quality(err, names=["frameRef", "abc"], suggests=["must be an integer", NOT_STARTED],
                          ctx="the argument check refuses the value instead of using the default")
     assert_no_diff("a refused call must not touch the project on disk")

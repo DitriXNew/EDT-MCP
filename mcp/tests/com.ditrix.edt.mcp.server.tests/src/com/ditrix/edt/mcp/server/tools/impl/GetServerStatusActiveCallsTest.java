@@ -32,8 +32,8 @@ public class GetServerStatusActiveCallsTest
     public void testInjectedCallsAndJobsRenderAsSpecified() throws Exception
     {
         InFlightToolCalls.Report calls = new InFlightToolCalls.Report(List.of(
-            new InFlightToolCalls.Snapshot("validate_query", "P", 1_763_630_000_000L, 4210L, false), //$NON-NLS-1$ //$NON-NLS-2$
-            new InFlightToolCalls.Snapshot("update_database", null, 1_763_630_000_500L, 3700L, true)), 0); //$NON-NLS-1$
+            new InFlightToolCalls.Snapshot("validate_query", "P", 1_763_630_000_000L, 4210L, false, null), //$NON-NLS-1$ //$NON-NLS-2$
+            new InFlightToolCalls.Snapshot("update_database", null, 1_763_630_000_500L, 3700L, true, null)), 0); //$NON-NLS-1$
         try (BackgroundJobs jobs = new BackgroundJobs(10, 1))
         {
             CountDownLatch release = new CountDownLatch(1);

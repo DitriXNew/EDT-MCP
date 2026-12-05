@@ -20,6 +20,18 @@ import com.google.gson.JsonParser;
  */
 public class ToolResult
 {
+    /** The member every tool payload carries: {@code true}, or {@code false} for an error. Read by the proxy too. */
+    public static final String KEY_SUCCESS = "success"; //$NON-NLS-1$
+
+    /** What went wrong, in an error payload. */
+    public static final String KEY_ERROR = "error"; //$NON-NLS-1$
+
+    /** An error returned after the tool committed a model mutation. */
+    public static final String KEY_MUTATION_COMMITTED = "mutationCommitted"; //$NON-NLS-1$
+
+    /** An error from a mutating API that does not report whether it rolled back. */
+    public static final String KEY_MUTATION_OUTCOME_UNKNOWN = "mutationOutcomeUnknown"; //$NON-NLS-1$
+
     private final Map<String, Object> data;
     private boolean preserveNulls;
     
@@ -39,7 +51,7 @@ public class ToolResult
     public static ToolResult success()
     {
         ToolResult result = new ToolResult();
-        result.data.put("success", true);
+        result.data.put(KEY_SUCCESS, true);
         return result;
     }
     
@@ -51,12 +63,12 @@ public class ToolResult
     public static ToolResult error(String message)
     {
         ToolResult result = new ToolResult();
-        result.data.put("success", false);
+        result.data.put(KEY_SUCCESS, false);
         // Always carry a non-null error message: the default Gson omits null fields,
         // so error(null) would otherwise drop the "error" key entirely (e.g. an
         // exception whose getMessage() is null, like a raw NPE). Tools pass
         // e.getMessage() directly, so coalesce here once for the whole contract.
-        result.data.put("error", message != null ? message : "Unknown error"); //$NON-NLS-1$
+        result.data.put(KEY_ERROR, message != null ? message : McpConstants.UNKNOWN_ERROR);
         return result;
     }
 
@@ -72,7 +84,7 @@ public class ToolResult
      */
     public static ToolResult errorAfterMutation(String message)
     {
-        return error(message).put("mutationCommitted", true); //$NON-NLS-1$
+        return error(message).put(KEY_MUTATION_COMMITTED, true);
     }
 
     /**
@@ -85,7 +97,7 @@ public class ToolResult
      */
     public static ToolResult errorWithUnknownMutationOutcome(String message)
     {
-        return error(message).put("mutationOutcomeUnknown", true); //$NON-NLS-1$
+        return error(message).put(KEY_MUTATION_OUTCOME_UNKNOWN, true);
     }
 
     /** True only for an explicit boolean success:false; Markdown and malformed JSON are not errors. */
@@ -102,7 +114,7 @@ public class ToolResult
             {
                 return false;
             }
-            JsonElement success = parsed.getAsJsonObject().get("success"); //$NON-NLS-1$
+            JsonElement success = parsed.getAsJsonObject().get(KEY_SUCCESS);
             return success != null && success.isJsonPrimitive()
                 && success.getAsJsonPrimitive().isBoolean() && !success.getAsBoolean();
         }
@@ -127,13 +139,13 @@ public class ToolResult
      */
     public static String markErrorAfterMutation(String result)
     {
-        return markError(result, "mutationCommitted"); //$NON-NLS-1$
+        return markError(result, KEY_MUTATION_COMMITTED);
     }
 
     /** Adds {@code mutationOutcomeUnknown:true} to an already-built explicit error result. */
     public static String markErrorWithUnknownMutationOutcome(String result)
     {
-        return markError(result, "mutationOutcomeUnknown"); //$NON-NLS-1$
+        return markError(result, KEY_MUTATION_OUTCOME_UNKNOWN);
     }
 
     private static String markError(String result, String marker)
@@ -150,7 +162,7 @@ public class ToolResult
                 return result;
             }
             JsonObject object = parsed.getAsJsonObject();
-            JsonElement success = object.get("success"); //$NON-NLS-1$
+            JsonElement success = object.get(KEY_SUCCESS);
             if (success == null || !success.isJsonPrimitive()
                 || !success.getAsJsonPrimitive().isBoolean() || success.getAsBoolean())
             {
@@ -159,13 +171,13 @@ public class ToolResult
             // The markers are a strongest-known-state classification, not independent flags.
             // A known commit outranks uncertainty (for example: project 1 cleaned, project 2 then
             // failed opaquely), and a later uncertainty stamp must never weaken an existing fact.
-            if ("mutationCommitted".equals(marker)) //$NON-NLS-1$
+            if (KEY_MUTATION_COMMITTED.equals(marker))
             {
-                object.remove("mutationOutcomeUnknown"); //$NON-NLS-1$
+                object.remove(KEY_MUTATION_OUTCOME_UNKNOWN);
             }
             else
             {
-                JsonElement committed = object.get("mutationCommitted"); //$NON-NLS-1$
+                JsonElement committed = object.get(KEY_MUTATION_COMMITTED);
                 if (committed != null && committed.isJsonPrimitive()
                     && committed.getAsJsonPrimitive().isBoolean() && committed.getAsBoolean())
                 {
@@ -184,11 +196,11 @@ public class ToolResult
     /** Appends a diagnostic to an error while retaining its other fields. */
     public ToolResult withNote(String note)
     {
-        if (Boolean.FALSE.equals(data.get("success")) && note != null && !note.isEmpty())
+        if (Boolean.FALSE.equals(data.get(KEY_SUCCESS)) && note != null && !note.isEmpty())
         {
-            Object error = data.get("error");
+            Object error = data.get(KEY_ERROR);
             String message = error instanceof JsonElement element ? element.getAsString() : String.valueOf(error);
-            data.put("error", message.isEmpty() ? note : message + " " + note);
+            data.put(KEY_ERROR, message.isEmpty() ? note : message + " " + note);
         }
         return this;
     }
@@ -200,10 +212,10 @@ public class ToolResult
         ToolResult result = new ToolResult(new java.util.LinkedHashMap<>());
         result.preserveNulls = true;
         object.entrySet().forEach(entry -> result.data.put(entry.getKey(), entry.getValue()));
-        JsonElement success = object.get("success");
+        JsonElement success = object.get(KEY_SUCCESS);
         if (success != null && success.isJsonPrimitive() && success.getAsJsonPrimitive().isBoolean())
         {
-            result.data.put("success", success.getAsBoolean());
+            result.data.put(KEY_SUCCESS, success.getAsBoolean());
         }
         return result;
     }
@@ -215,8 +227,8 @@ public class ToolResult
         try
         {
             ToolResult result = parse(json);
-            Object error = result.data.get("error");
-            if (!Boolean.FALSE.equals(result.data.get("success")) || error == null
+            Object error = result.data.get(KEY_ERROR);
+            if (!Boolean.FALSE.equals(result.data.get(KEY_SUCCESS)) || error == null
                 || error instanceof JsonElement element && !element.isJsonPrimitive()) { return json; }
             return result.withNote(note).toJson();
         }

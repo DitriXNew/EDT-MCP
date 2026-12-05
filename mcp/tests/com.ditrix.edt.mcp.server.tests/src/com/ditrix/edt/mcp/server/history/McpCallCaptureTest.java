@@ -9,7 +9,6 @@ import static org.junit.Assert.*;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 
 /** Retention, enablement, and identity rules for late background updates. */
 public class McpCallCaptureTest
@@ -21,8 +20,8 @@ public class McpCallCaptureTest
     public void cappedJsonRpcErrorKeepsItsStatus()
     {
         McpCallHistory history = new McpCallHistory();
-        String response = JsonUtils.buildJsonRpcError(-32603,
-            "x".repeat(McpCallHistory.MAX_PAYLOAD_CHARS + 100), 1);
+        String response = com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.errorEnvelope(1, -32603,
+            "x".repeat(McpCallHistory.MAX_PAYLOAD_CHARS + 100));
         history.record("tools/call", "large", "{}", response, 1);
         McpCallRecord row = history.snapshot().get(0);
         assertTrue(row.getResponseJson().contains(McpCallHistory.TRUNCATION_MARKER));
@@ -41,7 +40,7 @@ public class McpCallCaptureTest
             call.recordResponse(SIGNAL, true);
             McpCallRecord before = history.snapshot().get(0);
             String large = "x".repeat(McpCallHistory.MAX_PAYLOAD_CHARS + 100);
-            String completion = error ? JsonUtils.buildJsonRpcError(-32603, large, 1)
+            String completion = error ? com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.errorEnvelope(1, -32603, large)
                 : "{\"result\":{\"text\":\"" + large + "\"}}";
             call.completed(completion);
             McpCallRecord after = history.snapshot().get(0);

@@ -18,9 +18,14 @@ repeatable and leaves no workspace residue. assert_no_diff guards the committed 
 (TestConfiguration is only READ by the export; the import creates a SEPARATE project).
 """
 
+import hashlib
 import os
+import re
 import shutil
+import subprocess
 import tempfile
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from harness import (
@@ -38,6 +43,8 @@ from harness import (
     ALL_FIXTURE_PROJECTS,
     settle_or_fail,
     wait_for_named_projects_ready,
+    REPO_ROOT,
+    EXT_OBJECTS_REL,
 )
 
 # A new project name unlikely to collide with anything in the workspace.
@@ -90,6 +97,97 @@ def test_preview_does_not_remove_the_fixture_project():
     lp = call("list_projects", {})
     assert_contains(lp.text, PROJECT, "a preview must NOT remove the project")
     assert_no_diff("a preview must not touch the project on disk")
+
+
+def _project_registered(name):
+    result = call("list_projects", {"format": "json"})
+    assert_ok(result, "read workspace registrations")
+    return any(row["name"] == name for row in result.structured["projects"])
+
+
+@contextmanager
+def _external_disposable_project():
+    """Import a renamed fixture COPY in the harness temp sandbox, never a tests/* folder."""
+    name = "ZZDeleteExternal" + uuid.uuid4().hex[:8]
+    root = Path(tempfile.mkdtemp(prefix="edt_delete_external_"))
+    folder = root / name
+    try:
+        shutil.copytree(Path(REPO_ROOT) / EXT_OBJECTS_REL, folder,
+                        ignore=shutil.ignore_patterns(".git*"))
+        descriptor = folder / ".project"
+        descriptor.write_text(re.sub(r"<name>[^<]*</name>", "<name>%s</name>" % name,
+                                     descriptor.read_text(encoding="utf-8"), count=1), encoding="utf-8")
+        subprocess.run(["git", "-c", "init.templateDir=", "init", "--quiet", str(folder)], check=True)
+        (folder / ".git" / "e2e-marker").write_bytes(b"disposable git metadata sentinel\n")
+        (folder / "untracked.txt").write_bytes(b"untracked user content must survive refusal\n")
+        before = {str(path.relative_to(folder)): hashlib.sha256(path.read_bytes()).hexdigest()
+                  for path in folder.rglob("*") if path.is_file()}
+        imported = call("import_existing_project", {"path": str(folder)})
+        assert_ok(imported, "import disposable external project in place")
+        assert_contains(imported.text, "outsideWorkspace: true", "test folder must really be external")
+        wait_for_named_projects_ready([name], ctx="disposable external deletion precondition")
+        assert _project_registered(name), "import must create the disposable workspace registration"
+        yield name, folder, before
+    finally:
+        # Cleanup only this unique registration, retaining files even after a failed assertion.
+        if _project_registered(name):
+            assert_ok(call("delete_project", {"projectName": name, "deleteContent": False, "confirm": True}),
+                      "unregister the disposable external project in cleanup")
+            assert not _project_registered(name), "cleanup must remove the disposable registration"
+        shutil.rmtree(root)
+
+
+def _assert_external_files_kept(folder, before):
+    """Check the copied files, Git sentinel and untracked content before another MCP round trip."""
+    assert folder.is_dir(), "external project folder must still exist: %s" % folder
+    for relative, digest in before.items():
+        path = folder / relative
+        assert path.is_file(), "file lost from external project: %s" % path
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, "file changed: %s" % path
+
+
+@e2e_test(tool="delete_project", kind="action")
+def test_external_content_refuses_preview_and_confirm_then_unregister_keeps_all_files():
+    with _external_disposable_project() as (name, folder, before):
+        for confirm in (False, True):
+            for explicit_false in (False, True):
+                args = {"projectName": name, "deleteContent": True, "confirm": confirm}
+                if explicit_false:
+                    args["deleteExternalContent"] = False
+                result = call("delete_project", args)
+                error = assert_error(result, "external content requires explicit opt-in even for preview")
+                assert_error_quality(error, names=[str(folder)],
+                                     suggests=["deleteContent=false", "deleteExternalContent=true"],
+                                     ctx="external deletion guard")
+                for required in ("entire folder", ".git", "deleteContent=false", "deleteExternalContent=true"):
+                    assert_contains(error, required, "refusal must disclose scope and both recovery choices")
+                _assert_external_files_kept(folder, before)
+                assert _project_registered(name), "a refused deletion must retain the registration"
+        unregistered = call("delete_project", {"projectName": name, "deleteContent": False, "confirm": True})
+        assert_ok(unregistered, "unregister external project without deleting any files")
+        _assert_external_files_kept(folder, before)
+        assert unregistered.structured["action"] == "deleted", unregistered.structured
+        assert not _project_registered(name), "deleteContent=false must remove the registration"
+    assert_no_diff("external refusal and unregister must preserve committed fixtures")
+
+
+@e2e_test(tool="delete_project", kind="action")
+def test_external_content_explicit_opt_in_previews_then_erases_only_disposable_folder():
+    with _external_disposable_project() as (name, folder, before):
+        args = {"projectName": name, "deleteContent": True, "deleteExternalContent": True}
+        preview = call("delete_project", args)
+        assert_ok(preview, "preview explicitly authorized disposable external deletion")
+        assert preview.structured["action"] == "preview", preview.structured
+        for warning in (str(folder), "OUTSIDE the workspace", ".git"):
+            assert_contains(preview.structured["message"], warning, "preview must retain the location warning")
+        _assert_external_files_kept(folder, before)
+        assert _project_registered(name), "explicit opt-in alone must not delete the project"
+        deleted = call("delete_project", dict(args, confirm=True))
+        assert_ok(deleted, "erase only the disposable external folder with both deletion flags")
+        assert not folder.exists(), "content deletion must erase the disposable folder before another call"
+        assert deleted.structured["action"] == "deleted", deleted.structured
+        assert not _project_registered(name), "explicit content deletion must remove the registration"
+    assert_no_diff("explicit deletion of the disposable copy must preserve committed fixtures")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

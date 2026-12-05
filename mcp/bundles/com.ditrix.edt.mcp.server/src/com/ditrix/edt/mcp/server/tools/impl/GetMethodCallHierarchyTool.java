@@ -54,6 +54,8 @@ import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
+import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 
@@ -469,8 +471,11 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      * Lets cancellation and EDT context-restart failures escape catches that degrade to a partial
      * answer, so {@link ReadToolExecution#dispatchReadTool} can retry the read instead of
      * returning an empty or truncated result as if it were complete.
+     * The shared classifier checks only the dispatcher's captured requested/base names (including
+     * retained evidence on its single retry); outside a dispatch it checks the known project alone,
+     * without resolving its base under UI/BM locks.
      */
-    private static void rethrowIfContextRestart(Exception failure)
+    static void rethrowIfContextRestart(Exception failure, String projectName)
     {
         if (failure instanceof org.eclipse.core.runtime.OperationCanceledException canceled)
         {
@@ -480,7 +485,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         {
             throw new org.eclipse.core.runtime.OperationCanceledException();
         }
-        if (PlatformFailures.isContextRestartArtifact(failure))
+        if (PlatformFailures.restartReason(failure, projectName) != null)
         {
             if (failure instanceof RuntimeException runtime)
             {
@@ -668,7 +673,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         }
         catch (Exception e)
         {
-            rethrowIfContextRestart(e);
+            rethrowIfContextRestart(e, file.getProject().getName());
             // An unreadable file silently leaves the candidate set, which is indistinguishable from
             // "this file mentions nothing". Log it so the failure is at least recoverable from the
             // Error Log; both caller paths count it and label the result incomplete.
@@ -930,8 +935,29 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      */
     private String runCallerSearch(String projectName, String modulePath, RequestArgs request)
     {
-        // Taken before the root resolution so a restart retry of the root is charged to the budget.
+        // Charge scope capture and any root retry to the same search budget.
         final long callStartedNanos = System.nanoTime();
+        try
+        {
+            // Capture the base before host dispatch/BM reads; inner catches must not discover it.
+            ProjectContext ctx = ProjectContext.of(projectName);
+            IProject base = ctx.exists() ? ExtensionOriginUtils.resolveBaseProject(ctx.project()) : null;
+            String baseName = base != null ? base.getName()
+                : ctx.exists() ? ExtensionOriginUtils.declaredBaseProjectName(ctx.project()) : null;
+            String settleProject = baseName == null || baseName.isEmpty() ? projectName : baseName;
+            return ProjectRestartEvidence.withReadScope(projectName, settleProject,
+                () -> runScopedCallerSearch(projectName, settleProject, modulePath, request, callStartedNanos));
+        }
+        catch (Exception e)
+        {
+            return callerSearchFailure(projectName, e);
+        }
+    }
+
+    /** The caller thread and every host slice share the same captured requested/base scope. */
+    private String runScopedCallerSearch(String projectName, String settleProject,
+        String modulePath, RequestArgs request, long callStartedNanos)
+    {
         try
         {
             ProjectContext ctx = ProjectContext.of(projectName);
@@ -945,7 +971,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             // pause and answer as every other read tool): it runs before the traversal budget
             // starts, but its time (pause, settle, second attempt) is charged to the same 45 s budget
             // through callStartedNanos. Null means resolved.
-            String rootFailure = ReadToolExecution.dispatchReadTool(projectName,
+            String rootFailure = ReadToolExecution.dispatchReadTool(projectName, settleProject,
                 "Error resolving call-hierarchy root", //$NON-NLS-1$
                 () -> ReadToolExecution.readOnHost(projectName, NAME, () -> {
                     resolveRoot(ctx.project(), modulePath, request.methodName, root);
@@ -984,13 +1010,17 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Refusals.log("Error finding transitive call hierarchy", e); //$NON-NLS-1$
-            if (PlatformFailures.isContextRestartArtifact(e))
-            {
-                return ReadToolExecution.restartingError(projectName, e);
-            }
-            return ToolResult.error(e.getMessage()).toJson();
+            return callerSearchFailure(projectName, e);
         }
+    }
+
+    /** Called inside the search scope for slice failures, or with the known name for setup failures. */
+    private String callerSearchFailure(String projectName, Exception failure)
+    {
+        String reason = PlatformFailures.restartReason(failure, projectName);
+        Refusals.log("Error finding transitive call hierarchy", failure, reason); //$NON-NLS-1$
+        return reason != null ? ReadToolExecution.restartingError(projectName, failure)
+            : ToolResult.error(failure.getMessage()).toJson();
     }
 
     /**
@@ -1044,7 +1074,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
 
     private static java.util.function.Consumer<Runnable> transitiveExecutor(String projectName)
     {
-        var display = ReadToolExecution.workbenchExecutor();
+        var display = ProjectRestartEvidence.propagateReadScope(ReadToolExecution.workbenchExecutor());
         return work -> display.accept(() -> ReadToolExecution.readOnHost(projectName, NAME,
             () -> { work.run(); return null; }));
     }
@@ -1305,7 +1335,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         }
         catch (Exception e)
         {
-            rethrowIfContextRestart(e);
+            rethrowIfContextRestart(e, project.getName());
             Activator.logError("Error scanning project for caller candidates", e); //$NON-NLS-1$
             diag.markEnumerationFailed();
         }
@@ -1491,7 +1521,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         {
             // An EDT context restart is not an unloadable module: let it reach the transitive
             // handler, which answers the retryable "restarting" error instead of a partial graph.
-            rethrowIfContextRestart(e);
+            rethrowIfContextRestart(e, ctx.projectName);
             Activator.logWarning("Failed to load candidate module " + relToSrc //$NON-NLS-1$
                 + ": " + e.getMessage()); //$NON-NLS-1$
             if (ctx.unloadable.add(relToSrc))
@@ -2024,7 +2054,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             scope = module;
         }
 
-        Map<String, OutgoingTarget> targets = aggregateOutgoing(scope, extApiPrefix, modulePath);
+        Map<String, OutgoingTarget> targets = aggregateOutgoing(scope, extApiPrefix, modulePath, projectName);
 
         return formatOutgoingOutput(modulePath, scoped ? methodName : null,
             new ArrayList<>(targets.values()), limit);
@@ -2040,10 +2070,11 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      * @param scope the AST root to walk (a single method or the whole module)
      * @param extApiPrefix the literal external-API qualifier prefix (case-insensitive)
      * @param modulePath the module path, used only for the failure log message
+     * @param projectName the project whose restart evidence protects the partial-result catch
      * @return the first-seen-ordered map of aggregated targets (possibly empty, never {@code null})
      */
     private Map<String, OutgoingTarget> aggregateOutgoing(EObject scope, String extApiPrefix,
-        String modulePath)
+        String modulePath, String projectName)
     {
         // First-seen-ordered aggregation keyed by qualifier + "." + method.
         Map<String, OutgoingTarget> targets = new LinkedHashMap<>();
@@ -2060,7 +2091,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         }
         catch (Exception e)
         {
-            rethrowIfContextRestart(e);
+            rethrowIfContextRestart(e, projectName);
             // Per-file parse failure must never abort the aggregation; log and continue with what
             // was collected so far (mirrors the candidate-scan resilience of findCallers).
             Activator.logWarning("Failed to walk module for outgoing calls " + modulePath //$NON-NLS-1$

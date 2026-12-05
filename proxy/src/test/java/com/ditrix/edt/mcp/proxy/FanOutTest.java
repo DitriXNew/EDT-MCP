@@ -23,13 +23,33 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 /**
- * Unit tests for {@link FanOut#mergeListProjects}: merging usable {@code list_projects}
+ * Unit tests for {@link FanOut#mergeListings}: merging usable {@code list_projects}
  * responses in the given order, rewriting the {@code id} to the caller's request id,
  * skipping unusable responses (unparseable body, JSON-RPC error, tool-level error), and the
  * zero-usable-responses JSON-RPC error.
  */
 public class FanOutTest
 {
+    /**
+     * Merges backend answers that came under HTTP 200, as the fan-out does: each decoded into a
+     * {@link ProjectListing}, the lot handed to {@link FanOut#mergeListings}.
+     *
+     * @param responses the answers' bodies
+     */
+    static String merge(List<String> responses, Object requestId, boolean jsonFormat, boolean allowStructuredContent,
+        List<String> warnings)
+    {
+        List<ProjectListing> listings = new ArrayList<>();
+        responses.forEach(raw -> listings.add(ProjectListing.decode(200, raw)));
+        return FanOut.mergeListings(listings, requestId, jsonFormat, allowStructuredContent, warnings);
+    }
+
+    /** As {@link #merge(List, Object, boolean, boolean, List)}, for a client that accepts structuredContent. */
+    static String merge(List<String> responses, Object requestId, boolean jsonFormat)
+    {
+        return merge(responses, requestId, jsonFormat, true, List.of());
+    }
+
     private static String listProjectsResponse(Object id, String... projectNames)
     {
         JsonArray projects = new JsonArray();
@@ -54,22 +74,12 @@ public class FanOutTest
             table.append("| ").append(name).append(" | ready | /ws/").append(name) //$NON-NLS-1$ //$NON-NLS-2$
                 .append(" | Yes | Yes | Nature |\n"); //$NON-NLS-1$
         }
-        JsonObject textItem = new JsonObject();
-        textItem.addProperty("type", "text"); //$NON-NLS-1$ //$NON-NLS-2$
-        textItem.addProperty("text", table.toString()); //$NON-NLS-1$
-        JsonArray content = new JsonArray();
-        content.add(textItem);
-
         JsonObject result = new JsonObject();
-        result.add("content", content); //$NON-NLS-1$
+        result.add(McpWire.KEY_CONTENT, JsonRpc.textContent(table.toString()));
         result.addProperty("isError", false); //$NON-NLS-1$
         result.add("structuredContent", structured); //$NON-NLS-1$
 
-        JsonObject envelope = new JsonObject();
-        envelope.addProperty("jsonrpc", "2.0"); //$NON-NLS-1$ //$NON-NLS-2$
-        FanOut.writeId(envelope, id);
-        envelope.add("result", result); //$NON-NLS-1$
-        return Json.compact(envelope);
+        return JsonRpc.result(result, id);
     }
 
     private static List<String> projectNamesOf(JsonObject response)
@@ -86,14 +96,13 @@ public class FanOutTest
     @Test
     public void partialListPreservesProjectsAndWarningsInStructuredJson()
     {
-        List<String> warnings = List.of("EDT backend :8766 rejected authentication (HTTP 401).",
-            "EDT backend :8767 rejected authentication (HTTP 403).");
-        JsonObject response = Json.parseObject(FanOut.mergeListProjects(
+        List<String> warnings = List.of("EDT at :8766 rejected authentication (HTTP 401).",
+            "EDT at :8767 rejected authentication (HTTP 403).");
+        JsonObject response = Json.parseObject(merge(
             List.of(listProjectsResponse(1, "Available")), 99, true, true, warnings));
         assertEquals(List.of("Available"), projectNamesOf(response));
-        JsonObject result = response.getAsJsonObject("result");
-        assertFalse(result.get("isError").getAsBoolean());
-        JsonObject payload = result.getAsJsonObject("structuredContent");
+        assertFalse(McpTestClient.isToolError(response));
+        JsonObject payload = McpTestClient.structuredContent(response);
         assertTrue(payload.get("success").getAsBoolean());
         assertEquals(2, payload.getAsJsonArray("warnings").size());
         for (int i = 0; i < warnings.size(); i++)
@@ -109,12 +118,12 @@ public class FanOutTest
     public void partialWarningsReachMarkdownClientsInBothContentModes()
     {
         String backend = listProjectsResponse(1, "Available");
-        String warning = "EDT backend :8766 rejected authentication (HTTP 401).";
+        String warning = "EDT at :8766 rejected authentication (HTTP 401).";
         for (String raw : List.of(backend, asPlainTextJson(backend)))
         {
             for (boolean allowStructured : new boolean[] { true, false })
             {
-                JsonObject response = Json.parseObject(FanOut.mergeListProjects(
+                JsonObject response = Json.parseObject(merge(
                     List.of(raw), 2, false, allowStructured, List.of(warning)));
                 assertNull(Json.obj(response.getAsJsonObject("result"), "structuredContent"));
                 assertTrue(contentTextOf(response).contains(warning));
@@ -128,10 +137,10 @@ public class FanOutTest
     public void partialWarningsReachJsonClientsWithoutStructuredContent()
     {
         String backend = listProjectsResponse(1, "Available");
-        String warning = "EDT backend :8766 rejected authentication (HTTP 401).";
+        String warning = "EDT at :8766 rejected authentication (HTTP 401).";
         for (String raw : List.of(backend, asPlainTextJson(backend)))
         {
-            JsonObject response = Json.parseObject(FanOut.mergeListProjects(
+            JsonObject response = Json.parseObject(merge(
                 List.of(raw), 2, true, false, List.of(warning)));
             assertNull(Json.obj(response.getAsJsonObject("result"), "structuredContent"));
             JsonObject payload = Json.parseObject(contentTextOf(response));
@@ -141,11 +150,28 @@ public class FanOutTest
             assertTrue(payload.get("success").getAsBoolean());
         }
         // A plain-text backend also keeps its response channel when the client has not opted out.
-        JsonObject plain = Json.parseObject(FanOut.mergeListProjects(
+        JsonObject plain = Json.parseObject(merge(
             List.of(asPlainTextJson(backend)), 2, true, true, List.of(warning)));
         assertNull(Json.obj(plain.getAsJsonObject("result"), "structuredContent"));
         assertEquals(warning, Json.parseObject(contentTextOf(plain)).getAsJsonArray("warnings")
             .get(0).getAsString());
+    }
+
+    /**
+     * A client that opted out of structuredContent reads the machine payload as text: the same object, member for
+     * member and in the same order, that a client which accepts it reads from structuredContent.
+     */
+    @Test
+    public void theTextPayloadOfAnOptedOutClientIsTheStructuredPayload()
+    {
+        String backend = listProjectsResponse(1, "Available"); //$NON-NLS-1$
+        List<String> warnings = List.of("EDT at :8766 rejected authentication (HTTP 401)."); //$NON-NLS-1$
+
+        JsonObject structured =
+            McpTestClient.structuredContent(Json.parseObject(merge(List.of(backend), 2, true, true, warnings)));
+        String text = contentTextOf(Json.parseObject(merge(List.of(backend), 2, true, false, warnings)));
+
+        assertEquals(Json.compact(structured), Json.compact(Json.parseObject(text)));
     }
 
     @Test
@@ -157,35 +183,35 @@ public class FanOutTest
             projects[i] = "Project" + i + "x".repeat(80);
         }
         String backend = listProjectsResponse(1, projects);
-        String warning = "EDT backend :8766 rejected authentication (HTTP 401).";
-        JsonObject structured = Json.parseObject(FanOut.mergeListProjects(
+        String warning = "EDT at :8766 rejected authentication (HTTP 401).";
+        JsonObject structured = Json.parseObject(merge(
             List.of(backend), 2, true, true, List.of(warning)));
         assertEquals(projects.length, projectNamesOf(structured).size());
         String markdown = contentTextOf(structured);
         assertTrue(markdown.startsWith("**Warning: partial project list.**"));
         assertTrue(markdown.contains(warning));
-        assertTrue(markdown.contains("truncated"));
+        assertTrue(markdown.contains(ProjectListing.TRUNCATION_MARKER));
         assertTrue(markdown.length() <= FanOut.MAX_CONTENT_CHARS);
-        JsonObject plain = Json.parseObject(FanOut.mergeListProjects(
+        JsonObject plain = Json.parseObject(merge(
             List.of(backend), 2, true, false, List.of(warning)));
         String text = contentTextOf(plain);
         assertTrue(text.contains(warning));
-        assertTrue(text.contains("truncated"));
+        assertTrue(text.contains(ProjectListing.TRUNCATION_MARKER));
         assertTrue(text.length() <= FanOut.MAX_CONTENT_CHARS);
     }
 
     @Test
     public void allRejectedResponsesStayErrorsWithUsefulDiagnostics()
     {
-        String warning = "EDT backend :8766 rejected authentication (HTTP 401).";
+        String warning = "EDT at :8766 rejected authentication (HTTP 401).";
         for (boolean allowStructured : new boolean[] { true, false })
         {
-            JsonObject response = Json.parseObject(FanOut.mergeListProjects(
+            JsonObject response = Json.parseObject(merge(
                 List.of(), 9, true, allowStructured, List.of(warning)));
-            JsonObject result = response.getAsJsonObject("result");
-            assertTrue(result.get("isError").getAsBoolean());
+            assertTrue(McpTestClient.isToolError(response));
             assertTrue(contentTextOf(response).contains(warning));
-            assertEquals(allowStructured, result.has("structuredContent"));
+            assertFalse("a listing that got no result has no structuredContent, whatever the client accepts",
+                response.getAsJsonObject("result").has("structuredContent"));
             assertEquals(9, response.get("id").getAsInt());
         }
     }
@@ -193,12 +219,11 @@ public class FanOutTest
     @Test
     public void anAccessibleEmptyWorkspaceIsAValidPartialResult()
     {
-        JsonObject response = Json.parseObject(FanOut.mergeListProjects(
-            List.of(listProjectsResponse(1)), 3, true, true, List.of("EDT backend :8766 rejected authentication.")));
+        JsonObject response = Json.parseObject(merge(
+            List.of(listProjectsResponse(1)), 3, true, true, List.of("EDT at :8766 rejected authentication.")));
         assertTrue(projectNamesOf(response).isEmpty());
-        JsonObject result = response.getAsJsonObject("result");
-        assertFalse(result.get("isError").getAsBoolean());
-        assertEquals(1, result.getAsJsonObject("structuredContent").getAsJsonArray("warnings").size());
+        assertFalse(McpTestClient.isToolError(response));
+        assertEquals(1, McpTestClient.structuredContent(response).getAsJsonArray("warnings").size());
     }
 
     private static String asPlainTextJson(String backend)
@@ -206,12 +231,7 @@ public class FanOutTest
         JsonObject response = Json.parseObject(backend);
         JsonObject result = response.getAsJsonObject("result");
         JsonObject payload = result.remove("structuredContent").getAsJsonObject();
-        JsonObject item = new JsonObject();
-        item.addProperty("type", "text");
-        item.addProperty("text", Json.compact(payload));
-        JsonArray content = new JsonArray();
-        content.add(item);
-        result.add("content", content);
+        result.add(McpWire.KEY_CONTENT, JsonRpc.textContent(Json.compact(payload)));
         return Json.compact(response);
     }
 
@@ -223,7 +243,7 @@ public class FanOutTest
         String responseA = listProjectsResponse(1, "ProjectA"); //$NON-NLS-1$
         String responseB = listProjectsResponse(2, "ProjectB", "ProjectC"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String merged = FanOut.mergeListProjects(Arrays.asList(responseA, responseB), 99, true);
+        String merged = merge(Arrays.asList(responseA, responseB), 99, true);
 
         assertEquals(List.of("ProjectA", "ProjectB", "ProjectC"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             projectNamesOf(Json.parseObject(merged)));
@@ -237,7 +257,7 @@ public class FanOutTest
         String responseA = listProjectsResponse(1, "ProjectA", "ProjectB"); //$NON-NLS-1$ //$NON-NLS-2$
         String responseB = listProjectsResponse(2, "ProjectC"); //$NON-NLS-1$
 
-        String merged = FanOut.mergeListProjects(Arrays.asList(responseA, responseB), 99, true);
+        String merged = merge(Arrays.asList(responseA, responseB), 99, true);
 
         String content = contentTextOf(Json.parseObject(merged));
         assertTrue("total must reflect all backends: " + content, //$NON-NLS-1$
@@ -274,12 +294,12 @@ public class FanOutTest
         }
         String backend = listProjectsResponse(1, many);
 
-        JsonObject parsed = Json.parseObject(FanOut.mergeListProjects(List.of(backend), 1, true));
+        JsonObject parsed = Json.parseObject(merge(List.of(backend), 1, true));
 
         String content = contentTextOf(parsed);
         assertTrue("merged content must respect the cap: " + content.length(), //$NON-NLS-1$
             content.length() <= FanOut.MAX_CONTENT_CHARS);
-        assertTrue("a capped table must say so", content.contains("truncated")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("a capped table must say so, as the plugin says it", content.contains(ProjectListing.TRUNCATION_MARKER)); //$NON-NLS-1$
         assertTrue("the last kept line must be a complete table row", //$NON-NLS-1$
             content.contains("| AVeryLongProjectNameForCapTesting0 |")); //$NON-NLS-1$
         // The full list is still available to a machine consumer.
@@ -291,9 +311,9 @@ public class FanOutTest
     {
         String backend = listProjectsResponse(1, "ProjectA"); //$NON-NLS-1$
 
-        String content = contentTextOf(Json.parseObject(FanOut.mergeListProjects(List.of(backend), 1, true)));
+        String content = contentTextOf(Json.parseObject(merge(List.of(backend), 1, true)));
 
-        assertFalse("a small table must not be truncated", content.contains("truncated")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("a small table must not be truncated", content.contains(ProjectListing.TRUNCATION_MARKER)); //$NON-NLS-1$
     }
 
     @Test
@@ -304,7 +324,7 @@ public class FanOutTest
         // get exactly what a DIRECT backend gives it: the machine payload as TEXT, no structured field.
         String backend = listProjectsResponse(1, "ProjectA", "ProjectB"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        JsonObject parsed = Json.parseObject(FanOut.mergeListProjects(List.of(backend), 1, true, false));
+        JsonObject parsed = Json.parseObject(merge(List.of(backend), 1, true, false, List.of()));
 
         assertNull("an opted-out client must not be sent structuredContent", //$NON-NLS-1$
             Json.obj(Json.obj(parsed, "result"), "structuredContent")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -330,23 +350,12 @@ public class FanOutTest
         // structuredContent anyway.
         String backend = listProjectsResponse(1, "ProjectA"); //$NON-NLS-1$
 
-        JsonObject parsed = Json.parseObject(FanOut.mergeListProjects(List.of(backend), 1, false, false));
+        JsonObject parsed = Json.parseObject(merge(List.of(backend), 1, false, false, List.of()));
 
         assertNull("md format must not carry structuredContent", //$NON-NLS-1$
             Json.obj(Json.obj(parsed, "result"), "structuredContent")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("md format must still render the table", //$NON-NLS-1$
             contentTextOf(parsed).contains("| ProjectA |")); //$NON-NLS-1$
-    }
-
-    @Test
-    public void testTheThreeArgMergeKeepsStructuredContentForEveryOtherClient()
-    {
-        // The no-regression guarantee: only an EXPLICIT opt-out suppresses the field, so the
-        // capability-less entry point must behave exactly as before.
-        String backend = listProjectsResponse(1, "ProjectA"); //$NON-NLS-1$
-
-        assertEquals(Json.parseObject(FanOut.mergeListProjects(List.of(backend), 1, true, true)),
-            Json.parseObject(FanOut.mergeListProjects(List.of(backend), 1, true)));
     }
 
     @Test
@@ -357,12 +366,11 @@ public class FanOutTest
         String contentOnly = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":" //$NON-NLS-1$
             + "[{\"type\":\"text\",\"text\":\"| Project |\n|---|\n| Legacy |\"}]}}"; //$NON-NLS-1$
 
-        JsonObject parsed = Json.parseObject(FanOut.mergeListProjects(List.of(contentOnly), 1, true));
+        JsonObject parsed = Json.parseObject(merge(List.of(contentOnly), 1, true));
 
-        assertTrue("an unsupported-only fan-out must be an error: " + parsed, parsed.has("error")); //$NON-NLS-1$ //$NON-NLS-2$
-        String message = parsed.getAsJsonObject("error").get("message").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+        String message = McpTestClient.toolErrorText(Json.compact(parsed));
         assertTrue("the error must say what to do: " + message, //$NON-NLS-1$
-            message.contains("machine-readable") && message.contains("router_status")); //$NON-NLS-1$ //$NON-NLS-2$
+            message.contains(FanOut.NO_PROJECT_LIST) && message.contains(ProjectRouter.TOOL_ROUTER_STATUS));
     }
 
     @Test
@@ -373,7 +381,7 @@ public class FanOutTest
         String empty = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\"," //$NON-NLS-1$
             + "\"text\":\"Done\"}],\"structuredContent\":{\"success\":true,\"projects\":[]}}}"; //$NON-NLS-1$
 
-        JsonObject parsed = Json.parseObject(FanOut.mergeListProjects(List.of(empty), 1, true));
+        JsonObject parsed = Json.parseObject(merge(List.of(empty), 1, true));
 
         assertFalse("zero projects is a fact, not an error: " + parsed, parsed.has("error")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(0, projectNamesOf(parsed).size());
@@ -388,7 +396,7 @@ public class FanOutTest
         String plainText = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\"," //$NON-NLS-1$
             + "\"text\":\"{\\\"success\\\":true,\\\"projects\\\":[{\\\"name\\\":\\\"P\\\"}]}\"}]}}"; //$NON-NLS-1$
 
-        JsonObject parsed = Json.parseObject(FanOut.mergeListProjects(List.of(plainText), 1, true));
+        JsonObject parsed = Json.parseObject(merge(List.of(plainText), 1, true));
 
         assertNull("a plain-text backend's answer must not gain structuredContent", //$NON-NLS-1$
             Json.obj(Json.obj(parsed, "result"), "structuredContent")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -407,11 +415,15 @@ public class FanOutTest
             + "\"text\":\"{\\\"success\\\":true,\\\"projects\\\":[{\\\"name\\\":\\\"Pro" //$NON-NLS-1$
             + "\n\n---\n[OUTPUT TRUNCATED] This result exceeded the maximum output size\"}]}}"; //$NON-NLS-1$
 
-        JsonObject parsed = Json.parseObject(FanOut.mergeListProjects(List.of(truncated), 1, true));
+        // The warning the fan-out gives each EDT whose projects its answer lacks.
+        String warning = BackendRegistry.ProjectsUnknown.of(ProjectListing.decode(200, truncated)).sentence(8765) + "."; //$NON-NLS-1$
 
-        String message = parsed.getAsJsonObject("error").get("message").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject parsed = Json.parseObject(merge(List.of(truncated), 1, true, true, List.of(warning)));
+
+        String message = McpTestClient.toolErrorText(Json.compact(parsed));
         assertTrue("the error must name the real cause: " + message, //$NON-NLS-1$
-            message.contains("CUT by the output size cap")); //$NON-NLS-1$
+            message.contains(BackendRegistry.ProjectsUnknown.of(BackendRegistry.Listing.TRUNCATED).sentence(8765)));
+        assertFalse("and not another one: " + message, message.contains("too old")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -421,7 +433,7 @@ public class FanOutTest
         // no structuredContent - the proxy must not force the machine payload on a markdown caller.
         String backend = listProjectsResponse(1, "ProjectA"); //$NON-NLS-1$
 
-        JsonObject parsed = Json.parseObject(FanOut.mergeListProjects(List.of(backend), 1, false));
+        JsonObject parsed = Json.parseObject(merge(List.of(backend), 1, false));
 
         assertNull("md format must not carry structuredContent", //$NON-NLS-1$
             Json.obj(Json.obj(parsed, "result"), "structuredContent")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -438,7 +450,7 @@ public class FanOutTest
         String structured = listProjectsResponse(2, "ProjectA"); //$NON-NLS-1$
 
         JsonObject parsed = Json.parseObject(
-            FanOut.mergeListProjects(Arrays.asList(contentOnly, structured), 9, true));
+            merge(Arrays.asList(contentOnly, structured), 9, true));
 
         JsonObject merged = Json.obj(Json.obj(parsed, "result"), "structuredContent"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("merged machine payload must keep success:true", //$NON-NLS-1$
@@ -453,7 +465,7 @@ public class FanOutTest
         // content MUST stay a text block, not become a resource Cursor cannot consume.
         String backend = listProjectsResponse(1, "ProjectA"); // content is a type:"text" block //$NON-NLS-1$
 
-        JsonObject item = firstContentItemOf(Json.parseObject(FanOut.mergeListProjects(List.of(backend), 1, true)));
+        JsonObject item = firstContentItemOf(Json.parseObject(merge(List.of(backend), 1, true)));
 
         assertEquals("text", Json.str(item, "type")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the text block is rewritten from the merged projects", //$NON-NLS-1$
@@ -466,7 +478,7 @@ public class FanOutTest
         // A backend whose content is a text/markdown embedded resource keeps the resource shape.
         String backend = listProjectsResourceResponse(2, "ProjectB"); //$NON-NLS-1$
 
-        JsonObject item = firstContentItemOf(Json.parseObject(FanOut.mergeListProjects(List.of(backend), 2, true)));
+        JsonObject item = firstContentItemOf(Json.parseObject(merge(List.of(backend), 2, true)));
 
         assertEquals("resource", Json.str(item, "type")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the resource text is rewritten from the merged projects", //$NON-NLS-1$
@@ -501,11 +513,7 @@ public class FanOutTest
         result.addProperty("isError", false); //$NON-NLS-1$
         result.add("structuredContent", structured); //$NON-NLS-1$
 
-        JsonObject envelope = new JsonObject();
-        envelope.addProperty("jsonrpc", "2.0"); //$NON-NLS-1$ //$NON-NLS-2$
-        FanOut.writeId(envelope, id);
-        envelope.add("result", result); //$NON-NLS-1$
-        return Json.compact(envelope);
+        return JsonRpc.result(result, id);
     }
 
     @Test
@@ -522,7 +530,7 @@ public class FanOutTest
         String legacy = legacyContentOnlyResponse(1, legacyTable);
         String structured = listProjectsResponse(2, "ProjectA"); //$NON-NLS-1$
 
-        JsonObject parsed = Json.parseObject(FanOut.mergeListProjects(Arrays.asList(legacy, structured), 99, true));
+        JsonObject parsed = Json.parseObject(merge(Arrays.asList(legacy, structured), 99, true));
 
         assertEquals(List.of("ProjectA"), projectNamesOf(parsed)); //$NON-NLS-1$
         String content = contentTextOf(parsed);
@@ -533,19 +541,10 @@ public class FanOutTest
     /** A usable list_projects response with a human content table but NO structuredContent. */
     private static String legacyContentOnlyResponse(Object id, String text)
     {
-        JsonObject textItem = new JsonObject();
-        textItem.addProperty("type", "text"); //$NON-NLS-1$ //$NON-NLS-2$
-        textItem.addProperty("text", text); //$NON-NLS-1$
-        JsonArray content = new JsonArray();
-        content.add(textItem);
         JsonObject result = new JsonObject();
-        result.add("content", content); //$NON-NLS-1$
+        result.add(McpWire.KEY_CONTENT, JsonRpc.textContent(text));
         result.addProperty("isError", false); //$NON-NLS-1$
-        JsonObject envelope = new JsonObject();
-        envelope.addProperty("jsonrpc", "2.0"); //$NON-NLS-1$ //$NON-NLS-2$
-        FanOut.writeId(envelope, id);
-        envelope.add("result", result); //$NON-NLS-1$
-        return Json.compact(envelope);
+        return JsonRpc.result(result, id);
     }
 
     @Test
@@ -556,7 +555,7 @@ public class FanOutTest
 
         // Reversed input order -> reversed merged order: the merge is order-preserving,
         // not sorting - callers (the handler) are responsible for passing port order.
-        String merged = FanOut.mergeListProjects(Arrays.asList(responseB, responseA), 1, true);
+        String merged = merge(Arrays.asList(responseB, responseA), 1, true);
 
         assertEquals(List.of("ProjectB", "ProjectA"), projectNamesOf(Json.parseObject(merged))); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -566,7 +565,7 @@ public class FanOutTest
     {
         String responseA = listProjectsResponse(1, "ProjectA"); //$NON-NLS-1$
 
-        String merged = FanOut.mergeListProjects(List.of(responseA), 42, true);
+        String merged = merge(List.of(responseA), 42, true);
 
         assertEquals(42, Json.parseObject(merged).get("id").getAsInt()); //$NON-NLS-1$
     }
@@ -576,15 +575,12 @@ public class FanOutTest
     {
         String responseA = listProjectsResponse(1, "ProjectA"); //$NON-NLS-1$
 
-        String merged = FanOut.mergeListProjects(List.of(responseA), null, true);
+        String merged = merge(List.of(responseA), null, true);
 
-        // writeId stamps JsonNull for a null request id, but the shared Gson (no
-        // serializeNulls) drops an explicit JsonNull member on serialization - so the
-        // key is either absent or JSON null. Both are acceptable: the live call path
-        // always carries a real id (a tools/call request); what matters is that the
-        // ORIGINAL backend id (1) never leaks through.
+        // The ORIGINAL backend id (1) never leaks through, and an id that cannot be told is an explicit
+        // "id":null - the member stays on the wire.
         com.google.gson.JsonElement id = Json.parseObject(merged).get("id"); //$NON-NLS-1$
-        assertTrue(id == null || id.isJsonNull());
+        assertTrue(merged, id != null && id.isJsonNull());
     }
 
     // ---- skipping one broken/unusable response ----
@@ -595,7 +591,7 @@ public class FanOutTest
         String good = listProjectsResponse(1, "ProjectA"); //$NON-NLS-1$
         String broken = "this is not json"; //$NON-NLS-1$
 
-        String merged = FanOut.mergeListProjects(Arrays.asList(good, broken), 1, true);
+        String merged = merge(Arrays.asList(good, broken), 1, true);
 
         assertEquals(List.of("ProjectA"), projectNamesOf(Json.parseObject(merged))); //$NON-NLS-1$
     }
@@ -604,9 +600,9 @@ public class FanOutTest
     public void testMergeSkipsAJsonRpcErrorResponse()
     {
         String good = listProjectsResponse(1, "ProjectA"); //$NON-NLS-1$
-        String errorResponse = FanOut.jsonRpcError(-32000, "boom", 2); //$NON-NLS-1$
+        String errorResponse = JsonRpc.error(-32000, "boom", 2); //$NON-NLS-1$
 
-        String merged = FanOut.mergeListProjects(Arrays.asList(good, errorResponse), 1, true);
+        String merged = merge(Arrays.asList(good, errorResponse), 1, true);
 
         assertEquals(List.of("ProjectA"), projectNamesOf(Json.parseObject(merged))); //$NON-NLS-1$
     }
@@ -617,45 +613,48 @@ public class FanOutTest
         String good = listProjectsResponse(1, "ProjectA"); //$NON-NLS-1$
         JsonObject result = new JsonObject();
         result.addProperty("isError", true); //$NON-NLS-1$
-        JsonObject toolError = new JsonObject();
-        toolError.addProperty("jsonrpc", "2.0"); //$NON-NLS-1$ //$NON-NLS-2$
-        toolError.addProperty("id", 2); //$NON-NLS-1$
-        toolError.add("result", result); //$NON-NLS-1$
 
-        String merged = FanOut.mergeListProjects(Arrays.asList(good, Json.compact(toolError)), 1, true);
+        String merged = merge(Arrays.asList(good, JsonRpc.result(result, 2)), 1, true);
 
         assertEquals(List.of("ProjectA"), projectNamesOf(Json.parseObject(merged))); //$NON-NLS-1$
     }
 
-    // ---- zero usable responses -> the -32000 "No running EDT backends" error ----
+    @Test
+    public void aListingThatCameUnderAnHttpFailureIsNotMergedEvenWhenItCarriesProjects()
+    {
+        // The same test discovery and the workspace check apply: a 5xx is no answer, whatever its body says.
+        ProjectListing good = ProjectListing.decode(200, listProjectsResponse(1, "ProjectA")); //$NON-NLS-1$
+        ProjectListing failed = ProjectListing.decode(500, listProjectsResponse(2, "ProjectB")); //$NON-NLS-1$
+        assertFalse(failed.answered());
+
+        String merged = FanOut.mergeListings(List.of(good, failed), 1, true, true, List.of());
+
+        assertEquals(List.of("ProjectA"), projectNamesOf(Json.parseObject(merged))); //$NON-NLS-1$
+    }
+
+    // ---- zero usable responses -> the one refusal form of a tools/call, saying there is no list ----
 
     @Test
     public void testZeroUsableResponsesYieldsNoBackendsError()
     {
-        assertNoBackendsError(FanOut.mergeListProjects(List.of("garbage", "also garbage"), 7, true), 7); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    @Test
-    public void testNullResponseListYieldsNoBackendsError()
-    {
-        assertNoBackendsError(FanOut.mergeListProjects(null, 1, true), 1);
+        String text = assertNoProjectList(merge(List.of("garbage", "also garbage"), 7, true), 7); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("EDTs were asked: " + text, text.contains(FanOut.MSG_NO_BACKENDS)); //$NON-NLS-1$
     }
 
     @Test
     public void testEmptyResponseListYieldsNoBackendsError()
     {
-        assertNoBackendsError(FanOut.mergeListProjects(List.of(), 1, true), 1);
+        String text = assertNoProjectList(merge(List.of(), 1, true), 1);
+        assertTrue("no EDT runs: " + text, text.contains(FanOut.MSG_NO_BACKENDS)); //$NON-NLS-1$
     }
 
-    private static void assertNoBackendsError(String merged, int expectedId)
+    /** Asserts the answer of a fan-out with no list to merge and returns its text. */
+    private static String assertNoProjectList(String merged, int expectedId)
     {
-        JsonObject parsed = Json.parseObject(merged);
-        assertTrue(parsed.has("error")); //$NON-NLS-1$
-        JsonObject error = parsed.getAsJsonObject("error"); //$NON-NLS-1$
-        assertEquals(FanOut.ERROR_NO_BACKENDS, error.get("code").getAsInt()); //$NON-NLS-1$
-        assertEquals(-32000, error.get("code").getAsInt()); //$NON-NLS-1$
-        assertEquals(FanOut.MSG_NO_BACKENDS, error.get("message").getAsString()); //$NON-NLS-1$
-        assertEquals("No running EDT backends", error.get("message").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(expectedId, parsed.get("id").getAsInt()); //$NON-NLS-1$
+        String text = McpTestClient.toolErrorText(merged);
+        assertEquals("the id: " + merged, expectedId, //$NON-NLS-1$
+            Json.parseObject(merged).get(McpWire.KEY_ID).getAsInt());
+        assertTrue("it says there is no list: " + text, text.contains(FanOut.NO_PROJECT_LIST)); //$NON-NLS-1$
+        return text;
     }
 }

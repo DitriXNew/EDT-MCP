@@ -16,6 +16,30 @@ import headless_development_contracts as D
 import harness as H
 
 
+def connecting_text():
+    """StartupCoordinator.CONNECTING, built from the constants it is built from. Its initializer calls a helper, which
+    declared() does not evaluate; ConnectingTextTest checks that it is built this way."""
+    wait_s = H.declared("ipc/StdioBootstrap.java", "ATTACH_WAIT_MS") // 1000
+    return (S.CONNECTING + " " + H.declared("protocol/McpConstants.java", "RETRY_SAME_CALL_IN") % wait_s + " "
+            + H.declared("protocol/McpConstants.java", "NOTHING_RAN_RETRY_IS_SAFE"))
+
+
+class ConnectingTextTest(unittest.TestCase):
+    """The driver's wait for a connecting EDT keys on the opening sentence of the server's own text."""
+
+    def test_the_connecting_answer_opens_with_the_sentence_the_driver_waits_for(self):
+        with open(os.path.join(H.SERVER_SOURCES, "ipc", "StartupCoordinator.java"), encoding="utf-8") as stream:
+            source = stream.read()
+        self.assertRegex(source, r'\bCONNECTING\s*=\s*McpConstants\.EDT_CONNECTING\s*\+\s*" "\s*\+\s*'
+                                 r'AgentTexts\.retrySameCallIn\(TimeUnit\.MILLISECONDS\.toSeconds\(StdioBootstrap\.ATTACH_WAIT_MS\)\)'
+                                 r'\s*\+\s*" "\s*\+\s*McpConstants\.NOTHING_RAN_RETRY_IS_SAFE\s*;')
+        with open(os.path.join(H.SERVER_SOURCES, "protocol", "AgentTexts.java"), encoding="utf-8") as stream:
+            helper = stream.read()
+        self.assertRegex(helper, r'static String retrySameCallIn\(long seconds\)\s*\{\s*return String\.format\(Locale\.ROOT, '
+                                 r'McpConstants\.RETRY_SAME_CALL_IN, seconds\);\s*\}')
+        self.assertTrue(connecting_text().startswith(S.CONNECTING + " "))
+
+
 class HeadlessDriverTest(unittest.TestCase):
     def test_runtime_uses_legacy_abi_one_pointer_despite_other_abis(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -212,8 +236,8 @@ class HeadlessDriverTest(unittest.TestCase):
                     if name == "get_server_status":
                         self.status_requests += 1
                         if self.status_requests == 1:
-                            return {"result": {"isError": True, "content": [{"type": "text", "text": json.dumps({
-                                "success": False, "error": "EDT is connecting. Retry the same call in about 2 seconds. No tool ran."})}]}}
+                            connecting = connecting_text()
+                            return {"result": {"content": [{"type": "text", "text": connecting}], "isError": True}}
                         result = {"structuredContent": {"hostKind": "HEADLESS", "transports": {"http": False, "ipc": True}}}
                     elif name == "list_projects":
                         result = {"structuredContent": {"projects": [{"name": project, "state": "ready"}

@@ -27,6 +27,7 @@ from harness import (
     assert_error_quality,
     assert_no_diff,
     e2e_test,
+    NOT_STARTED,
 )
 
 BLANK_ID_ERROR = (
@@ -122,6 +123,6 @@ def test_non_numeric_timeout_is_refused():
     falling back to the default."""
     r = call("debug_pause", {"applicationId": "attach:NoSuchPause_e2e", "timeout": "abc"})
     err = assert_error(r, "non-numeric timeout")
-    assert_error_quality(err, names=["timeout", "abc"], suggests=["must be an integer", "nothing was run"],
+    assert_error_quality(err, names=["timeout", "abc"], suggests=["must be an integer", NOT_STARTED],
                          ctx="the argument check refuses the value instead of using the default")
     assert_no_diff("a refused call must not touch the project on disk")

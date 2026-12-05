@@ -73,6 +73,41 @@ public class ImportConfigurationFromXmlArgumentsTest
     }
 
     @Test
+    public void testExplicitLocationReachesTheReflectivePathOverload() throws Exception
+    {
+        Path location = Files.createTempDirectory("xml-project-").resolve(params.get("projectName"));
+        try
+        {
+            params.put("location", location.toString());
+            params.put("platformVersion", "8.3.24");
+            assertImported("8.3.24", null);
+            assertEquals(location, runner.api.location);
+        }
+        finally
+        {
+            Files.delete(location.getParent());
+        }
+    }
+
+    @Test
+    public void testLocationMismatchIsRefusedBeforeResolvingImportApi()
+    {
+        params.put("location", dump.resolve("OtherFolder").toString());
+        assertRefused(params.get("projectName"), "OtherFolder", "Make projectName and the last folder equal");
+    }
+
+    @Test
+    public void testExplicitLocationIsDeclaredAndItsNameRuleSurvivesCompaction()
+    {
+        ImportConfigurationFromXmlTool tool = new ImportConfigurationFromXmlTool();
+        JsonObject compacted = InputSchemaCompactor.compact(tool.getName(),
+            JsonParser.parseString(tool.getInputSchema())).getAsJsonObject();
+        assertTrue(compacted.getAsJsonObject("properties").getAsJsonObject("location")
+            .get("description").getAsString().contains("last folder"));
+        assertTrue(compacted.getAsJsonArray("required").contains(new com.google.gson.JsonPrimitive("projectName")));
+    }
+
+    @Test
     public void testPlatformVersionReachesVersionSlotAndNatureDoesNot() throws Exception
     {
         params.put("platformVersion", "8.3.24");
@@ -393,9 +428,9 @@ public class ImportConfigurationFromXmlArgumentsTest
         }
 
         @Override
-        public void runImport(Object api, Path path, String name, String version, String base) throws Exception
+        public void runImport(Object api, Path path, String name, Path location, String version, String base) throws Exception
         {
-            production.runImport(api, path, name, version, base);
+            production.runImport(api, path, name, location, version, base);
         }
     }
 
@@ -404,9 +439,16 @@ public class ImportConfigurationFromXmlArgumentsTest
     {
         int calls;
         Path path;
+        Path location;
         String name;
         String version;
         String base;
+
+        public void importProject(Path path, Path location, String version, String base)
+        {
+            this.location = location;
+            importProject(path, location.getFileName().toString(), version, base);
+        }
 
         public void importProject(Path path, String name, String version, String base)
         {

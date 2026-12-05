@@ -140,6 +140,8 @@ public final class InputSchemaCompactor
     private static Map<String, Set<String>> buildKeepList()
     {
         Map<String, Set<String>> keep = new HashMap<>();
+        // This opt-in is conditionally required; a bare optional boolean cannot express that.
+        keep.put("delete_project", asSet("deleteExternalContent")); //$NON-NLS-1$ //$NON-NLS-2$
         // Mode-specific requirements, selection semantics and defaults are not structural in these schemas.
         keep.put("get_profiling_results", asSet("mode", "measurementId", "top", "minFrequency", "limit", "offset",
             "baseId", "comparedId", "responseFormat", "applicationId"));
@@ -322,10 +324,11 @@ public final class InputSchemaCompactor
         // prose a caller cannot know that a requested root Name may be stored differently.
         keep.put("create_project", asSet("scriptVariant", //$NON-NLS-1$ //$NON-NLS-2$
             "keepMappingToExtendedConfigurationObjectsByIDs", //$NON-NLS-1$
-            "version", "baseProjectName", "externalObject", "normalizeYo")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "version", "baseProjectName", "externalObject", "normalizeYo", McpKeys.LOCATION)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         // baseProjectName is REQUIRED for a .cfe, optional for .epf/.erf and refused for a .cf - a
         // requirement conditional on the file extension, which the schema cannot state.
-        keep.put("import_project_from_file", asSet("baseProjectName")); //$NON-NLS-1$ //$NON-NLS-2$
+        keep.put("import_project_from_file", asSet("baseProjectName", McpKeys.LOCATION)); //$NON-NLS-1$ //$NON-NLS-2$
+        keep.put("import_configuration_from_xml", asSet(McpKeys.LOCATION)); //$NON-NLS-1$
         // The parameter is ACCEPTED and then discarded (execute() reads it only for schema
         // parity; the class doc reserves it for a future release). Stripped to a bare
         // boolean it reads as a working option, and the response says otherwise only after

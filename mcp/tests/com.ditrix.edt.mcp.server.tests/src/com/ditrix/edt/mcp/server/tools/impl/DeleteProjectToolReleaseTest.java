@@ -20,7 +20,9 @@ import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import com.ditrix.edt.mcp.server.tools.impl.DeleteProjectTool.IReleaseWait;
 import com.google.gson.JsonObject;
@@ -29,6 +31,9 @@ import com.google.gson.JsonParser;
 /** Pins the whole deletion sequence rather than only a formatted result. */
 public class DeleteProjectToolReleaseTest
 {
+    @Rule
+    public TemporaryFolder temporary = new TemporaryFolder();
+
     @Test
     public void testDeletionBatchesNotificationsUnderTheWorkspaceRootRule() throws Exception
     {
@@ -39,6 +44,10 @@ public class DeleteProjectToolReleaseTest
             IWorkspaceRoot root = mock(IWorkspaceRoot.class);
             when(project.getWorkspace()).thenReturn(workspace);
             when(workspace.getRoot()).thenReturn(root);
+            when(root.getLocation()).thenReturn(
+                org.eclipse.core.runtime.Path.fromOSString(temporary.getRoot().getAbsolutePath()));
+            when(project.getLocation()).thenReturn(
+                org.eclipse.core.runtime.Path.fromOSString(temporary.newFolder().getAbsolutePath()));
             boolean[] inside = {false};
             doAnswer(call -> {
                 inside[0] = true;
@@ -51,7 +60,7 @@ public class DeleteProjectToolReleaseTest
                 assertTrue("Deletion must exclude concurrent workspace changes and batch notifications", inside[0]);
                 return null;
             }).when(project).delete(eq(deleteContent), eq(true), any(IProgressMonitor.class));
-            DeleteProjectTool.deleteProjectResources(project, deleteContent);
+            assertNull(DeleteProjectTool.deleteProjectResources(project, deleteContent, false));
             verify(project).delete(eq(deleteContent), eq(true), any(IProgressMonitor.class));
             verify(workspace).run(any(ICoreRunnable.class), same(root), eq(IWorkspace.AVOID_UPDATE),
                 any(IProgressMonitor.class));
@@ -98,7 +107,7 @@ public class DeleteProjectToolReleaseTest
         Wait waiter = new Wait();
         waiter.released = true;
         JsonObject result = parse(DeleteProjectTool.deleteProject(mock(IProject.class), "Extension", true,
-            () -> waiter, () -> {}));
+            () -> waiter, () -> null));
         assertTrue(result.get("success").getAsBoolean());
         assertEquals("deleted", result.get("action").getAsString());
         assertEquals("Extension", result.get("project").getAsString());
@@ -115,7 +124,7 @@ public class DeleteProjectToolReleaseTest
     {
         Wait waiter = new Wait();
         JsonObject result = parse(DeleteProjectTool.deleteProject(mock(IProject.class), "Extension", false,
-            () -> waiter, () -> {}));
+            () -> waiter, () -> null));
         assertTrue(result.get("success").getAsBoolean());
         assertEquals("deleted", result.get("action").getAsString());
         assertEquals("releasing", result.get("state").getAsString());
@@ -154,7 +163,7 @@ public class DeleteProjectToolReleaseTest
             return waiter;
         };
         DeleteProjectTool.deleteProject(mock(IProject.class), "Extension", true,
-            prepare, () -> order.add("delete"));
+            prepare, () -> { order.add("delete"); return null; }); //$NON-NLS-1$
         assertEquals(List.of("prepare", "delete", "await", "cleanup"), order);
     }
 
@@ -162,7 +171,7 @@ public class DeleteProjectToolReleaseTest
     public void testUnavailableLifecycleServicesAreReportedAsUnverifiedNotReleased()
     {
         JsonObject result = parse(DeleteProjectTool.deleteProject(mock(IProject.class), "Extension", true,
-            () -> null, () -> {}));
+            () -> null, () -> null));
         assertTrue(result.get("success").getAsBoolean());
         assertEquals("unverified", result.get("state").getAsString());
         assertTrue(result.get("message").getAsString().contains("lifecycle services are unavailable"));
@@ -194,7 +203,7 @@ public class DeleteProjectToolReleaseTest
         Wait waiter = new Wait();
         waiter.failure = new IllegalStateException("wait failed");
         JsonObject result = parse(DeleteProjectTool.deleteProject(mock(IProject.class), "Extension", false,
-            () -> waiter, () -> {}));
+            () -> waiter, () -> null));
         assertFalse(result.get("success").getAsBoolean());
         assertTrue(result.get("mutationCommitted").getAsBoolean());
         assertEquals(1, waiter.cleanups);

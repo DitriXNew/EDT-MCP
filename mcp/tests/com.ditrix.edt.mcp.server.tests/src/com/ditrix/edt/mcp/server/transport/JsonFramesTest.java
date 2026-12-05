@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.*;
 import com.ditrix.edt.mcp.server.ipc.*;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 
 public class JsonFramesTest extends StdioTestSupport
 {
@@ -23,7 +24,7 @@ public class JsonFramesTest extends StdioTestSupport
         assertThrows(EOFException.class, () -> JsonFrames.read(new ByteArrayInputStream(new byte[]{'{'})));
         assertThrows(IOException.class, () -> JsonFrames.read(new ByteArrayInputStream(new byte[]{(byte) 0xff, 10})));
         assertThrows(IOException.class, () -> JsonFrames.write(new ByteArrayOutputStream(), "{}\n{}"));
-        byte[] oversized = new byte[JsonFrames.MAX_BYTES + 1]; Arrays.fill(oversized, (byte)'a');
+        byte[] oversized = new byte[McpConstants.FRAME_LIMIT_BYTES + 1]; Arrays.fill(oversized, (byte)'a');
         assertThrows(IOException.class, () -> JsonFrames.read(new ByteArrayInputStream(oversized)));
     }
 }

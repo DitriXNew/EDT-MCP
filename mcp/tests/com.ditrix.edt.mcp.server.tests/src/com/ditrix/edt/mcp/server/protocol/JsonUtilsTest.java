@@ -414,42 +414,6 @@ public class JsonUtilsTest
         assertEquals(0, result.size());
     }
 
-    // --- buildJsonRpcError ---
-
-    @Test
-    public void testBuildJsonRpcError()
-    {
-        String error = JsonUtils.buildJsonRpcError(-32600, "Invalid request", 1);
-        assertNotNull(error);
-        assertTrue(error.contains("\"jsonrpc\":\"2.0\""));
-        assertTrue(error.contains("\"code\":-32600"));
-        assertTrue(error.contains("\"message\":\"Invalid request\""));
-    }
-
-    @Test
-    public void testBuildJsonRpcErrorNullMessage()
-    {
-        String error = JsonUtils.buildJsonRpcError(-32603, null, 1);
-        assertTrue(error.contains("\"message\":\"Unknown error\""));
-    }
-
-    @Test
-    public void testBuildJsonRpcErrorStringId()
-    {
-        String error = JsonUtils.buildJsonRpcError(-32600, "Test", "abc");
-        assertTrue(error.contains("\"id\":\"abc\""));
-    }
-
-    @Test
-    public void testBuildJsonRpcErrorNullId()
-    {
-        String error = JsonUtils.buildJsonRpcError(-32600, "Test", null);
-        // Gson may serialize null id as absent or as "id":null depending on configuration
-        // The key requirement is that the response is valid JSON with the error
-        assertTrue(error.contains("\"code\":-32600"));
-        assertTrue(error.contains("\"message\":\"Test\""));
-    }
-
     // --- buildSimpleError ---
 
     @Test
@@ -475,7 +439,7 @@ public class JsonUtilsTest
         // The transport asks this before minting a session: JSON-RPC reports failure in the body,
         // so a 200 alone cannot say whether the handshake it just answered succeeded.
         assertTrue("an error member means the call failed",
-            JsonUtils.isErrorResponse(JsonUtils.buildJsonRpcError(-32603, "Session limit reached", 1)));
+            JsonUtils.isErrorResponse(com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.errorEnvelope(1, -32603, "Session limit reached")));
         assertFalse("a result is a success",
             JsonUtils.isErrorResponse("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\"}}"));
     }

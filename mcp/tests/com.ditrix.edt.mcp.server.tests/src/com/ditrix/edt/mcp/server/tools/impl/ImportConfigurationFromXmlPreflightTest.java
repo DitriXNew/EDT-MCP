@@ -367,7 +367,7 @@ public class ImportConfigurationFromXmlPreflightTest
         public Object importApi() { apiChecks++; return this; }
 
         @Override
-        public void runImport(Object api, Path path, String name, String version, String base) { calls++; }
+        public void runImport(Object api, Path path, String name, Path location, String version, String base) { calls++; }
     }
 
     private static final class ReadyLifecycle implements IImportLifecycle

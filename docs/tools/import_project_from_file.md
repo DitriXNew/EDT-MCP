@@ -7,6 +7,7 @@ Create a NEW EDT project from a 1C binary file: .cf (configuration), .cfe (exten
 | --- | --- | --- | --- |
 | filePath | yes | string | Absolute path of the .cf, .cfe, .epf or .erf file. |
 | projectName | yes | string | Name of the NEW EDT project to create (must not already exist). |
+| location | — | string | Absolute project folder. Default: <workspace>/<projectName>. Its last folder is the project name. |
 | baseProjectName | — | string | Configuration project the result depends on: REQUIRED for .cfe, optional for .epf/.erf, refused for .cf. |
 | platformVersion | — | string | Installed platform version or mask used for the conversion, e.g. '8.3.24'; default: the best match. |
 | waitSeconds | — | integer | Seconds this call may wait before returning the job; defaults to 30, accepts 0 to 45. |
@@ -30,7 +31,8 @@ Creates a brand-new EDT project from a 1C binary file. EDT cannot read these fil
 ## Parameter details
 
 - **filePath** (required): absolute path of the file on the machine EDT runs on. The kind is taken from the extension (case-insensitive) and then checked against what the platform actually dumped: a `.cf` that holds an extension, or a `.cfe` that holds a configuration, is refused before any project is created. So is an `.epf`/`.erf` named `Configuration`: its dump's root file would be `Configuration.xml`, which EDT imports as a configuration; import a copy under another name.
-- **projectName** (required): name of the new project. It must be a legal Eclipse project name, no workspace project may have it (nor one whose name differs from it only by letter case on a case-insensitive file system), and no folder of that name may exist in the workspace directory.
+- **projectName** (required): unused Eclipse project name, including case variants on a case-insensitive file system. For the default location, the workspace folder of that name must be absent.
+- **location** (optional): absolute destination in a new or empty directory with no workspace overlap. Its last folder must exactly match `projectName`.
 - **baseProjectName**: an open CONFIGURATION project (not an extension, not an external-objects project). The extension or external objects are linked to it and get its runtime version; the platform used for the conversion is picked to fit it.
 - **platformVersion**: a version (`8.3.24.1691`) or mask (`8.3.24`) of an installed platform to convert with. Omitted, EDT picks the best installed platform (one compatible with the base project when there is one).
 - **waitSeconds**: how long this call waits for the job, 0 to 45, default 30.
@@ -40,7 +42,7 @@ Creates a brand-new EDT project from a 1C binary file. EDT cannot read these fil
 A configuration:
 
 ```json
-{"filePath": "D:/supplier/Trade.cf", "projectName": "Trade"}
+{"filePath": "D:/supplier/Trade.cf", "projectName": "Trade", "location": "D:/projects/Trade"}
 ```
 
 An extension of an existing project:
@@ -71,7 +73,7 @@ If the job is not finished within `waitSeconds`, the call answers **Pending** wi
 
 ## The answer
 
-A finished job answers with a table: the project, `State` (`ready`, or `starting` when EDT had not finished starting it within the wait), the project kind EDT gave it, the configuration name, the base project it is linked to, the external objects it holds, the source file (plus an `Outside workspace` row when it lies outside the EDT workspace) and the platform version used. Kind, base and objects are read back from EDT, not repeated from the request; while the project is still starting they are not readable yet and the table says so.
+A finished job reports the actual project folder as `Path`, the project state (`ready` or `starting`), the source file and the conversion platform. The table includes the kind, configuration name, base and external objects as EDT makes them available. An external source file gets an `Outside workspace` row. Erasing an external project folder requires `deleteExternalContent=true` in `delete_project`.
 
 `ready` is about the project context; `list_projects` can still report `building` for a short while. Poll it until `ready` before calling model tools.
 

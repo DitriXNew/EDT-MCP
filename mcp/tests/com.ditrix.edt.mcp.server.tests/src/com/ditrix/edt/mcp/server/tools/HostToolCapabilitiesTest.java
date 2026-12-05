@@ -14,6 +14,7 @@ import org.junit.Before;
 import org.junit.Test;
 import com.ditrix.edt.mcp.server.HostKind;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.google.gson.JsonParser;
 
 public class HostToolCapabilitiesTest
@@ -123,15 +124,11 @@ public class HostToolCapabilitiesTest
             AtomicInteger executions = new AtomicInteger();
             McpToolRegistry.getInstance().replaceAll(List.of(tool(name, executions)));
             String response = call(name);
-            var result = JsonParser.parseString(response).getAsJsonObject().getAsJsonObject("result");
-            assertTrue(response, result.has("isError"));
-            assertTrue(response, result.get("isError").getAsBoolean());
-            var payload = result.has("structuredContent") ? result.getAsJsonObject("structuredContent")
-                : JsonParser.parseString(result.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString()).getAsJsonObject();
-            assertFalse(payload.get("success").getAsBoolean());
-            assertTrue(payload.get("error").getAsString().contains("Remove -headless from .mcp.json"));
-            assertTrue(payload.get("error").getAsString().contains("close the host"));
-            assertTrue(payload.get("error").getAsString().contains("open the workspace in EDT"));
+            // Nothing ran: the one form of a call ended without its tool's result, though the tool is a JSON one.
+            assertEquals(JsonRpcResponse.toolRefusal(1L, HostToolCapabilities.refusal(name)), response);
+            assertTrue(HostToolCapabilities.refusal(name).contains("Remove -headless from .mcp.json"));
+            assertTrue(HostToolCapabilities.refusal(name).contains("close the host"));
+            assertTrue(HostToolCapabilities.refusal(name).contains("open the workspace in EDT"));
             assertEquals(0, executions.get());
     }
 

@@ -20,6 +20,7 @@ import com.ditrix.edt.mcp.server.history.StatsAggregator.StatsResult;
 import com.ditrix.edt.mcp.server.history.ToolStats;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -69,7 +70,7 @@ import com.ditrix.edt.mcp.server.utils.Pagination;
 public class GetMcpHistoryTool implements IMcpTool
 {
     /** MCP tool name. */
-    public static final String NAME = "get_mcp_history"; //$NON-NLS-1$
+    public static final String NAME = McpConstants.TOOL_GET_MCP_HISTORY;
 
     // --- Input parameter names (lowerCamelCase; every one is declared in getInputSchema) ---
 

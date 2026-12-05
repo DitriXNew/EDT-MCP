@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.Test;
+import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.ipc.*;
 import com.ditrix.edt.mcp.server.tools.HostToolCapabilities;
 import com.google.gson.*;
@@ -48,8 +49,8 @@ public class HeadlessBootstrapTest extends StdioTestSupport
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             try (var bootstrap = new StdioBootstrap(() -> { fail("Offline discovery cannot open registry"); return null; },
                 () -> { fail("Offline discovery cannot start EDT"); return null; }, output, catalog, headless)) {
-                bootstrap.accept(init(1, false)); bootstrap.accept(initialized());
-                bootstrap.accept("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
+                bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
+                bootstrap.accept(TestFrames.toolsList("2"));
                 var frames = new ByteArrayInputStream(output.toByteArray()); JsonFrames.read(frames);
                 var result = JsonParser.parseString(JsonFrames.read(frames)).getAsJsonObject().getAsJsonObject("result");
                 assertEquals(headless ? 2 : 3, result.getAsJsonArray("tools").size());
@@ -61,12 +62,11 @@ public class HeadlessBootstrapTest extends StdioTestSupport
     }
 
     @Test public void bothMixedModeAttachOrderingsReuseTheHostAndUseItsCapabilities() throws Exception {
-        var registry = com.ditrix.edt.mcp.server.tools.McpToolRegistry.getInstance(); var saved = registry.getAllTools();
         String previous = System.getProperty("eclipse.application");
         try {
             for (boolean hostHeadless : new boolean[]{false, true}) {
                 System.setProperty("eclipse.application", hostHeadless ? com.ditrix.edt.mcp.server.HostKind.APPLICATION_ID : "org.eclipse.ui.ide.workbench");
-                registry.replaceAll(List.of(new com.ditrix.edt.mcp.server.tools.IMcpTool() {
+                tools.replaceAll(List.of(new com.ditrix.edt.mcp.server.tools.IMcpTool() {
                     public String getName() { return "open_editor"; }
                     public String getDescription() { return "Mixed-mode sentinel"; }
                     public String getInputSchema() { return "{\"type\":\"object\"}"; }
@@ -77,9 +77,9 @@ public class HeadlessBootstrapTest extends StdioTestSupport
                 JsonObject caps = new JsonObject(); caps.addProperty("open_editor", "WINDOWED_ONLY"); catalog.add("hostCapabilities", caps);
                 try (var listener = new IpcListener(endpoint, "test");
                      var bootstrap = new StdioBootstrap(() -> endpoint, () -> { fail("Never start a second EDT"); return null; }, output, catalog, !hostHeadless)) {
-                    bootstrap.accept(init(1, false)); bootstrap.accept(initialized()); bootstrap.accept(call(2, "open_editor"));
+                    bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized()); bootstrap.accept(TestFrames.call("2", "open_editor"));
                     awaitOutput(output, hostHeadless ? "Remove -headless" : "windowed-sentinel");
-                    bootstrap.accept("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}");
+                    bootstrap.accept(TestFrames.toolsList("3"));
                     awaitOutput(output, "\"id\":3");
                     var frames = new ByteArrayInputStream(output.toByteArray()); String frame; JsonObject live = null;
                     while ((frame = JsonFrames.read(frames)) != null) {
@@ -92,7 +92,6 @@ public class HeadlessBootstrapTest extends StdioTestSupport
             }
         }
         finally {
-            registry.replaceAll(saved);
             if (previous == null) { System.clearProperty("eclipse.application"); } else { System.setProperty("eclipse.application", previous); }
         }
     }

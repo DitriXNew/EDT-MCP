@@ -9,7 +9,6 @@ import java.io.PrintStream;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.channels.FileChannel;
-import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -18,14 +17,14 @@ import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import com.ditrix.edt.mcp.server.TestFrames;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.google.gson.JsonParser;
 
 /**
@@ -38,9 +37,6 @@ import com.google.gson.JsonParser;
  */
 public class HostShutdownClientTest
 {
-    /** The notification the client must send, and the last frame the host must see. */
-    private static final String SHUTDOWN_METHOD = "notifications/host_shutdown";
-
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
 
     @Before public void secureTemporaryDirectory() throws Exception
@@ -55,8 +51,7 @@ public class HostShutdownClientTest
     /** A fake host: it accepts one connection, replays the handshake and records the methods it saw. */
     private static final class FakeHost implements AutoCloseable
     {
-        private final ServerSocketChannel server;
-        private final ExecutorService worker = Executors.newSingleThreadExecutor();
+        private final FakeEdt edt;
         private final List<String> methods = new CopyOnWriteArrayList<>();
         private final CountDownLatch shutdown = new CountDownLatch(1);
 
@@ -81,59 +76,46 @@ public class HostShutdownClientTest
             String start = process == null
                 ? ProcessHandle.current().info().startInstant().orElseThrow().toString()
                 : process.info().startInstant().orElseThrow().toString();
-            registry.publish(new EndpointRegistry.Endpoint(registry.workspace().toString(), "client-test",
-                pid, start, "2.26.1", EndpointRegistry.IPC_VERSION, socket.toString(), "test-secret"));
-            server = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
-            server.bind(UnixDomainSocketAddress.of(socket));
-            worker.execute(() -> serve(registry, initializes, receipt, accepted, sendsDecision));
+            edt = new FakeEdt(registry, new EndpointRegistry.Endpoint(registry.workspace().toString(), "client-test",
+                pid, start, "2.26.1", EndpointRegistry.IPC_VERSION, socket.toString(), "test-secret"),
+                connection -> serve(connection, initializes, receipt, accepted, sendsDecision));
         }
 
         /** The host's decision frame: accepted means it is closing, refused means it keeps running. */
         private static String decision(boolean accepted)
         {
-            return accepted
-                ? "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/host_shutdown_accepted\"}"
-                : "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/host_shutdown_refused\"}";
+            return TestFrames.notification(accepted ? McpConstants.METHOD_HOST_SHUTDOWN_ACCEPTED : McpConstants.METHOD_HOST_SHUTDOWN_REFUSED);
         }
 
-        private void serve(EndpointRegistry registry, Boolean initializes, Boolean receipt, boolean accepted,
-            boolean sendsDecision)
+        private void serve(JsonFrames.Socket socket, Boolean initializes, Boolean receipt, boolean accepted,
+            boolean sendsDecision) throws IOException
         {
-            try (var channel = server.accept(); var socket = new JsonFrames.Socket(channel))
+            String frame;
+            while ((frame = socket.read()) != null)
             {
-                if (!IpcHandshake.accepts(socket.read(), registry.read())) { return; }
-                socket.write("{\"accepted\":true}");
-                String frame;
-                while ((frame = socket.read()) != null)
+                String method = JsonParser.parseString(frame).getAsJsonObject().get("method").getAsString();
+                methods.add(method);
+                // The client blocks on its initialize reply, so a refusing host must still answer.
+                if (McpConstants.METHOD_INITIALIZE.equals(method) && initializes != null)
                 {
-                    String method = JsonParser.parseString(frame).getAsJsonObject().get("method").getAsString();
-                    methods.add(method);
-                    // The client blocks on its initialize reply, so a refusing host must still answer.
-                    if ("initialize".equals(method) && initializes != null)
-                    {
-                        socket.write(initializes ? "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"
-                            : "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32600,\"message\":\"no\"}}");
-                    }
-                    if (SHUTDOWN_METHOD.equals(method)) {
-                        shutdown.countDown();
-                        // The decision comes first, exactly as the real host sends it.
-                        if (!sendsDecision) { continue; }
-                        socket.write(decision(accepted));
-                        if (!accepted || receipt == null) { return; }
-                        socket.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}");
-                        socket.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/host_shutdown_complete\",\"params\":{\"success\":" + receipt + "}}");
-                    }
+                    socket.write(initializes ? TestFrames.result("1", "{}")
+                        : TestFrames.error("1", McpConstants.ERROR_INVALID_REQUEST, "no"));
+                }
+                if (McpConstants.METHOD_HOST_SHUTDOWN.equals(method)) {
+                    shutdown.countDown();
+                    // The decision comes first, exactly as the real host sends it.
+                    if (!sendsDecision) { continue; }
+                    socket.write(decision(accepted));
+                    if (!accepted || receipt == null) { return; }
+                    socket.write(TestFrames.notification(McpConstants.METHOD_TOOLS_LIST_CHANGED));
+                    socket.write(TestFrames.notification(McpConstants.METHOD_HOST_SHUTDOWN_COMPLETE, "{\"success\":" + receipt + "}"));
                 }
             }
-            catch (Exception e) { /* The client hanging up is the normal end of the exchange. */ }
         }
 
         boolean sawShutdown() throws Exception { return shutdown.await(5, TimeUnit.SECONDS); }
 
-        @Override public void close() throws Exception
-        {
-            server.close(); worker.shutdownNow();
-        }
+        @Override public void close() throws Exception { edt.close(); }
     }
 
     private static PrintStream sink(ByteArrayOutputStream bytes)
@@ -649,6 +631,8 @@ public class HostShutdownClientTest
         assertFalse(HostShutdownClient.isShutdownReceipt("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/host_shutdown_complete\",\"params\":{\"success\":\"true\"}}"));
         assertFalse(HostShutdownClient.isShutdownReceipt("{\"jsonrpc\":\"2.0\",\"method\":\"other\",\"params\":{\"success\":true}}"));
         assertFalse(HostShutdownClient.isShutdownReceipt("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"notifications/host_shutdown_complete\",\"params\":{\"success\":true}}"));
+        // An explicit null id counts as none, as on every transport: the receipt is a notification still.
+        assertTrue(HostShutdownClient.isShutdownReceipt("{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"notifications/host_shutdown_complete\",\"params\":{\"success\":true}}"));
         assertTrue(HostShutdownClient.isUnrelatedNotification("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}"));
     }
 
@@ -666,8 +650,8 @@ public class HostShutdownClientTest
         try (var host = new FakeHost(registry, null, null)) {
             assertEquals(HostShutdownClient.NOT_STOPPED,
                 HostShutdownClient.stop(registry.directory(), registry.workspace(), 750, sink(messages)));
-            assertTrue(host.methods.contains("initialize"));
-            assertFalse(host.methods.contains(SHUTDOWN_METHOD));
+            assertTrue(host.methods.contains(McpConstants.METHOD_INITIALIZE));
+            assertFalse(host.methods.contains(McpConstants.METHOD_HOST_SHUTDOWN));
         }
     }
 
@@ -679,7 +663,7 @@ public class HostShutdownClientTest
             try (var host = new FakeHost(registry, true, receipt)) {
                 assertEquals(HostShutdownClient.NOT_STOPPED,
                     HostShutdownClient.stop(registry.directory(), registry.workspace(), 1000, sink(messages)));
-                assertTrue(host.methods.contains(SHUTDOWN_METHOD));
+                assertTrue(host.methods.contains(McpConstants.METHOD_HOST_SHUTDOWN));
                 assertTrue(text(messages), text(messages).contains("still running"));
             }
         }
