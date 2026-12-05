@@ -281,6 +281,12 @@ public final class McpConstants
     /** {@link #RETRY_SAME_CALL} once the user has done something: a format of what to ask the user to do. */
     public static final String ASK_USER_THEN_RETRY = "Ask the user to %s. " + RETRY_SAME_CALL + " once that is done."; //$NON-NLS-1$ //$NON-NLS-2$
 
+    /** An uncertain EDT process state; the tool call did not run, but another launch could duplicate EDT. */
+    public static final String EDT_STARTUP_UNCERTAIN = "EDT may already have started. " //$NON-NLS-1$
+        + OUTCOME_UNKNOWN_NO_TOOL + " " + RETRY_SAME_CALL_IN //$NON-NLS-1$
+        + " Do not start EDT manually until you have confirmed" //$NON-NLS-1$
+        + " that it is not running for this workspace."; //$NON-NLS-1$
+
     /** The stdio bridge is attaching to a live EDT: the fact, before when to retry and what that means for the call. */
     public static final String EDT_CONNECTING = "EDT is connecting."; //$NON-NLS-1$
 

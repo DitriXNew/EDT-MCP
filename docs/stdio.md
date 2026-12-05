@@ -89,6 +89,66 @@ Closing the client closes its bootstrap and leaves windowed EDT open. A headless
 
 Windows automatic startup uses local WMI `Win32_Process.Create` with `CREATE_BREAKAWAY_FROM_JOB`. EDT runs outside the client's process tree and kill-on-close Job Object. There is no ordinary child-process fallback. This requires WMI access in the interactive user's session. EDT started this way suppresses HTTP auto-start for that launch without changing the saved preference. Attaching to an open EDT leaves its HTTP listener as configured.
 
+WMI process listing and launch each have a 15-second budget, including reading provider output. A slow, hung
+or denied process listing, or malformed/unreadable output, is an unknown running-process state. Automatic
+startup stops without creating a launch claim or invoking WMI `Create`; the response includes the reason,
+asks for the same call in about 15 seconds, and prohibits a manual launch until EDT's absence for this workspace
+is confirmed. An unreadable startup claim or an unknown workspace-lock state uses the same wait/check advice
+without listing processes or attempting a launch. No tool invocation ran. Only a successful listing with no
+matching EDT permits automatic launch. This protects an EDT that has started but has not acquired the workspace lock.
+
+After a successful empty listing, if the launch's PowerShell provider cannot be started or WMI `Create`
+explicitly returns a nonzero result, the client is asked to open this workspace in EDT, then retry.
+The explicit refusal carries `WMI Create failed: <ReturnValue>` and
+provider exit code 64. Other nonzero exits carry the provider's exit code and sanitized diagnostics but do not
+prove that no EDT was created. A launch timeout, unreadable or invalid response, missing process identity,
+or other uncertain failure says EDT may already have started: retry the same call in about 15 seconds, and do
+not start EDT manually until its absence for this workspace has been confirmed. No tool invocation ran.
+The uncertain launch claim is retained; retries during its lease do not launch another EDT.
+Failures never echo provider process rows, launch responses or command lines into client replies or logs. Listing
+rows and launch PIDs use stdout; provider diagnostics use a separately drained stderr. Only fixed diagnostic
+categories and numeric WMI ReturnValue/HRESULT codes are reported. Free-form errors, PowerShell source excerpts
+and parser exception causes are discarded. At most 4 KiB of stderr is retained for classification; both pipes
+are drained to EOF within the probe budget.
+
+On a probe timeout or output-read failure, cleanup requests forced provider termination, waits up to one
+additional second for exit, cancels both output readers, and joins their threads within one shared second. Cleanup
+that cannot finish within these bounds logs a warning instead of waiting indefinitely. These cleanup bounds
+are additional to the probe's 15-second budget. An already-open EDT with a compatible live IPC endpoint can
+still be attached without WMI.
+WMI here uses PowerShell's `[wmiclass]` type accelerator; installing the deprecated `wmic.exe` CLI is not a
+remedy.
+
+### Manual Windows failure checks
+
+Use a disposable workspace and a test build. Inject failures at the PowerShell provider boundary in a debugger;
+do not disable the machine's WMI service or change its policy just to simulate a failure. Keep listing and
+launch injection separate so a failed listing does not accidentally stand in for a failed launch.
+
+1. With EDT closed and WMI healthy, call a tool through stdio. One EDT starts; the response asks for a retry
+   in about 15 seconds. Retry after startup and confirm the call attaches and succeeds.
+2. Before WMI listing, inject a delay longer than 15 seconds, a nonzero exit, malformed listing output, or a
+   pipe read failure. Expect the listing reason, retry of the same call in about 15 seconds, and a warning
+   against manual launch until absence is confirmed. Verify no launch attempt, no new claim and no tool ran.
+   Include an EDT already created but paused before its workspace lock; no second EDT may be started.
+   Restore listing and retry; only a confirmed empty listing may launch EDT. Repeat with an unreadable
+   startup claim or an unprobeable workspace lock: the same wait/check advice, with no listing or launch.
+   Also emit process rows before a nonzero exit and include a command line/source excerpt in stderr. Verify
+   the response and logs contain only the exit code and safe diagnostics, with no process rows or command lines.
+3. With a successful empty listing, force WMI Create to return a nonzero ReturnValue. Expect exit 64, the
+   ReturnValue diagnostic and advice to open this workspace. Verify that an unavailable PowerShell provider
+   also uses this advice, while a generic nonzero provider exit uses the uncertain-outcome advice.
+4. After an actual successful Create, delay or corrupt its PID response, or stop reporting its identity.
+   Expect the uncertain-outcome text: EDT may already have started, retry in about 15 seconds, and confirm
+   absence before any manual launch. Verify the claim remains and retries within its lease create no second
+   EDT. Let the original EDT finish starting; retry and confirm attachment to that instance.
+5. For timeouts and broken pipes, verify that the provider has exited and both output readers have finished
+   before cleanup returns when termination succeeds. If termination or drain cannot finish, verify warning
+   output and bounded return (at most one extra second for each cleanup wait).
+6. With an EDT already open on this workspace and its compatible IPC endpoint live, make WMI unavailable.
+   The client must attach without invoking WMI. After each injected failure, verify no tool invocation ran
+   and no duplicate EDT process was created.
+
 ## Shipping and private storage
 
 Both bootstrap jars ship inside the plugin and are extracted atomically on plugin activation. The stable entry path is:
