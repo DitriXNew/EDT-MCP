@@ -35,6 +35,7 @@ import re
 import shutil
 import tempfile
 import time
+import uuid
 
 from harness import (
     E2ESkip,
@@ -826,6 +827,36 @@ def test_create_configuration_then_delete():
         _ensure_absent(NEW_CONFIG)
 
     assert_no_diff("the fixture must be untouched after the round-trip")
+
+
+@e2e_test(tool="create_project", kind="action")
+def test_create_configuration_in_an_external_folder():
+    name = "ZZCreateLocation" + uuid.uuid4().hex[:8]
+    with tempfile.TemporaryDirectory(prefix="edt_create_location_") as root:
+        folder = os.path.join(root, "DifferentFolderName")
+        try:
+            result = call("create_project", {"projectKind": "configuration", "name": name,
+                                             "location": folder})
+            assert_ok(result, "create a configuration at an explicit location")
+            assert result.structured["project"] == name
+            assert result.structured["path"] == folder
+            assert_contains(result.structured["message"], "deleteExternalContent=true")
+            assert os.path.isfile(os.path.join(folder, ".project"))
+            projects = call("list_projects", {"format": "json"})
+            assert_ok(projects, "look up the new project independently")
+            row = next(row for row in projects.structured["projects"] if row["name"] == name)
+            assert row["path"] == folder, row
+            assert not os.path.exists(os.path.join(projects.structured["workspacePath"], name))
+        finally:
+            projects = call("list_projects", {"format": "json"})
+            assert_ok(projects, "find the throwaway project for cleanup")
+            default_folder = os.path.join(projects.structured["workspacePath"], name)
+            for row in projects.structured["projects"]:
+                if row["name"] == name:
+                    assert_ok(call("delete_project", {"projectName": name, "confirm": True,
+                                                      "deleteContent": row["path"] == default_folder}),
+                              "clean up the throwaway project")
+    assert_no_diff("external creation must leave the fixture unchanged")
 
 
 # ── HAPPY PATH (externalObjects) ──────────────────────────────────────────────

@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.*;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CyclicBarrier;
@@ -72,6 +73,67 @@ public class ImportClaimFolderCaseTest extends ImportFolderCaseTestSupport
     }
 
     @Test
+    public void testExplicitDestinationsThatContainEachOtherCannotBothBeClaimed()
+    {
+        String parent = name();
+        String child = name();
+        String sibling = name();
+        Path root = dump.resolve("external");
+        assertNull(ImportConfigurationFromXmlTool.tryClaimImport(parent, root.resolve(parent), true));
+        ImportClaim running = ImportConfigurationFromXmlTool.importClaimedAt(parent);
+        assertSame("a folder inside the running destination is refused", running,
+            ImportConfigurationFromXmlTool.tryClaimImport(child, root.resolve(parent).resolve(child), true));
+        assertNull("a refused claim is not recorded", ImportConfigurationFromXmlTool.importClaimedAt(child));
+        String message = ImportConfigurationFromXmlTool.importInProgressMessage(child,
+            root.resolve(parent).resolve(child), running);
+        assertTrue(message, message.contains("overlaps") && message.contains(root.resolve(parent).toString()));
+        assertNull("a sibling folder is free",
+            ImportConfigurationFromXmlTool.tryClaimImport(sibling, root.resolve(sibling), true));
+    }
+
+    @Test
+    public void testAnAliasedDestinationInsideARunningImportIsRefused() throws Exception
+    {
+        String parent = name();
+        String child = name();
+        Path external = java.nio.file.Files.createDirectories(dump.resolve("external"));
+        Path alias = dump.resolve("alias");
+        try
+        {
+            java.nio.file.Files.createSymbolicLink(alias, external);
+        }
+        catch (Exception e) // NOSONAR creating links needs a privilege on Windows
+        {
+            org.junit.Assume.assumeNoException("symbolic links are not available here", e);
+        }
+        assertNull(ImportConfigurationFromXmlTool.tryClaimImport(parent, external.resolve(parent), true));
+        ImportClaim running = ImportConfigurationFromXmlTool.importClaimedAt(parent);
+        assertSame("the alias leads into the running destination", running,
+            ImportConfigurationFromXmlTool.tryClaimImport(child, alias.resolve(parent).resolve(child), true));
+    }
+
+    @Test
+    public void testADanglingAliasCannotBeComparedAndIsRefused() throws Exception
+    {
+        String parent = name();
+        String child = name();
+        Path target = dump.resolve("external").resolve("new");
+        Path alias = dump.resolve("alias");
+        try
+        {
+            java.nio.file.Files.createSymbolicLink(alias, target);
+        }
+        catch (Exception e) // NOSONAR creating links needs a privilege on Windows
+        {
+            org.junit.Assume.assumeNoException("symbolic links are not available here", e);
+        }
+        assertNull(ImportConfigurationFromXmlTool.tryClaimImport(parent, target.resolve(parent), true));
+        ImportClaim running = ImportConfigurationFromXmlTool.importClaimedAt(parent);
+        assertSame("the alias will lead into the running destination once it is created", running,
+            ImportConfigurationFromXmlTool.tryClaimImport(child, alias.resolve(parent).resolve(child), true));
+    }
+
+    @Test
     public void testReleaseRemovesOnlyTheClaimantsOwnKey() throws Exception
     {
         String name = name();
@@ -126,6 +188,6 @@ public class ImportClaimFolderCaseTest extends ImportFolderCaseTestSupport
 
     private static ImportClaim claim(String name, boolean sensitive)
     {
-        return ImportConfigurationFromXmlTool.tryClaimImport(name, sensitive);
+        return ImportConfigurationFromXmlTool.tryClaimImport(name, null, sensitive);
     }
 }

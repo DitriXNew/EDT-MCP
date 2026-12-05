@@ -142,6 +142,7 @@ public class CreateProjectToolTest
         assertTrue("schema must declare projectKind", schema.contains("\"projectKind\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("schema must declare name", schema.contains("\"name\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("schema must declare projectName", schema.contains("\"projectName\"")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(schema.contains("\"location\""));
         assertTrue("schema must declare version", schema.contains("\"version\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("schema must declare externalObject", schema.contains("\"externalObject\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("schema must declare normalizeYo", schema.contains("\"normalizeYo\"")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -199,6 +200,7 @@ public class CreateProjectToolTest
     {
         String schema = new CreateProjectTool().getOutputSchema();
         assertNotNull("outputSchema must not be null", schema); //$NON-NLS-1$
+        assertTrue(schema.contains("\"path\""));
         assertTrue("outputSchema must declare action", schema.contains("\"action\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("outputSchema must declare project", schema.contains("\"project\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("outputSchema must declare projectKind", schema.contains("\"projectKind\"")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -266,7 +268,7 @@ public class CreateProjectToolTest
         // Only an extension's 'ready' waits for its root file; a configuration's or an externalObjects
         // project's 'ready' means only that EDT reported the context started.
         String flat = flat(new CreateProjectTool().getGuide());
-        assertTrue(flat, flat.contains("for a configuration or externalObjects project nothing on disk is checked")); //$NON-NLS-1$
+        assertTrue(flat, flat.contains("For a configuration or externalObjects project nothing on disk is checked")); //$NON-NLS-1$
         assertTrue(flat, flat.contains("only an extension's `ready` confirms its root file is on disk")); //$NON-NLS-1$
         assertFalse("'message says what was not' holds for an extension only", //$NON-NLS-1$
             flat.contains("`message` says what was not;")); //$NON-NLS-1$
@@ -334,7 +336,7 @@ public class CreateProjectToolTest
             + "the mapping flag and the name, name prefix, purpose and extension compatibility mode this call set (a " //$NON-NLS-1$
             + "purpose of `Patch`, EDT's default, which EDT does not write, may be absent).")); //$NON-NLS-1$
         assertTrue(flat, flat.contains("No earlier project's `Configuration.mdo` is left there to confirm it: " //$NON-NLS-1$
-            + "`create_project` refuses a project whose directory already exists on disk (see Gotchas);")); //$NON-NLS-1$
+            + "`create_project` refuses a project whose destination already contains files (see Gotchas).")); //$NON-NLS-1$
         assertFalse("the round-6 residual is gone", flat.contains("cannot be told from this create's root")); //$NON-NLS-1$
         assertFalse("the leniency is gone", flat.contains("where the file names them")); //$NON-NLS-1$
         assertFalse("the unqualified claim is gone", //$NON-NLS-1$
@@ -346,7 +348,7 @@ public class CreateProjectToolTest
     {
         // PR #747 review, round 7: every kind refuses a project whose directory is already on disk.
         String flat = flat(new CreateProjectTool().getGuide());
-        assertTrue(flat, flat.contains("It is also rejected, for every kind, when the project's directory " //$NON-NLS-1$
+        assertTrue(flat, flat.contains("With the default location, the call is also rejected when the project's directory " //$NON-NLS-1$
             + "`<workspace>/<project>` already exists on disk without a workspace project of that name")); //$NON-NLS-1$
         assertTrue(flat, flat.contains("remove that directory, or, if a workspace project keeps its files there, " //$NON-NLS-1$
             + "delete it with `delete_project deleteContent=true`; then retry.")); //$NON-NLS-1$
@@ -446,20 +448,43 @@ public class CreateProjectToolTest
 
     /** The directory looked at is the one EDT's create uses - the workspace location joined with the project's name. */
     @Test
+    public void testExplicitFolderRefusalNamesTheEffectiveFolder() throws IOException
+    {
+        String name = uniqueName();
+        Path location = Files.createTempDirectory("custom-create-");
+        Path keep = location.resolve("keep.txt");
+        try
+        {
+            Files.writeString(keep, "keep");
+            String result = new CreateProjectTool().execute(Map.of("projectKind", "externalObjects",
+                "name", name, "location", location.toString()));
+            String error = errorOf(result);
+            assertTrue(error, error.contains(location.toString()) && error.contains("non-empty"));
+            assertFalse(error, error.contains(WorkspacePaths.defaultProjectFolder(name).toString()));
+            assertEquals("keep", Files.readString(keep));
+        }
+        finally
+        {
+            Files.deleteIfExists(keep);
+            Files.delete(location);
+        }
+    }
+
+    @Test
     public void testTheDirectoryLookedAtIsTheWorkspaceLocationOfTheProject() throws IOException
     {
         String name = uniqueName();
-        assertNull("no project and no directory: nothing refuses", CreateProjectTool.takenProjectRefusal(name)); //$NON-NLS-1$
+        assertNull("no project and no directory: nothing refuses", CreateProjectTool.takenProjectRefusal(name, null)); //$NON-NLS-1$
         assertNull("another name's directory is not this project's", //$NON-NLS-1$
-            CreateProjectTool.takenProjectRefusal(name + "Other")); //$NON-NLS-1$
+            CreateProjectTool.takenProjectRefusal(name + "Other", null)); //$NON-NLS-1$
 
         Path directory = leftOverDirectory(name);
 
-        String refusal = CreateProjectTool.takenProjectRefusal(name);
+        String refusal = CreateProjectTool.takenProjectRefusal(name, null);
         assertNotNull("a directory with no workspace project behind it is refused", refusal); //$NON-NLS-1$
         assertTrue(refusal, errorOf(refusal).startsWith(refusalText(name, directory)));
         assertNull("another name's directory is not this project's", //$NON-NLS-1$
-            CreateProjectTool.takenProjectRefusal(name + "Other")); //$NON-NLS-1$
+            CreateProjectTool.takenProjectRefusal(name + "Other", null)); //$NON-NLS-1$
     }
 
     @Test
@@ -559,7 +584,7 @@ public class CreateProjectToolTest
         }
         for (String name : names)
         {
-            String refusal = CreateProjectTool.takenProjectRefusal(name);
+            String refusal = CreateProjectTool.takenProjectRefusal(name, null);
             assertNotNull(name, refusal);
             String error = errorOf(refusal);
             assertTrue(error, error.startsWith(illegalNameRefusalStart(name)));
@@ -607,7 +632,7 @@ public class CreateProjectToolTest
         assertTrue("the project's files are in its directory, so that check would refuse too", //$NON-NLS-1$
             Files.isDirectory(WorkspacePaths.defaultProjectFolder(name)));
 
-        String refusal = CreateProjectTool.takenProjectRefusal(name);
+        String refusal = CreateProjectTool.takenProjectRefusal(name, null);
 
         assertNotNull(refusal);
         assertEquals("Project already exists in workspace: " + name //$NON-NLS-1$

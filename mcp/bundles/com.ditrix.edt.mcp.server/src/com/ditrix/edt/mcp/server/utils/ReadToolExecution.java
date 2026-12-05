@@ -85,9 +85,13 @@ public final class ReadToolExecution
 
     /**
      * Runs a tool read on the host (windowed: UI thread) and maps its failure. A failure that
-     * {@link PlatformFailures#isContextRestartArtifact} recognises is retried once after a bounded
-     * wait for the project and its dependents (off the UI thread only); a second one answers the
-     * retryable {@link #restartingError}. Every other failure is logged through
+     * {@link PlatformFailures#restartReason(Throwable, String)} recognises by signature or by
+     * stackless shape plus a recent scoped lifecycle event is retried once after a bounded wait for the project
+     * and its dependents (off the UI thread only); a second one answers the
+     * retryable {@link #restartingError}. Lifecycle evidence that admitted the retry remains valid
+     * for that retry even if the event expires during the wait; a fresh scoped event takes precedence.
+     * A retained reason labels its event age as measured at the first attempt, not at the retry.
+     * Every other failure is logged through
      * {@link Refusals#log} and mapped by the tool's own {@code failureJson}, exactly as before.
      *
      * @param projectName the project the read targets (used for the settle and the message)
@@ -109,6 +113,8 @@ public final class ReadToolExecution
      * {@code settleProjectName} instead. The settle treats it as a base and includes its
      * dependents, so passing the base project also covers the extension. The retryable answer
      * still names {@code projectName}: the advice must target the project the caller asked about.
+     * Lifecycle evidence checks only those captured names; the dependents discovered while settling
+     * do not widen its scope.
      *
      * @param projectName the project the read was requested for
      * @param settleProjectName the project to settle (its scope must cover {@code projectName})
@@ -129,7 +135,7 @@ public final class ReadToolExecution
             (name, budgetMs) -> ProjectStateChecker.awaitSearchScopeReady(name, budgetMs)
                 .getNotReadyProjectNames(),
             () -> HostKind.current() == HostKind.HEADLESS || Windowed.notOnUiThread(),
-            InterruptiblePause::pause, responseDelivered);
+            InterruptiblePause::pause, responseDelivered, ProjectRestartEvidence::forProject);
     }
 
     /**
@@ -157,9 +163,25 @@ public final class ReadToolExecution
         Consumer<Runnable> host, BiFunction<String, Long, List<String>> settle,
         BooleanSupplier mayWait, LongPredicate pause, BooleanSupplier responseDelivered)
     {
+        return dispatchReadTool(requestedProject, settleProjectName, logContext, read, failureJson,
+            host, settle, mayWait, pause, responseDelivered, name -> null);
+    }
+
+    /**
+     * Event-source seam. Inner catches use the same captured names on the host thread; final
+     * classification/logging run after host dispatch and BM transactions, using this read's scope.
+     */
+    static String dispatchReadTool(String requestedProject, String settleProjectName,
+        String logContext, Supplier<String> read, Function<Exception, String> failureJson,
+        Consumer<Runnable> host, BiFunction<String, Long, List<String>> settle,
+        BooleanSupplier mayWait, LongPredicate pause, BooleanSupplier responseDelivered,
+        Function<String, String> evidence)
+    {
         String settleProject = settleProjectName == null || settleProjectName.isEmpty()
             ? requestedProject : settleProjectName;
-        ReadAttempt first = attemptRead(logContext, read, failureJson, host, null);
+        Function<String, String> scopedEvidence =
+            ProjectRestartEvidence.forRead(requestedProject, settleProject, evidence);
+        ReadAttempt first = attemptRead(logContext, read, failureJson, host, null, requestedProject, scopedEvidence);
         if (first.restartArtifact == null)
         {
             return first.json;
@@ -184,7 +206,15 @@ public final class ReadToolExecution
         }
         // The host may queue the runnable behind a busy UI thread, so the delivered check is
         // repeated inside it, right before the read (the captured probe works on any thread).
-        ReadAttempt second = attemptRead(logContext, read, failureJson, host, responseDelivered);
+        Function<String, String> retryEvidence = name -> {
+            String fresh = scopedEvidence.apply(name);
+            return fresh == null && first.lifecycleEvidence != null
+                ? "retained from the first attempt (event age at first attempt): " //$NON-NLS-1$
+                    + first.lifecycleEvidence
+                : fresh;
+        };
+        ReadAttempt second = attemptRead(logContext, read, failureJson, host, responseDelivered,
+            requestedProject, retryEvidence);
         if (second.skipped)
         {
             return restartingError(requestedProject, first.restartArtifact);
@@ -207,13 +237,15 @@ public final class ReadToolExecution
     private static final class ReadAttempt
     {
         volatile String json;
-        volatile Exception restartArtifact;
+        volatile Exception failure;
+        Exception restartArtifact;
+        String lifecycleEvidence;
         volatile boolean skipped;
     }
 
     private static ReadAttempt attemptRead(String logContext, Supplier<String> read,
         Function<Exception, String> failureJson, Consumer<Runnable> host,
-        BooleanSupplier skipWhen)
+        BooleanSupplier skipWhen, String settleProject, Function<String, String> evidence)
     {
         ReadAttempt attempt = new ReadAttempt();
         host.accept(() -> {
@@ -226,21 +258,28 @@ public final class ReadToolExecution
             }
             try
             {
-                attempt.json = read.get();
+                attempt.json = ProjectRestartEvidence.withReadEvidence(evidence, read);
             }
             catch (Exception e)
             {
-                Refusals.log(logContext, e);
-                if (PlatformFailures.isContextRestartArtifact(e))
-                {
-                    attempt.restartArtifact = e;
-                }
-                else
-                {
-                    attempt.json = failureJson.apply(e);
-                }
+                attempt.failure = e;
             }
         });
+        if (attempt.failure != null)
+        {
+            String reason = PlatformFailures.restartReason(attempt.failure, settleProject, evidence);
+            Refusals.log(logContext, attempt.failure, reason);
+            if (reason != null)
+            {
+                attempt.restartArtifact = attempt.failure;
+                // A known stack signature alone must not become evidence for a stackless retry.
+                if (PlatformFailures.isStacklessNpe(attempt.failure)) { attempt.lifecycleEvidence = reason; }
+            }
+            else
+            {
+                attempt.json = failureJson.apply(attempt.failure);
+            }
+        }
         return attempt;
     }
 

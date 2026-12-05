@@ -6,10 +6,13 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
@@ -50,6 +53,9 @@ public class DeleteProjectTool implements IMcpTool
     /** Input/output param: whether the project's disk files are deleted too. */
     private static final String KEY_DELETE_CONTENT = "deleteContent"; //$NON-NLS-1$
 
+    /** Explicit opt-in to erasing a project folder outside the workspace. */
+    private static final String KEY_DELETE_EXTERNAL_CONTENT = "deleteExternalContent"; //$NON-NLS-1$
+
     /** Bound on asynchronous EDT context release after the Eclipse resource is deleted. */
     static final long RELEASE_TIMEOUT_MS = 30_000L;
 
@@ -64,7 +70,9 @@ public class DeleteProjectTool implements IMcpTool
     {
         return "Remove an EDT project from the workspace, optionally with its sources on disk. DESTRUCTIVE " //$NON-NLS-1$
             + "and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to preview, then again with " //$NON-NLS-1$
-            + "confirm=true to apply. Parameters and examples: get_tool_guide('delete_project')."; //$NON-NLS-1$
+            + "confirm=true to apply. To erase a folder OUTSIDE the workspace, also pass " //$NON-NLS-1$
+            + "deleteExternalContent=true; otherwise use deleteContent=false to keep the files. " //$NON-NLS-1$
+            + "Parameters and examples: get_tool_guide('delete_project')."; //$NON-NLS-1$
     }
 
     @Override
@@ -75,6 +83,9 @@ public class DeleteProjectTool implements IMcpTool
             .booleanProperty(KEY_DELETE_CONTENT,
                 "true = also delete the project's files from disk; default false = only unregister " //$NON-NLS-1$
                 + "the project from the workspace (files stay on disk).") //$NON-NLS-1$
+            .booleanProperty(KEY_DELETE_EXTERNAL_CONTENT,
+                "Required with deleteContent=true for a folder outside the workspace; default false. " //$NON-NLS-1$
+                + "Ignored when files are kept or the folder is inside the workspace.") //$NON-NLS-1$
             .booleanProperty("confirm", //$NON-NLS-1$
                 "true = perform the removal; default false = preview only (what would be removed, " //$NON-NLS-1$
                 + "no change).") //$NON-NLS-1$
@@ -113,6 +124,7 @@ public class DeleteProjectTool implements IMcpTool
 
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         boolean deleteContent = JsonUtils.extractBooleanArgument(params, KEY_DELETE_CONTENT, false);
+        boolean deleteExternalContent = JsonUtils.extractBooleanArgument(params, KEY_DELETE_EXTERNAL_CONTENT, false);
         boolean confirm = JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$
 
         ProjectContext ctx = ProjectContext.of(projectName);
@@ -121,6 +133,23 @@ public class DeleteProjectTool implements IMcpTool
             return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
         }
         IProject project = ctx.project();
+
+        return executeForProject(project, deleteContent, deleteExternalContent, confirm,
+            preview -> DestructiveConsentGate.getInstance().requireConsent(NAME, preview),
+            () -> deleteWithReleaseWait(project, projectName, deleteContent, deleteExternalContent));
+    }
+
+    /** The same guard/preview/consent sequence in production and headless regression tests. */
+    static String executeForProject(IProject project, boolean deleteContent, boolean deleteExternalContent,
+        boolean confirm, Function<ConsentPreview, DestructiveConsentGate.ConsentDecision> consent,
+        Supplier<String> deletion)
+    {
+        String projectName = project.getName();
+        String refusal = contentDeletionRefusal(project, deleteContent, deleteExternalContent);
+        if (refusal != null)
+        {
+            return refusal;
+        }
 
         // Confirm-preview gate (mirrors delete_metadata): a bare call
         // resolves the project and reports what would be removed WITHOUT changing anything; only
@@ -143,8 +172,8 @@ public class DeleteProjectTool implements IMcpTool
         }
 
         // The final consent check before deletion. A refusal leaves the project untouched.
-        // Headless / env-bypass / non-ASK never block. The project exists, so the preview names
-        // a real target; after consent, the release listener is armed before the deletion.
+        // The external-content guard already passed independently of the consent mode.
+        // After consent, the release listener is armed before the deletion.
         ConsentPreview preview = new ConsentPreview(
             "Delete project", //$NON-NLS-1$
             deleteContent
@@ -155,12 +184,20 @@ public class DeleteProjectTool implements IMcpTool
                     + "' from the workspace (files kept on disk).", //$NON-NLS-1$
             1, java.util.Collections.singletonList(projectName));
         DestructiveConsentGate.ConsentDecision consentDecision =
-            DestructiveConsentGate.getInstance().requireConsent(NAME, preview);
+            consent.apply(preview);
         if (consentDecision != DestructiveConsentGate.ConsentDecision.ALLOW)
         {
             return ToolResult.error(DestructiveConsentGate.consentDeniedMessage(consentDecision, NAME)).toJson();
         }
 
+        // Consent may have waited while the project location or a symlink changed.
+        refusal = contentDeletionRefusal(project, deleteContent, deleteExternalContent);
+        return refusal != null ? refusal : deletion.get();
+    }
+
+    private static String deleteWithReleaseWait(IProject project, String projectName, boolean deleteContent,
+        boolean deleteExternalContent)
+    {
         return deleteProject(project, projectName, deleteContent,
             () -> {
                 ProjectReleaseWaiter waiter = LifecycleWaiter.prepareForRelease(project, projectName);
@@ -178,7 +215,51 @@ public class DeleteProjectTool implements IMcpTool
                         waiter.cleanup();
                     }
                 };
-            }, () -> deleteProjectResources(project, deleteContent));
+            }, () -> deleteProjectResources(project, deleteContent, deleteExternalContent));
+    }
+
+    /** Returns an error before preview, consent or mutation; no consent mode can bypass it. */
+    static String contentDeletionRefusal(IProject project, boolean deleteContent, boolean deleteExternalContent)
+    {
+        if (!deleteContent)
+        {
+            return null;
+        }
+        IPath location = project.getLocation();
+        if (location == null)
+        {
+            return ToolResult.error("Cannot determine the folder of project '" + project.getName() //$NON-NLS-1$
+                + "'; nothing was deleted. Use deleteContent=false to unregister it and keep its files, " //$NON-NLS-1$
+                + "or restore its local location before deleting content.").toJson(); //$NON-NLS-1$
+        }
+        Path folder = location.toFile().toPath().toAbsolutePath().normalize();
+        boolean inside;
+        try
+        {
+            IPath root = project.getWorkspace().getRoot().getLocation();
+            if (root == null)
+            {
+                throw new IOException("workspace location is unknown"); //$NON-NLS-1$
+            }
+            inside = WorkspacePaths.isWithinWorkspace(folder, root.toFile().toPath());
+        }
+        catch (IOException | RuntimeException e)
+        {
+            return ToolResult.error("Cannot verify the real project/workspace locations for folder " + folder //$NON-NLS-1$
+                + "; nothing was deleted. Use deleteContent=false to unregister the project and keep its files, " //$NON-NLS-1$
+                + "or restore accessible local locations before deleting content.").toJson(); //$NON-NLS-1$
+        }
+        if (inside || deleteExternalContent)
+        {
+            return null;
+        }
+        boolean hasGit = Files.exists(folder.resolve(".git"), LinkOption.NOFOLLOW_LINKS); //$NON-NLS-1$
+        return ToolResult.error("Refusing deleteContent=true: project folder " + folder //$NON-NLS-1$
+            + " lies OUTSIDE the workspace. Deletion would erase the entire folder and all its files" //$NON-NLS-1$
+            + (hasGit ? ", including .git (the Git checkout metadata)" : "") //$NON-NLS-1$ //$NON-NLS-2$
+            + ", irreversibly. Nothing was deleted. Use deleteContent=false to only unregister the project " //$NON-NLS-1$
+            + "and keep its files, or explicitly pass deleteExternalContent=true to allow content deletion " //$NON-NLS-1$
+            + "(preview first, then confirm=true).").toJson(); //$NON-NLS-1$
     }
 
     /**
@@ -198,10 +279,23 @@ public class DeleteProjectTool implements IMcpTool
             return ""; //$NON-NLS-1$
         }
         Path folder = location.toFile().toPath().toAbsolutePath().normalize();
-        IPath workspaceLocation = ProjectContext.workspaceLocation();
+        IPath workspaceLocation = project.getWorkspace() == null ? null
+            : project.getWorkspace().getRoot().getLocation();
         boolean nonDefault = workspaceLocation == null || !workspaceLocation.append(project.getName()).equals(location);
-        return contentLocationNote(folder, nonDefault, WorkspacePaths.isOutsideWorkspace(folder),
-            Files.exists(folder.resolve(".git"))); //$NON-NLS-1$
+        boolean outsideWorkspace = true;
+        if (workspaceLocation != null)
+        {
+            try
+            {
+                outsideWorkspace = !WorkspacePaths.isWithinWorkspace(folder, workspaceLocation.toFile().toPath());
+            }
+            catch (IOException | RuntimeException e)
+            {
+                // A content delete with an unresolvable location was already refused by the strict guard.
+            }
+        }
+        return contentLocationNote(folder, nonDefault || outsideWorkspace, outsideWorkspace,
+            Files.exists(folder.resolve(".git"), LinkOption.NOFOLLOW_LINKS)); //$NON-NLS-1$
     }
 
     /**
@@ -228,12 +322,23 @@ public class DeleteProjectTool implements IMcpTool
         return note.toString();
     }
 
-    static void deleteProjectResources(IProject project, boolean deleteContent) throws Exception
+    /** Returns the ordinary safety refusal, or null once the resource deletion completed. */
+    static String deleteProjectResources(IProject project, boolean deleteContent, boolean deleteExternalContent)
+        throws Exception
     {
         IWorkspace workspace = project.getWorkspace();
+        String[] refusal = {null};
         // Deletion releases Eclipse's tree lock internally; exclude other writers and defer notifications.
-        ICoreRunnable deletion = monitor -> project.delete(deleteContent, true, monitor);
+        ICoreRunnable deletion = monitor -> {
+            // A move may have completed while we waited for the rule. Observe its current location here.
+            refusal[0] = contentDeletionRefusal(project, deleteContent, deleteExternalContent);
+            if (refusal[0] == null)
+            {
+                project.delete(deleteContent, true, monitor);
+            }
+        };
         workspace.run(deletion, workspace.getRoot(), IWorkspace.AVOID_UPDATE, new NullProgressMonitor());
+        return refusal[0];
     }
 
     /** The platform mutation and its pre-armed release wait, shared with headless tests. */
@@ -257,7 +362,11 @@ public class DeleteProjectTool implements IMcpTool
         {
             Activator.logInfo("Delete project: name=" + projectName //$NON-NLS-1$
                 + ", deleteContent=" + deleteContent); //$NON-NLS-1$
-            deleter.delete();
+            String refusal = deleter.delete();
+            if (refusal != null)
+            {
+                return refusal;
+            }
             boolean released = waiter != null && waiter.await(RELEASE_TIMEOUT_MS);
             return deleteOutcome(projectName, deleteContent, released, waiter != null);
         }
@@ -318,7 +427,8 @@ public class DeleteProjectTool implements IMcpTool
     @FunctionalInterface
     interface IProjectDeleter
     {
-        void delete() throws Exception;
+        /** @return an ordinary pre-mutation refusal, or null after deletion */
+        String delete() throws Exception;
     }
 
     interface IReleaseWait

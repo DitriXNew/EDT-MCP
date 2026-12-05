@@ -162,7 +162,7 @@ public abstract class ImportFolderCaseTestSupport
         public Object importApi() { apiChecks.incrementAndGet(); return this; }
 
         @Override
-        public void runImport(Object api, Path path, String name, String version, String base) throws Exception
+        public void runImport(Object api, Path path, String name, Path location, String version, String base) throws Exception
         {
             calls.incrementAndGet();
         }

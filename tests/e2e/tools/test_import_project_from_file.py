@@ -37,6 +37,7 @@ import os
 import re
 import tempfile
 import time
+import uuid
 
 from harness import (
     call,
@@ -221,6 +222,69 @@ def test_epf_file_becomes_a_standalone_external_objects_project():
     finally:
         _ensure_absent(_EPF_PROJECT)
     _assert_fixtures_untouched("the .epf import creates a separate project")
+
+
+@e2e_test(tool=TOOL, kind="action")
+def test_epf_import_into_an_external_location():
+    requires_live_infobase("the .epf conversion needs an installed 1C:Enterprise platform")
+    name = "ZZBinaryLocation" + uuid.uuid4().hex[:8]
+    with tempfile.TemporaryDirectory(prefix="edt_binary_location_") as root:
+        folder = os.path.join(root, name)
+        os.mkdir(folder)
+        try:
+            finished, text = _import_to_completion({"filePath": _EPF, "projectName": name,
+                                                    "location": folder})
+            assert finished, "the .epf import at an explicit location must succeed:\n" + text
+            assert_contains(text, "| Path | %s |" % folder)
+            assert_contains(text, "deleteExternalContent=true")
+            assert os.path.isfile(os.path.join(folder, ".project"))
+            assert os.path.isfile(os.path.join(folder, "src", "ExternalDataProcessors", "ExtProc",
+                                              "ExtProc.mdo"))
+            _assert_ready_in_list_projects(name)
+            projects = call("list_projects", {"format": "json"})
+            assert_ok(projects, "look up the new project independently")
+            row = next(row for row in projects.structured["projects"] if row["name"] == name)
+            assert row["path"] == folder, row
+            assert not os.path.exists(os.path.join(projects.structured["workspacePath"], name))
+        finally:
+            projects = call("list_projects", {"format": "json"})
+            assert_ok(projects, "find the imported project for cleanup")
+            default_folder = os.path.join(projects.structured["workspacePath"], name)
+            for row in projects.structured["projects"]:
+                if row["name"] == name:
+                    assert_ok(call("delete_project", {"projectName": name, "confirm": True,
+                                                      "deleteContent": row["path"] == default_folder}),
+                              "clean up the throwaway project")
+    _assert_fixtures_untouched("external binary import must leave the fixtures unchanged")
+
+
+@e2e_test(tool=TOOL, kind="action")
+def test_binary_import_rejects_a_location_name_mismatch():
+    suffix = uuid.uuid4().hex[:8]
+    name, other = "ZZBinaryLocation" + suffix, "ZZBinaryFolder" + suffix
+    with tempfile.TemporaryDirectory(prefix="edt_binary_mismatch_") as root:
+        folder = os.path.join(root, other)
+        try:
+            result = call(TOOL, {"filePath": _EPF, "projectName": name, "location": folder})
+            if not result.is_error:
+                _import_to_completion_from(result)
+            error = assert_error(result, "binary import project name mismatch must fail before starting a job")
+            assert_error_quality(error, names=[name, other, folder],
+                                 suggests=["Make projectName and the last folder equal"])
+            assert not os.path.exists(folder)
+            projects = call("list_projects", {"format": "json"})
+            assert_ok(projects, "check that the mismatch left no project")
+            assert all(row["name"] not in (name, other) for row in projects.structured["projects"])
+        finally:
+            projects = call("list_projects", {"format": "json"})
+            assert_ok(projects, "find any throwaway projects for cleanup")
+            for row in projects.structured["projects"]:
+                if row["name"] in (name, other):
+                    default_folder = os.path.join(projects.structured["workspacePath"], row["name"])
+                    assert_ok(call("delete_project", {"projectName": row["name"], "confirm": True,
+                                                      "deleteContent": row["path"] == default_folder}),
+                              "clean up a throwaway project")
+    _assert_fixtures_untouched("a refused binary import must leave the fixtures unchanged")
 
 
 @e2e_test(tool=TOOL, kind="action")
