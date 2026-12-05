@@ -230,12 +230,22 @@ public final class BackgroundJobs implements AutoCloseable
         private final String errorMarker;
         private final String cancellationPreview;
         private final boolean claimed;
+        private final boolean slotHeld;
         private final boolean cancellationHandlerInFlight;
 
         JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
             long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
             String errorMarker, String cancellationPreview, boolean claimed,
             boolean cancellationHandlerInFlight)
+        {
+            this(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs, progress, result,
+                errorMessage, errorMarker, cancellationPreview, claimed, cancellationHandlerInFlight, claimed);
+        }
+
+        JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
+            long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
+            String errorMarker, String cancellationPreview, boolean claimed,
+            boolean cancellationHandlerInFlight, boolean slotHeld)
         {
             this.id = id;
             this.owningTool = owningTool;
@@ -249,6 +259,7 @@ public final class BackgroundJobs implements AutoCloseable
             this.errorMarker = errorMarker;
             this.cancellationPreview = cancellationPreview;
             this.claimed = claimed;
+            this.slotHeld = slotHeld;
             this.cancellationHandlerInFlight = cancellationHandlerInFlight;
         }
 
@@ -320,6 +331,12 @@ public final class BackgroundJobs implements AutoCloseable
         public boolean isClaimed()
         {
             return claimed;
+        }
+
+        /** @return whether the worker's admission-slot release callback has not yet returned */
+        public boolean isSlotHeld()
+        {
+            return slotHeld;
         }
 
         /** @return {@code true} until the owner cancellation handler thread actually exits */
@@ -767,6 +784,29 @@ public final class BackgroundJobs implements AutoCloseable
     public JobSnapshot start(String owningTool, long timeoutMs, int maxRunning,
         String initialProgress, CancellationCapability cancellation, JobWork work)
     {
+        return start(owningTool, timeoutMs, maxRunning, initialProgress, cancellation, null, work);
+    }
+
+    /** Owner-specific deadline messages; the registry still arbitrates timeout against commit atomically. */
+    public record TimeoutMessages(String beforeCommit, String afterCommit)
+    {
+        public TimeoutMessages
+        {
+            java.util.Objects.requireNonNull(beforeCommit);
+            java.util.Objects.requireNonNull(afterCommit);
+        }
+    }
+
+    /** Starts ordinary work with deadline wording supplied by its owner, without guessing from a tool name. */
+    public JobSnapshot startWithTimeoutMessages(String owningTool, long timeoutMs, String initialProgress,
+        TimeoutMessages messages, JobWork work)
+    {
+        return start(owningTool, timeoutMs, Integer.MAX_VALUE, initialProgress, null, messages, work);
+    }
+
+    private JobSnapshot start(String owningTool, long timeoutMs, int maxRunning,
+        String initialProgress, CancellationCapability cancellation, TimeoutMessages messages, JobWork work)
+    {
         if (owningTool == null || owningTool.isBlank())
         {
             throw new IllegalArgumentException("Background job owning tool must not be blank"); //$NON-NLS-1$
@@ -779,7 +819,6 @@ public final class BackgroundJobs implements AutoCloseable
         JobRecord record = new JobRecord(UUID.randomUUID().toString(), owningTool,
             initialProgress, cancellation);
 
-        com.ditrix.edt.mcp.server.HeadlessLifetime.Lease lease;
         synchronized (jobsLock)
         {
             ensureOpen();
@@ -799,19 +838,15 @@ public final class BackgroundJobs implements AutoCloseable
                     + maxStoredJobs + " running jobs"); //$NON-NLS-1$
             }
             // Nested: the registry is starting work on behalf of a call that is already running.
-            lease = HeadlessLifetime.nestedToolOrRefuse();
+            HeadlessLifetime.Lease lease = HeadlessLifetime.nestedToolOrRefuse();
+            // Install ownership before publication: shutdown may cancel a newly visible record.
+            record.onSlotRelease(() -> {
+                inFlight.decrementAndGet();
+                HeadlessLifetime.Lease.release(lease);
+            });
             jobs.put(record.id, record);
             inFlight.incrementAndGet();
         }
-
-        // The slot is given back by whichever side can PROVE the worker thread is free: the
-        // callable when it unwinds, or the cancelling side when the callable will never run.
-        // Neither alone is enough - a callable that ignores interruption keeps its thread long
-        // after cancellation, and a task cancelled in the queue never reaches its callable.
-        record.onSlotRelease(() -> {
-            inFlight.decrementAndGet();
-            HeadlessLifetime.Lease.release(lease);
-        });
 
         FutureTask<Void> task = new FutureTask<>(() -> {
             if (record.beginWork())
@@ -837,7 +872,7 @@ public final class BackgroundJobs implements AutoCloseable
         try
         {
             ScheduledFuture<?> deadline = deadlines.schedule(
-                () -> timeOut(record, boundedTimeoutMs), boundedTimeoutMs,
+                () -> timeOut(record, boundedTimeoutMs, messages), boundedTimeoutMs,
                 TimeUnit.MILLISECONDS);
             record.setDeadlineFuture(deadline);
             workers.execute(task);
@@ -1172,17 +1207,17 @@ public final class BackgroundJobs implements AutoCloseable
         }
     }
 
-    private static void timeOut(JobRecord record, long timeoutMs)
+    private static void timeOut(JobRecord record, long timeoutMs, TimeoutMessages messages)
     {
         String timeout = formatSeconds(timeoutMs);
         // Committed-or-fail is decided under the record's own lock. Reading the flag first and
         // failing afterwards would leave a window in which the work commits in between, and
         // the job would be published as a retryable failure for a request already on its way.
         if (record.failUnlessCommitted(
-            "Job exceeded its total timeoutSeconds budget of " //$NON-NLS-1$
+            messages != null ? messages.beforeCommit() : "Job exceeded its total timeoutSeconds budget of " //$NON-NLS-1$
                 + timeout + ". Start a new job with a larger timeoutSeconds value, or check " //$NON-NLS-1$
                 + "Workmate and network status.", //$NON-NLS-1$
-            "The total timeoutSeconds budget of " + timeout //$NON-NLS-1$
+            messages != null ? messages.afterCommit() : "The total timeoutSeconds budget of " + timeout //$NON-NLS-1$
                 + " expired after the request was already handed over, so it is left to " //$NON-NLS-1$
                 + "finish instead of being reported as failed.")) //$NON-NLS-1$
         {
@@ -1368,18 +1403,44 @@ public final class BackgroundJobs implements AutoCloseable
             Runnable release;
             synchronized (this)
             {
-                if (slotReleased || slotRelease == null)
+                if (slotRelease == null)
                 {
                     return;
                 }
-                slotReleased = true;
-                if (status == Status.RUNNING && cancellationRequested)
-                {
-                    markCancelled(cancellationResult);
-                }
+                // Take the callback exactly once, but retain the claim until it has returned.
                 release = slotRelease;
+                slotRelease = null;
             }
-            release.run();
+            // Lease release can run shutdown callbacks; hold neither record nor registry monitor.
+            Throwable failure = null;
+            try
+            {
+                release.run();
+            }
+            catch (RuntimeException | Error e)
+            {
+                failure = e;
+            }
+            finally
+            {
+                synchronized (this)
+                {
+                    slotReleased = true;
+                    if (status == Status.RUNNING && cancellationRequested)
+                    {
+                        markCancelled(cancellationResult);
+                    }
+                }
+            }
+            if (failure != null)
+            {
+                // The job's outcome is already authoritative; a drain failure must not abort registry cleanup.
+                Log.quietly("Background job " + id + " slot release failed", failure); //$NON-NLS-1$ //$NON-NLS-2$
+                if (failure instanceof Error error)
+                {
+                    throw error;
+                }
+            }
         }
 
         /**
@@ -1817,9 +1878,9 @@ public final class BackgroundJobs implements AutoCloseable
 
         synchronized long completedAtMs()
         {
-            // A terminal worker outcome is pollable, but the record cannot be evicted while an
-            // abandoned destructive handler still owns it and may mutate owner state.
-            return isClaimed() ? 0L : completedAtMs;
+            // Terminal publication precedes the worker's slot-release finally. Keep its record
+            // until that handshake and any abandoned destructive handler have both finished.
+            return !slotReleased || isClaimed() ? 0L : completedAtMs;
         }
 
         synchronized JobSnapshot snapshot()
@@ -1830,7 +1891,7 @@ public final class BackgroundJobs implements AutoCloseable
             return new JobSnapshot(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs,
                 new ArrayList<>(progress), result, errorMessage, errorMarker,
                 cancellation != null ? cancellation.previewWarning : null, isClaimed(),
-                cancellationHandlerInFlight);
+                cancellationHandlerInFlight, !slotReleased);
         }
 
         private boolean isClaimed()
