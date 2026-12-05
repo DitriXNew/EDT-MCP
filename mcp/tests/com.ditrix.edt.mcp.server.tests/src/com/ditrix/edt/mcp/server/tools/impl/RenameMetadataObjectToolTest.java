@@ -30,6 +30,7 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings.ParameterDef;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService;
@@ -58,9 +59,20 @@ public class RenameMetadataObjectToolTest
     public void consentAndCascadeHaveSeparateBudgetsOnConfirm()
     {
         assertEquals(390_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(Map.of()));
-        assertEquals(450_000L, RenameMetadataObjectTool.confirmWaitMs(390_000L, HostKind.WINDOWED));
-        assertEquals(390_000L, RenameMetadataObjectTool.confirmWaitMs(390_000L, HostKind.HEADLESS));
-        assertTrue(30_000L + 301_000L < RenameMetadataObjectTool.confirmWaitMs(330_000L, HostKind.WINDOWED));
+        java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
+        var budget = new ConsentOperationBudget(330_000L, HostKind.WINDOWED, nanos::get);
+        var action = RenameMetadataObjectTool.hostedAction("Catalog.Products", "Goods", true, //$NON-NLS-1$ //$NON-NLS-2$
+            body -> java.util.concurrent.CompletableFuture.runAsync(body).join(), (progress, monitor) -> {
+                ConsentOperationBudget.consent(() -> {
+                    nanos.addAndGet(TimeUnit.SECONDS.toNanos(30));
+                    return true;
+                });
+                assertEquals(330_000L, budget.deadline().remainingMs());
+                nanos.addAndGet(TimeUnit.SECONDS.toNanos(301));
+                return "done"; //$NON-NLS-1$
+            });
+        assertEquals("done", RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            true, 330_000L, action, null, budget));
     }
     @Test public void undrainedRenameReportsExportStateRatherThanStaleBytes()
     {

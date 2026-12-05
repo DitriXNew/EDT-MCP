@@ -45,9 +45,9 @@ public class InfobaseExtensionsTool implements IMcpTool
 
     public static final String NAME = "infobase_extensions";
 
-    static long operationWaitMs(int timeoutSeconds, boolean confirm, HostKind host)
+    static ConsentOperationBudget operationBudget(int timeoutSeconds, boolean confirm, HostKind host)
     {
-        return ConsentOperationBudget.totalWaitMs(timeoutSeconds * 1000L, confirm, host);
+        return confirm ? new ConsentOperationBudget(timeoutSeconds * 1000L, host) : null;
     }
 
     @Override
@@ -174,6 +174,7 @@ public class InfobaseExtensionsTool implements IMcpTool
                 return ToolResult.error("timeoutSeconds must be an integer from 10 to " + MAX_TIMEOUT_SECONDS //$NON-NLS-1$
                     + "; correct it and retry.").toJson(); //$NON-NLS-1$
             }
+            ConsentOperationBudget budget = operationBudget(timeout, request.confirm(), HostKind.current());
             ApplicationSupport.ManagerResult resolved = ApplicationSupport.resolveManager(projectName);
             if (resolved.errorJson() != null)
             {
@@ -195,8 +196,8 @@ public class InfobaseExtensionsTool implements IMcpTool
             AtomicReference<ToolResult> result = new AtomicReference<>();
             AtomicBoolean mutationEntered = new AtomicBoolean();
             AtomicBoolean sessionsChecked = new AtomicBoolean();
-            BoundedJob.Result bounded = BoundedJob.run("Infobase extensions: " + applicationId,
-                operationWaitMs(timeout, request.confirm(), HostKind.current()), monitor -> {
+            BoundedJob.Result bounded = ConsentOperationBudget.run("Infobase extensions: " + applicationId, //$NON-NLS-1$
+                timeout * 1000L, budget, monitor -> {
                     InfobaseAuthDialogSuppressor.markActivityStart();
                     try
                     {
@@ -254,7 +255,7 @@ public class InfobaseExtensionsTool implements IMcpTool
                     {
                         InfobaseAuthDialogSuppressor.markActivityEnd();
                     }
-                });
+                }, null);
             if (!bounded.isSuccess() || result.get() == null)
             {
                 boolean unknown = mutationEntered.get() || (request.confirm()

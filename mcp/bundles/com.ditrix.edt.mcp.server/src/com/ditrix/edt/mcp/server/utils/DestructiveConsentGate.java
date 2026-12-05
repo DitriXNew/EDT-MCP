@@ -300,7 +300,8 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
     public ConsentDecision requireConsent(String toolName, ConsentPreview preview)
     {
         HostKind host = HostKind.current();
-        return requireConsent(toolName, preview, host, host != HostKind.HEADLESS && isEnvAllow());
+        return ConsentOperationBudget.consent(() ->
+            requireConsent(toolName, preview, host, host != HostKind.HEADLESS && isEnvAllow()));
     }
 
     ConsentDecision requireConsent(String toolName, ConsentPreview preview, HostKind host, boolean envAllow)

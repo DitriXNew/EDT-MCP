@@ -28,12 +28,13 @@ public class InfobaseExtensionsToolTest
     {
         var windowed = com.ditrix.edt.mcp.server.HostKind.WINDOWED;
         var headless = com.ditrix.edt.mcp.server.HostKind.HEADLESS;
-        assertEquals(450_000L, InfobaseExtensionsTool.operationWaitMs(390, true, windowed));
-        assertEquals(390_000L, InfobaseExtensionsTool.operationWaitMs(390, true, headless));
-        assertEquals(390_000L, InfobaseExtensionsTool.operationWaitMs(390, false, windowed));
-        assertTrue(30_000L + 301_000L < InfobaseExtensionsTool.operationWaitMs(330, true, windowed));
+        var budget = InfobaseExtensionsTool.operationBudget(390, true, windowed);
+        assertNotNull(budget);
+        assertNotNull(InfobaseExtensionsTool.operationBudget(390, true, headless));
+        assertNull(InfobaseExtensionsTool.operationBudget(390, false, windowed));
         assertTrue(2 * com.ditrix.edt.mcp.server.utils.ApplicationSupport.LOOKUP_TIMEOUT_MS
-            + InfobaseExtensionsTool.operationWaitMs(InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS, true, windowed)
+            + com.ditrix.edt.mcp.server.utils.ConsentOperationBudget.maximumWaitAfterPreflightMs(
+                InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS * 1000L, true, windowed)
             <= com.ditrix.edt.mcp.server.McpServer.MAX_TOOL_WAIT_SECONDS * 1000L);
     }
     private final InfobaseExtensionsTool tool = new InfobaseExtensionsTool();

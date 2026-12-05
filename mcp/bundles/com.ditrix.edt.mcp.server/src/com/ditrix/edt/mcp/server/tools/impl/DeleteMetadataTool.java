@@ -426,7 +426,11 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
      */
     String deleteWithConsent(ConsentPreview preview, DeleteWrite write)
     {
-        DestructiveConsentGate.ConsentDecision decision = consentRequester.request(NAME, preview);
+        DestructiveConsentGate.ConsentDecision decision;
+        try (ConsentOperationBudget.Consent phase = ConsentOperationBudget.beginConsent())
+        {
+            decision = consentRequester.request(NAME, preview);
+        }
         if (decision != DestructiveConsentGate.ConsentDecision.ALLOW)
         {
             return ToolResult.error(DestructiveConsentGate.consentDeniedMessage(decision, NAME)).toJson();
@@ -596,9 +600,16 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         {
             return 0L;
         }
-        return ConsentOperationBudget.totalWaitMs(resolveDeleteTimeoutMs(params),
-            JsonUtils.extractBooleanArgument(params, "confirm", false), //$NON-NLS-1$
-            com.ditrix.edt.mcp.server.HostKind.current());
+        return resolveDeleteTimeoutMs(params);
+    }
+
+    @Override
+    protected ConsentOperationBudget consentOperationBudget(Map<String, String> params)
+    {
+        return !params.containsKey(MetadataDeleteBatch.OPERATIONS)
+            && JsonUtils.extractBooleanArgument(params, "confirm", false) //$NON-NLS-1$
+                ? new ConsentOperationBudget(resolveDeleteTimeoutMs(params),
+                    com.ditrix.edt.mcp.server.HostKind.current()) : null;
     }
 
     /** A preview cannot mutate, even when its non-preemptible UI work remains in flight. */

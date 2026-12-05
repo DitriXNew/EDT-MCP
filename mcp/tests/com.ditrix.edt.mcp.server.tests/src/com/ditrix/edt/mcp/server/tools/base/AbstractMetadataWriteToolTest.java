@@ -23,6 +23,8 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -47,6 +49,70 @@ import com.google.gson.JsonParser;
  */
 public class AbstractMetadataWriteToolTest
 {
+    @Test
+    public void executorUsesTheConsentPhaseDeadlineRatherThanTheFixedUiBound()
+    {
+        String previous = System.getProperty("eclipse.application"); //$NON-NLS-1$
+        try
+        {
+            System.setProperty("eclipse.application", HostKind.APPLICATION_ID); //$NON-NLS-1$
+            for (boolean slowConsent : new boolean[] {false, true})
+            {
+                var nanos = new java.util.concurrent.atomic.AtomicLong();
+                long operationMs = slowConsent ? 330_000L : 60_000L;
+                var budget = new ConsentOperationBudget(operationMs, HostKind.WINDOWED, nanos::get);
+                StubTool tool = new StubTool(new RecordingEnvironment(DiskExportState.DRAINED))
+                {
+                    @Override
+                    protected ConsentOperationBudget consentOperationBudget(Map<String, String> params)
+                    {
+                        return budget;
+                    }
+
+                    @Override
+                    protected long uiThreadBoundMs(Map<String, String> params)
+                    {
+                        return operationMs;
+                    }
+
+                    @Override
+                    protected String beforeUiThreadOrError(Map<String, String> params)
+                    {
+                        nanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(12));
+                        return null;
+                    }
+
+                    @Override
+                    protected String executeOnUiThread(Map<String, String> params)
+                    {
+                        assertEquals(48_000L, budget.deadline().remainingMs());
+                        ConsentOperationBudget.consent(() -> {
+                            nanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(slowConsent ? 30 : 0));
+                            return true;
+                        });
+                        assertEquals(operationMs, budget.deadline().remainingMs());
+                        nanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(slowConsent ? 301 : 60));
+                        return successJson();
+                    }
+                };
+                String result = tool.execute(Map.of());
+                if (slowConsent)
+                {
+                    assertEquals(successJson(), result);
+                }
+                else
+                {
+                    assertTrue(result, JsonParser.parseString(result).getAsJsonObject().has("error")); //$NON-NLS-1$
+                }
+            }
+        }
+        finally
+        {
+            if (previous == null) System.clearProperty("eclipse.application"); //$NON-NLS-1$
+            else System.setProperty("eclipse.application", previous); //$NON-NLS-1$
+        }
+    }
+
     private static final String PROJECT = "TestConfiguration"; //$NON-NLS-1$
     private static final String EXTENSION = "TestConfiguration.tests"; //$NON-NLS-1$
 

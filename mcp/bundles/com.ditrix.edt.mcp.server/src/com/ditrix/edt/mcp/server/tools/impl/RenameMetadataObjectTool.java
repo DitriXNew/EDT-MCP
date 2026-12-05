@@ -629,6 +629,7 @@ public class RenameMetadataObjectTool implements IMcpTool
 
         // Drain before confirm too: a busy reference index can produce an incomplete cascade.
         // This narrows the pre-flight window; EDT may queue fresh derived work while preparing.
+        ConsentOperationBudget budget = new ConsentOperationBudget(timeoutMs, HostKind.current());
         String building = cascadeSettler.settle(projectName, SETTLE_TIMEOUT_MS);
         if (building != null)
         {
@@ -650,7 +651,7 @@ public class RenameMetadataObjectTool implements IMcpTool
         try
         {
             String result = runRenameBounded(objectFqn, newName, true,
-                confirmWaitMs(timeoutMs, HostKind.current()), action);
+                timeoutMs, action, null, budget);
             return appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers);
         }
         finally
@@ -852,7 +853,7 @@ public class RenameMetadataObjectTool implements IMcpTool
             };
             if (confirm)
             {
-                uiExecutor.accept(body);
+                uiExecutor.accept(ConsentOperationBudget.bindCurrent(body));
             }
             else
             {
@@ -1246,12 +1247,6 @@ public class RenameMetadataObjectTool implements IMcpTool
         }
     }
 
-    /** Confirm's outer job reserves consent in addition to the selected cascade timeout. */
-    static long confirmWaitMs(long operationMs, HostKind host)
-    {
-        return ConsentOperationBudget.totalWaitMs(operationMs, true, host);
-    }
-
     /** Resolve the explicit or configured cascade timeout, clamped to the supported range. */
     static long resolveRenameTimeoutMs(Map<String, String> params)
     {
@@ -1317,6 +1312,12 @@ public class RenameMetadataObjectTool implements IMcpTool
     static String runRenameBounded(String objectFqn, String newName, boolean confirm, long timeoutMs,
         IRenameAction action, Runnable workEnded)
     {
+        return runRenameBounded(objectFqn, newName, confirm, timeoutMs, action, workEnded, null);
+    }
+
+    static String runRenameBounded(String objectFqn, String newName, boolean confirm, long timeoutMs,
+        IRenameAction action, Runnable workEnded, ConsentOperationBudget budget)
+    {
         RenameProgress progress = new RenameProgress();
         AtomicReference<String> resultRef = new AtomicReference<>();
 
@@ -1330,7 +1331,7 @@ public class RenameMetadataObjectTool implements IMcpTool
             // outcome; no timer stands in for it.
             // The job's own monitor goes to the action: BoundedJob cancels it at the deadline and
             // on an interruption (a cancel_job of the preview job), which is what stops a preview.
-            result = BoundedJob.run(NAME + ": " + objectFqn, timeoutMs, //$NON-NLS-1$
+            result = ConsentOperationBudget.run(NAME + ": " + objectFqn, timeoutMs, budget, //$NON-NLS-1$
                 monitor -> resultRef.set(action.rename(progress, monitor)), ended);
         }
         finally

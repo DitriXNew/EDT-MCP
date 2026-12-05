@@ -55,7 +55,7 @@ public class ToolWaitBudgetTest
     public void cascadeFitsAfterSeparatePreflightWithThirtySecondsToFinish()
     {
         long totalMs = McpServer.TOOL_QUEUE_WAIT_MS + MetadataCascadeBudget.PREFLIGHT_TIMEOUT_MS
-            + ConsentOperationBudget.totalWaitMs(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS * 1000L,
+            + ConsentOperationBudget.maximumWaitAfterPreflightMs(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS * 1000L,
                 true, HostKind.WINDOWED);
         assertTrue(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS > 301);
         assertTrue(totalMs + 30_000L <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
@@ -75,8 +75,9 @@ public class ToolWaitBudgetTest
     public void windowedDeleteFitsWithConsentAndItsSingleExportWait()
     {
         long totalMs = McpServer.TOOL_QUEUE_WAIT_MS + MetadataCascadeBudget.PREFLIGHT_TIMEOUT_MS
-            + ConsentOperationBudget.totalWaitMs(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS * 1000L,
-                true, HostKind.WINDOWED) + WriteExportBarrier.DEADLINE_MS;
+            + ConsentOperationBudget.maximumWaitAfterPreflightMs(
+                MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS * 1000L, true, HostKind.WINDOWED)
+            + WriteExportBarrier.DEADLINE_MS;
         assertTrue(totalMs + 30_000L <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
     }
 

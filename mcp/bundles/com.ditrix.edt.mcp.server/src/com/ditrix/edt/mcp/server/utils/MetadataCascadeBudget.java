@@ -13,7 +13,7 @@ import com.ditrix.edt.mcp.server.tools.base.WriteExportBarrier;
 public final class MetadataCascadeBudget
 {
     /** Maximum preflight wait before the bounded cascade starts. */
-    public static final long PREFLIGHT_TIMEOUT_MS = 60_000L;
+    public static final long PREFLIGHT_TIMEOUT_MS = ConsentOperationBudget.PREFLIGHT_WAIT_MS;
 
     /** Reserve a separate consent allowance as well as the index preflight. */
     public static final int MAX_TIMEOUT_SECONDS = McpServer.MAX_TOOL_WAIT_SECONDS

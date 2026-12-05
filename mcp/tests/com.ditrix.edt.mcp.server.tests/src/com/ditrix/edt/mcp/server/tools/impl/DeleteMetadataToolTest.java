@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
+import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.HostKind;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.tools.base.WriteScope;
@@ -1370,47 +1371,38 @@ public class DeleteMetadataToolTest
     @Test
     public void testSlowConsentLeavesTheMeasuredCascadeInsideTheOuterBound() throws Exception
     {
-        // Scale seconds to 10ms: 30s consent + 301s cascade exceeded the former 330s outer bound.
+        java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
         DeleteMetadataTool tool = new DeleteMetadataTool((name, preview) -> {
-            pauseScaledSeconds(30);
+            nanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(30));
             return DestructiveConsentGate.ConsentDecision.ALLOW;
         });
-        String previous = System.getProperty("eclipse.application"); //$NON-NLS-1$
-        try
-        {
-            System.setProperty("eclipse.application", "windowed-test"); //$NON-NLS-1$ //$NON-NLS-2$
-            Map<String, String> params = Map.of("confirm", "true", "timeout", "330"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            long boundMs = tool.uiThreadBoundMs(params);
-            assertEquals(390_000L, boundMs);
-            var result = BoundedJob.run("slow consent and cascade", boundMs / 100, //$NON-NLS-1$
-                monitor -> tool.deleteWithConsent(anyPreview(), () -> {
-                    pauseScaledSeconds(301);
-                    return "done"; //$NON-NLS-1$
-                }));
-            assertEquals(BoundedJob.Outcome.COMPLETED, result.getOutcome());
-            assertNull(result.getFailure());
-            assertEquals(330_000L, tool.uiThreadBoundMs(Map.of("timeout", "330"))); //$NON-NLS-1$ //$NON-NLS-2$
-            System.setProperty("eclipse.application", HostKind.APPLICATION_ID); //$NON-NLS-1$
-            assertEquals(330_000L, tool.uiThreadBoundMs(params));
-        }
-        finally
-        {
-            if (previous == null) System.clearProperty("eclipse.application"); //$NON-NLS-1$
-            else System.setProperty("eclipse.application", previous); //$NON-NLS-1$
-        }
+        var budget = new ConsentOperationBudget(330_000L, HostKind.WINDOWED, nanos::get);
+        var result = ConsentOperationBudget.run("slow consent and cascade", 330_000L, budget, //$NON-NLS-1$
+            monitor -> tool.deleteWithConsent(anyPreview(), () -> {
+                assertEquals(330_000L, budget.deadline().remainingMs());
+                nanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(301));
+                return "done"; //$NON-NLS-1$
+            }), null);
+        assertEquals(BoundedJob.Outcome.COMPLETED, result.getOutcome());
+        assertNull(result.getFailure());
+        var params = Map.of("confirm", "true", "timeout", "330"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals(330_000L, tool.uiThreadBoundMs(params));
+        assertNotNull(tool.consentOperationBudget(params));
+        assertNull(tool.consentOperationBudget(Map.of("timeout", "330"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    private static void pauseScaledSeconds(int seconds)
+    @Test
+    public void testFastDeleteConsentDoesNotExtendSixtySecondOperation()
     {
-        try
-        {
-            Thread.sleep(seconds * 10L);
-        }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
-        }
+        java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
+        DeleteMetadataTool tool = toolAnswering(DestructiveConsentGate.ConsentDecision.ALLOW);
+        var budget = new ConsentOperationBudget(60_000L, HostKind.WINDOWED, nanos::get);
+        var result = ConsentOperationBudget.run("fast delete consent", 60_000L, budget, //$NON-NLS-1$
+            monitor -> tool.deleteWithConsent(anyPreview(), () -> {
+                nanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(60));
+                return "late"; //$NON-NLS-1$
+            }), null);
+        assertEquals(BoundedJob.Outcome.TIMED_OUT, result.getOutcome());
     }
 
     private static DeleteMetadataTool toolAnswering(DestructiveConsentGate.ConsentDecision decision)

@@ -30,6 +30,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
@@ -117,6 +118,12 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     protected long uiThreadBoundMs(Map<String, String> params)
     {
         return 0L;
+    }
+
+    /** Optional per-invocation phase budget, created before preflight starts. */
+    protected ConsentOperationBudget consentOperationBudget(Map<String, String> params)
+    {
+        return null;
     }
 
     /**
@@ -244,6 +251,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         {
             return validationError;
         }
+        ConsentOperationBudget budget = consentOperationBudget(params);
         String preUiError = beforeUiThreadOrError(params);
         if (preUiError != null)
         {
@@ -270,11 +278,12 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         WriteScope scope = new WriteScope();
         Invocation invocation = invocation();
         BoundedJob.CallEvidence call = invocation.callEvidence();
-        return invocation.complete(scope, () -> executeInvocation(params, projectName, resultRef, scope, call, invocation));
+        return invocation.complete(scope,
+            () -> executeInvocation(params, projectName, resultRef, scope, call, invocation, budget));
     }
 
     private String executeInvocation(Map<String, String> params, String projectName, AtomicReference<String> resultRef,
-        WriteScope scope, BoundedJob.CallEvidence call, Invocation invocation)
+        WriteScope scope, BoundedJob.CallEvidence call, Invocation invocation, ConsentOperationBudget budget)
     {
         try
         {
@@ -298,8 +307,9 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             long boundMs = uiThreadBoundMs(params);
             if (boundMs > 0L)
             {
-                BoundedJob.Result bounded = BoundedJob.run(getName() + ": UI-thread work", boundMs, //$NON-NLS-1$
-                    monitor -> display.accept(uiThreadWork));
+                BoundedJob.Result bounded = ConsentOperationBudget.run(getName() + ": UI-thread work", //$NON-NLS-1$
+                    boundMs, budget,
+                    monitor -> display.accept(ConsentOperationBudget.bind(budget, uiThreadWork)), null);
                 if (bounded.getOutcome() != BoundedJob.Outcome.COMPLETED)
                 {
                     // The caller is bounded, not SWT. The UI runnable may still record a commit or
