@@ -15,7 +15,7 @@ List installed infobase extensions and install, update or uninstall .cfe files. 
 | expectedVersion | — | string | Optional exact read-back version; update verification requires a value different from the installed version unless only a runtime flag changed and no new version is claimed. |
 | confirm | — | boolean | Default false previews; true requests consent and executes the write. |
 | expectedHash | — | string | Required with confirm=true: contentHash from the preview; changed inputs require a fresh preview. |
-| timeoutSeconds | — | integer | Operation deadline, 10..600; default 120. A timeout does not imply rollback. |
+| timeoutSeconds | — | integer | Operation deadline, 10..390; default 120; consent has a separate allowance. A timeout does not imply rollback. |
 
 ## Guide
 Manage compiled configuration extensions directly in an infobase, without importing an extension
@@ -61,7 +61,7 @@ Creating an extension only in the infobase, without an EDT project or a `.cfe`, 
   Changed inputs require a fresh preview. A stale hash is rejected before
   consent or mutation; per-session consent allowances do not bypass this check.
   Windowed consent also applies; `confirm=true` does not bypass it. The headless host always allows.
-- `timeoutSeconds` defaults 120 (10..600). Application lookup has its own 30-second bound.
+- `timeoutSeconds` defaults 120 (10..390). Application resolution and lookup each have a 30-second bound. A windowed confirm adds a separate 60-second consent allowance (prompt capped at 55 seconds, plus its probe); headless calls never prompt.
 
 ## Calls
 
