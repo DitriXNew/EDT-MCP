@@ -89,6 +89,17 @@ Closing the client closes its bootstrap and leaves windowed EDT open. A headless
 
 Windows automatic startup uses local WMI `Win32_Process.Create` with `CREATE_BREAKAWAY_FROM_JOB`. EDT runs outside the client's process tree and kill-on-close Job Object. There is no ordinary child-process fallback. This requires WMI access in the interactive user's session. EDT started this way suppresses HTTP auto-start for that launch without changing the saved preference. Attaching to an open EDT leaves its HTTP listener as configured.
 
+WMI process listing and launch each have a 15-second budget, including reading provider output. A slow, hung
+or denied process listing is logged on the bootstrap's stderr as an unknown running-process state; the startup
+claim and workspace lock still prevent a duplicate launch. If neither guard identifies an existing start or
+open workspace, the bootstrap may still try WMI launch. If WMI launch times out or is refused, automatic
+startup stops and the client is asked to open this workspace in EDT, then retry the same call. A timeout names
+WMI; a refusal includes the provider's exit code and diagnostic output, including the WMI `Create` return
+value when supplied. No tool invocation ran. An uncertain launch claim is retained, and that bootstrap does
+not launch again. An already-open EDT with a compatible live IPC endpoint can still be attached without WMI.
+WMI here uses PowerShell's `[wmiclass]` type accelerator; installing the deprecated `wmic.exe` CLI is not a
+remedy.
+
 ## Shipping and private storage
 
 Both bootstrap jars ship inside the plugin and are extracted atomically on plugin activation. The stable entry path is:

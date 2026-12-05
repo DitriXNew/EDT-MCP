@@ -13,7 +13,10 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import com.ditrix.edt.mcp.server.protocol.AgentTexts;
 
 /** WMI creates the GUI outside the client's process tree and Job Object. No system Java or PATH. */
@@ -29,11 +32,18 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
     private final Path workspace;
     private final Path configuration;
     private final boolean headless;
+    private final WmiProbe wmi;
     public WindowsEdtStarter(Path install, Path workspace, Path configuration)
     { this(install, workspace, configuration, false); }
 
     public WindowsEdtStarter(Path install, Path workspace, Path configuration, boolean headless)
-    { this.install = install; this.workspace = workspace; this.configuration = configuration; this.headless = headless; }
+    { this(install, workspace, configuration, headless, new WmiProbe()); }
+
+    WindowsEdtStarter(Path install, Path workspace, Path configuration, boolean headless, WmiProbe wmi)
+    {
+        this.install = install; this.workspace = workspace; this.configuration = configuration;
+        this.headless = headless; this.wmi = wmi;
+    }
 
     public static void checkRuntime(Path install) throws IOException
     {
@@ -63,7 +73,7 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
     @Override public StartupCoordinator.Started start() throws Exception
     {
         checkRuntime(install);
-        return createDetached(command(), install, headless);
+        return createDetached(command(), install, headless, wmi);
     }
 
     public List<String> command()
@@ -85,7 +95,7 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
         String script = "$ErrorActionPreference='Stop';Get-CimInstance Win32_Process -Filter \"Name='1cedt.exe' OR Name='1cedtc.exe' "
             + "OR Name='javaw.exe' OR Name='java.exe'\" | ForEach-Object { if ($_.CommandLine) { [Console]::Out.WriteLine("
             + "[string]$_.ProcessId + [char]9 + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_.CommandLine))) } }";
-        String output = powershell(script, 15);
+        String output = wmi.run(script, "process listing"); //$NON-NLS-1$
         for (String line : output.split("\\R"))
         {
             int tab = line.indexOf('\t');
@@ -145,22 +155,82 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
         return args;
     }
 
-    private static String powershell(String script, int seconds) throws Exception
+    private static Process powershell(String script) throws IOException
     {
         Path powershell = Path.of(System.getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-        Process process = new ProcessBuilder(powershell.toString(), "-NoLogo", "-NoProfile", "-NonInteractive",
-            "-WindowStyle", "Hidden", "-EncodedCommand", Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE)))
+        return new ProcessBuilder(powershell.toString(), "-NoLogo", "-NoProfile", //$NON-NLS-1$ //$NON-NLS-2$
+            "-NonInteractive", "-WindowStyle", "Hidden", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "-EncodedCommand", Base64.getEncoder().encodeToString(( //$NON-NLS-1$
+                "$OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);" + script) //$NON-NLS-1$
+                .getBytes(StandardCharsets.UTF_16LE)))
             .redirectErrorStream(true).start();
-        // Read before waiting: a full pipe would otherwise block the provider.
-        var reader = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
-            try { return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8); }
-            catch (IOException e) { return ""; }
-        });
-        if (!process.waitFor(seconds, TimeUnit.SECONDS))
-        { process.destroyForcibly(); throw new IOException("process listing timed out"); }
-        String output = reader.get(seconds, TimeUnit.SECONDS);
-        if (process.exitValue() != 0) { throw new IOException("process listing failed (exit " + process.exitValue() + ")"); }
-        return output;
+    }
+
+    /** Subprocess seam: tests exercise the real timeout/drain path without Windows or a WMI service. */
+    @FunctionalInterface interface Provider { Process start(String script) throws IOException; }
+
+    static final class WmiProbe
+    {
+        final boolean supported;
+        private final Provider provider;
+        private final long timeoutMillis;
+
+        WmiProbe()
+        {
+            this(System.getProperty("os.name").startsWith("Windows"), //$NON-NLS-1$ //$NON-NLS-2$
+                WindowsEdtStarter::powershell, 15000);
+        }
+
+        WmiProbe(boolean supported, Provider provider, long timeoutMillis)
+        { this.supported = supported; this.provider = provider; this.timeoutMillis = timeoutMillis; }
+
+        String run(String script, String operation) throws IOException, InterruptedException
+        {
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+            Process process = provider.start(script);
+            var reader = new FutureTask<>(() -> {
+                try (var input = process.getInputStream())
+                { return new String(input.readAllBytes(), StandardCharsets.UTF_8); }
+            });
+            Thread drain = new Thread(reader, "edt-mcp-wmi-output"); //$NON-NLS-1$
+            drain.setDaemon(true);
+            boolean complete = false;
+            try
+            {
+                // Drain concurrently: a full pipe must not block WMI. Process exit and EOF share one budget.
+                drain.start();
+                if (!process.waitFor(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS))
+                { throw new TimeoutException(); }
+                String output = reader.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                complete = true;
+                if (process.exitValue() != 0)
+                {
+                    throw new IOException("Windows WMI " + operation //$NON-NLS-1$
+                        + " failed (exit " + process.exitValue() //$NON-NLS-1$
+                        + "): " + diagnostic(output)); //$NON-NLS-1$
+                }
+                return output;
+            }
+            catch (TimeoutException e)
+            { throw new IOException("Windows WMI " + operation + " timed out.", e); } //$NON-NLS-1$ //$NON-NLS-2$
+            catch (ExecutionException e)
+            {
+                throw new IOException("Cannot read Windows WMI " + operation + " output.", //$NON-NLS-1$ //$NON-NLS-2$
+                    e.getCause());
+            }
+            finally
+            {
+                if (!complete) { process.destroyForcibly(); }
+                reader.cancel(true);
+            }
+        }
+    }
+
+    private static String diagnostic(String output)
+    {
+        String text = output.strip();
+        return text.isEmpty() ? "no provider diagnostics" //$NON-NLS-1$
+            : text.substring(0, Math.min(text.length(), 4096));
     }
 
     @Override public String notReadyMessage()
@@ -169,40 +239,39 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
             + AgentTexts.askUserThenRetry(StartupCoordinator.INSPECT_LOG) : StartupCoordinator.Starter.super.notReadyMessage();
     }
 
-    @Override public boolean supportsStartup() { return System.getProperty("os.name").startsWith("Windows"); }
+    @Override public boolean supportsStartup() { return wmi.supported; }
 
     public static StartupCoordinator.Started createDetached(List<String> command, Path workingDirectory) throws Exception
-    { return createDetached(command, workingDirectory, false); }
+    { return createDetached(command, workingDirectory, false, new WmiProbe()); }
 
-    private static StartupCoordinator.Started createDetached(List<String> command, Path workingDirectory, boolean headless) throws Exception
+    private static StartupCoordinator.Started createDetached(List<String> command, Path workingDirectory,
+        boolean headless, WmiProbe wmi) throws Exception
     {
-        if (!System.getProperty("os.name").startsWith("Windows"))
+        if (!wmi.supported)
         { throw new StartupCoordinator.AdvisedFailure(StartupCoordinator.STARTUP_UNSUPPORTED); }
         String commandLine = command.stream().map(WindowsEdtStarter::quote).collect(java.util.stream.Collectors.joining(" "));
         String script = "$ErrorActionPreference='Stop';$s=([wmiclass]'Win32_ProcessStartup').CreateInstance();"
             + "$s.ShowWindow=" + (headless ? "0" : "1") + ";$s.CreateFlags=16777216;$r=([wmiclass]'Win32_Process').Create("
             + literal(commandLine) + "," + literal(workingDirectory.toString()) + ",$s);"
             + "if($r.ReturnValue -ne 0){throw ('WMI Create failed: '+$r.ReturnValue)};[Console]::Out.Write($r.ProcessId)";
-        Path powershell = Path.of(System.getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-        Process provider = new ProcessBuilder(powershell.toString(), "-NoLogo", "-NoProfile", "-NonInteractive",
-            "-WindowStyle", "Hidden", "-EncodedCommand", Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE)))
-            .redirectErrorStream(true).start();
-        if (!provider.waitFor(15, TimeUnit.SECONDS))
-        { provider.destroyForcibly(); throw new StartupCoordinator.AdvisedFailure("WMI launch timed out. "
-            + AgentTexts.askUserThenRetry(StartupCoordinator.whatToInspect(headless))); }
-        String result = new String(provider.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-        if (provider.exitValue() != 0)
+        try
         {
-            System.err.println("EDT MCP WMI launch: " + result);
-            throw new StartupCoordinator.AdvisedFailure("Windows WMI refused to start EDT (exit " + provider.exitValue()
-                + "). " + StartupCoordinator.ASK_TO_OPEN_WORKSPACE);
+            String result = wmi.run(script, "launch").trim(); //$NON-NLS-1$
+            long pid;
+            try { pid = Long.parseLong(result); }
+            catch (NumberFormatException e)
+            { throw new IOException("Invalid WMI launch response: " + diagnostic(result), e); } //$NON-NLS-1$
+            if (pid <= 0) { throw new IOException("Invalid WMI launch PID: " + pid); } //$NON-NLS-1$
+            Instant start = ProcessHandle.of(pid).flatMap(p -> p.info().startInstant()).orElseThrow(
+                () -> new IOException(
+                    "The EDT launcher exited before its process identity could be recorded")); //$NON-NLS-1$
+            return new StartupCoordinator.Started(pid, start.toString());
         }
-        long pid;
-        try { pid = Long.parseLong(result); }
-        catch (NumberFormatException e) { throw new IOException("Invalid WMI launch response", e); }
-        Instant start = ProcessHandle.of(pid).flatMap(p -> p.info().startInstant()).orElseThrow(
-            () -> new IOException("The EDT launcher exited before its process identity could be recorded"));
-        return new StartupCoordinator.Started(pid, start.toString());
+        catch (IOException | IllegalArgumentException | SecurityException e)
+        {
+            throw new StartupCoordinator.AdvisedFailure("Windows WMI automatic startup is unavailable: " //$NON-NLS-1$
+                + e.getMessage() + " " + StartupCoordinator.ASK_TO_OPEN_WORKSPACE); //$NON-NLS-1$
+        }
     }
 
     static String literal(String value) { return "'" + value.replace("'", "''") + "'"; }
