@@ -40,6 +40,14 @@ Each wait outcome is retained, but the final verdict uses fresh context-start an
 Completion requires a 2-second quiet window covering EDT's restart-request debounce. Missed events can still
 succeed with fresh started/idle observations, unless a restart job failed: then an observed STOPPED -> STARTED
 transition is required, seen after that project's own CLEAN_BUILD began (when several related projects are cleaned, the restart of an earlier one does not count for a later one). An old STARTED context plus COMPUTED derived data cannot erase a failed restart.
+Evidence counts only once every restart that reaches the scope has ended and its outcome is on record. A
+CLEAN_BUILD begins only when nothing in the scope is about to restart: a restart already pending when the call
+begins is waited for first (if it outlasts the budget, nothing was cleaned and the error says so), and with
+several projects the restart caused by one CLEAN_BUILD is waited for, quiet window included, before the next
+project is cleaned - so related projects are restarted one clean at a time, not in one batch. If that restart
+does not end within the budget, the call fails with `cleanBuildCompleted:false`, `projects` listing only the
+projects already cleaned, and an error naming the ones no CLEAN_BUILD was issued for. A restart job is pending
+until EDT has reported its end, not merely until it leaves the job queue.
 Every observation is tied to the context generation the listener counts: a project without a listener is never
 confirmed, and `COMPUTED` counts only if the context did not change between the wait and the final snapshot.
 
@@ -60,7 +68,8 @@ and `projects`, including unexpected platform exceptions, plus every fact below 
 - `restartFailure`: platform status/exception messages, when a failed restart job of this scope was actually
   observed. Also present on success when every context was confirmed restarted afterwards.
 
-The restart-request queue is queried before jobs, including old and newly registered project identities.
+The restart-request queue is queried before jobs, under every identity the project had during the call and by
+project name; if the project was registered again and the queue cannot be read by name, the answer is `unknown`.
 Lifecycle changes during a snapshot make it unknown. Public lifecycle APIs do not expose a storage phase or
 active BM transaction count; the tool never infers those from a timeout.
 
