@@ -25,6 +25,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import org.junit.Test;
+import org.eclipse.osgi.util.NLS;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 
@@ -54,6 +55,22 @@ import org.osgi.framework.FrameworkUtil;
  */
 public class MessagesParityTest
 {
+    @Test
+    public void testConsentWaitTooltipsUseTheActualBounds() throws IOException
+    {
+        for (String path : new String[] {PREFS_EN, PREFS_RU})
+        {
+            String template = loadProperties(path).getProperty("GeneralTab_ConsentWait_Tooltip"); //$NON-NLS-1$
+            assertNotNull(template);
+            assertTrue(template.contains("({0}-{1})")); //$NON-NLS-1$
+            String tooltip = NLS.bind(template, PreferenceConstants.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS,
+                PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
+            String bounds = "(" + PreferenceConstants.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS + "-" //$NON-NLS-1$ //$NON-NLS-2$
+                + PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS + ")"; //$NON-NLS-1$
+            assertTrue(tooltip, tooltip.contains(bounds));
+        }
+    }
+
     /** Bundle-root-relative paths of the paired English / Russian {@code .properties}. */
     private static final String PREFS_EN = "com/ditrix/edt/mcp/server/preferences/messages.properties"; //$NON-NLS-1$
     private static final String PREFS_RU = "com/ditrix/edt/mcp/server/preferences/messages_ru.properties"; //$NON-NLS-1$

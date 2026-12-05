@@ -51,6 +51,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.Runnables;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
+import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ReferencedTopObjects;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
@@ -88,7 +89,7 @@ public class RenameMetadataObjectTool implements IMcpTool
      * here is the same wall-clock in the worst case, but it is OUR wait - bounded, logged, and
      * ending in an actionable error instead of a silent block on the wire.
      */
-    private static final long SETTLE_TIMEOUT_MS = 60_000L;
+    private static final long SETTLE_TIMEOUT_MS = MetadataCascadeBudget.PREFLIGHT_TIMEOUT_MS;
 
     public static final String NAME = "rename_metadata_object"; //$NON-NLS-1$
 
@@ -124,7 +125,7 @@ public class RenameMetadataObjectTool implements IMcpTool
     private static final int MIN_RENAME_TIMEOUT_SECONDS = 60;
 
     /** Largest accepted cascade bound, in seconds. */
-    private static final int MAX_RENAME_TIMEOUT_SECONDS = 3600;
+    private static final int MAX_RENAME_TIMEOUT_SECONDS = MetadataCascadeBudget.MAX_TIMEOUT_SECONDS;
 
     private static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
     private static final String KEY_TEXT_OCCURRENCES = "textOccurrences"; //$NON-NLS-1$

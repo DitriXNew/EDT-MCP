@@ -21,6 +21,7 @@ import org.eclipse.debug.core.model.IThread;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
 
@@ -67,8 +68,10 @@ public class WaitForBreakToolTest
     {
         String schema = new WaitForBreakTool().getInputSchema();
         assertNotNull(schema);
+        assertTrue(schema, schema.contains("\"maximum\":510")); //$NON-NLS-1$
         assertTrue(schema.contains("\"applicationId\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"timeout\"")); //$NON-NLS-1$
+        assertTrue(schema, schema.contains("max: " + McpServer.MAX_TOOL_WAIT_SECONDS + ")")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -96,14 +99,18 @@ public class WaitForBreakToolTest
     @Test
     public void testClampTimeoutAboveMaxIsCapped()
     {
-        // Unbounded value would block a worker thread for hours -> capped to 600s.
-        assertEquals(600, WaitForBreakTool.clampTimeout(999999));
+        assertEquals(McpServer.MAX_TOOL_WAIT_SECONDS, WaitForBreakTool.clampTimeout(Integer.MAX_VALUE));
+        // The issue's 590-second request must finish its wait before the response deadline.
+        assertEquals(McpServer.MAX_TOOL_WAIT_SECONDS, WaitForBreakTool.clampTimeout(590));
     }
 
     @Test
     public void testClampTimeoutAtMaxIsUnchanged()
     {
-        assertEquals(600, WaitForBreakTool.clampTimeout(600));
+        int max = McpServer.MAX_TOOL_WAIT_SECONDS;
+        assertEquals(max - 1, WaitForBreakTool.clampTimeout(max - 1));
+        assertEquals(max, WaitForBreakTool.clampTimeout(max));
+        assertEquals(max, WaitForBreakTool.clampTimeout(max + 1));
     }
 
     @Test

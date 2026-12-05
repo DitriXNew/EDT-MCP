@@ -246,6 +246,34 @@ public class ToolParameterSettingsTest
     }
 
     @Test
+    public void legacyCascadeDefaultsAreClampedWithoutWritingPreferences() throws Exception
+    {
+        Field plugin = Activator.class.getDeclaredField("plugin"); //$NON-NLS-1$
+        plugin.setAccessible(true);
+        Object previous = plugin.get(null);
+        Activator activator = org.mockito.Mockito.mock(Activator.class);
+        org.eclipse.jface.preference.PreferenceStore store = new org.eclipse.jface.preference.PreferenceStore();
+        org.mockito.Mockito.when(activator.getPreferenceStore()).thenReturn(store);
+        try
+        {
+            plugin.set(null, activator);
+            for (String tool : new String[] {"delete_metadata", "rename_metadata_object"}) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                String key = ToolParameterSettings.buildKey(tool, "timeout"); //$NON-NLS-1$
+                store.setValue(key, 3600);
+                int max = "delete_metadata".equals(tool) ? 330 : 450; //$NON-NLS-1$
+                assertEquals(max, settings.getParametersForTool(tool).get(0).getMaxValue());
+                assertEquals(max, settings.getParameterValue(tool, "timeout", 420)); //$NON-NLS-1$
+                assertEquals(3600, store.getInt(key));
+            }
+        }
+        finally
+        {
+            plugin.set(null, previous);
+        }
+    }
+
+    @Test
     public void testBuildKey()
     {
         assertEquals("tool.search_in_code.maxResults",

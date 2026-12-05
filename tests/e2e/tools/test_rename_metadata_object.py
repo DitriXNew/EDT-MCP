@@ -31,7 +31,7 @@ HOW THE EFFECT IS VERIFIED (two ways — the model AND the disk):
   every test starts from the committed baseline. This test does NOT manage reset.
 
 BOUNDED WAIT (issue #365): the cascade runs on EDT's UI thread and the call waits for
-it with a deadline, exposed as `timeout` (seconds, default 420, clamped 60..3600). On
+it with a deadline, exposed as `timeout` (seconds, default 420, clamped 60..450). On
 expiry the call returns an error naming the stage the rename reached instead of hanging
 the wire. Only the wire contract is testable here — see the section near the bottom.
 
@@ -712,7 +712,7 @@ def test_unparsable_disable_index_token_is_refused_before_rename():
 # The rename runs on EDT's UI thread; nothing in that hand-off had an upper bound,
 # so a wedged cascade held the MCP call open until the CLIENT gave up — which aborted
 # the whole run and skipped ~188 tests. The bound now lives on our side, exposed as
-# the `timeout` parameter (seconds, clamped 60..3600).
+# the `timeout` parameter (seconds, clamped 60..450).
 #
 # What is verifiable HERE is the wire contract: the parameter is accepted and the
 # rename still works with an explicit value. The expiry itself is NOT reproducible on
@@ -726,7 +726,7 @@ def test_explicit_timeout_is_accepted_and_preview_still_works():
         "projectName": PROJECT,
         "objectFqn": "CommonModule.Calc",
         "newName": "Compute",
-        "timeout": 900,  # inside the accepted 60..3600 range
+        "timeout": 450,  # upper boundary of the accepted 60..450 range
     })
     assert_ok(r, "preview rename with an explicit timeout")
     assert_contains(r.text, "action: preview", "an explicit timeout must not change the preview contract")
@@ -735,17 +735,22 @@ def test_explicit_timeout_is_accepted_and_preview_still_works():
 
 @e2e_test(tool="rename_metadata_object", kind="write-metadata")
 def test_out_of_range_timeout_is_clamped_not_rejected():
-    # The schema promises clamping, not rejection: 1 second is below the 60s floor and
-    # must be raised, so the call behaves exactly like the default one above.
-    r = rename_call({
-        "projectName": PROJECT,
-        "objectFqn": "CommonModule.Calc",
-        "newName": "Compute",
-        "timeout": 1,
-    })
-    assert_ok(r, "an out-of-range timeout must be clamped, not rejected")
-    assert_contains(r.text, "action: preview", "a clamped timeout must not change the preview contract")
-    assert_no_diff("a preview (confirm=false) must not change the project on disk")
+    # Preserve the clamp contract at both ends, including the old hour-long ceiling.
+    for timeout in (1, 600, 3600):
+        r = rename_call({
+            "projectName": PROJECT,
+            "objectFqn": "CommonModule.Calc",
+            "newName": "Compute",
+            "timeout": timeout,
+        })
+        assert_ok(r, "an out-of-range timeout must be clamped, not rejected")
+        assert_contains(r.text, "action: preview", "a clamped timeout must preserve the preview contract")
+    original = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": ["CommonModule.Calc"]})
+    assert_ok(original, "the preview must retain the original module in the model")
+    guide = call("get_tool_guide", {"toolName": "rename_metadata_object"})
+    assert_ok(guide, "rename guide")
+    assert_contains(guide.text, "clamped to 60..450", "publish the transport-safe clamp range")
+    assert_no_diff("previews must not change the project on disk")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

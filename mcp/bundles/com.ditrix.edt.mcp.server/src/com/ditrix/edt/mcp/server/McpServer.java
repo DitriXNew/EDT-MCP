@@ -251,6 +251,14 @@ public class McpServer
      */
     public static final long DEFERRED_RESPONSE_DEADLINE_MS = (RESPONSE_TIMEOUT_S - 30L) * 1000L;
 
+    /**
+     * Maximum explicit tool wait, in seconds. Leave room within the HTTP response deadline for
+     * admission to the worker queue and another 30 seconds for setup and result assembly. This
+     * bounds the wait itself, not all work a tool may do before or after it.
+     */
+    public static final int MAX_TOOL_WAIT_SECONDS =
+        (int)((DEFERRED_RESPONSE_DEADLINE_MS - TOOL_QUEUE_WAIT_MS) / 1000L) - 30;
+
     /** The deadline the next {@link #start} hands its handlers; package-visible so a test can shorten it. */
     long deferredResponseDeadlineMs = DEFERRED_RESPONSE_DEADLINE_MS;
 

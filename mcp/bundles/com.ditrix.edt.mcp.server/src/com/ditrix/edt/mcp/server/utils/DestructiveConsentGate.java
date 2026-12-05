@@ -207,7 +207,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
      * resource queued behind a wait with no end.
      * </p>
      */
-    static final long SHELL_PROBE_TIMEOUT_MS = 5_000L;
+    public static final long SHELL_PROBE_TIMEOUT_MS = 5_000L;
 
     private static final DestructiveConsentGate INSTANCE = new DestructiveConsentGate();
 

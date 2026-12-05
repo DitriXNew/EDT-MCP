@@ -194,6 +194,15 @@ public class DeleteMetadataToolTest
     }
 
     @Test
+    public void testLegacyHourTimeoutIsClampedToTransportSafeBudget()
+    {
+        assertEquals(330, DeleteMetadataTool.clampTimeoutSeconds(3600));
+        Map<String, String> params = new HashMap<>();
+        params.put("timeout", "3600"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(330_000L, DeleteMetadataTool.resolveDeleteTimeoutMs(params));
+    }
+
+    @Test
     public void testDeleteTimeoutClampAboveMaximum()
     {
         ParameterDef timeout = deleteTimeoutDef();
@@ -206,11 +215,11 @@ public class DeleteMetadataToolTest
     public void testDeleteTimeoutClampPreservesInRangeValue()
     {
         assertEquals("an in-range delete timeout must pass through unchanged", //$NON-NLS-1$
-            600, DeleteMetadataTool.clampTimeoutSeconds(600));
+            330, DeleteMetadataTool.clampTimeoutSeconds(330));
         Map<String, String> params = new HashMap<>();
-        params.put(DeleteMetadataTool.KEY_TIMEOUT, "600"); //$NON-NLS-1$
+        params.put(DeleteMetadataTool.KEY_TIMEOUT, "330"); //$NON-NLS-1$
         assertEquals("the explicit wire value must be the bound the delete resolves", //$NON-NLS-1$
-            600_000L, DeleteMetadataTool.resolveDeleteTimeoutMs(params));
+            330_000L, DeleteMetadataTool.resolveDeleteTimeoutMs(params));
     }
 
     @Test
@@ -235,7 +244,7 @@ public class DeleteMetadataToolTest
         assertTrue("the error must name the delete target: " + error, //$NON-NLS-1$
             error.contains("Catalog.Products")); //$NON-NLS-1$
         assertTrue("the error must name the elapsed bound: " + error, //$NON-NLS-1$
-            error.contains("420 seconds")); //$NON-NLS-1$
+            error.contains("330 seconds")); //$NON-NLS-1$
         assertTrue("a running UI delete is not stopped by the caller deadline: " + error, //$NON-NLS-1$
             error.contains("may still finish deleting")); //$NON-NLS-1$
         assertTrue("the caller must be told the model may already have changed: " + error, //$NON-NLS-1$
@@ -332,7 +341,7 @@ public class DeleteMetadataToolTest
         assertTrue("the interrupted outcome must name what happened: " + error, //$NON-NLS-1$
             error.contains("was interrupted")); //$NON-NLS-1$
         assertTrue("the interrupted outcome must name the configured bound: " + error, //$NON-NLS-1$
-            error.contains("420 seconds")); //$NON-NLS-1$
+            error.contains("330 seconds")); //$NON-NLS-1$
         assertTrue("interrupting the waiter cannot preempt the UI delete: " + error, //$NON-NLS-1$
             error.contains("may still finish deleting")); //$NON-NLS-1$
         assertTrue("the interrupted execute must name the FQN-capable inspector: " + error, //$NON-NLS-1$
@@ -609,7 +618,7 @@ public class DeleteMetadataToolTest
         assertTrue("guide should document the two-phase workflow", guide.contains("confirm=true")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("guide should list member kinds", guide.contains("enum value")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("guide must document the timeout parameter and accepted range", //$NON-NLS-1$
-            guide.contains("timeout") && guide.contains("60..3600")); //$NON-NLS-1$ //$NON-NLS-2$
+            guide.contains("timeout") && guide.contains("60..330")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("guide must distinguish a delete that never started", //$NON-NLS-1$
             guide.contains("NOTHING was deleted, the model is untouched")); //$NON-NLS-1$
         assertTrue("guide must say a timed-out confirmed delete may still finish", //$NON-NLS-1$
