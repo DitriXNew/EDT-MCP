@@ -306,7 +306,9 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     /** Input schema of {@link #KEY_TEMPLATES}; a blank {@code op} means add, so the enum has no "". */
     private static final String TEMPLATES_SCHEMA = "{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{" //$NON-NLS-1$
         + "\"op\":{\"type\":\"string\",\"enum\":[\"add\",\"edit\",\"delete\"]},\"name\":{\"type\":\"string\"}," //$NON-NLS-1$
-        + "\"condition\":{\"type\":\"string\"}},\"required\":[\"name\"],\"additionalProperties\":false}}"; //$NON-NLS-1$
+        + "\"condition\":{\"type\":\"string\"},\"fromRole\":{\"type\":\"string\"}," //$NON-NLS-1$
+        + "\"fromProject\":{\"type\":\"string\"},\"fromName\":{\"type\":\"string\"}}," //$NON-NLS-1$
+        + "\"required\":[\"name\"],\"additionalProperties\":false}}"; //$NON-NLS-1$
 
     /** Input schema of {@link #KEY_ROLE_PROPERTIES}. */
     private static final String ROLE_PROPERTIES_SCHEMA = "{\"type\":\"object\",\"properties\":{" //$NON-NLS-1$
@@ -418,8 +420,10 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                 + "rlsFields = an array of field-name strings it applies to (omit or [] for the whole " //$NON-NLS-1$
                 + "object).", RIGHTS_SCHEMA) //$NON-NLS-1$
             .property(KEY_TEMPLATES,
-                "ROLE only: RLS templates as [{op?, name, condition?}]; op = 'add' (default) / 'edit' / " //$NON-NLS-1$
-                + "'delete'; condition is required for add and edit.", TEMPLATES_SCHEMA) //$NON-NLS-1$
+                "ROLE only: [{op?, name, condition?, fromRole?, fromProject?, fromName?}]; op = add " //$NON-NLS-1$
+                + "(default) / edit / delete. For add/edit supply exactly one of condition or fromRole " //$NON-NLS-1$
+                + "(Role.Source); fromProject defaults to projectName, fromName to name. Same-text add " //$NON-NLS-1$
+                + "is a no-op; different text requires edit.", TEMPLATES_SCHEMA) //$NON-NLS-1$
             .property(KEY_ROLE_PROPERTIES,
                 "ROLE only: {setForNewObjects?, setForAttributesByDefault?, " //$NON-NLS-1$
                 + "independentRightsOfChildObjects?} booleans; omitted flags are unchanged.", //$NON-NLS-1$
@@ -3719,10 +3723,9 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
      * exactly the freshly created role that issue #452 is about.
      * <p>
      * A REFUSED apply is force-exported too - when the writer reports that it WROTE, which is a
-     * different question from whether it can name the rights resource. The writer bootstraps the
-     * rights model - and commits it - before it resolves the first entry, and then applies entries
-     * one at a time, so a refusal raised afterwards (an unknown object, an unknown right, a failing
-     * task) can leave committed work behind. The export is what drains that work, and it is also how
+     * different question from whether it can name the rights resource. The writer resolves the
+     * payload before bootstrapping the rights model, then applies native tasks one at a time.
+     * A task failure can leave committed work behind. The export is what drains that work, and it is also how
      * this call DECLARES the project it wrote in (issue #408: {@code WriteScope} is recorded by the
      * export submission), so returning the error without it would let a call that changed the model
      * claim it changed nothing.
@@ -3775,7 +3778,8 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             return result.error;
         }
 
-        boolean exported = BmTransactions.forceExportToDisk(ctx.project, exportFqns);
+        // An idempotent template add must not submit an export or declare a model write.
+        boolean exported = result.rightsModelWritten && BmTransactions.forceExportToDisk(ctx.project, exportFqns);
         boolean persisted = exported && rightsFqn != null;
 
         return roleRightsSuccess(normFqn, result.rights, result.templates, result.roleProperties, persisted);
