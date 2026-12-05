@@ -44,9 +44,15 @@ FIXTURE TRUTH (TestConfiguration, English Names)
 """
 
 import os
+import xml.etree.ElementTree as ET
 
 from harness import (
     call,
+    read_disk,
+    read_fixture_file,
+    TESTS_PROJECT,
+    TESTS_PROJECT_REL,
+    restore_extension_fixture,
     assert_ok,
     assert_error,
     assert_error_quality,
@@ -496,3 +502,144 @@ def test_role_rights_out_of_class_right_is_refused_and_writes_nothing():
     rows = _matrix_rows(_details(fqn))
     assert all(obj != GUARDED_OBJECT for obj, _right, _value in rows), (
         "the refused right must not render in the role's matrix; rows were %r" % rows)
+
+
+# #1038: copy restriction templates without resending their condition text.
+_ROLE_NS_1038 = {"r": "http://v8.1c.ru/8.2/roles"}
+
+
+def _template_disk_1038(name, fixture_rel=None):
+    text = (read_fixture_file(fixture_rel, _rights_file(name)) if fixture_rel
+            else read_disk(_rights_file(name)))
+    root = ET.fromstring(text)
+    templates = root.findall("r:restrictionTemplate", _ROLE_NS_1038)
+    return {item.find("r:name", _ROLE_NS_1038).text:
+            item.find("r:condition", _ROLE_NS_1038).text or "" for item in templates}
+
+
+def _write_templates_1038(fqn, templates, project=None, **payload):
+    return call("modify_metadata", {"projectName": project or PROJECT, "fqn": fqn,
+                                    "templates": templates, **payload})
+
+
+def _assert_template_model_1038(fqn, name, condition, project=None):
+    result = call("get_metadata_details", {"projectName": project or PROJECT, "objectFqns": [fqn]})
+    assert_ok(result, "read back copied RLS template")
+    rows = [split_markdown_row(line) for line in result.text.splitlines()]
+    expected = [name, condition.replace("\n", " ").replace("\r", "").strip()]
+    assert expected in rows, "template model must carry the copied name and full condition"
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_role_template_1038_same_project_exact_text_retry_and_edit():
+    source_name, target_name = "E2EИсточник1038", "E2ETemplateTarget1038"
+    source, target = _seed_role(source_name), _seed_role(target_name)
+    name = "ДляОбъекта(ПолеОбъекта)"
+    condition = ('// Сохранить текст | \"значение\"\n' * 420) + "ГДЕ Истина\n// END1038"
+    assert_ok(_write_templates_1038(source, [{"name": name, "condition": condition}]), "seed source template")
+    assert _template_disk_1038(source_name) == {name: condition}
+    source_before = _rights_file_text(source_name)
+
+    entry = {"name": name, "fromRole": "Роль." + source_name}
+    copied = _write_templates_1038(target, [entry])
+    assert_ok(copied, "copy by Russian type token and Cyrillic programmatic Name")
+    assert copied.structured["applied"]["templates"] == 1, copied.structured
+    assert _template_disk_1038(target_name) == {name: condition}  # BEFORE another MCP call
+    _assert_template_model_1038(target, name, condition)
+
+    before = tree_snapshot()
+    path = os.path.join(PROJECT_DIR, *_rights_file(target_name).split("/"))
+    mtime = os.stat(path).st_mtime_ns
+    entry["fromRole"] = source  # Same source addressed with the English type token.
+    retry = _write_templates_1038(target, [entry])
+    assert_ok(retry, "identical add is a successful no-op")
+    assert retry.structured["applied"]["templates"] == 1, retry.structured
+    assert retry.structured["persisted"] is False, retry.structured
+    assert os.stat(path).st_mtime_ns == mtime, "identical add must not rewrite Rights.rights"
+    assert_tree_unchanged(before, "identical add changes no disk bytes")
+
+    replacement = "WHERE Ref.Owner = &Owner\n// ExplicitEdit1038"
+    assert_ok(_write_templates_1038(source, [{"op": "edit", "name": name, "condition": replacement}]),
+              "change the source condition")
+    assert _template_disk_1038(source_name) == {name: replacement}
+    assert _template_disk_1038(target_name) == {name: condition}, "copy must not retain a live source reference"
+    entry["op"] = "edit"
+    assert_ok(_write_templates_1038(target, [entry]), "explicit edit replaces the copied condition")
+    assert _template_disk_1038(target_name) == {name: replacement}
+    _assert_template_model_1038(target, name, replacement)
+    assert source_before != _rights_file_text(source_name), "setup must really have edited the source"
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_role_template_1038_cross_project_from_name_into_extension():
+    source_name, target_name = "E2ETemplateBase1038", "E2ETemplateExtension1038"
+    source = _seed_role(source_name)
+    condition = 'WHERE Ref.Code = "Exact|Value"\n// CrossProject1038'
+    assert_ok(_write_templates_1038(source, [{"name": "Original", "condition": condition}]),
+              "seed base-project template")
+    assert _template_disk_1038(source_name) == {"Original": condition}
+    source_before = tree_snapshot()
+    try:
+        target = "Role." + target_name
+        assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": target}), "seed extension role")
+        wait_for_project_ready()
+        result = _write_templates_1038(target, [{"name": "Renamed", "fromRole": source,
+                                               "fromProject": PROJECT, "fromName": "Original"}],
+                                       project=TESTS_PROJECT)
+        assert_ok(result, "copy from base project into extension with a different target name")
+        assert result.structured["applied"]["templates"] == 1, result.structured
+        assert _template_disk_1038(target_name, TESTS_PROJECT_REL) == {"Renamed": condition}
+        _assert_template_model_1038(target, "Renamed", condition, project=TESTS_PROJECT)
+        assert_tree_unchanged(source_before, "cross-project copy never writes to the base project")
+    finally:
+        restore_extension_fixture("#1038 cross-project template copy")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_role_template_1038_missing_sources_refuse_before_any_write():
+    source_name, target_name = "E2ETemplateSourceMissing1038", "E2ETemplateAtomic1038"
+    source, target = _seed_role(source_name), _seed_role(target_name)
+    cases = [
+        ({"fromRole": "Role.E2ENoSource1038"}, "E2ENoSource1038", "get_metadata_objects"),
+        ({"fromRole": source, "fromProject": "E2ENoProject1038"}, "E2ENoProject1038", "list_projects"),
+        ({"fromRole": source, "fromName": "E2ENoTemplate1038"}, "E2ENoTemplate1038", "get_metadata_details"),
+        ({"fromRole": "Catalog.Catalog"}, "Catalog.Catalog", "get_metadata_objects"),
+    ]
+    for fields, bad_value, suggestion in cases:
+        before = tree_snapshot()
+        result = _write_templates_1038(target, [{"name": "Earlier", "condition": "WHERE TRUE"},
+                                               {"name": "Copied", **fields}],
+                                       rights=[{"object": GUARDED_OBJECT, "right": "Read", "value": "set"}])
+        error = assert_error(result, "missing or invalid template source")
+        assert_error_quality(error, names=[bad_value], suggests=[suggestion])
+        assert_tree_unchanged(before, "source resolution refuses before earlier templates or rights commit")
+        assert _template_disk_1038(target_name) == {}
+        details = _details(target)
+        assert all(obj != GUARDED_OBJECT for obj, _right, _value in _matrix_rows(details)), details
+        assert_not_contains(details, "Earlier", "earlier template must not reach the model")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_role_template_1038_conflict_and_payload_validation_are_atomic():
+    source_name, target_name = "E2ETemplateSourceConflict1038", "E2ETemplateConflict1038"
+    source, target = _seed_role(source_name), _seed_role(target_name)
+    assert_ok(_write_templates_1038(source, [{"name": "T", "condition": "WHERE TRUE"}]), "seed source")
+    assert_ok(_write_templates_1038(target, [{"name": "T", "condition": "WHERE FALSE"}]), "seed target")
+    assert _template_disk_1038(target_name) == {"T": "WHERE FALSE"}
+    cases = [
+        ({"name": "T", "fromRole": source}, "T", "edit"),
+        ({"name": "T", "fromRole": source, "condition": "WHERE TRUE"}, "fromRole", "only one"),
+        ({"name": "T"}, "condition", "supply"),
+        ({"name": "T", "condition": "C", "fromProject": PROJECT}, "fromProject", "fromRole"),
+        ({"name": "T", "condition": "C", "fromName": "Other"}, "fromName", "fromRole"),
+        ({"op": "delete", "name": "T", "fromRole": source}, "delete", "omit"),
+    ]
+    for entry, bad_value, suggestion in cases:
+        before = tree_snapshot()
+        result = _write_templates_1038(target, [{"name": "Earlier", "condition": "WHERE TRUE"}, entry],
+                                       rights=[{"object": GUARDED_OBJECT, "right": "Read", "value": "set"}])
+        error = assert_error(result, "conflicting or invalid template payload")
+        assert_error_quality(error, names=[bad_value], suggests=[suggestion])
+        assert_tree_unchanged(before, "template refusal leaves the whole mixed call unchanged")
+        assert _template_disk_1038(target_name) == {"T": "WHERE FALSE"}
+        _assert_template_model_1038(target, "T", "WHERE FALSE")
