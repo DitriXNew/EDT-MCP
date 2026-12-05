@@ -18,7 +18,7 @@ import com.google.gson.Gson;
 public final class StartupCoordinator
 {
     /** How long an agent is told to wait for an EDT that is starting: an estimate of a start, not a bound of it. */
-    private static final int START_RETRY_SECONDS = 15;
+    static final int START_RETRY_SECONDS = 15;
     public static final String STARTING = "EDT is starting. " + AgentTexts.retrySameCallIn(START_RETRY_SECONDS) + " "
         + McpConstants.NOTHING_RAN_RETRY_IS_SAFE;
     /** The one step that helps where EDT is not started for the user: the user opens the workspace in EDT. */

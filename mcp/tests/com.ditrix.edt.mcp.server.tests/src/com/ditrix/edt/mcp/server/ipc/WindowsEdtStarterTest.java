@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -694,5 +695,114 @@ public class WindowsEdtStarterTest
     {
         assertBootstrapAdvice(() -> new ProviderProcess(otherRow() + "\n" + OTHER_COMMAND, 0, true), //$NON-NLS-1$
             "Invalid WMI process listing.", true, StartupCoordinator.UNCERTAIN_START); //$NON-NLS-1$
+    }
+
+    @Test public void uncertainLaunchRetriesTheCoordinatorAndRecoversInTheSameClient() throws Exception
+    {
+        assertBootstrapLaunchRetry(new StartupCoordinator.AdvisedFailure(
+            "Unknown launch outcome. " + StartupCoordinator.UNCERTAIN_START)); //$NON-NLS-1$
+    }
+
+    @Test public void genericLaunchFailureCanRecoverAfterItsInspectionAdvice() throws Exception
+    { assertBootstrapLaunchRetry(new IOException("Provider failed.")); } //$NON-NLS-1$
+
+    @Test public void advisedLaunchRefusalCanRecoverAfterTheRetryDelay() throws Exception
+    {
+        assertBootstrapLaunchRetry(new StartupCoordinator.AdvisedFailure(
+            "Provider refused. " + StartupCoordinator.ASK_TO_OPEN_WORKSPACE)); //$NON-NLS-1$
+    }
+
+    private void assertBootstrapLaunchRetry(IOException failure) throws Exception
+    {
+        var output = new ByteArrayOutputStream();
+        AtomicLong now = new AtomicLong();
+        AtomicInteger listings = new AtomicInteger(), starts = new AtomicInteger();
+        var starter = new StartupCoordinator.Starter() {
+            @Override public Long runningFor() throws IOException
+            {
+                int probe = listings.incrementAndGet();
+                if (probe == 2) { throw new IOException("Listing unavailable."); } //$NON-NLS-1$
+                return probe == 3 ? ProcessHandle.current().pid() : null;
+            }
+            @Override public StartupCoordinator.Started start() throws IOException
+            {
+                if (starts.incrementAndGet() == 1) { throw failure; }
+                return new StartupCoordinator.Started(ProcessHandle.current().pid(),
+                    ProcessHandle.current().info().startInstant().orElseThrow().toString());
+            }
+        };
+        var catalog = JsonParser.parseString("{\"versions\":[\"2025-11-25\"],\"initialize\":{" //$NON-NLS-1$
+            + "\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}}," //$NON-NLS-1$
+            + "\"serverInfo\":{\"name\":\"test\",\"version\":\"1\"}},\"tools\":{\"tools\":[{" //$NON-NLS-1$
+            + "\"name\":\"read\",\"inputSchema\":{\"type\":\"object\"}}]}}").getAsJsonObject(); //$NON-NLS-1$
+        try (var bootstrap = new StdioBootstrap(() -> registry, starter, output, catalog, false, null, now::get))
+        {
+            bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized()); //$NON-NLS-1$
+            assertTrue(bootstrapReply(bootstrap, output, 2).contains(McpConstants.NOTHING_RAN));
+            String cached = bootstrapReply(bootstrap, output, 3);
+            assertTrue(cached, cached.contains(failure.getMessage()));
+            assertTrue(cached, cached.endsWith(McpConstants.NOTHING_RAN));
+            String claim = Files.readString(registry.claimPath());
+            long delay = TimeUnit.SECONDS.toNanos(StartupCoordinator.START_RETRY_SECONDS);
+            now.set(delay - 1);
+            assertEquals(cached, bootstrapReply(bootstrap, output, 4));
+            assertEquals(1, listings.get()); assertEquals(1, starts.get());
+            now.set(delay);
+            // Expiring the failure must re-enter the coordinator; the recent claim still prevents another launch.
+            assertEquals(StartupCoordinator.STARTING, bootstrapReply(bootstrap, output, 5));
+            assertEquals(claim, Files.readString(registry.claimPath()));
+            assertEquals(1, listings.get()); assertEquals(1, starts.get());
+            String expired = "{\"requested\":\"" + Instant.now() //$NON-NLS-1$
+                .minus(EndpointRegistry.CLAIM_WINDOW).minusSeconds(1) + "\"}"; //$NON-NLS-1$
+            EndpointRegistry.atomicWrite(registry.claimPath(), expired);
+            String unknown = bootstrapReply(bootstrap, output, 6);
+            assertWaitAndCheck(unknown);
+            assertTrue(unknown, unknown.contains("Listing unavailable.")); //$NON-NLS-1$
+            assertTrue(unknown, unknown.endsWith(McpConstants.NOTHING_RAN));
+            assertEquals(expired, Files.readString(registry.claimPath()));
+            assertEquals(2, listings.get()); assertEquals(1, starts.get());
+            // Even with an expired claim and no workspace lock, a listed EDT prevents a duplicate start.
+            assertEquals(StartupCoordinator.startingElsewhere(ProcessHandle.current().pid()),
+                bootstrapReply(bootstrap, output, 7));
+            assertEquals(expired, Files.readString(registry.claimPath()));
+            assertEquals(3, listings.get()); assertEquals(1, starts.get());
+            assertEquals(StartupCoordinator.STARTING, bootstrapReply(bootstrap, output, 8));
+            assertEquals(4, listings.get()); assertEquals(2, starts.get());
+            assertEquals(Long.valueOf(ProcessHandle.current().pid()), registry.readStartupClaim().pid());
+            assertEquals(StartupCoordinator.STARTING, bootstrapReply(bootstrap, output, 9));
+            assertEquals(4, listings.get()); assertEquals(2, starts.get());
+        }
+    }
+
+    /** Waits for both the response and its attach worker to finish before the test advances time or the claim. */
+    private static String bootstrapReply(StdioBootstrap bootstrap, ByteArrayOutputStream output, int id)
+        throws Exception
+    {
+        var field = StdioBootstrap.class.getDeclaredField("attaching"); //$NON-NLS-1$
+        field.setAccessible(true);
+        var attaching = (java.util.concurrent.atomic.AtomicBoolean)field.get(bootstrap);
+        bootstrap.accept(TestFrames.call(Integer.toString(id), "read")); //$NON-NLS-1$
+        Poller.waitUntil("the bootstrap response and completed attach", //$NON-NLS-1$
+            () -> !attaching.get() && bootstrapResponse(output, id) != null);
+        return bootstrapResponse(output, id);
+    }
+
+    private static String bootstrapResponse(ByteArrayOutputStream output, int id)
+    {
+        try
+        {
+            var input = new ByteArrayInputStream(output.toByteArray());
+            for (String frame = JsonFrames.read(input); frame != null; frame = JsonFrames.read(input))
+            {
+                var message = JsonParser.parseString(frame).getAsJsonObject();
+                if (!message.has("id") || message.get("id").getAsInt() != id) { continue; } //$NON-NLS-1$ //$NON-NLS-2$
+                var result = message.getAsJsonObject("result"); //$NON-NLS-1$
+                assertTrue(result.get("isError").getAsBoolean()); //$NON-NLS-1$
+                return result.getAsJsonArray("content").get(0).getAsJsonObject() //$NON-NLS-1$
+                    .get("text").getAsString(); //$NON-NLS-1$
+            }
+            return null;
+        }
+        catch (IOException e) { throw new AssertionError(e); }
     }
 }

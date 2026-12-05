@@ -105,6 +105,10 @@ prove that no EDT was created. A launch timeout, unreadable or invalid response,
 or other uncertain failure says EDT may already have started: retry the same call in about 15 seconds, and do
 not start EDT manually until its absence for this workspace has been confirmed. No tool invocation ran.
 The uncertain launch claim is retained; retries during its lease do not launch another EDT.
+The bootstrap retains a launch-failure diagnostic for the advertised 15-second retry interval, then checks
+startup again in the same client. A recent claim still prevents another launch. After an uncertain claim
+expires, startup requires a free workspace lock and a successful process listing with no matching EDT;
+an unknown listing still stops startup. A live endpoint can be attached even during the retry interval.
 Failures never echo provider process rows, launch responses or command lines into client replies or logs. Listing
 rows and launch PIDs use stdout; provider diagnostics use a separately drained stderr. Only fixed diagnostic
 categories and numeric WMI ReturnValue/HRESULT codes are reported. Free-form errors, PowerShell source excerpts
@@ -142,6 +146,10 @@ launch injection separate so a failed listing does not accidentally stand in for
    Expect the uncertain-outcome text: EDT may already have started, retry in about 15 seconds, and confirm
    absence before any manual launch. Verify the claim remains and retries within its lease create no second
    EDT. Let the original EDT finish starting; retry and confirm attachment to that instance.
+   Separately inject an uncertain response without creating EDT. In the same client, retry after 15 seconds:
+   the recent claim must still prevent a launch. After its 180-second lease expires, restore a healthy empty
+   listing and retry; startup must recover without restarting the MCP client. A failed listing or an EDT
+   paused before acquiring its workspace lock must still prevent another launch.
 5. For timeouts and broken pipes, verify that the provider has exited and both output readers have finished
    before cleanup returns when termination succeeds. If termination or drain cannot finish, verify warning
    output and bounded return (at most one extra second for each cleanup wait).
