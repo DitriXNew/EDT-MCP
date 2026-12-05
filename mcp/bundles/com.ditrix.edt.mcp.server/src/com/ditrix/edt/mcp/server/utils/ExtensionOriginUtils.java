@@ -16,6 +16,8 @@ import java.util.function.Supplier;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.IResourceStatus;
+import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 
 import com._1c.g5.v8.dt.core.library.LibraryUtils;
@@ -400,6 +402,12 @@ public final class ExtensionOriginUtils
             // Deliberately broad: parsing, I/O and workspace access each fail differently and EVERY
             // failure must reach the same fail-closed answer. Nothing here is swallowed into a
             // cheerful default - UNREADABLE is what callers treat as "not proven".
+            if (e instanceof CoreException missing
+                && ResourcesPlugin.PI_RESOURCES.equals(missing.getStatus().getPlugin())
+                && missing.getStatus().getCode() == IResourceStatus.RESOURCE_NOT_FOUND)
+            {
+                return DeclaredBase.UNREADABLE; // Deleted on disk before Eclipse refreshed its resource tree.
+            }
             Activator.logError("Error reading project manifest for: " //$NON-NLS-1$
                 + project.getName(), e);
             return DeclaredBase.UNREADABLE;

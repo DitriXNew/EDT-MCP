@@ -1,4 +1,4 @@
-﻿/**
+/**
  * MCP Server for EDT
  * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
  * Licensed under AGPL-3.0-or-later
@@ -10,6 +10,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
 
 import org.eclipse.core.resources.IProject;
@@ -23,6 +24,7 @@ import com._1c.g5.v8.dt.lifecycle.ILifecycleContext;
 import com._1c.g5.v8.dt.lifecycle.IServiceContextLifecycleListener;
 import com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator;
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
+import org.eclipse.core.runtime.jobs.Job;
 import com.ditrix.edt.mcp.server.Activator;
 
 /**
@@ -205,8 +207,17 @@ public final class LifecycleWaiter
         {
             while (true)
             {
+                if (Thread.currentThread().isInterrupted())
+                {
+                    return false;
+                }
+                boolean hasPending = pendingOrUnknown(pending);
+                if (Thread.currentThread().isInterrupted())
+                {
+                    return false;
+                }
                 long now = System.nanoTime();
-                if (pendingOrUnknown(pending))
+                if (hasPending)
                 {
                     quietSince = -1L;
                 }
@@ -259,11 +270,20 @@ public final class LifecycleWaiter
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
             while (true)
             {
-                if (event.getCount() == 0 || probe(alreadyThere, projectName))
+                if (Thread.currentThread().isInterrupted())
+                {
+                    return false;
+                }
+                boolean reached = event.getCount() == 0 || probe(alreadyThere, projectName);
+                if (Thread.currentThread().isInterrupted())
+                {
+                    return false;
+                }
+                if (reached)
                 {
                     return true;
                 }
-                if (abort.getAsBoolean())
+                if (abort.getAsBoolean() || Thread.currentThread().isInterrupted())
                 {
                     return false;
                 }
@@ -282,9 +302,15 @@ public final class LifecycleWaiter
         }
         catch (InterruptedException e)
         {
-            Thread.currentThread().interrupt();
-            Activator.logInfo("Lifecycle wait interrupted for: " + projectName); //$NON-NLS-1$
-            return false;
+            try
+            {
+                Activator.logInfo("Lifecycle wait interrupted for: " + projectName); //$NON-NLS-1$
+                return false;
+            }
+            finally
+            {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -398,10 +424,22 @@ public final class LifecycleWaiter
     {
         private final IServicesOrchestrator orchestrator;
         private final String projectName;
-        private final CountDownLatch stoppedLatch = new CountDownLatch(1);
-        private final CountDownLatch startedLatch = new CountDownLatch(1);
+        /** Replaced by {@link #rearm()}: a wait takes the latch that is current when it begins. */
+        private volatile CountDownLatch stoppedLatch = new CountDownLatch(1);
+        private volatile CountDownLatch startedLatch = new CountDownLatch(1);
+        /** Whether STOPPED was seen since the registration or the last {@link #rearm()}; guarded by this. */
+        private boolean seenStopped;
+        /** Identifies the clean boundary at callback entry; guarded by this. */
+        private long restartEpoch;
         private final IServiceContextLifecycleListener listener;
         private final long registrationTime;
+        private volatile BiConsumer<Job, ServiceState> cleanObserver;
+
+        /** Also deliver source identity to a clean that must distinguish overlapping restart requests. */
+        public void observeClean(BiConsumer<Job, ServiceState> observer)
+        {
+            cleanObserver = observer;
+        }
         /** Every lifecycle event of the project seen since the listener was registered. */
         private final java.util.concurrent.atomic.AtomicLong lifecycleEvents = new java.util.concurrent.atomic.AtomicLong();
         /** Guards {@link #cleanup()} so abandoning a wait cannot double-remove the listener. */
@@ -415,11 +453,14 @@ public final class LifecycleWaiter
             
             this.listener = new IServiceContextLifecycleListener()
             {
-                private volatile boolean seenStopped = false;
-                
                 @Override
                 public void contextStateChanged(ILifecycleContext context, ServiceState state)
                 {
+                    long epoch;
+                    synchronized (ProjectRestartWaiter.this)
+                    {
+                        epoch = restartEpoch;
+                    }
                     if (context instanceof ProjectContext)
                     {
                         ProjectContext projectContext = (ProjectContext) context;
@@ -428,17 +469,8 @@ public final class LifecycleWaiter
                         if (contextProject != null && projectName.equals(contextProject.getName()))
                         {
                             Activator.logInfo("Lifecycle event for " + projectName + ": " + state); //$NON-NLS-1$ //$NON-NLS-2$
-                            lifecycleEvents.incrementAndGet();
-                            
-                            if (state == ServiceState.STOPPED)
-                            {
-                                seenStopped = true;
-                                stoppedLatch.countDown();
-                            }
-                            else if (state == ServiceState.STARTED && seenStopped)
-                            {
-                                startedLatch.countDown();
-                            }
+                            beforeRecordState(state);
+                            recordState(state, epoch);
                         }
                     }
                 }
@@ -449,6 +481,49 @@ public final class LifecycleWaiter
             Activator.logInfo("Lifecycle listener registered for: " + projectName); //$NON-NLS-1$
         }
         
+        /** Test seam after the callback captured its epoch, before it records the event. */
+        void beforeRecordState(ServiceState state)
+        {
+            // Production callbacks proceed directly to the synchronized recording below.
+        }
+
+        private synchronized void recordState(ServiceState state, long epoch)
+        {
+            lifecycleEvents.incrementAndGet();
+            if (cleanObserver != null)
+            {
+                cleanObserver.accept(Job.getJobManager().currentJob(), state);
+            }
+            if (epoch != restartEpoch)
+            {
+                return; // An older callback still counts as an event, but cannot satisfy the new clean's latches.
+            }
+            if (state == ServiceState.STOPPED)
+            {
+                seenStopped = true;
+                stoppedLatch.countDown();
+            }
+            else if (state == ServiceState.STARTED && seenStopped)
+            {
+                startedLatch.countDown();
+            }
+        }
+
+        /**
+         * Forgets every STOPPED and STARTED seen so far: from now on {@link #restartObserved()} and the waits answer
+         * only for a restart that BEGINS after this call. For a caller whose listener was registered before an
+         * earlier operation that can restart the same project (a clean of its base): a restart latched then is no
+         * evidence for the operation that starts now. {@link #lifecycleEvents()} is not reset. Call it before the
+         * operation and before any wait; a wait already running keeps the latch it began with.
+         */
+        public synchronized void rearm()
+        {
+            restartEpoch++;
+            seenStopped = false;
+            stoppedLatch = new CountDownLatch(1);
+            startedLatch = new CountDownLatch(1);
+        }
+
         /**
          * Waits for the project restart to complete.
          * Call this AFTER triggering the operation that causes the restart.
@@ -501,6 +576,24 @@ public final class LifecycleWaiter
         }
 
         /**
+         * Waits for STOPPED then STARTED, or for a caller's fresh state probe to confirm completion.
+         * A missed event must not consume the budget still needed for derived data. The caller must
+         * recheck current state after this wait: a latched event can belong to an earlier restart.
+         * This overload keeps the listener registered until the caller invokes {@link #cleanup()}.
+         *
+         * @param deadlineNanos the caller's absolute deadline
+         * @param failureSignal the observed restart-job failure, or null
+         * @param completed fresh completion predicate, including pending restart requests/jobs
+         * @return whether the restart event or state was observed before the wait ended
+         */
+        public boolean awaitUntil(long deadlineNanos, RestartJobFailureSignal failureSignal,
+            BooleanSupplier completed)
+        {
+            return awaitState(startedLatch, completed, () -> failureSignal != null && failureSignal.hasFailed(),
+                projectName, remainingMs(deadlineNanos), REPROBE_MS);
+        }
+
+        /**
          * How many lifecycle events of the project (any state) were seen since the listener was registered, until
          * {@link #cleanup()}. Two equal readings mean its context neither stopped nor started in between: whatever
          * was observed between them belongs to one generation of the context.
@@ -508,6 +601,12 @@ public final class LifecycleWaiter
         public long lifecycleEvents()
         {
             return lifecycleEvents.get();
+        }
+
+        /** Whether STOPPED followed by STARTED was observed after registration or the last {@link #rearm()}. */
+        public boolean restartObserved()
+        {
+            return startedLatch.getCount() == 0;
         }
 
         private static long remainingMs(long deadlineNanos)
