@@ -31,7 +31,8 @@ Save unsaved model edits first: clean discards them. If an earlier clean is stil
 ## What you get
 JSON: `success`, `projectsCleaned`, `projects`, `dependentsStillBuilding`, and a human-readable `message` on success
 (or `error` on failure). The scope includes the cleaned project and its direct dependents. The targets and started dependents must finish
-derived-data recomputation. After an observed failed job, one bounded recovery pass may restore stopped dependents. A successful healthy clean has `dependentsStillBuilding: []`
+derived-data recomputation. Restart requests, restart jobs and their failures count only for this scope and the
+bases of its projects, read again from the project graph at every decision; another project's restart is ignored. After an observed failed job, one bounded recovery pass may restore stopped dependents. A successful healthy clean has `dependentsStillBuilding: []`
 and reports `Clean and revalidation completed.`
 
 One subtlety about the restart wait: STOPPED/STARTED listeners are registered before CLEAN_BUILD.
@@ -39,20 +40,25 @@ Each wait outcome is retained, but the final verdict uses fresh context-start an
 Completion requires a 2-second quiet window covering EDT's restart-request debounce. Missed events can still
 succeed with fresh started/idle observations, unless a restart job failed: then an observed STOPPED -> STARTED
 transition is required. An old STARTED context plus COMPUTED derived data cannot erase a failed restart.
+Every observation is tied to the context generation the listener counts: a project without a listener is never
+confirmed, and `COMPUTED` counts only if the context did not change between the wait and the final snapshot.
 
 A clean build that times out fails and requests cancellation; EDT may continue working. If it was still queued
 and never started, the error says that nothing was cleaned. Earlier projects may already have been cleaned.
 
 ## Incomplete restart and derived data
 Once all CLEAN_BUILD calls return, every verification error retains `cleanBuildCompleted:true`, `projectsCleaned`
-and `projects`, including unexpected platform exceptions. Any unconfirmed target or dependent produces `success:false`,
+and `projects`, including unexpected platform exceptions, plus every fact below that was already established
+(for example `recovered` and `restartFailure` when derived data fails after a recovery). Any unconfirmed target or dependent produces `success:false`,
 `phase:lifecycleRestart`, `cleanBuildCompleted:true`, and `mutationOutcomeUnknown:true`. This does not claim a committed metadata transaction, cancelled restart, or unchanged model.
 
 - `notRestarted`: projects whose restart is unconfirmed (including pending or unobservable states).
 - `restartStates`: each incomplete project with `contextStarted` and `restartPending` booleans, or `unknown`.
-- `lifecycleWaits`: each restart wait's boolean result, or `unavailable` if no listener could be registered.
+- `lifecycleWaits`: each restart wait's boolean result, or `unavailable` if no listener could be registered
+  (such a project stays unconfirmed).
 - `restartJobsFinished`: the outcome of the request/job wait, separate from the final state snapshot.
-- `restartFailure`: platform status/exception messages, when a failed job was actually observed.
+- `restartFailure`: platform status/exception messages, when a failed restart job of this scope was actually
+  observed. Also present on success when every context was confirmed restarted afterwards.
 
 The restart-request queue is queried before jobs, including old and newly registered project identities.
 Lifecycle changes during a snapshot make it unknown. Public lifecycle APIs do not expose a storage phase or
@@ -71,7 +77,8 @@ recovery pass for stopped, open, existing dependents. It never recovery-starts t
 the remaining call budget, capped by `timeout`; it does not start another CLEAN_IMPORT over an active EDT job.
 A process-wide lock serializes recovery calls and stays held while a timed-out platform start still runs.
 Before each candidate start, admission rechecks existence/open/started state and queue-before-jobs ownership
-across the whole scope: targets, dependents and their bases. Recovery must also finish a quiet window.
+across the whole scope: targets, dependents and their bases as they are at that moment (a base that changed
+during CLEAN_BUILD included). Recovery must also finish a quiet window.
 
 EDT can schedule a restart after admission; no global platform lock is held. Final snapshots and DD must confirm
 completion. `recovered` names candidates observed started afterwards, including late EDT starts. Unconfirmed
