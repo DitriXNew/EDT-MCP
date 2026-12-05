@@ -1817,8 +1817,8 @@ public final class BackgroundJobs implements AutoCloseable
 
         synchronized long completedAtMs()
         {
-            // A terminal worker outcome is pollable, but the record cannot be evicted while an
-            // abandoned destructive handler still owns it and may mutate owner state.
+            // Terminal publication precedes the worker's slot-release finally. Keep its record
+            // until that handshake and any abandoned destructive handler have both finished.
             return isClaimed() ? 0L : completedAtMs;
         }
 
@@ -1835,7 +1835,7 @@ public final class BackgroundJobs implements AutoCloseable
 
         private boolean isClaimed()
         {
-            return status == Status.RUNNING || cancellationHandlerInFlight
+            return !slotReleased || status == Status.RUNNING || cancellationHandlerInFlight
                 || terminalOutcomeDeferred;
         }
     }

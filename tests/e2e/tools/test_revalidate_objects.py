@@ -263,7 +263,7 @@ def test_invalid_wait_seconds_refused_without_work():
     assert_no_diff("invalid waits cannot refresh or validate")
 
 
-def _fresh_marker_round_trip(objects, probe):
+def _fresh_marker_attempt(objects, probe):
     wait_for_project_ready()
     before = call("get_project_errors", {"projectName": PROJECT, "objects": ["CommonModule.OK"]})
     assert_ok(before, "baseline marker read")
@@ -271,14 +271,15 @@ def _fresh_marker_round_trip(objects, probe):
     path = "CommonModules/OK/Module.bsl"
     source = read_disk("src/" + path)
     assert_not_contains(source, probe, "fixture does not already contain the probe")
-    addition = "\nProcedure E2eRevalidateProbe1080() Export\n    " + probe + "();\nEndProcedure\n"
+    addition = "\nProcedure " + probe + "Probe() Export\n    " + probe + "();\nEndProcedure\n"
     with open(os.path.join(PROJECT_DIR, "src", path), "w", encoding="utf-8", newline="") as module:
         module.write(source + addition)
     assert_diff_contains(probe + "();", "controlled external source edit reached disk")
     args = {"projectName": PROJECT, "waitSeconds": 0}
     if objects is not None:
         args["objects"] = objects
-    terminal = _complete(call("revalidate_objects", args))
+    result = call("revalidate_objects", args)
+    terminal = _complete(result)
     assert_contains(terminal, "mode: " + ("full" if objects is None else "objects"), "requested scope")
     if objects is not None:
         assert_contains(terminal, "objectsFound: 1", "target object was resolved")
@@ -287,6 +288,25 @@ def _fresh_marker_round_trip(objects, probe):
     assert_ok(after, "fresh markers after terminal revalidation")
     assert_contains(after.text, probe, "undefined procedure marker proves revalidation picked up the external edit")
     assert_diff_contains(probe + "();", "revalidation must preserve the external source edit")
+    # _complete validates running + jobId and always polls that identity when it is present.
+    return any(line.startswith("jobId: ") for line in result.text.splitlines())
+
+
+def _fresh_marker_round_trip(objects, probe):
+    """Require an observed pending response; inline-only runs do not prove the round-trip."""
+    mode = "full" if objects is None else "objects"
+    attempts = 5
+    for attempt in range(1, attempts + 1):
+        # Each external edit invalidates the fixture again; a warm no-op cannot reuse an old marker.
+        pending = _fresh_marker_attempt(objects, probe + "Attempt" + str(attempt))
+        observed = "pending -> get_job_status -> done" if pending else "inline (retry required)"
+        print("revalidate_objects round-trip: mode=%s attempt=%d/%d observed=%s" % (
+            mode, attempt, attempts, observed))
+        if pending:
+            return
+    raise AssertionError(
+        "revalidate_objects mode=%s completed inline on all %d fresh-marker attempts; "
+        "no pending status: running/jobId round-trip through get_job_status was observed" % (mode, attempts))
 
 
 @e2e_test(tool="revalidate_objects", kind="write-metadata")

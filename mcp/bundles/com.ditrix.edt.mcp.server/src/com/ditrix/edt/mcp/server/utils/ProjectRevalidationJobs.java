@@ -35,7 +35,7 @@ public final class ProjectRevalidationJobs
     {
         running.values().removeIf(id -> {
             JobSnapshot job = jobs.get(id);
-            return job == null || (job.getStatus() != BackgroundJobs.Status.RUNNING && !job.isClaimed());
+            return job == null || !job.isClaimed();
         });
         String existing = running.get(projectName);
         if (existing != null)
