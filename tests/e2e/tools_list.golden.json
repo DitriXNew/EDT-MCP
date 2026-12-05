@@ -1387,6 +1387,10 @@
           "description": "Extension only; default true. false maps newly adopted objects by name.",
           "type": "boolean"
         },
+        "location": {
+          "description": "Absolute project folder. Default: <workspace>/<projectName>.",
+          "type": "string"
+        },
         "name": {
           "type": "string"
         },
@@ -1473,6 +1477,9 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "path": {
+          "type": "string"
         },
         "prefix": {
           "type": "string"
@@ -4161,6 +4168,10 @@
         "importPath": {
           "type": "string"
         },
+        "location": {
+          "description": "Absolute project folder. Default: <workspace>/<projectName>. Its last folder is the project name.",
+          "type": "string"
+        },
         "platformVersion": {
           "type": "string"
         },
@@ -4218,6 +4229,10 @@
           "type": "string"
         },
         "filePath": {
+          "type": "string"
+        },
+        "location": {
+          "description": "Absolute project folder. Default: <workspace>/<projectName>. Its last folder is the project name.",
           "type": "string"
         },
         "platformVersion": {
