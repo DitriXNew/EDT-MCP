@@ -31,6 +31,15 @@ public final class AgentTexts
     }
 
     /**
+     * @param seconds the wait before checking whether EDT is already running
+     * @return {@link McpConstants#EDT_STARTUP_UNCERTAIN} of it
+     */
+    public static String uncertainEdtStartup(long seconds)
+    {
+        return String.format(Locale.ROOT, McpConstants.EDT_STARTUP_UNCERTAIN, seconds);
+    }
+
+    /**
      * @param what what the user is asked to do: a clause without its capital and its final period
      * @return {@link McpConstants#ASK_USER_THEN_RETRY} of it
      */
