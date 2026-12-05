@@ -182,7 +182,7 @@ public final class ToolParameterSettings // NOSONAR intentional singleton (Eclip
                     + "instead of holding the call open. The default clears the worst measured " //$NON-NLS-1$
                     + "legitimate wait (301s); lowering it risks reporting a rename as failed " //$NON-NLS-1$
                     + "while EDT still applies it", //$NON-NLS-1$
-                420, 60, MetadataCascadeBudget.MAX_TIMEOUT_SECONDS)));
+                MetadataCascadeBudget.DEFAULT_RENAME_TIMEOUT_SECONDS, 60, MetadataCascadeBudget.MAX_TIMEOUT_SECONDS)));
 
         map.put("write_module_source", Collections.singletonList( //$NON-NLS-1$
             new ParameterDef("rejectOnNewMarkers", "Reject on new markers", //$NON-NLS-1$ //$NON-NLS-2$

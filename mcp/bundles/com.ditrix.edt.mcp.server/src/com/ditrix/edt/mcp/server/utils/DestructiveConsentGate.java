@@ -532,7 +532,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
     private ConsentDecision promptForConsent(String toolName, ConsentPreview preview, Display display,
         Shell shell)
     {
-        int waitSeconds = promptWaitSeconds();
+        int waitSeconds = ConsentOperationBudget.promptWaitSeconds(toolName, promptWaitSeconds());
         if (Display.getCurrent() != null)
         {
             return finishPrompt(promptOnUiThread(toolName, preview, display, shell, waitSeconds), waitSeconds);

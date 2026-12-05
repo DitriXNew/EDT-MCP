@@ -71,6 +71,12 @@ response margins. While the dialog is open, `edt_dialog` lists it with `answerab
 and other tool responses carry a notice that only the user can answer it; once its wait is over it
 leaves both at once, even before EDT has closed it on screen.
 
+For `delete_metadata`, `rename_metadata_object` and `infobase_extensions`, the prompt is capped at
+55 seconds, including when a longer preference was saved. These tools reserve a separate 60-second
+consent allowance (including the shell probe) in their outer operation job, so answering the dialog
+does not consume the selected operation timeout. Headless calls never prompt. Windowed delete uses
+one export wait; headless delete reserves two instead of consent.
+
 ## Vendor support
 
 A configuration taken on vendor support can lock objects (its support rule does not allow

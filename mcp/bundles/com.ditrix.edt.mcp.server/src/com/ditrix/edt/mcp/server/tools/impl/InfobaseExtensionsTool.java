@@ -11,6 +11,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -18,6 +20,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.BranchInfobaseBinding;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DesignerExtensionBackend;
@@ -36,7 +39,16 @@ import com.e1c.g5.dt.applications.IApplication;
 /** Lists and manages compiled extensions directly in an application's infobase. */
 public class InfobaseExtensionsTool implements IMcpTool
 {
+    /** Two application lookup windows precede the operation, whose job also reserves consent. */
+    static final int MAX_TIMEOUT_SECONDS = McpServer.MAX_TOOL_WAIT_SECONDS
+        - (int)((2 * ApplicationSupport.LOOKUP_TIMEOUT_MS + ConsentOperationBudget.CONSENT_WAIT_MS) / 1000L);
+
     public static final String NAME = "infobase_extensions";
+
+    static long operationWaitMs(int timeoutSeconds, boolean confirm, HostKind host)
+    {
+        return ConsentOperationBudget.totalWaitMs(timeoutSeconds * 1000L, confirm, host);
+    }
 
     @Override
     public String getName()
@@ -67,7 +79,8 @@ public class InfobaseExtensionsTool implements IMcpTool
             .stringProperty("expectedVersion", "Optional exact read-back version; update verification requires a value different from the installed version unless only a runtime flag changed and no new version is claimed.")
             .booleanProperty("confirm", "Default false previews; true requests consent and executes the write.")
             .stringProperty("expectedHash", "Required with confirm=true: contentHash from the preview; changed inputs require a fresh preview.")
-            .integerProperty("timeoutSeconds", "Operation deadline, 10..600; default 120. A timeout does not imply rollback.")
+            .integerProperty("timeoutSeconds", "Operation deadline, 10.." + MAX_TIMEOUT_SECONDS //$NON-NLS-1$ //$NON-NLS-2$
+                + "; default 120; consent has a separate allowance. A timeout does not imply rollback.") //$NON-NLS-1$
             .build();
     }
 
@@ -154,11 +167,12 @@ public class InfobaseExtensionsTool implements IMcpTool
             int timeout;
             try
             {
-                timeout = JsonUtils.extractStrictInt(params, "timeoutSeconds", 120, 10, 600);
+                timeout = JsonUtils.extractStrictInt(params, "timeoutSeconds", 120, 10, MAX_TIMEOUT_SECONDS); //$NON-NLS-1$
             }
             catch (IllegalArgumentException e)
             {
-                return ToolResult.error("timeoutSeconds must be an integer from 10 to 600; correct it and retry.").toJson();
+                return ToolResult.error("timeoutSeconds must be an integer from 10 to " + MAX_TIMEOUT_SECONDS //$NON-NLS-1$
+                    + "; correct it and retry.").toJson(); //$NON-NLS-1$
             }
             ApplicationSupport.ManagerResult resolved = ApplicationSupport.resolveManager(projectName);
             if (resolved.errorJson() != null)
@@ -182,7 +196,7 @@ public class InfobaseExtensionsTool implements IMcpTool
             AtomicBoolean mutationEntered = new AtomicBoolean();
             AtomicBoolean sessionsChecked = new AtomicBoolean();
             BoundedJob.Result bounded = BoundedJob.run("Infobase extensions: " + applicationId,
-                timeout * 1000L, monitor -> {
+                operationWaitMs(timeout, request.confirm(), HostKind.current()), monitor -> {
                     InfobaseAuthDialogSuppressor.markActivityStart();
                     try
                     {

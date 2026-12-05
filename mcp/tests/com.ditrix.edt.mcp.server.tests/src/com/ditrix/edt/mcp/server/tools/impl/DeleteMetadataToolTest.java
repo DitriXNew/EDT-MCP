@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
+import com.ditrix.edt.mcp.server.HostKind;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 
@@ -1364,6 +1365,52 @@ public class DeleteMetadataToolTest
 
         assertEquals("an ALLOWED delete runs the write exactly once", 1, write.calls); //$NON-NLS-1$
         assertEquals("{\"written\":true}", result); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testSlowConsentLeavesTheMeasuredCascadeInsideTheOuterBound() throws Exception
+    {
+        // Scale seconds to 10ms: 30s consent + 301s cascade exceeded the former 330s outer bound.
+        DeleteMetadataTool tool = new DeleteMetadataTool((name, preview) -> {
+            pauseScaledSeconds(30);
+            return DestructiveConsentGate.ConsentDecision.ALLOW;
+        });
+        String previous = System.getProperty("eclipse.application"); //$NON-NLS-1$
+        try
+        {
+            System.setProperty("eclipse.application", "windowed-test"); //$NON-NLS-1$ //$NON-NLS-2$
+            Map<String, String> params = Map.of("confirm", "true", "timeout", "330"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            long boundMs = tool.uiThreadBoundMs(params);
+            assertEquals(390_000L, boundMs);
+            var result = BoundedJob.run("slow consent and cascade", boundMs / 100, //$NON-NLS-1$
+                monitor -> tool.deleteWithConsent(anyPreview(), () -> {
+                    pauseScaledSeconds(301);
+                    return "done"; //$NON-NLS-1$
+                }));
+            assertEquals(BoundedJob.Outcome.COMPLETED, result.getOutcome());
+            assertNull(result.getFailure());
+            assertEquals(330_000L, tool.uiThreadBoundMs(Map.of("timeout", "330"))); //$NON-NLS-1$ //$NON-NLS-2$
+            System.setProperty("eclipse.application", HostKind.APPLICATION_ID); //$NON-NLS-1$
+            assertEquals(330_000L, tool.uiThreadBoundMs(params));
+        }
+        finally
+        {
+            if (previous == null) System.clearProperty("eclipse.application"); //$NON-NLS-1$
+            else System.setProperty("eclipse.application", previous); //$NON-NLS-1$
+        }
+    }
+
+    private static void pauseScaledSeconds(int seconds)
+    {
+        try
+        {
+            Thread.sleep(seconds * 10L);
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     private static DeleteMetadataTool toolAnswering(DestructiveConsentGate.ConsentDecision decision)

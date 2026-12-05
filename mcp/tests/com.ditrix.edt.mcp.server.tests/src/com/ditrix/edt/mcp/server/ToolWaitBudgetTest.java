@@ -23,7 +23,9 @@ import com.ditrix.edt.mcp.server.tools.impl.StepTool;
 import com.ditrix.edt.mcp.server.tools.impl.WaitForBreakTool;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
+import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
+import com.ditrix.edt.mcp.server.tools.base.WriteExportBarrier;
 import com.google.gson.JsonParser;
 
 /** Guards explicit waits against the transport deadline, including a full admission wait. */
@@ -53,8 +55,9 @@ public class ToolWaitBudgetTest
     public void cascadeFitsAfterSeparatePreflightWithThirtySecondsToFinish()
     {
         long totalMs = McpServer.TOOL_QUEUE_WAIT_MS + MetadataCascadeBudget.PREFLIGHT_TIMEOUT_MS
-            + MetadataCascadeBudget.MAX_TIMEOUT_SECONDS * 1000L;
-        assertTrue(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS >= 420);
+            + ConsentOperationBudget.totalWaitMs(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS * 1000L,
+                true, HostKind.WINDOWED);
+        assertTrue(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS > 301);
         assertTrue(totalMs + 30_000L <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
     }
 
@@ -66,6 +69,28 @@ public class ToolWaitBudgetTest
             + MetadataCascadeBudget.DELETE_EXPORT_TIMEOUT_MS;
         assertTrue(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS > 301);
         assertTrue(totalMs + 30_000L <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
+    }
+
+    @Test
+    public void windowedDeleteFitsWithConsentAndItsSingleExportWait()
+    {
+        long totalMs = McpServer.TOOL_QUEUE_WAIT_MS + MetadataCascadeBudget.PREFLIGHT_TIMEOUT_MS
+            + ConsentOperationBudget.totalWaitMs(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS * 1000L,
+                true, HostKind.WINDOWED) + WriteExportBarrier.DEADLINE_MS;
+        assertTrue(totalMs + 30_000L <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
+    }
+
+    @Test
+    public void legacyConsentPreferenceCannotConsumeTheOperationBudget()
+    {
+        for (String tool : new String[] {"delete_metadata", "rename_metadata_object", "infobase_extensions"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            assertEquals(45, ConsentOperationBudget.promptWaitSeconds(tool, 45));
+            assertEquals(55, ConsentOperationBudget.promptWaitSeconds(tool, 415));
+            assertTrue(ConsentOperationBudget.promptWaitSeconds(tool, 415) * 1000L
+                + DestructiveConsentGate.SHELL_PROBE_TIMEOUT_MS <= ConsentOperationBudget.CONSENT_WAIT_MS);
+        }
+        assertEquals(415, ConsentOperationBudget.promptWaitSeconds("delete_project", 415)); //$NON-NLS-1$
     }
 
     @Test

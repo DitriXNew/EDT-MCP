@@ -101,6 +101,7 @@ import com.ditrix.edt.mcp.server.utils.BmObjectAddress;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
+import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.FormAttributeDeletion;
@@ -548,7 +549,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 + DEFAULT_DELETE_TIMEOUT_SECONDS + ", clamped to " + MIN_DELETE_TIMEOUT_SECONDS //$NON-NLS-1$
                 + ".." + MAX_DELETE_TIMEOUT_SECONDS + "). On expiry the call fails, but EDT may " //$NON-NLS-1$ //$NON-NLS-2$
                 + "still finish a confirm=true delete, so verify the model before retrying. Does " //$NON-NLS-1$
-                + "not cover the pre-flight cascade settle (a separate 60s bound).") //$NON-NLS-1$
+                + "not cover the pre-flight cascade settle (a separate 60s bound) or consent " //$NON-NLS-1$
+                + "(up to 55s for the prompt, plus its probe).") //$NON-NLS-1$
             .build();
         JsonObject object = JsonParser.parseString(schema).getAsJsonObject();
         JsonObject operations = object.getAsJsonObject("properties").getAsJsonObject(MetadataDeleteBatch.OPERATIONS);
@@ -594,7 +596,9 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         {
             return 0L;
         }
-        return resolveDeleteTimeoutMs(params);
+        return ConsentOperationBudget.totalWaitMs(resolveDeleteTimeoutMs(params),
+            JsonUtils.extractBooleanArgument(params, "confirm", false), //$NON-NLS-1$
+            com.ditrix.edt.mcp.server.HostKind.current());
     }
 
     /** A preview cannot mutate, even when its non-preemptible UI work remains in flight. */

@@ -49,6 +49,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.Runnables;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
@@ -104,18 +105,17 @@ public class RenameMetadataObjectTool implements IMcpTool
     static final String KEY_TIMEOUT = "timeout"; //$NON-NLS-1$
 
     /**
-     * Default bound on the cascade (7 minutes).
+     * Default bound on the cascade, excluding the separate consent allowance.
      * <p>
      * Sized ABOVE the worst LEGITIMATE case rather than above the healthy one, because a bound that
      * expires on a rename which would have succeeded is the dangerous direction: the work is not
      * stopped by the deadline, so we would report failure and the rename would land anyway. The
      * measured pathological-but-completing case is #320's 301 SECONDS - EDT waiting out its own
      * five-minute derived-data timeout from inside the refactoring's batch session - against 6-8
-     * seconds for a healthy rename in the same run. 420s clears that by two minutes while staying
-     * well inside the 600s per-call budget the e2e matrix uses, so a genuinely wedged rename
-     * (issue #365) answers the client instead of being killed by it.
+     * seconds for a healthy rename in the same run. The shared budget clears that case while
+     * reserving preflight, consent and transport margins, so a wedged rename answers the client.
      */
-    static final int DEFAULT_RENAME_TIMEOUT_SECONDS = 420;
+    static final int DEFAULT_RENAME_TIMEOUT_SECONDS = MetadataCascadeBudget.DEFAULT_RENAME_TIMEOUT_SECONDS;
 
     /**
      * Smallest accepted cascade bound, in seconds. Deliberately far above {@code clean_project}'s
@@ -467,7 +467,8 @@ public class RenameMetadataObjectTool implements IMcpTool
                 + "waitSeconds bounds the preview call. A preview timeout produces a FAILED job " //$NON-NLS-1$
                 + "naming the stage. Confirm stays synchronous and EDT may still finish the rename " //$NON-NLS-1$
                 + "after its timeout; verify the model. The pre-flight index drain has a separate " //$NON-NLS-1$
-                + "60s bound inside the preview job or before confirm.") //$NON-NLS-1$
+                + "60s bound inside the preview job or before confirm; confirm reserves consent " //$NON-NLS-1$
+                + "separately (prompt capped at 55s, plus its probe).") //$NON-NLS-1$
             .build();
     }
 
@@ -648,7 +649,8 @@ public class RenameMetadataObjectTool implements IMcpTool
         }
         try
         {
-            String result = runRenameBounded(objectFqn, newName, true, timeoutMs, action);
+            String result = runRenameBounded(objectFqn, newName, true,
+                confirmWaitMs(timeoutMs, HostKind.current()), action);
             return appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers);
         }
         finally
@@ -1244,13 +1246,13 @@ public class RenameMetadataObjectTool implements IMcpTool
         }
     }
 
-    /**
-     * Resolves the cascade bound for this call: the explicit {@code timeout} argument when given,
-     * else the configured per-tool default, clamped to the accepted range.
-     *
-     * @param params the raw tool arguments
-     * @return the bound in milliseconds
-     */
+    /** Confirm's outer job reserves consent in addition to the selected cascade timeout. */
+    static long confirmWaitMs(long operationMs, HostKind host)
+    {
+        return ConsentOperationBudget.totalWaitMs(operationMs, true, host);
+    }
+
+    /** Resolve the explicit or configured cascade timeout, clamped to the supported range. */
     static long resolveRenameTimeoutMs(Map<String, String> params)
     {
         int configuredDefault = ToolParameterSettings.getInstance()

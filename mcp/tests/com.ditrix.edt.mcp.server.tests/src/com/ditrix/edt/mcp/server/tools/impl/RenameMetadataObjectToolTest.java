@@ -29,6 +29,7 @@ import org.eclipse.ltk.core.refactoring.NullChange;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.HostKind;
 import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings.ParameterDef;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService;
@@ -53,6 +54,14 @@ import com.ditrix.edt.mcp.server.tools.rename.RenameProgress;
  */
 public class RenameMetadataObjectToolTest
 {
+    @Test
+    public void consentAndCascadeHaveSeparateBudgetsOnConfirm()
+    {
+        assertEquals(390_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(Map.of()));
+        assertEquals(450_000L, RenameMetadataObjectTool.confirmWaitMs(390_000L, HostKind.WINDOWED));
+        assertEquals(390_000L, RenameMetadataObjectTool.confirmWaitMs(390_000L, HostKind.HEADLESS));
+        assertTrue(30_000L + 301_000L < RenameMetadataObjectTool.confirmWaitMs(330_000L, HostKind.WINDOWED));
+    }
     @Test public void undrainedRenameReportsExportStateRatherThanStaleBytes()
     {
         for (String name : new String[] {"EnglishName", "Код"})
@@ -645,9 +654,9 @@ public class RenameMetadataObjectToolTest
     public void testWireTimeoutIsTheOneThatBoundsTheRename()
     {
         Map<String, String> params = new HashMap<>();
-        params.put(RenameMetadataObjectTool.KEY_TIMEOUT, "450"); //$NON-NLS-1$
+        params.put(RenameMetadataObjectTool.KEY_TIMEOUT, "390"); //$NON-NLS-1$
         assertEquals("an explicit timeout must be the bound that is used", //$NON-NLS-1$
-            450_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
+            390_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
 
         assertEquals("no argument falls back to the configured default", //$NON-NLS-1$
             RenameMetadataObjectTool.DEFAULT_RENAME_TIMEOUT_SECONDS * 1000L,
@@ -661,10 +670,10 @@ public class RenameMetadataObjectToolTest
     @Test
     public void testLegacyHourTimeoutIsClampedToTransportSafeBudget()
     {
-        assertEquals(450, RenameMetadataObjectTool.clampTimeoutSeconds(3600));
+        assertEquals(390, RenameMetadataObjectTool.clampTimeoutSeconds(3600));
         Map<String, String> params = new HashMap<>();
         params.put("timeout", "3600"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(450_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
+        assertEquals(390_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
     }
 
     @Test

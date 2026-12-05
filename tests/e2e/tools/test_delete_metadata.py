@@ -322,6 +322,7 @@ def test_preview_accepts_explicit_timeout_and_clamps_out_of_range_value():
     assert_contains(g.text, "Timeout, and what the model is left in",
                     "the guide must document what a timed-out delete leaves the model in")
     assert_contains(g.text, "clamped to 60..330", "publish the transport-safe clamp range")
+    assert_contains(g.text, "prompt capped at 55s", "publish consent's separate allowance")
     assert_contains(g.text, "`timeout`",
                     "the guide's parameter list must name the timeout parameter")
 
