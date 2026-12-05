@@ -48,6 +48,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
+import com.ditrix.edt.mcp.server.utils.BslCallPreparation;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver.Match;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
@@ -519,6 +520,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             diag, expired, ctx.unreadable);
         CallerSearch search = new CallerSearch(new BslCallTargetResolver.Target(
             root.methodUri, root.methodName, root.modulePath, root.exported), limit, expired);
+        search.preparation = ctx.preparation;
         List<CallerInfo> callers = new ArrayList<>();
         search.cutShort = scan.cutShort;
         scanSingleHopCandidates(ctx, scan.files, search, callers, diag);
@@ -543,33 +545,71 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 break;
             }
             List<IFile> chunk = candidates.subList(from, Math.min(from + UI_CHUNK_SIZE, candidates.size()));
-            ctx.readExecutor.accept(() -> {
-                for (IFile file : chunk)
+            List<IFile> deferred = new ArrayList<>();
+            Map<IFile, CandidateCallers> results = new HashMap<>();
+            ctx.readExecutor.accept(() -> matchSingleHopChunk(ctx, chunk, search, callers, diag, results, deferred));
+            if (!search.cutShort && !deferred.isEmpty())
+            {
+                ctx.preparation.preparePending(ctx.project, search.expired);
+                ctx.readExecutor.accept(() -> matchSingleHopChunk(ctx, deferred, search, callers, diag, results, null));
+            }
+            // Preserve source order and the row limit even when an earlier file needed preparation.
+            for (IFile file : chunk)
+            {
+                CandidateCallers result = results.get(file);
+                if (result == null)
                 {
-                    if (search.expired.getAsBoolean())
-                    {
-                        search.cutShort = true;
-                        break;
-                    }
-                    String path = file.getProjectRelativePath().removeFirstSegments(1).toString();
-                    Module module = loadCandidate(ctx, path, diag);
-                    if (module != null)
-                    {
-                        search.totalReferences += scanCandidateInvocations(module, search,
-                            path.equalsIgnoreCase(search.target.modulePath()), path, callers);
-                    }
-                    if (search.cutShort)
-                    {
-                        break;
-                    }
+                    continue;
                 }
-            });
+                search.totalReferences += result.total();
+                search.unresolved += result.unresolved();
+                int remaining = Math.max(0, search.limit - callers.size());
+                callers.addAll(result.callers().subList(0, Math.min(remaining, result.callers().size())));
+            }
             if (search.cutShort)
             {
                 break;
             }
         }
     }
+
+    /** Keep module results local until its unresolved calls have had one preparation attempt. */
+    private void matchSingleHopChunk(TransitiveContext ctx, List<IFile> chunk, CallerSearch search,
+        List<CallerInfo> callers, CallGraphTraversal.Diagnostics diag,
+        Map<IFile, CandidateCallers> results, List<IFile> deferred)
+    {
+        for (IFile file : chunk)
+        {
+            if (search.expired.getAsBoolean())
+            {
+                search.cutShort = true;
+                break;
+            }
+            String path = file.getProjectRelativePath().removeFirstSegments(1).toString();
+            Module module = loadCandidate(ctx, path, diag);
+            if (module == null)
+            {
+                continue;
+            }
+            var local = new CallerSearch(search.target, Math.max(0, search.limit - callers.size()), search.expired);
+            local.preparation = ctx.preparation;
+            List<CallerInfo> matches = new ArrayList<>();
+            int count = scanCandidateInvocations(module, local,
+                path.equalsIgnoreCase(search.target.modulePath()), path, matches);
+            results.put(file, new CandidateCallers(count, local.unresolved, List.copyOf(matches)));
+            if (!local.cutShort && deferred != null && ctx.preparation.hasPending(module))
+            {
+                deferred.add(file);
+            }
+            if (local.cutShort)
+            {
+                search.cutShort = true;
+                break;
+            }
+        }
+    }
+
+    private record CandidateCallers(int total, int unresolved, List<CallerInfo> callers) { }
 
     /**
      * Scans a single candidate module for invocations that resolve to the target method, appending a
@@ -587,6 +627,8 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         boolean candidateIsTarget, String relToSrc, List<CallerInfo> callers)
     {
         int matched = 0;
+        var preparation = search.preparation == null ? new BslCallPreparation(callResolver) : search.preparation;
+        var prepared = preparation.preparedCalls(candidateModule);
         for (Iterator<EObject> iter = candidateModule.eAllContents(); iter.hasNext();) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
         {
             if (Thread.currentThread().isInterrupted())
@@ -609,7 +651,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             {
                 continue;
             }
-            var resolved = callResolver.resolve(inv, search.expired);
+            var resolved = prepared.resolve(inv, search.expired);
             if (search.expired.getAsBoolean())
             {
                 search.cutShort = true;
@@ -644,6 +686,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         int unresolved;
         int totalReferences;
         boolean cutShort;
+        BslCallPreparation preparation;
 
         CallerSearch(BslCallTargetResolver.Target target, int limit, BooleanSupplier expired)
         {
@@ -986,7 +1029,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             // Capture the host-aware slice executor only after the root has passed validation.
             var readExecutor = transitiveExecutor(projectName);
             TransitiveContext context =
-                new TransitiveContext(ctx.project(), projectName, root.resourceSet, readExecutor);
+                new TransitiveContext(ctx.project(), projectName, root.resourceSet, readExecutor, callResolver);
             long deadline = transitiveDeadlineNanos(callStartedNanos);
             BooleanSupplier expired = () -> System.nanoTime() - deadline >= 0;
 
@@ -1086,6 +1129,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         final String projectName;
         final ResourceSet resourceSet;
         final java.util.function.Consumer<Runnable> readExecutor;
+        final BslCallPreparation preparation;
 
         /**
          * Paths already counted in each diagnostic category. The walk re-reads and re-scans the
@@ -1105,12 +1149,13 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         final Set<URI> unresolved = new HashSet<>();
 
         TransitiveContext(IProject project, String projectName, ResourceSet resourceSet,
-            java.util.function.Consumer<Runnable> readExecutor)
+            java.util.function.Consumer<Runnable> readExecutor, BslCallTargetResolver resolver)
         {
             this.project = project;
             this.projectName = projectName;
             this.resourceSet = resourceSet;
             this.readExecutor = readExecutor;
+            this.preparation = new BslCallPreparation(resolver);
         }
     }
 
@@ -1245,9 +1290,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 break;
             }
             List<IFile> chunk = candidates.subList(from, Math.min(from + UI_CHUNK_SIZE, candidates.size()));
-            boolean[] chunkCut = { false };
-            ctx.readExecutor.accept(() -> chunkCut[0] = matchChunk(ctx, chunk, byName, found, diag, expired));
-            if (chunkCut[0])
+            if (scanAndPrepareChunk(ctx, chunk, byName, found, diag, expired))
             {
                 cutShort = true;
                 break;
@@ -1390,35 +1433,10 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         return false;
     }
 
-    /**
-     * Folds an identifier to the ONE case-insensitivity relation this tool uses.
-     * <p>
-     * It has to agree with {@link String#equalsIgnoreCase}, which is what
-     * the target resolver compares names with: a hash lookup keyed by a different folding would
-     * never offer the target to that predicate, and the caller would go
-     * missing with nothing to show it had been skipped. {@code equalsIgnoreCase} maps each CODE
-     * POINT through {@code toLowerCase(toUpperCase(cp))}, so folding the same way makes the map and
-     * the predicate agree by construction rather than by coincidence over Latin and Cyrillic.
-     * <p>
-     * No BSL identifier reaches outside the BMP, so this is defensive rather than load-bearing: it
-     * costs nothing and removes the need to argue about where the two relations part company.
-     *
-     * @param name the identifier to fold (must not be {@code null})
-     * @return the folded form, usable as a map key
-     */
+    /** Shared identifier folding for text, target maps and matching/preparation admission. */
     static String foldCase(String name)
     {
-        StringBuilder sb = new StringBuilder(name.length());
-        // By CODE POINT, not by char: folding the halves of a surrogate pair separately leaves a
-        // supplementary letter unfolded, and the map lookup would then miss a target that
-        // equalsIgnoreCase considers equal - losing a caller with nothing to show it was skipped.
-        for (int i = 0; i < name.length();)
-        {
-            int cp = name.codePointAt(i);
-            sb.appendCodePoint(Character.toLowerCase(Character.toUpperCase(cp)));
-            i += Character.charCount(cp);
-        }
-        return sb.toString();
+        return BslCallTargetResolver.foldCase(name);
     }
 
     /**
@@ -1453,7 +1471,8 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      * @return {@code true} when the time budget stopped this chunk before it was finished
      */
     private boolean matchChunk(TransitiveContext ctx, List<IFile> chunk, Map<String, List<Target>> byName,
-        Map<String, Discovered> found, CallGraphTraversal.Diagnostics diag, BooleanSupplier expired)
+        Map<String, Discovered> found, CallGraphTraversal.Diagnostics diag, BooleanSupplier expired,
+        List<IFile> deferred)
     {
         for (IFile file : chunk)
         {
@@ -1470,12 +1489,46 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             {
                 continue;
             }
-            if (scanForTargets(candidateModule, relToSrc, byName, found, diag, ctx.unresolved, expired))
+            Map<String, Discovered> matches = new LinkedHashMap<>();
+            Set<URI> gaps = new HashSet<>();
+            boolean cut = scanForTargets(candidateModule, relToSrc, byName, matches,
+                new CallGraphTraversal.Diagnostics(), gaps, expired, ctx.preparation);
+            if (!cut && deferred != null && ctx.preparation.hasPending(candidateModule))
+            {
+                deferred.add(file);
+            }
+            else
+            {
+                found.putAll(matches);
+                for (URI gap : gaps)
+                {
+                    if (ctx.unresolved.add(gap))
+                    {
+                        diag.addUnresolvedCall();
+                    }
+                }
+            }
+            if (cut)
             {
                 return true;
             }
         }
         return false;
+    }
+
+    /** Match once under the host boundary, then prepare and revisit only unresolved modules. */
+    private boolean scanAndPrepareChunk(TransitiveContext ctx, List<IFile> chunk, Map<String, List<Target>> byName,
+        Map<String, Discovered> found, CallGraphTraversal.Diagnostics diag, BooleanSupplier expired)
+    {
+        List<IFile> deferred = new ArrayList<>();
+        boolean[] cut = { false };
+        ctx.readExecutor.accept(() -> cut[0] = matchChunk(ctx, chunk, byName, found, diag, expired, deferred));
+        if (!cut[0] && !deferred.isEmpty())
+        {
+            ctx.preparation.preparePending(ctx.project, expired);
+            ctx.readExecutor.accept(() -> cut[0] = matchChunk(ctx, deferred, byName, found, diag, expired, null));
+        }
+        return cut[0];
     }
 
     /**
@@ -1554,10 +1607,20 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      */
     private boolean scanForTargets(Module candidateModule, String relToSrc,
         Map<String, List<Target>> byName, Map<String, Discovered> found,
-        CallGraphTraversal.Diagnostics diag, Set<URI> unresolved, BooleanSupplier expired)
+        CallGraphTraversal.Diagnostics diag, Set<URI> unresolved, BooleanSupplier expired,
+        BslCallPreparation preparation)
     {
+        var prepared = preparation.preparedCalls(candidateModule);
         for (Iterator<EObject> iter = candidateModule.eAllContents(); iter.hasNext();)
         {
+            if (Thread.currentThread().isInterrupted())
+            {
+                throw new org.eclipse.core.runtime.OperationCanceledException();
+            }
+            if (expired.getAsBoolean())
+            {
+                return true;
+            }
             EObject obj = iter.next();
             if (!(obj instanceof Invocation))
             {
@@ -1578,7 +1641,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             {
                 return true;
             }
-            var resolved = callResolver.resolve(inv, expired);
+            var resolved = prepared.resolve(inv, expired);
             if (expired.getAsBoolean())
             {
                 return true;
