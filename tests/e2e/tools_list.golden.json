@@ -5193,7 +5193,7 @@
           "type": "object"
         },
         "templates": {
-          "description": "ROLE only: RLS templates as [{op?, name, condition?}]; op = 'add' (default) / 'edit' / 'delete'; condition is required for add and edit.",
+          "description": "ROLE only: [{op?, name, condition?, fromRole?, fromProject?, fromName?}]; op = add (default) / edit / delete. For add/edit supply exactly one of condition or fromRole (Role.Source); fromProject defaults to projectName, fromName to name. Same-text add is a no-op; different text requires edit.",
           "items": {
             "type": "object"
           },
