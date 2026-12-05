@@ -1347,9 +1347,10 @@ def test_delete_xdto_member():
     assert_diff_contains('name="%s"' % obj,
                          ctx="the owning ObjectType must survive a member-only delete")
 
-    # MODEL read-back: get_metadata_details on the package no longer lists Gone, still lists Kept.
-    d = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [pkg_fqn]})
-    assert_ok(d, "get_metadata_details read-back on the package")
+    # MODEL read-back: the direct type page no longer lists Gone, still lists Kept.
+    type_fqn = pkg_fqn + ".ObjectType." + obj
+    d = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [type_fqn]})
+    assert_ok(d, "get_metadata_details read-back on the owning type")
     assert_not_contains(d.text, "| Gone |", "the deleted property must be GONE from the model read-back")
     assert_contains(d.text, "| Kept |", "the surviving property must remain in the model read-back")
 
