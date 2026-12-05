@@ -14,9 +14,9 @@ and renders markdown. outputMode selects the shape:
             headings, no context: contextLines is ignored; limit caps the rows as in full).
 A query with no hits renders the literal sentinel "No matches found.".
 
-Being a READ tool, EVERY test ends with assert_no_diff(): search must never mutate
-the project on disk (the empty-diff guardrail also catches a tool that secretly writes
-its result file into the project tree).
+Read-only scenarios end with assert_no_diff(). Metadata-seeded scenarios compare a
+post-setup tree_snapshot(): search must never mutate files, including untracked seeds.
+The orchestrator restores disk and model after every write-metadata scenario.
 
 Fixture truth used (TestConfiguration/src, English Names — verified on disk):
   - CommonModules/Error/Module.bsl  -> a single line, the literal word "Error".
@@ -327,7 +327,8 @@ def test_missing_project_name_errors_clearly():
 
 
 # #1023: these tests seed dedicated metadata through MCP; the orchestrator owns model resets.
-# Searches are checked against a post-setup disk snapshot, and the seed is removed in finally.
+# Searches are checked against a post-setup disk snapshot. Model-owned seeds are removed in
+# finally; the stale/orphan-file scenario leaves its seeds to the orchestrator's fixture reset.
 def _text_search(query, **options):
     args = {"projectName": PROJECT, "query": query, "includeTextTemplates": True}
     args.update(options)
@@ -468,40 +469,40 @@ def test_text_templates_common_scope_requires_explicit_opt_in():
 @e2e_test(tool="search_in_code", kind="write-metadata")
 def test_text_templates_require_current_text_document_metadata_before_reading():
     owner, root = _text_owner("E2EMetadata1023")
-    try:
-        good = _text_template(owner, root, "Current", "MetadataNeedle1023")
-        stale_fqn = owner + ".Template.Stale"
-        assert_ok(call("create_metadata", {
-            "projectName": PROJECT, "fqn": stale_fqn,
-            "properties": [{"name": "templateType", "value": "SpreadsheetDocument"}],
-        }), "seed a non-text template")
-        assert "<name>Stale</name>" in read_disk(root + "/" + owner.split(".")[1] + ".mdo")
-        details = call("get_metadata_details", {
-            "projectName": PROJECT, "objectFqns": [stale_fqn], "assignable": True,
-        })
-        assert_ok(details, "non-text template model read-back")
-        assert_contains(details.text, "SpreadsheetDocument", "stale file belongs to a non-text template")
-        # Independent saved-file seeds: neither has searchable TextDocument metadata.
-        for name in ("Stale", "Orphan"):
-            disk = Path(PROJECT_DIR, root, "Templates", name, "Template.txt")
-            disk.parent.mkdir(parents=True, exist_ok=True)
-            disk.write_text("MetadataNeedle1023", encoding="utf-8")
-        assert_ok(call("clean_project", {"projectName": PROJECT}), "refresh independently seeded resources")
-        wait_for_project_ready()
-        before = tree_snapshot()
-        for mode in ("full", "lines", "count", "files"):
-            text = _text_search("MetadataNeedle1023", fileMask=root[4:], outputMode=mode)
-            total = "**Total:** 1 matches in 1 files" if mode in ("full", "lines") else (
-                "**Total matches:** 1 in **1** files")
-            assert_contains(text, total, "only the current TextDocument participates")
-            assert_not_contains(text, "INCOMPLETE", "known non-target files are excluded")
-            assert_not_contains(text, "/Stale/Template.txt", "non-text stale file cannot match")
-            assert_not_contains(text, "/Orphan/Template.txt", "orphan file cannot match")
-            if mode != "count":
-                assert_contains(text, good, "the valid owner's template still matches")
-        assert_tree_unchanged(before, "metadata eligibility checks and searches do not change files")
-    finally:
-        _remove_text_owner(owner, root)
+    # Raw Stale/Orphan files are outside the model's TextDocument ownership. Let the
+    # write-metadata runner reset disk AND model, even on failure, instead of requiring
+    # delete_metadata to remove unmanaged files along with the report's metadata.
+    good = _text_template(owner, root, "Current", "MetadataNeedle1023")
+    stale_fqn = owner + ".Template.Stale"
+    assert_ok(call("create_metadata", {
+        "projectName": PROJECT, "fqn": stale_fqn,
+        "properties": [{"name": "templateType", "value": "SpreadsheetDocument"}],
+    }), "seed a non-text template")
+    assert "<name>Stale</name>" in read_disk(root + "/" + owner.split(".")[1] + ".mdo")
+    details = call("get_metadata_details", {
+        "projectName": PROJECT, "objectFqns": [stale_fqn], "assignable": True,
+    })
+    assert_ok(details, "non-text template model read-back")
+    assert_contains(details.text, "SpreadsheetDocument", "stale file belongs to a non-text template")
+    # Independent saved-file seeds: neither has searchable TextDocument metadata.
+    for name in ("Stale", "Orphan"):
+        disk = Path(PROJECT_DIR, root, "Templates", name, "Template.txt")
+        disk.parent.mkdir(parents=True, exist_ok=True)
+        disk.write_text("MetadataNeedle1023", encoding="utf-8")
+    assert_ok(call("clean_project", {"projectName": PROJECT}), "refresh independently seeded resources")
+    wait_for_project_ready()
+    before = tree_snapshot()
+    for mode in ("full", "lines", "count", "files"):
+        text = _text_search("MetadataNeedle1023", fileMask=root[4:], outputMode=mode)
+        total = "**Total:** 1 matches in 1 files" if mode in ("full", "lines") else (
+            "**Total matches:** 1 in **1** files")
+        assert_contains(text, total, "only the current TextDocument participates")
+        assert_not_contains(text, "INCOMPLETE", "known non-target files are excluded")
+        assert_not_contains(text, "/Stale/Template.txt", "non-text stale file cannot match")
+        assert_not_contains(text, "/Orphan/Template.txt", "orphan file cannot match")
+        if mode != "count":
+            assert_contains(text, good, "the valid owner's template still matches")
+    assert_tree_unchanged(before, "metadata eligibility checks and searches do not change files")
 
 
 @e2e_test(tool="search_in_code", kind="write-metadata")
