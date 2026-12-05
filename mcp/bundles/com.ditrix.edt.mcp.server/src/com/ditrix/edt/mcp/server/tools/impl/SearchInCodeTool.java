@@ -8,6 +8,8 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BiPredicate;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -135,6 +137,13 @@ public class SearchInCodeTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        return execute(params, ProjectContext::of, TextTemplateSearch::isTextTemplate);
+    }
+
+    /** Test seam for project lookup and metadata eligibility; scanning and rendering stay shared. */
+    String execute(Map<String, String> params, Function<String, ProjectContext> projectResolver,
+        BiPredicate<ProjectContext, String> templateValidator)
+    {
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String query = JsonUtils.extractStringArgument(params, KEY_QUERY);
         boolean caseSensitive = JsonUtils.extractBooleanArgument(params, "caseSensitive", false); //$NON-NLS-1$
@@ -190,7 +199,7 @@ public class SearchInCodeTool implements IMcpTool
         int offset = Math.max(0, JsonUtils.extractIntArgument(params, "offset", 0)); //$NON-NLS-1$
 
         // Get project
-        ProjectContext ctx = ProjectContext.of(projectName);
+        ProjectContext ctx = projectResolver.apply(projectName);
         if (!ctx.exists())
         {
             return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
@@ -237,7 +246,7 @@ public class SearchInCodeTool implements IMcpTool
         boolean collectDetails = MODE_FULL.equals(outputMode) || SearchResultFormatter.MODE_LINES.equals(outputMode);
         ResourceTextSearch search = includeTextTemplates
             ? ResourceTextSearch.withTextTemplates(pattern, fileMask, metadataFolderPrefix,
-                maxResults, contextLines, collectDetails, path -> TextTemplateSearch.isTextTemplate(ctx, path))
+                maxResults, contextLines, collectDetails, path -> templateValidator.test(ctx, path))
             : new ResourceTextSearch(pattern, ".bsl", fileMask, //$NON-NLS-1$
                 metadataFolderPrefix, maxResults, contextLines, collectDetails);
 

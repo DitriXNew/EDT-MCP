@@ -8,26 +8,45 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BiPredicate;
 
+import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IFolder;
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.IResourceVisitor;
 import org.eclipse.core.runtime.CoreException;
-import org.junit.After;
+import org.eclipse.core.runtime.Path;
+import org.eclipse.core.runtime.Status;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
-import com.ditrix.edt.mcp.server.utils.SearchFixtureProject;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 
 /**
- * Pins the exact text {@link SearchInCodeTool} returns in every output mode on a real
- * workspace project. The scanner and the renderer were moved out of the tool into the shared
- * {@code ResourceTextSearch} / {@code SearchResultFormatter} (#541); these literals are the
- * pre-extraction output, so the move cannot change a byte of the {@code search_in_code} wire
- * text: the same test passes against the tool as it was before the move.
+ * Pins the exact text {@link SearchInCodeTool} returns in every output mode on a controlled
+ * resource tree backed by saved UTF-8 files, without a running workspace or EDT metadata service.
+ * Project lookup and template eligibility use explicit seams; the production scanner and renderer
+ * ({@code ResourceTextSearch} / {@code SearchResultFormatter}) still perform the scan and formatting.
+ * The legacy BSL literals pin the pre-extraction wire output from #541.
  */
 public class SearchInCodeRenderingPinTest
 {
@@ -35,40 +54,76 @@ public class SearchInCodeRenderingPinTest
     private static final String BETA = "CommonModules/Beta/Module.bsl"; //$NON-NLS-1$
     private static final String DOC = "Documents/Doc/ObjectModule.bsl"; //$NON-NLS-1$
 
-    private SearchFixtureProject fixture;
+    @Rule
+    public TemporaryFolder temporary = new TemporaryFolder();
+
+    private final Map<String, IFile> files = new LinkedHashMap<>();
+    private final List<String> metadataChecks = new ArrayList<>();
+    private ProjectContext context;
+    private BiPredicate<ProjectContext, String> templateValidator;
 
     @Before
-    public void setUp() throws CoreException
+    public void setUp() throws Exception
     {
-        fixture = SearchFixtureProject.create();
-        fixture.file("src/" + ALPHA, //$NON-NLS-1$
+        IProject project = mock(IProject.class);
+        when(project.exists()).thenReturn(true);
+        var constructor = ProjectContext.class.getDeclaredConstructor(String.class, IProject.class);
+        constructor.setAccessible(true);
+        context = constructor.newInstance("RenderingPins", project); //$NON-NLS-1$
+        IFolder src = mock(IFolder.class);
+        when(project.findMember("src")).thenReturn(src); //$NON-NLS-1$
+        doAnswer(invocation -> {
+            IResourceVisitor visitor = invocation.getArgument(0);
+            for (IFile file : files.values())
+            {
+                visitor.visit(file);
+            }
+            return null;
+        }).when(src).accept(any(IResourceVisitor.class));
+        templateValidator = (resolved, path) -> {
+            assertSame(context, resolved);
+            metadataChecks.add(path);
+            return true;
+        };
+        file("src/" + ALPHA, //$NON-NLS-1$
             "// header\nProcedure Foo() Export\n    Message(\"Needle one\");\nEndProcedure\n"); //$NON-NLS-1$
-        fixture.file("src/" + BETA, "Needle\nneedle\nx\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        fixture.file("src/" + DOC, "Needle here\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        file("src/" + BETA, "Needle\nneedle\nx\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        file("src/" + DOC, "Needle here\n"); //$NON-NLS-1$ //$NON-NLS-2$
         // Not BSL: search_in_code must not read these.
-        fixture.file("src/Reports/R/Templates/T/Template.dcs", "<needle/>\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        fixture.file("src/Configuration/Configuration.mdo", "needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        fixture.file("src/Reports/Отчет/Templates/Запрос/Template.txt", "select needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        fixture.file("src/CommonTemplates/Query/Template.txt", "needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        file("src/Reports/R/Templates/T/Template.dcs", "<needle/>\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        file("src/Configuration/Configuration.mdo", "needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        file("src/Reports/Отчет/Templates/Запрос/Template.txt", "select needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        file("src/CommonTemplates/Query/Template.txt", "needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    @After
-    public void tearDown() throws CoreException
+    private void file(String path, String content) throws Exception
     {
-        fixture.close();
+        var disk = temporary.newFile().toPath();
+        Files.writeString(disk, content, StandardCharsets.UTF_8);
+        IFile file = mock(IFile.class);
+        when(file.getName()).thenReturn(path.substring(path.lastIndexOf('/') + 1));
+        when(file.getType()).thenReturn(IResource.FILE);
+        when(file.getProjectRelativePath()).thenReturn(new Path(path));
+        when(file.getLocation()).thenReturn(Path.fromOSString(disk.toString()));
+        when(file.getCharset()).thenReturn(StandardCharsets.UTF_8.name());
+        when(file.getContents()).thenAnswer(invocation -> Files.newInputStream(disk));
+        files.put(path, file);
     }
 
     private String search(String query, String... more)
     {
         Map<String, String> params = new HashMap<>();
-        params.put("projectName", fixture.name()); //$NON-NLS-1$
+        params.put("projectName", context.name()); //$NON-NLS-1$
         params.put("query", query); //$NON-NLS-1$
         params.put("contextLines", "1"); //$NON-NLS-1$ //$NON-NLS-2$
         for (int i = 0; i < more.length; i += 2)
         {
             params.put(more[i], more[i + 1]);
         }
-        return new SearchInCodeTool().execute(params);
+        return new SearchInCodeTool().execute(params, name -> {
+            assertEquals(context.name(), name);
+            return context;
+        }, templateValidator);
     }
 
     private static final String ALPHA_SECTION = "### CommonModules/Alpha/Module.bsl\n\n" //$NON-NLS-1$
@@ -226,16 +281,63 @@ public class SearchInCodeRenderingPinTest
         assertTrue(text,
             text.contains("Reports/Отчет/Templates/Запрос/Template.txt" //$NON-NLS-1$
                 + ":1:8 [text template]: select needle")); //$NON-NLS-1$
+        assertFalse(text, text.contains("INCOMPLETE")); //$NON-NLS-1$
+        assertEquals(List.of("Reports/Отчет/Templates/Запрос/Template.txt"), metadataChecks); //$NON-NLS-1$
         String common = search("needle", "includeTextTemplates", "true", //$NON-NLS-1$
             "metadataType", "commonTemplates", //$NON-NLS-1$
             "outputMode", "count"); //$NON-NLS-1$
         assertTrue(common, common.contains("**Total matches:** 1 in **1** files")); //$NON-NLS-1$
+        assertFalse(common, common.contains("INCOMPLETE")); //$NON-NLS-1$
+        assertEquals(List.of("Reports/Отчет/Templates/Запрос/Template.txt", //$NON-NLS-1$
+            "CommonTemplates/Query/Template.txt"), metadataChecks); //$NON-NLS-1$
     }
 
     @Test
-    public void testUnreadableFileWarningsInEveryMode()
+    public void testUnavailableTemplateMetadataIsIncompleteInEveryMode()
     {
-        fixture.deleteOnDiskOnly("src/" + BETA); //$NON-NLS-1$
+        templateValidator = (resolved, path) -> {
+            assertSame(context, resolved);
+            throw new IllegalStateException("Template metadata root is unavailable"); //$NON-NLS-1$
+        };
+        for (String mode : List.of("full", "lines", //$NON-NLS-1$ //$NON-NLS-2$
+            "files", "count")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String text = search("needle", "includeTextTemplates", "true", "metadataType", "reports", //$NON-NLS-1$
+                "fileMask", "Template.txt", "outputMode", mode); //$NON-NLS-1$
+            assertTrue(text, text.contains("INCOMPLETE")); //$NON-NLS-1$
+            assertTrue(text, text.contains("1 file(s) could not be read or metadata-checked")); //$NON-NLS-1$
+            assertFalse(text, text.contains("No matches found.")); //$NON-NLS-1$
+            assertFalse(text, text.contains("[text template]:")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testNonTextMetadataIsExcludedWithoutIncompleteWarning()
+    {
+        templateValidator = (resolved, path) -> false;
+        String text = search("needle", "includeTextTemplates", "true", "metadataType", "reports", //$NON-NLS-1$
+            "fileMask", "Template.txt", "outputMode", "lines"); //$NON-NLS-1$
+        assertTrue(text, text.contains("**Total:** 0 matches in 0 files")); //$NON-NLS-1$
+        assertTrue(text, text.contains("No matches found.")); //$NON-NLS-1$
+        assertFalse(text, text.contains("INCOMPLETE")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testDefaultSearchNeverChecksTemplateMetadata()
+    {
+        templateValidator = (resolved, path) -> {
+            throw new AssertionError("BSL-only search must not check template metadata"); //$NON-NLS-1$
+        };
+        assertEquals("## Search Count for \"needle\"\n\n**Total matches:** 4 in **3** files\n", //$NON-NLS-1$
+            search("needle", "outputMode", "count")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
+    public void testUnreadableFileWarningsInEveryMode() throws CoreException
+    {
+        IFile unreadable = files.get("src/" + BETA); //$NON-NLS-1$
+        when(unreadable.getContents()).thenThrow(new CoreException(Status.error("Unreadable test file"))); //$NON-NLS-1$
+        when(unreadable.getLocation()).thenReturn(null);
 
         assertEquals("## Search Count for \"needle\"\n\n**Total matches:** 2 in **2** files\n" //$NON-NLS-1$
             + "**Warning:** 1 file(s) could not be read\n", //$NON-NLS-1$
