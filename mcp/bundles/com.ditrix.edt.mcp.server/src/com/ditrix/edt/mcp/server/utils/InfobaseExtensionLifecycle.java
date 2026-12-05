@@ -205,7 +205,13 @@ public final class InfobaseExtensionLifecycle
         }
         if (file && request.cfePath() == null)
         {
-            return "cfePath is required for " + request.action() + "; pass an absolute path to a readable .cfe file.";
+            String missingFile = "cfePath is required for " + request.action() //$NON-NLS-1$
+                + "; pass an absolute path to a readable .cfe file."; //$NON-NLS-1$
+            return "install".equals(request.action()) ? missingFile //$NON-NLS-1$
+                + " To create an empty extension without a .cfe, use create_project with projectKind='extension', " //$NON-NLS-1$
+                + "name and baseProjectName, then preview update_database on the base project's application " //$NON-NLS-1$
+                + "(get_applications). Apply with confirm=true only when authorized: the update affects the base " //$NON-NLS-1$
+                + "configuration and its dependent extensions. See get_tool_guide('create_project')." : missingFile; //$NON-NLS-1$
         }
         if (!file && !list && (request.cfePath() != null || request.safeMode() != null
             || request.protectionFromDangerousActions() != null || request.expectedVersion() != null))

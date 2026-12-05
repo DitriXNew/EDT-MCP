@@ -22,8 +22,8 @@ overrides the other.
 | Inspect, validate, or change a query or DCS | `edt-mcp-project-query-dcs` |
 | Work with external data processors or reports | `edt-mcp-project-external-objects` |
 | Collect runtime or debugger evidence | `edt-mcp-project-runtime-debug` |
-| Run or debug YAXUnit tests | `edt-mcp-project-yaxunit` |
-| Revalidate, clean, resync, update, or maintain an EDT project | `edt-mcp-project-maintenance` |
+| Set up a YAXUnit test extension, run or debug tests | `edt-mcp-project-yaxunit` |
+| Create/deploy an empty extension, revalidate, clean, resync, update, or maintain an EDT project | `edt-mcp-project-maintenance` |
 | Measure a bounded performance scenario | `edt-mcp-project-profiling` |
 | Explicitly ask 1C:Workmate for research | `edt-mcp-project-workmate` |
 | Inspect or run EDT translation workflows | `edt-mcp-project-translation` |
