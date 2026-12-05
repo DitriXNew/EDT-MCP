@@ -68,6 +68,7 @@ public class WaitForBreakToolTest
     {
         String schema = new WaitForBreakTool().getInputSchema();
         assertNotNull(schema);
+        assertTrue(schema, schema.contains("\"maximum\":510")); //$NON-NLS-1$
         assertTrue(schema.contains("\"applicationId\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"timeout\"")); //$NON-NLS-1$
         assertTrue(schema, schema.contains("max: " + McpServer.MAX_TOOL_WAIT_SECONDS + ")")); //$NON-NLS-1$ //$NON-NLS-2$

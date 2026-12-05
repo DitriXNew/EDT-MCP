@@ -60,6 +60,7 @@ public class DebugPauseToolTest
         JsonObject schema = JsonParser.parseString(tool.getInputSchema()).getAsJsonObject();
         JsonObject properties = schema.getAsJsonObject("properties"); //$NON-NLS-1$
         assertEquals(2, properties.size());
+        assertEquals(510, properties.getAsJsonObject("timeout").get("maximum").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("string", properties.getAsJsonObject("applicationId").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("integer", properties.getAsJsonObject("timeout").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("Seconds to wait for the pause to take effect (default: 10, max: 510)", //$NON-NLS-1$

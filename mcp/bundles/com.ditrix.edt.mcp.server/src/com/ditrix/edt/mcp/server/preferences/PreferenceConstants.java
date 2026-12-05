@@ -7,6 +7,8 @@
 package com.ditrix.edt.mcp.server.preferences;
 
 import com.ditrix.edt.mcp.server.McpServer;
+import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
+import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.privacy.PiiRuleCodec;
 
 /**
@@ -219,8 +221,15 @@ public final class PreferenceConstants
     /** Shortest accepted consent wait, in seconds: enough to read the preview and press a button. */
     public static final int MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS = 15;
 
-    /** Longest accepted consent wait, in seconds, leaving room for the HTTP response. */
-    public static final int MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS = McpServer.MAX_TOOL_WAIT_SECONDS;
+    /**
+     * Longest prompt wait: reserve application resolution plus delete_infobase's shared-database
+     * check (one lookup plus two lookups), and the gate's shell probe in addition to the
+     * queue/setup/response allowance in MAX_TOOL_WAIT_SECONDS.
+     * This is the prompt budget, not a bound on the mutation performed after consent is granted.
+     */
+    public static final int MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS = McpServer.MAX_TOOL_WAIT_SECONDS
+        - (int)((3 * ApplicationSupport.LOOKUP_TIMEOUT_MS + DestructiveConsentGate.SHELL_PROBE_TIMEOUT_MS + 999L)
+            / 1000L);
 
     // === PII redaction preferences ===
 

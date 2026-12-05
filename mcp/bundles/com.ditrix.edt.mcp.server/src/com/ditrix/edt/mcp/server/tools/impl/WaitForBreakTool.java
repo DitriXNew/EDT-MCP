@@ -82,7 +82,8 @@ public class WaitForBreakTool implements IMcpTool
                 "Application id of the running debug session (real, 'attach:<configName>', " //$NON-NLS-1$
                     + "'launch:<configName>', or 'ServerApplication.<app>'). " //$NON-NLS-1$
                     + "Optional if exactly one debug session is active.") //$NON-NLS-1$
-            .integerProperty(KEY_TIMEOUT, "Wait window in seconds (default: 60, max: " + MAX_TIMEOUT + ")") //$NON-NLS-1$
+            .property(KEY_TIMEOUT, "Wait window in seconds (default: 60, max: " + MAX_TIMEOUT + ")", //$NON-NLS-1$ //$NON-NLS-2$
+                Map.of("type", "integer", "maximum", MAX_TIMEOUT)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .build();
     }
 

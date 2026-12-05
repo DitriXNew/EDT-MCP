@@ -57,7 +57,7 @@ The decision uses `HostKind`, not display availability: a headless client attach
 keeps every windowed gate, and a windowed EDT without a live shell still refuses.
 
 **The prompt is time-bounded.** A confirmation dialog waits for an answer for the **Confirmation
-wait** (General tab, next to the consent level): **45 seconds** by default, 15–510 s. The default sits
+wait** (General tab, next to the consent level): **45 seconds** by default, 15–415 s. The default sits
 below the request timeout of common MCP clients (Claude Code gives an HTTP server about 60 s), so the
 caller receives the gate's own error instead of a bare client timeout; keep the setting below your
 client's timeout. The dialog says when it closes by itself. If nobody answers in time, the call is
@@ -65,7 +65,9 @@ refused and the dialog does not stay open — nothing is changed, and a later cl
 naming the tool, the wait, and the ways on: ask the user to watch the EDT window and repeat the same
 call (the dialog opens again unless the tool is allowed for the session by then), allow the tool via Preferences (*Allow all* or per-tool), or set
 `EDT_MCP_DESTRUCTIVE_CONSENT=allow` for unattended runs. The wait is the gate's alone: work a tool does
-before it asks comes on top. While the dialog is open, `edt_dialog` lists it with `answerable:false`
+before it asks comes on top. The maximum reserves 90 seconds for application lookup plus the
+shared-database check and 5 seconds for the UI probe, in addition to the transport admission and
+response margins. While the dialog is open, `edt_dialog` lists it with `answerable:false`
 and other tool responses carry a notice that only the user can answer it; once its wait is over it
 leaves both at once, even before EDT has closed it on screen.
 

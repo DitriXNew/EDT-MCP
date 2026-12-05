@@ -113,6 +113,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch;
 import com.ditrix.edt.mcp.server.utils.MetadataPathResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
+import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ReferencedTopObjects;
 import com.ditrix.edt.mcp.server.utils.PersistedContents;
@@ -438,29 +439,20 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     static final String KEY_TIMEOUT = "timeout"; //$NON-NLS-1$
 
     /**
-     * Default bound on the delete work (7 minutes).
-     * <p>
-     * Delete and rename use the same md-refactoring/UI-thread machinery, so delete deliberately
-     * uses rename's 420s default and 60..3600 range. The shared worst legitimate observation is a
-     * 301-second refactoring that completed after EDT waited out its own five-minute derived-data
-     * timeout. A lower delete default has the more dangerous failure mode: the call reports a
-     * timeout while the non-preemptible cascade goes on to remove the target and rewrite references,
-     * manufacturing exactly the uncertain, possibly half-deleted configuration this bound exists to
-     * report. 420s clears that observation by almost two minutes while still bounding a genuinely
-     * wedged request; 60s is the lowest value that does not invite cutting an ordinary healthy
-     * cascade off mid-flight, and 3600s still gives unusually large configurations an explicit
-     * escape hatch without restoring an indefinite wait.
+     * Default bound on UI-thread delete work. Clear the measured 301s legitimate refactoring,
+     * while reserving preflight and both possible post-delete export waits. Work already started
+     * in EDT cannot be preempted: a timeout must still report an uncertain mutation outcome.
      */
-    static final int DEFAULT_DELETE_TIMEOUT_SECONDS = 420;
+    static final int DEFAULT_DELETE_TIMEOUT_SECONDS = MetadataCascadeBudget.DEFAULT_DELETE_TIMEOUT_SECONDS;
 
     /** Smallest accepted UI-thread delete bound, in seconds. */
     private static final int MIN_DELETE_TIMEOUT_SECONDS = 60;
 
-    /** Largest accepted UI-thread delete bound, in seconds. */
-    private static final int MAX_DELETE_TIMEOUT_SECONDS = 3600;
+    /** Largest accepted UI-thread delete bound, in seconds, including post-work in its budget. */
+    private static final int MAX_DELETE_TIMEOUT_SECONDS = MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS;
 
     /** Shared bound for derived-data drain and BM-model registration before an mdclass cascade. */
-    private static final long SETTLE_TIMEOUT_MS = 60_000L;
+    private static final long SETTLE_TIMEOUT_MS = MetadataCascadeBudget.PREFLIGHT_TIMEOUT_MS;
 
     /** Output key: title of the delete refactoring (preview). */
     private static final String KEY_REFACTORING_TITLE = "refactoringTitle"; //$NON-NLS-1$

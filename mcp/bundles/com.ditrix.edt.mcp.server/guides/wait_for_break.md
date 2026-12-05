@@ -6,7 +6,7 @@ Blocks until the running 1C application hits a breakpoint (or otherwise suspends
 
 ## Parameter details
 - `applicationId` - the debug session (real id, or `attach:<configName>`). **Optional** if exactly one EDT debug launch is active - it auto-resolves.
-- `timeout` - how long to wait, in seconds (default 60, capped at 510).
+- `timeout` - how long to wait, in seconds (default 60, maximum 510; higher values are refused before execution).
 
 ## What you get
 On a hit: JSON with `hit: true`, `threadId`, `threadName`, and `frames` - each frame carrying `frameIndex`, a stable `frameRef`, `name`, `line`, and (for BSL frames) `modulePath` + `project`. `topFrameRef` points at the top frame. On timeout: `hit: false`, `reason: "timeout"` - **the launch is NOT terminated**, so just call again to keep waiting.

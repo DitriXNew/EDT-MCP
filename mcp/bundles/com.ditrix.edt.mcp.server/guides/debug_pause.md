@@ -6,7 +6,7 @@ Pauses a debug session that is already running and returns where it is executing
 
 ## Parameter details
 - `applicationId` - the debug session, in any form `resume` / `wait_for_break` accept (real id, `attach:<configName>`, `launch:<configName>`, `ServerApplication.<app>`). **Optional** only when exactly one live debug target exists and no other debug launch is starting; otherwise it errors - list them with `debug_status`. A client launched against a debug-mode standalone server can show as two targets (the client's and the server's), which pause different code, so pass the id there.
-- `timeout` - seconds to wait for the pause to take effect (default 10, capped at 510).
+- `timeout` - seconds to wait for the pause to take effect (default 10, maximum 510; higher values are refused before execution).
 
 ## What you get
 - **Paused:** `paused: true`, `state: "suspended"`, `threadId`, `threadName`, `frames` (each with `frameIndex`, `frameRef`, `name`, `line`, and for BSL frames `modulePath` + `project`) and `topFrameRef`. `alreadySuspended: true` means the session was already paused (e.g. at a breakpoint), so no request was sent and the existing stop point is returned.

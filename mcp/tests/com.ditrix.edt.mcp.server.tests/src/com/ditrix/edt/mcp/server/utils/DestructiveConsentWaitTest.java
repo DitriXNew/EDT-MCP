@@ -27,7 +27,7 @@ import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentArbiter;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 
 /**
- * Issue #997: the consent wait is the "Confirmation wait" preference (45 s by default, 15..510 s),
+ * Issue #997: the consent wait is the "Confirmation wait" preference (45 s by default, 15..415 s),
  * the gate reads it, and a dialog whose call has already timed out is never shown.
  */
 public class DestructiveConsentWaitTest

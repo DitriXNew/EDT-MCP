@@ -645,9 +645,9 @@ public class RenameMetadataObjectToolTest
     public void testWireTimeoutIsTheOneThatBoundsTheRename()
     {
         Map<String, String> params = new HashMap<>();
-        params.put(RenameMetadataObjectTool.KEY_TIMEOUT, "600"); //$NON-NLS-1$
+        params.put(RenameMetadataObjectTool.KEY_TIMEOUT, "450"); //$NON-NLS-1$
         assertEquals("an explicit timeout must be the bound that is used", //$NON-NLS-1$
-            600_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
+            450_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
 
         assertEquals("no argument falls back to the configured default", //$NON-NLS-1$
             RenameMetadataObjectTool.DEFAULT_RENAME_TIMEOUT_SECONDS * 1000L,
@@ -658,6 +658,15 @@ public class RenameMetadataObjectToolTest
      * Out-of-range values are clamped, not rejected (the same contract as clean_project), and the
      * schema says so. Pinned here so a silent change of that contract is visible.
      */
+    @Test
+    public void testLegacyHourTimeoutIsClampedToTransportSafeBudget()
+    {
+        assertEquals(450, RenameMetadataObjectTool.clampTimeoutSeconds(3600));
+        Map<String, String> params = new HashMap<>();
+        params.put("timeout", "3600"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(450_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
+    }
+
     @Test
     public void testOutOfRangeWireTimeoutIsClampedIntoTheAcceptedRange()
     {

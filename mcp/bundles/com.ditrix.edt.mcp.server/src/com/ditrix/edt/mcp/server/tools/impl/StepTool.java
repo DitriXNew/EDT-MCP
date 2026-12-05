@@ -71,7 +71,8 @@ public class StepTool implements IMcpTool
             .integerProperty(KEY_THREAD_ID, "Thread id from wait_for_break (required)", true) //$NON-NLS-1$
             .enumProperty("kind", "Step kind: over, into, out (required)", true, //$NON-NLS-1$ //$NON-NLS-2$
                 "over", "into", "out") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            .integerProperty(KEY_TIMEOUT, "Wait window in seconds (default: 30, max: " + MAX_TIMEOUT + ")") //$NON-NLS-1$
+            .property(KEY_TIMEOUT, "Wait window in seconds (default: 30, max: " + MAX_TIMEOUT + ")", //$NON-NLS-1$ //$NON-NLS-2$
+                Map.of("type", "integer", "maximum", MAX_TIMEOUT)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .build();
     }
 
