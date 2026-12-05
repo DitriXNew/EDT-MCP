@@ -361,9 +361,11 @@ public class RevalidateObjectsTool implements IMcpTool
     {
         progress.add("Waiting for workspace builds and derived data; no shared jobs are cancelled."); //$NON-NLS-1$
         boolean buildFailed = false;
+        BuildUtils.BuildWait build = null;
+        BuildUtils.Validation validation = null;
         while (progress.remainingMillis() > 0)
         {
-            BuildUtils.BuildWait build = support.awaitBuild(project, Math.min(1000L, progress.remainingMillis()));
+            build = support.awaitBuild(project, Math.min(1000L, progress.remainingMillis()));
             if (build == BuildUtils.BuildWait.INTERRUPTED)
             {
                 throw new InterruptedException();
@@ -374,13 +376,15 @@ public class RevalidateObjectsTool implements IMcpTool
                 support.pause();
                 continue;
             }
-            BuildUtils.Validation validation = support.validation(project);
+            validation = support.validation(project);
             if (validation == BuildUtils.Validation.UNKNOWN
                 || (validation == BuildUtils.Validation.VALIDATED && buildFailed))
             {
-                return ToolResult.error("Revalidation completion is unobservable or a project build failed " //$NON-NLS-1$
-                    + "for '" + project.getName() + "'. Check get_project_errors and EDT services before retrying.") //$NON-NLS-1$ //$NON-NLS-2$
-                    .toJson();
+                String reason = validation == BuildUtils.Validation.UNKNOWN
+                    ? "Revalidation completion is unobservable" : "A project build failed"; //$NON-NLS-1$ //$NON-NLS-2$
+                return withSettlementObservations(ToolResult.error(reason
+                    + " for '" + project.getName() + "'. Check get_project_errors and EDT services before retrying."), //$NON-NLS-1$ //$NON-NLS-2$
+                    build, validation, buildFailed).toJson();
             }
             if (validation == BuildUtils.Validation.VALIDATED)
             {
@@ -388,11 +392,30 @@ public class RevalidateObjectsTool implements IMcpTool
             }
             support.pause();
         }
-        return ToolResult.errorWithUnknownMutationOutcome(
+        return withSettlementObservations(ToolResult.errorWithUnknownMutationOutcome(
             "Revalidation settlement deadline expired for '" + project.getName() //$NON-NLS-1$
             + "'. Validation may still be running in EDT; no shared jobs were cancelled. " //$NON-NLS-1$
-            + "Check get_project_errors and wait for EDT to settle before retrying revalidate_objects.") //$NON-NLS-1$
-            .put("derivedData", "PENDING").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            + "Check get_project_errors and wait for EDT to settle before retrying revalidate_objects."), //$NON-NLS-1$
+            build, validation, buildFailed).toJson();
+    }
+
+    /** Last observations, not inferred current states: the validation probe also checks the build queue. */
+    private static ToolResult withSettlementObservations(ToolResult result, BuildUtils.BuildWait build,
+        BuildUtils.Validation validation, boolean buildFailed)
+    {
+        if (build != null)
+        {
+            result.put("buildWait", build.name()); //$NON-NLS-1$
+        }
+        if (validation != null)
+        {
+            result.put("validation", validation.name()); //$NON-NLS-1$
+        }
+        if (buildFailed)
+        {
+            result.put("projectBuildFailed", true); //$NON-NLS-1$
+        }
+        return result;
     }
 
     /** Narrow platform boundary; tests use manual subclasses rather than mocking bundle-local classes. */

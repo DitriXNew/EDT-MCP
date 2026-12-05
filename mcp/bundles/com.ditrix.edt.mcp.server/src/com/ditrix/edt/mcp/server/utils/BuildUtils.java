@@ -33,6 +33,7 @@ import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.IJobManager;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 
@@ -225,7 +226,10 @@ public final class BuildUtils
 
     static boolean failedForProject(Job job, IProject project)
     {
-        return project.equals(job.getRule()) || failedInProject(job.getResult(), project);
+        ISchedulingRule rule = job.getRule();
+        // A build can lock the project, a containing workspace/MultiRule, or a resource inside the project.
+        return (rule != null && (rule.contains(project) || project.contains(rule)))
+            || failedInProject(job.getResult(), project);
     }
 
     /** Eclipse builder failures can carry the affected resource path inside a MultiStatus. */

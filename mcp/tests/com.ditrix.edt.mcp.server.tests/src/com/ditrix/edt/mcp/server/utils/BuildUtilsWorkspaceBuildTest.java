@@ -38,7 +38,9 @@ import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.IJobChangeListener;
 import org.eclipse.core.runtime.jobs.IJobManager;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.MultiRule;
 import org.junit.After;
 import org.junit.Test;
 
@@ -701,6 +703,76 @@ public class BuildUtilsWorkspaceBuildTest
         when(status.getChildren()).thenReturn(new IStatus[0]);
         when(status.getPath()).thenReturn(new Path(path));
         return status;
+    }
+
+    @Test
+    public void testProjectWaitRecognizesContainingAndComposedRules() throws Exception
+    {
+        IProject target = projectRule("/Target"); //$NON-NLS-1$
+        IProject other = projectRule("/Other"); //$NON-NLS-1$
+        ISchedulingRule containing = new ISchedulingRule()
+        {
+            @Override public boolean contains(ISchedulingRule rule) { return rule == this || rule == target; }
+            @Override public boolean isConflicting(ISchedulingRule rule) { return contains(rule); }
+        };
+        for (ISchedulingRule rule : List.of(new MultiRule(new ISchedulingRule[] {other, target}), containing))
+        {
+            for (IStatus failure : List.of(Status.CANCEL_STATUS,
+                new Status(IStatus.ERROR, "test", "target builder failed"))) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                Job job = familyJob(0, failure);
+                job.setRule(rule);
+                assertEquals(BuildWait.FAILED,
+                    BuildUtils.awaitJobFamilies(completingManager(job), List.of(family), CEILING_MS,
+                        joined -> BuildUtils.failedForProject(joined, target)));
+            }
+        }
+    }
+
+    @Test
+    public void testProjectWaitRecognizesRulesContainedByTheProject() throws Exception
+    {
+        IProject target = projectRule("/Target"); //$NON-NLS-1$
+        ISchedulingRule child = new ISchedulingRule()
+        {
+            @Override public boolean contains(ISchedulingRule rule) { return rule == this; }
+            @Override public boolean isConflicting(ISchedulingRule rule) { return rule == this || rule == target; }
+        };
+        when(target.contains(child)).thenReturn(true);
+        Job job = familyJob(0, Status.CANCEL_STATUS);
+        job.setRule(child);
+        assertEquals(BuildWait.FAILED,
+            BuildUtils.awaitJobFamilies(completingManager(job), List.of(family), CEILING_MS,
+                joined -> BuildUtils.failedForProject(joined, target)));
+    }
+
+    @Test
+    public void testContainingRulesDoNotAttributeOtherProjectsOrPromoteWarnings() throws Exception
+    {
+        IProject target = projectRule("/Target"); //$NON-NLS-1$
+        IProject other = projectRule("/Other"); //$NON-NLS-1$
+        for (ISchedulingRule rule : List.of(other, new MultiRule(new ISchedulingRule[] {other})))
+        {
+            Job job = familyJob(0, Status.CANCEL_STATUS);
+            job.setRule(rule);
+            assertEquals(BuildWait.DRAINED,
+                BuildUtils.awaitJobFamilies(completingManager(job), List.of(family), CEILING_MS,
+                    joined -> BuildUtils.failedForProject(joined, target)));
+        }
+        Job warning = familyJob(0, new Status(IStatus.WARNING, "test", "target warning")); //$NON-NLS-1$ //$NON-NLS-2$
+        warning.setRule(new MultiRule(new ISchedulingRule[] {other, target}));
+        assertEquals(BuildWait.DRAINED,
+            BuildUtils.awaitJobFamilies(completingManager(warning), List.of(family), CEILING_MS,
+                joined -> BuildUtils.failedForProject(joined, target)));
+    }
+
+    private static IProject projectRule(String path)
+    {
+        IProject project = mock(IProject.class);
+        when(project.getFullPath()).thenReturn(new Path(path));
+        when(project.contains(project)).thenReturn(true);
+        when(project.isConflicting(project)).thenReturn(true);
+        return project;
     }
 
     /** The join runs a real job, so the wait reads its real final state/result without a timing race. */

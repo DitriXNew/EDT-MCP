@@ -11,6 +11,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
 import java.util.AbstractSet;
@@ -29,16 +30,247 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.time.Duration;
 
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
 import com.ditrix.edt.mcp.server.utils.ProjectRevalidationJobs.Submission;
+import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.HeadlessLifetime;
 
 /** Terminal status is pollable before the owner releases its slot; admission must wait for both. */
 public class ProjectRevalidationJobsTest
 {
+    @Test
+    public void failingDrainDoesNotStrandDoneOrFailedOwners() throws Exception
+    {
+        for (boolean failWork : new boolean[] {false, true})
+        {
+            CountDownLatch finish = new CountDownLatch(1);
+            AtomicInteger drains = new AtomicInteger();
+            try (BackgroundJobs jobs = new BackgroundJobs(1, 1);
+                HeadlessLifetime lifetime = new HeadlessLifetime(Duration.ZERO, () -> { }))
+            {
+                Field plugin = Activator.class.getDeclaredField("plugin"); //$NON-NLS-1$
+                plugin.setAccessible(true);
+                Object previous = plugin.get(null);
+                Activator activator = mock(Activator.class);
+                when(activator.getHeadlessLifetime()).thenReturn(lifetime);
+                try
+                {
+                    plugin.set(null, activator);
+                    ProjectRevalidationJobs admission = new ProjectRevalidationJobs(jobs);
+                    Submission first = admission.start("Test", progress -> { //$NON-NLS-1$
+                        await(finish);
+                        if (failWork) { throw new IllegalStateException("work failed"); } //$NON-NLS-1$
+                        return "work result"; //$NON-NLS-1$
+                    });
+                    Future<?> worker = worker(jobs, first.job().getId());
+                    lifetime.requestShutdown(() -> {
+                        drains.incrementAndGet();
+                        throw new IllegalStateException("drain failed"); //$NON-NLS-1$
+                    });
+                    finish.countDown();
+                    worker.get(5, TimeUnit.SECONDS);
+                    JobSnapshot terminal = jobs.get(first.job().getId());
+                    assertEquals(failWork ? Status.FAILED : Status.DONE, terminal.getStatus());
+                    assertEquals(failWork ? "work failed" : "work result", //$NON-NLS-1$ //$NON-NLS-2$
+                        failWork ? terminal.getErrorMessage() : terminal.getResult());
+                    assertFalse(terminal.isSlotHeld());
+                    assertFalse(terminal.isClaimed());
+                    assertEquals(0, inFlight(jobs));
+                    Object record = record(jobs, terminal.getId());
+                    var release = record.getClass().getDeclaredMethod("releaseSlot"); //$NON-NLS-1$
+                    release.setAccessible(true);
+                    release.invoke(record);
+                    assertEquals(1, drains.get());
+                    assertEquals(0, inFlight(jobs));
+
+                    // A stopped headless host refuses new leases; restore the ordinary windowed context.
+                    plugin.set(null, previous);
+                    Submission retry = admission.start("Test", progress -> "retry"); //$NON-NLS-1$ //$NON-NLS-2$
+                    assertTrue(retry.admitted());
+                    worker(jobs, retry.job().getId()).get(5, TimeUnit.SECONDS);
+                    assertNull(jobs.get(terminal.getId()));
+                    assertEquals("retry", jobs.get(retry.job().getId()).getResult()); //$NON-NLS-1$
+                }
+                finally
+                {
+                    finish.countDown();
+                    plugin.set(null, previous);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void failingDrainStillFinalizesQueuedCancellation() throws Exception
+    {
+        CountDownLatch occupied = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        AtomicInteger drains = new AtomicInteger();
+        AtomicBoolean ran = new AtomicBoolean();
+        try (BackgroundJobs jobs = new BackgroundJobs(2, 1);
+            HeadlessLifetime lifetime = new HeadlessLifetime(Duration.ZERO, () -> { }))
+        {
+            JobSnapshot blocker = jobs.start("other", 60_000, "accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                occupied.countDown();
+                await(finish);
+                return null;
+            });
+            assertTrue(occupied.await(5, TimeUnit.SECONDS));
+            Field plugin = Activator.class.getDeclaredField("plugin"); //$NON-NLS-1$
+            plugin.setAccessible(true);
+            Object previous = plugin.get(null);
+            Activator activator = mock(Activator.class);
+            when(activator.getHeadlessLifetime()).thenReturn(lifetime);
+            try
+            {
+                plugin.set(null, activator);
+                ProjectRevalidationJobs admission = new ProjectRevalidationJobs(jobs);
+                Submission first = admission.start("Test", progress -> { ran.set(true); return null; }); //$NON-NLS-1$
+                lifetime.requestShutdown(() -> {
+                    drains.incrementAndGet();
+                    throw new IllegalStateException("queued drain failed"); //$NON-NLS-1$
+                });
+                assertEquals(BackgroundJobs.CancellationOutcome.CANCELLED,
+                    jobs.cancel(first.job().getId()).getOutcome());
+                JobSnapshot cancelled = jobs.await(first.job().getId(), 1000);
+                assertEquals(Status.CANCELLED, cancelled.getStatus());
+                assertFalse(cancelled.isClaimed());
+                assertFalse(cancelled.isSlotHeld());
+                assertEquals(1, inFlight(jobs));
+                assertEquals(1, drains.get());
+                assertFalse(ran.get());
+                plugin.set(null, previous);
+                finish.countDown();
+                worker(jobs, blocker.getId()).get(5, TimeUnit.SECONDS);
+                Submission retry = admission.start("Test", progress -> "retry"); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(retry.admitted());
+                worker(jobs, retry.job().getId()).get(5, TimeUnit.SECONDS);
+                // Millisecond completion ties may evict the blocker first; fill the second slot as well.
+                JobSnapshot other = jobs.start("other", 60_000, "accepted", progress -> null); //$NON-NLS-1$ //$NON-NLS-2$
+                worker(jobs, other.getId()).get(5, TimeUnit.SECONDS);
+                assertNull(jobs.get(cancelled.getId()));
+                assertEquals(0, inFlight(jobs));
+            }
+            finally
+            {
+                finish.countDown();
+                plugin.set(null, previous);
+            }
+        }
+    }
+
+    @Test
+    public void failingDrainStillFinalizesRunningCancellation() throws Exception
+    {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        AtomicInteger drains = new AtomicInteger();
+        try (BackgroundJobs jobs = new BackgroundJobs(1, 1);
+            HeadlessLifetime lifetime = new HeadlessLifetime(Duration.ZERO, () -> { }))
+        {
+            Field plugin = Activator.class.getDeclaredField("plugin"); //$NON-NLS-1$
+            plugin.setAccessible(true);
+            Object previous = plugin.get(null);
+            Activator activator = mock(Activator.class);
+            when(activator.getHeadlessLifetime()).thenReturn(lifetime);
+            try
+            {
+                plugin.set(null, activator);
+                ProjectRevalidationJobs admission = new ProjectRevalidationJobs(jobs);
+                Submission first = admission.start("Test", progress -> { //$NON-NLS-1$
+                    entered.countDown();
+                    boolean released = false;
+                    while (!released)
+                    {
+                        try
+                        {
+                            assertTrue(finish.await(5, TimeUnit.SECONDS));
+                            released = true;
+                        }
+                        catch (InterruptedException expected)
+                        {
+                            // Keep the started worker parked until the test proves admission is still held.
+                        }
+                    }
+                    return null;
+                });
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                lifetime.requestShutdown(() -> {
+                    drains.incrementAndGet();
+                    throw new IllegalStateException("running drain failed"); //$NON-NLS-1$
+                });
+                assertEquals(BackgroundJobs.CancellationOutcome.CANCELLED,
+                    jobs.cancel(first.job().getId()).getOutcome());
+                assertTrue(jobs.get(first.job().getId()).isClaimed());
+                assertTrue(jobs.get(first.job().getId()).isSlotHeld());
+                finish.countDown();
+                JobSnapshot cancelled = jobs.await(first.job().getId(), 5000);
+                assertEquals(Status.CANCELLED, cancelled.getStatus());
+                assertFalse(cancelled.isClaimed());
+                assertFalse(cancelled.isSlotHeld());
+                assertEquals(1, drains.get());
+                assertEquals(0, inFlight(jobs));
+                plugin.set(null, previous);
+                Submission retry = admission.start("Test", progress -> null); //$NON-NLS-1$
+                assertTrue(retry.admitted());
+                worker(jobs, retry.job().getId()).get(5, TimeUnit.SECONDS);
+                assertNull(jobs.get(cancelled.getId()));
+            }
+            finally
+            {
+                finish.countDown();
+                plugin.set(null, previous);
+            }
+        }
+    }
+
+    @Test
+    public void fatalSlotCallbackStillReleasesAdmissionBeforeRethrowing() throws Exception
+    {
+        CountDownLatch finish = new CountDownLatch(1);
+        AssertionError failure = new AssertionError("fatal slot callback"); //$NON-NLS-1$
+        try (BackgroundJobs jobs = new BackgroundJobs(1, 1))
+        {
+            try
+            {
+                ProjectRevalidationJobs admission = new ProjectRevalidationJobs(jobs);
+                Submission first = admission.start("Test", progress -> { await(finish); return "retained"; }); //$NON-NLS-1$ //$NON-NLS-2$
+                Object record = record(jobs, first.job().getId());
+                Field callback = record.getClass().getDeclaredField("slotRelease"); //$NON-NLS-1$
+                callback.setAccessible(true);
+                synchronized (record)
+                {
+                    Runnable realRelease = (Runnable)callback.get(record);
+                    callback.set(record, (Runnable)() -> { realRelease.run(); throw failure; });
+                }
+                Future<?> worker = worker(jobs, first.job().getId());
+                finish.countDown();
+                ExecutionException thrown = assertThrows(ExecutionException.class,
+                    () -> worker.get(5, TimeUnit.SECONDS));
+                assertTrue(thrown.getCause() == failure);
+                JobSnapshot terminal = jobs.get(first.job().getId());
+                assertEquals(Status.DONE, terminal.getStatus());
+                assertEquals("retained", terminal.getResult()); //$NON-NLS-1$
+                assertFalse(terminal.isSlotHeld());
+                assertFalse(terminal.isClaimed());
+                assertEquals(0, inFlight(jobs));
+                Submission retry = admission.start("Test", progress -> null); //$NON-NLS-1$
+                assertTrue(retry.admitted());
+                worker(jobs, retry.job().getId()).get(5, TimeUnit.SECONDS);
+                assertNull(jobs.get(terminal.getId()));
+            }
+            finally
+            {
+                finish.countDown();
+            }
+        }
+    }
+
     @Test
     public void doneOwnerKeepsProjectAndRecordUntilSlotRelease() throws Exception
     {

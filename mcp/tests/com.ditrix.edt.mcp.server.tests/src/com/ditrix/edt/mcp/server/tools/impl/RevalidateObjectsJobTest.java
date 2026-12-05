@@ -42,6 +42,7 @@ import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectRevalidationJobs;
 import com.e1c.g5.v8.dt.check.ICheckScheduler;
@@ -390,7 +391,9 @@ public class RevalidateObjectsJobTest
             String result = f.call("45", List.of("Catalog.Products")); //$NON-NLS-1$ //$NON-NLS-2$
             com.google.gson.JsonObject error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
             assertTrue(result, error.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
-            assertEquals("PENDING", error.get("derivedData").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("PENDING", error.get("validation").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("DRAINED", error.get("buildWait").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(error.has("derivedData")); //$NON-NLS-1$
             assertEquals(com.google.gson.JsonParser.parseString(f.serviceError), error.get("operationError")); //$NON-NLS-1$
         }
     }
@@ -411,7 +414,18 @@ public class RevalidateObjectsJobTest
             String result = String.valueOf(f.done(id).getResult());
             assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
             assertTrue(result, result.contains("\"mutationOutcomeUnknown\":true")); //$NON-NLS-1$
-            assertTrue(result, result.contains("\"derivedData\":\"PENDING\"")); //$NON-NLS-1$
+            com.google.gson.JsonObject error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
+            assertEquals(build.name(), error.get("buildWait").getAsString()); //$NON-NLS-1$
+            if (build == BuildUtils.BuildWait.DRAINED)
+            {
+                assertEquals(validation.name(), error.get("validation").getAsString()); //$NON-NLS-1$
+            }
+            else
+            {
+                assertFalse(error.has("validation")); //$NON-NLS-1$
+                assertFalse(f.events.contains("probe")); //$NON-NLS-1$
+            }
+            assertFalse(error.has("derivedData")); //$NON-NLS-1$
             assertTrue(result, result.contains("deadline expired")); //$NON-NLS-1$
             assertTrue(result, result.contains("no shared jobs were cancelled")); //$NON-NLS-1$
             f.barrier();
@@ -421,6 +435,108 @@ public class RevalidateObjectsJobTest
             f.repeatedValidation = BuildUtils.Validation.VALIDATED;
             assertTrue(f.call("45", null).contains("status: success")); //$NON-NLS-1$ //$NON-NLS-2$
         }
+    }
+
+    @Test
+    public void settlementDeadlineReportsOnlyObservedBuildWhenValidationWasNeverProbed() throws Exception
+    {
+        for (BuildUtils.BuildWait build : List.of(BuildUtils.BuildWait.SUSPENDED, BuildUtils.BuildWait.TIMED_OUT))
+        {
+            try (Fixture f = new Fixture())
+            {
+                f.repeatedBuild = build;
+                com.google.gson.JsonObject error = settlementWithPasses(f, 1);
+                assertEquals(build.name(), error.get("buildWait").getAsString()); //$NON-NLS-1$
+                assertFalse(error.has("validation")); //$NON-NLS-1$
+                assertFalse(error.has("derivedData")); //$NON-NLS-1$
+                assertFalse(error.has("projectBuildFailed")); //$NON-NLS-1$
+                assertFalse(f.events.contains("probe")); //$NON-NLS-1$
+            }
+        }
+    }
+
+    @Test
+    public void settlementDeadlineBeforeFirstJoinDoesNotInventAnyObservation() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            com.google.gson.JsonObject error = settlementWithPasses(f, 0);
+            assertFalse(error.has("buildWait")); //$NON-NLS-1$
+            assertFalse(error.has("validation")); //$NON-NLS-1$
+            assertFalse(error.has("derivedData")); //$NON-NLS-1$
+            assertFalse(f.events.contains("join")); //$NON-NLS-1$
+            assertFalse(f.events.contains("probe")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void settlementDeadlineKeepsLatestBuildAndEarlierValidationObservations() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.builds.add(BuildUtils.BuildWait.DRAINED);
+            f.repeatedBuild = BuildUtils.BuildWait.SUSPENDED;
+            f.repeatedValidation = BuildUtils.Validation.PENDING;
+            com.google.gson.JsonObject error = settlementWithPasses(f, 2);
+            assertEquals("SUSPENDED", error.get("buildWait").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("PENDING", error.get("validation").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(error.has("derivedData")); //$NON-NLS-1$
+            assertEquals(1L, f.events.stream().filter("probe"::equals).count()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void settlementDeadlineRetainsAnObservedFailureAfterTheBuildQueueDrains() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.builds.add(BuildUtils.BuildWait.FAILED);
+            f.repeatedValidation = BuildUtils.Validation.PENDING;
+            com.google.gson.JsonObject error = settlementWithPasses(f, 2);
+            assertEquals("DRAINED", error.get("buildWait").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("PENDING", error.get("validation").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(error.get("projectBuildFailed").getAsBoolean()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void terminalRefusalsReportTheActualValidationAndBuildFailure() throws Exception
+    {
+        for (BuildUtils.Validation validation : List.of(BuildUtils.Validation.UNKNOWN, BuildUtils.Validation.VALIDATED))
+        {
+            try (Fixture f = new Fixture())
+            {
+                f.builds.add(BuildUtils.BuildWait.FAILED);
+                f.repeatedValidation = validation;
+                com.google.gson.JsonObject error = settlementWithPasses(f, 2);
+                assertEquals("DRAINED", error.get("buildWait").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+                assertEquals(validation.name(), error.get("validation").getAsString()); //$NON-NLS-1$
+                assertTrue(error.get("projectBuildFailed").getAsBoolean()); //$NON-NLS-1$
+                assertFalse(error.has("mutationOutcomeUnknown")); //$NON-NLS-1$
+                assertFalse(error.has("derivedData")); //$NON-NLS-1$
+            }
+        }
+    }
+
+    /** Script the reporter's budget at pause boundaries; no wall-clock deadline or production hook. */
+    private static com.google.gson.JsonObject settlementWithPasses(Fixture f, int passes) throws Exception
+    {
+        AtomicInteger remaining = new AtomicInteger(passes);
+        f.afterPause = remaining::decrementAndGet;
+        ProgressReporter reporter = new ProgressReporter()
+        {
+            @Override public void add(String message) { }
+            @Override public boolean tryCommit() { return true; }
+            @Override public boolean isCancellationRequested() { return false; }
+            @Override public long remainingMillis() { return remaining.get() > 0 ? 1000L : 0L; }
+        };
+        var run = RevalidateObjectsTool.class.getDeclaredMethod("runRevalidation", //$NON-NLS-1$
+            String.class, List.class, ProgressReporter.class);
+        run.setAccessible(true);
+        String result = (String)run.invoke(f.tool, "Test", List.of(), reporter); //$NON-NLS-1$
+        com.google.gson.JsonObject error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
+        assertFalse(result, error.get("success").getAsBoolean()); //$NON-NLS-1$
+        return error;
     }
 
     @Test
@@ -482,6 +598,7 @@ public class RevalidateObjectsJobTest
         volatile BuildUtils.BuildWait repeatedBuild = BuildUtils.BuildWait.DRAINED;
         volatile BuildUtils.Validation repeatedValidation = BuildUtils.Validation.VALIDATED;
         boolean boundedPauses;
+        Runnable afterPause;
         boolean holdResolution;
         boolean holdSettlement;
         String refusal;
@@ -614,6 +731,10 @@ public class RevalidateObjectsJobTest
         @Override
         void pause() throws InterruptedException
         {
+            if (afterPause != null)
+            {
+                afterPause.run();
+            }
             if (boundedPauses)
             {
                 Thread.sleep(10);

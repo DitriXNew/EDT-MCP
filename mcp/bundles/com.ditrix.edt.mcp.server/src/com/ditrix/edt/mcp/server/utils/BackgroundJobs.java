@@ -1389,13 +1389,33 @@ public final class BackgroundJobs implements AutoCloseable
                 slotRelease = null;
             }
             // Lease release can run shutdown callbacks; hold neither record nor registry monitor.
-            release.run();
-            synchronized (this)
+            Throwable failure = null;
+            try
             {
-                slotReleased = true;
-                if (status == Status.RUNNING && cancellationRequested)
+                release.run();
+            }
+            catch (RuntimeException | Error e)
+            {
+                failure = e;
+            }
+            finally
+            {
+                synchronized (this)
                 {
-                    markCancelled(cancellationResult);
+                    slotReleased = true;
+                    if (status == Status.RUNNING && cancellationRequested)
+                    {
+                        markCancelled(cancellationResult);
+                    }
+                }
+            }
+            if (failure != null)
+            {
+                // The job's outcome is already authoritative; a drain failure must not abort registry cleanup.
+                Log.quietly("Background job " + id + " slot release failed", failure); //$NON-NLS-1$ //$NON-NLS-2$
+                if (failure instanceof Error error)
+                {
+                    throw error;
                 }
             }
         }
