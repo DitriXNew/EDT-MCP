@@ -47,6 +47,22 @@ def test_action_and_write_validation_precede_platform_access():
 
 
 @e2e_test(tool="infobase_extensions", kind="action")
+def test_install_without_cfe_points_to_empty_extension_workflow():
+    for confirmed in (False, True):
+        result = call("infobase_extensions", _args(action="install", extensionName="tests", confirm=confirmed))
+        error = assert_error(result, "empty extension is created as an EDT project")
+        assert_error_quality(error, names=["cfePath"], suggests=["create_project", "update_database"],
+                             ctx="recover without fabricating a CFE or accessing the nonexistent application")
+        for clause in ("projectKind='extension'", "baseProjectName", "base project's application",
+                       "get_applications", "preview update_database", "confirm=true only when authorized",
+                       "base configuration and its dependent extensions"):
+            assert_contains(error, clause, "actionable creation/deployment route with its authorization boundary")
+        if result.structured and result.structured.get("mutationOutcomeUnknown"):
+            raise AssertionError("missing-CFE validation must not enter an infobase write")
+    assert_no_diff("empty-extension guidance does not create a project or update an infobase")
+
+
+@e2e_test(tool="infobase_extensions", kind="action")
 def test_unknown_application_never_becomes_empty_inventory():
     args = _args(action="list")
     result = call("infobase_extensions", args)

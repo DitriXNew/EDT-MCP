@@ -80,6 +80,32 @@ public class InfobaseExtensionsToolTest
         assertError(params("expectedHash", "stale"), "remove write parameters");
     }
 
+    @Test public void installWithoutCfeExplainsTheEmptyExtensionRouteBeforeApplicationAccess()
+    {
+        for (String confirm : List.of("false", "true")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            var parameters = params("action", "install"); //$NON-NLS-1$ //$NON-NLS-2$
+            parameters.put("extensionName", "tests"); //$NON-NLS-1$ //$NON-NLS-2$
+            parameters.put("confirm", confirm); //$NON-NLS-1$
+            JsonObject result = JsonParser.parseString(tool.execute(parameters)).getAsJsonObject();
+            assertFalse(result.toString(), result.get("success").getAsBoolean()); //$NON-NLS-1$
+            String error = result.get("error").getAsString(); //$NON-NLS-1$
+            for (String expected : List.of("cfePath is required for install", "create_project", //$NON-NLS-1$ //$NON-NLS-2$
+                "projectKind='extension'", "name and baseProjectName", "preview update_database", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "base project's application", "get_applications", "confirm=true only when authorized", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "base configuration and its dependent extensions", "get_tool_guide('create_project')")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                assertTrue(error, error.contains(expected));
+            }
+            assertFalse(result.toString(), result.has("mutationOutcomeUnknown")); //$NON-NLS-1$
+        }
+        var update = params("action", "update"); //$NON-NLS-1$ //$NON-NLS-2$
+        update.put("extensionName", "tests"); //$NON-NLS-1$ //$NON-NLS-2$
+        String error = tool.execute(update);
+        assertTrue(error, error.contains("cfePath is required for update")); //$NON-NLS-1$
+        assertFalse(error, error.contains("create_project")); //$NON-NLS-1$
+    }
+
     @Test public void confirmationRequiresExpectedHashBeforeApplicationResolution()
     {
         var parameters = params("action", "uninstall");
