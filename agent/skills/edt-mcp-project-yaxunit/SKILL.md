@@ -1,14 +1,14 @@
 ---
 name: edt-mcp-project-yaxunit
-description: Discover, run, debug, poll, and cancel YAXUnit tests through current EDT-MCP launch and background-job contracts. Not for generic UI tests.
+description: Set up a YAXUnit test extension, discover, run, debug, poll, and cancel tests through EDT-MCP. Not for generic UI tests.
 ---
 
 # EDT-MCP YAXUnit
 
 ## Purpose and trigger
 
-Use this skill to discover, run, debug, poll, or cancel the narrowest useful
-YAXUnit selection on an exact authorized test application.
+Use this skill to set up a test extension or discover, run, debug, poll, or cancel
+the narrowest useful YAXUnit selection on an exact authorized test application.
 
 ## Operating rule
 
@@ -19,6 +19,31 @@ Read and apply [the common operating rules](../COMMON.md) before this workflow.
 Resolve one exact launch configuration or project/application, YAXUnit engine,
 test extension, and intended selector. This skill is not for generic UI/E2E
 tests or an unidentified/shared production infobase.
+
+## Create a missing test extension
+
+When setup is requested and the test extension is absent, use the existing EDT
+route instead of requiring a prebuilt CFE or a manual `ibcmd`/`ibsrv` operation:
+
+1. Resolve the open base configuration with `list_projects`. Call `create_project`
+   with `projectKind="extension"`, `name="tests"`, `baseProjectName=<base project>`,
+   and `prefix="tests_"`. Retain its returned `project` and wait for that exact
+   project to become `ready`; reconcile slow/unknown creation before retrying.
+2. Use the returned project for test modules. The default EDT project name is
+   `<base>.tests`; YAXUnit's `extensions` filter uses the configuration name
+   `tests`, not the EDT project name.
+3. Resolve `get_applications` on the **base project**. Preview `update_database`
+   with that exact `projectName`/`applicationId` and `terminateRunningClients=false`.
+   Review and authorize the update of the base configuration and its dependent
+   extensions, then apply the same arguments with `confirm=true`. Consult current
+   help for consent, sessions, external changes and unknown-outcome recovery.
+4. Verify the extension by its configuration name with `infobase_extensions`
+   `action="list"` on the same base application before running tests.
+
+Creation alone does not deploy the extension. A new empty test extension does
+not include the separate YAXUnit engine: use `infobase_extensions` `action="install"`
+for an existing engine `.cfe`, with its preview/hash/consent contract. Do not invent
+`action="create"` or stop merely because no CFE exists for a new test extension.
 
 ## Selector contract
 
@@ -77,8 +102,9 @@ require authority for the exact target and effect.
 
 ## Stop rule
 
-Stop on ambiguous application/debug target or selector, absent engine/test
-extension, missing update/launch authority, or unsafe shared target only after
+Stop on ambiguous application/debug target or selector, an engine/test extension
+that cannot be supplied within authorized setup, missing update/launch authority,
+or unsafe shared target only after
 any retained job is terminal or its ownership and task-owned cleanup
 obligations have been explicitly handed off. A known unresolved job is not, by
 itself, a safe stop condition.

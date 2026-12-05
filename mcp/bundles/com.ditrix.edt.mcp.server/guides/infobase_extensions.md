@@ -6,6 +6,20 @@ configuration and never terminates sessions automatically.
 For standalone-server applications, an unreadable session inventory or a non-Designer session
 blocks writes. A Designer session is reported only by kind; it is not assumed to belong to EDT.
 
+## Create an empty extension without a CFE
+
+For a new empty extension, including a YAXUnit test extension, use `create_project` with
+`projectKind:"extension"`, `name` and `baseProjectName`, then `update_database` on the **base
+project's application**. Read [create_project](create_project.md#workflow-extension) for the complete
+preview/apply sequence. This creates an EDT project and deploys it; no prebuilt `.cfe`, manual
+`ibcmd extension create` or manual `ibsrv` shutdown is needed for this route.
+
+Creation alone does not install the extension in the infobase. The update affects the base
+configuration and its dependent extensions, so obtain authority for that scope and follow
+`update_database`'s preview/confirmation contract. Verify installation with this tool's `action:"list"`.
+Use `action:"install"` here when a compiled `.cfe` already exists, such as the separate YAXUnit engine.
+Creating an extension only in the infobase, without an EDT project or a `.cfe`, is not supported here.
+
 ## Parameter details
 
 - `projectName` and `applicationId` are required, including for reads. The application is never inferred.

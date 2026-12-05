@@ -1,6 +1,6 @@
 ---
 name: edt-mcp-project-maintenance
-description: "Perform bounded EDT project maintenance through current EDT-MCP: diagnostics, revalidation, clean/resync, applications, database update, import/export, and Git when enabled."
+description: "Perform bounded EDT project maintenance through EDT-MCP: empty extension creation/deployment, diagnostics, revalidation, clean/resync, applications, database update, import/export, and Git when enabled."
 ---
 
 # EDT-MCP project maintenance
@@ -9,7 +9,7 @@ description: "Perform bounded EDT project maintenance through current EDT-MCP: d
 
 Use this skill for bounded project diagnostics, revalidation, clean/resync,
 application maintenance, database update, configuration import/export, or Git
-operations when enabled.
+operations when enabled, including creating and deploying an empty extension.
 
 ## Operating rule
 
@@ -63,6 +63,24 @@ skills; do not broaden maintenance to the workspace or unrelated projects.
    Git route and resolve that checkout as a distinct EDT project before MCP
    mutation. Lack of MCP worktree support is a capability limitation, not a
    prohibition; use an authorized route or stop with a concrete question.
+
+## Create and deploy an empty extension
+
+For a new empty extension without a CFE, use `create_project` with
+`projectKind="extension"`, the requested `name`, and the exact open base
+`baseProjectName`; retain the returned project and wait for it to become `ready`
+with `list_projects`. Reconcile unknown/slow creation before retrying.
+Resolve `get_applications` on the base project, then follow the `update_database`
+preview/apply workflow above on that exact base application. The update covers
+the base configuration and its dependent extensions and needs authority for
+that whole scope. Verify the extension configuration name with
+`infobase_extensions` `action="list"` on the same application.
+
+Creation alone does not install the extension in the infobase. Use
+`infobase_extensions` `action="install"` for an existing compiled `.cfe`, not to
+create an empty extension. No manual `ibcmd` or `ibsrv` step is required by the
+EDT-project route. For a YAXUnit test extension, follow `edt-mcp-project-yaxunit`
+and keep the separate compiled engine distinct from the new test project.
 
 ## Authority rule
 
