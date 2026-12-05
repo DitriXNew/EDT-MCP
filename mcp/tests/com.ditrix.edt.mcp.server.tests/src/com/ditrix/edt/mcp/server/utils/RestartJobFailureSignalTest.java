@@ -548,6 +548,27 @@ public class RestartJobFailureSignalTest
         }
     }
 
+    @Test public void unrelatedCompletionsCannotExhaustTheScopeHistory()
+    {
+        try (Scoped scoped = new Scoped("Target"))
+        {
+            scoped.signal.beginClean("Target", null, null, (project, reason) -> fail());
+            Job other = scoped.restart("Other");
+            var first = event(other, new Status(IStatus.ERROR, "test", "first"));
+            scoped.listener.done(first);
+            var later = event(other, Status.CANCEL_STATUS);
+            for (int i = 0; i < 300; i++)
+            {
+                scoped.listener.done(later);
+            }
+            assertFalse(scoped.signal.hasFailed());
+            assertFalse(scoped.signal.hasForeignCompletion());
+            scoped.scope.add("Other");
+            assertTrue(scoped.signal.hasForeignCompletion());
+            assertEquals("first", scoped.signal.getFailure());
+        }
+    }
+
     @Test public void aLifecycleEventWithNoSourceCannotBeCreditedToTheOpenClean()
     {
         try (Scoped scoped = new Scoped())

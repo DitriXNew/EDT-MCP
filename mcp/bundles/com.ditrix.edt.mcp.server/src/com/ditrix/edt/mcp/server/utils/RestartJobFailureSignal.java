@@ -49,16 +49,14 @@ import com.ditrix.edt.mcp.server.Activator;
  */
 public class RestartJobFailureSignal implements AutoCloseable
 {
-    /** Past this many recorded completions a failure is kept without its reach, which always counts. */
-    private static final int MAX_SCOPED_FAILURES = 256;
-
     /** A non-OK completion and the projects its job restarted; a null reach is unreadable and always counts. */
     private record Failure(IStatus status, Collection<String> reach)
     {
     }
 
     private final List<CleanRestartEpoch> cleans = new CopyOnWriteArrayList<>();
-    private final List<Collection<String>> foreignCompletions = new ArrayList<>();
+    /** Null until the first foreign completion with readable reach, which may itself be empty. */
+    private Set<String> foreignProjects;
     private boolean unknownCompletion;
 
     /** Arms request attribution on the bounded build worker before the builder runs. */
@@ -90,18 +88,25 @@ public class RestartJobFailureSignal implements AutoCloseable
     /** A completed foreign job cannot supply evidence or authorize recovery, even if the graph grew later. */
     public boolean hasForeignCompletion()
     {
-        List<Collection<String>> completed;
+        Set<String> projects;
         synchronized (this)
         {
             if (unknownCompletion)
             {
                 return true;
             }
-            completed = List.copyOf(foreignCompletions);
+            if (foreignProjects == null)
+            {
+                return false;
+            }
+            projects = Set.copyOf(foreignProjects);
         }
-        return completed.stream().anyMatch(this::relevant);
+        return relevant(projects);
     }
 
+    // Keep the first failure for each project, in completion order, even when the live scope grows later.
+    private final Set<String> failedProjects = new LinkedHashSet<>();
+    private boolean unscopedFailure;
     private final List<Failure> failures = new CopyOnWriteArrayList<>();
     /**
      * Guarded by this: the restart jobs that were in the queue when the signal was opened, or were notified as
@@ -361,7 +366,7 @@ public class RestartJobFailureSignal implements AutoCloseable
             @Override
             public void done(IJobChangeEvent event)
             {
-                finished(event.getJob(), event.getResult());
+                finished(event);
             }
         };
         // Listening first, then the jobs already in the queue: one that ends in between has its end notified to
@@ -454,8 +459,10 @@ public class RestartJobFailureSignal implements AutoCloseable
      * The end of a job: its non-OK outcome goes on record and the job stops being unfinished in one step, so no
      * reader can find the job gone and its failure missing.
      */
-    private void finished(Job job, IStatus result)
+    private void finished(IJobChangeEvent event)
     {
+        Job job = event.getJob();
+        IStatus result = event.getResult();
         boolean restart = classified(job);
         if (restart)
         {
@@ -464,30 +471,40 @@ public class RestartJobFailureSignal implements AutoCloseable
         boolean observingClean = restart && !cleans.isEmpty();
         boolean failedRestart = restart && result != null && !result.isOK();
         Collection<String> projects = observingClean || failedRestart ? reachOf(job) : null;
-        Failure recorded = null;
-        if (failedRestart
-            // Unscoped: the first failure is the answer and nothing can make a later one count instead.
-            && (scope != null || failures.isEmpty()))
-        {
-            // The reach is read from the platform: outside the lock.
-            recorded = new Failure(result, failures.size() >= MAX_SCOPED_FAILURES ? null : projects);
-        }
         synchronized (this)
         {
-            if (observingClean && cleans.stream().noneMatch(epoch -> epoch.finished(job, result)))
+            if (observingClean && cleans.stream().noneMatch(epoch -> epoch.finished(event)))
             {
-                if (projects == null || foreignCompletions.size() >= MAX_SCOPED_FAILURES)
+                if (projects == null)
                 {
                     unknownCompletion = true;
                 }
                 else
                 {
-                    foreignCompletions.add(projects);
+                    if (foreignProjects == null)
+                    {
+                        foreignProjects = new LinkedHashSet<>();
+                    }
+                    foreignProjects.addAll(projects);
                 }
             }
-            if (recorded != null)
+            if (failedRestart && !unscopedFailure)
             {
-                failures.add(recorded);
+                if (projects == null)
+                {
+                    unscopedFailure = true;
+                    failures.add(new Failure(result, null));
+                }
+                else
+                {
+                    var firstFailures = new LinkedHashSet<>(projects);
+                    firstFailures.removeAll(failedProjects);
+                    if (!firstFailures.isEmpty() || failures.isEmpty())
+                    {
+                        failedProjects.addAll(firstFailures);
+                        failures.add(new Failure(result, firstFailures));
+                    }
+                }
             }
             unfinished.remove(job);
             if (endedWhileOpening != null)
@@ -495,7 +512,7 @@ public class RestartJobFailureSignal implements AutoCloseable
                 endedWhileOpening.add(job);
             }
         }
-        if (recorded != null && relevant(recorded.reach()))
+        if (failedRestart && relevant(projects))
         {
             failed.countDown();
             String outcome = result.getSeverity() == IStatus.CANCEL ? "was cancelled" //$NON-NLS-1$
@@ -514,7 +531,8 @@ public class RestartJobFailureSignal implements AutoCloseable
         }
         try
         {
-            return reach.apply(job);
+            Collection<String> projects = reach.apply(job);
+            return projects == null ? null : Set.copyOf(projects);
         }
         catch (RuntimeException e)
         {

@@ -13,6 +13,7 @@ import java.util.function.BiConsumer;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
 
 import com._1c.g5.v8.dt.core.platform.IDtProject;
@@ -26,6 +27,9 @@ public class CleanRestartEpoch
     private static final String WATCHDOG = BOOTSTRAP + "$ProjectCleanRestartWatchdogJob"; //$NON-NLS-1$
     private static final String BUILDER = "com._1c.g5.v8.dt.bm.xtext.CustomXtextBuilder"; //$NON-NLS-1$
 
+    private static final String SERVICE_PROXY =
+        "com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap$pbryglu"; //$NON-NLS-1$
+
     private static final String CLEAN_REASON = "UserStartedProjectCleanup"; //$NON-NLS-1$
 
     private final String target;
@@ -33,14 +37,15 @@ public class CleanRestartEpoch
     private final Map<?, ?> queue;
     private IDtProject root;
     private Thread builder;
-    private boolean assistedEnqueue;
-    private boolean watchdogSeen;
+    private final Set<Job> witnessedWatchdogs = new HashSet<>();
+    private Job directWatchdog;
     private boolean deferredReceipt;
     private final BiConsumer<IDtProject, String> enqueue;
     // EDT shallow-copies this map. Preserve the monitoring reason's text while giving this request an identity.
     private final String token = new String(CLEAN_REASON);
     private Job restart;
     private IStatus result;
+    private IJobChangeEvent completion;
     private boolean ambiguous;
     private final Map<String, ServiceState> states = new HashMap<>();
 
@@ -72,20 +77,51 @@ public class CleanRestartEpoch
         }
         if (Thread.currentThread() == builder && Thread.holdsLock(queueLock) && builderWatchdog(job))
         {
-            ambiguous |= root != null || assistedEnqueue;
-            claimRequest(null);
+            if (job != directWatchdog && claimRequest(null))
+            {
+                ambiguous |= directWatchdog != null;
+                directWatchdog = job;
+            }
         }
-        else if (!watchdogSeen && Thread.currentThread() != builder)
+        else if (Thread.currentThread() != builder && root == null)
         {
-            // Eclipse can dispatch scheduled from startJob on another worker while our builder is in schedule.
-            // Never take the bootstrap monitor in this callback: the scheduling builder still owns it.
-            assistedEnqueue = schedulingClean(builderStack(builder));
+            // Take this snapshot BEFORE sampling the native enqueue. A later batch gets a fresh watchdog.
+            // Do not acquire EDT's queue monitor here: the scheduling builder still owns it.
+            Set<Job> active = activeWatchdogs();
+            if (active != null && active.contains(job) && schedulingClean(builderStack(builder)))
+            {
+                witnessedWatchdogs.addAll(active);
+            }
         }
-        else
+    }
+
+    Set<Job> activeWatchdogs()
+    {
+        try
         {
-            assistedEnqueue = false;
+            Set<Job> active = new HashSet<>();
+            for (Job job : Job.getJobManager().find(null))
+            {
+                if (isWatchdog(job))
+                {
+                    Object owner = ReflectionUtils.getFieldValue(job, "this$0"); //$NON-NLS-1$
+                    Object lock = ReflectionUtils.getFieldValue(owner, "projectRestartQueueLock"); //$NON-NLS-1$
+                    if (lock == null)
+                    {
+                        return null;
+                    }
+                    if (lock == queueLock)
+                    {
+                        active.add(job);
+                    }
+                }
+            }
+            return active;
         }
-        watchdogSeen = true;
+        catch (Exception e)
+        {
+            return null;
+        }
     }
 
     StackTraceElement[] builderStack(Thread issuingThread)
@@ -95,26 +131,38 @@ public class CleanRestartEpoch
 
     static boolean schedulingClean(StackTraceElement[] stack)
     {
-        // The bootstrap calls Job.schedule directly, inside its enqueue monitor, from the native clean builder.
-        for (int i = 2; i < stack.length; i++)
+        for (int i = 0; i < stack.length; i++)
         {
-            if (BUILDER.equals(stack[i].getClassName()) && "clean".equals(stack[i].getMethodName()) //$NON-NLS-1$
-                && BOOTSTRAP.equals(stack[i - 1].getClassName())
-                && "scheduleDtProjectRestart".equals(stack[i - 1].getMethodName()) //$NON-NLS-1$
-                && Job.class.getName().equals(stack[i - 2].getClassName())
-                && "schedule".equals(stack[i - 2].getMethodName())) //$NON-NLS-1$
+            if (frameIs(stack, i, Job.class.getName(), "schedule")) //$NON-NLS-1$
             {
-                return true;
+                // A listener can itself schedule work. Only the innermost schedule identifies its caller.
+                if (!frameIs(stack, i + 1, BOOTSTRAP, "scheduleDtProjectRestart")) //$NON-NLS-1$
+                {
+                    return false;
+                }
+                // EDT normally injects a Peaberry forwarding proxy between the builder and its bootstrap.
+                int caller = i + 2;
+                if (frameIs(stack, caller, SERVICE_PROXY, "scheduleDtProjectRestart")) //$NON-NLS-1$
+                {
+                    caller++;
+                }
+                return frameIs(stack, caller, BUILDER, "clean"); //$NON-NLS-1$
             }
         }
         return false;
     }
 
-    void claimRequest(IDtProject expected)
+    private static boolean frameIs(StackTraceElement[] stack, int index, String type, String method)
+    {
+        return index < stack.length && type.equals(stack[index].getClassName())
+            && method.equals(stack[index].getMethodName());
+    }
+
+    boolean claimRequest(IDtProject expected)
     {
         if (queue == null || queue.size() != 1)
         {
-            return;
+            return false;
         }
         var entry = queue.entrySet().iterator().next();
         // Only EDT's literal can be marked. In particular, never replace another clean's equal-text token.
@@ -125,7 +173,9 @@ public class CleanRestartEpoch
             deferredReceipt = expected != null;
             root = project;
             enqueue.accept(project, token);
+            return true;
         }
+        return false;
     }
 
     /** On assisted delivery submit our identified request only into the native build's still-open batch. */
@@ -133,7 +183,7 @@ public class CleanRestartEpoch
     {
         synchronized (this)
         {
-            if (!assistedEnqueue || root != null || expected == null || Thread.currentThread() != builder)
+            if (witnessedWatchdogs.isEmpty() || root != null || expected == null || Thread.currentThread() != builder)
             {
                 return;
             }
@@ -142,7 +192,12 @@ public class CleanRestartEpoch
         {
             synchronized (this)
             {
-                if (assistedEnqueue && !monitor.isCanceled() && !Thread.currentThread().isInterrupted())
+                // EDT opens each empty queue with a new one-shot watchdog under this same monitor.
+                // Even if every notification of a replacement batch is delayed, its job is already registered.
+                Set<Job> active = activeWatchdogs();
+                if (builder == Thread.currentThread() && root == null && active != null && !active.isEmpty()
+                    && witnessedWatchdogs.containsAll(active) && !monitor.isCanceled()
+                    && !Thread.currentThread().isInterrupted())
                 {
                     claimRequest(expected);
                 }
@@ -153,11 +208,8 @@ public class CleanRestartEpoch
     /** EDT copies the token to the job before clearing the queue. Delivery thread and timing are immaterial. */
     synchronized void transferred(Job job, Map<?, ?> requests)
     {
-        if (root == null)
-        {
-            assistedEnqueue = false;
-        }
-        if (root != null && requests != null && requests.get(root) == token)
+        if (root != null && requests != null && requests.entrySet().stream()
+            .anyMatch(entry -> entry.getKey() == root && entry.getValue() == token))
         {
             ambiguous |= (restart != null && restart != job) || requests.size() != 1;
             restart = job;
@@ -166,22 +218,25 @@ public class CleanRestartEpoch
 
     boolean builderWatchdog(Job job)
     {
-        return isWatchdog(job) && StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
-            BUILDER.equals(frame.getClassName()) && "clean".equals(frame.getMethodName()))); //$NON-NLS-1$
+        return isWatchdog(job) && schedulingClean(builderStack(Thread.currentThread()));
     }
 
     public synchronized void endBuild()
     {
         builder = null;
+        witnessedWatchdogs.clear();
     }
 
-    synchronized boolean finished(Job job, IStatus status)
+    synchronized boolean finished(IJobChangeEvent event)
     {
+        Job job = event.getJob();
+        IStatus status = event.getResult();
         if (restart == null || job != restart)
         {
             return false;
         }
-        ambiguous |= result != null || status == null;
+        ambiguous |= status == null || completion != null && (completion != event || result != status);
+        completion = event;
         result = status;
         return true;
     }

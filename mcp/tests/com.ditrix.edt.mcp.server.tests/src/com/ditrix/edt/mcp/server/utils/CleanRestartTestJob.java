@@ -11,7 +11,9 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
 
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
@@ -50,9 +52,17 @@ public class CleanRestartTestJob
         epoch.observed(name, job, ServiceState.STARTED);
     }
 
+    static IJobChangeEvent done(Job job, IStatus status)
+    {
+        IJobChangeEvent event = mock(IJobChangeEvent.class);
+        when(event.getJob()).thenReturn(job);
+        when(event.getResult()).thenReturn(status);
+        return event;
+    }
+
     public void finish(boolean failed)
     {
-        epoch.finished(job, failed ? Status.CANCEL_STATUS : Status.OK_STATUS);
+        epoch.finished(done(job, failed ? Status.CANCEL_STATUS : Status.OK_STATUS));
     }
 
     public static CleanRestartEpoch receipt(String target, boolean failed,

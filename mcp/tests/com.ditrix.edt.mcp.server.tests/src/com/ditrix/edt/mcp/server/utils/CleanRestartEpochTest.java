@@ -5,11 +5,17 @@
  */
 package com.ditrix.edt.mcp.server.utils;
 
+import static com.ditrix.edt.mcp.server.utils.CleanRestartTestJob.done;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -64,20 +70,13 @@ public class CleanRestartEpochTest
             Job restart = new ProjectRestartJob(queue, null);
             epoch.transferred(restart, Map.copyOf(queue));
             assertFalse(fault, epoch.confirmed("Base"));
-            epoch.finished(restart, Status.OK_STATUS);
+            epoch.finished(done(restart, Status.OK_STATUS));
             assertEquals(fault, fault.equals("none"), epoch.confirmed("Base"));
         }
     }
 
     @Test public void assistedSchedulingStampsOnlyTheStillQueuedNativeExtensionClean() throws Exception
     {
-        String dt = "com._1c.g5.v8.dt.";
-        StackTraceElement[] enqueue = {
-            new StackTraceElement(Job.class.getName(), "schedule", null, -1),
-            new StackTraceElement(dt + "internal.core.lifecycle.DtProjectResourceLifecycleBootstrap",
-                "scheduleDtProjectRestart", null, -1),
-            new StackTraceElement(dt + "bm.xtext.CustomXtextBuilder", "clean", null, -1)
-        };
         IDtProject extension = mock(IDtProject.class);
         when(extension.getName()).thenReturn("Base.tests");
         IDtProject other = mock(IDtProject.class);
@@ -88,14 +87,17 @@ public class CleanRestartEpochTest
             "newBatch", "anotherToken", "overwrittenAfterStamp", "noJob", "noTransition", "canceled"})
         {
             var queue = new HashMap<>(Map.of(extension, "UserStartedProjectCleanup"));
+            Set<Job> active = new HashSet<>(Set.of(watchdog));
             CleanRestartEpoch epoch = new CleanRestartEpoch("Base.tests", lock, queue, (project, reason) -> {
                 assertTrue(Thread.holdsLock(lock));
                 assertNotNull(queue.put(project, reason));
             })
             {
+                @Override Set<Job> activeWatchdogs() { return Set.copyOf(active); }
+
                 @Override StackTraceElement[] builderStack(Thread issuingThread)
                 {
-                    return fault.equals("foreign") ? Thread.currentThread().getStackTrace() : enqueue;
+                    return fault.equals("foreign") ? Thread.currentThread().getStackTrace() : enqueueStack(false);
                 }
             };
             Thread worker = new Thread(() -> epoch.scheduled(watchdog));
@@ -105,8 +107,18 @@ public class CleanRestartEpochTest
                 worker.join(2_000);
                 assertFalse("a worker delivering scheduled must not take EDT's monitor", worker.isAlive());
             }
-            if (fault.equals("transferred")) { epoch.transferred(watchdog, Map.copyOf(queue)); }
-            if (fault.equals("newBatch")) { epoch.scheduled(watchdog); }
+            if (fault.equals("transferred"))
+            {
+                epoch.transferred(watchdog, Map.copyOf(queue));
+                queue.clear();
+                active.clear();
+            }
+            if (fault.equals("newBatch"))
+            {
+                queue.clear();
+                queue.put(extension, "UserStartedProjectCleanup");
+                active.add(Job.create("next batch with a delayed notification", m -> {}));
+            }
             if (fault.equals("changed")) { queue.put(extension, "CompatibilityModeChange"); }
             if (fault.equals("anotherToken")) { queue.put(extension, new String("UserStartedProjectCleanup")); }
             if (fault.equals("mixed")) { queue.put(other, "another request"); }
@@ -123,9 +135,212 @@ public class CleanRestartEpochTest
             }
             epoch.observed("Base.tests", job, ServiceState.STARTED);
             assertFalse("events without done cannot confirm " + fault, epoch.confirmed("Base.tests"));
-            epoch.finished(job, Status.OK_STATUS);
+            epoch.finished(done(job, Status.OK_STATUS));
             assertEquals(fault, fault.equals("none"), epoch.confirmed("Base.tests"));
         }
+    }
+
+    private static StackTraceElement frame(String type, String method)
+    {
+        return new StackTraceElement(type, method, null, -1);
+    }
+
+    private static StackTraceElement[] enqueueStack(boolean proxied)
+    {
+        String dt = "com._1c.g5.v8.dt.";
+        var schedule = frame(Job.class.getName(), "schedule");
+        var bootstrap = frame(dt + "internal.core.lifecycle.DtProjectResourceLifecycleBootstrap",
+            "scheduleDtProjectRestart");
+        var proxy = frame(dt + "core.lifecycle.IDtProjectResourceLifecycleBootstrap$pbryglu",
+            "scheduleDtProjectRestart");
+        var clean = frame(dt + "bm.xtext.CustomXtextBuilder", "clean");
+        return proxied ? new StackTraceElement[] {schedule, bootstrap, proxy, clean}
+            : new StackTraceElement[] {schedule, bootstrap, clean};
+    }
+
+    @Test public void theEdtServiceProxyForwardsOnlyTheBuildersRestartCall()
+    {
+        var stack = enqueueStack(true);
+        assertTrue("EDT binds the bootstrap through Peaberry", CleanRestartEpoch.schedulingClean(stack));
+        var nested = new StackTraceElement[stack.length + 2];
+        System.arraycopy(stack, 0, nested, 2, stack.length);
+        nested[0] = stack[0];
+        nested[1] = frame("another.Listener", "scheduled");
+        assertFalse("a nested foreign schedule still has the builder below it",
+            CleanRestartEpoch.schedulingClean(nested));
+        stack[2] = frame(stack[2].getClassName(), "anotherMethod");
+        assertFalse(CleanRestartEpoch.schedulingClean(stack));
+        stack[2] = frame("another.Service", "scheduleDtProjectRestart");
+        assertFalse(CleanRestartEpoch.schedulingClean(stack));
+    }
+
+    private static final class Delivery
+    {
+        final Object lock = new Object();
+        final IDtProject target = mock(IDtProject.class);
+        final IDtProject other = mock(IDtProject.class);
+        final Job own = Job.create("clean watchdog", monitor -> {});
+        final Job foreign = Job.create("other watchdog", monitor -> {});
+        final Job restart = Job.create("clean restart", monitor -> {});
+        final Map<IDtProject, String> queue = new HashMap<>();
+        final Set<Job> live = new HashSet<>();
+        StackTraceElement[] stack = {};
+        final CleanRestartEpoch epoch = new CleanRestartEpoch("Ext", lock, queue, queue::put)
+        {
+            @Override Set<Job> activeWatchdogs() { return Set.copyOf(live); }
+            @Override StackTraceElement[] builderStack(Thread thread) { return stack; }
+        };
+
+        Delivery()
+        {
+            when(target.getName()).thenReturn("Ext");
+            when(other.getName()).thenReturn("Elsewhere");
+            live.add(foreign);
+        }
+
+        void deliver(ExecutorService worker, Job watchdog) throws Exception
+        {
+            // The builder still owns the bootstrap monitor when another worker drains the job's events.
+            synchronized (lock)
+            {
+                worker.submit(() -> epoch.scheduled(watchdog)).get(2, TimeUnit.SECONDS);
+            }
+        }
+
+        void enqueue(ExecutorService worker, boolean proxied) throws Exception
+        {
+            queue.put(target, "UserStartedProjectCleanup");
+            live.add(own);
+            stack = enqueueStack(proxied);
+            deliver(worker, own);
+            stack = new StackTraceElement[0];
+        }
+
+        void stamp()
+        {
+            epoch.buildReturned(target, new NullProgressMonitor());
+            assertNotNull(queue.get(target));
+            assertNotSame("the healthy native request must be stamped", "UserStartedProjectCleanup", queue.get(target));
+            epoch.endBuild();
+        }
+
+        void complete()
+        {
+            epoch.transferred(restart, Map.copyOf(queue));
+            epoch.observed("Ext", restart, ServiceState.STOPPED);
+            epoch.observed("Ext", restart, ServiceState.STARTED);
+            assertFalse(epoch.confirmed("Ext"));
+            var event = done(restart, Status.OK_STATUS);
+            epoch.finished(event);
+            epoch.finished(event);
+            assertTrue(epoch.confirmed("Ext"));
+        }
+    }
+
+    @Test public void foreignWatchdogBeforeTheBuildersOwnOffThreadScheduleCannotSpendItsReceipt() throws Exception
+    {
+        var worker = Executors.newSingleThreadExecutor();
+        try
+        {
+            Delivery call = new Delivery();
+            call.deliver(worker, call.foreign);
+            call.enqueue(worker, false);
+            call.stamp();
+            call.complete();
+        }
+        finally
+        {
+            worker.shutdownNow();
+        }
+    }
+
+    @Test public void foreignCallbacksAndReplaysAtEveryHandoffPreserveOnlyTheNativeReceipt() throws Exception
+    {
+        var worker = Executors.newSingleThreadExecutor();
+        try
+        {
+            // Put each independent notification before the native enqueue, before its stamp, or after the stamp.
+            for (int watchdog = 0; watchdog < 3; watchdog++)
+            {
+                for (int transfer = 0; transfer < 3; transfer++)
+                {
+                    for (int replay = 0; replay < 3; replay++)
+                    {
+                        Delivery call = new Delivery();
+                        for (int phase = 0; phase < 3; phase++)
+                        {
+                            if (phase == watchdog) { call.deliver(worker, call.foreign); }
+                            if (phase == transfer)
+                            {
+                                call.epoch.transferred(call.foreign, Map.of(call.other, "UserStartedProjectCleanup"));
+                                call.epoch.finished(done(call.foreign, Status.OK_STATUS));
+                            }
+                            if (phase == replay) { call.deliver(worker, call.own); }
+                            if (phase == 0) { call.enqueue(worker, true); }
+                            if (phase == 1) { call.stamp(); }
+                        }
+                        call.complete();
+                    }
+                }
+            }
+        }
+        finally
+        {
+            worker.shutdownNow();
+        }
+    }
+
+    @Test public void aDelayedForeignWatchdogDuringTheNativeScheduleCannotStampANewerBatch() throws Exception
+    {
+        var worker = Executors.newSingleThreadExecutor();
+        try
+        {
+            Delivery call = new Delivery();
+            call.queue.put(call.target, "UserStartedProjectCleanup");
+            call.live.add(call.own);
+            call.stack = enqueueStack(true);
+            call.deliver(worker, call.foreign);
+            call.stack = new StackTraceElement[0];
+            call.live.remove(call.own);
+            call.queue.clear();
+            call.queue.put(call.target, "UserStartedProjectCleanup");
+            call.live.add(Job.create("replacement for the same native project", m -> {}));
+            call.epoch.buildReturned(call.target, new NullProgressMonitor());
+            assertSame("a later same-key batch is foreign", "UserStartedProjectCleanup", call.queue.get(call.target));
+            call.epoch.endBuild();
+            call.epoch.transferred(call.restart, Map.copyOf(call.queue));
+            call.epoch.observed("Ext", call.restart, ServiceState.STOPPED);
+            call.epoch.observed("Ext", call.restart, ServiceState.STARTED);
+            call.epoch.finished(done(call.restart, Status.OK_STATUS));
+            assertFalse(call.epoch.recorded());
+        }
+        finally
+        {
+            worker.shutdownNow();
+        }
+    }
+
+    @Test public void duplicateDirectWatchdogCannotInvalidateTheStampedRequest()
+    {
+        Object lock = new Object();
+        IDtProject root = mock(IDtProject.class);
+        when(root.getName()).thenReturn("Ext");
+        var queue = new HashMap<>(Map.of(root, "UserStartedProjectCleanup"));
+        Job watchdog = Job.create("watchdog", m -> {});
+        var epoch = new CleanRestartEpoch("Ext", lock, queue, queue::put)
+        {
+            @Override boolean builderWatchdog(Job job) { return job == watchdog; }
+        };
+        synchronized (lock)
+        {
+            epoch.scheduled(watchdog);
+            epoch.scheduled(watchdog);
+        }
+        epoch.endBuild();
+        Job job = new ProjectRestartJob(queue, null);
+        epoch.transferred(job, Map.copyOf(queue));
+        epoch.finished(done(job, Status.OK_STATUS));
+        assertTrue(epoch.confirmed("Ext"));
     }
 
     @Test public void theRealJobManagerDeliversTheStampedJobToTheWaiterAndRecordsItsOutcome() throws Exception
@@ -188,7 +403,7 @@ public class CleanRestartEpochTest
                 CleanRestartTestJob other = new CleanRestartTestJob("Base");
                 clean.epoch.observed("Base", ownStop ? clean.job : other.job, ServiceState.STOPPED);
                 clean.epoch.observed("Base", ownStart ? clean.job : other.job, ServiceState.STARTED);
-                clean.epoch.finished(other.job, Status.OK_STATUS);
+                clean.epoch.finished(done(other.job, Status.OK_STATUS));
                 assertFalse(clean.epoch.confirmed("Base"));
                 clean.finish(true);
                 assertEquals(ownStop && ownStart, clean.epoch.confirmed("Base"));
@@ -223,9 +438,13 @@ public class CleanRestartEpochTest
     @Test public void ambiguousTransfersAndMissingStatusesRemainUnknown()
     {
         CleanRestartTestJob clean = new CleanRestartTestJob("Base");
-        clean.epoch.finished(clean.job, null);
+        clean.epoch.finished(done(clean.job, null));
         clean.finish(false);
         assertFalse(clean.epoch.recorded());
+        clean = new CleanRestartTestJob("Base");
+        clean.finish(false);
+        clean.finish(false);
+        assertFalse("distinct completions of a reused job are ambiguous", clean.epoch.recorded());
         clean = new CleanRestartTestJob("Base");
         clean.epoch.transferred(clean.watchdog, Map.copyOf(clean.queue));
         clean.finish(false);
