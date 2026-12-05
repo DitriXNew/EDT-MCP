@@ -101,7 +101,7 @@ public final class BslCallTargetResolver
      * Uses the same chain computation as EDT's getLastObject, with the walk's cancellation
      * signal passed to the native resolver rather than waiting until type inference returns.
      */
-    private static List<FeatureEntry> resolveWithEdt(DynamicFeatureAccess access, BooleanSupplier expired)
+    static List<FeatureEntry> resolveWithEdt(DynamicFeatureAccess access, BooleanSupplier expired)
     {
         var resource = access.eResource();
         if (resource == null)
@@ -185,6 +185,12 @@ public final class BslCallTargetResolver
         private final Set<URI> identities = new HashSet<>();
         private boolean unknown;
         private boolean answered;
+
+        /** DIAG #1094b: distinguish native semantic evidence from the shape fallback. */
+        public boolean hasSemanticTarget()
+        {
+            return answered;
+        }
 
         private ResolvedCall(Invocation invocation, List<FeatureEntry> entries)
         {

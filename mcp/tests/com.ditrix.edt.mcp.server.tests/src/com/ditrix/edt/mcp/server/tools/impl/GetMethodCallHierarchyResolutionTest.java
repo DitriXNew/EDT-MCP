@@ -28,6 +28,7 @@ import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.Invocation;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
+import com.ditrix.edt.mcp.server.utils.BslCallPreparationDiagnostics;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
 import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
 
@@ -78,6 +79,41 @@ public class GetMethodCallHierarchyResolutionTest
         var payload = construct("CallerNode", path, NAME, identity(path).uri(), 0, true);
         var node = new CallGraphTraversal.Node(identity(path).uri().toString(), payload, true);
         return construct("Target", payload, node);
+    }
+
+    @Test
+    public void diagnosticCoordinatesAreCollectedByBothScansWithoutChangingTheirResults() throws Exception
+    {
+        for (String receiver : List.of("DocObject", "Объект")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            var call = variableCall(receiver, NAME);
+            var module = moduleWithCall(call);
+            var nodes = new org.eclipse.xtext.nodemodel.impl.NodeModelBuilder();
+            String text = receiver + ".Probe1094();"; //$NON-NLS-1$
+            var root = nodes.newRootNode(text);
+            var node = nodes.newCompositeNode(null, 0, root);
+            nodes.newLeafNode(0, text.length(), null, false, null, node);
+            nodes.associateWithSemanticElement(node, call);
+            var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
+            var search = construct("CallerSearch", identity(OBJECT), 100, (BooleanSupplier)() -> false); //$NON-NLS-1$
+            List<Object> found = new ArrayList<>();
+            assertEquals(0, invoke(tool, "scanCandidateInvocations", //$NON-NLS-1$
+                module, search, false, CALLER, found));
+            assertTrue(found.isEmpty());
+            assertEquals(1, field(search, "unresolved")); //$NON-NLS-1$
+            Object single = field(search, "preparationDiagnostics"); //$NON-NLS-1$
+            assertEquals(1, ((Map<?, ?>)field(single, "sites")).size()); //$NON-NLS-1$
+
+            var diagnostics = new BslCallPreparationDiagnostics();
+            var diag = new CallGraphTraversal.Diagnostics();
+            Map<String, Object> edges = new HashMap<>();
+            assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, //$NON-NLS-1$
+                Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(OBJECT))), edges,
+                diag, new HashSet<URI>(), (BooleanSupplier)() -> false, diagnostics));
+            assertTrue(edges.isEmpty());
+            assertEquals(1, diag.getUnresolvedCalls());
+            assertEquals(1, ((Map<?, ?>)field(diagnostics, "sites")).size()); //$NON-NLS-1$
+        }
     }
 
     @Test
@@ -330,7 +366,7 @@ public class GetMethodCallHierarchyResolutionTest
                 var diag = new CallGraphTraversal.Diagnostics();
                 Map<String, Object> found = new HashMap<>();
                 assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, targets, found,
-                    diag, new HashSet<URI>(), (BooleanSupplier)() -> false));
+                    diag, new HashSet<URI>(), (BooleanSupplier)() -> false, new BslCallPreparationDiagnostics()));
                 assertTrue(found.isEmpty());
                 assertEquals(1, diag.getUnresolvedCalls());
                 var root = new CallGraphTraversal.Node("root", null, true);
@@ -380,7 +416,7 @@ public class GetMethodCallHierarchyResolutionTest
         Map<String, Object> found = new HashMap<>();
         var diag = new CallGraphTraversal.Diagnostics();
         assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, targets, found,
-            diag, new HashSet<URI>(), (BooleanSupplier)() -> false));
+            diag, new HashSet<URI>(), (BooleanSupplier)() -> false, new BslCallPreparationDiagnostics()));
         assertEquals(1, calls.get()); assertEquals(1, found.size()); assertFalse(diag.hasFailures());
         Object discovered = found.values().iterator().next();
         var parent = (CallGraphTraversal.Node)field(discovered, "parent");
@@ -399,7 +435,7 @@ public class GetMethodCallHierarchyResolutionTest
         for (int level = 0; level < 2; level++)
         {
             assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, targets, new HashMap<>(),
-                diag, gaps, (BooleanSupplier)() -> false));
+                diag, gaps, (BooleanSupplier)() -> false, new BslCallPreparationDiagnostics()));
         }
         assertEquals(1, diag.getUnresolvedCalls());
         var root = new CallGraphTraversal.Node("root", null, true);
@@ -425,7 +461,7 @@ public class GetMethodCallHierarchyResolutionTest
         var diag = new CallGraphTraversal.Diagnostics();
         assertEquals(true, invoke(tool(resolver), "scanForTargets", module, CALLER,
             Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(MANAGER))), found, diag,
-            new HashSet<URI>(), (BooleanSupplier)expired::get));
+            new HashSet<URI>(), (BooleanSupplier)expired::get, new BslCallPreparationDiagnostics()));
         assertTrue(found.isEmpty()); assertEquals(0, diag.getUnresolvedCalls());
         assertFalse(((DynamicFeatureAccess)call.getMethodAccess()).isSetFeatureEntries());
     }
