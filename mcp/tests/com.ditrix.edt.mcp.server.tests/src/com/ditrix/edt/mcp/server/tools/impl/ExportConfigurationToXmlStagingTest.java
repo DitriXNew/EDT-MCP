@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -23,6 +24,103 @@ import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
 /** Files are published as a directory, and abandoned owners cannot publish late staging results. */
 public class ExportConfigurationToXmlStagingTest
 {
+    @Test
+    public void populatedDestinationIsReplacedCompletelyWithoutMixingAttempts() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.seedPrevious();
+            f.holdNative = true;
+            String pending = f.call();
+            assertTrue(f.entered.await(5, TimeUnit.SECONDS));
+            f.assertPrevious(f.output);
+            assertFalse(Files.exists(f.output.resolve("Catalog.xml"))); //$NON-NLS-1$
+            f.release.countDown();
+            String result = f.done(pending);
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+            assertEquals("root", Files.readString(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("child", Files.readString(f.output.resolve("Catalog.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(Files.exists(f.output.resolve("obsolete"))); //$NON-NLS-1$
+            assertEquals(2, f.moves.get());
+            assertTrue(f.observedGap);
+            f.assertOnlyOutput();
+        }
+    }
+
+    @Test
+    public void unrenamableDestinationIsPreservedWithAnActionableError() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.seedPrevious();
+            f.rejectedMove = 1;
+            String result = f.done(f.call());
+            assertTrue(result, result.contains("Cannot atomically rename existing outputPath")); //$NON-NLS-1$
+            assertTrue(result, result.contains(f.output.toString()));
+            assertTrue(result, result.contains("Use a regular directory")); //$NON-NLS-1$
+            f.assertPrevious(f.output);
+            assertEquals(1, f.moves.get());
+            f.assertOnlyOutput();
+        }
+    }
+
+    @Test
+    public void failureBetweenRenamesRestoresTheCompletePreviousDirectory() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.seedPrevious();
+            f.rejectedMove = 2;
+            String result = f.done(f.call());
+            assertTrue(result, result.contains("previous output was restored")); //$NON-NLS-1$
+            assertTrue(result, result.contains(f.output.toString()));
+            assertFalse(result, result.contains("status: success")); //$NON-NLS-1$
+            f.assertPrevious(f.output);
+            assertFalse(Files.exists(f.output.resolve("Catalog.xml"))); //$NON-NLS-1$
+            assertEquals(3, f.moves.get());
+            assertTrue(f.observedGap);
+            f.assertOnlyOutput();
+        }
+    }
+
+    @Test
+    public void rollbackFailureRetainsPreviousDataAndNamesItsRecoveryPath() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.seedPrevious();
+            f.rejectedMove = 2;
+            f.rejectRollback = true;
+            String result = f.done(f.call());
+            assertTrue(result, result.contains("restore it manually before retrying")); //$NON-NLS-1$
+            assertTrue(result, result.contains(f.output.toString()));
+            assertTrue(result, result.contains(f.previous.toString()));
+            assertTrue(result, result.contains("operationError")); //$NON-NLS-1$
+            assertFalse(Files.exists(f.output));
+            assertFalse(Files.exists(f.staging));
+            f.assertPrevious(f.previous);
+            assertEquals(3, f.moves.get());
+        }
+    }
+
+    @Test
+    public void recreatedDestinationDuringTheRenameGapIsNotOverwrittenByRollback() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.seedPrevious();
+            f.recreateDestination = true;
+            String result = f.done(f.call());
+            assertTrue(result, result.contains("outputPath was recreated during publication")); //$NON-NLS-1$
+            assertTrue(result, result.contains(f.previous.toString()));
+            assertEquals("foreign", Files.readString(f.output.resolve("other-writer.txt"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(Files.exists(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$
+            assertFalse(Files.exists(f.staging));
+            f.assertPrevious(f.previous);
+            assertEquals(1, f.moves.get());
+        }
+    }
+
     @Test
     public void destinationStaysEmptyUntilSuccessfulAtomicPublication() throws Exception
     {
@@ -118,6 +216,28 @@ public class ExportConfigurationToXmlStagingTest
     }
 
     @Test
+    public void changedExistingDirectoryIsPreservedBeforeRetirement() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.seedPrevious();
+            f.holdNative = true;
+            String pending = f.call();
+            assertTrue(f.entered.await(5, TimeUnit.SECONDS));
+            Path sentinel = f.output.resolve("other-writer.txt"); //$NON-NLS-1$
+            Files.writeString(sentinel, "preserve"); //$NON-NLS-1$
+            Files.setLastModifiedTime(f.output, java.nio.file.attribute.FileTime.fromMillis(1_700_000_000_000L));
+            f.release.countDown();
+            String result = f.done(pending);
+            assertTrue(result, result.contains("outputPath changed during export")); //$NON-NLS-1$
+            assertEquals("preserve", Files.readString(sentinel)); //$NON-NLS-1$
+            f.assertPrevious(f.output);
+            assertEquals(0, f.moves.get());
+            f.assertOnlyOutput();
+        }
+    }
+
+    @Test
     public void blockedPublicationRetainsResourcesAndCannotReplaceTheUnknownOutcome() throws Exception
     {
         try (Fixture f = new Fixture(500))
@@ -194,13 +314,20 @@ public class ExportConfigurationToXmlStagingTest
         final CountDownLatch publishing = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
         final AtomicInteger calls = new AtomicInteger();
+        final AtomicInteger moves = new AtomicInteger();
         final ExportConfigurationToXmlTool tool;
         volatile Path staging;
+        Path previous;
+        boolean observedGap;
+        boolean seeded;
         boolean holdNative;
         boolean holdPublication;
         boolean holdPreparation;
         boolean rejectPreparation;
         boolean rejectMove;
+        int rejectedMove;
+        boolean rejectRollback;
+        boolean recreateDestination;
 
         Fixture(long timeoutMs) throws IOException
         {
@@ -221,7 +348,7 @@ public class ExportConfigurationToXmlStagingTest
                         return staging;
                     }
 
-                    @Override void publish(Path stage, Path path) throws IOException
+                    @Override void publish(Path stage, Path path, BasicFileAttributes expected) throws IOException
                     {
                         publishing.countDown();
                         if (holdPublication) { awaitIgnoringInterrupt(release); }
@@ -230,9 +357,56 @@ public class ExportConfigurationToXmlStagingTest
                             throw new AtomicMoveNotSupportedException(stage.toString(), path.toString(),
                                 "atomic publication unavailable"); //$NON-NLS-1$
                         }
-                        super.publish(stage, path);
+                        super.publish(stage, path, expected);
+                    }
+
+                    @Override void moveDirectory(Path source, Path destination) throws IOException
+                    {
+                        int step = moves.incrementAndGet();
+                        if (source.equals(output)) { previous = destination; }
+                        if (source.equals(staging) && previous != null)
+                        {
+                            assertFalse(Files.exists(output));
+                            if (seeded) { assertPrevious(previous); }
+                            assertEquals("root", Files.readString(staging.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+                            observedGap = true;
+                        }
+                        if (step == rejectedMove || (rejectRollback && step == 3))
+                        {
+                            throw new AtomicMoveNotSupportedException(source.toString(), destination.toString(),
+                                "atomic rename refused at step " + step); //$NON-NLS-1$
+                        }
+                        super.moveDirectory(source, destination);
+                        if (source.equals(output) && recreateDestination)
+                        {
+                            Files.createDirectory(output);
+                            Files.writeString(output.resolve("other-writer.txt"), "foreign"); //$NON-NLS-1$ //$NON-NLS-2$
+                        }
                     }
                 }, (name, budget) -> List.of(), ms -> true);
+        }
+
+        void seedPrevious() throws IOException
+        {
+            seeded = true;
+            Files.createDirectory(output);
+            Files.writeString(output.resolve("Configuration.xml"), "old root"); //$NON-NLS-1$ //$NON-NLS-2$
+            Files.createDirectory(output.resolve("obsolete")); //$NON-NLS-1$
+            Files.writeString(output.resolve("obsolete/child.xml"), "old child"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        void assertPrevious(Path directory) throws IOException
+        {
+            assertEquals("old root", Files.readString(directory.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("old child", Files.readString(directory.resolve("obsolete/child.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        void assertOnlyOutput() throws IOException
+        {
+            try (var children = Files.list(parent))
+            {
+                assertEquals(List.of("out"), children.map(p -> p.getFileName().toString()).sorted().toList()); //$NON-NLS-1$
+            }
         }
 
         String call()

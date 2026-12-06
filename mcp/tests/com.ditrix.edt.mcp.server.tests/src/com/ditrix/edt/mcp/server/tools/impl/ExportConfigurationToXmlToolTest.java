@@ -22,6 +22,7 @@ import org.junit.Test;
 import org.eclipse.core.resources.IProject;
 
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
@@ -42,33 +43,49 @@ import com.google.gson.JsonParser;
 public class ExportConfigurationToXmlToolTest
 {
     @Test
-    public void testPopulatedDestinationIsRefusedWithoutChangingItsRoot() throws Exception
+    public void testPopulatedDestinationIsReplacedWithARewrittenRoot() throws Exception
     {
         try (ExportAttempt attempt = new ExportAttempt(ExportMode.ROOT_FILE))
         {
             Path root = seedRoot(attempt);
             FileTime before = Files.getLastModifiedTime(root);
-            assertPopulatedDestinationRefusal(attempt, attempt.execute());
+            Files.writeString(attempt.output.resolve("obsolete.xml"), "old child"); //$NON-NLS-1$ //$NON-NLS-2$
+            String result = attempt.execute();
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
             assertEquals("<Metadata/>", Files.readString(root)); //$NON-NLS-1$
+            assertTrue(Files.getLastModifiedTime(root).compareTo(before) > 0);
+            assertFalse(Files.exists(attempt.output.resolve("obsolete.xml"))); //$NON-NLS-1$
+            assertEquals(1, attempt.api.calls);
+        }
+    }
+
+    @Test
+    public void testPreexistingRootCannotProveAnEmptyAttempt() throws Exception
+    {
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.NOTHING))
+        {
+            Path root = seedRoot(attempt);
+            FileTime before = Files.getLastModifiedTime(root);
+            assertUnpublishedAttempts(attempt, attempt.execute());
+            assertEquals("<OldMetadata/>", Files.readString(root)); //$NON-NLS-1$
             assertEquals(before, Files.getLastModifiedTime(root));
         }
     }
 
-    private void assertPopulatedDestinationRefusal(ExportAttempt attempt, String result)
+    private void assertUnpublishedAttempts(ExportAttempt attempt, String result)
     {
         JsonObject error = JsonParser.parseString(result).getAsJsonObject();
         assertFalse(result, error.get("success").getAsBoolean()); //$NON-NLS-1$
-        assertTrue(result, result.contains("outputPath is not empty")); //$NON-NLS-1$
+        assertTrue(result, result.contains("attempted twice")); //$NON-NLS-1$
         assertTrue(result, result.contains(attempt.output.toString()));
-        assertTrue(result, result.contains("fresh outputPath")); //$NON-NLS-1$
-        assertTrue(result, result.contains("Nothing ran")); //$NON-NLS-1$
-        assertEquals(0, attempt.api.calls);
+        assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+        assertEquals(2, attempt.api.calls);
     }
 
     private Path seedRoot(ExportAttempt attempt) throws IOException
     {
-        Path root = attempt.output.resolve("Configuration.xml");
-        Files.writeString(root, "<Metadata/>");
+        Path root = attempt.output.resolve("Configuration.xml"); //$NON-NLS-1$
+        Files.writeString(root, "<OldMetadata/>"); //$NON-NLS-1$
         Files.setLastModifiedTime(root, FileTime.fromMillis(1_700_000_000_000L));
         return root;
     }
@@ -97,19 +114,19 @@ public class ExportConfigurationToXmlToolTest
     }
 
     @Test
-    public void testDirectoryBeforeTheCallIsNotRetried() throws Exception
+    public void testOldRootDirectoryDoesNotProveOrBlockNewAttempts() throws Exception
     {
         try (ExportAttempt attempt = new ExportAttempt(ExportMode.NOTHING))
         {
             Files.createDirectories(attempt.output.resolve("Configuration.xml"));
             String result = attempt.execute();
-            assertPopulatedDestinationRefusal(attempt, result);
-            assertEquals(List.of(), attempt.events);
+            assertUnpublishedAttempts(attempt, result);
+            assertTrue(Files.isDirectory(attempt.output.resolve("Configuration.xml"))); //$NON-NLS-1$
         }
     }
 
     @Test
-    public void testDanglingSymlinkRootIsNotRetried() throws Exception
+    public void testOldDanglingSymlinkRootDoesNotProveOrBlockNewAttempts() throws Exception
     {
         try (ExportAttempt attempt = new ExportAttempt(ExportMode.NOTHING))
         {
@@ -122,7 +139,8 @@ public class ExportConfigurationToXmlToolTest
             {
                 org.junit.Assume.assumeNoException(e);
             }
-            assertPopulatedDestinationRefusal(attempt, attempt.execute());
+            assertUnpublishedAttempts(attempt, attempt.execute());
+            assertTrue(Files.isSymbolicLink(attempt.output.resolve("Configuration.xml"))); //$NON-NLS-1$
         }
     }
 
@@ -419,6 +437,16 @@ public class ExportConfigurationToXmlToolTest
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"outputPath\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"waitSeconds\"")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testDestinationOverwriteWarningSurvivesWireCompaction()
+    {
+        var schema = JsonParser.parseString(new ExportConfigurationToXmlTool().getInputSchema());
+        var compacted = InputSchemaCompactor.compact(ExportConfigurationToXmlTool.NAME, schema).getAsJsonObject();
+        String warning = compacted.getAsJsonObject("properties").getAsJsonObject("outputPath") //$NON-NLS-1$ //$NON-NLS-2$
+            .get("description").getAsString(); //$NON-NLS-1$
+        assertTrue(warning, warning.contains("overwrites its entire contents")); //$NON-NLS-1$
     }
 
     @Test

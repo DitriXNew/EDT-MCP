@@ -30,8 +30,8 @@ WHAT THE TOOL DOES (from ExportConfigurationToXmlTool.java):
       - normalized to an absolute path (Paths.get(..).toAbsolutePath().normalize())
       - if it EXISTS but is NOT a directory (a plain file) =>
             "outputPath exists but is not a directory: <abs>"
-      - otherwise Files.createDirectories(outputPath) (a missing dir is created;
-        that is NOT an error)
+      - each attempt writes to fresh sibling staging; whole-directory renames publish
+        success, replacing existing contents without mixing attempts
       - export writes to ANY absolute path; a path outside the workspace is flagged
         (outsideWorkspace: true) but NOT rejected.
 
@@ -554,26 +554,31 @@ def test_invalid_wait_seconds_refuses_before_writing():
 
 
 @e2e_test(tool="export_configuration_to_xml", kind="action")
-def test_populated_destination_is_refused_and_preserved():
-    """Atomic publication requires a fresh destination; an older export is preserved byte-for-byte."""
+def test_populated_destination_is_completely_replaced():
+    """A fresh dump replaces old root/children, with no obsolete files from the previous export."""
+    import xml.etree.ElementTree as ET
     parent = tempfile.mkdtemp(prefix="edt_export_populated_e2e_")
     out_dir = os.path.join(parent, "out")
     os.mkdir(out_dir)
-    before = {"Configuration.xml": b"<OldConfiguration/>", "orphan.xml": b"keep old child"}
     try:
-        for name, data in before.items():
-            with open(os.path.join(out_dir, name), "wb") as fh:
-                fh.write(data)
+        with open(os.path.join(out_dir, "Configuration.xml"), "wb") as fh:
+            fh.write(b"<OldConfiguration/>")
+        os.mkdir(os.path.join(out_dir, "obsolete"))
+        with open(os.path.join(out_dir, "obsolete", "orphan.xml"), "wb") as fh:
+            fh.write(b"old child")
         r = export_call({"projectName": PROJECT, "outputPath": out_dir})
-        error = assert_error(r, "populated export destination")
-        assert_error_quality(error, names=["outputPath", out_dir], suggests=["fresh", "empty"])
-        assert "Nothing ran" in error, "refusal must occur before native handoff"
-        assert "mutationOutcomeUnknown" not in r.text, "destination refusal has a known no-run outcome"
-        assert sorted(os.listdir(out_dir)) == sorted(before), "refusal must not add destination files"
-        for name, data in before.items():
-            with open(os.path.join(out_dir, name), "rb") as fh:
-                assert fh.read() == data, "refusal changed " + name
-        assert os.listdir(parent) == ["out"], "refusal must not prepare a staging directory"
-        assert_no_diff("populated destination refusal must not modify the source fixture")
+        assert_ok(r, "replace a populated export destination")
+        assert_contains(r.text, "status: success", "terminal export success")
+        # Read immediately after completion, before another MCP call can mask an early return.
+        for relative, element in [("Configuration.xml", "Configuration"),
+                                  ("Catalogs/Catalog.xml", "Catalog")]:
+            path = os.path.join(out_dir, relative)
+            assert os.path.isfile(path), "replacement export must write " + relative
+            root = ET.parse(path).getroot()
+            assert any(node.tag.rsplit("}", 1)[-1] == element for node in root.iter()), relative
+        assert not os.path.exists(os.path.join(out_dir, "obsolete")), "old children must not survive"
+        assert os.listdir(parent) == ["out"], "publication must clean staging and the retired export"
+        assert_no_diff("replacing an external dump must not modify the source fixture")
     finally:
-        shutil.rmtree(parent, ignore_errors=True)
+        if export_output_settled(out_dir):
+            shutil.rmtree(parent, ignore_errors=True)

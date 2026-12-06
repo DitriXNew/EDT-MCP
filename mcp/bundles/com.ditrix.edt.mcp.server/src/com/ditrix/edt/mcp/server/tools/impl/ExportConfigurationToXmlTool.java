@@ -11,12 +11,15 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
@@ -132,7 +135,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         return JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME, "EDT project name to export (required)", true) //$NON-NLS-1$
             .stringProperty(KEY_OUTPUT_PATH,
-                "Fresh or empty filesystem directory for the XML files (required)", true) //$NON-NLS-1$
+                "XML directory; success overwrites its entire contents (required)", true) //$NON-NLS-1$
             .integerProperty("waitSeconds", //$NON-NLS-1$
                 "Per-call wait, default 20, integer 0..45; expiry does not cancel export") //$NON-NLS-1$
             .build();
@@ -229,18 +232,12 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         {
             // Refuse incompatible destinations before invoking EDT or preparing staging files.
             progress.add("Resolving export project and destination."); //$NON-NLS-1$
-            if (Files.exists(outputPath) && !Files.isDirectory(outputPath))
+            BasicFileAttributes destination = support.readDestination(outputPath);
+            if (destination != null && !destination.isDirectory())
             {
                 return ToolResult.error(
                     "outputPath exists but is not a directory: " + outputPath //$NON-NLS-1$
                         + ". Pass a directory. " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(); //$NON-NLS-1$
-            }
-
-            if (!support.destinationAvailable(outputPath))
-            {
-                return ToolResult.error("outputPath is not empty: " + outputPath //$NON-NLS-1$
-                    + ". Pass a fresh outputPath or an empty directory for atomic publication. " //$NON-NLS-1$
-                    + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson();
             }
 
             // Resolve the project before the CLI API and before creating outputPath: an
@@ -298,7 +295,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                     progress.remainingMillis(), ignored -> {
                         try
                         {
-                            runCommittedExport(projectName, outputPath, rootXml, outsideWorkspace,
+                            runCommittedExport(projectName, outputPath, destination, rootXml, outsideWorkspace,
                                 method, api, progress, monitor, state);
                         }
                         finally
@@ -327,7 +324,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         }
     }
 
-    private void runCommittedExport(String projectName, Path outputPath, Path rootXml,
+    private void runCommittedExport(String projectName, Path outputPath, BasicFileAttributes destination, Path rootXml,
         boolean outsideWorkspace, Method method, Object api, ProgressReporter progress,
         IProgressMonitor monitor, ExportState state)
     {
@@ -410,8 +407,8 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             {
                 return;
             }
-            // No copy fallback: publication must replace the directory as one filesystem operation.
-            support.publish(staging, outputPath);
+            // Rename whole directories so the destination never contains files from both exports.
+            support.publish(staging, outputPath, destination);
             staging = null;
 
             state.observeSettled(completed);
@@ -544,19 +541,15 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             }
         }
 
-        boolean destinationAvailable(Path outputPath) throws IOException
+        BasicFileAttributes readDestination(Path outputPath) throws IOException
         {
-            if (!Files.exists(outputPath, LinkOption.NOFOLLOW_LINKS))
+            try
             {
-                return true;
+                return Files.readAttributes(outputPath, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             }
-            if (!Files.isDirectory(outputPath, LinkOption.NOFOLLOW_LINKS))
+            catch (NoSuchFileException absent)
             {
-                return false;
-            }
-            try (var children = Files.list(outputPath))
-            {
-                return children.findAny().isEmpty();
+                return null;
             }
         }
 
@@ -568,14 +561,114 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             return Files.createTempDirectory(parent, ".edtmcp-export-"); //$NON-NLS-1$
         }
 
-        void publish(Path staging, Path outputPath) throws IOException
+        void publish(Path staging, Path outputPath, BasicFileAttributes expected) throws IOException
         {
-            if (!destinationAvailable(outputPath))
+            BasicFileAttributes current = readDestination(outputPath);
+            if (!sameDestination(expected, current))
             {
                 throw new IOException("outputPath changed during export: " + outputPath //$NON-NLS-1$
                     + ". Use a fresh outputPath; staged files were not published."); //$NON-NLS-1$
             }
-            Files.move(staging, outputPath, StandardCopyOption.ATOMIC_MOVE);
+            if (current == null)
+            {
+                try
+                {
+                    moveDirectory(staging, outputPath);
+                }
+                catch (IOException failure)
+                {
+                    throw new IOException("Cannot atomically publish outputPath '" + outputPath //$NON-NLS-1$
+                        + "'. Use a regular directory on the staging filesystem: " //$NON-NLS-1$
+                        + PlatformFailures.describe(failure), failure);
+                }
+                return;
+            }
+
+            // A unique container gives the old directory an absent rename target on the same filesystem.
+            Path retired = Files.createTempDirectory(outputPath.getParent(), ".edtmcp-export-old-"); //$NON-NLS-1$
+            Path previous = retired.resolve("previous"); //$NON-NLS-1$
+            boolean oldRetained = false;
+            try
+            {
+                try
+                {
+                    moveDirectory(outputPath, previous);
+                }
+                catch (IOException failure)
+                {
+                    throw new IOException("Cannot atomically rename existing outputPath '" + outputPath //$NON-NLS-1$
+                        + "' (it may be a mount point). Use a regular directory on the staging filesystem: " //$NON-NLS-1$
+                        + PlatformFailures.describe(failure), failure);
+                }
+                oldRetained = true;
+                try
+                {
+                    requireAbsent(outputPath);
+                    moveDirectory(staging, outputPath);
+                }
+                catch (IOException | RuntimeException failure)
+                {
+                    try
+                    {
+                        requireAbsent(outputPath);
+                        moveDirectory(previous, outputPath);
+                        oldRetained = false;
+                    }
+                    catch (IOException | RuntimeException rollbackFailure)
+                    {
+                        IOException recovery = new IOException("Cannot publish outputPath '" + outputPath //$NON-NLS-1$
+                            + "' or restore its previous directory. Previous output is retained at '" + previous //$NON-NLS-1$
+                            + "'; inspect both paths and restore it manually before retrying: " //$NON-NLS-1$
+                            + PlatformFailures.describe(failure) + "; rollback: " //$NON-NLS-1$
+                            + PlatformFailures.describe(rollbackFailure));
+                        recovery.addSuppressed(failure);
+                        recovery.addSuppressed(rollbackFailure);
+                        throw recovery;
+                    }
+                    throw new IOException("Cannot publish outputPath '" + outputPath //$NON-NLS-1$
+                        + "'; previous output was restored. Check permissions and retry: " //$NON-NLS-1$
+                        + PlatformFailures.describe(failure), failure);
+                }
+            }
+            finally
+            {
+                // Never delete the old data when rollback failed; the error names its recovery path.
+                if (!oldRetained && !BinaryToXmlConverter.deleteQuietly(retired))
+                {
+                    Activator.logWarning("Cannot clean export retirement directory: " + retired); //$NON-NLS-1$
+                }
+            }
+            if (!BinaryToXmlConverter.deleteQuietly(retired))
+            {
+                throw new IOException("Export was published to '" + outputPath //$NON-NLS-1$
+                    + "', but previous-output cleanup is incomplete at '" + retired //$NON-NLS-1$
+                    + "'. Inspect the published export before removing that retired directory."); //$NON-NLS-1$
+            }
+        }
+
+        private static boolean sameDestination(BasicFileAttributes expected, BasicFileAttributes current)
+        {
+            if (expected == null || current == null)
+            {
+                return expected == current;
+            }
+            return current.isDirectory() && Objects.equals(expected.fileKey(), current.fileKey())
+                && expected.creationTime().equals(current.creationTime())
+                && expected.lastModifiedTime().equals(current.lastModifiedTime()) && expected.size() == current.size();
+        }
+
+        private void requireAbsent(Path outputPath) throws IOException
+        {
+            if (readDestination(outputPath) != null)
+            {
+                throw new IOException("outputPath was recreated during publication: " + outputPath //$NON-NLS-1$
+                    + ". Preserve that directory and inspect the previous export before retrying."); //$NON-NLS-1$
+            }
+        }
+
+        void moveDirectory(Path source, Path destination) throws IOException
+        {
+            Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE);
         }
 
         void requireProject(String projectName)
