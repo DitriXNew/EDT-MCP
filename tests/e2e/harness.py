@@ -3663,8 +3663,10 @@ def assert_languagetool_error(r, action, api, project):
     named = [a or b for a, b in re.findall(r'[Pp]roject "([^"]+)"|project: ([^\s.,;]+)', err)]
     if any(n != project for n in named):
         raise E2EAssertion("the refusal names another project than %s: %r" % (project, err[:300]))
-    assert_error_quality(err, names=[action + " failed"], suggests=[],
-                         ctx="LanguageTool refusal is relayed with the failed action")
+    # The reason itself, not the whole text: the action label would make a bare "Error" or an empty
+    # reason look like a clear message.
+    assert_error_quality(err[len(prefix):], names=[], suggests=[],
+                         ctx="the reason LanguageTool gave after '%s'" % prefix)
 
 
 def poll_diff_contains(substr, timeout=10, ctx=""):

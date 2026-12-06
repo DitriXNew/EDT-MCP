@@ -94,6 +94,12 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
                                         "Translate configuration", "ISynchronizeProjectApi", PROJECT)
         probe.assert_called_once_with("get_translation_project_info", {"projectName": PROJECT})
 
+    def test_a_bare_or_empty_reason_after_the_prefix_fails(self):
+        # The automated review of PR #1125 (second round): the action label must not stand in for the reason.
+        self.rejects("{action} failed: Error", "installed")
+        self.rejects("{action} failed:    ", "installed")
+        self.rejects("{action} failed: ", "installed")
+
     def test_a_raw_stack_trace_after_the_prefix_fails(self):
         self.rejects("{action} failed: java.lang.IllegalStateException: x\n\tat a.B.c(B.java:1)", "installed")
 
