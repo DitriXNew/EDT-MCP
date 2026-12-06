@@ -450,7 +450,7 @@
           "type": "string"
         },
         "timeout": {
-          "description": "How long to wait for the clean build itself, per project, in seconds (default 120, clamped to 10..3600). On expiry the call fails with a timeout error instead of waiting forever; the clean may still be running in EDT afterwards. Does not cover the subsequent revalidation wait.",
+          "description": "How long to wait for the clean build itself, per project, in seconds (default 120, clamped to 10..3600). On expiry the call fails with a timeout error instead of waiting forever; the clean may still be running in EDT afterwards. Does not cover the subsequent revalidation wait. All phases share a call budget of this timeout plus 180 seconds.",
           "type": "integer"
         }
       },
@@ -460,20 +460,35 @@
     "name": "clean_project",
     "outputSchema": {
       "properties": {
+        "cleanBuildCompleted": {
+          "type": "boolean"
+        },
         "dependentsStillBuilding": {
           "items": {
             "type": "string"
           },
           "type": "array"
         },
+        "derivedData": {
+          "type": "object"
+        },
+        "lifecycleWaits": {
+          "type": "object"
+        },
         "message": {
           "type": "string"
+        },
+        "mutationOutcomeUnknown": {
+          "type": "boolean"
         },
         "notRestarted": {
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "phase": {
+          "type": "string"
         },
         "projects": {
           "items": {
@@ -492,6 +507,15 @@
         },
         "restartFailure": {
           "type": "string"
+        },
+        "restartJobsFinished": {
+          "type": "boolean"
+        },
+        "restartStates": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
         },
         "success": {
           "type": "boolean"

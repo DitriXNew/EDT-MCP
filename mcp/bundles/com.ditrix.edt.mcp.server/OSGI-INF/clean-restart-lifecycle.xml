@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scr:component xmlns:scr="http://www.osgi.org/xmlns/scr/v1.1.0" name="com.ditrix.edt.mcp.cleanRestart">
+    <implementation class="com.ditrix.edt.mcp.server.utils.CleanRestartLifecycle"/>
+    <service>
+        <provide interface="com.ditrix.edt.mcp.server.utils.CleanRestartLifecycle"/>
+    </service>
+</scr:component>

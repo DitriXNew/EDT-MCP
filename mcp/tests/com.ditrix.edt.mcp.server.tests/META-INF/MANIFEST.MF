@@ -21,4 +21,5 @@ Import-Package: com._1c.g5.v8.dt.bsl,
  org.junit.runners;version="4.13.0",
  org.mockito,
  org.mockito.invocation,
- org.mockito.stubbing
+ org.mockito.stubbing,
+ org.mockito.verification

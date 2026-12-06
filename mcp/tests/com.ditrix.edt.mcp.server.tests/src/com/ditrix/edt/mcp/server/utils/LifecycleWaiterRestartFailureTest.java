@@ -15,12 +15,55 @@ import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
 import com._1c.g5.v8.dt.lifecycle.IServiceContextLifecycleListener;
+import com._1c.g5.v8.dt.lifecycle.ServiceState;
+import com._1c.g5.v8.dt.core.platform.IDtProject;
+import com._1c.g5.v8.dt.core.lifecycle.ProjectContext;
 import com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
 
 /** A restart can fail before it stops every member of its scope. */
 public class LifecycleWaiterRestartFailureTest
 {
+    @Test
+    public void anInterruptedCallerCannotConfirmAFreshStartedState()
+    {
+        IServicesOrchestrator services = mock(IServicesOrchestrator.class);
+        ProjectRestartWaiter waiter = new ProjectRestartWaiter(services, "InterruptedFreshState");
+        Thread.currentThread().interrupt();
+        try
+        {
+            assertFalse(waiter.awaitUntil(System.nanoTime() + TimeUnit.SECONDS.toNanos(5), null, () -> {
+                throw new AssertionError("must not probe after interruption");
+            }));
+            assertTrue(Thread.currentThread().isInterrupted());
+        }
+        finally
+        {
+            Thread.interrupted();
+            waiter.cleanup();
+        }
+    }
+
+    @Test
+    public void interruptionWhileReadingFreshStateCannotConfirmCompletion()
+    {
+        IServicesOrchestrator services = mock(IServicesOrchestrator.class);
+        ProjectRestartWaiter waiter = new ProjectRestartWaiter(services, "InterruptedFreshProbe");
+        try
+        {
+            assertFalse(waiter.awaitUntil(System.nanoTime() + TimeUnit.SECONDS.toNanos(5), null, () -> {
+                Thread.currentThread().interrupt();
+                return true;
+            }));
+            assertTrue(Thread.currentThread().isInterrupted());
+        }
+        finally
+        {
+            Thread.interrupted();
+            waiter.cleanup();
+        }
+    }
+
     @Test
     public void testAFailedRestartAbortsTheStoppedPhaseWithoutSpendingTheBudget()
     {
@@ -43,5 +86,81 @@ public class LifecycleWaiterRestartFailureTest
             ArgumentCaptor.forClass(IServiceContextLifecycleListener.class);
         verify(services).addListener(listener.capture());
         verify(services, times(1)).removeListener(listener.getValue());
+    }
+    @Test
+    public void testFreshStateConfirmsAMissedEventWithoutConsumingTheBudget()
+    {
+        IServicesOrchestrator services = mock(IServicesOrchestrator.class);
+        ProjectRestartWaiter waiter = new ProjectRestartWaiter(services, "MissedEvent");
+        try
+        {
+            long start = System.nanoTime();
+            assertTrue(waiter.awaitUntil(start + TimeUnit.SECONDS.toNanos(2), null, () -> true));
+            assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 500);
+        }
+        finally
+        {
+            waiter.cleanup();
+        }
+        verify(services).removeListener(any());
+    }
+
+    @Test
+    public void testLateStateConfirmsAMissedEventAndInterruptedWaitKeepsItsFlag()
+    {
+        IServicesOrchestrator services = mock(IServicesOrchestrator.class);
+        ProjectRestartWaiter waiter = new ProjectRestartWaiter(services, "LateState");
+        java.util.concurrent.atomic.AtomicInteger probes = new java.util.concurrent.atomic.AtomicInteger();
+        try
+        {
+            assertTrue(waiter.awaitUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(50), null,
+                () -> probes.incrementAndGet() >= 2));
+            Thread.currentThread().interrupt();
+            assertFalse(waiter.awaitUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(50), null, () -> false));
+            assertTrue(Thread.currentThread().isInterrupted());
+        }
+        finally
+        {
+            Thread.interrupted();
+            waiter.cleanup();
+        }
+        verify(services).removeListener(any());
+    }
+
+    @Test
+    public void testEveryEventReachesTheCleanObserverWhileOnlyStoppedThenStartedReleasesTheWait()
+    {
+        IServicesOrchestrator services = mock(IServicesOrchestrator.class);
+        ProjectRestartWaiter waiter = new ProjectRestartWaiter(services, "Target");
+        ArgumentCaptor<IServiceContextLifecycleListener> capture =
+            ArgumentCaptor.forClass(IServiceContextLifecycleListener.class);
+        verify(services).addListener(capture.capture());
+        IDtProject target = mock(IDtProject.class), other = mock(IDtProject.class);
+        when(target.getName()).thenReturn("Target");
+        when(other.getName()).thenReturn("Other");
+        IServiceContextLifecycleListener listener = capture.getValue();
+        java.util.List<ServiceState> observed = new java.util.concurrent.CopyOnWriteArrayList<>();
+        waiter.observeClean((context, state) -> observed.add(state));
+        try
+        {
+            listener.contextStateChanged(new ProjectContext(target), ServiceState.STARTED);
+            assertFalse("an existing STARTED context is not a restart",
+                waiter.awaitUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(10), null));
+            listener.contextStateChanged(new ProjectContext(other), ServiceState.STOPPED);
+            listener.contextStateChanged(new ProjectContext(target), ServiceState.STARTED);
+            assertFalse("another project cannot release this wait",
+                waiter.awaitUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(10), null));
+            listener.contextStateChanged(new ProjectContext(target), ServiceState.STOPPED);
+            listener.contextStateChanged(new ProjectContext(target), ServiceState.STARTED);
+            assertTrue(waiter.awaitUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(10), null));
+            assertEquals("each event of the project is one generation step", 4, waiter.lifecycleEvents());
+            assertEquals("the clean observer sees every event of the project, in order", java.util.List.of(
+                ServiceState.STARTED, ServiceState.STARTED, ServiceState.STOPPED, ServiceState.STARTED), observed);
+        }
+        finally
+        {
+            waiter.cleanup();
+        }
+        verify(services).removeListener(listener);
     }
 }

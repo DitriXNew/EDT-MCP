@@ -150,8 +150,8 @@ public class MutationBoundaryRatchetTest
             "Recorded export or opaque write evidence; recorded commit takes precedence.")), //$NON-NLS-1$
         Map.entry("tools/impl/BuildExternalObjectsTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Build/export evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/impl/CleanProjectTool.java", new MarkerOwner(4, //$NON-NLS-1$
-            "Clean/restart evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/CleanProjectTool.java", new MarkerOwner(12, //$NON-NLS-1$
+            "Clean/restart outcome evidence (MODEL I7/I9), independent of catch phase.")), //$NON-NLS-1$
         Map.entry("tools/impl/CloneMetadataObjectTool.java", new MarkerOwner(2, //$NON-NLS-1$
             "Clone transaction and external-file evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/CreateProjectTool.java", new MarkerOwner(3, //$NON-NLS-1$

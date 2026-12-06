@@ -11,6 +11,43 @@ import org.junit.Test;
 public class LifecycleWaiterQuiescenceTest
 {
     @Test
+    public void anAlreadyInterruptedCallerDoesNotProbeEvenAnIdleQueue()
+    {
+        Thread.currentThread().interrupt();
+        try
+        {
+            assertFalse(LifecycleWaiter.awaitQuiescence(() -> {
+                throw new AssertionError("must not probe after interruption");
+            }, 5_000, 0, 1));
+            assertTrue(Thread.currentThread().isInterrupted());
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    public void interruptionDuringTheProbeCannotPassEvenAZeroQuietWindow()
+    {
+        AtomicInteger probes = new AtomicInteger();
+        try
+        {
+            assertFalse(LifecycleWaiter.awaitQuiescence(() -> {
+                probes.incrementAndGet();
+                Thread.currentThread().interrupt();
+                return false;
+            }, 5_000, 0, 1));
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertTrue(probes.get() == 1);
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
     public void idleForTheQuietPeriodCompletes()
     {
         long start = System.nanoTime();

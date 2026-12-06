@@ -3,7 +3,6 @@
  * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
  * Licensed under AGPL-3.0-or-later
  */
-
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.*;
@@ -14,25 +13,34 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
+import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanCollection;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartSupport;
+import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectStateResult;
+import com.ditrix.edt.mcp.server.utils.CleanRestartEpoch;
+import com.ditrix.edt.mcp.server.utils.CleanRestartTestJob;
 import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-/** Derived-data completion covers started siblings on normal and recovered restart paths. */
+/** #1106 replaces #349's logged-only settlement with observed completion for the whole scope. */
 public class CleanProjectToolDependentSettleTest
 {
+    // These tests judge DD state, not real Eclipse scheduling or cold Mockito class-loading latency.
+    private static final long CLEAN_TIMEOUT_MS = 10_000;
+    private static final long LIFECYCLE_TIMEOUT_MS = 20_000;
+
     private static IDtProject project(String name)
     {
         IProject resource = mock(IProject.class);
@@ -52,60 +60,36 @@ public class CleanProjectToolDependentSettleTest
         final IDtProject external = project("ExtObj");
         final RestartJobFailureSignal failure = mock(RestartJobFailureSignal.class);
         final Map<IDtProject, Boolean> started = new LinkedHashMap<>();
-        final Map<String, ProjectState> states = new LinkedHashMap<>();
+        final Map<String, DerivedDataState> states = new LinkedHashMap<>();
         final List<String> derived = new ArrayList<>();
-        final List<String> checked = new ArrayList<>();
-        final List<String> recoveryRequests = new ArrayList<>();
-        boolean recover;
-        boolean recoverExtensionOnly;
-        boolean lateRecovery;
+        final List<Long> budgets = new ArrayList<>();
         boolean allTargets;
+        long now;
+        long spentPerWait;
 
-        Platform()
-        {
-            super(null, null);
-            when(failure.getFailure()).thenReturn("Project services restart failed");
-        }
-
+        Platform() { super(null, null); }
+        @Override long nanoTime() { return now; }
         @Override Collection<IDtProject> dependents(IDtProject project)
         {
             return project == target ? List.of(extension, external) : List.of();
         }
-        @Override ProjectRestartWaiter prepare(IDtProject project) { return null; }
-        @Override RestartJobFailureSignal watchFailures() { return failure; }
-        @Override boolean isStarted(IDtProject project) { return started.getOrDefault(project, true); }
-        @Override void awaitDerivedData(IProject project)
+        @Override ProjectRestartWaiter prepare(IDtProject project) { return mock(ProjectRestartWaiter.class); }
+        @Override long restartQuietMs() { return 1; }
+
+        @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
+        {
+            return CleanRestartTestJob.receipt(info.name, false,
+                dependents(info.dtProject).stream().map(IDtProject::getName).toList(), List.of());
+        }
+        @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }
+        @Override Collection<String> queuedNames() { return List.of(); }
+        @Override Boolean contextStarted(ProjectCleanInfo info) { return started.getOrDefault(info.dtProject, true); }
+        @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
         {
             derived.add(project.getName());
-            if (lateRecovery && project == target.getWorkspaceProject())
-            {
-                started.put(external, true);
-            }
-        }
-
-        @Override
-        ProjectStateResult stateOf(IProject project)
-        {
-            checked.add(project.getName());
-            assertEquals("check readiness after its derived-data wait", project.getName(),
-                derived.get(derived.size() - 1));
-            ProjectState state = states.getOrDefault(project.getName(), ProjectState.READY);
-            return new ProjectStateResult(state, state.getValue());
-        }
-
-        @Override Collection<IDtProject> recover(List<ProjectCleanInfo> projects, IProgressMonitor monitor)
-        {
-            List<IDtProject> issued = new ArrayList<>();
-            for (ProjectCleanInfo project : projects)
-            {
-                recoveryRequests.add(project.name);
-                if (recover || recoverExtensionOnly && project.dtProject == extension)
-                {
-                    started.put(project.dtProject, true);
-                    issued.add(project.dtProject);
-                }
-            }
-            return issued;
+            budgets.add(timeoutMs);
+            now += TimeUnit.MILLISECONDS.toNanos(Math.min(timeoutMs, spentPerWait));
+            return states.getOrDefault(project.getName(), DerivedDataState.COMPUTED);
         }
 
         JsonObject run()
@@ -117,155 +101,135 @@ public class CleanProjectToolDependentSettleTest
                     project.getName()));
                 collection.projectNamesList.add(project.getName());
             }
-            return JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 5_000, 0,
+            return JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection,
+                CLEAN_TIMEOUT_MS, LIFECYCLE_TIMEOUT_MS,
                 (info, monitor) -> {}, this)).getAsJsonObject();
         }
     }
 
-    private static List<String> unsettled(JsonObject result)
-    {
-        assertTrue("every completed clean must declare dependent settlement", result.has("dependentsStillBuilding"));
-        List<String> names = new ArrayList<>();
-        result.getAsJsonArray("dependentsStillBuilding").forEach(value -> names.add(value.getAsString()));
-        return names;
-    }
-
-    @Test
-    public void awaitsTargetsThenBothKindsOfStartedDependents()
+    @Test public void awaitsTargetsAndBothKindsOfDependents()
     {
         Platform platform = new Platform();
         JsonObject result = platform.run();
         assertTrue(result.get("success").getAsBoolean());
         assertEquals(List.of("Target", "Ext", "ExtObj"), platform.derived);
-        assertEquals(List.of("Ext", "ExtObj"), platform.checked);
-        assertEquals(List.of(), unsettled(result));
+        assertEquals(0, result.getAsJsonArray("dependentsStillBuilding").size());
         assertEquals("Clean and revalidation completed.", result.get("message").getAsString());
     }
 
-    @Test
-    public void anUnsettledDependentIsNamedWithoutChangingTheSuccessVerdict()
+    @Test public void pendingTargetAndDependentsFailWithTheActualState()
     {
-        Platform platform = new Platform();
-        platform.states.put("ExtObj", ProjectState.BUILDING);
-        JsonObject result = platform.run();
-        assertTrue(result.get("success").getAsBoolean());
-        assertEquals(List.of("ExtObj (building)"), unsettled(result));
-        assertEquals("Clean and revalidation completed. Dependent project(s) restarted by this clean had "
-            + "not settled when the wait ended: ExtObj (building). Wait for list_projects "
-            + "to report them 'ready' before relying on their model.", result.get("message").getAsString());
+        for (String name : List.of("Target", "Ext", "ExtObj"))
+        {
+            Platform platform = new Platform();
+            platform.states.put(name, DerivedDataState.PENDING);
+            JsonObject result = platform.run();
+            assertFalse(result.toString(), result.get("success").getAsBoolean());
+            assertTrue(result.toString(), result.has("mutationOutcomeUnknown"));
+            assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+            assertEquals("derivedData", result.get("phase").getAsString());
+            assertEquals("PENDING", result.getAsJsonObject("derivedData").get(name).getAsString());
+            assertTrue(result.get("error").getAsString().contains("Do not repeat clean"));
+            verify(platform.failure).close();
+        }
     }
 
-    @Test
-    public void notAvailableAfterTheWaitIsAlsoUnsettled()
+    @Test public void delayedCleanAdmissionStillReachesTheDerivedDataVerdict()
     {
         Platform platform = new Platform();
-        platform.states.put("ExtObj", ProjectState.NOT_AVAILABLE);
-        assertEquals(List.of("ExtObj (not_available)"), unsettled(platform.run()));
+        String targetName = "DelayedTarget" + System.nanoTime();
+        when(platform.target.getName()).thenReturn(targetName);
+        when(platform.target.getWorkspaceProject().getName()).thenReturn(targetName);
+        platform.states.put(targetName, DerivedDataState.PENDING);
+        String jobName = CleanProjectTool.NAME + ": clean build " + targetName;
+        AtomicBoolean delayed = new AtomicBoolean();
+        AtomicBoolean held = new AtomicBoolean();
+        JobChangeAdapter delay = new JobChangeAdapter()
+        {
+            @Override public void aboutToRun(IJobChangeEvent event)
+            {
+                if (jobName.equals(event.getJob().getName()) && delayed.compareAndSet(false, true))
+                {
+                    held.set(event.getJob().sleep());
+                    event.getJob().wakeUp(350);
+                }
+            }
+        };
+        Job.getJobManager().addJobChangeListener(delay);
+        JsonObject result;
+        try
+        {
+            result = platform.run();
+        }
+        finally
+        {
+            Job.getJobManager().removeJobChangeListener(delay);
+        }
+        assertTrue("the test must delay this clean job before it starts", held.get());
+        assertTrue(result.toString(), result.has("phase"));
+        assertEquals(result.toString(), "derivedData", result.get("phase").getAsString());
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertTrue(result.toString(), result.get("cleanBuildCompleted").getAsBoolean());
+        assertTrue(result.toString(), result.get("mutationOutcomeUnknown").getAsBoolean());
+        assertEquals("PENDING", result.getAsJsonObject("derivedData").get(targetName).getAsString());
+        assertEquals(List.of(targetName, "Ext", "ExtObj"), platform.derived);
+        verify(platform.failure).close();
     }
 
-    @Test
-    public void aSiblingThatNeverStartedIsNeitherAwaitedNorNamedAsStillComputing()
+    @Test public void unobservableDoesNotMeanComputed()
     {
         Platform platform = new Platform();
-        platform.started.put(platform.external, false);
-        platform.states.put("ExtObj", ProjectState.BUILDING);
-        JsonObject result = platform.run();
-        assertTrue(result.get("success").getAsBoolean());
-        assertEquals(List.of("Target", "Ext"), platform.derived);
-        assertEquals(List.of("Ext"), platform.checked);
-        assertEquals(List.of(), unsettled(result));
-        assertFalse(result.get("message").getAsString().contains("had not settled"));
-    }
-
-    @Test
-    public void recoveryAlsoWaitsAndNamesTheDependentThatHasNotSettled()
-    {
-        Platform platform = new Platform();
-        when(platform.failure.hasFailed()).thenReturn(true);
-        platform.started.put(platform.external, false);
-        platform.recover = true;
-        platform.states.put("ExtObj", ProjectState.BUILDING);
-        JsonObject result = platform.run();
-        assertTrue(result.get("success").getAsBoolean());
-        assertEquals(List.of("ExtObj"), platform.recoveryRequests);
-        assertEquals(List.of("Target", "Ext", "ExtObj"), platform.derived);
-        assertEquals("ExtObj", result.getAsJsonArray("recovered").get(0).getAsString());
-        assertEquals(List.of("ExtObj (building)"), unsettled(result));
-        assertTrue(result.get("message").getAsString()
-            .contains("had not settled when the wait ended: ExtObj (building)"));
-    }
-
-    @Test
-    public void failedRecoverySkipsAStoppedSiblingButReportsAnUnsettledRecoveredOne()
-    {
-        Platform platform = new Platform();
-        when(platform.failure.hasFailed()).thenReturn(true);
-        platform.started.put(platform.extension, false);
-        platform.started.put(platform.external, false);
-        platform.recoverExtensionOnly = true;
-        platform.states.put("Ext", ProjectState.BUILDING);
+        platform.states.put("ExtObj", DerivedDataState.UNOBSERVABLE);
         JsonObject result = platform.run();
         assertFalse(result.get("success").getAsBoolean());
-        assertEquals(List.of("Target", "Ext"), platform.derived);
-        assertEquals(List.of("Ext"), platform.checked);
-        assertEquals("ExtObj", result.getAsJsonArray("notRestarted").get(0).getAsString());
-        assertEquals(List.of("Ext (building)"), unsettled(result));
-        assertTrue(result.get("error").getAsString()
-            .contains("had not settled when the wait ended: Ext (building)"));
+        assertEquals("UNOBSERVABLE", result.getAsJsonObject("derivedData").get("ExtObj").getAsString());
+        assertEquals("ExtObj (UNOBSERVABLE)", result.getAsJsonArray("dependentsStillBuilding").get(0).getAsString());
     }
 
-    @Test
-    public void aDependentRecoveredDuringTheTargetWaitIsAwaitedToo()
+    @Test public void aSiblingThatNeverStartedFailsBeforeDerivedData()
     {
         Platform platform = new Platform();
-        when(platform.failure.hasFailed()).thenReturn(true);
         platform.started.put(platform.external, false);
-        platform.lateRecovery = true;
         JsonObject result = platform.run();
-        assertTrue(result.get("success").getAsBoolean());
-        assertEquals(List.of("Target", "Ext", "ExtObj"), platform.derived);
-        assertEquals(List.of(), unsettled(result));
+        assertFalse(result.get("success").getAsBoolean());
+        assertEquals("lifecycleRestart", result.get("phase").getAsString());
+        assertEquals("ExtObj", result.getAsJsonArray("notRestarted").get(0).getAsString());
+        assertTrue(platform.derived.isEmpty());
     }
 
-    @Test
-    public void cleanAllDoesNotDoubleWaitOrNameTargetsWhoseWaitExpired()
+    @Test public void cleanAllDoesNotDoubleWaitAndAlsoChecksTargetDerivedData()
     {
         Platform platform = new Platform();
         platform.allTargets = true;
-        platform.states.put("ExtObj", ProjectState.BUILDING);
-        JsonObject result = platform.run();
-        assertTrue(result.get("success").getAsBoolean());
+        platform.states.put("ExtObj", DerivedDataState.PENDING);
+        assertFalse(platform.run().get("success").getAsBoolean());
         assertEquals(List.of("Target", "Ext", "ExtObj"), platform.derived);
-        assertTrue(platform.checked.isEmpty());
-        assertEquals(List.of(), unsettled(result));
     }
 
-    /** The suffix must also be true for a dependent whose context is not up at all. */
-    @Test
-    public void aNotAvailableDependentIsDescribedAsNotSettled()
+    @Test public void oneRemainingBudgetIsSharedAcrossAllProjects()
     {
-        JsonObject result = JsonParser.parseString(CleanProjectTool.cleanCompletedResult(List.of("Target"),
-            List.of(), List.of("ExtObj (not_available)"))).getAsJsonObject();
-        assertTrue(result.get("success").getAsBoolean());
-        assertEquals(List.of("ExtObj (not_available)"), unsettled(result));
-        assertTrue(result.get("message").getAsString()
-            .endsWith(" Dependent project(s) restarted by this clean had not settled when the wait ended: "
-                + "ExtObj (not_available). Wait for list_projects to report them 'ready' before relying on "
-                + "their model."));
+        Platform platform = new Platform();
+        long totalBudget = CLEAN_TIMEOUT_MS + LIFECYCLE_TIMEOUT_MS;
+        platform.spentPerWait = totalBudget * 2 / 5;
+        JsonObject result = platform.run();
+        assertFalse("no budget remains for a fresh final lifecycle probe", result.get("success").getAsBoolean());
+        assertEquals("lifecycleRestart", result.get("phase").getAsString());
+        assertEquals(3, platform.budgets.size());
+        for (int i = 0; i < 3; i++)
+        {
+            assertTrue(platform.budgets.get(i) <= totalBudget - i * platform.spentPerWait);
+        }
+        assertEquals(TimeUnit.MILLISECONDS.toNanos(totalBudget), platform.now);
     }
 
-    @Test
-    public void schemaAndGuideDeclareTheDependentWaitAndItsHonestyField()
+    @Test public void schemaAndGuideDeclareSettlementAndUnknownOutcomes()
     {
         CleanProjectTool tool = new CleanProjectTool();
-        JsonObject field = JsonParser.parseString(tool.getOutputSchema()).getAsJsonObject()
-            .getAsJsonObject("properties").getAsJsonObject("dependentsStillBuilding");
-        assertNotNull(field);
-        assertEquals("array", field.get("type").getAsString());
-        assertEquals("string", field.getAsJsonObject("items").get("type").getAsString());
-        assertEquals("Dependent projects restarted by this clean whose derived data had not settled when the wait ended.",
-            field.get("description").getAsString());
-        assertTrue(tool.getGuide().contains("dependentsStillBuilding"));
+        JsonObject properties = JsonParser.parseString(tool.getOutputSchema()).getAsJsonObject()
+            .getAsJsonObject("properties");
+        assertEquals("array", properties.getAsJsonObject("dependentsStillBuilding").get("type").getAsString());
+        assertTrue(tool.getGuide().contains("UNOBSERVABLE"));
+        assertTrue(tool.getGuide().contains("mutationOutcomeUnknown"));
         assertTrue(tool.getGuide().contains("started dependents"));
     }
 }

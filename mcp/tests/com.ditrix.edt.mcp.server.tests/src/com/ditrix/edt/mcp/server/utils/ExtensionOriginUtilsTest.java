@@ -20,6 +20,11 @@ import java.nio.charset.StandardCharsets;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResourceStatus;
+import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Status;
 
 import org.junit.Test;
 
@@ -325,6 +330,18 @@ public class ExtensionOriginUtilsTest
 
         assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE,
             ExtensionOriginUtils.readDeclaredBaseProject(project));
+    }
+
+    @Test
+    public void aManifestDeletedOnDiskWhileStillInTheWorkspaceIsUnreadable() throws Exception
+    {
+        IProject project = projectWithManifest(FULL);
+        IFile manifest = project.getFile(ProjectManifest.DT_PROJECT_MANIFEST);
+        var status = new Status(IStatus.ERROR, ResourcesPlugin.PI_RESOURCES, IResourceStatus.RESOURCE_NOT_FOUND,
+            "Missing PROJECT.PMF", null);
+        when(manifest.getContents(true)).thenThrow(new CoreException(status));
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE,
+            ExtensionOriginUtils.readDeclaredBaseAsEdt(project).state());
     }
 
     /** A missing manifest is a malformed project, not an unlinked one. */
