@@ -59,7 +59,7 @@ import com.e1c.g5.v8.dt.check.ICheckScheduler;
  * 3. Schedule validation for those objects
  * 4. Wait for validation to complete
  * <p>
- * Outcome is a function of two observed facts, never of the owner's commit flag:
+ * Outcome follows observed entry, settlement and current target build state, never the owner's commit flag:
  * <table>
  * <caption>Observed platform state and retry policy</caption>
  * <tr><th>Platform work entered</th><th>Settlement observed</th><th>Outcome</th></tr>
@@ -70,7 +70,9 @@ import com.e1c.g5.v8.dt.check.ICheckScheduler;
  * Entry is recorded immediately before the first platform boundary (opening the build watch).
  * Entry and abandonment share one gate: a queued job cannot enter after a no-run result.
  * Settlement requires the validated DD probe, stable watch snapshots and final empty build queue.
- * Once published, that fact survives a later deadline, interrupt or watch-close failure.
+ * Publish it at the stable confirmation, before handling later exit signals. The latest observed target
+ * FAILED/SUCCEEDED event determines the project build state, independently of Job identity; foreign or
+ * unattributed events do not change it. Once published, settlement survives a later exit or close failure.
  */
 public class RevalidateObjectsTool implements IMcpTool
 {
@@ -524,16 +526,15 @@ public class RevalidateObjectsTool implements IMcpTool
                 {
                     throw new InterruptedException();
                 }
-                buildFailed |= build == BuildUtils.BuildWait.FAILED;
+                state.observation = new SettlementObservation(build, validation, buildFailed);
+                BuildUtils.BuildWatch.Snapshot before = watch.snapshot();
+                buildFailed = before.failed();
                 state.observation = new SettlementObservation(build, validation, buildFailed);
                 if (build != BuildUtils.BuildWait.DRAINED)
                 {
                     support.pause();
                     continue;
                 }
-                BuildUtils.BuildWatch.Snapshot before = watch.snapshot();
-                buildFailed |= before.failed();
-                state.observation = new SettlementObservation(build, validation, buildFailed);
                 if (progress.remainingMillis() <= 0)
                 {
                     break;
@@ -542,7 +543,7 @@ public class RevalidateObjectsTool implements IMcpTool
                 validation = support.validation(project);
                 state.observation = new SettlementObservation(build, validation, buildFailed);
                 BuildUtils.BuildWatch.Snapshot after = watch.snapshot();
-                buildFailed |= after.failed();
+                buildFailed = after.failed();
                 state.observation = new SettlementObservation(build, validation, buildFailed);
                 checkBudget(monitor);
                 // Linearize the settled observation at this final queue pass, AFTER the DD snapshot.
@@ -554,13 +555,23 @@ public class RevalidateObjectsTool implements IMcpTool
                 boolean pending = support.buildPending();
                 checkBudget(monitor);
                 BuildUtils.BuildWatch.Snapshot confirmed = watch.snapshot();
-                buildFailed |= confirmed.failed();
+                buildFailed = confirmed.failed();
                 state.observation = new SettlementObservation(build, validation, buildFailed);
                 if (pending || before.events() != after.events() || after.events() != confirmed.events()
                     || after.unfinished() || confirmed.unfinished())
                 {
                     support.pause();
                     continue;
+                }
+                if (validation == BuildUtils.Validation.VALIDATED)
+                {
+                    // Settlement is proven at the stable confirmation, before any later exit can replace it.
+                    String refusal = buildFailed ? withSettlementObservations(ToolResult.error(
+                        "A project build failed for '" + projectName //$NON-NLS-1$
+                            + "'. Check get_project_errors and EDT services before retrying."), //$NON-NLS-1$
+                        build, validation, true).toJson() : null;
+                    state.observeSettled(combineSettlementError(refusal, state.operation));
+                    return;
                 }
                 if (Thread.currentThread().isInterrupted())
                 {
@@ -572,15 +583,6 @@ public class RevalidateObjectsTool implements IMcpTool
                 }
                 if (validation == BuildUtils.Validation.UNKNOWN)
                 {
-                    return;
-                }
-                if (validation == BuildUtils.Validation.VALIDATED)
-                {
-                    String refusal = buildFailed ? withSettlementObservations(ToolResult.error(
-                        "A project build failed for '" + projectName //$NON-NLS-1$
-                            + "'. Check get_project_errors and EDT services before retrying."), //$NON-NLS-1$
-                        build, validation, true).toJson() : null;
-                    state.observeSettled(combineSettlementError(refusal, state.operation));
                     return;
                 }
                 support.pause();

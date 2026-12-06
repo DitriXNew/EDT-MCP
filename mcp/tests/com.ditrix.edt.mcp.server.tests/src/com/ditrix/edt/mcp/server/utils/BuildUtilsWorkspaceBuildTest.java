@@ -180,6 +180,30 @@ public class BuildUtilsWorkspaceBuildTest
     }
 
     @Test
+    public void testUnscopedWatchRetainsIndependentJobFailures()
+    {
+        AtomicReference<IJobChangeListener> listener = new AtomicReference<>();
+        IJobChangeEvent event = mock(IJobChangeEvent.class);
+        Job failed = familyJob(0);
+        Job successful = familyJob(0);
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(
+            queueOf(listener, () -> new Job[0]), List.of(family)))
+        {
+            when(event.getJob()).thenReturn(failed);
+            when(event.getResult()).thenReturn(Status.CANCEL_STATUS);
+            listener.get().done(event);
+            assertTrue(watch.snapshot().failed());
+            when(event.getJob()).thenReturn(successful);
+            when(event.getResult()).thenReturn(Status.OK_STATUS);
+            listener.get().done(event);
+            assertTrue(watch.snapshot().failed());
+            when(event.getJob()).thenReturn(failed);
+            listener.get().done(event);
+            assertFalse(watch.snapshot().failed());
+        }
+    }
+
+    @Test
     public void testFailedWatchAttributionCannotBecomeAnEmptySuccessfulSnapshot()
     {
         AtomicReference<IJobChangeListener> listener = new AtomicReference<>();

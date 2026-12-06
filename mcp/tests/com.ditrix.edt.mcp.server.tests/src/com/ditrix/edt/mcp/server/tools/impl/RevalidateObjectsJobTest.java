@@ -1270,7 +1270,9 @@ public class RevalidateObjectsJobTest
                     throw new AssertionError("Committed validation was interrupted", e); //$NON-NLS-1$
                 }
             }
-            return builds.isEmpty() ? repeatedBuild : builds.remove();
+            BuildUtils.BuildWait result = builds.isEmpty() ? repeatedBuild : builds.remove();
+            if (result == BuildUtils.BuildWait.FAILED) { watchFailed = true; }
+            return result;
         }
 
         @Override

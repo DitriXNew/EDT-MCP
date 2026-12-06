@@ -389,7 +389,9 @@ public final class BuildUtils
              *         ended canceled or with an error: what that build should have validated was not, and no later
              *         run of the same job has made up for it. A build that was interrupted and rescheduled itself
              *         (see {@link BuildUtils#awaitWorkspaceBuild}) reads {@code true} only until its next run ends
-             *         well
+             *         well. For a project-scoped watch, this is the latest attributed target-project outcome:
+             *         a successful target build clears its failure even when it ran in another Job. Foreign or
+             *         unattributed outcomes leave that state unchanged
              */
             public boolean failed()
             {
@@ -449,8 +451,8 @@ public final class BuildUtils
      * separate reads to get right: a reader never sees a build counted but not yet unfinished, or finished but not
      * yet counted, or no longer unfinished with its outcome not yet on record. Whatever was notified before the
      * snapshot is in it - a start as a higher count and an unfinished build, an end as a higher count and its
-     * outcome. Under the lock only the count and the two sets are touched - no job, no job manager, no wait - so a
-     * listener never holds the job manager up.
+     * outcome. Under the lock only the count, sets and scoped failure flag are touched, without calling the
+     * job manager or waiting, so a listener never holds the job manager up.
      * <p>
      * Eclipse schedules a job of the auto-build family at the end of EVERY top-level workspace operation
      * ({@code Workspace.endOperation} -> {@code BuildManager.endTopLevel} -> {@code AutoBuildJob.build}; with
@@ -488,13 +490,20 @@ public final class BuildUtils
     {
         return watchJobFamilies(manager, families, (job, result) -> result == null ? BuildOutcome.UNATTRIBUTED
             : result.matches(IStatus.ERROR | IStatus.CANCEL) ? BuildOutcome.FAILED
-                : result.isOK() ? BuildOutcome.SUCCEEDED : BuildOutcome.UNATTRIBUTED);
+                : result.isOK() ? BuildOutcome.SUCCEEDED : BuildOutcome.UNATTRIBUTED, false);
     }
 
+    /** The classifier describes one target project; success clears that project's failure across Jobs. */
     static BuildWatch watchJobFamilies(IJobManager manager, List<Object> families,
         BiFunction<Job, IStatus, BuildOutcome> outcomeOf)
     {
-        FamilyWatch watch = new FamilyWatch(manager, families, outcomeOf);
+        return watchJobFamilies(manager, families, outcomeOf, true);
+    }
+
+    private static BuildWatch watchJobFamilies(IJobManager manager, List<Object> families,
+        BiFunction<Job, IStatus, BuildOutcome> outcomeOf, boolean projectScoped)
+    {
+        FamilyWatch watch = new FamilyWatch(manager, families, outcomeOf, projectScoped);
         // Listening first, then the builds already in the queue: one that ends in between has its end notified to
         // the listener, which is how trackQueued tells it from one that is still to end.
         manager.addJobChangeListener(watch);
@@ -514,18 +523,21 @@ public final class BuildUtils
     /**
      * The listener behind {@link #watchJobFamilies}: a monitor over the count, the unfinished builds and the failed
      * builds (see {@link #watchWorkspaceBuild}). Every method that touches them is synchronized on the watch and,
-     * while it holds the lock, uses nothing but the count and the two sets.
+     * while it holds the lock, uses nothing but the count, sets and scoped failure flag.
      */
     private static final class FamilyWatch extends JobChangeAdapter implements BuildWatch
     {
         private final IJobManager manager;
         private final List<Object> families;
         private final BiFunction<Job, IStatus, BuildOutcome> outcomeOf;
+        private final boolean projectScoped;
+        /** Guarded by the watch: the latest attributed target outcome, independent of Job identity. */
+        private boolean projectFailed;
         /** A failed attribution is not evidence that the observed build succeeded. */
         private RuntimeException observationFailure;
         /** Guarded by the watch: how many state changes of watched jobs were notified. */
         private long events;
-        /** Guarded by the watch: failures latched until an observed successful run in the same scope. */
+        /** Guarded by the watch: independent Job failures for the unscoped workspace watch only. */
         private final Set<Job> failed = new HashSet<>();
         /**
          * Guarded by the watch: the jobs in the queue at the opening, or seen scheduled, woken, put to sleep or
@@ -538,11 +550,13 @@ public final class BuildUtils
          */
         private Set<Job> endedWhileOpening = new HashSet<>();
 
-        FamilyWatch(IJobManager manager, List<Object> families, BiFunction<Job, IStatus, BuildOutcome> outcomeOf)
+        FamilyWatch(IJobManager manager, List<Object> families, BiFunction<Job, IStatus, BuildOutcome> outcomeOf,
+            boolean projectScoped)
         {
             this.manager = manager;
             this.families = families;
             this.outcomeOf = outcomeOf;
+            this.projectScoped = projectScoped;
         }
 
         /**
@@ -579,7 +593,7 @@ public final class BuildUtils
             {
                 throw new IllegalStateException("Workspace build outcome could not be observed", observationFailure); //$NON-NLS-1$
             }
-            return new Snapshot(events, !unfinished.isEmpty(), !failed.isEmpty());
+            return new Snapshot(events, !unfinished.isEmpty(), projectScoped ? projectFailed : !failed.isEmpty());
         }
 
         @Override
@@ -643,7 +657,14 @@ public final class BuildUtils
             {
                 // Counted, its outcome recorded and no longer unfinished in one step: see watchWorkspaceBuild.
                 events++;
-                if (outcome == BuildOutcome.FAILED)
+                if (projectScoped)
+                {
+                    if (outcome != BuildOutcome.UNATTRIBUTED)
+                    {
+                        projectFailed = outcome == BuildOutcome.FAILED;
+                    }
+                }
+                else if (outcome == BuildOutcome.FAILED)
                 {
                     failed.add(job);
                 }
