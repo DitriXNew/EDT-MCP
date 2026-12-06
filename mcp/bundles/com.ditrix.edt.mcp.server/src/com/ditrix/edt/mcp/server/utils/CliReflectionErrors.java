@@ -31,8 +31,8 @@ public final class CliReflectionErrors
      * The LanguageTool methods ({@code class#method}) whose message-only
      * {@code TranslationCliApiException} is a refusal by LanguageTool's own check of the project
      * and languages (LanguageTool 1.11: "is not translatable", "None of specified languages
-     * found", "No projects to process found"), each raised before the method changes anything. Pinned per
-     * method, not per package: the public
+     * found", "No projects to process found"), each raised before the method changes anything.
+     * Pinned per method, not per package: the public
      * {@code GenerateTranslationStringsApi#generateTranslationStrings} raises the same
      * message-only exception for two genuine failures (the derived-data wait failing, an
      * interrupt), and {@code SynchronizeProjectApi#collectChangesAndTranslate} raises "should be

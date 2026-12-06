@@ -3635,11 +3635,14 @@ def assert_languagetool_error(r, action, api, project):
     refuses a project by its own checks ("Project ... is not translatable", "None of specified languages found in
     the project: ..."; the wording differs between LanguageTool versions), and the server relays the refusal as
     "<action> failed: <reason>", produced only when the call reached LanguageTool's code and it threw, so the text
-    must START with it. LanguageTool 1.11's refusals name the project, except "No projects to process found.", so
-    the reason must name the requested project or be that one; a placeholder such as "Failed" fails, and so does a
-    refusal naming another project. A LanguageTool failure that names the project also passes: the answer is the
-    same, and what tells them apart is the log level, which _edt_log_ratchet checks at the end of a full run. So
-    does a wrong language: LanguageTool refuses the e2e fixture whatever language is passed.
+    must START with it. LanguageTool 1.11's refusals (in EDT's default English locale) name the project, except
+    "No projects to process found.", so the reason must name the requested project or be that one; a placeholder
+    such as "Failed" fails, and so does a refusal naming another project. In the LanguageTool workflow
+    (EDT_MCP_LANGUAGETOOL_E2E set), which pins LanguageTool 1.11, the reason must be one of its three refusal texts
+    exactly. Outside it, whatever the LanguageTool version, a LanguageTool failure that names the project also
+    passes: the answer is the same, and what tells them apart is the log level, which _edt_log_ratchet checks at
+    the end of a full run. So does a wrong language: LanguageTool refuses the e2e fixture whatever language is
+    passed.
     """
     err = r.error_text()
     if languagetool_unavailable_sentinel(r):
@@ -3671,9 +3674,10 @@ def assert_languagetool_error(r, action, api, project):
     reason = err[len(prefix):].strip()
     if project not in reason and reason != "No projects to process found.":
         raise E2EAssertion("a LanguageTool refusal names the project (or is 'No projects to process found.'), "
-                           "so this reason is a placeholder, not a refusal: %r" % err[:300])
+                           "so this reason is not one of LanguageTool's refusals: %r" % err[:300])
     # The LanguageTool workflow pins LanguageTool 1.11, so there the reason must be one of its refusal texts
-    # exactly; with another version (a desktop EDT) only the rule above applies.
+    # exactly; outside that workflow (EDT_MCP_LANGUAGETOOL_E2E unset), whatever the LanguageTool version, only
+    # the rule above applies.
     refusals_1_11 = ('Project "%s" is not translatable.' % project,
                      "None of specified languages found in the project: " + project,
                      "No projects to process found.")

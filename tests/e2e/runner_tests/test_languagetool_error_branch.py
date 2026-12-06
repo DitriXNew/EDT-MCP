@@ -106,6 +106,7 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         self.rejects("{action} failed: Failed", "installed")
         self.rejects("{action} failed: Unknown error", "installed")
         self.rejects("{action} failed: Project should be translatable.", "installed")
+        self.rejects("{action} failed: No projects to process found. Failed", "installed")
 
     def test_a_raw_stack_trace_after_the_prefix_fails(self):
         self.rejects("{action} failed: java.lang.IllegalStateException: x\n\tat a.B.c(B.java:1)", "installed")
@@ -123,6 +124,9 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
             self.accepts("{action} failed: " + reason, "installed", expected=True)
         self.rejects("{action} failed: Failed for TestConfiguration", "installed", expected=True)
         self.rejects("{action} failed: TestConfiguration", "installed", expected=True)
+        # Exactly the text: a refusal with a tail is not the refusal.
+        self.rejects('{action} failed: Project "TestConfiguration" is not translatable. Failed', "installed",
+                     expected=True)
         # Without the pinned version the looser rule holds: the reason names the project.
         self.accepts("{action} failed: Failed for TestConfiguration", "installed")
 

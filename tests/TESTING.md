@@ -222,7 +222,7 @@ The same suite on an EDT that also has 1C:LanguageTool installed (`variant`, `ex
 inputs of `e2e-tests.yml`), as a workflow of its own with its own check,
 `E2E Test Results (EDT 2026.2, languagetool)`. There the translation tools reach LanguageTool's code
 and `_edt_log_ratchet` sees what its refusals log; `EDT_MCP_LANGUAGETOOL_E2E=1` makes the translation
-tests fail if LanguageTool did not load. `e2e-2026.2.yml` stays the run without LanguageTool, and
+tests fail if LanguageTool did not load, and accept only LanguageTool 1.11's three refusal texts. `e2e-2026.2.yml` stays the run without LanguageTool, and
 Coverage still follows it alone.
 
 ### Future: Full CI Pipeline
