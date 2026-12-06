@@ -1,4 +1,6 @@
-Re-runs EDT validation on a project (or a chosen set of objects) and waits for it to finish, so the markers reflect the current code. It first refreshes the project from disk, so it also picks up edits made outside EDT. A lighter, more targeted alternative to `clean_project` when you just want fresh validation results.
+Re-runs EDT validation on a project (or a chosen set of objects) and waits for it to finish, so the markers reflect
+the current code. It first refreshes the project from disk, so it also picks up edits made outside EDT. A lighter,
+more targeted alternative to `clean_project` when you just want fresh validation results.
 
 ## When to use
 - After editing code/metadata, to get up-to-date errors/warnings without a full rebuild.
@@ -7,12 +9,35 @@ Re-runs EDT validation on a project (or a chosen set of objects) and waits for i
 
 ## Parameter details
 - `projectName` (required) - the EDT project.
-- `objects` - array of FQNs to revalidate, e.g. `["Document.SalesOrder", "Catalog.Products", "CommonModule.Common"]`. **Omit or pass an empty array to revalidate the WHOLE project.** Russian type tokens are accepted (e.g. `Документ.ПриходнаяНакладная`, `Справочник.Номенклатура`); only the leading type token is bilingual, the object name is its programmatic `Name`.
+- `objects` - array of FQNs to revalidate, e.g. `["Document.SalesOrder", "Catalog.Products",
+  "CommonModule.Common"]`. **Omit or pass an empty array to revalidate the WHOLE project.** Russian type tokens are
+  accepted (e.g. `Документ.ПриходнаяНакладная`, `Справочник.Номенклатура`); only the leading type token is
+  bilingual, the object name is its programmatic `Name`.
+
+- `waitSeconds` - per-call wait, default 20, integer 0..45. Zero returns immediately; expiry never cancels work.
 
 ## What you get
-Markdown with a YAML front-matter summary (tool, status, project, mode `full`/`objects`, counts) and, for object mode, sections listing which FQNs were **Validated**, **Not found**, and **Skipped (no persistent id)**.
+If unfinished within `waitSeconds`, returns Markdown with `jobId` and `status: running`. Poll `get_job_status` with
+that id until terminal, then inspect its nested Result: `done` can contain a domain error. A duplicate request for
+the same project is refused with the existing jobId, including across full/targeted modes.
+
+When finished within the wait, the original terminal Markdown is returned inline. Success contains a YAML
+front-matter summary (tool, status, project, mode `full`/`objects`, counts) and, for object mode, sections listing
+which FQNs were **Validated**, **Not found**, and **Skipped (no persistent id)**.
 
 ## Notes & gotchas
-- Full-project mode runs an incremental build and can be heavy on a large configuration; object mode is targeted and faster.
+- Full-project mode runs an incremental build and can be heavy on a large configuration; object mode is targeted
+  and faster.
 - A project that is still building is refused with a clear message - wait for it to settle.
-- After it returns, read the results with `get_problem_summary` (counts) or `get_project_errors` (per-marker detail). To recover from a genuinely stuck/stale state, use `clean_project` instead (it discards unsaved in-memory edits).
+- Success requires observed build/derived-data completion; unobservable completion is an error, not an all-clear.
+- The owner budget is 30 minutes including queue time (`edt.mcp.revalidation.timeoutMs` overrides it).
+  All post-commit platform work has a bounded wait plus a deadline-aware monitor. Expiry releases the owner;
+  a blocked platform call may outlive it. `mutationOutcomeUnknown` retains only observed stages and any earlier
+  `operationError`. Wait for EDT to settle before retrying.
+- `cancel_job` can prevent EDT handoff (including queued work). After refresh starts, it returns
+  `alreadyCommitted`: shared EDT validation cannot be safely recalled, so the owner holds the project until
+  completion or its budget expires. Revalidation does not edit the model; cancellation never cancels workspace job
+  families.
+- After terminal success, read the results with `get_problem_summary` (counts) or `get_project_errors` (per-marker
+  detail). To recover from a genuinely stuck/stale state, use `clean_project` instead (it discards unsaved
+  in-memory edits).
