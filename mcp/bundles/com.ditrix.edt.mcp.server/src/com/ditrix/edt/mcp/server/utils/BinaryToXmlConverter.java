@@ -10,8 +10,12 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -553,7 +557,8 @@ public final class BinaryToXmlConverter
 
     /**
      * Deletes a scratch directory, retrying briefly because a killed 1cv8 process may still hold
-     * a file for a moment.
+     * a file for a moment. Never descends into a link: a symbolic link, junction or other reparse
+     * point inside the tree is removed itself, so content outside the tree is never deleted.
      *
      * @param dir the directory, or {@code null}
      * @return {@code true} when nothing is left
@@ -566,16 +571,45 @@ public final class BinaryToXmlConverter
         }
         for (int attempt = 0; attempt < 5; attempt++)
         {
-            try (Stream<Path> walk = Files.walk(dir))
+            // Links are unlinked once the walker has closed its stream on them (Windows may refuse an open one).
+            List<Path> links = new ArrayList<>();
+            try
             {
-                walk.sorted((a, b) -> b.getNameCount() - a.getNameCount()).forEach(p -> {
-                    try
+                Files.walkFileTree(dir, new SimpleFileVisitor<>()
+                {
+                    @Override
+                    public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes attributes)
                     {
-                        Files.deleteIfExists(p);
+                        if (attributes.isOther() || attributes.isSymbolicLink())
+                        {
+                            // A Windows junction reads as a directory too: unlink it, never walk its target.
+                            links.add(path);
+                            return FileVisitResult.SKIP_SUBTREE;
+                        }
+                        return FileVisitResult.CONTINUE;
                     }
-                    catch (IOException e)
+
+                    @Override
+                    public FileVisitResult visitFile(Path path, BasicFileAttributes attributes)
                     {
-                        // retried below
+                        deleteIgnoringFailure(path);
+                        return FileVisitResult.CONTINUE;
+                    }
+
+                    @Override
+                    public FileVisitResult visitFileFailed(Path path, IOException failure)
+                    {
+                        deleteIgnoringFailure(path);
+                        return FileVisitResult.CONTINUE;
+                    }
+
+                    @Override
+                    public FileVisitResult postVisitDirectory(Path path, IOException failure)
+                    {
+                        links.forEach(BinaryToXmlConverter::deleteIgnoringFailure);
+                        links.clear();
+                        deleteIgnoringFailure(path);
+                        return FileVisitResult.CONTINUE;
                     }
                 });
             }
@@ -583,7 +617,8 @@ public final class BinaryToXmlConverter
             {
                 // retried below
             }
-            if (!Files.exists(dir))
+            links.forEach(BinaryToXmlConverter::deleteIgnoringFailure);
+            if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS))
             {
                 return true;
             }
@@ -597,7 +632,19 @@ public final class BinaryToXmlConverter
                 return false;
             }
         }
-        return !Files.exists(dir);
+        return !Files.exists(dir, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static void deleteIgnoringFailure(Path path)
+    {
+        try
+        {
+            Files.deleteIfExists(path);
+        }
+        catch (IOException e)
+        {
+            // retried by deleteQuietly
+        }
     }
 
     private static String stem(Path file)

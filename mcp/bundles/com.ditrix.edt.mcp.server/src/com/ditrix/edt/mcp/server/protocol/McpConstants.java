@@ -318,6 +318,78 @@ public final class McpConstants
      */
     public static final String EDT_DID_NOT_START = "EDT did not start %s: %s."; //$NON-NLS-1$
 
+    /** Staged export cancellation differs from an unbounded native export to the final destination. */
+    public static final String EXPORT_CANCELLATION_GUIDANCE =
+        "After commit, cancel_job returns alreadyCommitted. Owner deadline prevents new retry/publication; " //$NON-NLS-1$
+            + "an in-flight native call may continue, then its unpublished staging is discarded. " //$NON-NLS-1$
+            + "Publication already in flight may complete; published output is not rolled back."; //$NON-NLS-1$
+
+    /** A per-call wait is independent of the staged export owner's total budget. */
+    public static final String EXPORT_ACCEPTED =
+        "Accepted export. Poll get_job_status until terminal; per-call wait expiry does not cancel export. " //$NON-NLS-1$
+            + "Before commit, cancel_job can prevent export handoff. " + EXPORT_CANCELLATION_GUIDANCE; //$NON-NLS-1$
+
+    /** Only the native invocation or publication already in flight can outlive the revoked export owner. */
+    public static final String EXPORT_COMPLETION_UNOBSERVABLE =
+        "Export completion is unobservable%s. An in-flight native call may continue; " //$NON-NLS-1$
+            + "once it returns, unpublished staging is discarded. Revoked work cannot begin retry or publication. " //$NON-NLS-1$
+            + "Filesystem publication already in flight may complete; published output is not rolled back. " //$NON-NLS-1$
+            + "The project and destination remain reserved until the platform job ends. " //$NON-NLS-1$
+            + "Wait for EDT to settle, inspect outputPath and the EDT Error Log before retrying " //$NON-NLS-1$
+            + "export_configuration_to_xml into a fresh directory."; //$NON-NLS-1$
+
+    /**
+     * A destination whose whole-directory replacement would destroy the workspace, a project or the home directory: a
+     * format of outputPath and the location it overlaps.
+     */
+    public static final String EXPORT_PROTECTED_DESTINATION =
+        "outputPath '%s' overlaps a protected location ('%s'): it is or contains the EDT workspace or an EDT " //$NON-NLS-1$
+            + "project, lies inside the workspace .metadata, or is the user home directory. Pass a separate " //$NON-NLS-1$
+            + "directory (a subfolder inside the workspace or a project is allowed)."; //$NON-NLS-1$
+
+    /**
+     * The existing destination holds entries a new export would not rewrite: a format of outputPath and the entries.
+     * Publication replaces the directory as a whole, so it never removes content that is not part of an export.
+     */
+    public static final String EXPORT_FOREIGN_DESTINATION =
+        "outputPath '%s' holds entries that are not part of a 1C XML export: %s. " //$NON-NLS-1$
+            + "Export replaces the whole directory, so it publishes only over an empty directory or a previous XML " //$NON-NLS-1$
+            + "export. Use an empty or new directory."; //$NON-NLS-1$
+
+    /**
+     * The existing destination holds top-level links (symbolic links, junctions or other reparse points): a format of
+     * outputPath and the entries. Replacing it could reach content outside the directory, so it is never replaced.
+     */
+    public static final String EXPORT_LINKED_DESTINATION =
+        "outputPath '%s' holds links (symbolic links, junctions or reparse points): %s. " //$NON-NLS-1$
+            + "Export never replaces a directory with links in it. Use an empty or new directory."; //$NON-NLS-1$
+
+    /**
+     * The existing destination has export-like entries but no regular top-level Configuration.xml, so nothing proves it
+     * is a previous export: a format of outputPath.
+     */
+    public static final String EXPORT_NOT_PREVIOUS_EXPORT =
+        "outputPath '%s' is not empty and has no regular top-level Configuration.xml, so it is not a previous 1C XML " //$NON-NLS-1$
+            + "export. Export replaces the whole directory, so it publishes only over an empty directory or a " //$NON-NLS-1$
+            + "previous XML export. Use an empty or new directory."; //$NON-NLS-1$
+
+    /** Prefixes a destination refusal found after the old output was renamed aside and then restored. */
+    public static final String EXPORT_DESTINATION_CHANGED_RESTORED =
+        "outputPath changed while it was being replaced; previous output was restored. "; //$NON-NLS-1$
+
+    /** Follows a publication failure whose filesystem state is fully known: nothing of the new export is visible. */
+    public static final String EXPORT_NOT_PUBLISHED =
+        "The new export was not published: staged files are discarded and outputPath keeps its previous content."; //$NON-NLS-1$
+
+    /** Publication is known even when removing the retired output fails. */
+    public static final String EXPORT_RETIRED_CLEANUP_WARNING =
+        "Warning: export is published; previous-output cleanup is incomplete at '%s'. " //$NON-NLS-1$
+            + "Inspect the published export before removing that retired directory."; //$NON-NLS-1$
+
+    /** The owner may return while retirement cleanup still holds the platform reference. */
+    public static final String EXPORT_RETIRED_CLEANUP_PENDING =
+        "Export is published; previous-output cleanup is pending at '%s'."; //$NON-NLS-1$
+
     /**
      * A call's deadline passed before its operation ended: a format of the tool's name and the deadline in s, a
      * sentence's head; {@link #ENDS_THE_WAIT} and {@link #OUTCOME_UNKNOWN} follow.

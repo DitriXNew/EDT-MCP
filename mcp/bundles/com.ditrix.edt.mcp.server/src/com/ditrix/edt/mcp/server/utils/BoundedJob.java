@@ -668,6 +668,13 @@ public final class BoundedJob
         return run(jobName, timeoutMs, work, null, McpJobs::schedule, beforeCancellation);
     }
 
+    /** Bounded waiting and terminal completion have separate lifetimes. */
+    public static Result runWithCancellation(String jobName, long timeoutMs, IBoundedWork work,
+        Runnable beforeCancellation, Runnable completion)
+    {
+        return run(jobName, timeoutMs, work, completion, McpJobs::schedule, beforeCancellation);
+    }
+
     /** Runs against a phase deadline shared with the work, rather than a fixed join timeout. */
     public static Result runWithDeadline(String jobName, Deadline deadline, IBoundedWork work,
         Runnable completion)

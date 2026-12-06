@@ -2545,14 +2545,18 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Export an EDT configuration into 1C XML files. Parameters and examples: get_tool_guide('export_configuration_to_xml').",
+    "description": "Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. After commit, cancel_job returns alreadyCommitted. Owner deadline prevents new retry/publication; an in-flight native call may continue, then its unpublished staging is discarded. Publication already in flight may complete; published output is not rolled back.",
     "inputSchema": {
       "properties": {
         "outputPath": {
+          "description": "XML directory: new, empty or a previous XML export; success replaces its entire contents (required)",
           "type": "string"
         },
         "projectName": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "type": "integer"
         }
       },
       "required": [

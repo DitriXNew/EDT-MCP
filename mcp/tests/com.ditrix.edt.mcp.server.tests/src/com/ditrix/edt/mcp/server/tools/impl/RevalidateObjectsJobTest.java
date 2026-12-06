@@ -440,6 +440,11 @@ public class RevalidateObjectsJobTest
             assertTrue(result, result.contains("no shared jobs were cancelled")); //$NON-NLS-1$
             f.barrier();
             assertFalse(f.jobs.get(id).isClaimed());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (f.jobs.get(id).isSlotHeld() && System.nanoTime() < deadline)
+            {
+                java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+            }
             assertFalse(f.jobs.get(id).isSlotHeld());
             f.repeatedBuild = BuildUtils.BuildWait.DRAINED;
             f.repeatedValidation = BuildUtils.Validation.VALIDATED;
@@ -874,7 +879,7 @@ public class RevalidateObjectsJobTest
     }
 
     @Test(timeout = 60000)
-    public void blockedBmEntryAndExecutionCannotRetainClaimOrSharedWorker() throws Exception
+    public void blockedBmEntryAndExecutionFreeWorkerButRetainProjectUntilPlatformEnds() throws Exception
     {
         assertBlockedCommittedCall("bm-entry"); //$NON-NLS-1$
         assertBlockedCommittedCall("bm-lookup"); //$NON-NLS-1$
@@ -1019,6 +1024,13 @@ public class RevalidateObjectsJobTest
                 {
                     assertTrue(result, result.contains("# Revalidation completed")); //$NON-NLS-1$
                 }
+                else if (stage.equals("watch-open")) //$NON-NLS-1$
+                {
+                    // The watch only observes; refresh was never entered, so the no-run is retry-safe.
+                    assertTrue(result, result.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
+                    assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+                    assertEquals(1L, platformDone.getCount());
+                }
                 else
                 {
                     var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
@@ -1039,14 +1051,31 @@ public class RevalidateObjectsJobTest
                 }
                 f.barrier();
                 assertFalse(stage, f.jobs.get(id).isClaimed());
+                assertTrue(stage, f.jobs.get(id).isSlotHeld());
+                var duplicate = f.admission.start("Test", progress -> "must not run"); //$NON-NLS-1$ //$NON-NLS-2$
+                assertFalse(stage, duplicate.admitted());
+                assertEquals(id, duplicate.job().getId());
+                var export = new com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission(f.jobs,
+                    "export_configuration_to_xml", "accepted"); //$NON-NLS-1$ //$NON-NLS-2$
+                assertFalse(export.startProject("Test", java.nio.file.Path.of("export"), p -> null).admitted()); //$NON-NLS-1$ //$NON-NLS-2$
+                long schedules = f.events.stream().filter("schedule"::equals).count(); //$NON-NLS-1$
+                f.releaseBlocked.countDown();
+                assertTrue(stage, platformDone.await(5, TimeUnit.SECONDS));
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (f.jobs.get(id).isSlotHeld() && System.nanoTime() < deadline)
+                {
+                    java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+                }
                 assertFalse(stage, f.jobs.get(id).isSlotHeld());
                 var retry = f.admission.start("Test", progress -> "readmitted"); //$NON-NLS-1$ //$NON-NLS-2$
                 assertTrue(stage, retry.admitted());
                 f.done(retry.job().getId());
-                long schedules = f.events.stream().filter("schedule"::equals).count(); //$NON-NLS-1$
-                f.releaseBlocked.countDown();
-                assertTrue(stage, platformDone.await(5, TimeUnit.SECONDS));
                 assertEquals(stage, result, f.jobs.get(id).getResult());
+                if (stage.equals("watch-open")) //$NON-NLS-1$
+                {
+                    // Released after the owner's no-run result: the shared gate keeps refresh closed.
+                    verify(f.project, never()).refreshLocal(anyInt(), any());
+                }
                 assertEquals(stage, schedules, f.events.stream().filter("schedule"::equals).count()); //$NON-NLS-1$
             }
             finally
@@ -1177,10 +1206,10 @@ public class RevalidateObjectsJobTest
 
         @Override
         BoundedJob.Result runBounded(String name, long timeoutMs, BoundedJob.IBoundedWork work,
-            Runnable beforeCancellation)
+            Runnable beforeCancellation, Runnable completion)
         {
-            return boundedScheduler == null ? super.runBounded(name, timeoutMs, work, beforeCancellation)
-                : BoundedJob.run(name, 1L, work, null, boundedScheduler);
+            return boundedScheduler == null ? super.runBounded(name, timeoutMs, work, beforeCancellation, completion)
+                : BoundedJob.run(name, 1L, work, completion, boundedScheduler);
         }
 
         @Override

@@ -1,44 +1,45 @@
 # export_configuration_to_xml
 
-Export an EDT configuration into 1C XML files. Parameters and examples: get_tool_guide('export_configuration_to_xml').
+Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. After commit, cancel_job returns alreadyCommitted. Owner deadline prevents new retry/publication; an in-flight native call may continue, then its unpublished staging is discarded. Publication already in flight may complete; published output is not rolled back.
 
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name to export (required) |
-| outputPath | yes | string | Filesystem path of the output directory for the XML files (required) |
+| outputPath | yes | string | XML directory: new, empty or a previous XML export; success replaces its entire contents (required) |
+| waitSeconds | — | integer | Per-call wait, default 20, integer 0..45; expiry does not cancel export |
 
 ## Guide
-Exports an EDT configuration project to a directory of XML source files - the EDT menu action **Export → Configuration to XML Files**, equivalent to the 1C platform's `DumpConfigToFiles`. Use it to produce the XML form of a configuration for storage repositories, diffs, or external tooling.
+Exports an EDT configuration project to 1C XML source files, equivalent to **Export → Configuration to XML Files** / `DumpConfigToFiles`.
 
-## When to use
-- You need the configuration in 1C XML dump format (e.g. to load into a 1C storage, compare, or process with other tools).
-- Producing a portable snapshot of the project's metadata as files.
+## Parameters
+- `projectName` (required): an existing configuration project; a closed project is opened by EDT. The owner resolves it before preparing files.
+- `outputPath` (required): a new or empty directory, or a previous XML export; its contents are fully replaced on success. Relative paths are normalized to absolute. Use a fresh path to keep an earlier export. Refused before EDT handoff: the workspace root or a folder containing it, anything inside the workspace `.metadata`, a project folder or a folder containing one, and the home directory itself. A subfolder inside the workspace or a project is allowed. A populated destination is replaced only when it is a previous export: it holds a regular top-level `Configuration.xml`, no top-level entry is a symbolic link or junction, and every other top-level entry is a 1C XML export name (`Configuration.xml`, `ConfigDumpInfo.xml`, `Ext`, metadata-type folders), is written by the new export, or is an OS metadata file (`.DS_Store`, `Thumbs.db`, `desktop.ini`). Anything else (`.git`, README, CI files, a link, no `Configuration.xml`) refuses publication and keeps the old content. Only top-level entries are checked; links inside the old export are removed, never followed.
+- `waitSeconds`: per-call wait, default 20, integer 0..45. Zero returns immediately; expiry does not cancel export.
 
-## Parameter details
-- `projectName` (required) - the EDT configuration project to export. An unknown project is refused up front (`Project not found`), before anything is created at `outputPath`; a closed project is opened by the export itself.
-- `outputPath` (required) - filesystem directory for the XML files. Relative paths are resolved to absolute; the directory is created if missing. If the path exists but is a file, the call errors.
+## Results and ownership
+If unfinished within `waitSeconds`, returns Markdown with `status: running` and `jobId`. Poll `get_job_status` until terminal and inspect its Result: registry `done` can carry a domain error. Inline completion returns the identical terminal result.
 
-## What you get
-Markdown with a YAML front-matter summary (tool, status, project, `outputPath`) confirming the export. If the destination is outside the EDT workspace, a note/`outsideWorkspace` flag is added (a warning, not a failure).
+Project admission is shared with `revalidate_objects`. Destination admission excludes equal, ancestor and descendant paths across projects, resolving symlinks in existing path prefixes. Unrelated destination branches can run concurrently. A conflict returns the existing jobId. Both resources stay reserved until the owner and its platform job end, including native work surviving an owner timeout. Terminal status alone does not prove resources are free.
 
-Success requires a regular `Configuration.xml` created or proven rewritten by this call.
-For an existing root, a strictly newer mtime or changed size/SHA-256 proves the rewrite.
-An unchanged stale root, missing file, or unprovable rewrite returns an error even if EDT
-returned normally. Check the EDT Error Log, project readiness and permissions; retry into
-a fresh `outputPath` when timestamps are too coarse to establish a rewrite.
+Success has front matter containing tool, status, project and `outputPath`. It requires a new regular `Configuration.xml` in this attempt's staging directory and successful atomic publication of that directory. An `outsideWorkspace` flag/note warns about paths outside the workspace without rejecting them.
 
-If EDT returns without writing the root where none existed (for example right after
-`clean_project`, while the project context restarts), the tool retries exactly once: a short
-pause, a wait of up to 20 s for the project and its dependents to be ready, then the export
-again. Only that case adds up to ~21 s of delay; a normal export is not delayed. When both
-attempts write nothing the error says the export was attempted twice. Files from an
-interrupted first attempt may remain in `outputPath`; use a fresh directory for the next try.
+## Staging and retry
+Each attempt writes to its own staging directory beside `outputPath`; previous output stays intact until publication. If EDT returns without a root (for example after `clean_project`), the owner pauses, waits up to 20 s for project readiness, then retries once in fresh staging. A root appearing during the wait completes the first attempt. A non-file root is refused without retry. Failed attempts cannot contaminate successful output.
 
-## Notes & gotchas
-- This **writes to the filesystem at the path you give** - it can write outside the workspace. The server is trusted-caller-only (loopback + optional token); double-check `outputPath`.
-- Requires the EDT CLI API plugin (`com._1c.g5.v8.dt.cli.api`, present on 2025.x / 2026.1). Without it you get a clear "not available" error - that's environment, not a bug.
-- This is the metadata-to-XML direction; the reverse (load XML into a project) is `import_configuration_from_xml`.
+Publication uses whole-directory atomic renames, with no copy fallback. Existing output moves to a temporary sibling container, staging moves into place, then old output is cleaned. Publication is settled before cleanup: cleanup failure leaves success plus a warning naming the retained directory. Readers can briefly see an absent path, never mixed attempts. Failed installation restores old output; failed rollback names its recovery path. Mount points, unsupported renames and observed destination changes are refused. A publication failure that moved nothing or restored the old output is a settled error, not an unknown outcome. New directories use normal umask/inherited access; replacement copies supported owner, POSIX permissions/group and ACL, skipping a copy the filesystem does not permit. Missing roots after both attempts yield "attempted twice" with destination and project.
+
+## Cancellation and deadlines
+`cancel_job` can prevent handoff before commit. Once the project and CLI API are resolved, it returns `alreadyCommitted` and export continues within its remaining owner budget. Per-call wait expiry does not cancel export; poll the job. Published output is not rolled back.
+
+The owner has a 30-minute total budget including queue/resolution (`edt.mcp.export.timeoutMs` accepts a positive millisecond override). Staging, native calls, retry and publication share the remaining budget. Entry means the native invocation immediately follows the entry gate. A preparation failure or revoked gate before entry is retry-safe and never claims `mutationOutcomeUnknown`; observed staging preparation is reported separately as `filesystemPrepared`.
+
+After entry, an unobserved outcome carries `mutationOutcomeUnknown: true`. Only an in-flight native invocation can continue after the owner deadline; its unpublished staging is discarded after it returns. Revoked work cannot begin another attempt or publication, though filesystem publication already in flight may finish. Wait for EDT to settle, inspect `outputPath` and the EDT Error Log, then use a fresh destination. Late completion cannot replace the retained terminal result.
+
+## Notes
+- This writes to the filesystem path you give, including outside the workspace. The server is trusted-caller-only; double-check `outputPath`.
+- Requires `com._1c.g5.v8.dt.cli.api`. An unavailable API yields an actionable refusal before staging.
+- The reverse direction is `import_configuration_from_xml`.
 
 ---
 *Generated from the live MCP server (`get_tool_guide`) by `docs/generate_tool_docs.py`. Do not edit this file. Edit the tool's description/schema in its Java source and its guide body in `mcp/bundles/com.ditrix.edt.mcp.server/guides/<tool>.md`.*

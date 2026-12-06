@@ -29,6 +29,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from harness import (
+    export_call, export_output_settled,
     call,
     assert_ok,
     assert_error,
@@ -200,10 +201,11 @@ def test_export_import_roundtrip_then_delete_project():
     then confirm) and verifies it is gone. A no-op import (project never appears) or a no-op
     delete (project still present) FAILS the test. Self-cleans in finally for repeatability."""
     _ensure_absent(NEW_PROJECT)
-    shutil.rmtree(EXPORT_DIR, ignore_errors=True)
+    if export_output_settled(EXPORT_DIR):
+        shutil.rmtree(EXPORT_DIR, ignore_errors=True)
     try:
         # 1) Export the fixture configuration to a temp XML directory.
-        ex = call("export_configuration_to_xml", {"projectName": PROJECT, "outputPath": EXPORT_DIR})
+        ex = export_call({"projectName": PROJECT, "outputPath": EXPORT_DIR})
         assert_ok(ex, "export the fixture configuration to XML")
         assert os.path.isdir(EXPORT_DIR) and os.listdir(EXPORT_DIR), \
             "export must produce XML files in the output directory"
@@ -247,7 +249,8 @@ def test_export_import_roundtrip_then_delete_project():
     finally:
         # Belt-and-braces: a mid-test failure must still leave no project / temp residue.
         _ensure_absent(NEW_PROJECT)
-        shutil.rmtree(EXPORT_DIR, ignore_errors=True)
+        if export_output_settled(EXPORT_DIR):
+            shutil.rmtree(EXPORT_DIR, ignore_errors=True)
 
     assert_no_diff("the round-trip must not touch the committed fixture (TestConfiguration)")
 

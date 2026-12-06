@@ -21,6 +21,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -333,7 +334,7 @@ public final class BackgroundJobs implements AutoCloseable
             return claimed;
         }
 
-        /** @return whether the worker's admission-slot release callback has not yet returned */
+        /** @return whether the owner/children still hold the slot or its release callback has not returned */
         public boolean isSlotHeld()
         {
             return slotHeld;
@@ -440,6 +441,15 @@ public final class BackgroundJobs implements AutoCloseable
         }
 
         /**
+         * Retains this owner's admission slot for a child platform job that can outlive its bounded wait.
+         * Call the returned idempotent callback only on terminal completion, including scheduling failure.
+         */
+        default Runnable retainSlot()
+        {
+            return () -> { };
+        }
+
+        /**
          * What is left of the job's TOTAL budget, measured from submission.
          * <p>
          * The budget starts when the job is submitted, not when a worker picks it up, and the
@@ -461,7 +471,7 @@ public final class BackgroundJobs implements AutoCloseable
     {
         /** Submitted; neither the callable nor a canceller has claimed it yet. */
         NOT_STARTED,
-        /** The callable claimed it: only the callable may release the slot. */
+        /** The callable claimed it: it returns the owner reference after its work ends. */
         STARTED,
         /** A canceller claimed it first: the callable will not run, and will not release. */
         CANCELLED_BEFORE_START
@@ -1173,6 +1183,12 @@ public final class BackgroundJobs implements AutoCloseable
                 }
 
                 @Override
+                public Runnable retainSlot()
+                {
+                    return record.retainSlot();
+                }
+
+                @Override
                 public long remainingMillis()
                 {
                     return record.remainingMillis(timeoutMs);
@@ -1286,7 +1302,7 @@ public final class BackgroundJobs implements AutoCloseable
         private Throwable lateCancellationFailure;
         /** Worker terminal publication waits only while the cancellation requester still waits. */
         private boolean terminalOutcomeDeferred;
-        /** A cancellation won; its terminal state waits for the admission-slot release. */
+        /** A cancellation won; its terminal state waits for the owning callable to exit. */
         private boolean cancellationRequested;
         private CancellationOutcome cancellationOutcome;
         private Object cancellationResult;
@@ -1306,6 +1322,8 @@ public final class BackgroundJobs implements AutoCloseable
         /** Gives the admission slot back; see {@link #releaseSlot()}. */
         private Runnable slotRelease;
         private boolean slotReleased;
+        private boolean ownerSlotReturned;
+        private int slotHolds = 1;
         /**
          * Which side owns the work, decided ONCE: the callable that starts it, or the canceller
          * that gets there first. Whoever wins the transition out of {@link WorkState#NOT_STARTED}
@@ -1390,20 +1408,47 @@ public final class BackgroundJobs implements AutoCloseable
             }
         }
 
-        /**
-         * Gives the admission slot back, at most once however many sides call it.
-         * <p>
-         * This is also the single worker-exit handshake for cancellation publication. A started
-         * callable reaches it only from its {@code finally}; a queued task reaches it only after
-         * the cancelling side won {@link WorkState#NOT_STARTED}. No separate "worker finished"
-         * flag is needed or allowed to disagree with admission.
-         */
+        /** Adds one child reference while this owner still holds the slot. */
+        synchronized Runnable retainSlot()
+        {
+            if (ownerSlotReturned)
+            {
+                throw new IllegalStateException("The owner has already returned its slot"); //$NON-NLS-1$
+            }
+            slotHolds++;
+            AtomicBoolean returned = new AtomicBoolean();
+            return () -> {
+                if (returned.compareAndSet(false, true))
+                {
+                    releaseSlotHold();
+                }
+            };
+        }
+
+        /** Publishes owner cancellation at callable exit; child slots and release callbacks can outlive it. */
         void releaseSlot()
+        {
+            synchronized (this)
+            {
+                if (ownerSlotReturned)
+                {
+                    return;
+                }
+                ownerSlotReturned = true;
+                if (status == Status.RUNNING && cancellationRequested)
+                {
+                    markCancelled(cancellationResult);
+                }
+            }
+            releaseSlotHold();
+        }
+
+        private void releaseSlotHold()
         {
             Runnable release;
             synchronized (this)
             {
-                if (slotRelease == null)
+                if (--slotHolds != 0 || slotRelease == null)
                 {
                     return;
                 }
@@ -1426,10 +1471,6 @@ public final class BackgroundJobs implements AutoCloseable
                 synchronized (this)
                 {
                     slotReleased = true;
-                    if (status == Status.RUNNING && cancellationRequested)
-                    {
-                        markCancelled(cancellationResult);
-                    }
                 }
             }
             if (failure != null)
@@ -1661,10 +1702,10 @@ public final class BackgroundJobs implements AutoCloseable
             cancellationResult = stopped.result;
             cancellationDetail = stopped.message;
             clearPendingTerminalOutcome();
-            if (slotReleased)
+            if (ownerSlotReturned)
             {
-                // The slot handshake already proved that the callable is gone while the handler
-                // was running, so cancellation can be published now without overstating its life.
+                // The callable already exited while the handler was running. Retained child slots
+                // and resource release callbacks do not defer the owner's polling outcome.
                 markCancelled(cancellationResult);
             }
             return new CancellationAttempt(cancellationOutcome, stopped.message);
@@ -1708,7 +1749,7 @@ public final class BackgroundJobs implements AutoCloseable
                 : CancellationOutcome.TERMINATION_REQUESTED;
             cancellationResult = outcome.result;
             cancellationDetail = outcome.message;
-            if (status == Status.DONE || status == Status.FAILED || slotReleased)
+            if (status == Status.DONE || status == Status.FAILED || ownerSlotReturned)
             {
                 markCancelled(cancellationResult);
             }
