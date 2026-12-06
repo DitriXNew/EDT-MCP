@@ -2525,7 +2525,7 @@
     "inputSchema": {
       "properties": {
         "outputPath": {
-          "description": "XML directory; success overwrites its entire contents (required)",
+          "description": "XML directory: new, empty or a previous XML export; success replaces its entire contents (required)",
           "type": "string"
         },
         "projectName": {
