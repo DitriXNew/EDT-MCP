@@ -59,7 +59,7 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
     def test_languagetool_refusals_pass_with_languagetool(self):
         self.accepts('{action} failed: Project "TestConfiguration" is not translatable.', "installed")
         self.accepts("{action} failed: None of specified languages found in the project: TestConfiguration", "installed")
-        self.accepts("{action} failed: Nothing to process", "installed")
+        self.accepts("{action} failed: No projects to process found.", "installed")
 
     def test_an_action_prefixed_error_fails_without_languagetool(self):
         # The regression the automated review of PR #1125 found: on an EDT without LanguageTool only the
@@ -100,8 +100,31 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         self.rejects("{action} failed:    ", "installed")
         self.rejects("{action} failed: ", "installed")
 
+    def test_a_placeholder_reason_fails(self):
+        # The automated review of PR #1125 (third round): a reason that names neither the project nor
+        # LanguageTool's one project-less refusal is not a refusal.
+        self.rejects("{action} failed: Failed", "installed")
+        self.rejects("{action} failed: Unknown error", "installed")
+        self.rejects("{action} failed: Project should be translatable.", "installed")
+
     def test_a_raw_stack_trace_after_the_prefix_fails(self):
         self.rejects("{action} failed: java.lang.IllegalStateException: x\n\tat a.B.c(B.java:1)", "installed")
+
+    def test_a_bad_reason_fails_even_when_it_names_the_project(self):
+        self.rejects("{action} failed: java.lang.IllegalStateException: TestConfiguration\n\tat a.B.c(B.java:1)",
+                     "installed")
+        self.rejects("{action} failed: LanguageTool {api} is not available for TestConfiguration. "
+                     "Install LanguageTool in EDT.", "installed")
+
+    def test_the_languagetool_workflow_takes_only_its_refusal_texts(self):
+        for reason in ('Project "TestConfiguration" is not translatable.',
+                       "None of specified languages found in the project: TestConfiguration",
+                       "No projects to process found."):
+            self.accepts("{action} failed: " + reason, "installed", expected=True)
+        self.rejects("{action} failed: Failed for TestConfiguration", "installed", expected=True)
+        self.rejects("{action} failed: TestConfiguration", "installed", expected=True)
+        # Without the pinned version the looser rule holds: the reason names the project.
+        self.accepts("{action} failed: Failed for TestConfiguration", "installed")
 
     def test_refusals_pass_where_languagetool_is_expected(self):
         self.accepts('{action} failed: Project "TestConfiguration" is not translatable.', "installed", expected=True)
