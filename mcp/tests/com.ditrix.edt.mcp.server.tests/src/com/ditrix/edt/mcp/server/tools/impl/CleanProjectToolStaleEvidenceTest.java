@@ -105,6 +105,12 @@ public class CleanProjectToolStaleEvidenceTest
                 waiters.put(name, waiter);
             }
         }
+
+        /** The fixture has no workspace project outside the graph it describes. */
+        @Override org.eclipse.core.resources.IProject[] workspaceProjects()
+        {
+            return new org.eclipse.core.resources.IProject[0];
+        }
         @Override Collection<IDtProject> dependents(IDtProject project)
         {
             if (readCurrentGraph)
@@ -454,8 +460,8 @@ public class CleanProjectToolStaleEvidenceTest
             boolean confirmed = delivery.equals("inWait");
             assertEquals(delivery + result, confirmed, result.get("success").getAsBoolean());
             assertEquals(delivery, confirmed ? "[\"Dependent\"]" : "[]", result.getAsJsonArray("recovered").toString());
-            assertFalse("the request is retired after exit",
-                owner.get().recoveryEvent(context.get(), ServiceState.STARTED));
+            // A late event of the retired attempt is still ours, but it can no longer prove anything.
+            owner.get().recoveryEvent(context.get(), ServiceState.STARTED);
             assertEquals(delivery, confirmed, owner.get().confirmed("Dependent"));
         }
     }

@@ -487,6 +487,15 @@ public class CleanProjectTool implements IMcpTool
             {
                 return report.lifecycleError();
             }
+            // A dependent that EDT unregistered before this call (a failed restart, a closed base) is in no
+            // restart this call can confirm, yet it is not available: the clean is not complete for it either.
+            Map<String, Boolean> unstarted = probe(budget.getAsLong(), () -> support.unstartedDependents(scope),
+                null);
+            checkInterrupted();
+            if (unstarted == null || !unstarted.isEmpty())
+            {
+                return report.dependentsNotStarted(unstarted);
+            }
             if (report.derivedData.values().stream()
                 .anyMatch(state -> !DerivedDataState.COMPUTED.name().equals(state)))
             {
@@ -806,6 +815,29 @@ public class CleanProjectTool implements IMcpTool
                 + "Recovery was not attempted for pending or unobservable restarts. " //$NON-NLS-1$
                 + "Do not repeat clean; wait for EDT to finish or restart EDT if it stays stuck. " //$NON-NLS-1$
                 + "Use list_projects for available state; it does not expose the context phase."); //$NON-NLS-1$
+        }
+
+        /**
+         * Every project of the scope is confirmed, but an open project that declares a target as its base is not
+         * started (or whether it is could not be read): it is named with the unconfirmed projects.
+         */
+        String dependentsNotStarted(Map<String, Boolean> unstarted)
+        {
+            if (unstarted != null)
+            {
+                List<RestartSnapshot> all = new ArrayList<>(snapshots);
+                unstarted.forEach((name, started) -> all.add(new RestartSnapshot(new RestartProject(
+                    new ProjectCleanInfo(null, null, name), null), started, Boolean.FALSE, null)));
+                snapshots = all;
+            }
+            return error(PHASE_LIFECYCLE, "CLEAN_BUILD completed and the restart of " //$NON-NLS-1$
+                + scope.all().stream().map(project -> project.info.name).toList() + " was confirmed, but " //$NON-NLS-1$
+                + (unstarted == null
+                    ? "the contexts of the projects based on the cleaned ones could not be read" //$NON-NLS-1$
+                    : "projects based on the cleaned ones have no running context: " + restartStates()) //$NON-NLS-1$
+                + ". EDT had no context of theirs to restart, so this clean cannot bring them back. " //$NON-NLS-1$
+                + "Wait for list_projects to report them 'ready', or close and reopen them in EDT; " //$NON-NLS-1$
+                + "clean again only if they still need it."); //$NON-NLS-1$
         }
 
         /** Retain only facts already established; interruption must not trigger another platform read. */
@@ -1892,6 +1924,72 @@ public class CleanProjectTool implements IMcpTool
             IProject base = projectNamed(declared.name());
             return new ProjectCleanInfo(base, base == null ? null : manager.getDtProject(base),
                 declared.name());
+        }
+
+        /**
+         * The open EDT projects that declare a target as their base and are not part of the scope because EDT has
+         * no registered context for them, with their {@link #contextStarted} reading (FALSE, or null when it could
+         * not be read); a started one is left out. {@code null} when the workspace cannot be enumerated. Without
+         * the DT project manager there is no dependent graph to complete, so nothing is reported.
+         */
+        Map<String, Boolean> unstartedDependents(RestartScope scope)
+        {
+            if (!graphAvailable())
+            {
+                return Map.of();
+            }
+            try
+            {
+                java.util.Set<String> targets = new java.util.HashSet<>();
+                scope.targets.forEach(project -> targets.add(project.info.name));
+                java.util.Set<String> judged = new java.util.HashSet<>();
+                scope.all().forEach(project -> judged.add(project.info.name));
+                Map<String, Boolean> unstarted = new LinkedHashMap<>();
+                for (IProject project : workspaceProjects())
+                {
+                    if (project == null || !project.isOpen() || judged.contains(project.getName())
+                        || !Boolean.TRUE.equals(bmModelProject(project)))
+                    {
+                        continue;
+                    }
+                    ExtensionOriginUtils.DeclaredBase declared = declaredBase(project);
+                    if (declared.state() != ExtensionOriginUtils.DeclaredBaseProject.DECLARED
+                        || !targets.contains(declared.name()))
+                    {
+                        continue;
+                    }
+                    Boolean started = contextStarted(new ProjectCleanInfo(project, null, project.getName()));
+                    if (!Boolean.TRUE.equals(started))
+                    {
+                        unstarted.put(project.getName(), started);
+                    }
+                }
+                return unstarted;
+            }
+            catch (RuntimeException e)
+            {
+                Activator.logWarning("Could not read the dependents of the cleaned projects: " //$NON-NLS-1$
+                    + e.getMessage());
+                return null;
+            }
+        }
+
+        /** Whether EDT's project graph is available (the DT project manager); a seam for the headless tests. */
+        boolean graphAvailable()
+        {
+            return manager != null;
+        }
+
+        /** Every project of the workspace, open or closed; a seam for the headless tests. */
+        IProject[] workspaceProjects()
+        {
+            return ProjectContext.allProjects();
+        }
+
+        /** Whether the project carries a BM-model nature (null = unreadable); a seam for the headless tests. */
+        Boolean bmModelProject(IProject project)
+        {
+            return ProjectStateChecker.hasBmModelProjectNature(project);
         }
 
         /** The workspace handle of a project named in a manifest; a seam for the headless tests. */

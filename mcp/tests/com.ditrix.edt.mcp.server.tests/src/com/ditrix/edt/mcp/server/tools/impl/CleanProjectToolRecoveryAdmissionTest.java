@@ -47,6 +47,8 @@ import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
 import com.ditrix.edt.mcp.server.utils.CleanRestartEpoch;
 import com.ditrix.edt.mcp.server.utils.CleanRestartTestJob;
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
+import com._1c.g5.v8.dt.core.lifecycle.ProjectRestartJob;
 import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -253,6 +255,126 @@ public class CleanProjectToolRecoveryAdmissionTest
         {
             starter.cancel();
             starter.join();
+        }
+    }
+
+    /**
+     * b1106q: the first sibling's CLEAN_IMPORT failed in INITIALIZATION and EDT reported STOPPED on the context
+     * our request created. That STOPPED is our own start's event; read as foreign evidence it refused the
+     * admission of every later sibling, which then stayed stopped.
+     */
+    @Test
+    public void aFailedRecoveryStartIsOursAndDoesNotBlockTheNextSibling() throws Exception
+    {
+        Workspace work = new Workspace();
+        var real = new RestartJobFailureSignal(Job.getJobManager(), job -> job instanceof ProjectRestartJob);
+        Platform platform = new Platform(work)
+        {
+            final RestartSupport adapter = new RestartSupport(null, work.orchestrator);
+
+            @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
+            {
+                receipt = CleanRestartTestJob.receipt(real, info.name, true, List.of(info.name),
+                    siblings.stream().map(IDtProject::getName).toList());
+                return receipt;
+            }
+
+            @Override IDtProject recover(ProjectCleanInfo info, WorkspaceProjectStartRequest request,
+                IProgressMonitor monitor)
+            {
+                return adapter.recover(info, request, monitor);
+            }
+        };
+        platform.siblings = List.of(work.sibling, work.other);
+        doAnswer(call -> {
+            real.lifecycleEvent((ProjectContext)call.getArgument(0), (ServiceState)call.getArgument(1));
+            return null;
+        }).when(platform.failure).lifecycleEvent(any(ProjectContext.class), any());
+        when(platform.failure.hasForeignCompletion()).thenAnswer(call -> real.hasForeignCompletion());
+        doAnswer(call -> {
+            Collection<WorkspaceProjectStartRequest> batch = call.getArgument(0);
+            WorkspaceProjectStartRequest request = batch.iterator().next();
+            String name = request.getWorkspaceProject().getName();
+            work.starts.add(name);
+            IDtProject project = name.equals("Sibling") ? work.sibling : work.other;
+            if (project == work.sibling)
+            {
+                platform.failure.lifecycleEvent(CleanRestartTestJob.startContext(project, request),
+                    ServiceState.STOPPED);
+                throw new IllegalStateException("Failed to perform phase INITIALIZATION");
+            }
+            work.started.put(project, true);
+            platform.failure.lifecycleEvent(CleanRestartTestJob.startContext(project, request),
+                ServiceState.STARTED);
+            return null;
+        }).when(work.orchestrator).startWorkspaceProjects(anyCollection(), any());
+        try
+        {
+            JsonObject result = platform.run(5_000);
+            assertEquals(List.of("Sibling", "OtherSibling"), work.starts);
+            assertFalse(result.toString(), result.get("success").getAsBoolean());
+            assertEquals("[\"OtherSibling\"]", result.getAsJsonArray("recovered").toString());
+            assertEquals("[\"Sibling\"]", result.getAsJsonArray("notRestarted").toString());
+            assertFalse(real.hasForeignCompletion());
+        }
+        finally
+        {
+            real.close();
+        }
+    }
+
+    /**
+     * b1106q: a dependent stranded by an EARLIER call is unregistered, so no restart of this call reaches it and
+     * every project of the scope is confirmed - yet it is not available, and the call must not answer success.
+     */
+    @Test
+    public void aDependentLeftUnstartedBeforeTheCleanIsNamedNotPassedOver()
+    {
+        Workspace work = new Workspace();
+        IProject stranded = mock(IProject.class);
+        when(stranded.getName()).thenReturn("Stranded");
+        when(stranded.isOpen()).thenReturn(true);
+        IProject unrelated = mock(IProject.class);
+        when(unrelated.getName()).thenReturn("Unrelated");
+        when(unrelated.isOpen()).thenReturn(true);
+        for (Boolean strandedStarted : new Boolean[] {Boolean.FALSE, null, Boolean.TRUE})
+        {
+            Platform platform = new Platform(work)
+            {
+                @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
+                {
+                    receipt = CleanRestartTestJob.receipt(info.name, false, List.of(info.name), List.of());
+                    return receipt;
+                }
+                @Override boolean graphAvailable() { return true; }
+                @Override IProject[] workspaceProjects()
+                {
+                    return new IProject[] {work.target.getWorkspaceProject(), stranded, unrelated};
+                }
+                @Override Boolean bmModelProject(IProject project) { return true; }
+                @Override ExtensionOriginUtils.DeclaredBase declaredBase(IProject project)
+                {
+                    return new ExtensionOriginUtils.DeclaredBase(
+                        ExtensionOriginUtils.DeclaredBaseProject.DECLARED,
+                        project == stranded ? "Target" : "Elsewhere");
+                }
+                @Override Boolean contextStarted(ProjectCleanInfo info)
+                {
+                    return info.project == stranded ? strandedStarted
+                        : info.project == unrelated ? Boolean.FALSE : super.contextStarted(info);
+                }
+            };
+            platform.siblings = List.of();
+            when(platform.failure.hasFailed()).thenReturn(false);
+            JsonObject result = platform.run(5_000);
+            boolean available = Boolean.TRUE.equals(strandedStarted);
+            assertEquals(result.toString(), available, result.get("success").getAsBoolean());
+            if (!available)
+            {
+                assertEquals("[\"Stranded\"]", result.getAsJsonArray("notRestarted").toString());
+                assertTrue(result.toString(), result.get("error").getAsString().contains("no running context"));
+                assertTrue(work.starts.isEmpty());
+            }
         }
     }
 

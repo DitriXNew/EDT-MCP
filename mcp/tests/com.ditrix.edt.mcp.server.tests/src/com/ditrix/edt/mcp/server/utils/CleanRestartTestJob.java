@@ -75,6 +75,32 @@ public class CleanRestartTestJob
         epoch.finished(done(job, failed ? Status.CANCEL_STATUS : Status.OK_STATUS));
     }
 
+    /** A receipt whose epoch the given signal owns, so the signal attributes its events and completions. */
+    public static CleanRestartEpoch receipt(RestartJobFailureSignal signal, String target, boolean failed,
+        Collection<String> restarted, Collection<String> stranded)
+    {
+        Object lock = new Object();
+        IDtProject root = mock(IDtProject.class);
+        when(root.getName()).thenReturn(target);
+        Map<IDtProject, String> queue = new HashMap<>(Map.of(root, "UserStartedProjectCleanup"));
+        CleanRestartEpoch epoch = signal.beginClean(target, lock, queue, queue::put);
+        synchronized (lock)
+        {
+            epoch.claimRequest(null);
+        }
+        epoch.endBuild();
+        Job job = Job.create("test restart", monitor -> {});
+        epoch.transferred(job, Map.copyOf(queue));
+        for (String name : restarted)
+        {
+            epoch.observed(name, job, ServiceState.STOPPED);
+            epoch.observed(name, job, ServiceState.STARTED);
+        }
+        stranded.forEach(name -> epoch.observed(name, job, ServiceState.STOPPED));
+        epoch.finished(done(job, failed ? Status.CANCEL_STATUS : Status.OK_STATUS));
+        return epoch;
+    }
+
     public static CleanRestartEpoch receipt(String target, boolean failed,
         Collection<String> restarted, Collection<String> stranded)
     {

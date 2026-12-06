@@ -671,20 +671,31 @@ public class CleanRestartEpochTest
             var request = new WorkspaceProjectStartRequest(resource, ProjectStartType.CLEAN_IMPORT);
             var attempt = clean.epoch.beginRecovery("Extension", request);
             assertNotSame(old, attempt);
-            assertFalse(clean.epoch.recoveryEvent(stale, ServiceState.STARTED));
-            assertFalse(clean.epoch.recoveryEvent(new ProjectContext(extension), ServiceState.STARTED));
+            // Every event of a start this epoch issued is its own; only the open attempt's STARTED proves it.
+            assertTrue("an earlier attempt of ours is not foreign", clean.epoch.recoveryEvent(stale,
+                ServiceState.STARTED));
+            assertFalse("a request nobody issued is not ours",
+                clean.epoch.recoveryEvent(new ProjectContext(extension), ServiceState.STARTED));
+            var foreignRequest = new WorkspaceProjectStartRequest(resource, ProjectStartType.CLEAN_IMPORT);
+            new CleanRestartTestJob("Base").epoch.beginRecovery("Extension", foreignRequest);
+            assertFalse("another epoch's attempt is not ours", clean.epoch.recoveryEvent(
+                CleanRestartTestJob.startContext(extension, foreignRequest), ServiceState.STARTED));
             var wrongProject = CleanRestartTestJob.startContext(other, request);
-            assertFalse(clean.epoch.recoveryEvent(wrongProject, ServiceState.STARTED));
+            assertTrue(clean.epoch.recoveryEvent(wrongProject, ServiceState.STARTED));
             var context = CleanRestartTestJob.startContext(extension, request);
-            assertFalse(clean.epoch.recoveryEvent(context, ServiceState.STOPPED));
+            assertTrue("the STOPPED of our own failed start is ours",
+                clean.epoch.recoveryEvent(context, ServiceState.STOPPED));
+            assertEquals("none of these proves the attempt", 1, attempt.started.getCount());
             assertFalse(LifecycleWaiter.waitForProjectStarted(0, attempt));
             clean.epoch.endRecovery(old, true);
             assertTrue(clean.epoch.recoveryEvent(context, ServiceState.STARTED));
+            assertEquals(0, attempt.started.getCount());
             assertTrue(clean.epoch.recoveryEvent(context, ServiceState.STARTED));
             assertFalse(clean.epoch.confirmed("Extension"));
             clean.epoch.endRecovery(attempt, returned);
             assertEquals(returned, clean.epoch.confirmed("Extension"));
-            assertFalse(clean.epoch.recoveryEvent(context, ServiceState.STARTED));
+            assertTrue("a late event of a retired attempt is still ours",
+                clean.epoch.recoveryEvent(context, ServiceState.STARTED));
         }
     }
 

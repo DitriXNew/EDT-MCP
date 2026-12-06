@@ -126,20 +126,25 @@ public class CleanRestartAttributionMatrixTest
         {
             for (Mark mark : Mark.values())
             {
-                for (boolean returned : new boolean[] {true, false})
+                for (ServiceState state : new ServiceState[] {ServiceState.STARTED, ServiceState.STOPPED})
                 {
-                    cases++;
-                    String label = delivery + "/" + mark + "/" + (returned ? "start-returned" : "start-failed");
-                    Outcome outcome = runRecovery(delivery, mark, returned);
-                    boolean ours = mark == Mark.CURRENT_ATTEMPT;
-                    check(failures, label, "wait released", ours, outcome.waited);
-                    check(failures, label, "confirmed(Ext)", ours && returned, outcome.confirmed);
-                    // A start of a watched project that no current attempt owns makes the call unprovable.
-                    check(failures, label, "foreign evidence", !ours, outcome.foreign);
+                    for (boolean returned : new boolean[] {true, false})
+                    {
+                        cases++;
+                        String label = delivery + "/" + mark + "/" + state + "/"
+                            + (returned ? "start-returned" : "start-failed");
+                        Outcome outcome = runRecovery(delivery, mark, state, returned);
+                        boolean proof = mark == Mark.CURRENT_ATTEMPT && state == ServiceState.STARTED;
+                        check(failures, label, "wait released", proof, outcome.waited);
+                        check(failures, label, "confirmed(Ext)", proof && returned, outcome.confirmed);
+                        // Every event of a start we issued is ours, even the STOPPED of a failed one (b1106q):
+                        // only an unmarked start of a watched project makes the call unprovable.
+                        check(failures, label, "foreign evidence", mark == Mark.NONE, outcome.foreign);
+                    }
                 }
             }
         }
-        assertEquals(3 * 3 * 2, cases);
+        assertEquals(3 * 3 * 2 * 2, cases);
         assertTrue(String.join("\n", failures), failures.isEmpty());
     }
 
@@ -407,7 +412,8 @@ public class CleanRestartAttributionMatrixTest
         }
     }
 
-    private static Outcome runRecovery(Delivery delivery, Mark mark, boolean returned) throws Exception
+    private static Outcome runRecovery(Delivery delivery, Mark mark, ServiceState state, boolean returned)
+        throws Exception
     {
         try (Fixture f = new Fixture())
         {
@@ -441,9 +447,9 @@ public class CleanRestartAttributionMatrixTest
                     };
                     // A workspace start performs its phases on its own job, not a restart job.
                     new CleanRestartLifecycle().loaded(started);
-                    f.deliver(delivery, started, ServiceState.STARTED);
+                    f.deliver(delivery, started, state);
                     outcome.waited = LifecycleWaiter.waitForProjectStarted(
-                        mark == Mark.CURRENT_ATTEMPT ? WAIT_MS : 50, attempt);
+                        mark == Mark.CURRENT_ATTEMPT && state == ServiceState.STARTED ? WAIT_MS : 50, attempt);
                     completed = returned && outcome.waited;
                 }
                 finally

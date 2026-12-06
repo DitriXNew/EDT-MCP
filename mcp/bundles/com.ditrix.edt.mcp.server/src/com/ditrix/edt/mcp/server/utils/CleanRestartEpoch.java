@@ -55,6 +55,8 @@ public class CleanRestartEpoch
     static final String RECOVERY_REQUEST = "com.ditrix.edt.mcp.cleanRecovery"; //$NON-NLS-1$
 
     private Recovery recovery;
+    /** Every attempt this epoch issued: each of their events is ours, whatever it reports. */
+    private final Set<Recovery> issued = new HashSet<>();
     private final Set<String> recovered = new HashSet<>();
 
     CleanRestartEpoch(String target, Object queueLock, Map<?, ?> queue, BiConsumer<IDtProject, String> enqueue)
@@ -310,6 +312,7 @@ public class CleanRestartEpoch
             return null;
         }
         recovery = new Recovery(project);
+        issued.add(recovery);
         request.putCustomProperty(RECOVERY_REQUEST, recovery);
         return recovery;
     }
@@ -322,14 +325,23 @@ public class CleanRestartEpoch
         }
     }
 
+    /**
+     * Whether the event belongs to a start this epoch issued. Every such event is ours - a STOPPED of a start
+     * that failed included - and so is never foreign evidence; only STARTED of the open attempt's own project
+     * proves that attempt.
+     */
     public synchronized boolean recoveryEvent(ProjectContext context, ServiceState state)
     {
-        if (recovery == null || recoveryRequest(context) != recovery
-            || state != ServiceState.STARTED || !recovery.project.equals(context.getProject().getName()))
+        Object request = recoveryRequest(context);
+        if (!(request instanceof Recovery attempt) || !issued.contains(attempt))
         {
             return false;
         }
-        recovery.started.countDown();
+        if (attempt == recovery && state == ServiceState.STARTED
+            && attempt.project.equals(context.getProject().getName()))
+        {
+            attempt.started.countDown();
+        }
         return true;
     }
 
