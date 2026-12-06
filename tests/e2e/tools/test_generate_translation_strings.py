@@ -59,6 +59,7 @@ configured.
 """
 
 from harness import (
+    E2EAssertion,
     call,
     assert_ok,
     assert_error,
@@ -77,16 +78,18 @@ from harness import (
 def test_generate_returns_success_doc_or_clear_unavailable_sentinel():
     """Happy path is ENVIRONMENT-DEPENDENT (like the form-render / translation tools).
 
-    Call with a valid configuration project + a valid target language list. Two
+    Call with a valid configuration project + a valid target language list. Three
     correct outcomes:
-      - WITHOUT LanguageTool (this EDT): api == null -> the tool returns a CLEAR,
+      - WITHOUT LanguageTool (CI's EDT): api == null -> the tool returns a CLEAR,
         ACTIONABLE error naming LanguageTool and telling the caller to Install it.
       - WITH LanguageTool installed: the reflection call runs and the tool returns
         the FrontMatter MARKDOWN document echoing the request (tool/project/
         targetLanguages tags) and status: success.
+      - WITH LanguageTool installed, refusing the fixture by its own check (it is not
+        set up for translation), or failing: the relayed error names the failed action.
 
-    Assert the REAL observed branch — both are mutation-sensitive:
-      * a no-op / vague / blank sentinel fails the error branch
+    Assert the REAL observed branch — each is mutation-sensitive:
+      * a no-op / vague / blank sentinel or refusal fails its error branch
         (assert_error_quality rejects a bare/empty/stacktrace error);
       * a tool that returned the wrong document / dropped the echoed request /
         omitted status:success fails the success branch.
@@ -96,12 +99,32 @@ def test_generate_returns_success_doc_or_clear_unavailable_sentinel():
         "projectName": PROJECT,
         "targetLanguages": ["en"],
     })
-    if r.is_error:
+    # The server's own sentinel ("LanguageTool I...Api is not available. Install ..."), not a
+    # relayed LanguageTool error that happens to contain the phrase.
+    if r.is_error and r.error_text().startswith("LanguageTool ") and "is not available" in r.error_text():
         # LanguageTool absent: the sentinel must name LanguageTool and be actionable.
         err = r.error_text()
         assert_error_quality(
             err, names=["LanguageTool"], suggests=["Install"],
             ctx="LanguageTool-unavailable sentinel must be clear + actionable")
+    elif r.is_error:
+        # LanguageTool installed, but it refuses this project by its own check (the fixture is
+        # not set up for translation: "Project ... is not translatable", "None of specified
+        # languages found in the project: ..."; the wording differs between LanguageTool
+        # versions). The relayed refusal must still say which action failed. Not every LanguageTool
+        # refusal names the project ("Nothing to process" does not), so only the action is required.
+        # "<action> failed: " is produced only when the call reached LanguageTool's code and it threw,
+        # so the text must START with it. A LanguageTool failure relayed the same way also passes here:
+        # the answer is the same, and what tells them apart is the log level, which _edt_log_ratchet
+        # checks at the end of a full e2e run.
+        err = r.error_text()
+        if not err.startswith("Generate translation strings failed: "):
+            raise E2EAssertion("a LanguageTool refusal must be relayed as 'Generate translation strings failed: <reason>', got: %r"
+                               % err[:300])
+        if "IGenerateTranslationStringsApi is not available" in err:
+            raise E2EAssertion("the not-available sentinel must be returned as is, not wrapped: %r" % err[:300])
+        assert_error_quality(err, names=["Generate translation strings failed"], suggests=[],
+                             ctx="LanguageTool refusal is relayed with the failed action")
     else:
         # LanguageTool installed: assert the FrontMatter success contract. The
         # document must echo the producing tool, the requested project, the

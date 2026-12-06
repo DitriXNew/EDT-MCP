@@ -26,7 +26,9 @@ import org.eclipse.core.runtime.Status;
  * The discriminator is an explicit MARKER set where the refusal is raised ({@link #state} /
  * {@link #argument}), never the exception class: {@code IllegalStateException} is raised both by
  * our validation and by the platform, so demoting by class would hide a genuine platform defect
- * at exactly the moment it starts happening. Anything UNMARKED therefore keeps
+ * at exactly the moment it starts happening. A library's own refusal is marked only after the
+ * call site recognised it by the library method that built it (see {@link Marker}). Anything
+ * UNMARKED therefore keeps
  * {@link IStatus#ERROR} and its throwable - see {@link #statusFor} - except a recognised EDT
  * context-restart artifact: the known {@link PlatformFailures#isContextRestartArtifact} signature,
  * or a stackless NPE with scoped lifecycle evidence supplied to the evidence-aware overload.
@@ -47,7 +49,10 @@ public final class Refusals
      * Marker carried by an exception that our OWN validation raised to refuse the caller's input.
      * Implemented only by exceptions built at a validation site that knows, by construction, that
      * the message came from our own checks - never by a site that merely relays a message some
-     * writer handed back, because such a string may describe a PLATFORM failure instead.
+     * writer handed back, because such a string may describe a PLATFORM failure instead. The one
+     * relaying site allowed to mark is one that has recognised a library's own refusal by a pinned
+     * signature - the library method that built it, not its class alone and never its text - as
+     * {@link CliReflectionErrors#isLanguageToolRefusal} does for LanguageTool.
      */
     public interface Marker
     {
