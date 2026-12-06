@@ -667,7 +667,8 @@ public class InfobaseExtensionLifecycleTest
             () -> { if (guards.incrementAndGet() == 2) throw new IllegalStateException("cancelled"); }, () -> {}));
         assertFalse(result.get("success").getAsBoolean());
         assertTrue(result.get("error").getAsString().contains("cancelled"));
-        assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+        assertFalse("The lifecycle leaves admission classification to ToolWaitBudget", //$NON-NLS-1$
+            result.has("mutationOutcomeUnknown")); //$NON-NLS-1$
         assertEquals(List.of("read", "read", "load:Runtime", "read"), backend.calls);
     }
 
@@ -762,8 +763,32 @@ public class InfobaseExtensionLifecycleTest
         assertTrue(result.get("error").getAsString().contains("Infobase exclusive lock denied"));
         assertEquals("notVerified", result.get("verification").getAsString());
         assertTrue(result.get("extensionInstalled").getAsBoolean());
-        assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+        assertFalse("The lifecycle leaves admission classification to ToolWaitBudget", //$NON-NLS-1$
+            result.has("mutationOutcomeUnknown")); //$NON-NLS-1$
         assertEquals(3, backend.reads);
+    }
+
+    @Test
+    public void admittedBackendFailureIsMarkedOnlyByTheBudgetClassifier() throws Exception
+    {
+        Fake backend = new Fake();
+        backend.failUpdate = true;
+        Request request = previewed(request("install", true), backend); //$NON-NLS-1$
+        ConsentOperationBudget budget = new ConsentOperationBudget(10_000L,
+            com.ditrix.edt.mcp.server.HostKind.HEADLESS);
+        AtomicReference<ToolResult> raw = new AtomicReference<>();
+        BoundedJob.Result bounded = ConsentOperationBudget.run("extension failure", 10_000L, budget, //$NON-NLS-1$
+            monitor -> raw.set(execute(request, backend, preview -> true, () -> {},
+                ToolWaitBudget::beginMutation)), null);
+        assertTrue(bounded.isSuccess());
+        assertTrue(budget.mutationAdmitted());
+        assertFalse(json(raw.get()).has("mutationOutcomeUnknown")); //$NON-NLS-1$
+        JsonObject marked = JsonParser.parseString(ToolWaitBudget.markAfterAdmission(budget, raw.get().toJson()))
+            .getAsJsonObject();
+        assertTrue(marked.toString(), marked.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(marked.get("error").getAsString() //$NON-NLS-1$
+            .contains(com.ditrix.edt.mcp.server.protocol.McpConstants.OUTCOME_UNKNOWN));
+        assertTrue(marked.get("extensionInstalled").getAsBoolean()); //$NON-NLS-1$
     }
 
     @Test public void unreadablePostStateNeverBecomesAbsenceOrSuccess() throws Exception

@@ -1625,6 +1625,7 @@
           "type": "string"
         },
         "timeout": {
+          "maximum": 498,
           "type": "integer"
         }
       },
@@ -5623,7 +5624,7 @@
           "type": "string"
         },
         "timeout": {
-          "description": "Bounds the server-side computation, not the HTTP call (default 420, clamped to 60..3600 seconds); it cannot keep the call alive. waitSeconds bounds the preview call. A preview timeout produces a FAILED job naming the stage. Confirm stays synchronous and EDT may still finish the rename after its timeout; verify the model. The pre-flight index drain has a separate 60s bound inside the preview job or before confirm.",
+          "description": "Bounds the server-side computation, not the HTTP call (default 374, clamped to 60..374 seconds); it cannot keep the call alive. waitSeconds bounds the preview call. A preview timeout produces a FAILED job naming the stage. Confirm stays synchronous and EDT may still finish the rename after its timeout; verify the model. The pre-flight index drain has a separate 60s bound inside the preview job or before confirm; confirm reserves consent separately (prompt capped at 55s, plus its probe).",
           "type": "integer"
         },
         "waitSeconds": {
@@ -7004,6 +7005,7 @@
           "type": "integer"
         },
         "timeout": {
+          "maximum": 498,
           "type": "integer"
         }
       },
@@ -7689,6 +7691,7 @@
           "type": "string"
         },
         "timeout": {
+          "maximum": 498,
           "type": "integer"
         }
       },

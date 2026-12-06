@@ -207,7 +207,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
      * resource queued behind a wait with no end.
      * </p>
      */
-    static final long SHELL_PROBE_TIMEOUT_MS = 5_000L;
+    public static final long SHELL_PROBE_TIMEOUT_MS = 5_000L;
 
     private static final DestructiveConsentGate INSTANCE = new DestructiveConsentGate();
 
@@ -300,7 +300,8 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
     public ConsentDecision requireConsent(String toolName, ConsentPreview preview)
     {
         HostKind host = HostKind.current();
-        return requireConsent(toolName, preview, host, host != HostKind.HEADLESS && isEnvAllow());
+        return ConsentOperationBudget.consent(() ->
+            requireConsent(toolName, preview, host, host != HostKind.HEADLESS && isEnvAllow()));
     }
 
     ConsentDecision requireConsent(String toolName, ConsentPreview preview, HostKind host, boolean envAllow)
@@ -532,7 +533,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
     private ConsentDecision promptForConsent(String toolName, ConsentPreview preview, Display display,
         Shell shell)
     {
-        int waitSeconds = promptWaitSeconds();
+        int waitSeconds = ConsentOperationBudget.promptWaitSeconds(toolName, promptWaitSeconds());
         if (Display.getCurrent() != null)
         {
             return finishPrompt(promptOnUiThread(toolName, preview, display, shell, waitSeconds), waitSeconds);
