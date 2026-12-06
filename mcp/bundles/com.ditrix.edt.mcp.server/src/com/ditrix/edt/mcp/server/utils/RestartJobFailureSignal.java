@@ -240,7 +240,12 @@ public class RestartJobFailureSignal implements AutoCloseable
             {
                 return null;
             }
-            names.add(root.getName());
+            String name = root.getName();
+            if (name == null)
+            {
+                return null;
+            }
+            names.add(name);
             names.addAll(dependents);
         }
         return names;
@@ -267,6 +272,10 @@ public class RestartJobFailureSignal implements AutoCloseable
         for (IDtProject root : roots)
         {
             String name = root == null ? null : root.getName();
+            if (name == null)
+            {
+                return true;
+            }
             if (projectName.equals(name) || bases.contains(name))
             {
                 return true;

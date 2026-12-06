@@ -466,12 +466,12 @@ public class CleanProjectTool implements IMcpTool
                 }
                 // A dependent that EDT unregistered before this call (a failed restart, a closed base) is in no
                 // restart this call can confirm, yet it is not available: the clean is not complete for it either.
-                Map<String, Boolean> unstarted = probe(budget.getAsLong(), () -> support.unstartedDependents(scope),
+                DependentReading candidates = probe(budget.getAsLong(), () -> support.unstartedDependents(scope),
                     null);
                 checkInterrupted();
-                if (unstarted == null || !unstarted.isEmpty())
+                if (candidates == null || !candidates.unstarted.isEmpty())
                 {
-                    return report.dependentsNotStarted(unstarted);
+                    return report.dependentsNotStarted(candidates == null ? null : candidates.unstarted);
                 }
                 if (report.derivedData.values().stream()
                     .anyMatch(state -> !DerivedDataState.COMPUTED.name().equals(state)))
@@ -480,14 +480,27 @@ public class CleanProjectTool implements IMcpTool
                 }
                 List<RestartSnapshot> fence = snapshotsWithin(scope, support, budget.getAsLong());
                 checkInterrupted();
-                if (sameReading(decided, fence))
+                // The graph alone misses a project that opened but has no IDtProject yet. P7's workspace
+                // candidates are part of the reading too, including closed and unregistered projects.
+                DependentReading candidateFence = probe(budget.getAsLong(),
+                    () -> support.unstartedDependents(scope), null);
+                checkInterrupted();
+                if (candidateFence == null || !candidateFence.unstarted.isEmpty())
+                {
+                    return report.dependentsNotStarted(candidateFence == null ? null : candidateFence.unstarted);
+                }
+                // The repeated P7 scan can block or register a dependent itself: close its graph/generation fence.
+                List<RestartSnapshot> finalFence = snapshotsWithin(scope, support, budget.getAsLong());
+                checkInterrupted();
+                boolean candidatesStable = candidates.candidates.equals(candidateFence.candidates);
+                if (sameReading(decided, fence) && sameReading(fence, finalFence) && candidatesStable)
                 {
                     return report.success();
                 }
-                report.observe(unsettled(decided, fence));
+                report.observe(unsettled(decided, finalFence));
                 if (round >= SCOPE_READ_ROUNDS)
                 {
-                    return report.lifecycleError();
+                    return candidatesStable ? report.lifecycleError() : report.dependentsNotStarted(null);
                 }
             }
         }
@@ -1446,9 +1459,9 @@ public class CleanProjectTool implements IMcpTool
     }
 
     /**
-     * Collects every open EDT project into {@code collection} (the "clean all" path). No-op when the
+     * Collects every open EDT project into {@code collection} (the "clean all" path). Refuses when the
      * DT project manager is unavailable; otherwise each DT project whose workspace project exists and
-     * is open is recorded. Behaviour-identical to the original inline {@code else} block.
+     * is open is recorded. An unreadable workspace collection refuses before any clean is issued.
      *
      * @param dtProjectManager  the DT project manager (may be {@code null})
      * @param collection        the accumulator to populate (mutated)
@@ -1471,12 +1484,18 @@ public class CleanProjectTool implements IMcpTool
     {
         if (dtProjectManager == null)
         {
+            collection.error = collectionUnavailable().toJson();
             return;
         }
         for (IDtProject dtProject : dtProjectManager.getDtProjects())
         {
-            IProject project = dtProject.getWorkspaceProject();
-            if (project != null && project.isOpen())
+            IProject project = dtProject == null ? null : dtProject.getWorkspaceProject();
+            if (project == null || project.getName() == null)
+            {
+                collection.error = collectionUnavailable().toJson();
+                return;
+            }
+            if (project.isOpen())
             {
                 collection.projectsToClean.add(new ProjectCleanInfo(project, dtProject, project.getName()));
                 collection.projectNamesList.add(project.getName());
@@ -1489,10 +1508,24 @@ public class CleanProjectTool implements IMcpTool
         List<String> openV8Projects = new ArrayList<>();
         for (IProject project : workspaceProjects.get())
         {
-            if (project != null && project.isOpen()
-                && Boolean.TRUE.equals(ProjectStateChecker.hasBmModelProjectNature(project)))
+            if (project == null || project.getName() == null)
             {
-                openV8Projects.add(project.getName());
+                collection.error = collectionUnavailable().toJson();
+                return;
+            }
+            if (project.isOpen() && !collection.projectNamesList.contains(project.getName()))
+            {
+                Boolean nature = ProjectStateChecker.hasBmModelProjectNature(project);
+                if (nature == null)
+                {
+                    collection.error = cleanBuildNotStarted("the nature of project " + project.getName() //$NON-NLS-1$
+                        + " could not be read while collecting all EDT projects").toJson(); //$NON-NLS-1$
+                    return;
+                }
+                if (nature)
+                {
+                    openV8Projects.add(project.getName());
+                }
             }
         }
         collection.skippedUnstarted.addAll(
@@ -1630,12 +1663,13 @@ public class CleanProjectTool implements IMcpTool
             {
                 for (IDtProject dependent : restartScope.apply(info.dtProject))
                 {
+                    String name = RestartSupport.graphName(dependent);
                     scope.restartedBy.computeIfAbsent(info.name,
-                        name -> new java.util.concurrent.CopyOnWriteArraySet<>()).add(dependent.getName());
-                    if (!targets.containsKey(dependent.getName()))
+                        target -> new java.util.concurrent.CopyOnWriteArraySet<>()).add(name);
+                    if (!targets.containsKey(name))
                     {
-                        siblings.putIfAbsent(dependent.getName(), new ProjectCleanInfo(
-                            dependent.getWorkspaceProject(), dependent, dependent.getName()));
+                        siblings.putIfAbsent(name, new ProjectCleanInfo(
+                            dependent.getWorkspaceProject(), dependent, name));
                     }
                 }
             }
@@ -1869,6 +1903,21 @@ public class CleanProjectTool implements IMcpTool
         }
     }
 
+    /** A definite graph answer: registration and parent are distinct (a configuration has no parent). */
+    record RegisteredParent(boolean registered, String name)
+    {
+    }
+
+    /** P7's candidate state; closed projects need no graph, dependency or context reading. */
+    record DependentCandidate(boolean open, RegisteredParent parent, Boolean started)
+    {
+    }
+
+    /** Both the refusals and the complete candidate reading on which their absence rests. */
+    record DependentReading(Map<String, Boolean> unstarted, Map<String, DependentCandidate> candidates)
+    {
+    }
+
     /** Platform adapter: the same operations are substituted by the lifecycle integration tests. */
     static class RestartSupport
     {
@@ -2019,7 +2068,10 @@ public class CleanProjectTool implements IMcpTool
         /**
          * P7: the open EDT projects that can depend on a lifecycle-applicable target and are not part of the
          * scope, with their {@link #contextStarted} reading (FALSE, or null when it could not be read); a started
-         * one is left out. Only lifecycle-applicable targets can have EDT dependents: with none (a plain Eclipse
+         * one is left out of the refusal map. The candidate reading also retains closed and running projects,
+         * registration and the effective dependency, so the fence can detect candidates changing. Definite
+         * nondependents are excluded from the candidate set (I8); unrelated graph churn cannot refuse a clean. Only
+         * lifecycle-applicable targets can have EDT dependents: with none (a plain Eclipse
          * project) nothing is checked. A project's base is read the way EDT restarts by it, as everywhere in the
          * scope: from the project graph when EDT names a parent for it (a parent that is not a target proves it
          * unrelated without reading its manifest), otherwise from its manifest. An unknown nature still requires
@@ -2027,36 +2079,50 @@ public class CleanProjectTool implements IMcpTool
          * {@code null} when the workspace cannot be enumerated. Without the DT project manager there is no
          * dependent graph to complete, so nothing is reported.
          */
-        Map<String, Boolean> unstartedDependents(RestartScope scope)
+        DependentReading unstartedDependents(RestartScope scope)
         {
             java.util.Set<String> targets = new java.util.HashSet<>();
             scope.targets.stream().filter(project -> project.info.lifecycleApplicable)
                 .forEach(project -> targets.add(project.info.name));
             if (targets.isEmpty() || !graphAvailable())
             {
-                return Map.of();
+                return new DependentReading(Map.of(), Map.of());
             }
             try
             {
                 java.util.Set<String> judged = new java.util.HashSet<>();
                 scope.all().forEach(project -> judged.add(project.info.name));
                 Map<String, Boolean> unstarted = new LinkedHashMap<>();
+                Map<String, DependentCandidate> candidates = new LinkedHashMap<>();
                 for (IProject project : workspaceProjects())
                 {
-                    if (project == null || !project.isOpen() || judged.contains(project.getName()))
+                    String name = project == null ? null : project.getName();
+                    if (name == null)
+                    {
+                        throw new IllegalStateException(
+                            "The workspace returned a project without a name"); //$NON-NLS-1$
+                    }
+                    if (judged.contains(name))
                     {
                         continue;
                     }
-                    String name = project.getName();
                     try
                     {
-                        if (dependsOnTarget(project, targets))
+                        if (!project.isOpen())
                         {
-                            Boolean started = contextStarted(new ProjectCleanInfo(project, null, name));
-                            if (!Boolean.TRUE.equals(started))
-                            {
-                                unstarted.put(name, started);
-                            }
+                            candidates.put(name, new DependentCandidate(false, null, null));
+                            continue;
+                        }
+                        RegisteredParent parent = registeredParent(project);
+                        if (!dependsOnTarget(project, targets, parent.name))
+                        {
+                            continue;
+                        }
+                        Boolean started = contextStarted(new ProjectCleanInfo(project, null, name));
+                        candidates.put(name, new DependentCandidate(true, parent, started));
+                        if (!Boolean.TRUE.equals(started))
+                        {
+                            unstarted.put(name, started);
                         }
                     }
                     catch (RuntimeException e)
@@ -2064,7 +2130,7 @@ public class CleanProjectTool implements IMcpTool
                         unstarted.put(name, null); // Unreadable: it may be a dependent.
                     }
                 }
-                return unstarted;
+                return new DependentReading(unstarted, candidates);
             }
             catch (RuntimeException e)
             {
@@ -2075,9 +2141,8 @@ public class CleanProjectTool implements IMcpTool
         }
 
         /** Whether the project depends on one of the targets; throws when that cannot be decided. */
-        private boolean dependsOnTarget(IProject project, java.util.Set<String> targets)
+        private boolean dependsOnTarget(IProject project, java.util.Set<String> targets, String parent)
         {
-            String parent = registeredParent(project);
             if (parent != null)
             {
                 return targets.contains(parent);
@@ -2096,24 +2161,24 @@ public class CleanProjectTool implements IMcpTool
         }
 
         /**
-         * The parent EDT's project graph names for a registered project; null only when the graph DEFINITELY
+         * Registration and the parent EDT's project graph names; a null parent only when the graph DEFINITELY
          * answers that it is not registered or has no parent - then only its manifest can decide. A graph that
          * cannot be read throws (I9): "unknown parent" is not "no parent", and falling back to the manifest then
          * could trust a base the graph has not adopted yet. A seam for the headless tests.
          */
-        String registeredParent(IProject project)
+        RegisteredParent registeredParent(IProject project)
         {
             if (manager == null)
             {
-                return null;
+                return new RegisteredParent(false, null);
             }
             IDtProject current = manager.getDtProject(project);
             IDtProject parent = current == null ? null : manager.findParentProject(current);
             if (parent == null)
             {
-                return null;
+                return new RegisteredParent(current != null, null);
             }
-            return graphName(parent);
+            return new RegisteredParent(true, graphName(parent));
         }
 
         /** Whether EDT's project graph is available (the DT project manager); a seam for the headless tests. */

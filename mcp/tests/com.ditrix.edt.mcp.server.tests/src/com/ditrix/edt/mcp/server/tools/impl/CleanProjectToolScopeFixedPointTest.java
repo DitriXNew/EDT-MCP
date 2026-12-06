@@ -28,6 +28,8 @@ import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.core.platform.IWorkspaceOrchestrator;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanCollection;
+import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.DependentReading;
+import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RegisteredParent;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartScope;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartSupport;
@@ -243,7 +245,8 @@ public class CleanProjectToolScopeFixedPointTest
         };
         RestartScope scope = new RestartScope();
         scope.targets.add(scope.watch(new ProjectCleanInfo(targetResource, target, "Target"), null));
-        return support.unstartedDependents(scope);
+        DependentReading reading = support.unstartedDependents(scope);
+        return reading == null ? null : reading.unstarted();
     }
 
     // ---- I10: the scope a verdict rests on is a fixed point ---------------------------------------------------
@@ -331,6 +334,124 @@ public class CleanProjectToolScopeFixedPointTest
         assertEquals("[\"Target\"]", result.getAsJsonArray("notRestarted").toString());
     }
 
+    /** The workspace can change before it has a graph entry: P7 must be repeated as part of the fence. */
+    @Test
+    public void anOpeningOrNewUnregisteredDependentIsCheckedByTheFence()
+    {
+        for (boolean initiallyPresent : new boolean[] {true, false})
+        {
+            for (boolean started : new boolean[] {true, false})
+            {
+                Stand stand = new Stand(Change.NONE);
+                stand.candidateMode = true;
+                stand.candidatePresent = initiallyPresent;
+                stand.candidateStarted = started;
+                stand.onFence = () -> {
+                    stand.candidatePresent = true;
+                    stand.candidateOpen = true;
+                };
+                JsonObject result = stand.run();
+                assertEquals(result.toString(), started, result.get("success").getAsBoolean());
+                if (!started)
+                {
+                    assertEquals("lifecycleRestart", result.get("phase").getAsString());
+                    assertEquals("[\"Candidate\"]", result.getAsJsonArray("notRestarted").toString());
+                }
+                else
+                {
+                    assertTrue("a changed candidate reading must settle before success", stand.scans >= 4);
+                }
+            }
+        }
+    }
+
+    /** Registration is part of the candidate reading even if its effective parent did not change. */
+    @Test
+    public void registrationAndParentChangesAlsoInvalidateTheCandidateReading()
+    {
+        for (boolean becomesDependent : new boolean[] {true, false})
+        {
+            Stand stand = new Stand(Change.NONE);
+            stand.candidateMode = true;
+            stand.candidateOpen = true;
+            stand.candidateRegistered = true;
+            stand.candidateParent = becomesDependent ? "Elsewhere" : "Target";
+            stand.candidateStarted = !becomesDependent;
+            stand.onFence = () -> {
+                stand.candidateRegistered = false;
+                stand.candidateParent = null;
+            };
+            JsonObject result = stand.run();
+            assertEquals(result.toString(), !becomesDependent, result.get("success").getAsBoolean());
+            if (becomesDependent)
+            {
+                assertEquals("[\"Candidate\"]", result.getAsJsonArray("notRestarted").toString());
+            }
+            else
+            {
+                assertTrue("a registration change requires another complete reading", stand.scans >= 4);
+            }
+        }
+    }
+
+    /** Stable closed and definitely unrelated projects remain outside the lifecycle obligation. */
+    @Test
+    public void aStableClosedOrUnrelatedCandidateDoesNotRefuseAHealthyClean()
+    {
+        for (boolean open : new boolean[] {true, false})
+        {
+            Stand stand = new Stand(Change.NONE);
+            stand.candidateMode = true;
+            stand.candidateOpen = open;
+            stand.candidateRegistered = true;
+            stand.candidateParent = "Elsewhere";
+            JsonObject result = stand.run();
+            assertTrue(result.toString(), result.get("success").getAsBoolean());
+            assertEquals("two complete candidate readings suffice when stable", 2, stand.scans);
+        }
+    }
+
+    /** I8: a project that every scan definitely excludes cannot prevent convergence by changing foreign parents. */
+    @Test
+    public void unrelatedGraphChurnCannotRefuseTheClean()
+    {
+        Stand stand = new Stand(Change.NONE);
+        stand.candidateMode = true;
+        stand.candidateOpen = true;
+        stand.changingForeignParent = true;
+        JsonObject result = stand.run();
+        assertTrue(result.toString(), result.get("success").getAsBoolean());
+        assertEquals(2, stand.scans);
+    }
+
+    /** Persistent changes of an applicable candidate exhaust the bounded rounds, never yield success. */
+    @Test
+    public void candidateRegistrationThatNeverSettlesIsNotSuccess()
+    {
+        Stand stand = new Stand(Change.NONE);
+        stand.candidateMode = true;
+        stand.candidateOpen = true;
+        stand.candidateStarted = true;
+        stand.changingRegistration = true;
+        JsonObject result = stand.run();
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("lifecycleRestart", result.get("phase").getAsString());
+        assertTrue(result.get("cleanBuildCompleted").getAsBoolean());
+        assertEquals(1, result.get("projectsCleaned").getAsInt());
+        assertEquals("[\"Target\"]", result.getAsJsonArray("projects").toString());
+        assertEquals("three bounded rounds", 6, stand.scans);
+    }
+
+    /** The initial graph read is no more definite than later ones: an unnamed dependent cannot be a scope key. */
+    @Test(expected = IllegalStateException.class)
+    public void anUnnamedInitialDependentIsNotAConfirmedScopeEntry()
+    {
+        IProject resource = resource("Target");
+        IDtProject target = dtProject("Target", resource);
+        CleanProjectTool.registerRestartWaiters(List.of(new ProjectCleanInfo(resource, target, "Target")),
+            any -> List.of(dtProject(null, null)), any -> null);
+    }
+
     /** One target whose own restart is proven; the change under test happens at a chosen point afterwards. */
     private static final class Stand extends RestartSupport
     {
@@ -341,6 +462,17 @@ public class CleanProjectToolScopeFixedPointTest
         final AtomicLong targetGeneration = new AtomicLong();
         final AtomicInteger derivedDataCalls = new AtomicInteger();
         final Change change;
+        boolean candidateMode;
+        final IProject candidate = resource("Candidate");
+        boolean candidatePresent = true;
+        boolean candidateOpen;
+        boolean candidateRegistered;
+        boolean changingForeignParent;
+        boolean changingRegistration;
+        String candidateParent;
+        boolean candidateStarted;
+        Runnable onFence = () -> {};
+        boolean fenceChanged;
         volatile boolean lateRegistered;
         volatile boolean scanned;
         int scans;
@@ -352,6 +484,7 @@ public class CleanProjectToolScopeFixedPointTest
             super(null, null);
             this.change = change;
             when(failure.hasFailed()).thenReturn(false);
+            when(candidate.isOpen()).thenAnswer(call -> candidateOpen);
         }
 
         @Override RestartJobFailureSignal watchFailures(RestartScope scope)
@@ -384,11 +517,40 @@ public class CleanProjectToolScopeFixedPointTest
 
         @Override Boolean contextStarted(ProjectCleanInfo info)
         {
-            return Boolean.TRUE; // Every context runs, the late dependent included: only evidence can tell.
+            return info.project == candidate ? candidateStarted : Boolean.TRUE;
+        }
+
+        @Override boolean graphAvailable() { return candidateMode; }
+
+        @Override IProject[] workspaceProjects()
+        {
+            return candidatePresent ? new IProject[] {targetResource, candidate} : new IProject[] {targetResource};
+        }
+
+        @Override RegisteredParent registeredParent(IProject project)
+        {
+            if (changingRegistration)
+            {
+                return new RegisteredParent(scans % 2 == 0, scans % 2 == 0 ? "Target" : null);
+            }
+            return changingForeignParent ? new RegisteredParent(true, "Elsewhere" + scans)
+                : new RegisteredParent(candidateRegistered, candidateParent);
+        }
+
+        @Override Boolean bmModelProject(IProject project) { return Boolean.TRUE; }
+
+        @Override DeclaredBase declaredBase(IProject project)
+        {
+            return new DeclaredBase(DeclaredBaseProject.DECLARED, "Target");
         }
 
         @Override List<ProjectCleanInfo> currentDependents(RestartScope scope)
         {
+            if (scanned && !fenceChanged)
+            {
+                fenceChanged = true;
+                onFence.run();
+            }
             if (change == Change.DEPENDENT_DURING_FENCE_READ && scanned)
             {
                 lateRegistered = true;
@@ -411,9 +573,9 @@ public class CleanProjectToolScopeFixedPointTest
             return derivedAnswers.get(Math.min(call, derivedAnswers.size() - 1));
         }
 
-        @Override Map<String, Boolean> unstartedDependents(RestartScope scope)
+        @Override DependentReading unstartedDependents(RestartScope scope)
         {
-            Map<String, Boolean> result = super.unstartedDependents(scope);
+            DependentReading result = super.unstartedDependents(scope);
             if (change == Change.DEPENDENT_DURING_P7_SCAN)
             {
                 lateRegistered = true; // registered after the scan enumerated it as running and unrelated

@@ -602,6 +602,79 @@ public class CleanProjectToolTest
             Collections.singletonList("Gamma"), collection.skippedUnstarted); //$NON-NLS-1$
     }
 
+    /** Unknown nature must refuse collection; a definite plain project or an already listed DT project may pass. */
+    @Test
+    public void testCleanAllNeverSilentlyExcludesAnUnreadableOpenProject()
+    {
+        for (boolean registered : new boolean[] {true, false})
+        {
+            for (boolean open : new boolean[] {true, false})
+            {
+                for (boolean unreadable : new boolean[] {true, false})
+                {
+                    IProject project = (IProject)Proxy.newProxyInstance(IProject.class.getClassLoader(),
+                        new Class<?>[] {IProject.class}, (proxy, method, args) -> {
+                            return switch (method.getName())
+                            {
+                                case "getName" -> "Candidate";
+                                case "isOpen" -> open;
+                                case "getDescription" -> {
+                                    if (unreadable)
+                                    {
+                                        throw new CoreException(new Status(IStatus.ERROR, "test", "unreadable"));
+                                    }
+                                    yield projectStub("Candidate", open).getDescription();
+                                }
+                                default -> defaultAnswer(proxy, method, args);
+                            };
+                        });
+                    CleanCollection collection = new CleanCollection();
+                    CleanProjectTool.collectAllEdtProjects(
+                        managerStub(project, registered ? dtProjectStub(project) : null), collection,
+                        () -> new IProject[] {project});
+                    boolean unknown = open && !registered && unreadable;
+                    assertEquals("open=" + open + ", registered=" + registered + ", unreadable=" + unreadable,
+                        unknown, collection.error != null);
+                    if (unknown)
+                    {
+                        assertTrue(collection.error, collection.error.contains("Candidate"));
+                        assertTrue(collection.error, collection.error.contains("Retrying is safe"));
+                        assertTrue(collection.error, collection.error.contains("\"success\":false"));
+                        assertFalse(collection.error, collection.error.contains("mutationOutcomeUnknown"));
+                    }
+                    assertEquals(open && registered ? List.of("Candidate") : List.of(), collection.projectNamesList);
+                    assertTrue("an unreadable nature is never reported as a definitely unstarted EDT project",
+                        collection.skippedUnstarted.isEmpty());
+                }
+            }
+        }
+    }
+
+    /** An absent manager or an unreadable collection entry cannot prove that there are no projects to clean. */
+    @Test
+    public void testCleanAllRequiresAReadableManagerAndProjectCollection()
+    {
+        IProject valid = projectStub("Known", true);
+        IProject unnamed = projectStub(null, true);
+        IDtProjectManager[] managers = {null, managerStub(valid, dtProjectStub()),
+            managerStub(unnamed, dtProjectStub(unnamed)), managerStub(valid, null), managerStub(valid, null)};
+        IProject[][] workspaces = {{valid}, {valid}, {unnamed}, {null}, {unnamed}};
+        for (int i = 0; i < managers.length; i++)
+        {
+            CleanCollection collection = new CleanCollection();
+            IProject[] projects = workspaces[i];
+            CleanProjectTool.collectAllEdtProjects(managers[i], collection, () -> projects);
+            assertNotNull("unreadable collection case " + i, collection.error);
+            assertTrue(collection.error, collection.error.contains("\"success\":false"));
+            assertTrue(collection.error, collection.error.contains("Nothing ran"));
+            assertFalse(collection.error, collection.error.contains("mutationOutcomeUnknown"));
+        }
+        CleanCollection empty = new CleanCollection();
+        CleanProjectTool.collectAllEdtProjects(managerStub(valid, null), empty, () -> new IProject[0]);
+        assertNull("a definitely empty workspace is a readable collection", empty.error);
+        assertTrue(empty.projectsToClean.isEmpty());
+    }
+
     /** A settle that never finds a DT project, so a pin measures the decision and not a sleep. */
     private static final IDtProjectSettle NEVER_SETTLES = project -> null;
 

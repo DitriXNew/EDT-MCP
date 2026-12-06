@@ -372,6 +372,48 @@ public class RestartJobFailureSignalTest
             RestartJobFailureSignal.reach(job, any -> java.util.List.of(base), root -> null, Set.of()));
     }
 
+    /** I9 at the reach boundary and both callers: unknown names count; readable unrelated roots do not. */
+    @Test
+    public void anUnnamedRestartRootHasAnUnreadableReachAndCannotBeExcluded()
+    {
+        for (String name : new String[] {null, "Target", "Elsewhere"})
+        {
+            IDtProject root = dtProject(name);
+            Job restart = restartJobOf(Status.OK_STATUS, new java.util.concurrent.CountDownLatch(0), root);
+            java.util.Collection<String> reach = RestartJobFailureSignal.reach(restart,
+                any -> List.of(root), any -> List.of(), Set.of());
+            if (name == null)
+            {
+                assertNull("an unnamed root is unreadable, not a set containing null", reach);
+            }
+            else
+            {
+                assertEquals(List.of(name), List.copyOf(reach));
+            }
+            assertEquals(name == null || name.equals("Target"),
+                RestartJobFailureSignal.restarts(restart, "Target", List.of(),
+                    any -> List.of(root), any -> List.of()));
+
+            IJobManager manager = mock(IJobManager.class);
+            when(manager.find(null)).thenReturn(new Job[] {restart});
+            try (RestartJobFailureSignal signal = new RestartJobFailureSignal(manager,
+                job -> job == restart, (job, excluded) -> RestartJobFailureSignal.reach(job,
+                    any -> List.of(root), any -> List.of(), excluded), () -> List.of("Target")))
+            {
+                restart.schedule(600_000);
+                boolean relevant = name == null || name.equals("Target");
+                assertEquals("pending root " + name, relevant, signal.hasPendingRestartJobs());
+                restart.cancel();
+                listenerOf(manager).done(event(restart, new Status(IStatus.ERROR, "test", "failed")));
+                assertEquals("failed root " + name, relevant, signal.hasFailed());
+            }
+            finally
+            {
+                restart.cancel();
+            }
+        }
+    }
+
     private static IJobChangeEvent event(Job job, IStatus result)
     {
         IJobChangeEvent event = mock(IJobChangeEvent.class);

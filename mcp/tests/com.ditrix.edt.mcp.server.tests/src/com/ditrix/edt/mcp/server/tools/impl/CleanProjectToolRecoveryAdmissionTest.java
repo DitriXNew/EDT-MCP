@@ -525,7 +525,7 @@ public class CleanProjectToolRecoveryAdmissionTest
             {
                 return new IProject[] {work.target.getWorkspaceProject(), plain, project};
             }
-            @Override String registeredParent(IProject candidate)
+            @Override CleanProjectTool.RegisteredParent registeredParent(IProject candidate)
             {
                 if (candidate == project && other == Other.GRAPH_UNREADABLE_MANIFEST_FOREIGN_NOT_STARTED)
                 {
@@ -533,9 +533,10 @@ public class CleanProjectToolRecoveryAdmissionTest
                 }
                 if (candidate != project || !registered)
                 {
-                    return null;
+                    return new CleanProjectTool.RegisteredParent(false, null);
                 }
-                return other == Other.REGISTERED_TARGET_PARENT_NOT_STARTED ? "Target" : "Elsewhere";
+                return new CleanProjectTool.RegisteredParent(true,
+                    other == Other.REGISTERED_TARGET_PARENT_NOT_STARTED ? "Target" : "Elsewhere");
             }
             @Override Boolean bmModelProject(IProject candidate)
             {
