@@ -22,7 +22,7 @@ Single-steps a suspended debug thread - over, into, or out of the current line -
 - `timeout` - seconds to wait for the step to complete (default 30, maximum 498; higher values are refused before execution). Target/request/settle and stack/result work share a further 10s allowance around the explicit wait; the complete call is bounded.
 
 ## What you get
-The same snapshot shape as `wait_for_break`: `hit: true` with the new `threadId`, `frames` (each with `frameRef`, `name`, `line`, `modulePath`, `project`), and `topFrameRef`. On timeout: `hit: false`, `reason: "timeout"`.
+The same snapshot shape as `wait_for_break`: `hit: true` with the new `threadId`, `frames` (each with `frameRef`, `name`, `line`, `modulePath`, `project`), and `topFrameRef`. On timeout: `hit: false`, `reason: "timeout"`. An error after the step request was issued carries `mutationOutcomeUnknown: true`: the step may already be in effect - inspect with `wait_for_break` or `debug_status` before stepping again.
 
 ## Notes & gotchas
 - **`frameRef`s change after every step** - always use the fresh ones from the step response for the next `get_variables` / `evaluate_expression`; old refs go stale.
