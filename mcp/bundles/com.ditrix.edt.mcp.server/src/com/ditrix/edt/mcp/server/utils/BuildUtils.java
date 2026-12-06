@@ -1,4 +1,4 @@
-/**
+﻿/**
  * MCP Server for EDT
  * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
  * Licensed under AGPL-3.0-or-later
@@ -20,10 +20,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.BiFunction;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResourceStatus;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -31,6 +34,7 @@ import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.IJobManager;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 
@@ -212,6 +216,89 @@ public final class BuildUtils
     }
 
     /**
+     * Waits for the same workspace families, but attributes failures only to this project.
+     * Unscoped workspace failures cannot establish that this project's validation failed.
+     */
+    public static BuildWait awaitWorkspaceBuild(IProject project, long timeoutMs)
+    {
+        return awaitJobFamilies(Job.getJobManager(), WORKSPACE_BUILD_FAMILIES, timeoutMs,
+            job -> failedForProject(job, project));
+    }
+
+    static boolean failedForProject(Job job, IProject project)
+    {
+        return failedForProject(job, project, job.getResult());
+    }
+
+    static boolean failedForProject(Job job, IProject project, IStatus result)
+    {
+        if (result == null || !result.matches(IStatus.ERROR | IStatus.CANCEL))
+        {
+            return false;
+        }
+        ISchedulingRule rule = job.getRule();
+        // Only a project-local rule establishes attribution. AutoBuildJob locks the workspace root;
+        // that and a MultiRule containing other projects require an affected path in the status.
+        // An unattributed failure is not proof of settlement: the caller still probes queue/DD state.
+        return (rule != null && (project.equals(rule) || project.contains(rule)))
+            || failedInProject(result, project);
+    }
+
+    /** Only observed project success clears a prior project failure; absence of failure is not success. */
+    enum BuildOutcome { FAILED, SUCCEEDED, UNATTRIBUTED }
+
+    static BuildOutcome buildOutcomeForProject(Job job, IProject project, IStatus result)
+    {
+        if (failedForProject(job, project, result))
+        {
+            return BuildOutcome.FAILED;
+        }
+        ISchedulingRule rule = job.getRule();
+        return result != null && result.isOK()
+            && ((rule != null && (project.equals(rule) || project.contains(rule)))
+                || statusInProject(result, project)) ? BuildOutcome.SUCCEEDED : BuildOutcome.UNATTRIBUTED;
+    }
+
+    private static boolean statusInProject(IStatus status, IProject project)
+    {
+        if (status instanceof IResourceStatus resource && resource.getPath() != null
+            && project.getFullPath().isPrefixOf(resource.getPath()))
+        {
+            return true;
+        }
+        for (IStatus child : status.getChildren())
+        {
+            if (statusInProject(child, project))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Eclipse builder failures can carry the affected resource path inside a MultiStatus. */
+    static boolean failedInProject(IStatus status, IProject project)
+    {
+        if (status == null || !status.matches(IStatus.ERROR | IStatus.CANCEL))
+        {
+            return false;
+        }
+        if (status instanceof IResourceStatus resource && resource.getPath() != null
+            && project.getFullPath().isPrefixOf(resource.getPath()))
+        {
+            return true;
+        }
+        for (IStatus child : status.getChildren())
+        {
+            if (failedInProject(child, project))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * A non-blocking probe: whether any workspace build (auto or manual) is sleeping, waiting or running. A save
      * only SCHEDULES the auto-build, and until it runs the derived data stays idle and "fully computed", so the
      * derived data alone cannot tell a state that still has a build ahead of it ({@link #probeValidation} asks
@@ -268,7 +355,7 @@ public final class BuildUtils
             /**
              * @param events the number of state changes of workspace build jobs since the watch was opened
              * @param unfinished whether some tracked build has not been reported finished yet
-             * @param failed whether the latest finished run of some build ended canceled or with an error
+             * @param failed whether an observed failure has no subsequent successful run in the watched scope
              */
             public Snapshot(long events, boolean unfinished, boolean failed)
             {
@@ -302,7 +389,9 @@ public final class BuildUtils
              *         ended canceled or with an error: what that build should have validated was not, and no later
              *         run of the same job has made up for it. A build that was interrupted and rescheduled itself
              *         (see {@link BuildUtils#awaitWorkspaceBuild}) reads {@code true} only until its next run ends
-             *         well
+             *         well. For a project-scoped watch, this is the latest attributed target-project outcome:
+             *         a successful target build clears its failure even when it ran in another Job. Foreign or
+             *         unattributed outcomes leave that state unchanged
              */
             public boolean failed()
             {
@@ -362,8 +451,8 @@ public final class BuildUtils
      * separate reads to get right: a reader never sees a build counted but not yet unfinished, or finished but not
      * yet counted, or no longer unfinished with its outcome not yet on record. Whatever was notified before the
      * snapshot is in it - a start as a higher count and an unfinished build, an end as a higher count and its
-     * outcome. Under the lock only the count and the two sets are touched - no job, no job manager, no wait - so a
-     * listener never holds the job manager up.
+     * outcome. Under the lock only the count, sets and scoped failure flag are touched, without calling the
+     * job manager or waiting, so a listener never holds the job manager up.
      * <p>
      * Eclipse schedules a job of the auto-build family at the end of EVERY top-level workspace operation
      * ({@code Workspace.endOperation} -> {@code BuildManager.endTopLevel} -> {@code AutoBuildJob.build}; with
@@ -382,6 +471,13 @@ public final class BuildUtils
         return watchJobFamilies(Job.getJobManager(), WORKSPACE_BUILD_FAMILIES);
     }
 
+    /** Watches all workspace activity; only observed target-project success clears a target failure. */
+    public static BuildWatch watchWorkspaceBuild(IProject project)
+    {
+        return watchJobFamilies(Job.getJobManager(), WORKSPACE_BUILD_FAMILIES,
+            (job, result) -> buildOutcomeForProject(job, project, result));
+    }
+
     /**
      * {@link #watchWorkspaceBuild} over any job manager and families; package-visible so a test can drive it
      * with its own job family.
@@ -392,7 +488,22 @@ public final class BuildUtils
      */
     static BuildWatch watchJobFamilies(IJobManager manager, List<Object> families)
     {
-        FamilyWatch watch = new FamilyWatch(manager, families);
+        return watchJobFamilies(manager, families, (job, result) -> result == null ? BuildOutcome.UNATTRIBUTED
+            : result.matches(IStatus.ERROR | IStatus.CANCEL) ? BuildOutcome.FAILED
+                : result.isOK() ? BuildOutcome.SUCCEEDED : BuildOutcome.UNATTRIBUTED, false);
+    }
+
+    /** The classifier describes one target project; success clears that project's failure across Jobs. */
+    static BuildWatch watchJobFamilies(IJobManager manager, List<Object> families,
+        BiFunction<Job, IStatus, BuildOutcome> outcomeOf)
+    {
+        return watchJobFamilies(manager, families, outcomeOf, true);
+    }
+
+    private static BuildWatch watchJobFamilies(IJobManager manager, List<Object> families,
+        BiFunction<Job, IStatus, BuildOutcome> outcomeOf, boolean projectScoped)
+    {
+        FamilyWatch watch = new FamilyWatch(manager, families, outcomeOf, projectScoped);
         // Listening first, then the builds already in the queue: one that ends in between has its end notified to
         // the listener, which is how trackQueued tells it from one that is still to end.
         manager.addJobChangeListener(watch);
@@ -412,15 +523,21 @@ public final class BuildUtils
     /**
      * The listener behind {@link #watchJobFamilies}: a monitor over the count, the unfinished builds and the failed
      * builds (see {@link #watchWorkspaceBuild}). Every method that touches them is synchronized on the watch and,
-     * while it holds the lock, uses nothing but the count and the two sets.
+     * while it holds the lock, uses nothing but the count, sets and scoped failure flag.
      */
     private static final class FamilyWatch extends JobChangeAdapter implements BuildWatch
     {
         private final IJobManager manager;
         private final List<Object> families;
+        private final BiFunction<Job, IStatus, BuildOutcome> outcomeOf;
+        private final boolean projectScoped;
+        /** Guarded by the watch: the latest attributed target outcome, independent of Job identity. */
+        private boolean projectFailed;
+        /** A failed attribution is not evidence that the observed build succeeded. */
+        private RuntimeException observationFailure;
         /** Guarded by the watch: how many state changes of watched jobs were notified. */
         private long events;
-        /** Guarded by the watch: the jobs whose latest finished run ended canceled or with an error. */
+        /** Guarded by the watch: independent Job failures for the unscoped workspace watch only. */
         private final Set<Job> failed = new HashSet<>();
         /**
          * Guarded by the watch: the jobs in the queue at the opening, or seen scheduled, woken, put to sleep or
@@ -433,10 +550,13 @@ public final class BuildUtils
          */
         private Set<Job> endedWhileOpening = new HashSet<>();
 
-        FamilyWatch(IJobManager manager, List<Object> families)
+        FamilyWatch(IJobManager manager, List<Object> families, BiFunction<Job, IStatus, BuildOutcome> outcomeOf,
+            boolean projectScoped)
         {
             this.manager = manager;
             this.families = families;
+            this.outcomeOf = outcomeOf;
+            this.projectScoped = projectScoped;
         }
 
         /**
@@ -469,7 +589,11 @@ public final class BuildUtils
         @Override
         public synchronized Snapshot snapshot()
         {
-            return new Snapshot(events, !unfinished.isEmpty(), !failed.isEmpty());
+            if (observationFailure != null)
+            {
+                throw new IllegalStateException("Workspace build outcome could not be observed", observationFailure); //$NON-NLS-1$
+            }
+            return new Snapshot(events, !unfinished.isEmpty(), projectScoped ? projectFailed : !failed.isEmpty());
         }
 
         @Override
@@ -517,17 +641,34 @@ public final class BuildUtils
                 return;
             }
             IStatus result = event.getResult();
-            boolean unsuccessful =
-                result != null && (result.getSeverity() == IStatus.CANCEL || result.matches(IStatus.ERROR));
+            BuildOutcome outcome = BuildOutcome.UNATTRIBUTED;
+            try
+            {
+                outcome = outcomeOf.apply(job, result);
+            }
+            catch (RuntimeException e)
+            {
+                synchronized (this)
+                {
+                    observationFailure = e;
+                }
+            }
             synchronized (this)
             {
                 // Counted, its outcome recorded and no longer unfinished in one step: see watchWorkspaceBuild.
                 events++;
-                if (unsuccessful)
+                if (projectScoped)
+                {
+                    if (outcome != BuildOutcome.UNATTRIBUTED)
+                    {
+                        projectFailed = outcome == BuildOutcome.FAILED;
+                    }
+                }
+                else if (outcome == BuildOutcome.FAILED)
                 {
                     failed.add(job);
                 }
-                else
+                else if (outcome == BuildOutcome.SUCCEEDED)
                 {
                     failed.remove(job);
                 }
@@ -673,6 +814,12 @@ public final class BuildUtils
      */
     static BuildWait awaitJobFamilies(IJobManager manager, List<Object> families, long timeoutMs)
     {
+        return awaitJobFamilies(manager, families, timeoutMs, job -> true);
+    }
+
+    static BuildWait awaitJobFamilies(IJobManager manager, List<Object> families, long timeoutMs,
+        Predicate<Job> failureApplies)
+    {
         if (Thread.currentThread().isInterrupted())
         {
             return BuildWait.INTERRUPTED;
@@ -711,7 +858,7 @@ public final class BuildUtils
                     Thread.currentThread().interrupt();
                     return BuildWait.INTERRUPTED;
                 }
-                if (endedUnsuccessfully(pending))
+                if (endedUnsuccessfully(pending, failureApplies))
                 {
                     return BuildWait.FAILED;
                 }
@@ -733,13 +880,14 @@ public final class BuildUtils
      * Whether one of the joined jobs ended canceled or with an error. A job that is pending again
      * is not judged here: the next pass waits for its new run.
      */
-    private static boolean endedUnsuccessfully(Job[] joined)
+    private static boolean endedUnsuccessfully(Job[] joined, Predicate<Job> failureApplies)
     {
         for (Job job : joined)
         {
             IStatus result = job.getResult();
             if (job.getState() == Job.NONE && result != null
-                && (result.getSeverity() == IStatus.CANCEL || result.matches(IStatus.ERROR)))
+                && (result.getSeverity() == IStatus.CANCEL || result.matches(IStatus.ERROR))
+                && failureApplies.test(job))
             {
                 return true;
             }
