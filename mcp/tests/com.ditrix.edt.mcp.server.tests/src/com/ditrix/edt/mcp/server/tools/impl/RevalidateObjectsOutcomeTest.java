@@ -214,7 +214,7 @@ public class RevalidateObjectsOutcomeTest
 
         @Override
         BoundedJob.Result runBounded(String name, long timeoutMs, BoundedJob.IBoundedWork work,
-            Runnable beforeCancellation)
+            Runnable beforeCancellation, Runnable completion)
         {
             retained = work;
             cancelEntry = beforeCancellation;

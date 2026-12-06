@@ -13,7 +13,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobWork;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 
-/** Atomic per-project admission, held until the owner worker has actually returned. */
+/** Atomic per-project admission shared with export, including retained platform-job lifetimes. */
 public final class ProjectRevalidationJobs
 {
     private static ProjectRevalidationJobs shared;
@@ -58,7 +58,7 @@ public final class ProjectRevalidationJobs
     /** A duplicate gets the existing identity; full and targeted work share the same key. */
     public Submission start(String projectName, JobWork work)
     {
-        BackgroundJobAdmission.Submission submitted = admission.start(projectName, work);
+        BackgroundJobAdmission.Submission submitted = admission.startProject(projectName, null, work);
         return new Submission(submitted.job(), submitted.admitted());
     }
 

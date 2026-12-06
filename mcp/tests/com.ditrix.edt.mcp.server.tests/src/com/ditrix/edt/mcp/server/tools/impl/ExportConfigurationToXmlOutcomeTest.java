@@ -37,6 +37,11 @@ public class ExportConfigurationToXmlOutcomeTest
             {
                 cases.add(new Object[] {stage, outcome});
             }
+            for (String stage : List.of("prepare-failure", "prepared-deadline", "prepared-cancel", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "native-interrupt", "native-cancel")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                cases.add(new Object[] {stage, outcome});
+            }
         }
         for (String stage : List.of("scheduler", "deadline", "commit", "project", "native")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         {
@@ -74,7 +79,8 @@ public class ExportConfigurationToXmlOutcomeTest
                 @Override public boolean tryCommit() { return !stage.equals("commit"); } //$NON-NLS-1$
                 @Override public long remainingMillis() { return budget.get(); }
             });
-            if (List.of("queued", "revoked", "scheduler", "deadline", "commit", "project").contains(stage)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            if (stage.startsWith("prepare") //$NON-NLS-1$
+                || List.of("queued", "revoked", "scheduler", "deadline", "commit", "project").contains(stage)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
             {
                 assertTrue(result, result.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
                 assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
@@ -89,7 +95,7 @@ public class ExportConfigurationToXmlOutcomeTest
                     assertFalse(result, result.contains("Check EDT services")); //$NON-NLS-1$
                 }
             }
-            else if (stage.equals("entered") || stage.equals("native")) //$NON-NLS-1$ //$NON-NLS-2$
+            else if (stage.equals("entered") || stage.startsWith("native")) //$NON-NLS-1$ //$NON-NLS-2$
             {
                 var error = JsonParser.parseString(result).getAsJsonObject();
                 assertTrue(result, error.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
@@ -121,6 +127,18 @@ public class ExportConfigurationToXmlOutcomeTest
                     assertEquals(2, support.api.calls);
                 }
             }
+            if (stage.equals("native-interrupt")) //$NON-NLS-1$
+            {
+                assertTrue(Thread.currentThread().isInterrupted());
+            }
+            if (stage.equals("native-interrupt") || stage.equals("native-cancel")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                assertFalse(result, result.contains("operationError")); //$NON-NLS-1$
+            }
+            if (stage.startsWith("prepared")) //$NON-NLS-1$
+            {
+                assertTrue(result, result.contains("\"filesystemPrepared\":true")); //$NON-NLS-1$
+            }
             if (outcome == BoundedJob.Outcome.INTERRUPTED)
             {
                 assertTrue(Thread.currentThread().isInterrupted());
@@ -138,6 +156,7 @@ public class ExportConfigurationToXmlOutcomeTest
         final AtomicLong budget;
         final ExportApi api = new ExportApi();
         BoundedJob.IBoundedWork retained;
+        Runnable revoke;
 
         ScriptedSupport(AtomicLong budget) { this.budget = budget; }
 
@@ -152,11 +171,21 @@ public class ExportConfigurationToXmlOutcomeTest
         @Override Object exportApi() { return api; }
         @Override boolean outsideWorkspace(Path path) { return false; }
 
+        @Override Path prepareStage(Path output, Runnable prepared) throws java.io.IOException
+        {
+            if (stage.equals("prepare-failure")) { throw new java.io.IOException("mkdir refused"); } //$NON-NLS-1$ //$NON-NLS-2$
+            Path staging = super.prepareStage(output, prepared);
+            if (stage.equals("prepared-deadline")) { budget.set(0); } //$NON-NLS-1$
+            if (stage.equals("prepared-cancel")) { revoke.run(); } //$NON-NLS-1$
+            return staging;
+        }
+
         @Override BoundedJob.Result runBounded(String name, long timeoutMs, BoundedJob.IBoundedWork work,
-            Runnable beforeCancellation)
+            Runnable beforeCancellation, Runnable completion)
         {
             assertEquals(budget.get(), timeoutMs);
             retained = work;
+            revoke = beforeCancellation;
             if (stage.equals("scheduler")) { throw new IllegalStateException("schedule failed"); } //$NON-NLS-1$ //$NON-NLS-2$
             if (stage.equals("deadline")) { budget.set(0); } //$NON-NLS-1$
             if (stage.equals("revoked")) { beforeCancellation.run(); } //$NON-NLS-1$
@@ -189,6 +218,8 @@ public class ExportConfigurationToXmlOutcomeTest
         {
             calls++;
             onEntry.run();
+            if (stage.equals("native-interrupt")) { throw new InterruptedException("native interrupted"); } //$NON-NLS-1$ //$NON-NLS-2$
+            if (stage.equals("native-cancel")) { throw new org.eclipse.core.runtime.OperationCanceledException(); } //$NON-NLS-1$
             if (stage.equals("native")) { throw new IllegalStateException("native refused"); } //$NON-NLS-1$ //$NON-NLS-2$
             if (!stage.equals("refusal")) //$NON-NLS-1$
             {

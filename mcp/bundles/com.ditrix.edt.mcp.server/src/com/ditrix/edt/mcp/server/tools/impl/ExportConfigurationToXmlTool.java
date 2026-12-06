@@ -7,14 +7,13 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.FileTime;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -34,7 +33,6 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.utils.CliReflectionErrors;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
@@ -42,14 +40,15 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
+import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.CliReflectionErrors;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.InterruptiblePause;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
-import com.ditrix.edt.mcp.server.utils.compare.MergeRulesCodec;
 
 /**
  * Tool that wraps the EDT "Export → Configuration to XML Files" action.
@@ -133,7 +132,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         return JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME, "EDT project name to export (required)", true) //$NON-NLS-1$
             .stringProperty(KEY_OUTPUT_PATH,
-                "Filesystem path of the output directory for the XML files (required)", true) //$NON-NLS-1$
+                "Fresh or empty filesystem directory for the XML files (required)", true) //$NON-NLS-1$
             .integerProperty("waitSeconds", //$NON-NLS-1$
                 "Per-call wait, default 20, integer 0..45; expiry does not cancel export") //$NON-NLS-1$
             .build();
@@ -169,12 +168,13 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             long budget = configured > 0 ? configured : DEFAULT_TIMEOUT_MS;
             BackgroundJobAdmission owner = submissions == null
                 ? BackgroundJobAdmission.shared(NAME, ACCEPTED, budget, timeoutMessages(budget)) : submissions;
-            BackgroundJobAdmission.Submission submission = owner.start(new Target(projectName, outputPath),
+            BackgroundJobAdmission.Submission submission = owner.startProject(projectName, outputPath,
                 progress -> runExport(projectName, outputPath, progress));
             if (!submission.admitted())
             {
-                return ToolResult.error("Project '" + projectName + "' already has an export job for outputPath '" //$NON-NLS-1$ //$NON-NLS-2$
-                    + outputPath + "'. Poll get_job_status with this jobId; no second export was started.") //$NON-NLS-1$
+                return ToolResult.error("Project '" + projectName + "' or outputPath '" //$NON-NLS-1$ //$NON-NLS-2$
+                    + outputPath + "' is owned by an active project job. Poll get_job_status with this jobId; " //$NON-NLS-1$
+                    + "no second export was started.") //$NON-NLS-1$
                     .put("jobId", submission.job().getId()).toJson(); //$NON-NLS-1$
             }
             JobSnapshot latest = owner.await(submission.job().getId(), waitSeconds);
@@ -221,23 +221,26 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 + " expired after commit; poll get_job_status for the owner's observed result."); //$NON-NLS-1$
     }
 
-    /** Resolution, baseline hashing, both native attempts and read-back belong to this owner. */
+    /** Resolution, both staged native attempts and atomic publication belong to this owner. */
     private String runExport(String projectName, Path outputPath, ProgressReporter progress)
     {
         ExportState state = new ExportState();
         try
         {
-            // Normalize to an absolute path so the underlying CLI API isn't
-            // surprised by relative paths resolved against an unexpected
-            // working directory. Reject early if the path exists but is a
-            // file (not a directory); create the directory if it does not
-            // exist yet so the export has a deterministic destination.
+            // Refuse incompatible destinations before invoking EDT or preparing staging files.
             progress.add("Resolving export project and destination."); //$NON-NLS-1$
             if (Files.exists(outputPath) && !Files.isDirectory(outputPath))
             {
                 return ToolResult.error(
                     "outputPath exists but is not a directory: " + outputPath //$NON-NLS-1$
                         + ". Pass a directory. " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(); //$NON-NLS-1$
+            }
+
+            if (!support.destinationAvailable(outputPath))
+            {
+                return ToolResult.error("outputPath is not empty: " + outputPath //$NON-NLS-1$
+                    + ". Pass a fresh outputPath or an empty directory for atomic publication. " //$NON-NLS-1$
+                    + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson();
             }
 
             // Resolve the project before the CLI API and before creating outputPath: an
@@ -282,7 +285,6 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 String.class, Path.class);
             Path rootXml = outputPath.resolve("Configuration.xml"); //$NON-NLS-1$
 
-            RootBaseline before = RootBaseline.read(rootXml);
             if (!progress.tryCommit())
             {
                 return state.finish(null);
@@ -291,18 +293,19 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             try
             {
                 checkBudget(monitor);
+                Runnable completion = progress.retainSlot();
                 BoundedJob.Result bounded = support.runBounded("Export " + projectName, //$NON-NLS-1$
                     progress.remainingMillis(), ignored -> {
                         try
                         {
-                            runCommittedExport(projectName, outputPath, rootXml, before, outsideWorkspace,
+                            runCommittedExport(projectName, outputPath, rootXml, outsideWorkspace,
                                 method, api, progress, monitor, state);
                         }
                         finally
                         {
                             state.interrupted = Thread.currentThread().isInterrupted();
                         }
-                    }, () -> state.revoke(monitor));
+                    }, () -> state.revoke(monitor), completion);
                 if (bounded.getOutcome() == BoundedJob.Outcome.INTERRUPTED || state.interrupted)
                 {
                     Thread.currentThread().interrupt();
@@ -324,65 +327,62 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         }
     }
 
-    private void runCommittedExport(String projectName, Path outputPath, Path rootXml, RootBaseline before,
+    private void runCommittedExport(String projectName, Path outputPath, Path rootXml,
         boolean outsideWorkspace, Method method, Object api, ProgressReporter progress,
         IProgressMonitor monitor, ExportState state)
     {
+        Path staging = null;
         try
         {
-            // Export starts at its first filesystem mutation, immediately before directory creation.
-            // Revocation and entry share a lock; a retained queued job cannot write after a no-run answer.
+            checkBudget(monitor);
+            staging = support.prepareStage(outputPath, () -> state.filesystemPrepared = true);
+            progress.add("Exporting configuration to XML files."); //$NON-NLS-1$
+            checkBudget(monitor);
             if (!state.tryEnter(monitor))
             {
                 return;
             }
-            Files.createDirectories(outputPath);
-            progress.add("Exporting configuration to XML files."); //$NON-NLS-1$
-            checkBudget(monitor);
-            invokeExport(method, api, projectName, outputPath);
-            boolean proven = rootProven(rootXml, before);
+            invokeExport(method, api, projectName, staging);
+            Path stagedRoot = staging.resolve("Configuration.xml"); //$NON-NLS-1$
+            boolean proven = Files.isRegularFile(stagedRoot, LinkOption.NOFOLLOW_LINKS);
             boolean retried = false;
             List<String> notReady = List.of();
 
-            // EDT can return normally without writing anything while the project context restarts
-            // (right after clean_project). Retry exactly once, and only when the root was truly
-            // absent before and is still absent: an existing root whose rewrite is merely
-            // unprovable, or a non-file at its path, is not retried. The request may already
-            // have returned a jobId; that does not abandon this owner or its retry.
-            if (!proven && before.isAbsent() && !monitor.isCanceled())
+            if (!proven && !Files.exists(stagedRoot, LinkOption.NOFOLLOW_LINKS) && !monitor.isCanceled())
             {
-                Activator.logInfo("export_configuration_to_xml: EDT returned without writing '" //$NON-NLS-1$
-                    + rootXml + "' for project '" + projectName + "'; retrying once."); //$NON-NLS-1$ //$NON-NLS-2$
                 progress.add("No root XML was written; settling project before the single retry."); //$NON-NLS-1$
-                // Minimum pause first (the settle can return at once), then the bounded settle.
                 if (pause.test(Math.min(RETRY_PAUSE_MS, progress.remainingMillis())) && !monitor.isCanceled())
                 {
                     notReady = settle.apply(projectName, Math.min(RETRY_SETTLE_TIMEOUT_MS, progress.remainingMillis()));
-                    // The wait took time: re-read the root before exporting a second time.
-                    RootBaseline now = RootBaseline.read(rootXml);
-                    if (now.isRegular())
+                    proven = Files.isRegularFile(stagedRoot, LinkOption.NOFOLLOW_LINKS);
+                    if (!proven && !Files.exists(stagedRoot, LinkOption.NOFOLLOW_LINKS) && !monitor.isCanceled())
                     {
-                        // The first attempt finished during the wait: that is its completion,
-                        // not a baseline for a second export.
-                        proven = true;
-                    }
-                    else if (now.isAbsent() && !monitor.isCanceled())
-                    {
+                        // Never mix the first attempt's subordinate files into the retry.
+                        if (!BinaryToXmlConverter.deleteQuietly(staging))
+                        {
+                            throw new IOException("Cannot clean export staging directory: " + staging); //$NON-NLS-1$
+                        }
+                        staging = null;
+                        checkBudget(monitor);
+                        staging = support.prepareStage(outputPath, () -> state.filesystemPrepared = true);
                         retried = true;
-                        before = now;
-                        invokeExport(method, api, projectName, outputPath);
-                        proven = rootProven(rootXml, before);
+                        checkBudget(monitor);
+                        if (!state.tryEnter(monitor))
+                        {
+                            return;
+                        }
+                        invokeExport(method, api, projectName, staging);
+                        proven = Files.isRegularFile(staging.resolve("Configuration.xml"), LinkOption.NOFOLLOW_LINKS); //$NON-NLS-1$
                     }
                 }
             }
+            checkBudget(monitor);
             if (!proven)
             {
-                checkBudget(monitor);
                 state.observeSettled(ToolResult.error(notExportedError(rootXml, projectName, retried, notReady))
                     .toJson());
                 return;
             }
-
             // Preserve the terminal Markdown byte-for-byte for inline and polled completion.
             FrontMatter fm = FrontMatter.create()
                 .put("tool", NAME) //$NON-NLS-1$
@@ -405,7 +405,16 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                     .append("ensure the caller is trusted.\n"); //$NON-NLS-1$
             }
 
-            state.observeSettled(fm.wrapContent(body.toString()));
+            String completed = fm.wrapContent(body.toString());
+            if (!state.allowPublication(monitor))
+            {
+                return;
+            }
+            // No copy fallback: publication must replace the directory as one filesystem operation.
+            support.publish(staging, outputPath);
+            staging = null;
+
+            state.observeSettled(completed);
         }
         catch (Exception e)
         {
@@ -417,6 +426,14 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             if (!(e instanceof OperationCanceledException) && !(e instanceof InterruptedException))
             {
                 state.operationError = CliReflectionErrors.toErrorJson(e, "Export", "CLI"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+        finally
+        {
+            // This is the bounded job's own finally, never the timed-out owner's cleanup.
+            if (staging != null && !BinaryToXmlConverter.deleteQuietly(staging))
+            {
+                Activator.logWarning("Cannot clean export staging directory: " + staging); //$NON-NLS-1$
             }
         }
     }
@@ -445,6 +462,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         volatile Throwable failure;
         volatile String operationError;
         volatile boolean interrupted;
+        volatile boolean filesystemPrepared;
 
         synchronized boolean tryEnter(IProgressMonitor monitor)
         {
@@ -454,6 +472,11 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             }
             entered = true;
             return true;
+        }
+
+        synchronized boolean allowPublication(IProgressMonitor monitor)
+        {
+            return !revoked && !monitor.isCanceled();
         }
 
         synchronized void revoke(IProgressMonitor monitor)
@@ -476,9 +499,14 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             Throwable observed = cause == null ? failure : cause;
             if (!entered)
             {
-                return ToolResult.error(noRun(observed == null
+                ToolResult result = ToolResult.error(noRun(observed == null
                     ? "the owner deadline or admission ended before export" //$NON-NLS-1$
-                    : PlatformFailures.describe(observed))).toJson();
+                    : PlatformFailures.describe(observed)));
+                if (filesystemPrepared)
+                {
+                    result.put("filesystemPrepared", true); //$NON-NLS-1$
+                }
+                return result.toJson();
             }
             if (settledResult != null)
             {
@@ -487,7 +515,8 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             String detail = observed == null ? "" : ": " + PlatformFailures.describe(observed); //$NON-NLS-1$ //$NON-NLS-2$
             ToolResult result = ToolResult.errorWithUnknownMutationOutcome(
                 "Export completion is unobservable" + detail //$NON-NLS-1$
-                    + ". An export or filesystem call may still be running; output files are not rolled back. " //$NON-NLS-1$
+                    + ". An export or publication call may still be running; output files are not rolled back. " //$NON-NLS-1$
+                    + "The project and destination remain reserved until the platform job ends. " //$NON-NLS-1$
                     + "Wait for EDT to settle, inspect outputPath and the EDT Error Log before retrying " //$NON-NLS-1$
                     + "export_configuration_to_xml into a fresh directory."); //$NON-NLS-1$
             if (operationError != null)
@@ -502,9 +531,51 @@ public class ExportConfigurationToXmlTool implements IMcpTool
     static class Support
     {
         BoundedJob.Result runBounded(String name, long timeoutMs, BoundedJob.IBoundedWork work,
-            Runnable beforeCancellation)
+            Runnable beforeCancellation, Runnable completion)
         {
-            return BoundedJob.runWithCancellation(name, timeoutMs, work, beforeCancellation);
+            try
+            {
+                return BoundedJob.runWithCancellation(name, timeoutMs, work, beforeCancellation, completion);
+            }
+            catch (RuntimeException | Error failure)
+            {
+                completion.run();
+                throw failure;
+            }
+        }
+
+        boolean destinationAvailable(Path outputPath) throws IOException
+        {
+            if (!Files.exists(outputPath, LinkOption.NOFOLLOW_LINKS))
+            {
+                return true;
+            }
+            if (!Files.isDirectory(outputPath, LinkOption.NOFOLLOW_LINKS))
+            {
+                return false;
+            }
+            try (var children = Files.list(outputPath))
+            {
+                return children.findAny().isEmpty();
+            }
+        }
+
+        Path prepareStage(Path outputPath, Runnable prepared) throws IOException
+        {
+            Path parent = outputPath.getParent();
+            Files.createDirectories(parent);
+            prepared.run();
+            return Files.createTempDirectory(parent, ".edtmcp-export-"); //$NON-NLS-1$
+        }
+
+        void publish(Path staging, Path outputPath) throws IOException
+        {
+            if (!destinationAvailable(outputPath))
+            {
+                throw new IOException("outputPath changed during export: " + outputPath //$NON-NLS-1$
+                    + ". Use a fresh outputPath; staged files were not published."); //$NON-NLS-1$
+            }
+            Files.move(staging, outputPath, StandardCopyOption.ATOMIC_MOVE);
         }
 
         void requireProject(String projectName)
@@ -526,86 +597,31 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         }
     }
 
-    private record Target(String projectName, Path outputPath) { }
-
-    /**
-     * Root state before an attempt. The path is classified without following links: absent
-     * ({@link NoSuchFileException}), a regular file (with mtime, size and digest), or something
-     * else that exists (a directory, FIFO, symbolic link, even a dangling one). Only a truly
-     * absent root may be retried.
-     */
-    private static final class RootBaseline
-    {
-        private static final RootBaseline ABSENT = new RootBaseline(0, null, 0L, null);
-        private static final RootBaseline OTHER = new RootBaseline(1, null, 0L, null);
-
-        /** 0 absent, 1 exists but is not a regular file, 2 regular file. */
-        final int kind;
-        final FileTime mtime;
-        final long size;
-        final String digest;
-
-        private RootBaseline(int kind, FileTime mtime, long size, String digest)
-        {
-            this.kind = kind;
-            this.mtime = mtime;
-            this.size = size;
-            this.digest = digest;
-        }
-
-        boolean isAbsent()
-        {
-            return kind == 0;
-        }
-
-        boolean isRegular()
-        {
-            return kind == 2;
-        }
-
-        static RootBaseline read(Path root) throws IOException
-        {
-            try
-            {
-                BasicFileAttributes attrs = Files.readAttributes(root, BasicFileAttributes.class,
-                    LinkOption.NOFOLLOW_LINKS);
-                if (!attrs.isRegularFile())
-                {
-                    return OTHER;
-                }
-                return new RootBaseline(2, attrs.lastModifiedTime(), attrs.size(),
-                    MergeRulesCodec.fileDigest(root));
-            }
-            catch (NoSuchFileException missing)
-            {
-                return ABSENT; // An absent root is a valid initial state.
-            }
-        }
-    }
-
-    /** Whether the attempt created the root or provably rewrote it against the baseline. */
-    private static boolean rootProven(Path rootXml, RootBaseline before) throws IOException
-    {
-        if (before.kind == 1 || !Files.isRegularFile(rootXml))
-        {
-            return false; // A pre-existing non-file root is never proof of an export.
-        }
-        if (before.isAbsent())
-        {
-            return true;
-        }
-        BasicFileAttributes written = Files.readAttributes(rootXml, BasicFileAttributes.class);
-        // Equal/coarse timestamps prove nothing; changed bytes can still prove a rewrite.
-        return written.lastModifiedTime().compareTo(before.mtime) > 0
-            || written.size() != before.size
-            || !before.digest.equals(MergeRulesCodec.fileDigest(rootXml));
-    }
-
     /** One CLI call; EDT reports failures by exception, an interrupt flag is left untouched. */
     private static void invokeExport(Method method, Object api, String projectName, Path outputPath)
         throws Exception
     {
-        method.invoke(api, projectName, outputPath);
+        try
+        {
+            method.invoke(api, projectName, outputPath);
+        }
+        catch (InvocationTargetException wrapped)
+        {
+            Throwable cause = wrapped;
+            while (cause instanceof InvocationTargetException invocation && invocation.getCause() != null)
+            {
+                cause = invocation.getCause();
+            }
+            if (cause instanceof Exception exception)
+            {
+                throw exception;
+            }
+            if (cause instanceof Error error)
+            {
+                throw error;
+            }
+            throw wrapped;
+        }
     }
 
     /** The final error when no attempt proved the root. */
@@ -619,12 +635,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         {
             sb.append("Projects not ready at the last check: ").append(String.join(", ", notReady)).append(". "); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
-        sb.append("Export preparation may have failed, or an existing root was not proven rewritten "); //$NON-NLS-1$
-        sb.append("(timestamps may be too coarse). "); //$NON-NLS-1$
-        if (retried)
-        {
-            sb.append("Files from the first attempt may remain in outputPath. "); //$NON-NLS-1$
-        }
+        sb.append("Export preparation may have failed; staged files were not published. "); //$NON-NLS-1$
         sb.append("Check the EDT Error Log, wait until list_projects shows project '").append(projectName) //$NON-NLS-1$
             .append("' as ready, verify permissions, and retry into a fresh outputPath directory."); //$NON-NLS-1$
         return sb.toString();

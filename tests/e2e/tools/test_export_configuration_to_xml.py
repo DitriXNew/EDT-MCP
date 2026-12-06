@@ -551,3 +551,29 @@ def test_invalid_wait_seconds_refuses_before_writing():
         finally:
             if export_output_settled(out_dir):
                 shutil.rmtree(out_dir, ignore_errors=True)
+
+
+@e2e_test(tool="export_configuration_to_xml", kind="action")
+def test_populated_destination_is_refused_and_preserved():
+    """Atomic publication requires a fresh destination; an older export is preserved byte-for-byte."""
+    parent = tempfile.mkdtemp(prefix="edt_export_populated_e2e_")
+    out_dir = os.path.join(parent, "out")
+    os.mkdir(out_dir)
+    before = {"Configuration.xml": b"<OldConfiguration/>", "orphan.xml": b"keep old child"}
+    try:
+        for name, data in before.items():
+            with open(os.path.join(out_dir, name), "wb") as fh:
+                fh.write(data)
+        r = export_call({"projectName": PROJECT, "outputPath": out_dir})
+        error = assert_error(r, "populated export destination")
+        assert_error_quality(error, names=["outputPath", out_dir], suggests=["fresh", "empty"])
+        assert "Nothing ran" in error, "refusal must occur before native handoff"
+        assert "mutationOutcomeUnknown" not in r.text, "destination refusal has a known no-run outcome"
+        assert sorted(os.listdir(out_dir)) == sorted(before), "refusal must not add destination files"
+        for name, data in before.items():
+            with open(os.path.join(out_dir, name), "rb") as fh:
+                assert fh.read() == data, "refusal changed " + name
+        assert os.listdir(parent) == ["out"], "refusal must not prepare a staging directory"
+        assert_no_diff("populated destination refusal must not modify the source fixture")
+    finally:
+        shutil.rmtree(parent, ignore_errors=True)

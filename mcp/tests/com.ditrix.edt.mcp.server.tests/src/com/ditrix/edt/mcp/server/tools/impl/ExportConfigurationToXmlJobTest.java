@@ -178,23 +178,30 @@ public class ExportConfigurationToXmlJobTest
     }
 
     @Test
-    public void projectAndDestinationBothParticipateInAdmission() throws Exception
+    public void projectAndDestinationExclusionsAreIndependentAcrossToolInstances() throws Exception
     {
         try (Fixture f = new Fixture())
         {
             f.holdResolution = true;
             String first = jobId(f.call("0")); //$NON-NLS-1$
-            String otherDestination = jobId(f.call("0", "Test", f.parent.resolve("other"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            // Queued on the same worker: no actual concurrent writes to this destination.
-            String otherProject = jobId(f.call("0", "Other", f.output)); //$NON-NLS-1$ //$NON-NLS-2$
-            assertNotEquals(first, otherDestination);
-            assertNotEquals(first, otherProject);
+            assertTrue(f.call("0", "Test", f.parent.resolve("other")).contains(first)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertTrue(f.call("0", "Other", f.output).contains(first)); //$NON-NLS-1$ //$NON-NLS-2$
+            var secondOwner = new BackgroundJobAdmission(f.jobs, ExportConfigurationToXmlTool.NAME,
+                "accepted"); //$NON-NLS-1$
+            assertFalse(secondOwner.startProject("Other", f.output, p -> failWork()).admitted()); //$NON-NLS-1$
+            var revalidation = new com.ditrix.edt.mcp.server.utils.ProjectRevalidationJobs(f.jobs);
+            var duplicate = revalidation.start("Test", p -> failWork()); //$NON-NLS-1$
+            assertFalse(duplicate.admitted());
+            assertEquals(first, duplicate.job().getId());
             f.releaseResolution.countDown();
             f.done(first);
-            f.done(otherDestination);
-            f.done(otherProject);
-            assertEquals(3, f.resolutions.get());
+            assertEquals(1, f.resolutions.get());
         }
+    }
+
+    private static Object failWork()
+    {
+        throw new AssertionError("Conflicting work must not start"); //$NON-NLS-1$
     }
 
     @Test
@@ -366,12 +373,24 @@ public class ExportConfigurationToXmlJobTest
                 assertTrue("owner must return while the native call is held", //$NON-NLS-1$
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 3000);
                 assertEquals(1, f.api.calls.get());
+                assertTrue(f.jobs.get(id).isSlotHeld());
+                String duplicate = f.call("0", "Other", f.output); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(duplicate, duplicate.contains(id));
+                var revalidation = new com.ditrix.edt.mcp.server.utils.ProjectRevalidationJobs(f.jobs);
+                assertFalse(revalidation.start("Test", p -> failWork()).admitted()); //$NON-NLS-1$
             }
             finally
             {
                 f.api.release.countDown();
                 assertTrue(f.api.finished.await(5, TimeUnit.SECONDS));
             }
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (f.jobs.get(id).isSlotHeld() && System.nanoTime() < deadline)
+            {
+                java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+            }
+            assertFalse(f.jobs.get(id).isSlotHeld());
+            assertFalse(Files.exists(f.output));
             // Late file creation cannot rewrite the terminal unknown outcome or trigger a retry.
             assertTrue(String.valueOf(f.jobs.get(id).getResult()).contains("\"mutationOutcomeUnknown\":true")); //$NON-NLS-1$
             assertEquals(1, f.api.calls.get());

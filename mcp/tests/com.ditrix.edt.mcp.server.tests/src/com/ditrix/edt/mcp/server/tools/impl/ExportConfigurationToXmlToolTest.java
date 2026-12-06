@@ -42,68 +42,27 @@ import com.google.gson.JsonParser;
 public class ExportConfigurationToXmlToolTest
 {
     @Test
-    public void testStaleRootDoesNotProveThisCallExported() throws Exception
+    public void testPopulatedDestinationIsRefusedWithoutChangingItsRoot() throws Exception
     {
-        assertUnchangedRootIsError(ExportMode.NOTHING);
-    }
-
-    @Test
-    public void testIdenticalRewriteWithEqualTimestampCannotBeProven() throws Exception
-    {
-        assertUnchangedRootIsError(ExportMode.SAME_BYTES_SAME_MTIME);
-    }
-
-    @Test
-    public void testStrictlyNewerTimestampProvesIdenticalRootRewrite() throws Exception
-    {
-        try (ExportAttempt attempt = new ExportAttempt(ExportMode.NEWER_MTIME))
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.ROOT_FILE))
         {
             Path root = seedRoot(attempt);
             FileTime before = Files.getLastModifiedTime(root);
-            String result = attempt.execute();
-            assertTrue(result, result.contains("status: success"));
-            assertEquals("<Metadata/>", Files.readString(root));
-            assertTrue(Files.getLastModifiedTime(root).compareTo(before) > 0);
-            assertEquals(1, attempt.api.calls);
-        }
-    }
-
-    @Test
-    public void testChangedBytesProveRewriteDespiteEqualTimestampAndSize() throws Exception
-    {
-        try (ExportAttempt attempt = new ExportAttempt(ExportMode.CHANGED_BYTES_SAME_MTIME))
-        {
-            Path root = seedRoot(attempt);
-            FileTime before = Files.getLastModifiedTime(root);
-            long size = Files.size(root);
-            String result = attempt.execute();
-            assertTrue(result, result.contains("status: success"));
+            assertPopulatedDestinationRefusal(attempt, attempt.execute());
+            assertEquals("<Metadata/>", Files.readString(root)); //$NON-NLS-1$
             assertEquals(before, Files.getLastModifiedTime(root));
-            assertEquals(size, Files.size(root));
-            assertEquals("<Metadatz/>", Files.readString(root));
-            assertEquals(1, attempt.api.calls);
         }
     }
 
-    private void assertUnchangedRootIsError(ExportMode mode) throws Exception
+    private void assertPopulatedDestinationRefusal(ExportAttempt attempt, String result)
     {
-        try (ExportAttempt attempt = new ExportAttempt(mode))
-        {
-            Path root = seedRoot(attempt);
-            FileTime before = Files.getLastModifiedTime(root);
-            String result = attempt.execute();
-            assertTrue("A stale root must not make this call successful: " + result, result.startsWith("{"));
-            JsonObject error = JsonParser.parseString(result).getAsJsonObject();
-            assertFalse(error.get("success").getAsBoolean());
-            String message = error.get("error").getAsString();
-            assertTrue(message, message.contains(root.toString()));
-            assertTrue(message, message.contains("rewritten"));
-            assertTrue(message, message.contains("EDT Error Log"));
-            assertTrue(message, message.contains("fresh outputPath"));
-            assertEquals("The existing root is preserved", "<Metadata/>", Files.readString(root));
-            assertEquals(before, Files.getLastModifiedTime(root));
-            assertEquals(1, attempt.api.calls);
-        }
+        JsonObject error = JsonParser.parseString(result).getAsJsonObject();
+        assertFalse(result, error.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(result, result.contains("outputPath is not empty")); //$NON-NLS-1$
+        assertTrue(result, result.contains(attempt.output.toString()));
+        assertTrue(result, result.contains("fresh outputPath")); //$NON-NLS-1$
+        assertTrue(result, result.contains("Nothing ran")); //$NON-NLS-1$
+        assertEquals(0, attempt.api.calls);
     }
 
     private Path seedRoot(ExportAttempt attempt) throws IOException
@@ -144,8 +103,8 @@ public class ExportConfigurationToXmlToolTest
         {
             Files.createDirectories(attempt.output.resolve("Configuration.xml"));
             String result = attempt.execute();
-            assertSingleCallError(attempt, result);
-            assertEquals("No pause or settle for a non-absent root", List.of("export"), attempt.events);
+            assertPopulatedDestinationRefusal(attempt, result);
+            assertEquals(List.of(), attempt.events);
         }
     }
 
@@ -163,7 +122,7 @@ public class ExportConfigurationToXmlToolTest
             {
                 org.junit.Assume.assumeNoException(e);
             }
-            assertSingleCallError(attempt, attempt.execute());
+            assertPopulatedDestinationRefusal(attempt, attempt.execute());
         }
     }
 
@@ -193,14 +152,14 @@ public class ExportConfigurationToXmlToolTest
     @Test
     public void testRootAppearingDuringSettleIsTheFirstAttemptCompletion() throws Exception
     {
-        try (ExportAttempt attempt = new ExportAttempt(ExportMode.NOTHING, ExportMode.SAME_BYTES_SAME_MTIME))
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.NOTHING, ExportMode.ROOT_FILE))
         {
             // The first attempt finishes late: its root shows up while we wait. No second
             // export, and the late root is not turned into a baseline that could not be proven.
             attempt.onSettle = () -> {
                 try
                 {
-                    Files.writeString(attempt.output.resolve("Configuration.xml"), "<Metadata/>");
+                    Files.writeString(attempt.api.lastOutput.resolve("Configuration.xml"), "<Metadata/>"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
                 catch (IOException e)
                 {
@@ -291,15 +250,20 @@ public class ExportConfigurationToXmlToolTest
     }
 
     @Test
-    public void testExistingRootWithUnprovableRewriteIsNotRetried() throws Exception
+    public void testRetryPublishesOnlyItsOwnFiles() throws Exception
     {
-        try (ExportAttempt attempt = new ExportAttempt(ExportMode.SAME_BYTES_SAME_MTIME))
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.CHILD_XML, ExportMode.ROOT_FILE))
         {
-            seedRoot(attempt);
             String result = attempt.execute();
-            assertTrue(result, result.startsWith("{"));
-            assertEquals(1, attempt.api.calls);
-            assertEquals(List.of("export"), attempt.events);
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+            assertEquals(2, attempt.api.calls);
+            assertNotEquals(attempt.api.outputs.get(0), attempt.api.outputs.get(1));
+            assertFalse(Files.exists(attempt.output.resolve("Catalog.xml"))); //$NON-NLS-1$
+            assertTrue(Files.isRegularFile(attempt.output.resolve("Configuration.xml"))); //$NON-NLS-1$
+            for (Path staging : attempt.api.outputs)
+            {
+                assertFalse(Files.exists(staging));
+            }
         }
     }
 
@@ -318,8 +282,7 @@ public class ExportConfigurationToXmlToolTest
 
     private enum ExportMode
     {
-        NOTHING, CHILD_XML, ROOT_DIRECTORY, NESTED_ROOT, ROOT_FILE,
-        SAME_BYTES_SAME_MTIME, CHANGED_BYTES_SAME_MTIME, NEWER_MTIME
+        NOTHING, CHILD_XML, ROOT_DIRECTORY, NESTED_ROOT, ROOT_FILE
     }
 
     /** A normally returning CLI boundary with real output files, including its silent no-op case. */
@@ -327,6 +290,8 @@ public class ExportConfigurationToXmlToolTest
     {
         private final ExportMode[] modes;
         int calls;
+        Path lastOutput;
+        final List<Path> outputs = new ArrayList<>();
         List<String> events = new ArrayList<>();
 
         /** The n-th call behaves as the n-th mode; calls beyond the list repeat the last one. */
@@ -339,6 +304,8 @@ public class ExportConfigurationToXmlToolTest
         {
             ExportMode mode = modes[Math.min(calls, modes.length - 1)];
             calls++;
+            lastOutput = output;
+            outputs.add(output);
             events.add("export");
             switch (mode)
             {
@@ -354,15 +321,6 @@ public class ExportConfigurationToXmlToolTest
                 break;
             case ROOT_FILE:
                 Files.writeString(output.resolve("Configuration.xml"), "<Metadata/>");
-                break;
-            case SAME_BYTES_SAME_MTIME:
-            case CHANGED_BYTES_SAME_MTIME:
-            case NEWER_MTIME:
-                Path root = output.resolve("Configuration.xml");
-                FileTime before = Files.getLastModifiedTime(root);
-                Files.writeString(root, mode == ExportMode.CHANGED_BYTES_SAME_MTIME ? "<Metadatz/>" : "<Metadata/>");
-                Files.setLastModifiedTime(root, mode == ExportMode.NEWER_MTIME
-                    ? FileTime.fromMillis(before.toMillis() + 10_000L) : before);
                 break;
             default:
                 break;

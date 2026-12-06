@@ -155,7 +155,7 @@ public class RevalidateObjectsTool implements IMcpTool
                 progress -> runRevalidation(projectName, requested, progress));
             if (!submission.admitted())
             {
-                return ToolResult.error("Project '" + projectName + "' already has a revalidate_objects job. " //$NON-NLS-1$ //$NON-NLS-2$
+                return ToolResult.error("Project '" + projectName + "' already has an active project job. " //$NON-NLS-1$ //$NON-NLS-2$
                     + "Poll get_job_status with this jobId; no second revalidation was started.") //$NON-NLS-1$
                     .put("jobId", submission.job().getId()).toJson(); //$NON-NLS-1$
             }
@@ -238,7 +238,8 @@ public class RevalidateObjectsTool implements IMcpTool
             {
                 checkBudget(monitor);
                 // Even service acquisition, BM read entry, job-manager locks and watch close can block
-                // without polling a monitor. Only this bounded caller owns the registry claim/slot.
+                // without polling a monitor. The platform job retains admission after a bounded timeout.
+                Runnable completion = progress.retainSlot();
                 BoundedJob.Result bounded = support.runBounded("Revalidate " + projectName, //$NON-NLS-1$
                     progress.remainingMillis(), ignored -> {
                         try
@@ -252,7 +253,7 @@ public class RevalidateObjectsTool implements IMcpTool
                         {
                             state.interrupted = Thread.currentThread().isInterrupted();
                         }
-                    }, () -> state.revoke(monitor));
+                    }, () -> state.revoke(monitor), completion);
                 if (bounded.getOutcome() == BoundedJob.Outcome.COMPLETED && state.interrupted)
                 {
                     Thread.currentThread().interrupt();
@@ -645,9 +646,17 @@ public class RevalidateObjectsTool implements IMcpTool
     static class Support
     {
         BoundedJob.Result runBounded(String name, long timeoutMs, BoundedJob.IBoundedWork work,
-            Runnable beforeCancellation)
+            Runnable beforeCancellation, Runnable completion)
         {
-            return BoundedJob.runWithCancellation(name, timeoutMs, work, beforeCancellation);
+            try
+            {
+                return BoundedJob.runWithCancellation(name, timeoutMs, work, beforeCancellation, completion);
+            }
+            catch (RuntimeException | Error failure)
+            {
+                completion.run();
+                throw failure;
+            }
         }
 
         IProject resolveProject(String projectName)
