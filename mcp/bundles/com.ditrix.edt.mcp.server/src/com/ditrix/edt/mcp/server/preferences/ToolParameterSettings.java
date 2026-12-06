@@ -16,6 +16,7 @@ import java.util.Map;
 import org.eclipse.jface.preference.IPreferenceStore;
 
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.RejectLevel;
 
 /**
@@ -172,7 +173,8 @@ public final class ToolParameterSettings // NOSONAR intentional singleton (Eclip
                 "How long to wait for the UI-thread delete work before failing with a timeout " //$NON-NLS-1$
                     + "instead of holding the call open. EDT may still finish a confirmed delete, " //$NON-NLS-1$
                     + "so lowering it risks an uncertain, partially applied cascade", //$NON-NLS-1$
-                420, 60, 3600)));
+                MetadataCascadeBudget.DEFAULT_DELETE_TIMEOUT_SECONDS, 60,
+                MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS)));
 
         map.put("rename_metadata_object", Collections.singletonList( //$NON-NLS-1$
             new ParameterDef("timeout", "Rename timeout (sec)", //$NON-NLS-1$ //$NON-NLS-2$
@@ -180,7 +182,7 @@ public final class ToolParameterSettings // NOSONAR intentional singleton (Eclip
                     + "instead of holding the call open. The default clears the worst measured " //$NON-NLS-1$
                     + "legitimate wait (301s); lowering it risks reporting a rename as failed " //$NON-NLS-1$
                     + "while EDT still applies it", //$NON-NLS-1$
-                420, 60, 3600)));
+                MetadataCascadeBudget.DEFAULT_RENAME_TIMEOUT_SECONDS, 60, MetadataCascadeBudget.MAX_TIMEOUT_SECONDS)));
 
         map.put("write_module_source", Collections.singletonList( //$NON-NLS-1$
             new ParameterDef("rejectOnNewMarkers", "Reject on new markers", //$NON-NLS-1$ //$NON-NLS-2$

@@ -199,7 +199,8 @@ public class DestructiveConsentDeadlineTest
         assertTrue(message, message.contains("within 15 s")); //$NON-NLS-1$
         // Consumed once: a later refusal on this thread without a prompt reads the setting.
         String later = DestructiveConsentGate.consentDeniedMessage(ConsentDecision.TIMEOUT, TOOL);
-        assertTrue(later, later.contains("within 600 s")); //$NON-NLS-1$
+        String wait = "within " + PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS + " s"; //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(later, later.contains(wait));
     }
 
     @Test

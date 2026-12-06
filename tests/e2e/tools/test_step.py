@@ -13,7 +13,7 @@ DebugSessionRegistry.java.
 Declared parameters (StepTool.getInputSchema):
   - threadId (integer, REQUIRED) — a thread id from wait_for_break.
   - kind     (enum,    REQUIRED) — one of {over, into, out}.
-  - timeout  (integer, optional, default 30; clamped to [1, 600]).
+  - timeout  (integer, optional, default 30; clamped to [1, 498]).
 
 CONTROL FLOW (StepTool.execute), in branch order — this ordering is itself under test:
   1. threadId <= 0  (absent -> extractLongArgument default -1L; or 0; or negative;
@@ -66,6 +66,7 @@ written by these tests, by design.
 
 from harness import (
     call,
+    assert_ok,
     assert_error,
     assert_error_quality,
     assert_contains,
@@ -271,25 +272,14 @@ def test_unknown_kind_is_refused_before_the_thread_lookup():
 
 
 @e2e_test(tool="step", kind="read")
-def test_out_of_range_timeout_does_not_mask_missing_thread():
-    """An absurd timeout (clamped to [1, 600]) does not change the no-session verdict.
-
-    timeout is clamped by clampTimeout BEFORE the thread lookup, so an out-of-range
-    value (here 100000, which clamps to MAX_TIMEOUT=600) is harmless and must NOT
-    alter the diagnosis: with no live thread the call still returns the stale-thread
-    sentinel, and crucially it must NOT block for the (clamped) timeout because the
-    thread lookup fails fast, long before waitForSuspend is ever reached. A
-    regression that consulted timeout before validating the thread (or that surfaced
-    a timeout/benign-success response) would fail this assertion.
-    """
-    r = call("step", {"threadId": 333333, "kind": "out", "timeout": 100000})
-    err = assert_error(r, "out-of-range timeout with a stale threadId")
-    assert_contains(err, "stale threadId",
-                    "timeout clamping must not mask the missing-thread diagnosis")
-    # Must NOT be the benign timeout success ({hit:false, reason:"timeout"}): that
-    # path is only reached after a real step on a live thread.
-    assert_not_contains(err, "reason",
-                        "no live thread must not produce the benign step-timeout response")
-    assert_error_quality(err, names=["stale threadId"], suggests=["wait_for_break"],
-                         ctx="out-of-range timeout still yields the stale-thread sentinel")
-    assert_no_diff("an invalid call must not touch the project on disk")
+def test_timeout_above_maximum_is_refused_before_thread_lookup():
+    """Oversized waits must be refused rather than silently clamped or reaching the thread lookup."""
+    guide = call("get_tool_guide", {"toolName": "step"})
+    assert_ok(guide, "step guide")
+    assert_contains(guide.text, "maximum 498; higher values are refused before execution", "timeout contract")
+    for timeout in (499, 510, 511, 590, 100000):
+        r = call("step", {"threadId": 333333, "kind": "out", "timeout": timeout})
+        err = assert_error(r, "oversized step timeout")
+        assert_error_quality(err, names=["timeout", str(timeout)], suggests=["must be at most 498", NOT_STARTED])
+        assert_not_contains(err, "stale threadId", "the schema must refuse before thread lookup")
+    assert_no_diff("refused waits must not change project files")

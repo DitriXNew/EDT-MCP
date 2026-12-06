@@ -368,7 +368,9 @@ public class GeneralTab
         consentWaitSpinner.setMaximum(PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
         consentWaitSpinner.setSelection(ConsentSettingsService.clampPromptWaitSeconds(
             store.getString(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS)));
-        consentWaitSpinner.setToolTipText(Messages.GeneralTab_ConsentWait_Tooltip);
+        consentWaitSpinner.setToolTipText(NLS.bind(Messages.GeneralTab_ConsentWait_Tooltip,
+            PreferenceConstants.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS,
+            PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS));
         consentWaitSpinner.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, false, false));
         createLabel(""); //$NON-NLS-1$
 

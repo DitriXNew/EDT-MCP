@@ -324,6 +324,16 @@ public final class McpConstants
      */
     public static final String OPERATION_DID_NOT_FINISH = "The EDT operation '%s' did not finish within %d s"; //$NON-NLS-1$
 
+    /**
+     * After {@link #OPERATION_DID_NOT_FINISH} and {@link #ENDS_THE_WAIT}: the operation's deadline closed before it was
+     * admitted to change anything. Admission to a change and the deadline are one atomic check, so a closed deadline
+     * also keeps the change from beginning after this answer.
+     */
+    public static final String CHANGED_NOTHING = "It had not begun to change anything, " //$NON-NLS-1$
+        + "and its closed deadline keeps it from beginning now: nothing was changed. " //$NON-NLS-1$
+        + "Read-only work it started may still finish in EDT. " //$NON-NLS-1$
+        + "Retrying is safe."; //$NON-NLS-1$
+
     /** The stdio bridge lost its connection to EDT: a sentence's head, followed by when, or by its end. */
     public static final String EDT_DISCONNECTED = "EDT disconnected"; //$NON-NLS-1$
 

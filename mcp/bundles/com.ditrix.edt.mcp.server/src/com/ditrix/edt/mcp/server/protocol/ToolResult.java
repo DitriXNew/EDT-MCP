@@ -148,6 +148,58 @@ public class ToolResult
         return markError(result, KEY_MUTATION_OUTCOME_UNKNOWN);
     }
 
+    /**
+     * An error answered after the operation was admitted to change something: marked
+     * {@code mutationOutcomeUnknown:true} and told so in its text ({@link McpConstants#OUTCOME_UNKNOWN}), unless it
+     * carries a recorded commit, which outranks uncertainty. Existing unknown markers receive the canonical text
+     * too, without duplicating it. Success and non-JSON pass unchanged.
+     */
+    public static String markErrorAfterAdmittedMutation(String result)
+    {
+        return markErrorAfterAdmittedMutation(result, true);
+    }
+
+    /**
+     * Normalizes existing mutation evidence, adding unknown only when {@code admitted} is true. A previously
+     * recorded unknown is evidence in its own right, even if this phase admitted no mutation.
+     */
+    public static String markErrorAfterAdmittedMutation(String result, boolean admitted)
+    {
+        if (!isErrorPayload(result))
+        {
+            return result;
+        }
+        try
+        {
+            JsonObject object = JsonParser.parseString(result).getAsJsonObject();
+            if (isTrue(object.get(KEY_MUTATION_COMMITTED)))
+            {
+                object.remove(KEY_MUTATION_OUTCOME_UNKNOWN);
+                return GsonProvider.toJson(object);
+            }
+            if (!admitted && !isTrue(object.get(KEY_MUTATION_OUTCOME_UNKNOWN))) return result;
+            JsonElement error = object.get(KEY_ERROR);
+            String message = error != null && error.isJsonPrimitive() ? error.getAsString()
+                : McpConstants.UNKNOWN_ERROR;
+            if (!message.contains(McpConstants.OUTCOME_UNKNOWN))
+            {
+                object.addProperty(KEY_ERROR, message + " " + McpConstants.OUTCOME_UNKNOWN); //$NON-NLS-1$
+            }
+            object.addProperty(KEY_MUTATION_OUTCOME_UNKNOWN, true);
+            return GsonProvider.toJson(object);
+        }
+        catch (RuntimeException e)
+        {
+            return result;
+        }
+    }
+
+    private static boolean isTrue(JsonElement element)
+    {
+        return element != null && element.isJsonPrimitive() && element.getAsJsonPrimitive().isBoolean()
+            && element.getAsBoolean();
+    }
+
     private static String markError(String result, String marker)
     {
         if (result == null)

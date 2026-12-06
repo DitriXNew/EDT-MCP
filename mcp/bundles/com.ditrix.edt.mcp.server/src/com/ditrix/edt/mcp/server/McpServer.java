@@ -48,6 +48,7 @@ import com.ditrix.edt.mcp.server.transport.McpHttpHandler;
 import com.ditrix.edt.mcp.server.transport.ToolLane;
 import com.ditrix.edt.mcp.server.transport.TrackedCalls;
 import com.ditrix.edt.mcp.server.utils.DaemonThreads;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.sun.net.httpserver.HttpServer;
 
 /**
@@ -250,6 +251,21 @@ public class McpServer
      * timer's coarse tick.
      */
     public static final long DEFERRED_RESPONSE_DEADLINE_MS = (RESPONSE_TIMEOUT_S - 30L) * 1000L;
+
+    /** Delivery reserve, separate from every tool's bounded phases and cancellation cleanup. */
+    public static final long TOOL_DELIVERY_RESERVE_MS = 30_000L;
+
+    /** At most four outer bounded phases can each spend a never-started cancellation grace. */
+    public static final long TOOL_CANCELLATION_RESERVE_MS = 4 * BoundedJob.NOT_STARTED_GRACE_MS;
+
+    /**
+     * Maximum explicit tool wait, in seconds. Leave room within the HTTP response deadline for
+     * admission, bounded cancellation cleanup and another 30 seconds for delivery. This
+     * bounds the wait itself, not all work a tool may do before or after it.
+     */
+    public static final int MAX_TOOL_WAIT_SECONDS =
+        (int)((DEFERRED_RESPONSE_DEADLINE_MS - TOOL_QUEUE_WAIT_MS
+            - TOOL_CANCELLATION_RESERVE_MS - TOOL_DELIVERY_RESERVE_MS) / 1000L);
 
     /** The deadline the next {@link #start} hands its handlers; package-visible so a test can shorten it. */
     long deferredResponseDeadlineMs = DEFERRED_RESPONSE_DEADLINE_MS;

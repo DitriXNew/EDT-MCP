@@ -24,6 +24,20 @@ import com.google.gson.JsonParser;
 
 public class InfobaseExtensionsToolTest
 {
+    @Test public void consentDoesNotConsumeTheOperationDeadline()
+    {
+        var windowed = com.ditrix.edt.mcp.server.HostKind.WINDOWED;
+        var headless = com.ditrix.edt.mcp.server.HostKind.HEADLESS;
+        var budget = InfobaseExtensionsTool.operationBudget(InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS, true, windowed);
+        assertNotNull(budget);
+        assertNotNull(InfobaseExtensionsTool.operationBudget(InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS, true,
+            headless));
+        assertNull(InfobaseExtensionsTool.operationBudget(InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS, false, windowed));
+        assertTrue(2 * com.ditrix.edt.mcp.server.utils.ApplicationSupport.LOOKUP_TIMEOUT_MS
+            + com.ditrix.edt.mcp.server.utils.ConsentOperationBudget.maximumWaitAfterPreflightMs(
+                InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS * 1000L, true, windowed)
+            <= com.ditrix.edt.mcp.server.McpServer.MAX_TOOL_WAIT_SECONDS * 1000L);
+    }
     private final InfobaseExtensionsTool tool = new InfobaseExtensionsTool();
 
     @Test public void declaresInfobaseDataAndDestructiveConsent()
@@ -122,8 +136,9 @@ public class InfobaseExtensionsToolTest
         assertError(params("safeMode", "maybe"), "safeMode must be a JSON boolean");
         assertError(params("confirm", "yes"), "confirm must be a JSON boolean");
         assertError(params("timeoutSeconds", "NaN"), "timeoutSeconds must be an integer");
-        assertError(params("timeoutSeconds", "0"), "10 to 600");
-        assertError(params("timeoutSeconds", "601"), "10 to 600");
+        assertError(params("timeoutSeconds", "0"), "10 to " + InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertError(params("timeoutSeconds", String.valueOf(InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS + 1)), //$NON-NLS-1$
+            "10 to " + InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertError(params("timeoutSeconds", "300.5"), "timeoutSeconds must be an integer");
     }
 

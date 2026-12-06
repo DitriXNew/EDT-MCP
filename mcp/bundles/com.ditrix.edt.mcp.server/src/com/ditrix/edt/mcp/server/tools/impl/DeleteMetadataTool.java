@@ -101,6 +101,7 @@ import com.ditrix.edt.mcp.server.utils.BmObjectAddress;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
+import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.FormAttributeDeletion;
@@ -113,6 +114,8 @@ import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch;
 import com.ditrix.edt.mcp.server.utils.MetadataPathResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
+import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ReferencedTopObjects;
 import com.ditrix.edt.mcp.server.utils.PersistedContents;
@@ -424,11 +427,18 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
      */
     String deleteWithConsent(ConsentPreview preview, DeleteWrite write)
     {
-        DestructiveConsentGate.ConsentDecision decision = consentRequester.request(NAME, preview);
+        DestructiveConsentGate.ConsentDecision decision;
+        try (ConsentOperationBudget.Consent phase = ConsentOperationBudget.beginConsent())
+        {
+            decision = consentRequester.request(NAME, preview);
+        }
         if (decision != DestructiveConsentGate.ConsentDecision.ALLOW)
         {
             return ToolResult.error(DestructiveConsentGate.consentDeniedMessage(decision, NAME)).toJson();
         }
+        // The mutation boundary (I6): admitted atomically with the operation deadline, so a caller already told
+        // that the delete timed out before this point is never followed by a delete that starts afterwards.
+        ToolWaitBudget.beginMutation();
         return write.perform();
     }
 
@@ -438,29 +448,20 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     static final String KEY_TIMEOUT = "timeout"; //$NON-NLS-1$
 
     /**
-     * Default bound on the delete work (7 minutes).
-     * <p>
-     * Delete and rename use the same md-refactoring/UI-thread machinery, so delete deliberately
-     * uses rename's 420s default and 60..3600 range. The shared worst legitimate observation is a
-     * 301-second refactoring that completed after EDT waited out its own five-minute derived-data
-     * timeout. A lower delete default has the more dangerous failure mode: the call reports a
-     * timeout while the non-preemptible cascade goes on to remove the target and rewrite references,
-     * manufacturing exactly the uncertain, possibly half-deleted configuration this bound exists to
-     * report. 420s clears that observation by almost two minutes while still bounding a genuinely
-     * wedged request; 60s is the lowest value that does not invite cutting an ordinary healthy
-     * cascade off mid-flight, and 3600s still gives unusually large configurations an explicit
-     * escape hatch without restoring an indefinite wait.
+     * Default bound on UI-thread delete work. Clear the measured 301s legitimate refactoring,
+     * while reserving preflight and both possible post-delete export waits. Work already started
+     * in EDT cannot be preempted: a timeout must still report an uncertain mutation outcome.
      */
-    static final int DEFAULT_DELETE_TIMEOUT_SECONDS = 420;
+    static final int DEFAULT_DELETE_TIMEOUT_SECONDS = MetadataCascadeBudget.DEFAULT_DELETE_TIMEOUT_SECONDS;
 
     /** Smallest accepted UI-thread delete bound, in seconds. */
     private static final int MIN_DELETE_TIMEOUT_SECONDS = 60;
 
-    /** Largest accepted UI-thread delete bound, in seconds. */
-    private static final int MAX_DELETE_TIMEOUT_SECONDS = 3600;
+    /** Largest accepted UI-thread delete bound, in seconds, including post-work in its budget. */
+    private static final int MAX_DELETE_TIMEOUT_SECONDS = MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS;
 
     /** Shared bound for derived-data drain and BM-model registration before an mdclass cascade. */
-    private static final long SETTLE_TIMEOUT_MS = 60_000L;
+    private static final long SETTLE_TIMEOUT_MS = MetadataCascadeBudget.PREFLIGHT_TIMEOUT_MS;
 
     /** Output key: title of the delete refactoring (preview). */
     private static final String KEY_REFACTORING_TITLE = "refactoringTitle"; //$NON-NLS-1$
@@ -556,7 +557,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 + DEFAULT_DELETE_TIMEOUT_SECONDS + ", clamped to " + MIN_DELETE_TIMEOUT_SECONDS //$NON-NLS-1$
                 + ".." + MAX_DELETE_TIMEOUT_SECONDS + "). On expiry the call fails, but EDT may " //$NON-NLS-1$ //$NON-NLS-2$
                 + "still finish a confirm=true delete, so verify the model before retrying. Does " //$NON-NLS-1$
-                + "not cover the pre-flight cascade settle (a separate 60s bound).") //$NON-NLS-1$
+                + "not cover the pre-flight cascade settle (a separate 60s bound) or consent " //$NON-NLS-1$
+                + "(up to 55s for the prompt, plus its probe).") //$NON-NLS-1$
             .build();
         JsonObject object = JsonParser.parseString(schema).getAsJsonObject();
         JsonObject operations = object.getAsJsonObject("properties").getAsJsonObject(MetadataDeleteBatch.OPERATIONS);
@@ -598,11 +600,25 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     @Override
     protected long uiThreadBoundMs(Map<String, String> params)
     {
-        if (params.containsKey(MetadataDeleteBatch.OPERATIONS))
-        {
-            return 0L;
-        }
         return resolveDeleteTimeoutMs(params);
+    }
+
+    @Override
+    protected ConsentOperationBudget consentOperationBudget(Map<String, String> params)
+    {
+        return JsonUtils.extractBooleanArgument(params, "confirm", false) //$NON-NLS-1$
+                ? new ConsentOperationBudget(resolveDeleteTimeoutMs(params),
+                    com.ditrix.edt.mcp.server.HostKind.current()) : null;
+    }
+
+    /**
+     * The answer to an operation phase that did not complete, as the base gives it ({@link #boundedOutcomeError}):
+     * package-visible so the admission matrix drives the real classification of this tool.
+     */
+    String operationOutcomeError(Map<String, String> params, long timeoutMs, BoundedJob.Outcome outcome,
+        WriteScope scope, BoundedJob.CallEvidence call, ConsentOperationBudget budget)
+    {
+        return boundedOutcomeError(params, timeoutMs, outcome, scope, call, budget);
     }
 
     /** A preview cannot mutate, even when its non-preemptible UI work remains in flight. */
@@ -694,7 +710,7 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         case COMPLETED:
         default:
             return ToolResult.error("The deletion of '" + target + "' ended in an unrecognised " //$NON-NLS-1$ //$NON-NLS-2$
-                + "bounded state (" + outcome + "). Whether it applied is unknown; call " //$NON-NLS-1$ //$NON-NLS-2$
+                + "bounded state (" + outcome + "). Call " //$NON-NLS-1$ //$NON-NLS-2$
                 + "get_metadata_details on '" + target + "' before retrying.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
@@ -709,9 +725,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 + "computing the preview, but it cannot apply the deletion. Retry later, or " //$NON-NLS-1$
                 + largerTimeoutAdvice(seconds)).toJson();
         }
-        return ToolResult.error(prefix + " The MCP call stopped waiting, but it did NOT stop EDT's " //$NON-NLS-1$
-            + "UI-thread work: EDT may still finish deleting '" + fqn + "', and the model may " //$NON-NLS-1$ //$NON-NLS-2$
-            + "already have changed. Before retrying, call get_metadata_details on '" + fqn //$NON-NLS-1$
+        // The caller adds uncertainty only from its admission record; this formatter supplies recovery advice.
+        return ToolResult.error(prefix + " Before retrying, call get_metadata_details on '" + fqn //$NON-NLS-1$
             + "'; for a top-level target, also call get_metadata_objects for its metadata type. " //$NON-NLS-1$
             + largerTimeoutAdvice(seconds)).toJson();
     }
@@ -817,7 +832,9 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
             // Preserve the existing UI-thread validation/error path for a malformed specialized FQN.
             return null;
         }
-        return cascadeSettler.settle(projectName, SETTLE_TIMEOUT_MS);
+        return ToolWaitBudget.call(NAME + " preflight", SETTLE_TIMEOUT_MS, //$NON-NLS-1$
+            () -> cascadeSettler.settle(projectName, ToolWaitBudget.innerWaitMs(MetadataCascadeBudget.SETTLE_WAIT_MS)),
+            false);
     }
 
     /** Vendor support is checked when the context is resolved (issue #642). */
@@ -1615,7 +1632,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
 
     protected BuildUtils.DiskExportState waitForRegistrationRetry(IProject project)
     {
-        return BuildUtils.waitForDiskExport(project, WriteExportBarrier.DEADLINE_MS);
+        ToolWaitBudget.checkActive();
+        return BuildUtils.waitForDiskExport(project, ToolWaitBudget.innerWaitMs(WriteExportBarrier.DEADLINE_MS));
     }
 
     /** Export completion includes cleanup, but a drained failed cleanup cannot prove removal. */
@@ -2327,7 +2345,7 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
             }
             // A commit/export failure outside the task body is opaque. Never infer rollback from it.
             Activator.logError("Error applying form delete batch", e);
-            String error = WriteScope.markCurrentErrorAfterRecordedWrite(ToolResult.errorWithUnknownMutationOutcome(
+            String error = WriteScope.markCurrentErrorAfterRecordedWrite(ToolResult.error(
                 "Batch transaction/export failed: " + unwrapCauseMessage(e)
                     + ". Do not blindly repeat operations; inspect the form and disk first.")
                 .put("possibleApplied", batch.indexes()).put("rollbackState", "unknown")
@@ -4564,8 +4582,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     /**
      * Removes a deleted form's resource folder off the UI thread (#763), in two halves that run on two
      * different threads: {@link #start} on the UI thread, inside the delete, only SCHEDULES a workspace
-     * job, so nothing on that thread touches the workspace tree; {@link #await} on the calling thread,
-     * in {@link #awaitDiskExport}, waits for that job (bounded) and reports what the disk shows.
+     * job, so nothing on that thread touches the workspace tree; {@link #await} in the bounded
+     * post-delete worker waits for that job and reports what the disk shows, outside SWT/BM work.
      * <p>
      * The job is the one that removes the folder, not {@link #await}: a call that timed out never
      * reaches {@link #awaitDiskExport}, while its UI work still goes on to commit the model delete.
@@ -4589,9 +4607,10 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
          * @param projectName the owning project
          * @param folderRel the project-relative folder path
          * @param removal what {@link #start} scheduled, or {@code null} when it scheduled nothing
+         * @param mayJoin whether the original caller holds no scheduling rule that could block the job
          * @return the cleanup outcome
          */
-        ResourceCleanup await(String projectName, String folderRel, FolderRemoval removal);
+        ResourceCleanup await(String projectName, String folderRel, FolderRemoval removal, boolean mayJoin);
     }
 
     /** Whether the model holds the form a deleted form's folder path names, as far as it can be read. */
@@ -4903,20 +4922,9 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         }
 
         @Override
-        public ResourceCleanup await(String projectName, String folderRel, FolderRemoval removal)
+        public ResourceCleanup await(String projectName, String folderRel, FolderRemoval removal, boolean mayJoin)
         {
-            boolean running = false;
-            if (removal != null && Job.getJobManager().find(removal.family).length > 0)
-            {
-                // A caller that holds a scheduling rule of its own (an in-process caller running in a job)
-                // would block the removal it joins until the wait ran out; it is told the removal is still
-                // running instead, and the job finishes once that rule is released.
-                if (Job.getJobManager().currentRule() == null)
-                {
-                    join(removal.family);
-                }
-                running = Job.getJobManager().find(removal.family).length > 0;
-            }
+            boolean running = awaitRemoval(removal, mayJoin);
             // Fully qualified: the inherited AbstractMetadataWriteTool.ProjectContext shadows the utils one.
             com.ditrix.edt.mcp.server.utils.ProjectContext context =
                 com.ditrix.edt.mcp.server.utils.ProjectContext.of(projectName);
@@ -4928,6 +4936,24 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
             FormPresence now = folderExists && removal != null && !running
                 ? presence.read(context.project(), removal.ownerFqn, removal.formName) : FormPresence.UNKNOWN;
             return outcome(removal, folderExists, running, now);
+        }
+
+        /** Joins only when neither the original caller nor this worker holds a scheduling rule. */
+        static boolean awaitRemoval(FolderRemoval removal, boolean mayJoin)
+        {
+            boolean running = false;
+            if (removal != null && Job.getJobManager().find(removal.family).length > 0)
+            {
+                // A caller that holds a scheduling rule of its own (an in-process caller running in a job)
+                // would block the removal it joins until the wait ran out; it is told the removal is still
+                // running instead, and the job finishes once that rule is released.
+                if (mayJoin && Job.getJobManager().currentRule() == null)
+                {
+                    join(removal.family);
+                }
+                running = Job.getJobManager().find(removal.family).length > 0;
+            }
+            return running;
         }
 
         /**
@@ -4960,7 +4986,7 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         /** Waits until no job of {@code family} is left, retries included, or the wait runs out. */
         private static void join(String family)
         {
-            long deadline = System.currentTimeMillis() + WAIT_MS;
+            long deadline = System.currentTimeMillis() + ToolWaitBudget.innerWaitMs(WAIT_MS);
             Job[] jobs;
             // A job that rescheduled itself to read the model again is SLEEPING between attempts, and a
             // join returns at the end of each attempt, so the family is asked again until it is empty.
@@ -4998,6 +5024,12 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
      */
     static String reportFormFolderRemoval(String projectName, String result, FormFolderCleanup cleanup)
     {
+        return reportFormFolderRemoval(projectName, result, cleanup, Job.getJobManager().currentRule() == null);
+    }
+
+    private static String reportFormFolderRemoval(String projectName, String result, FormFolderCleanup cleanup,
+        boolean mayJoin)
+    {
         if (result == null || !result.contains(KEY_FORM_FOLDER))
         {
             return result;
@@ -5020,27 +5052,37 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         }
         FolderRemoval removal = FolderRemoval.fromJson(object.remove(KEY_FORM_FOLDER_REMOVAL));
         ResourceCleanup outcome = folder.isJsonPrimitive()
-            ? cleanup.await(projectName, folder.getAsString(), removal) : ResourceCleanup.FAILED;
+            ? cleanup.await(projectName, folder.getAsString(), removal, mayJoin) : ResourceCleanup.FAILED;
         String message = resultString(object, McpKeys.MESSAGE);
         object.addProperty(McpKeys.MESSAGE, (message == null ? "" : message) + folderCleanupMessage(outcome)); //$NON-NLS-1$
         return GsonProvider.toJson(object);
     }
 
     /**
-     * Reports a deleted form's folder removal before the export barrier, on the calling thread.
+     * Reports a deleted form's folder removal before the export barrier, in the bounded post-delete worker.
      * <p>
      * Before the barrier rather than in {@link #refreshAfterExportAwait}, because a barrier that refuses
      * on a still-pending export returns without that step, and the internal members would then reach
      * the caller.
+     * The original caller's scheduling-rule state travels to the worker: joining while that caller
+     * holds a rule could block the removal job until the caller returns (#763).
      */
     @Override
     protected String awaitDiskExport(Map<String, String> params, String result, WriteScope scope)
     {
-        String completed = super.awaitDiskExport(params,
-            reportFormFolderRemoval(JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME), result,
-                formFolderCleanup),
-            scope);
-        return preserveBatchOutcome(params, result, completed);
+        boolean mayJoin = Job.getJobManager().currentRule() == null;
+        String completed = ToolWaitBudget.call(NAME + " post-delete", //$NON-NLS-1$
+            MetadataCascadeBudget.deletePostMs(com.ditrix.edt.mcp.server.HostKind.current()),
+            () -> completeDiskExport(params, result, scope, mayJoin), scope.hasRecordedWriteOrExport());
+        return preserveBatchOutcome(params, result, scope.markErrorAfterRecordedWrite(completed));
+    }
+
+    private String completeDiskExport(Map<String, String> params, String result, WriteScope scope, boolean mayJoin)
+    {
+        String removal = reportFormFolderRemoval(JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME),
+            result, formFolderCleanup, mayJoin);
+        ToolWaitBudget.checkActive();
+        return super.awaitDiskExport(params, removal, scope);
     }
 
     /**

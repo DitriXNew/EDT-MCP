@@ -31,6 +31,7 @@ import org.eclipse.debug.core.model.IThread;
 import org.junit.After;
 import org.junit.Test;
 
+
 /**
  * Headless tests for {@link DebugPause}: the target and its threads are mocks whose state flips the
  * way EDT's 1C model flips it, so every outcome is reached without a live session.
@@ -53,8 +54,12 @@ public class DebugPauseTest
         assertEquals(1, DebugPause.clampTimeoutSeconds(0));
         assertEquals(1, DebugPause.clampTimeoutSeconds(-5));
         assertEquals(10, DebugPause.clampTimeoutSeconds(10));
-        assertEquals(600, DebugPause.clampTimeoutSeconds(600));
-        assertEquals(600, DebugPause.clampTimeoutSeconds(999999));
+        int max = ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS;
+        assertEquals(max - 1, DebugPause.clampTimeoutSeconds(max - 1));
+        assertEquals(max, DebugPause.clampTimeoutSeconds(max));
+        assertEquals(max, DebugPause.clampTimeoutSeconds(max + 1));
+        assertEquals(max, DebugPause.clampTimeoutSeconds(590));
+        assertEquals(max, DebugPause.clampTimeoutSeconds(Integer.MAX_VALUE));
     }
 
     @Test
