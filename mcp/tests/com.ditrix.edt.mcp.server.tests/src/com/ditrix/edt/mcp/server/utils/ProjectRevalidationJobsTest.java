@@ -345,7 +345,10 @@ public class ProjectRevalidationJobsTest
                 JobSnapshot cancelled = jobs.await(first.job().getId(), 5000);
                 assertEquals(Status.CANCELLED, cancelled.getStatus());
                 assertFalse(cancelled.isClaimed());
-                assertFalse(cancelled.isSlotHeld());
+                // Cancellation publication does not prove that resource-release callbacks have returned.
+                com.ditrix.edt.mcp.server.Poller.waitUntil("the cancelled owner's slot is returned", //$NON-NLS-1$
+                    () -> !jobs.get(first.job().getId()).isSlotHeld());
+                assertFalse(jobs.get(first.job().getId()).isSlotHeld());
                 assertEquals(1, drains.get());
                 assertEquals(0, inFlight(jobs));
                 plugin.set(null, previous);

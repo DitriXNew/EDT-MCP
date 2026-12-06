@@ -1302,7 +1302,7 @@ public final class BackgroundJobs implements AutoCloseable
         private Throwable lateCancellationFailure;
         /** Worker terminal publication waits only while the cancellation requester still waits. */
         private boolean terminalOutcomeDeferred;
-        /** A cancellation won; its terminal state waits for the admission-slot release. */
+        /** A cancellation won; its terminal state waits for the owning callable to exit. */
         private boolean cancellationRequested;
         private CancellationOutcome cancellationOutcome;
         private Object cancellationResult;
@@ -1425,7 +1425,7 @@ public final class BackgroundJobs implements AutoCloseable
             };
         }
 
-        /** Returns the owner's reference exactly once; retained children release their own references. */
+        /** Publishes owner cancellation at callable exit; child slots and release callbacks can outlive it. */
         void releaseSlot()
         {
             synchronized (this)
@@ -1435,6 +1435,10 @@ public final class BackgroundJobs implements AutoCloseable
                     return;
                 }
                 ownerSlotReturned = true;
+                if (status == Status.RUNNING && cancellationRequested)
+                {
+                    markCancelled(cancellationResult);
+                }
             }
             releaseSlotHold();
         }
@@ -1467,10 +1471,6 @@ public final class BackgroundJobs implements AutoCloseable
                 synchronized (this)
                 {
                     slotReleased = true;
-                    if (status == Status.RUNNING && cancellationRequested)
-                    {
-                        markCancelled(cancellationResult);
-                    }
                 }
             }
             if (failure != null)
@@ -1702,10 +1702,10 @@ public final class BackgroundJobs implements AutoCloseable
             cancellationResult = stopped.result;
             cancellationDetail = stopped.message;
             clearPendingTerminalOutcome();
-            if (slotReleased)
+            if (ownerSlotReturned)
             {
-                // The slot handshake already proved that the callable is gone while the handler
-                // was running, so cancellation can be published now without overstating its life.
+                // The callable already exited while the handler was running. Retained child slots
+                // and resource release callbacks do not defer the owner's polling outcome.
                 markCancelled(cancellationResult);
             }
             return new CancellationAttempt(cancellationOutcome, stopped.message);
@@ -1749,7 +1749,7 @@ public final class BackgroundJobs implements AutoCloseable
                 : CancellationOutcome.TERMINATION_REQUESTED;
             cancellationResult = outcome.result;
             cancellationDetail = outcome.message;
-            if (status == Status.DONE || status == Status.FAILED || slotReleased)
+            if (status == Status.DONE || status == Status.FAILED || ownerSlotReturned)
             {
                 markCancelled(cancellationResult);
             }
