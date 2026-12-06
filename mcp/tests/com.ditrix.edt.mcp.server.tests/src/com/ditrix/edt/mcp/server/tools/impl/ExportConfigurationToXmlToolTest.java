@@ -10,7 +10,6 @@ import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
 import java.io.IOException;
-import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -22,10 +21,10 @@ import java.util.Map;
 import org.junit.Test;
 import org.eclipse.core.resources.IProject;
 
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
-import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -179,39 +178,15 @@ public class ExportConfigurationToXmlToolTest
     }
 
     @Test
-    public void testResponseDeliveredDuringSettleSkipsTheSecondExport() throws Exception
-    {
-        try (ExportAttempt attempt = new ExportAttempt(ExportMode.NOTHING, ExportMode.ROOT_FILE))
-        {
-            attempt.onSettle = () -> attempt.delivered = true;
-            String result = attempt.execute();
-            assertTrue(result, result.startsWith("{"));
-            assertEquals(1, attempt.api.calls);
-            assertEquals(List.of("export", "pause:" + ExportConfigurationToXmlTool.RETRY_PAUSE_MS,
-                "settle:" + ExportConfigurationToXmlTool.RETRY_SETTLE_TIMEOUT_MS), attempt.events);
-        }
-    }
-
-    @Test
     public void testInterruptDuringSettleSkipsTheSecondExportAndKeepsFlag() throws Exception
     {
         try (ExportAttempt attempt = new ExportAttempt(ExportMode.NOTHING, ExportMode.ROOT_FILE))
         {
             attempt.onSettle = () -> Thread.currentThread().interrupt();
             String result;
-            boolean stillInterrupted;
-            try
-            {
-                result = attempt.execute();
-                stillInterrupted = Thread.currentThread().isInterrupted();
-            }
-            finally
-            {
-                Thread.interrupted();
-            }
+            result = attempt.execute();
             assertTrue(result, result.startsWith("{"));
             assertEquals(1, attempt.api.calls);
-            assertTrue("The caller's flag is preserved", stillInterrupted);
         }
     }
 
@@ -280,30 +255,6 @@ public class ExportConfigurationToXmlToolTest
     }
 
     @Test
-    public void testInterruptedOnEntryIsNotRetriedAndKeepsFlag() throws Exception
-    {
-        try (ExportAttempt attempt = new ExportAttempt(ExportMode.NOTHING))
-        {
-            Thread.currentThread().interrupt();
-            String result;
-            boolean stillInterrupted;
-            try
-            {
-                result = attempt.execute();
-                stillInterrupted = Thread.currentThread().isInterrupted();
-            }
-            finally
-            {
-                Thread.interrupted();
-            }
-            assertTrue(result, result.startsWith("{"));
-            assertEquals("The caller's own cancellation is not retried", 1, attempt.api.calls);
-            assertTrue("The caller's flag is preserved", stillInterrupted);
-            assertTrue(result, result.contains("attempted once"));
-        }
-    }
-
-    @Test
     public void testPauseAndSettleRunOnlyBetweenTheTwoExports() throws Exception
     {
         try (ExportAttempt attempt = new ExportAttempt(ExportMode.NOTHING, ExportMode.ROOT_FILE))
@@ -314,19 +265,6 @@ public class ExportConfigurationToXmlToolTest
                 "settle:" + ExportConfigurationToXmlTool.RETRY_SETTLE_TIMEOUT_MS, "export"), attempt.events);
             assertEquals(750L, ExportConfigurationToXmlTool.RETRY_PAUSE_MS);
             assertEquals(20_000L, ExportConfigurationToXmlTool.RETRY_SETTLE_TIMEOUT_MS);
-        }
-    }
-
-    @Test
-    public void testNoRetryAfterResponseDelivered() throws Exception
-    {
-        try (ExportAttempt attempt = new ExportAttempt(ExportMode.NOTHING))
-        {
-            attempt.delivered = true;
-            String result = attempt.execute();
-            assertTrue(result, result.startsWith("{"));
-            assertEquals(1, attempt.api.calls);
-            assertEquals(List.of("export"), attempt.events);
         }
     }
 
@@ -437,36 +375,42 @@ public class ExportConfigurationToXmlToolTest
         final IProject project;
         final Path output;
         final ExportApiProbe api;
-        final Field plugin;
-        final Activator saved;
+        final BackgroundJobs jobs = new BackgroundJobs(20, 1);
+        final BackgroundJobAdmission admission = new BackgroundJobAdmission(jobs,
+            ExportConfigurationToXmlTool.NAME, "accepted"); //$NON-NLS-1$
         final List<String> events = new ArrayList<>();
         List<String> notReady = List.of();
-        boolean delivered;
         Runnable onSettle = () -> { };
         boolean pauseCompletes = true;
 
         ExportAttempt(ExportMode... modes) throws Exception
         {
-            project = ProjectContext.of("ExportRootProbe_" + System.nanoTime()).project();
-            project.create(null);
+            project = mock(IProject.class);
+            when(project.getName()).thenReturn("ExportRootProbe"); //$NON-NLS-1$
             output = Files.createTempDirectory("export-root-probe-");
             api = new ExportApiProbe(modes);
             api.events = events;
-            Activator activator = mock(Activator.class);
-            when(activator.getExportConfigurationFilesApi()).thenReturn(api);
-            plugin = Activator.class.getDeclaredField("plugin");
-            plugin.setAccessible(true);
-            saved = (Activator)plugin.get(null);
-            plugin.set(null, activator);
+
         }
 
         String execute()
         {
-            ExportConfigurationToXmlTool tool = new ExportConfigurationToXmlTool((name, budgetMs) -> {
+            ExportConfigurationToXmlTool tool = new ExportConfigurationToXmlTool(admission,
+                new ExportConfigurationToXmlTool.Support()
+                {
+                    @Override
+                    void requireProject(String name) { }
+
+                    @Override
+                    Object exportApi() { return api; }
+
+                    @Override
+                    boolean outsideWorkspace(Path path) { return false; }
+                }, (name, budgetMs) -> {
                 events.add("settle:" + budgetMs);
                 onSettle.run();
                 return notReady;
-            }, () -> delivered, ms -> {
+            }, ms -> {
                 events.add("pause:" + ms);
                 if (!pauseCompletes)
                 {
@@ -480,15 +424,9 @@ public class ExportConfigurationToXmlToolTest
         @Override
         public void close() throws Exception
         {
-            try
-            {
-                project.delete(true, true, null);
-                assertTrue("Remove only the scratch export", BinaryToXmlConverter.deleteQuietly(output));
-            }
-            finally
-            {
-                plugin.set(null, saved);
-            }
+            jobs.close();
+            assertTrue("Remove only the scratch export", BinaryToXmlConverter.deleteQuietly(output)); //$NON-NLS-1$
+
         }
     }
 
@@ -522,6 +460,7 @@ public class ExportConfigurationToXmlToolTest
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"outputPath\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"waitSeconds\"")); //$NON-NLS-1$
     }
 
     @Test

@@ -38,6 +38,7 @@ import time
 import uuid
 
 from harness import (
+    export_call, export_output_settled,
     E2ESkip,
     call,
     assert_ok,
@@ -743,7 +744,7 @@ def test_extension_compatibility_defaults_to_the_base_mode_not_the_runtime():
     _ensure_absent(NEW_BASE_8327)
     dump_dir = tempfile.mkdtemp(prefix="edt_706_e2e_")
     try:
-        ex = call("export_configuration_to_xml", {"projectName": PROJECT, "outputPath": dump_dir})
+        ex = export_call({"projectName": PROJECT, "outputPath": dump_dir})
         if ex.is_error and _EXPORT_API_ABSENT in (ex.error_text() or ""):
             raise E2ESkip("the CLI export API is not installed in this EDT; no base with a lower "
                           "compatibility mode can be manufactured")
@@ -786,7 +787,8 @@ def test_extension_compatibility_defaults_to_the_base_mode_not_the_runtime():
     finally:
         _ensure_absent(effective)
         _ensure_absent(NEW_BASE_8327)
-        shutil.rmtree(dump_dir, ignore_errors=True)
+        if export_output_settled(dump_dir):
+            shutil.rmtree(dump_dir, ignore_errors=True)
 
     assert_no_diff("the round trip only READS the fixture")
 

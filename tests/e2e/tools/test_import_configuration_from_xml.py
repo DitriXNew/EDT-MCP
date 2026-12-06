@@ -57,6 +57,7 @@ import tempfile
 import uuid
 
 from harness import (
+    export_call, export_output_settled,
     call,
     assert_ok,
     assert_error,
@@ -117,7 +118,7 @@ def test_xml_import_into_an_external_location():
         folder = os.path.join(root, name)
         try:
             settle_or_fail("export the XML source for the location test")
-            assert_ok(call("export_configuration_to_xml", {"projectName": PROJECT, "outputPath": dump}),
+            assert_ok(export_call({"projectName": PROJECT, "outputPath": dump}),
                       "export the fixture to XML")
             assert os.path.isfile(os.path.join(dump, "Configuration.xml"))
             result = call("import_configuration_from_xml", {"importPath": dump, "projectName": name,
@@ -197,8 +198,7 @@ def test_import_round_trip_leaves_a_project_edt_has_started():
         # export race itself is pinned by test_export_configuration_to_xml.py, so settle here
         # instead of letting an unrelated export failure masquerade as an import failure.
         settle_or_fail("the export of the fixture for the import round trip")
-        ex = call("export_configuration_to_xml",
-                  {"projectName": PROJECT, "outputPath": dump_dir})
+        ex = export_call({"projectName": PROJECT, "outputPath": dump_dir})
         assert_ok(ex, "export the fixture configuration to XML")
         assert os.listdir(dump_dir), "export must produce the XML dump the import reads"
 
@@ -236,7 +236,8 @@ def test_import_round_trip_leaves_a_project_edt_has_started():
             "the imported project must reach state 'ready', got %r:\n%s" % (state, lp.text)
     finally:
         _ensure_absent(_ROUND_TRIP_PROJECT)
-        shutil.rmtree(dump_dir, ignore_errors=True)
+        if export_output_settled(dump_dir):
+            shutil.rmtree(dump_dir, ignore_errors=True)
 
     assert_no_diff("the round-trip only READS the fixture; the import creates a separate project")
 
@@ -413,8 +414,7 @@ def _assert_runtime_reaches_manifest(version_key):
     _ensure_absent(_VERSION_PROJECT)
     dump_dir = tempfile.mkdtemp(prefix="edt_import_version_669_")
     try:
-        ex = call("export_configuration_to_xml",
-                  {"projectName": PROJECT, "outputPath": dump_dir})
+        ex = export_call({"projectName": PROJECT, "outputPath": dump_dir})
         assert_ok(ex, "export the fixture for the CLI argument regression")
         assert os.path.isfile(os.path.join(dump_dir, "Configuration.xml")), \
             "export must produce the root XML file"
@@ -443,7 +443,8 @@ def _assert_runtime_reaches_manifest(version_key):
         # A timed-out import may still be reading its dump; leave it alone for the operator.
         if not calls_aborted():
             _ensure_absent(_VERSION_PROJECT)
-            shutil.rmtree(dump_dir)
+            if export_output_settled(dump_dir):
+                shutil.rmtree(dump_dir)
     assert_no_diff("the version regression imports a separate project and only reads the fixture")
 
 
@@ -465,8 +466,7 @@ def test_project_nature_mismatch_is_refused_before_project_creation():
     _ensure_absent(_NATURE_PROJECT)
     dump_dir = tempfile.mkdtemp(prefix="edt_import_nature_669_")
     try:
-        ex = call("export_configuration_to_xml",
-                  {"projectName": PROJECT, "outputPath": dump_dir})
+        ex = export_call({"projectName": PROJECT, "outputPath": dump_dir})
         assert_ok(ex, "export the fixture for the nature check")
         result = call("import_configuration_from_xml", {
             "importPath": dump_dir,
@@ -483,7 +483,8 @@ def test_project_nature_mismatch_is_refused_before_project_creation():
     finally:
         if not calls_aborted():
             _ensure_absent(_NATURE_PROJECT)
-            shutil.rmtree(dump_dir)
+            if export_output_settled(dump_dir):
+                shutil.rmtree(dump_dir)
     assert_no_diff("a refused nature check must not touch the fixture")
 
 

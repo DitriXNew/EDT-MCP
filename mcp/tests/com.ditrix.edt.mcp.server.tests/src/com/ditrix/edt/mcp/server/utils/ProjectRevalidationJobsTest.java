@@ -511,9 +511,11 @@ public class ProjectRevalidationJobsTest
                 });
                 String id = first.job().getId();
                 Future<?> worker = worker(jobs, id);
-                Field projects = ProjectRevalidationJobs.class.getDeclaredField("running"); //$NON-NLS-1$
+                Field delegate = ProjectRevalidationJobs.class.getDeclaredField("admission"); //$NON-NLS-1$
+                delegate.setAccessible(true);
+                Field projects = BackgroundJobAdmission.class.getDeclaredField("running"); //$NON-NLS-1$
                 projects.setAccessible(true);
-                projects.set(admission, new AdmissionReadBarrier(id, inspected, returnAdmission));
+                projects.set(delegate.get(admission), new AdmissionReadBarrier(id, inspected, returnAdmission));
                 FutureTask<Submission> duplicate = new FutureTask<>(() -> admission.start("Test", progress -> { //$NON-NLS-1$
                     duplicateRan.set(true);
                     return "must not run"; //$NON-NLS-1$
