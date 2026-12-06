@@ -160,6 +160,8 @@ public class MutationBoundaryRatchetTest
             "Reads an existing marker in batch aggregation; no marker construction.")), //$NON-NLS-1$
         Map.entry("tools/impl/DeleteProjectTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Project deletion evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/ExportConfigurationToXmlTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Export owner: native entry without observed publication/root refusal; entered/settled model.")), //$NON-NLS-1$
         Map.entry("tools/impl/GenerateTranslationStringsTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Translation API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/ImportConfigurationFromXmlTool.java", new MarkerOwner(1, //$NON-NLS-1$
@@ -177,7 +179,7 @@ public class MutationBoundaryRatchetTest
         Map.entry("tools/impl/ResyncToDiskTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Disk resave evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/RevalidateObjectsTool.java", new MarkerOwner(2, //$NON-NLS-1$
-            "Validation/settlement evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+            "Revalidation owner: entered without build/validation settlement; deadline or observation failure.")), //$NON-NLS-1$
         Map.entry("tools/impl/SetExtensionBaseProjectTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Parent change/restart evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/SetExtensionObjectMappingTool.java", new MarkerOwner(2, //$NON-NLS-1$
