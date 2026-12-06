@@ -28,6 +28,7 @@ import org.eclipse.ltk.core.refactoring.CompositeChange;
 import org.eclipse.ltk.core.refactoring.NullChange;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.HostKind;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
@@ -58,7 +59,8 @@ public class RenameMetadataObjectToolTest
     @Test
     public void consentAndCascadeHaveSeparateBudgetsOnConfirm()
     {
-        assertEquals(378_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(Map.of()));
+        assertEquals(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS * 1000L,
+            RenameMetadataObjectTool.resolveRenameTimeoutMs(Map.of()));
         java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
         var budget = new ConsentOperationBudget(330_000L, HostKind.WINDOWED, nanos::get);
         var action = RenameMetadataObjectTool.hostedAction("Catalog.Products", "Goods", true, //$NON-NLS-1$ //$NON-NLS-2$
@@ -667,9 +669,9 @@ public class RenameMetadataObjectToolTest
     public void testWireTimeoutIsTheOneThatBoundsTheRename()
     {
         Map<String, String> params = new HashMap<>();
-        params.put(RenameMetadataObjectTool.KEY_TIMEOUT, "378"); //$NON-NLS-1$
+        params.put(RenameMetadataObjectTool.KEY_TIMEOUT, String.valueOf(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS)); //$NON-NLS-1$
         assertEquals("an explicit timeout must be the bound that is used", //$NON-NLS-1$
-            378_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
+            MetadataCascadeBudget.MAX_TIMEOUT_SECONDS * 1000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
 
         assertEquals("no argument falls back to the configured default", //$NON-NLS-1$
             RenameMetadataObjectTool.DEFAULT_RENAME_TIMEOUT_SECONDS * 1000L,
@@ -683,10 +685,11 @@ public class RenameMetadataObjectToolTest
     @Test
     public void testLegacyHourTimeoutIsClampedToTransportSafeBudget()
     {
-        assertEquals(378, RenameMetadataObjectTool.clampTimeoutSeconds(3600));
+        assertEquals(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS, RenameMetadataObjectTool.clampTimeoutSeconds(3600));
         Map<String, String> params = new HashMap<>();
         params.put("timeout", "3600"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(378_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
+        assertEquals(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS * 1000L,
+            RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
     }
 
     @Test

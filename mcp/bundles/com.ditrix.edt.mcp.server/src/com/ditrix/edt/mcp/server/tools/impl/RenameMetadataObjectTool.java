@@ -50,6 +50,8 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.Runnables;
+import com.ditrix.edt.mcp.server.utils.SharedRelease;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
@@ -610,7 +612,8 @@ public class RenameMetadataObjectTool implements IMcpTool
                 WriteScope.runWithScope(scope, () -> queued.set(BmTransactions.forceExportToDisk(
                     ProjectContext.of(projectName).project(), exportFqn)));
                 WriteExportBarrier.Outcome export = queued.get()
-                    ? WriteExportBarrier.await(scope, WriteExportBarrier.DEADLINE_MS, WriteExportBarrier.PLATFORM)
+                    ? WriteExportBarrier.await(scope, ToolWaitBudget.innerWaitMs(WriteExportBarrier.DEADLINE_MS),
+                        WriteExportBarrier.PLATFORM)
                     : new WriteExportBarrier.Outcome(false, null);
                 if (queued.get() && !export.drained())
                     return WriteExportBarrier.notConfirmedAfterMutation(projectName, export.pendingProject() != null
@@ -628,18 +631,23 @@ public class RenameMetadataObjectTool implements IMcpTool
 
         // Drain before confirm too: a busy reference index can produce an incomplete cascade.
         // This narrows the pre-flight window; EDT may queue fresh derived work while preparing.
-        ConsentOperationBudget budget = new ConsentOperationBudget(timeoutMs, HostKind.current());
-        String building = com.ditrix.edt.mcp.server.utils.ToolWaitBudget.call(NAME + " preflight", //$NON-NLS-1$
-            SETTLE_TIMEOUT_MS, () -> cascadeSettler.settle(projectName, SETTLE_TIMEOUT_MS), false);
+        String building = ToolWaitBudget.call(NAME + " preflight", SETTLE_TIMEOUT_MS, //$NON-NLS-1$
+            () -> cascadeSettler.settle(projectName, ToolWaitBudget.innerWaitMs(MetadataCascadeBudget.SETTLE_WAIT_MS)),
+            false);
         if (building != null)
         {
             return ToolResult.isErrorPayload(building) ? building : ToolResult.error(building).toJson();
         }
-        // The markers before the rename: right after the settle, on this worker thread, outside the UI thread
+        // Created only after the preflight phase returned: the two phases never share a deadline.
+        ConsentOperationBudget budget = new ConsentOperationBudget(timeoutMs, HostKind.current());
+        // The markers before the rename: taken by the rename worker after the settle, outside the UI thread
         // and any transaction. A report only - it never changes the rename or its outcome (#1067 part C).
         boolean uiThread = onUiThread();
         ProjectMarkerDiff.Observation markers = awaitMarkers && !uiThread
             ? ProjectMarkerDiff.Observation.of(markerEnvironment) : ProjectMarkerDiff.Observation.unobserved();
+        // Not thread-safe and used by two bounded workers in turn: the LAST holder closes it, so a caller whose
+        // wait expired never closes the build watch under a worker that still runs.
+        SharedRelease observation = new SharedRelease(markers::close);
         try
         {
             IRenameAction withBaseline = (progress, monitor) -> {
@@ -654,18 +662,19 @@ public class RenameMetadataObjectTool implements IMcpTool
                 return action.rename(progress, monitor);
             };
             String result = runRenameBounded(objectFqn, newName, true,
-                timeoutMs, withBaseline, null, budget);
+                timeoutMs, withBaseline, observation.hold(), budget);
             if (result == null || !result.startsWith(EXECUTED_PREFIX)) return result;
-            String report = com.ditrix.edt.mcp.server.utils.ToolWaitBudget.call(NAME + " report", //$NON-NLS-1$
+            String report = ToolWaitBudget.call(NAME + " report", //$NON-NLS-1$
                 MetadataCascadeBudget.RENAME_REPORT_TIMEOUT_MS,
-                () -> appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers),
-                false);
+                () -> appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers,
+                    ToolWaitBudget.innerWaitMs(MetadataCascadeBudget.RENAME_REPORT_WAIT_MS)),
+                false, observation.hold());
             return ToolResult.isErrorPayload(report) ? result
                 + "\nValidation report did not complete within its budget; inspect get_project_errors.\n" : report; //$NON-NLS-1$
         }
         finally
         {
-            markers.close();
+            observation.creatorHold().run();
         }
     }
 
@@ -687,7 +696,7 @@ public class RenameMetadataObjectTool implements IMcpTool
         boolean awaitMarkers, boolean uiThread, ProjectMarkerDiff.Observation markers)
     {
         return appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers,
-            MetadataCascadeBudget.RENAME_REPORT_TIMEOUT_MS);
+            MetadataCascadeBudget.RENAME_REPORT_WAIT_MS);
     }
 
     /**

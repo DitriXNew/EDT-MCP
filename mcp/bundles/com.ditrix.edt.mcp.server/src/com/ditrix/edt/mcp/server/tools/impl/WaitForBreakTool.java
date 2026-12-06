@@ -123,7 +123,7 @@ public class WaitForBreakTool implements IMcpTool
     {
         int timeout = clampTimeout(JsonUtils.extractIntArgument(params, KEY_TIMEOUT, DEFAULT_TIMEOUT));
         return ToolWaitBudget.debugCall(NAME, timeout * 1000L,
-            () -> executeBounded(params, timeout), false);
+            () -> executeBounded(params, timeout));
     }
 
     private String executeBounded(Map<String, String> params, int timeout)
@@ -175,7 +175,7 @@ public class WaitForBreakTool implements IMcpTool
         try
         {
             DebugSessionRegistry.SuspendSnapshot snapshot =
-                registry.waitForSuspend(applicationId, timeout * 1000L);
+                registry.waitForSuspend(applicationId, ToolWaitBudget.innerWaitMs(timeout * 1000L));
             if (snapshot == null)
             {
                 ToolResult r = ToolResult.success()
@@ -268,7 +268,8 @@ public class WaitForBreakTool implements IMcpTool
         try
         {
             IThread suspended = DebugServerTargetSupport.pollForSuspendedThread(
-                serverTarget.target, timeout * 1000L, LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
+                serverTarget.target, ToolWaitBudget.innerWaitMs(timeout * 1000L),
+                LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
             if (suspended == null)
             {
                 ToolResult r = ToolResult.success()

@@ -16,8 +16,9 @@ import com.ditrix.edt.mcp.server.HostKind;
 /**
  * Preflight, pausable operation and separate consent, measured by a monotonic clock:
  * <ol>
- * <li>Preflight has its own {@link #PREFLIGHT_WAIT_MS} limit, starting BEFORE the caller's
- * index/application lookup. Only external lookup/index settling belongs here.</li>
+ * <li>Preflight (index settle, application lookup) is its own {@link ToolWaitBudget} envelope of
+ * {@link #PREFLIGHT_WAIT_MS}. The budget is created AFTER it returns, so the two phases never share a
+ * deadline; its initial {@link #PREFLIGHT_WAIT_MS} only bounds the non-blocking gap to the operation.</li>
  * <li>Consent spends only its actual elapsed time, at most {@link #CONSENT_WAIT_MS} on a
  * windowed host (probe included). Headless consent consumes operation time, with no extra allowance.</li>
  * <li>The operation starts BEFORE scheduling its worker, UI dispatch, model/backend preparation
@@ -27,7 +28,8 @@ import com.ditrix.edt.mcp.server.HostKind;
  * </ol>
  * The callers cap operationMs so admission + preflight + maximum consent + operation + any
  * separate post-phase and cancellation grace is at most 540s, leaving 30s for delivery before the 570s transport
- * deadline. Expiry or interruption closes admission permanently; a late UI callback/Allow
+ * deadline. Every enveloped phase keeps ToolWaitBudget.PHASE_SLACK_MS after its inner waits (see
+ * MetadataCascadeBudget). Expiry or interruption closes admission permanently; a late UI callback/Allow
  * cannot restart the clock or start a mutation. Already running native work is not preemptible.
  * A budget belongs to one invocation; its binding is explicitly carried across the UI hand-off.
  */
@@ -35,11 +37,16 @@ public final class ConsentOperationBudget
 {
     public static final long PREFLIGHT_WAIT_MS = 60_000L;
 
-    /** Covers the shell probe and the prompt, without consuming the operation's timeout. */
-    public static final long CONSENT_WAIT_MS = 60_000L;
+    /** Longest prompt these callers show, whatever the stored preference says. */
+    public static final int MAX_PROMPT_WAIT_SECONDS = 55;
 
-    public static final int MAX_PROMPT_WAIT_SECONDS =
-        (int)((CONSENT_WAIT_MS - DestructiveConsentGate.SHELL_PROBE_TIMEOUT_MS) / 1000L);
+    /**
+     * The consent phase: shell probe, prompt, and {@link ToolWaitBudget#PHASE_SLACK_MS} for dialog setup,
+     * policy lookup and teardown, so the user's own TIMEOUT/REJECT is what closes the phase. It does not
+     * consume the operation's timeout.
+     */
+    public static final long CONSENT_WAIT_MS = DestructiveConsentGate.SHELL_PROBE_TIMEOUT_MS
+        + MAX_PROMPT_WAIT_SECONDS * 1000L + ToolWaitBudget.PHASE_SLACK_MS;
 
     private static final ThreadLocal<ConsentOperationBudget> CURRENT = new ThreadLocal<>();
 
@@ -197,14 +204,32 @@ public final class ConsentOperationBudget
         return operationMs + (confirm && host == HostKind.WINDOWED ? CONSENT_WAIT_MS : 0L);
     }
 
-    /** Bound legacy stored prompt settings by the allowance reserved by these callers. */
+    /**
+     * Bound legacy stored prompt settings by the allowance reserved by these callers, and inside a running
+     * consent phase by what is left of it after {@link ToolWaitBudget#PHASE_SLACK_MS}: a slow probe shortens
+     * the prompt instead of pushing the phase's close past its deadline.
+     */
     public static int promptWaitSeconds(String toolName, int configured)
     {
-        return switch (toolName)
+        int capped = switch (toolName)
         {
             case "delete_metadata", "rename_metadata_object", "infobase_extensions" -> //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 Math.min(configured, MAX_PROMPT_WAIT_SECONDS);
             default -> configured;
         };
+        ConsentOperationBudget budget = CURRENT.get();
+        if (budget == null || !budget.asking)
+        {
+            return capped;
+        }
+        long liveSeconds = (budget.deadline.remainingMs() - ToolWaitBudget.PHASE_SLACK_MS) / 1000L;
+        return (int)Math.max(1L, Math.min(capped, liveSeconds));
+    }
+
+    /** @return the deadline of the consent operation bound to this thread, or {@code null} */
+    static BoundedJob.Deadline currentDeadline()
+    {
+        ConsentOperationBudget budget = CURRENT.get();
+        return budget == null ? null : budget.deadline;
     }
 }

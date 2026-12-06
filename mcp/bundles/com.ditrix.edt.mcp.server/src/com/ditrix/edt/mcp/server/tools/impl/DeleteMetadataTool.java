@@ -115,6 +115,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch;
 import com.ditrix.edt.mcp.server.utils.MetadataPathResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ReferencedTopObjects;
 import com.ditrix.edt.mcp.server.utils.PersistedContents;
@@ -819,8 +820,9 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
             // Preserve the existing UI-thread validation/error path for a malformed specialized FQN.
             return null;
         }
-        return com.ditrix.edt.mcp.server.utils.ToolWaitBudget.call(NAME + " preflight", SETTLE_TIMEOUT_MS, //$NON-NLS-1$
-            () -> cascadeSettler.settle(projectName, SETTLE_TIMEOUT_MS), false);
+        return ToolWaitBudget.call(NAME + " preflight", SETTLE_TIMEOUT_MS, //$NON-NLS-1$
+            () -> cascadeSettler.settle(projectName, ToolWaitBudget.innerWaitMs(MetadataCascadeBudget.SETTLE_WAIT_MS)),
+            false);
     }
 
     /** Vendor support is checked when the context is resolved (issue #642). */
@@ -1618,8 +1620,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
 
     protected BuildUtils.DiskExportState waitForRegistrationRetry(IProject project)
     {
-        com.ditrix.edt.mcp.server.utils.ToolWaitBudget.checkActive();
-        return BuildUtils.waitForDiskExport(project, WriteExportBarrier.DEADLINE_MS);
+        ToolWaitBudget.checkActive();
+        return BuildUtils.waitForDiskExport(project, ToolWaitBudget.innerWaitMs(WriteExportBarrier.DEADLINE_MS));
     }
 
     /** Export completion includes cleanup, but a drained failed cleanup cannot prove removal. */
@@ -4972,7 +4974,7 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         /** Waits until no job of {@code family} is left, retries included, or the wait runs out. */
         private static void join(String family)
         {
-            long deadline = System.currentTimeMillis() + WAIT_MS;
+            long deadline = System.currentTimeMillis() + ToolWaitBudget.innerWaitMs(WAIT_MS);
             Job[] jobs;
             // A job that rescheduled itself to read the model again is SLEEPING between attempts, and a
             // join returns at the end of each attempt, so the family is asked again until it is empty.
@@ -5057,7 +5059,7 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     protected String awaitDiskExport(Map<String, String> params, String result, WriteScope scope)
     {
         boolean mayJoin = Job.getJobManager().currentRule() == null;
-        String completed = com.ditrix.edt.mcp.server.utils.ToolWaitBudget.call(NAME + " post-delete", //$NON-NLS-1$
+        String completed = ToolWaitBudget.call(NAME + " post-delete", //$NON-NLS-1$
             MetadataCascadeBudget.deletePostMs(com.ditrix.edt.mcp.server.HostKind.current()),
             () -> completeDiskExport(params, result, scope, mayJoin), scope.hasRecordedWriteOrExport());
         return preserveBatchOutcome(params, result, scope.markErrorAfterRecordedWrite(completed));
@@ -5067,7 +5069,7 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     {
         String removal = reportFormFolderRemoval(JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME),
             result, formFolderCleanup, mayJoin);
-        com.ditrix.edt.mcp.server.utils.ToolWaitBudget.checkActive();
+        ToolWaitBudget.checkActive();
         return super.awaitDiskExport(params, removal, scope);
     }
 

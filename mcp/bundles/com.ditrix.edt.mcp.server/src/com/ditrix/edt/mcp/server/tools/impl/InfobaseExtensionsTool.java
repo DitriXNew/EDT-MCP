@@ -174,7 +174,6 @@ public class InfobaseExtensionsTool implements IMcpTool
                 return ToolResult.error("timeoutSeconds must be an integer from 10 to " + MAX_TIMEOUT_SECONDS //$NON-NLS-1$
                     + "; correct it and retry.").toJson(); //$NON-NLS-1$
             }
-            ConsentOperationBudget budget = operationBudget(timeout, request.confirm(), HostKind.current());
             AtomicReference<ApplicationSupport.ManagerResult> manager = new AtomicReference<>();
             AtomicReference<IApplication> targetApplication = new AtomicReference<>();
             String lookupError = ToolWaitBudget.call(NAME + " preflight", //$NON-NLS-1$
@@ -184,7 +183,7 @@ public class InfobaseExtensionsTool implements IMcpTool
                     manager.set(resolved);
                     ToolWaitBudget.checkActive();
                     var read = ApplicationSupport.getApplicationBounded(resolved.manager(), resolved.project(),
-                        applicationId, ApplicationSupport.LOOKUP_TIMEOUT_MS);
+                        applicationId, ToolWaitBudget.innerWaitMs(ApplicationSupport.LOOKUP_TIMEOUT_MS));
                     if (!read.concluded()) return ToolResult.error(read.deadlineFailure()).toJson();
                     var found = read.valueOrRethrow();
                     if (found.isEmpty()) return ToolResult.error("Application '" + applicationId //$NON-NLS-1$
@@ -194,6 +193,8 @@ public class InfobaseExtensionsTool implements IMcpTool
                     return null;
                 }, false);
             if (lookupError != null) return lookupError;
+            // Created only after the preflight phase returned: the two phases never share a deadline.
+            ConsentOperationBudget budget = operationBudget(timeout, request.confirm(), HostKind.current());
             var resolved = manager.get();
             IApplication application = targetApplication.get();
             AtomicReference<ToolResult> result = new AtomicReference<>();

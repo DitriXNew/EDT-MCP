@@ -124,6 +124,21 @@ public final class BoundedJob
             return TimeUnit.NANOSECONDS.toMillis(remaining - 1L) + 1L;
         }
 
+        /**
+         * Admits an action only while the phase is live. Synchronize on this deadline around the call and
+         * the caller's own entry flag: {@link #close()} then separates "entered before" from "never will".
+         */
+        public synchronized boolean admit()
+        {
+            return !completed && remainingMs() > 0L;
+        }
+
+        /** Closes admission permanently; idempotent. */
+        public synchronized void close()
+        {
+            cancel();
+        }
+
         private synchronized void complete()
         {
             completed = remainingMs() > 0L;

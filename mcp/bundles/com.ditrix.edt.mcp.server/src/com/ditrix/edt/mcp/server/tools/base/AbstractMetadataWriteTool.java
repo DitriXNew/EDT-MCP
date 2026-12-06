@@ -31,6 +31,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
@@ -251,7 +252,6 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         {
             return validationError;
         }
-        ConsentOperationBudget budget = consentOperationBudget(params);
         String preUiError = beforeUiThreadOrError(params);
         if (preUiError != null)
         {
@@ -275,6 +275,8 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         }
 
         AtomicReference<String> resultRef = new AtomicReference<>();
+        // Created only after the preflight phase returned: the two phases never share a deadline.
+        ConsentOperationBudget budget = consentOperationBudget(params);
         WriteScope scope = new WriteScope();
         Invocation invocation = invocation();
         BoundedJob.CallEvidence call = invocation.callEvidence();
@@ -511,7 +513,8 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         WriteExportBarrier.Outcome export;
         try
         {
-            export = WriteExportBarrier.await(verdict, exportDeadlineMs(), exportEnvironment()::waitForDiskExport);
+            export = WriteExportBarrier.await(verdict, ToolWaitBudget.innerWaitMs(exportDeadlineMs()),
+                exportEnvironment()::waitForDiskExport);
         }
         catch (RuntimeException e)
         {
@@ -614,7 +617,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         {
             return result;
         }
-        long budgetMs = markerDeadlineMs();
+        long budgetMs = ToolWaitBudget.innerWaitMs(markerDeadlineMs());
         WrittenObjectMarkers.Report report;
         try
         {

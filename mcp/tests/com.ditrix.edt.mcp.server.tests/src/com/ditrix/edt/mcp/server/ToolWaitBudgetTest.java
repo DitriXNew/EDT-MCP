@@ -21,12 +21,10 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.impl.DebugPauseTool;
 import com.ditrix.edt.mcp.server.tools.impl.StepTool;
 import com.ditrix.edt.mcp.server.tools.impl.WaitForBreakTool;
-import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
-import com.ditrix.edt.mcp.server.tools.base.WriteExportBarrier;
 import com.google.gson.JsonParser;
 
 /** Guards explicit waits against the transport deadline, including a full admission wait. */
@@ -36,50 +34,75 @@ public class ToolWaitBudgetTest
     public void maximumWaitFitsAfterQueueingWithThirtySecondsToFinish()
     {
         assertTrue(McpServer.MAX_TOOL_WAIT_SECONDS > 0);
-        long queuedWaitMs = McpServer.TOOL_QUEUE_WAIT_MS + McpServer.MAX_TOOL_WAIT_SECONDS * 1000L;
-        assertTrue(queuedWaitMs + 30_000L <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
+        assertTrue(MetadataCascadeBudget.RESERVES_MS + McpServer.MAX_TOOL_WAIT_SECONDS * 1000L
+            <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
     }
 
+    /** I1: every path, every accepted T, both hosts fit; each derived cap is tight (one more second fails). */
     @Test
-    public void consentFitsAfterApplicationAndSharedDatabasePreflightAndUiProbe()
+    public void everyPathAcceptedTimeoutAndHostFitsTheRegistry()
     {
-        long preflightMs = 3 * ApplicationSupport.LOOKUP_TIMEOUT_MS;
-        long totalMs = McpServer.TOOL_QUEUE_WAIT_MS + preflightMs
-            + DestructiveConsentGate.SHELL_PROBE_TIMEOUT_MS
-            + PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS * 1000L;
+        for (MetadataCascadeBudget.Path path : MetadataCascadeBudget.Path.values())
+        {
+            int max = path == MetadataCascadeBudget.Path.RENAME_PREVIEW_POLL
+                ? MetadataCascadeBudget.MAX_TIMEOUT_SECONDS : path.maxSeconds();
+            assertTrue(path + " max " + max, max >= path.minSeconds); //$NON-NLS-1$
+            for (HostKind host : new HostKind[] {HostKind.HEADLESS, HostKind.WINDOWED})
+                for (int t = path.minSeconds; t <= max; t++)
+                {
+                    long total = path.totalMs(t * 1000L, host);
+                    assertTrue(path + " " + host + " T=" + t + ": " + total, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        total <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
+                }
+            if (path != MetadataCascadeBudget.Path.RENAME_PREVIEW_POLL)
+            {
+                long over = Math.max(path.totalMs((max + 1) * 1000L, HostKind.WINDOWED),
+                    path.totalMs((max + 1) * 1000L, HostKind.HEADLESS));
+                assertTrue(path + " cap is not tight", over > McpServer.DEFERRED_RESPONSE_DEADLINE_MS); //$NON-NLS-1$
+            }
+        }
+    }
+
+    /** I2: every phase we time keeps PHASE_SLACK_MS after its inner waits; the operation is T itself. */
+    @Test
+    public void everyEnvelopedPhaseKeepsSlackAfterItsInnerWaits()
+    {
+        assertTrue(ToolWaitBudget.PHASE_SLACK_MS > 0L);
+        for (MetadataCascadeBudget.Path path : MetadataCascadeBudget.Path.values())
+            for (HostKind host : new HostKind[] {HostKind.HEADLESS, HostKind.WINDOWED})
+                for (long t : new long[] {path.minSeconds * 1000L, 300_000L})
+                    for (MetadataCascadeBudget.Phase phase : path.phases(t, host))
+                    {
+                        String where = path + " " + host + " " + phase; //$NON-NLS-1$ //$NON-NLS-2$
+                        assertTrue(where, phase.innerMs() > 0L);
+                        if (phase.kind() == MetadataCascadeBudget.Kind.ENVELOPE)
+                            assertTrue(where, phase.slackMs() >= ToolWaitBudget.PHASE_SLACK_MS);
+                        else
+                            assertEquals(where, 0L, phase.slackMs());
+                    }
+    }
+
+    /** The constants the tools and preferences publish are the registry's, not separate arithmetic. */
+    @Test
+    public void publishedCapsAreTheRegistryCaps()
+    {
+        assertEquals(MetadataCascadeBudget.Path.DELETE_CONFIRM.maxSeconds(),
+            MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS);
+        assertEquals(MetadataCascadeBudget.Path.RENAME_CONFIRM.maxSeconds(), MetadataCascadeBudget.MAX_TIMEOUT_SECONDS);
+        assertEquals(MetadataCascadeBudget.Path.EXTENSIONS_CONFIRM.maxSeconds(),
+            MetadataCascadeBudget.MAX_EXTENSION_TIMEOUT_SECONDS);
+        assertEquals(MetadataCascadeBudget.Path.DEBUG.maxSeconds(), ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS);
+        assertEquals(MetadataCascadeBudget.Path.CONSENT_STANDALONE.maxSeconds(),
+            PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
         assertTrue(PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS
             >= PreferenceConstants.DEFAULT_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
-        assertTrue(totalMs + 30_000L <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
-    }
-
-    @Test
-    public void cascadeFitsAfterSeparatePreflightWithThirtySecondsToFinish()
-    {
-        long totalMs = McpServer.TOOL_QUEUE_WAIT_MS + MetadataCascadeBudget.PREFLIGHT_TIMEOUT_MS
-            + ConsentOperationBudget.maximumWaitAfterPreflightMs(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS * 1000L,
-                true, HostKind.WINDOWED) + MetadataCascadeBudget.RENAME_REPORT_TIMEOUT_MS;
-        assertTrue(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS > 301);
-        assertTrue(totalMs + 30_000L <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
-    }
-
-    @Test
-    public void deleteFitsWithPreflightAndBothPostMutationExportWaits()
-    {
-        long totalMs = McpServer.TOOL_QUEUE_WAIT_MS + MetadataCascadeBudget.PREFLIGHT_TIMEOUT_MS
-            + MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS * 1000L
-            + MetadataCascadeBudget.DELETE_EXPORT_TIMEOUT_MS;
         assertTrue(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS > 301);
-        assertTrue(totalMs + 30_000L <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
-    }
-
-    @Test
-    public void windowedDeleteFitsWithConsentAndItsSingleExportWait()
-    {
-        long totalMs = McpServer.TOOL_QUEUE_WAIT_MS + MetadataCascadeBudget.PREFLIGHT_TIMEOUT_MS
-            + ConsentOperationBudget.maximumWaitAfterPreflightMs(
-                MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS * 1000L, true, HostKind.WINDOWED)
-            + WriteExportBarrier.DEADLINE_MS;
-        assertTrue(totalMs + 30_000L <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
+        assertTrue(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS > 301);
+        // Read-only/preview variants are never longer than the confirm path that bounds the shared parameter.
+        assertTrue(MetadataCascadeBudget.Path.DELETE_PREVIEW.maxSeconds()
+            >= MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS);
+        assertTrue(MetadataCascadeBudget.Path.EXTENSIONS_READ.maxSeconds()
+            >= MetadataCascadeBudget.MAX_EXTENSION_TIMEOUT_SECONDS);
     }
 
     @Test
@@ -90,9 +113,10 @@ public class ToolWaitBudgetTest
             assertEquals(45, ConsentOperationBudget.promptWaitSeconds(tool, 45));
             assertEquals(55, ConsentOperationBudget.promptWaitSeconds(tool, 415));
             assertTrue(ConsentOperationBudget.promptWaitSeconds(tool, 415) * 1000L
-                + DestructiveConsentGate.SHELL_PROBE_TIMEOUT_MS <= ConsentOperationBudget.CONSENT_WAIT_MS);
+                + DestructiveConsentGate.SHELL_PROBE_TIMEOUT_MS + ToolWaitBudget.PHASE_SLACK_MS
+                <= ConsentOperationBudget.CONSENT_WAIT_MS);
         }
-        assertEquals(413, ConsentOperationBudget.promptWaitSeconds("delete_project", 413)); //$NON-NLS-1$
+        assertEquals(411, ConsentOperationBudget.promptWaitSeconds("delete_project", 411)); //$NON-NLS-1$
     }
 
     @Test
@@ -119,49 +143,5 @@ public class ToolWaitBudgetTest
                 assertTrue(error, error.contains(Integer.toString(refused)));
             }
         }
-    }
-
-    @Test
-    public void everyAcceptedTimeoutAndHostFitsTheCompletePhaseLedger()
-    {
-        long preflight = MetadataCascadeBudget.PREFLIGHT_TIMEOUT_MS;
-        for (HostKind host : new HostKind[] {HostKind.HEADLESS, HostKind.WINDOWED})
-        {
-            long consent = host == HostKind.WINDOWED ? ConsentOperationBudget.CONSENT_WAIT_MS : 0L;
-            for (int t = 60; t <= MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS; t++)
-            {
-                fits("delete preview single/batch", preflight, t * 1000L, //$NON-NLS-1$
-                    MetadataCascadeBudget.deletePostMs(host));
-                fits("delete confirm single/batch", preflight, t * 1000L, consent, //$NON-NLS-1$
-                    MetadataCascadeBudget.deletePostMs(host));
-            }
-            for (int t = 60; t <= MetadataCascadeBudget.MAX_TIMEOUT_SECONDS; t++)
-            {
-                fits("rename confirm", preflight, t * 1000L, consent, //$NON-NLS-1$
-                    MetadataCascadeBudget.RENAME_REPORT_TIMEOUT_MS);
-                // The worker can continue for preflight + T + its job margin; only this poll owns HTTP.
-                for (int poll = 0; poll <= MetadataCascadeBudget.RENAME_PREVIEW_WAIT_SECONDS; poll++)
-                    fits("rename preview HTTP", poll * 1000L); //$NON-NLS-1$
-            }
-            for (int t = 10; t <= MetadataCascadeBudget.MAX_EXTENSION_TIMEOUT_SECONDS; t++)
-            {
-                fits("extensions list/preview", preflight, t * 1000L); //$NON-NLS-1$
-                fits("extensions confirm", preflight, t * 1000L, consent); //$NON-NLS-1$
-            }
-        }
-        for (String debug : new String[] {"step", "wait_for_break", "debug_pause"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            for (int t = 1; t <= ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS; t++)
-                fits(debug, t * 1000L, ToolWaitBudget.DEBUG_AUXILIARY_MS);
-        fits("standalone consent phase", 3 * ApplicationSupport.LOOKUP_TIMEOUT_MS, //$NON-NLS-1$
-            DestructiveConsentGate.SHELL_PROBE_TIMEOUT_MS,
-            PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS * 1000L);
-    }
-
-    private static void fits(String path, long... phases)
-    {
-        long total = McpServer.TOOL_QUEUE_WAIT_MS + McpServer.TOOL_CANCELLATION_RESERVE_MS
-            + McpServer.TOOL_DELIVERY_RESERVE_MS;
-        for (long phase : phases) total += phase;
-        assertTrue(path + ": " + total, total <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS); //$NON-NLS-1$
     }
 }

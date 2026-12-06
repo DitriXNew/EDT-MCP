@@ -57,7 +57,7 @@ The decision uses `HostKind`, not display availability: a headless client attach
 keeps every windowed gate, and a windowed EDT without a live shell still refuses.
 
 **The prompt is time-bounded.** A confirmation dialog waits for an answer for the **Confirmation
-wait** (General tab, next to the consent level): **45 seconds** by default, 15–413 s. The default sits
+wait** (General tab, next to the consent level): **45 seconds** by default, 15–411 s. The default sits
 below the request timeout of common MCP clients (Claude Code gives an HTTP server about 60 s), so the
 caller receives the gate's own error instead of a bare client timeout; keep the setting below your
 client's timeout. The dialog says when it closes by itself. If nobody answers in time, the call is
@@ -66,14 +66,14 @@ naming the tool, the wait, and the ways on: ask the user to watch the EDT window
 call (the dialog opens again unless the tool is allowed for the session by then), allow the tool via Preferences (*Allow all* or per-tool), or set
 `EDT_MCP_DESTRUCTIVE_CONSENT=allow` for unattended runs. The wait is the gate's alone: work a tool does
 before it asks comes on top. The maximum reserves 90 seconds for application lookup plus the
-shared-database check and 5 seconds for the UI probe, in addition to the transport admission and
+shared-database check and 5 seconds for the UI probe plus 2 seconds of dialog setup slack, in addition to the transport admission and
 response margins. While the dialog is open, `edt_dialog` lists it with `answerable:false`
 and other tool responses carry a notice that only the user can answer it; once its wait is over it
 leaves both at once, even before EDT has closed it on screen.
 
 For `delete_metadata`, `rename_metadata_object` and `infobase_extensions`, the prompt is capped at
-55 seconds, including when a longer preference was saved. These tools reserve a separate 60-second
-consent allowance (including the shell probe) in their outer operation job, so answering the dialog
+55 seconds, including when a longer preference was saved. These tools reserve a separate 62-second
+consent allowance (the shell probe, the prompt and 2 seconds of dialog setup slack) in their outer operation job, so answering the dialog
 does not consume the selected operation timeout. Headless calls never prompt. Windowed delete uses
 one export wait; headless delete reserves two instead of consent.
 

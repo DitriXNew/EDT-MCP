@@ -102,7 +102,7 @@ public class StepTool implements IMcpTool
     public String execute(Map<String, String> params)
     {
         int timeout = clampTimeout(JsonUtils.extractIntArgument(params, KEY_TIMEOUT, DEFAULT_TIMEOUT));
-        return ToolWaitBudget.debugCall(NAME, timeout * 1000L, () -> executeBounded(params, timeout), true);
+        return ToolWaitBudget.debugCall(NAME, timeout * 1000L, () -> executeBounded(params, timeout));
     }
 
     private String executeBounded(Map<String, String> params, int timeout)
@@ -149,7 +149,8 @@ public class StepTool implements IMcpTool
             return ToolResult.error("could not determine applicationId for thread").toJson(); //$NON-NLS-1$
         }
 
-        ToolWaitBudget.checkActive();
+        // The step request (and the snapshot reset before it) is this call's mutation.
+        ToolWaitBudget.beginMutation();
         try
         {
             // Clear the current snapshot so waitForSuspend only catches the new
@@ -172,7 +173,8 @@ public class StepTool implements IMcpTool
                 // the poll does not catch the pre-step suspended state.
                 Thread.sleep(LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
                 IThread reSuspended = DebugServerTargetSupport.pollForSuspendedThread(
-                    serverTarget.target, timeout * 1000L, LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
+                    serverTarget.target, ToolWaitBudget.innerWaitMs(timeout * 1000L),
+                    LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
                 if (reSuspended == null)
                 {
                     return ToolResult.success()
@@ -188,7 +190,7 @@ public class StepTool implements IMcpTool
             }
             else
             {
-                snapshot = registry.waitForSuspend(appId, timeout * 1000L);
+                snapshot = registry.waitForSuspend(appId, ToolWaitBudget.innerWaitMs(timeout * 1000L));
             }
             if (snapshot == null)
             {

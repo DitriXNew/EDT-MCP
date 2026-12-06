@@ -75,8 +75,9 @@ public class ConsentOperationBudgetTest
     @Test
     public void nearLimitConsentLeavesFullOperationAndTransportMargin()
     {
+        final long OP_MS = MetadataCascadeBudget.MAX_EXTENSION_TIMEOUT_SECONDS * 1000L;
         Clock clock = new Clock();
-        var budget = clock.budget(390_000L, HostKind.WINDOWED);
+        var budget = clock.budget(OP_MS, HostKind.WINDOWED);
         ConsentOperationBudget.bind(budget, () -> {
             clock.advance(ConsentOperationBudget.PREFLIGHT_WAIT_MS - 1L);
             assertTrue(budget.startOperation());
@@ -84,12 +85,12 @@ public class ConsentOperationBudgetTest
                 clock.advance(ConsentOperationBudget.CONSENT_WAIT_MS - 1L);
                 return true;
             });
-            assertEquals(390_000L, budget.deadline().remainingMs());
-            clock.advance(389_999L);
+            assertEquals(OP_MS, budget.deadline().remainingMs());
+            clock.advance(OP_MS - 1L);
             assertEquals(1L, budget.deadline().remainingMs());
         }).run();
-        long maximum = McpServer.TOOL_QUEUE_WAIT_MS + ConsentOperationBudget.PREFLIGHT_WAIT_MS
-            + ConsentOperationBudget.CONSENT_WAIT_MS + 390_000L;
+        long maximum = MetadataCascadeBudget.RESERVES_MS - McpServer.TOOL_DELIVERY_RESERVE_MS
+            + ConsentOperationBudget.PREFLIGHT_WAIT_MS + ConsentOperationBudget.CONSENT_WAIT_MS + OP_MS;
         assertTrue(maximum < McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
         assertTrue(maximum + 30_000L <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
     }
@@ -145,6 +146,35 @@ public class ConsentOperationBudgetTest
         assertEquals(1L, budget.deadline().remainingMs());
         nanos.incrementAndGet();
         assertEquals(0L, budget.deadline().remainingMs());
+    }
+
+    /**
+     * AO1fv: the consent phase keeps its slack whatever the probe spent - the prompt shrinks to the live
+     * remainder - and a maximal probe + maximal prompt still close the phase before its deadline.
+     */
+    @Test
+    public void promptTakesOnlyTheLiveConsentRemainderMinusSlack()
+    {
+        assertEquals(DestructiveConsentGate.SHELL_PROBE_TIMEOUT_MS
+            + ConsentOperationBudget.MAX_PROMPT_WAIT_SECONDS * 1000L + ToolWaitBudget.PHASE_SLACK_MS,
+            ConsentOperationBudget.CONSENT_WAIT_MS);
+        for (long probeMs : new long[] {0L, 4_999L, 5_000L, 20_000L, 59_000L})
+        {
+            Clock clock = new Clock();
+            var budget = clock.budget(330_000L, HostKind.WINDOWED);
+            ConsentOperationBudget.bind(budget, () -> ConsentOperationBudget.consent(() -> {
+                clock.advance(probeMs);
+                int prompt = ConsentOperationBudget.promptWaitSeconds("delete_metadata", 600); //$NON-NLS-1$
+                long live = (ConsentOperationBudget.CONSENT_WAIT_MS - probeMs - ToolWaitBudget.PHASE_SLACK_MS) / 1000L;
+                assertEquals("probe " + probeMs, Math.max(1L, Math.min(55L, live)), prompt); //$NON-NLS-1$
+                clock.advance(prompt * 1000L);
+                if (live >= 1L)
+                    assertTrue(budget.deadline().remainingMs() >= ToolWaitBudget.PHASE_SLACK_MS);
+                return false;
+            })).run();
+        }
+        // Outside a consent phase only the static cap applies.
+        assertEquals(55, ConsentOperationBudget.promptWaitSeconds("delete_metadata", 600)); //$NON-NLS-1$
     }
 
     @Test

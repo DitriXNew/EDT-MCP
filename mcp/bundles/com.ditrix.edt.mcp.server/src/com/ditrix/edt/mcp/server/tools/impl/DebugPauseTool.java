@@ -16,6 +16,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.DebugPause;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
 import com.ditrix.edt.mcp.server.utils.DebugSnapshotResponse;
@@ -120,8 +121,7 @@ public class DebugPauseTool implements IMcpTool
     {
         int timeout = DebugPause.clampTimeoutSeconds(
             JsonUtils.extractIntArgument(params, KEY_TIMEOUT, DebugPause.DEFAULT_TIMEOUT_SECONDS));
-        return com.ditrix.edt.mcp.server.utils.ToolWaitBudget.debugCall(NAME, timeout * 1000L,
-            () -> executeBounded(params, timeout), true);
+        return ToolWaitBudget.debugCall(NAME, timeout * 1000L, () -> executeBounded(params, timeout));
     }
 
     private String executeBounded(Map<String, String> params, int timeout)
@@ -142,8 +142,9 @@ public class DebugPauseTool implements IMcpTool
         DebugPause.Outcome outcome;
         try
         {
-            com.ditrix.edt.mcp.server.utils.ToolWaitBudget.checkActive();
-            outcome = DebugPause.pause(res.target, appId, registry, timeout * 1000L,
+            // The suspend request is this call's mutation.
+            ToolWaitBudget.beginMutation();
+            outcome = DebugPause.pause(res.target, appId, registry, ToolWaitBudget.innerWaitMs(timeout * 1000L),
                 LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
         }
         catch (InterruptedException e)

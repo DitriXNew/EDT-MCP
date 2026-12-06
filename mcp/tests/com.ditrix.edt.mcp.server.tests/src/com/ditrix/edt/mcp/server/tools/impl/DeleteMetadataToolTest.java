@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.HostKind;
@@ -140,7 +141,9 @@ public class DeleteMetadataToolTest
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals(settleError, result.get("error").getAsString()); //$NON-NLS-1$
         assertEquals("TestConfiguration", settledProject[0]); //$NON-NLS-1$
-        assertEquals(60_000L, settledTimeout[0]);
+        // The settle is an inner wait of the preflight envelope: it keeps the phase slack.
+        assertTrue(settledTimeout[0] <= MetadataCascadeBudget.SETTLE_WAIT_MS
+            && settledTimeout[0] > MetadataCascadeBudget.SETTLE_WAIT_MS - 5_000L);
         verify(refactoringService, never()).createMdObjectDeleteRefactoring(
             org.mockito.ArgumentMatchers.anyCollection());
     }
@@ -198,10 +201,11 @@ public class DeleteMetadataToolTest
     @Test
     public void testLegacyHourTimeoutIsClampedToTransportSafeBudget()
     {
-        assertEquals(328, DeleteMetadataTool.clampTimeoutSeconds(3600));
+        assertEquals(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS, DeleteMetadataTool.clampTimeoutSeconds(3600));
         Map<String, String> params = new HashMap<>();
         params.put("timeout", "3600"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(328_000L, DeleteMetadataTool.resolveDeleteTimeoutMs(params));
+        assertEquals(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS * 1000L,
+            DeleteMetadataTool.resolveDeleteTimeoutMs(params));
     }
 
     @Test
@@ -217,11 +221,13 @@ public class DeleteMetadataToolTest
     public void testDeleteTimeoutClampPreservesInRangeValue()
     {
         assertEquals("an in-range delete timeout must pass through unchanged", //$NON-NLS-1$
-            328, DeleteMetadataTool.clampTimeoutSeconds(328));
+            MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS,
+            DeleteMetadataTool.clampTimeoutSeconds(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS));
         Map<String, String> params = new HashMap<>();
-        params.put(DeleteMetadataTool.KEY_TIMEOUT, "328"); //$NON-NLS-1$
+        params.put(DeleteMetadataTool.KEY_TIMEOUT, String.valueOf(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS)); //$NON-NLS-1$
         assertEquals("the explicit wire value must be the bound the delete resolves", //$NON-NLS-1$
-            328_000L, DeleteMetadataTool.resolveDeleteTimeoutMs(params));
+            MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS * 1000L,
+            DeleteMetadataTool.resolveDeleteTimeoutMs(params));
     }
 
     @Test
@@ -246,7 +252,7 @@ public class DeleteMetadataToolTest
         assertTrue("the error must name the delete target: " + error, //$NON-NLS-1$
             error.contains("Catalog.Products")); //$NON-NLS-1$
         assertTrue("the error must name the elapsed bound: " + error, //$NON-NLS-1$
-            error.contains("328 seconds")); //$NON-NLS-1$
+            error.contains(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS + " seconds")); //$NON-NLS-1$
         assertTrue("a running UI delete is not stopped by the caller deadline: " + error, //$NON-NLS-1$
             error.contains("may still finish deleting")); //$NON-NLS-1$
         assertTrue("the caller must be told the model may already have changed: " + error, //$NON-NLS-1$
@@ -343,7 +349,7 @@ public class DeleteMetadataToolTest
         assertTrue("the interrupted outcome must name what happened: " + error, //$NON-NLS-1$
             error.contains("was interrupted")); //$NON-NLS-1$
         assertTrue("the interrupted outcome must name the configured bound: " + error, //$NON-NLS-1$
-            error.contains("328 seconds")); //$NON-NLS-1$
+            error.contains(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS + " seconds")); //$NON-NLS-1$
         assertTrue("interrupting the waiter cannot preempt the UI delete: " + error, //$NON-NLS-1$
             error.contains("may still finish deleting")); //$NON-NLS-1$
         assertTrue("the interrupted execute must name the FQN-capable inspector: " + error, //$NON-NLS-1$
@@ -620,7 +626,7 @@ public class DeleteMetadataToolTest
         assertTrue("guide should document the two-phase workflow", guide.contains("confirm=true")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("guide should list member kinds", guide.contains("enum value")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("guide must document the timeout parameter and accepted range", //$NON-NLS-1$
-            guide.contains("timeout") && guide.contains("60..328")); //$NON-NLS-1$ //$NON-NLS-2$
+            guide.contains("timeout") && guide.contains("60.." + MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS)); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("guide must distinguish a delete that never started", //$NON-NLS-1$
             guide.contains("NOTHING was deleted, the model is untouched")); //$NON-NLS-1$
         assertTrue("guide must say a timed-out confirmed delete may still finish", //$NON-NLS-1$
@@ -1386,7 +1392,7 @@ public class DeleteMetadataToolTest
         assertEquals(BoundedJob.Outcome.COMPLETED, result.getOutcome());
         assertNull(result.getFailure());
         var params = Map.of("confirm", "true", "timeout", "330"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertEquals(328_000L, tool.uiThreadBoundMs(params));
+        assertEquals(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS * 1000L, tool.uiThreadBoundMs(params));
         assertNotNull(tool.consentOperationBudget(params));
         assertNull(tool.consentOperationBudget(Map.of("timeout", "330"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
