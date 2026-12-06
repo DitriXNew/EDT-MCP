@@ -46,7 +46,7 @@ which FQNs were **Validated**, **Not found**, and **Skipped (no persistent id)**
   All post-commit platform work has a bounded wait plus a deadline-aware monitor. Expiry releases the owner;
   a blocked platform call may outlive it. `mutationOutcomeUnknown` retains only observed stages and any earlier
   `operationError`. Wait for EDT to settle before retrying.
-- `cancel_job` can prevent EDT handoff (including queued work). After refresh starts, it returns
+- `cancel_job` can prevent EDT handoff (including queued work). Once the project is resolved, it returns
   `alreadyCommitted`: shared EDT validation cannot be safely recalled, so the owner holds the project until
   completion or its budget expires. Revalidation does not edit the model; cancellation never cancels workspace job
   families.

@@ -2520,7 +2520,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Export an EDT configuration into 1C XML files. Parameters and examples: get_tool_guide('export_configuration_to_xml').",
+    "description": "Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. After export starts, cancellation only ends waiting; output files are not rolled back.",
     "inputSchema": {
       "properties": {
         "outputPath": {
@@ -2528,6 +2528,9 @@
         },
         "projectName": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "type": "integer"
         }
       },
       "required": [
