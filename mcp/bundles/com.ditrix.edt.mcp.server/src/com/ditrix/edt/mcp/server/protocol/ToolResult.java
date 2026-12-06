@@ -148,6 +148,43 @@ public class ToolResult
         return markError(result, KEY_MUTATION_OUTCOME_UNKNOWN);
     }
 
+    /**
+     * An error answered after the operation was admitted to change something: marked
+     * {@code mutationOutcomeUnknown:true} and told so in its text ({@link McpConstants#OUTCOME_UNKNOWN}), unless it
+     * already carries a mutation marker (a recorded commit outranks uncertainty). Success and non-JSON pass unchanged.
+     */
+    public static String markErrorAfterAdmittedMutation(String result)
+    {
+        if (!isErrorPayload(result))
+        {
+            return result;
+        }
+        try
+        {
+            JsonObject object = JsonParser.parseString(result).getAsJsonObject();
+            if (isTrue(object.get(KEY_MUTATION_COMMITTED)) || isTrue(object.get(KEY_MUTATION_OUTCOME_UNKNOWN)))
+            {
+                return markErrorWithUnknownMutationOutcome(result);
+            }
+            JsonElement error = object.get(KEY_ERROR);
+            String message = error != null && error.isJsonPrimitive() ? error.getAsString()
+                : McpConstants.UNKNOWN_ERROR;
+            object.addProperty(KEY_ERROR, message + " " + McpConstants.OUTCOME_UNKNOWN); //$NON-NLS-1$
+            object.addProperty(KEY_MUTATION_OUTCOME_UNKNOWN, true);
+            return GsonProvider.toJson(object);
+        }
+        catch (RuntimeException e)
+        {
+            return result;
+        }
+    }
+
+    private static boolean isTrue(JsonElement element)
+    {
+        return element != null && element.isJsonPrimitive() && element.getAsJsonPrimitive().isBoolean()
+            && element.getAsBoolean();
+    }
+
     private static String markError(String result, String marker)
     {
         if (result == null)

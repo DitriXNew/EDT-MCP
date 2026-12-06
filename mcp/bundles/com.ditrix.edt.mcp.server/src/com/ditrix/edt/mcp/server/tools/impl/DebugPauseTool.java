@@ -142,9 +142,8 @@ public class DebugPauseTool implements IMcpTool
         DebugPause.Outcome outcome;
         try
         {
-            // The suspend request is this call's mutation.
-            ToolWaitBudget.beginMutation();
-            outcome = DebugPause.pause(res.target, appId, registry, ToolWaitBudget.innerWaitMs(timeout * 1000L),
+            // The suspend request inside is this call's mutation, admitted there (I6); so is the wait's clamp (I2).
+            outcome = DebugPause.pause(res.target, appId, registry, timeout * 1000L,
                 LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
         }
         catch (InterruptedException e)

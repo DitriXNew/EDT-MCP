@@ -1368,13 +1368,18 @@ public class RenameMetadataObjectTool implements IMcpTool
             }
         }
 
+        // I6: with a budget the rename is admitted to its apply phase only against the live deadline, and a wait that
+        // ended closed that deadline - an unadmitted rename changed nothing and cannot start after this answer.
+        boolean unadmitted = confirm && budget != null && !budget.mutationAdmitted();
         switch (result.getOutcome())
         {
         case TIMED_OUT:
+            if (unadmitted) return ToolWaitBudget.unadmittedMutation(NAME, timeoutMs).toJson();
             return timeoutError(objectFqn, newName, confirm, timeoutMs, progress.getPhase());
         case TIMED_OUT_BEFORE_START:
             return notStartedError(objectFqn, newName, timeoutMs);
         case INTERRUPTED:
+            if (unadmitted) return ToolWaitBudget.unadmittedMutation(NAME, timeoutMs).toJson();
             return inFlightMutationError("The rename of '" + objectFqn + "' was interrupted while " //$NON-NLS-1$ //$NON-NLS-2$
                 + "waiting for it. " + stateAdvice(confirm, progress.getPhase(), //$NON-NLS-1$
                     inspectorFor(objectFqn)), confirm, progress.getPhase());
@@ -1400,10 +1405,12 @@ public class RenameMetadataObjectTool implements IMcpTool
             // The service catches its own exceptions; reaching here means the hand-off to the UI
             // thread itself failed (a disposed display, a workbench shutting down).
             Activator.logError("Error in rename_metadata_object", failure); //$NON-NLS-1$
-            return completedMutationError(failure.getMessage(), confirm, progress.getPhase());
+            return ConsentOperationBudget.markAfterAdmission(budget,
+                completedMutationError(failure.getMessage(), confirm, progress.getPhase()));
         }
         String answer = resultRef.get();
-        return markCompletedMutationError(answer, confirm, progress.getPhase());
+        return ConsentOperationBudget.markAfterAdmission(budget,
+            markCompletedMutationError(answer, confirm, progress.getPhase()));
     }
 
     /**

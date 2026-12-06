@@ -316,13 +316,13 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 {
                     // The caller is bounded, not SWT. The UI runnable may still record a commit or
                     // finish later, so never proceed to the export barrier and never claim rollback.
-                    return boundedOutcomeError(params, boundMs, bounded.getOutcome(), scope, call);
+                    return boundedOutcomeError(params, boundMs, bounded.getOutcome(), scope, call, budget);
                 }
                 if (bounded.getFailure() != null)
                 {
                     logExecutionFailure("Error finishing " + getName(), bounded.getFailure()); //$NON-NLS-1$
-                    return scope.markErrorAfterRecordedWrite(
-                        ToolResult.error(bounded.getFailure().getMessage()).toJson());
+                    return ConsentOperationBudget.markAfterAdmission(budget, scope.markErrorAfterRecordedWrite(
+                        ToolResult.error(bounded.getFailure().getMessage()).toJson()));
                 }
             }
             else
@@ -333,7 +333,8 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             // Deliberately AFTER syncExec returns, i.e. off the UI thread: the export runs on EDT's
             // derived-data pipeline, and waiting for it while holding the UI thread is how a
             // headless MCP call turns into a hung workbench.
-            return invocation.afterExport(params, awaitDiskExport(params, resultRef.get(), scope));
+            return ConsentOperationBudget.markAfterAdmission(budget,
+                invocation.afterExport(params, awaitDiskExport(params, resultRef.get(), scope)));
         }
         finally
         {
@@ -409,10 +410,25 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     protected final String boundedOutcomeError(Map<String, String> params, long timeoutMs,
         BoundedJob.Outcome outcome, WriteScope scope, BoundedJob.CallEvidence call)
     {
+        return boundedOutcomeError(params, timeoutMs, outcome, scope, call, null);
+    }
+
+    /**
+     * {@link #boundedOutcomeError(Map, long, BoundedJob.Outcome, WriteScope, BoundedJob.CallEvidence)} for an
+     * operation whose mutation is admitted against {@code budget}'s deadline (I6): when the wait ended before that
+     * admission, the deadline is closed and the work changed nothing and cannot later, whatever it still reads.
+     */
+    protected final String boundedOutcomeError(Map<String, String> params, long timeoutMs,
+        BoundedJob.Outcome outcome, WriteScope scope, BoundedJob.CallEvidence call, ConsentOperationBudget budget)
+    {
         boolean revoked = call.revoke();
         if (revoked)
         {
             return preMutationRefusal(getName() + " was revoked before model entry; retry the call."); //$NON-NLS-1$
+        }
+        if (budget != null && !budget.mutationAdmitted())
+        {
+            return scope.markErrorAfterRecordedWrite(ToolWaitBudget.unadmittedMutation(getName(), timeoutMs).toJson());
         }
         BoundedJob.Outcome effective = (outcome == BoundedJob.Outcome.NOT_RUN
             || outcome == BoundedJob.Outcome.TIMED_OUT_BEFORE_START) ? BoundedJob.Outcome.TIMED_OUT : outcome;

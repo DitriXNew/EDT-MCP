@@ -121,7 +121,8 @@ public final class DebugPause
         {
             return new Outcome(target.isTerminated() ? State.TERMINATED : State.REFUSED, null, false);
         }
-        long deadline = System.currentTimeMillis() + timeoutMs;
+        // I2: the wait after the request is clamped to the live phase remainder, measured after the request itself.
+        long deadline = System.currentTimeMillis() + ToolWaitBudget.innerWaitMs(timeoutMs);
         while (true)
         {
             DebugSessionRegistry.SuspendSnapshot observed = currentSuspension(target, applicationId, registry);
@@ -179,8 +180,10 @@ public final class DebugPause
      */
     private static boolean requestSuspend(IDebugTarget target) throws DebugException
     {
+        // Each suspend request is the call's mutation boundary (I6): admitted against the live deadline first.
         if (target.canSuspend())
         {
+            ToolWaitBudget.beginMutation();
             target.suspend();
             return true;
         }
@@ -189,6 +192,7 @@ public final class DebugPause
         {
             if (thread != null && thread.canSuspend())
             {
+                ToolWaitBudget.beginMutation();
                 thread.suspend();
                 requested = true;
             }

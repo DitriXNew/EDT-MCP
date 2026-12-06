@@ -6,12 +6,14 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.concurrent.Callable;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 import org.eclipse.core.runtime.OperationCanceledException;
 
 import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /**
  * Preflight, pausable operation and separate consent, measured by a monotonic clock:
@@ -32,6 +34,11 @@ import com.ditrix.edt.mcp.server.HostKind;
  * MetadataCascadeBudget). Expiry or interruption closes admission permanently; a late UI callback/Allow
  * cannot restart the clock or start a mutation. Already running native work is not preemptible.
  * A budget belongs to one invocation; its binding is explicitly carried across the UI hand-off.
+ * <p>
+ * Mutation admission (MODEL.md I6): the operation's mutation boundary calls {@link ToolWaitBudget#beginMutation()},
+ * which admits it against this deadline under the deadline's monitor and records it. A caller that stops waiting
+ * closes the deadline under the same monitor first, so {@link #mutationAdmitted()} is final from then on: false means
+ * nothing was changed and nothing can be after the answer.
  */
 public final class ConsentOperationBudget
 {
@@ -57,6 +64,8 @@ public final class ConsentOperationBudget
     private boolean answered;
     private boolean operating;
     private long operationRemainingNanos;
+    /** Guarded by {@link #deadline}'s monitor, like the deadline's own admission. */
+    private boolean mutating;
 
     public ConsentOperationBudget(long operationMs, HostKind host)
     {
@@ -172,19 +181,22 @@ public final class ConsentOperationBudget
         }
     }
 
-    /** A fixed preview deadline, or the shared phase deadline with the worker binding installed. */
+    /**
+     * Runs the operation phase against the budget's deadline with the worker binding installed, so inner waits
+     * ({@link ToolWaitBudget#innerWaitMs}) and mutation admission see the live remainder. Without a budget (a preview)
+     * an operation-only budget of {@code operationMs} is used: no consent, the same clamps. Any non-success closes the
+     * deadline before returning, so no mutation is admitted after the caller's answer.
+     */
     public static BoundedJob.Result run(String name, long operationMs, ConsentOperationBudget budget,
         BoundedJob.IBoundedWork work, Runnable completion)
     {
-        if (budget == null)
-        {
-            return BoundedJob.run(name, operationMs, work, completion);
-        }
-        budget.startOperation();
-        return BoundedJob.runWithDeadline(name, budget.deadline, monitor -> {
+        ConsentOperationBudget effective = budget != null ? budget
+            : new ConsentOperationBudget(operationMs, HostKind.HEADLESS);
+        effective.startOperation();
+        BoundedJob.Result result = BoundedJob.runWithDeadline(name, effective.deadline, monitor -> {
             // The runnable seam cannot throw checked exceptions; preserve them for BoundedJob.
             Exception[] failure = new Exception[1];
-            bind(budget, () -> {
+            bind(effective, () -> {
                 try
                 {
                     work.run(monitor);
@@ -196,6 +208,83 @@ public final class ConsentOperationBudget
             }).run();
             if (failure[0] != null) throw failure[0];
         }, completion);
+        if (!result.isSuccess())
+        {
+            synchronized (effective.deadline)
+            {
+                effective.deadline.close();
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Admits the bound operation's mutation atomically with its deadline (I6). Called by
+     * {@link ToolWaitBudget#beginMutation()} outside an enveloped phase.
+     *
+     * @return {@code false} when no operation is bound to this thread
+     * @throws OperationCanceledException when the deadline is closed or the consent prompt is still open:
+     *     nothing may be changed
+     */
+    static boolean beginMutationOfCurrent()
+    {
+        ConsentOperationBudget budget = CURRENT.get();
+        if (budget == null) return false;
+        synchronized (budget.deadline)
+        {
+            if (budget.asking || !budget.deadline.admit()) throw new OperationCanceledException();
+            budget.mutating = true;
+        }
+        return true;
+    }
+
+    /** Whether the mutation was admitted; final once the caller's wait ended without success. */
+    public boolean mutationAdmitted()
+    {
+        synchronized (deadline)
+        {
+            return mutating;
+        }
+    }
+
+    /** {@link #mutationAdmitted()} of a possibly absent budget (a preview has none: it cannot mutate). */
+    public static boolean mutationAdmitted(ConsentOperationBudget budget)
+    {
+        return budget != null && budget.mutationAdmitted();
+    }
+
+    /** An error answered after the mutation was admitted says its outcome is unknown (I3). */
+    public static String markAfterAdmission(ConsentOperationBudget budget, String answer)
+    {
+        return mutationAdmitted(budget) ? ToolResult.markErrorAfterAdmittedMutation(answer) : answer;
+    }
+
+    /** The operation bound to this thread, to carry it across a hand-off whose thread is not ours. */
+    public static ConsentOperationBudget current()
+    {
+        return CURRENT.get();
+    }
+
+    /** Runs {@code work} with {@code budget} bound; {@code null} leaves the thread's binding as it is. */
+    public static <T> T call(ConsentOperationBudget budget, Callable<T> work) throws Exception
+    {
+        if (budget == null) return work.call();
+        Object[] value = new Object[1];
+        Exception[] failure = new Exception[1];
+        bind(budget, () -> {
+            try
+            {
+                value[0] = work.call();
+            }
+            catch (Exception e)
+            {
+                failure[0] = e;
+            }
+        }).run();
+        if (failure[0] != null) throw failure[0];
+        @SuppressWarnings("unchecked") //$NON-NLS-1$
+        T result = (T)value[0];
+        return result;
     }
 
     /** Worst-case arithmetic only, NOT the operation's runnable deadline. */

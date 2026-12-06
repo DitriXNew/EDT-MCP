@@ -231,7 +231,9 @@ public final class ProjectMarkerDiff
             }
             try
             {
-                baseline = canonical(env.readProject(projectName, false, ModuleMarkers.PROJECT_READ_MS));
+                // I2: an inner wait of the rename's operation phase, clamped to its live remainder minus slack.
+                baseline = canonical(env.readProject(projectName, false,
+                    ToolWaitBudget.innerWaitMs(ModuleMarkers.PROJECT_READ_MS)));
             }
             catch (WrittenObjectMarkers.ReadTimedOut e)
             {

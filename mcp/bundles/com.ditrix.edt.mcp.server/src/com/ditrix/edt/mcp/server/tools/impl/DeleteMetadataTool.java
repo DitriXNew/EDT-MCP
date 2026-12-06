@@ -436,6 +436,9 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         {
             return ToolResult.error(DestructiveConsentGate.consentDeniedMessage(decision, NAME)).toJson();
         }
+        // The mutation boundary (I6): admitted atomically with the operation deadline, so a caller already told
+        // that the delete timed out before this point is never followed by a delete that starts afterwards.
+        ToolWaitBudget.beginMutation();
         return write.perform();
     }
 
@@ -606,6 +609,16 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         return JsonUtils.extractBooleanArgument(params, "confirm", false) //$NON-NLS-1$
                 ? new ConsentOperationBudget(resolveDeleteTimeoutMs(params),
                     com.ditrix.edt.mcp.server.HostKind.current()) : null;
+    }
+
+    /**
+     * The answer to an operation phase that did not complete, as the base gives it ({@link #boundedOutcomeError}):
+     * package-visible so the admission matrix drives the real classification of this tool.
+     */
+    String operationOutcomeError(Map<String, String> params, long timeoutMs, BoundedJob.Outcome outcome,
+        WriteScope scope, BoundedJob.CallEvidence call, ConsentOperationBudget budget)
+    {
+        return boundedOutcomeError(params, timeoutMs, outcome, scope, call, budget);
     }
 
     /** A preview cannot mutate, even when its non-preemptible UI work remains in flight. */

@@ -149,19 +149,17 @@ public class StepTool implements IMcpTool
             return ToolResult.error("could not determine applicationId for thread").toJson(); //$NON-NLS-1$
         }
 
-        // The step request (and the snapshot reset before it) is this call's mutation.
-        ToolWaitBudget.beginMutation();
+        String refusal = stepRefusal(stepper, kind);
+        if (refusal != null)
+        {
+            return refusal;
+        }
+
         try
         {
-            // Clear the current snapshot so waitForSuspend only catches the new
-            // SUSPEND event after the step, not the stale pre-step snapshot.
-            registry.clearSnapshot(appId);
-
-            String stepError = performStep(stepper, kind);
-            if (stepError != null)
-            {
-                return stepError;
-            }
+            // From the admission inside on, every error - a caught exception included - is answered as an
+            // unknown outcome by ToolWaitBudget.
+            issueStep(registry, appId, stepper, kind);
 
             DebugSessionRegistry.SuspendSnapshot snapshot;
             if (serverTarget != null)
@@ -244,41 +242,49 @@ public class StepTool implements IMcpTool
     }
 
     /**
-     * Issues the requested step (over / into / out) on the suspended thread. Returns an
-     * error-response JSON string when the step cannot be performed (capability missing or
-     * unknown kind), or {@code null} when the step was issued successfully and the caller
-     * should proceed to wait for the next suspend.
+     * Why the requested step (over / into / out) cannot be issued on this thread - a missing capability or an
+     * unknown kind - as error JSON, or {@code null} when it can. Asked BEFORE the mutation is admitted, so a refusal
+     * here changes nothing.
      */
-    private static String performStep(IStep stepper, String kind) throws DebugException
+    static String stepRefusal(IStep stepper, String kind)
     {
         switch (kind.toLowerCase(Locale.ROOT))
         {
             case "over": //$NON-NLS-1$
-                if (!stepper.canStepOver())
-                {
-                    return ToolResult.error("cannot step over").toJson(); //$NON-NLS-1$
-                }
-                stepper.stepOver();
-                break;
+                return stepper.canStepOver() ? null : ToolResult.error("cannot step over").toJson(); //$NON-NLS-1$
             case "into": //$NON-NLS-1$
-                if (!stepper.canStepInto())
-                {
-                    return ToolResult.error("cannot step into").toJson(); //$NON-NLS-1$
-                }
-                stepper.stepInto();
-                break;
+                return stepper.canStepInto() ? null : ToolResult.error("cannot step into").toJson(); //$NON-NLS-1$
             case "out": //$NON-NLS-1$
             case "return": //$NON-NLS-1$
-                if (!stepper.canStepReturn())
-                {
-                    return ToolResult.error("cannot step out").toJson(); //$NON-NLS-1$
-                }
-                stepper.stepReturn();
-                break;
+                return stepper.canStepReturn() ? null : ToolResult.error("cannot step out").toJson(); //$NON-NLS-1$
             default:
                 return ToolResult.error("unknown kind: " + kind).toJson(); //$NON-NLS-1$
         }
-        return null;
+    }
+
+    /**
+     * Issues a step {@link #stepRefusal} accepted. The snapshot reset and the step request are this call's mutation,
+     * admitted first against the live deadline (I6): a call already answered as timed out never steps.
+     */
+    private static void issueStep(DebugSessionRegistry registry, String appId, IStep stepper, String kind)
+        throws DebugException
+    {
+        ToolWaitBudget.beginMutation();
+        // Clear the current snapshot so waitForSuspend only catches the new
+        // SUSPEND event after the step, not the stale pre-step snapshot.
+        registry.clearSnapshot(appId);
+        switch (kind.toLowerCase(Locale.ROOT))
+        {
+            case "over": //$NON-NLS-1$
+                stepper.stepOver();
+                break;
+            case "into": //$NON-NLS-1$
+                stepper.stepInto();
+                break;
+            default:
+                stepper.stepReturn();
+                break;
+        }
     }
 
     /**

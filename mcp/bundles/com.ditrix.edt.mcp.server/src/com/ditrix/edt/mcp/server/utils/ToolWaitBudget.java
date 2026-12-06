@@ -23,7 +23,9 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
  * did the work enter, and did it begin a mutation ({@link #beginMutation()}). Any non-success closes admission,
  * so a work that had not entered never will. Success returns the work's answer; never entered says nothing ran;
  * entered without a mutation says the read did not finish; a begun mutation (or one an earlier phase recorded)
- * says the outcome is unknown. Native work already entered is not preemptible.
+ * says the outcome is unknown. Native work already entered is not preemptible. An error the work itself answers
+ * after its mutation was admitted is marked unknown too: no exception or error after admission reads as an
+ * ordinary failure.
  * <p>
  * Inner waits of an enveloped phase take {@link #innerWaitMs(long)}, so every phase keeps
  * {@link #PHASE_SLACK_MS} after its last inner wait and the inner wait's own answer is the one returned.
@@ -136,7 +138,10 @@ public final class ToolWaitBudget
         {
             ended.run();
         }
-        if (result.isSuccess()) return answer.get();
+        if (result.isSuccess())
+        {
+            return mutating ? ToolResult.markErrorAfterAdmittedMutation(answer.get()) : answer.get();
+        }
         return failure(name, timeoutMs, result.getOutcome(), result.getFailure(), entered, mutating, priorMutation)
             .toJson();
     }
@@ -167,6 +172,21 @@ public final class ToolWaitBudget
             : ToolResult.error(head);
     }
 
+    /**
+     * The answer of a mutating operation whose wait ended before its mutation was admitted (I6): it did not finish,
+     * it changed nothing, and its closed deadline keeps it from changing anything later.
+     *
+     * @param name the tool name
+     * @param timeoutMs the operation's bound
+     * @return the error, without a mutation marker
+     */
+    public static ToolResult unadmittedMutation(String name, long timeoutMs)
+    {
+        long seconds = Math.max(1L, (timeoutMs + 999L) / 1000L);
+        return ToolResult.error(String.format(Locale.ROOT, McpConstants.OPERATION_DID_NOT_FINISH, name, seconds)
+            + McpConstants.ENDS_THE_WAIT + " " + McpConstants.CHANGED_NOTHING); //$NON-NLS-1$
+    }
+
     /** Check immediately before an action following a potentially stalled native lookup. */
     public static void checkActive()
     {
@@ -175,13 +195,19 @@ public final class ToolWaitBudget
     }
 
     /**
-     * Admits the phase's mutation atomically with the deadline: after it returns, a failed wait reports an
-     * unknown outcome; when it throws, nothing was mutated and the wait reports so.
+     * The ONE mutation boundary of every tool under a wait cap (MODEL.md I6): admits the mutation atomically with the
+     * live deadline - of the enveloped phase, else of the bound consent operation - and records it. After it returns,
+     * a failed wait or an error answer reports an unknown outcome; when it throws, nothing was mutated and, the
+     * deadline being closed, nothing can be after the answer. Outside both it is a no-op.
      */
     public static void beginMutation()
     {
         Phase phase = CURRENT.get();
-        if (phase == null) return;
+        if (phase == null)
+        {
+            ConsentOperationBudget.beginMutationOfCurrent();
+            return;
+        }
         synchronized (phase.deadline)
         {
             if (!phase.deadline.admit()) throw new OperationCanceledException();

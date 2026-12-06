@@ -198,25 +198,29 @@ public class InfobaseExtensionsTool implements IMcpTool
             var resolved = manager.get();
             IApplication application = targetApplication.get();
             AtomicReference<ToolResult> result = new AtomicReference<>();
-            AtomicBoolean mutationEntered = new AtomicBoolean();
             AtomicBoolean sessionsChecked = new AtomicBoolean();
             BoundedJob.Result bounded = ConsentOperationBudget.run("Infobase extensions: " + applicationId, //$NON-NLS-1$
                 timeout * 1000L, budget, monitor -> {
                     InfobaseAuthDialogSuppressor.markActivityStart();
+                    // Carried explicitly into the Designer connection's action: its thread is EDT's, not ours.
+                    ConsentOperationBudget operation = ConsentOperationBudget.current();
                     try
                     {
                         var lock = LaunchLifecycleUtils.lockFor(projectName, applicationId);
-                        var acquisition = lock.tryAcquire(LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS, monitor);
+                        // I2: never past the live operation remainder minus slack, so the lock refusal is the answer.
+                        long lockWaitMs = ToolWaitBudget.innerWaitMs(LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS);
+                        var acquisition = lock.tryAcquire(lockWaitMs, monitor);
                         if (!acquisition.acquired())
                         {
                             result.set(ToolResult.error(LaunchLifecycleUtils.lockNotAcquiredMessage(acquisition,
-                                projectName, applicationId, LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS)));
+                                projectName, applicationId, lockWaitMs)));
                             return;
                         }
                         try
                         {
                             result.set(DesignerExtensionBackend.withConnection(resolved.project(), application,
-                                monitor, backend -> InfobaseExtensionLifecycle.execute(request,
+                                monitor, backend -> ConsentOperationBudget.call(operation,
+                                    () -> InfobaseExtensionLifecycle.execute(request,
                                     new Target(projectName, applicationId), backend,
                                     preview -> {
                                         ConsentDecision decision = DestructiveConsentGate.getInstance().requireConsent(NAME,
@@ -237,7 +241,9 @@ public class InfobaseExtensionsTool implements IMcpTool
                                         }
                                         if (InfobaseSessionSupport.appliesTo(application) && sessionsChecked.compareAndSet(false, true))
                                         {
-                                            String sessionRefusal = sessionRefusal(InfobaseSessionSupport.listSessions(application));
+                                            String sessionRefusal = sessionRefusal(InfobaseSessionSupport.listSessions(
+                                                application,
+                                                ToolWaitBudget.innerWaitMs(InfobaseSessionSupport.LIST_TIMEOUT_MS)));
                                             if (sessionRefusal != null)
                                             {
                                                 throw new IllegalStateException(sessionRefusal);
@@ -248,7 +254,7 @@ public class InfobaseExtensionsTool implements IMcpTool
                                         {
                                             throw new IllegalArgumentException(invalidFile);
                                         }
-                                    }, () -> mutationEntered.set(true))));
+                                    }, ToolWaitBudget::beginMutation))));
                         }
                         finally
                         {
@@ -260,21 +266,9 @@ public class InfobaseExtensionsTool implements IMcpTool
                         InfobaseAuthDialogSuppressor.markActivityEnd();
                     }
                 }, null);
-            if (!bounded.isSuccess() || result.get() == null)
-            {
-                boolean unknown = mutationEntered.get() || (request.confirm()
-                    && BoundedJob.isInconclusive(bounded.getOutcome()));
-                String reason = bounded.getFailure() != null ? PlatformFailures.describeWithRootCause(bounded.getFailure())
-                    : "operation ended with " + bounded.getOutcome() + " after " + bounded.getElapsedMs() + " ms";
-                return ToolResult.error("Infobase extension operation failed: " + reason
-                    + ". Check set_infobase_credentials for authentication, infobase_sessions for locks, "
-                    + "and the EDT Error Log. Read action=list before retrying. A cancelled operation may still be running.")
-                    .put("verification", "notVerified").put("mutationOutcomeUnknown", unknown)
-                    .put(McpKeys.APPLICATION_ID, applicationId).toJson();
-            }
-            String response = result.get().put(McpKeys.PROJECT_NAME, projectName)
+            String response = result.get() == null ? null : result.get().put(McpKeys.PROJECT_NAME, projectName)
                 .put(McpKeys.APPLICATION_ID, applicationId).put(McpKeys.ACTION, action).toJson();
-            return mutationEntered.get() ? ToolResult.markErrorWithUnknownMutationOutcome(response) : response;
+            return answer(bounded, budget, timeout * 1000L, applicationId, response);
         }
         catch (Exception e)
         {
@@ -282,6 +276,46 @@ public class InfobaseExtensionsTool implements IMcpTool
                 + PlatformFailures.describeWithRootCause(e)
                 + ". Check get_applications and the supplied parameters, then retry.").toJson();
         }
+    }
+
+    /**
+     * The answer of the operation phase (I3, I6): a failed or unfinished run goes to {@link #failure}; a completed
+     * one is the worker's answer, marked unknown when it is an error after the write was admitted. Package-visible
+     * for the admission matrix.
+     */
+    static String answer(BoundedJob.Result bounded, ConsentOperationBudget budget, long timeoutMs,
+        String applicationId, String response)
+    {
+        if (!bounded.isSuccess() || response == null)
+        {
+            return failure(bounded, budget, timeoutMs, applicationId);
+        }
+        return ConsentOperationBudget.markAfterAdmission(budget, response);
+    }
+
+    /**
+     * The answer of an operation that did not complete (I3, I6): the only evidence of a write is the admission of the
+     * mutation boundary against the operation deadline. Not admitted - lock, connection, staging, consent, pre-read
+     * or a preview - means nothing was written and, the deadline being closed, nothing will be; an unfinished wait
+     * says so. Package-visible for the outcome matrix.
+     */
+    static String failure(BoundedJob.Result bounded, ConsentOperationBudget budget, long timeoutMs,
+        String applicationId)
+    {
+        boolean unknown = ConsentOperationBudget.mutationAdmitted(budget);
+        if (!unknown && budget != null && BoundedJob.isInconclusive(bounded.getOutcome()))
+        {
+            return ToolWaitBudget.unadmittedMutation(NAME, timeoutMs).put("verification", "notVerified") //$NON-NLS-1$ //$NON-NLS-2$
+                .put("mutationOutcomeUnknown", false).put(McpKeys.APPLICATION_ID, applicationId).toJson(); //$NON-NLS-1$
+        }
+        String reason = bounded.getFailure() != null ? PlatformFailures.describeWithRootCause(bounded.getFailure())
+            : "operation ended with " + bounded.getOutcome() + " after " + bounded.getElapsedMs() + " ms"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return ToolResult.error("Infobase extension operation failed: " + reason //$NON-NLS-1$
+            + ". Check set_infobase_credentials for authentication, infobase_sessions for locks, " //$NON-NLS-1$
+            + "and the EDT Error Log. Read action=list before retrying. " //$NON-NLS-1$
+            + "A cancelled operation may still be running.") //$NON-NLS-1$
+            .put("verification", "notVerified").put("mutationOutcomeUnknown", unknown) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            .put(McpKeys.APPLICATION_ID, applicationId).toJson();
     }
 
     /** Unreadable is never an empty inventory; Designer kind alone does not identify EDT ownership. */
