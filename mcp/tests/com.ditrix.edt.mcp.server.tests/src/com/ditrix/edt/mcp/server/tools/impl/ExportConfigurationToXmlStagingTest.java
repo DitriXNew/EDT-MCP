@@ -429,7 +429,7 @@ public class ExportConfigurationToXmlStagingTest
             for (Path destination : List.of(workspace, project, metadata.resolve("inside"), f.parent.resolve("repos"), //$NON-NLS-1$ //$NON-NLS-2$
                 external, f.parent, link, home))
             {
-                String result = f.done(f.call(destination));
+                String result = f.doneAndReleased(f.call(destination));
                 assertTrue(destination + ": " + result, result.contains("overlaps a protected location")); //$NON-NLS-1$ //$NON-NLS-2$
                 assertTrue(result, result.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
                 assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
@@ -439,11 +439,11 @@ public class ExportConfigurationToXmlStagingTest
             assertEquals("project", Files.readString(project.resolve("keep.txt"))); //$NON-NLS-1$ //$NON-NLS-2$
             assertFalse(Files.exists(metadata.resolve("inside"))); //$NON-NLS-1$
             // Inside home (not home itself) and a plain folder inside the workspace root remain valid destinations.
-            String allowed = f.done(f.call(home.resolve("export"))); //$NON-NLS-1$
+            String allowed = f.doneAndReleased(f.call(home.resolve("export"))); //$NON-NLS-1$
             assertTrue(allowed, allowed.contains("status: success")); //$NON-NLS-1$
-            String inWorkspace = f.done(f.call(workspace.resolve("xml-dump"))); //$NON-NLS-1$
+            String inWorkspace = f.doneAndReleased(f.call(workspace.resolve("xml-dump"))); //$NON-NLS-1$
             assertTrue(inWorkspace, inWorkspace.contains("status: success")); //$NON-NLS-1$
-            String inProject = f.done(f.call(project.resolve("xml-dump"))); //$NON-NLS-1$
+            String inProject = f.doneAndReleased(f.call(project.resolve("xml-dump"))); //$NON-NLS-1$
             assertTrue(inProject, inProject.contains("status: success")); //$NON-NLS-1$
             assertEquals("project", Files.readString(project.resolve("keep.txt"))); //$NON-NLS-1$ //$NON-NLS-2$
         }
@@ -878,6 +878,15 @@ public class ExportConfigurationToXmlStagingTest
             var result = jobs.await(id, 5000);
             assertEquals(BackgroundJobs.Status.DONE, result.getStatus());
             return String.valueOf(result.getResult());
+        }
+
+        /** {@link #done} for a job that ends normally: DONE is published before the owner's slot is released, so
+         * wait for the release before the next call or it is refused as busy. */
+        String doneAndReleased(String pending)
+        {
+            String text = done(pending);
+            awaitSlotRelease(jobId(pending));
+            return text;
         }
 
         void awaitSlotRelease(String id)
