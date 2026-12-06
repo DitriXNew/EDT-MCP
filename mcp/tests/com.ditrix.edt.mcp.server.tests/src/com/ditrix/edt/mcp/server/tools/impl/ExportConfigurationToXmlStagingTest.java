@@ -9,6 +9,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -24,6 +25,86 @@ import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
 /** Files are published as a directory, and abandoned owners cannot publish late staging results. */
 public class ExportConfigurationToXmlStagingTest
 {
+    @Test
+    public void newDestinationUsesNormalDirectoryPermissions() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            org.junit.Assume.assumeTrue(Files.getFileStore(f.parent).supportsFileAttributeView("posix")); //$NON-NLS-1$
+            Path ordinary = Files.createDirectory(f.parent.resolve("ordinary")); //$NON-NLS-1$
+            var expected = Files.getPosixFilePermissions(ordinary);
+            String result = f.done(f.call());
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+            assertEquals(expected, Files.getPosixFilePermissions(f.output));
+        }
+    }
+
+    @Test
+    public void replacementPreservesExistingPosixAccess() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            org.junit.Assume.assumeTrue(Files.getFileStore(f.parent).supportsFileAttributeView("posix")); //$NON-NLS-1$
+            f.seedPrevious();
+            var permissions = PosixFilePermissions.fromString("rwxr-x---"); //$NON-NLS-1$
+            Files.setPosixFilePermissions(f.output, permissions);
+            var before = Files.readAttributes(f.output, java.nio.file.attribute.PosixFileAttributes.class);
+            String result = f.done(f.call());
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+            var after = Files.readAttributes(f.output, java.nio.file.attribute.PosixFileAttributes.class);
+            assertEquals(permissions, after.permissions());
+            assertEquals(before.owner(), after.owner());
+            assertEquals(before.group(), after.group());
+            assertEquals("root", Files.readString(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+            f.assertOnlyOutput();
+        }
+    }
+
+    @Test
+    public void retiredCleanupFailureKeepsKnownPublicationAndNamesTheRetainedDirectory() throws Exception
+    {
+        for (boolean throwsFailure : List.of(false, true))
+        {
+            try (Fixture f = new Fixture(30_000))
+            {
+                f.seedPrevious();
+                f.failCleanup = true;
+                f.throwCleanup = throwsFailure;
+                String result = f.done(f.call());
+                assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+                assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+                assertTrue(result, result.contains("Warning: export is published")); //$NON-NLS-1$
+                assertTrue(result, result.contains(f.previous.getParent().toString()));
+                assertEquals("root", Files.readString(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+                f.assertPrevious(f.previous);
+            }
+        }
+    }
+
+    @Test
+    public void blockedRetirementCleanupCannotDemoteObservedPublicationAtOwnerDeadline() throws Exception
+    {
+        try (Fixture f = new Fixture(500))
+        {
+            f.seedPrevious();
+            f.holdCleanup = true;
+            String pending = f.call();
+            assertTrue(f.cleaning.await(5, TimeUnit.SECONDS));
+            String result = f.done(pending);
+            String id = jobId(pending);
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+            assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+            assertTrue(result, result.contains("cleanup is pending")); //$NON-NLS-1$
+            assertTrue(result, result.contains(f.previous.getParent().toString()));
+            assertTrue(f.jobs.get(id).isSlotHeld());
+            assertEquals("root", Files.readString(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+            f.release.countDown();
+            f.awaitSlotRelease(id);
+            assertEquals(result, f.jobs.get(id).getResult());
+            f.assertOnlyOutput();
+        }
+    }
+
     @Test
     public void populatedDestinationIsReplacedCompletelyWithoutMixingAttempts() throws Exception
     {
@@ -312,6 +393,7 @@ public class ExportConfigurationToXmlStagingTest
         final CountDownLatch preparing = new CountDownLatch(1);
         final CountDownLatch entered = new CountDownLatch(1);
         final CountDownLatch publishing = new CountDownLatch(1);
+        final CountDownLatch cleaning = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
         final AtomicInteger calls = new AtomicInteger();
         final AtomicInteger moves = new AtomicInteger();
@@ -328,6 +410,9 @@ public class ExportConfigurationToXmlStagingTest
         int rejectedMove;
         boolean rejectRollback;
         boolean recreateDestination;
+        boolean failCleanup;
+        boolean throwCleanup;
+        boolean holdCleanup;
 
         Fixture(long timeoutMs) throws IOException
         {
@@ -348,7 +433,9 @@ public class ExportConfigurationToXmlStagingTest
                         return staging;
                     }
 
-                    @Override void publish(Path stage, Path path, BasicFileAttributes expected) throws IOException
+                    @Override Path publish(Path stage, Path path, BasicFileAttributes expected,
+                        java.util.function.Consumer<Path> published)
+                        throws IOException
                     {
                         publishing.countDown();
                         if (holdPublication) { awaitIgnoringInterrupt(release); }
@@ -357,7 +444,15 @@ public class ExportConfigurationToXmlStagingTest
                             throw new AtomicMoveNotSupportedException(stage.toString(), path.toString(),
                                 "atomic publication unavailable"); //$NON-NLS-1$
                         }
-                        super.publish(stage, path, expected);
+                        return super.publish(stage, path, expected, published);
+                    }
+
+                    @Override boolean cleanRetired(Path retired)
+                    {
+                        cleaning.countDown();
+                        if (holdCleanup) { awaitIgnoringInterrupt(release); }
+                        if (throwCleanup) { throw new SecurityException("retirement cleanup refused"); } //$NON-NLS-1$
+                        return !failCleanup && super.cleanRetired(retired);
                     }
 
                     @Override void moveDirectory(Path source, Path destination) throws IOException

@@ -38,7 +38,7 @@ public class ExportConfigurationToXmlOutcomeTest
                 cases.add(new Object[] {stage, outcome});
             }
             for (String stage : List.of("prepare-failure", "prepared-deadline", "prepared-cancel", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                "native-interrupt", "native-cancel")) //$NON-NLS-1$ //$NON-NLS-2$
+                "native-interrupt", "native-cancel", "success-publish-throw", "success-cleanup-failure")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             {
                 cases.add(new Object[] {stage, outcome});
             }
@@ -68,6 +68,7 @@ public class ExportConfigurationToXmlOutcomeTest
         ScriptedSupport support = new ScriptedSupport(budget);
         try
         {
+            if (stage.equals("success-cleanup-failure")) { Files.createDirectory(output); } //$NON-NLS-1$
             ExportConfigurationToXmlTool tool = new ExportConfigurationToXmlTool(null, support,
                 (name, remaining) -> List.of(), ms -> true);
             Method run = ExportConfigurationToXmlTool.class.getDeclaredMethod("runExport", //$NON-NLS-1$
@@ -114,11 +115,15 @@ public class ExportConfigurationToXmlOutcomeTest
             else
             {
                 assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
-                if (stage.equals("success")) //$NON-NLS-1$
+                if (stage.startsWith("success")) //$NON-NLS-1$
                 {
                     assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
                     assertEquals(1, support.api.calls);
                     assertEquals("<Metadata/>", Files.readString(output.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+                    if (stage.equals("success-cleanup-failure")) //$NON-NLS-1$
+                    {
+                        assertTrue(result, result.contains("Warning: export is published")); //$NON-NLS-1$
+                    }
                 }
                 else
                 {
@@ -170,6 +175,22 @@ public class ExportConfigurationToXmlOutcomeTest
 
         @Override Object exportApi() { return api; }
         @Override boolean outsideWorkspace(Path path) { return false; }
+
+        @Override Path publish(Path staging, Path output, java.nio.file.attribute.BasicFileAttributes expected,
+            java.util.function.Consumer<Path> published) throws java.io.IOException
+        {
+            Path retired = super.publish(staging, output, expected, published);
+            if (stage.equals("success-publish-throw")) //$NON-NLS-1$
+            {
+                throw new java.io.IOException("auxiliary failure after observed publication"); //$NON-NLS-1$
+            }
+            return retired;
+        }
+
+        @Override boolean cleanRetired(Path retired)
+        {
+            return !stage.equals("success-cleanup-failure") && super.cleanRetired(retired); //$NON-NLS-1$
+        }
 
         @Override Path prepareStage(Path output, Runnable prepared) throws java.io.IOException
         {

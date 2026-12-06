@@ -7,25 +7,32 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileOwnerAttributeView;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.LongPredicate;
 
 import com.ditrix.edt.mcp.server.Activator;
@@ -88,9 +95,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
     private static final long DEFAULT_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(30);
     private static final int DEFAULT_WAIT_SECONDS = 20;
     private static final int MAX_WAIT_SECONDS = 45;
-    private static final String ACCEPTED =
-        "Accepted export. Cancellation can prevent export handoff; after handoff, stop waiting or poll " //$NON-NLS-1$
-            + "get_job_status. Export and its retry continue; output files are not rolled back."; //$NON-NLS-1$
+    private static final String ACCEPTED = McpConstants.EXPORT_ACCEPTED;
 
     private final BackgroundJobAdmission submissions;
     private final Support support;
@@ -126,7 +131,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
     {
         return "Export an EDT configuration into 1C XML files. " //$NON-NLS-1$
             + "If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. " //$NON-NLS-1$
-            + "After export starts, cancellation only ends waiting; output files are not rolled back."; //$NON-NLS-1$
+            + McpConstants.EXPORT_CANCELLATION_GUIDANCE;
     }
 
     @Override
@@ -213,6 +218,12 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         {
             return ToolResult.error("Invalid outputPath '" + outputPathStr //$NON-NLS-1$
                 + "'. Pass a valid filesystem directory path.").toJson(); //$NON-NLS-1$
+        }
+        catch (UncheckedIOException e)
+        {
+            return ToolResult.error("Cannot resolve outputPath '" + outputPathStr //$NON-NLS-1$
+                + "'. Check its existing parent directories and permissions: " + PlatformFailures.describe(e)) //$NON-NLS-1$
+                .toJson();
         }
     }
 
@@ -408,10 +419,21 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 return;
             }
             // Rename whole directories so the destination never contains files from both exports.
-            support.publish(staging, outputPath, destination);
+            Path retired = support.publish(staging, outputPath, destination,
+                pending -> state.observeSettled(pending == null ? completed : completed + "\n\n> " //$NON-NLS-1$
+                    + String.format(Locale.ROOT, McpConstants.EXPORT_RETIRED_CLEANUP_PENDING, pending)));
             staging = null;
-
-            state.observeSettled(completed);
+            if (retired != null)
+            {
+                try
+                {
+                    state.retirementFinished(completed, retired, support.cleanRetired(retired));
+                }
+                catch (RuntimeException cleanupFailure)
+                {
+                    state.retirementFinished(completed, retired, false);
+                }
+            }
         }
         catch (Exception e)
         {
@@ -490,6 +512,15 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             }
         }
 
+        synchronized void retirementFinished(String completed, Path retired, boolean cleaned)
+        {
+            if (!revoked && settledResult != null)
+            {
+                settledResult = cleaned ? completed : completed + "\n\n> " + String.format(Locale.ROOT, //$NON-NLS-1$
+                    McpConstants.EXPORT_RETIRED_CLEANUP_WARNING, retired);
+            }
+        }
+
         synchronized String finish(Throwable cause)
         {
             revoked = true;
@@ -511,11 +542,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             }
             String detail = observed == null ? "" : ": " + PlatformFailures.describe(observed); //$NON-NLS-1$ //$NON-NLS-2$
             ToolResult result = ToolResult.errorWithUnknownMutationOutcome(
-                "Export completion is unobservable" + detail //$NON-NLS-1$
-                    + ". An export or publication call may still be running; output files are not rolled back. " //$NON-NLS-1$
-                    + "The project and destination remain reserved until the platform job ends. " //$NON-NLS-1$
-                    + "Wait for EDT to settle, inspect outputPath and the EDT Error Log before retrying " //$NON-NLS-1$
-                    + "export_configuration_to_xml into a fresh directory."); //$NON-NLS-1$
+                String.format(Locale.ROOT, McpConstants.EXPORT_COMPLETION_UNOBSERVABLE, detail));
             if (operationError != null)
             {
                 result.put("operationError", GsonProvider.fromJson(operationError, Map.class)); //$NON-NLS-1$
@@ -558,10 +585,22 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             Path parent = outputPath.getParent();
             Files.createDirectories(parent);
             prepared.run();
-            return Files.createTempDirectory(parent, ".edtmcp-export-"); //$NON-NLS-1$
+            while (true)
+            {
+                try
+                {
+                    // Normal directory creation applies the same umask/inherited ACL as outputPath would get.
+                    return Files.createDirectory(parent.resolve(".edtmcp-export-" + UUID.randomUUID())); //$NON-NLS-1$
+                }
+                catch (FileAlreadyExistsException collision)
+                {
+                    // Retry a name collision without touching another attempt's directory.
+                }
+            }
         }
 
-        void publish(Path staging, Path outputPath, BasicFileAttributes expected) throws IOException
+        Path publish(Path staging, Path outputPath, BasicFileAttributes expected, Consumer<Path> published)
+            throws IOException
         {
             BasicFileAttributes current = readDestination(outputPath);
             if (!sameDestination(expected, current))
@@ -581,9 +620,11 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                         + "'. Use a regular directory on the staging filesystem: " //$NON-NLS-1$
                         + PlatformFailures.describe(failure), failure);
                 }
-                return;
+                published.accept(null);
+                return null;
             }
 
+            preserveDestinationAccess(outputPath, staging);
             // A unique container gives the old directory an absent rename target on the same filesystem.
             Path retired = Files.createTempDirectory(outputPath.getParent(), ".edtmcp-export-old-"); //$NON-NLS-1$
             Path previous = retired.resolve("previous"); //$NON-NLS-1$
@@ -629,6 +670,8 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                         + "'; previous output was restored. Check permissions and retry: " //$NON-NLS-1$
                         + PlatformFailures.describe(failure), failure);
                 }
+                // Publication is observed before any auxiliary cleanup, cancellation or deadline check.
+                published.accept(retired);
             }
             finally
             {
@@ -638,12 +681,36 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                     Activator.logWarning("Cannot clean export retirement directory: " + retired); //$NON-NLS-1$
                 }
             }
-            if (!BinaryToXmlConverter.deleteQuietly(retired))
+            return retired;
+        }
+
+        boolean cleanRetired(Path retired)
+        {
+            return BinaryToXmlConverter.deleteQuietly(retired);
+        }
+
+        private static void preserveDestinationAccess(Path outputPath, Path staging) throws IOException
+        {
+            var owner = Files.getFileAttributeView(outputPath, FileOwnerAttributeView.class);
+            var stagedOwner = Files.getFileAttributeView(staging, FileOwnerAttributeView.class);
+            if (owner != null && stagedOwner != null && !owner.getOwner().equals(stagedOwner.getOwner()))
             {
-                throw new IOException("Export was published to '" + outputPath //$NON-NLS-1$
-                    + "', but previous-output cleanup is incomplete at '" + retired //$NON-NLS-1$
-                    + "'. Inspect the published export before removing that retired directory."); //$NON-NLS-1$
+                stagedOwner.setOwner(owner.getOwner());
             }
+            var posix = Files.getFileAttributeView(outputPath, PosixFileAttributeView.class);
+            var stagedPosix = Files.getFileAttributeView(staging, PosixFileAttributeView.class);
+            if (posix != null && stagedPosix != null)
+            {
+                var attributes = posix.readAttributes();
+                if (!attributes.group().equals(stagedPosix.readAttributes().group()))
+                {
+                    stagedPosix.setGroup(attributes.group());
+                }
+                stagedPosix.setPermissions(attributes.permissions());
+            }
+            var acl = Files.getFileAttributeView(outputPath, AclFileAttributeView.class);
+            var stagedAcl = Files.getFileAttributeView(staging, AclFileAttributeView.class);
+            if (acl != null && stagedAcl != null) { stagedAcl.setAcl(acl.getAcl()); }
         }
 
         private static boolean sameDestination(BasicFileAttributes expected, BasicFileAttributes current)

@@ -77,6 +77,9 @@ public class ExportConfigurationToXmlJobTest
             assertTrue(pending, pending.contains("status: running")); //$NON-NLS-1$
             assertTrue(pending, pending.contains("get_job_status")); //$NON-NLS-1$
             assertTrue(pending, pending.contains("not rolled back")); //$NON-NLS-1$
+            assertTrue(pending, pending.contains("unpublished staging is discarded")); //$NON-NLS-1$
+            assertTrue(pending, pending.contains("Owner deadline prevents new retry/publication")); //$NON-NLS-1$
+            assertFalse(pending, pending.contains("Export and its retry continue")); //$NON-NLS-1$
             String running = f.poll(id, "0"); //$NON-NLS-1$
             assertTrue(running, running.startsWith("# Background job: running")); //$NON-NLS-1$
             assertTrue(running, running.contains(ExportConfigurationToXmlTool.NAME));
@@ -368,6 +371,8 @@ public class ExportConfigurationToXmlJobTest
             {
                 String result = String.valueOf(f.done(id).getResult());
                 assertTrue(result, result.contains("\"mutationOutcomeUnknown\":true")); //$NON-NLS-1$
+                assertTrue(result, result.contains("once it returns, unpublished staging is discarded")); //$NON-NLS-1$
+                assertTrue(result, result.contains("Revoked work cannot begin retry or publication")); //$NON-NLS-1$
                 assertFalse(result, result.contains("Nothing ran")); //$NON-NLS-1$
                 assertFalse(Files.exists(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$
                 assertTrue("owner must return while the native call is held", //$NON-NLS-1$

@@ -2,6 +2,9 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -72,8 +75,40 @@ public final class BackgroundJobAdmission
     public Submission startProject(String projectName, Path outputPath, JobWork work)
     {
         List<Object> targets = outputPath == null ? List.of(new ProjectTarget(projectName))
-            : List.of(new ProjectTarget(projectName), new Destination(outputPath.toAbsolutePath().normalize()));
+            : List.of(new ProjectTarget(projectName), new Destination(realDestination(outputPath)));
         return startResources(targets, work);
+    }
+
+    /** Resolve aliases in the existing prefix without requiring the export directory to exist. */
+    private static Path realDestination(Path destination)
+    {
+        Path absolute = destination.toAbsolutePath().normalize();
+        Path prefix = absolute;
+        while (prefix != null)
+        {
+            try
+            {
+                return prefix.toRealPath().resolve(prefix.relativize(absolute)).normalize();
+            }
+            catch (NoSuchFileException absent)
+            {
+                prefix = prefix.getParent();
+            }
+            catch (IOException failure)
+            {
+                throw new UncheckedIOException(failure);
+            }
+        }
+        throw new UncheckedIOException(new NoSuchFileException(absolute.toString()));
+    }
+
+    private static boolean conflicts(Object requested, Object held)
+    {
+        if (requested instanceof Destination a && held instanceof Destination b)
+        {
+            return a.outputPath().startsWith(b.outputPath()) || b.outputPath().startsWith(a.outputPath());
+        }
+        return requested.equals(held);
     }
 
     private Submission startResources(List<Object> targets, JobWork work)
@@ -89,7 +124,7 @@ public final class BackgroundJobAdmission
                 {
                     entries.remove();
                 }
-                else if (targets.contains(entry.getKey()))
+                else if (targets.stream().anyMatch(target -> conflicts(target, entry.getKey())))
                 {
                     existing = job;
                 }
