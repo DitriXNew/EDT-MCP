@@ -485,6 +485,170 @@ public class ExportConfigurationToXmlStagingTest
         }
     }
 
+    @Test
+    public void exportNamedFoldersWithoutConfigurationXmlAreRefusedAndKeptByteIdentical() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            Files.createDirectories(f.output.resolve("Documents")); //$NON-NLS-1$
+            Files.writeString(f.output.resolve("Documents/taxes.pdf"), "personal"); //$NON-NLS-1$ //$NON-NLS-2$
+            Files.createDirectories(f.output.resolve("Reports")); //$NON-NLS-1$
+            Files.writeString(f.output.resolve("Reports/q1.txt"), "report"); //$NON-NLS-1$ //$NON-NLS-2$
+            Map<String, String> before = snapshot(f.output);
+            String result = f.done(f.call());
+            assertTrue(result, result.contains("no regular top-level Configuration.xml")); //$NON-NLS-1$
+            f.assertSettledRefusal(result);
+            assertEquals(before, snapshot(f.output));
+            assertEquals(0, f.moves.get());
+            assertFalse(Files.exists(f.staging));
+            f.assertOnlyOutput();
+        }
+    }
+
+    @Test
+    public void configurationXmlSymlinkIsRefused() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            Path outside = Files.createDirectories(f.parent.resolve("outside")); //$NON-NLS-1$
+            Path target = Files.writeString(outside.resolve("Configuration.xml"), "real"); //$NON-NLS-1$ //$NON-NLS-2$
+            Files.createDirectories(f.output.resolve("Documents")); //$NON-NLS-1$
+            assumeSymlinks(f.output.resolve("Configuration.xml"), target); //$NON-NLS-1$
+            String result = f.done(f.call());
+            assertTrue(result, result.contains("holds links")); //$NON-NLS-1$
+            assertTrue(result, result.contains("Configuration.xml")); //$NON-NLS-1$
+            f.assertSettledRefusal(result);
+            assertTrue(Files.isSymbolicLink(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$
+            assertEquals("real", Files.readString(target)); //$NON-NLS-1$
+            assertEquals(0, f.moves.get());
+            assertFalse(Files.exists(f.staging));
+        }
+    }
+
+    @Test
+    public void topLevelSymlinkEntryIsRefusedAndItsTargetUntouched() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.seedPrevious();
+            Path outside = Files.createDirectories(f.parent.resolve("outside")); //$NON-NLS-1$
+            Files.writeString(outside.resolve("keep.txt"), "outside"); //$NON-NLS-1$ //$NON-NLS-2$
+            assumeSymlinks(f.output.resolve("CommonModules"), outside); //$NON-NLS-1$
+            String result = f.done(f.call());
+            assertTrue(result, result.contains("holds links")); //$NON-NLS-1$
+            assertTrue(result, result.contains("CommonModules")); //$NON-NLS-1$
+            f.assertSettledRefusal(result);
+            f.assertPrevious(f.output);
+            assertTrue(Files.isSymbolicLink(f.output.resolve("CommonModules"))); //$NON-NLS-1$
+            assertEquals("outside", Files.readString(outside.resolve("keep.txt"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(0, f.moves.get());
+            assertFalse(Files.exists(f.staging));
+        }
+    }
+
+    @Test
+    public void foreignEntryAddedBeforeTheRenameIsRestoredAndRefused() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.seedPrevious();
+            Map<String, String> before = snapshot(f.output);
+            f.injectBeforeRename = true;
+            String result = f.done(f.call());
+            assertTrue(result, result.contains(McpConstants.EXPORT_DESTINATION_CHANGED_RESTORED));
+            assertTrue(result, result.contains("not part of a 1C XML export: README.md")); //$NON-NLS-1$
+            assertTrue(result, result.contains("'" + f.output + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+            f.assertSettledRefusal(result);
+            Map<String, String> after = snapshot(f.output);
+            assertEquals("late writer", Files.readString(f.output.resolve("README.md"))); //$NON-NLS-1$ //$NON-NLS-2$
+            after.remove("README.md"); //$NON-NLS-1$
+            assertEquals(before, after);
+            assertEquals(2, f.moves.get());
+            assertFalse(Files.exists(f.staging));
+            f.assertOnlyOutput();
+        }
+    }
+
+    @Test
+    public void retiredCleanupNeverDescendsIntoANestedLink() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.seedPrevious();
+            Path outside = Files.createDirectories(f.parent.resolve("outside")); //$NON-NLS-1$
+            Files.writeString(outside.resolve("keep.txt"), "outside"); //$NON-NLS-1$ //$NON-NLS-2$
+            assumeSymlinks(f.output.resolve("Documents/linked"), outside); //$NON-NLS-1$
+            String result = f.done(f.call());
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+            assertEquals("root", Files.readString(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("outside", Files.readString(outside.resolve("keep.txt"))); //$NON-NLS-1$ //$NON-NLS-2$
+            try (var children = Files.list(f.parent))
+            {
+                assertEquals(List.of("out", "outside"), //$NON-NLS-1$ //$NON-NLS-2$
+                    children.map(p -> p.getFileName().toString()).sorted().toList());
+            }
+        }
+    }
+
+    @Test
+    public void previousExportWithOsMetadataFilesIsReplaced() throws Exception
+    {
+        for (String junk : ExportConfigurationToXmlTool.OS_METADATA_NAMES)
+        {
+            try (Fixture f = new Fixture(30_000))
+            {
+                f.seedPrevious();
+                Files.writeString(f.output.resolve(junk), "os metadata"); //$NON-NLS-1$
+                String result = f.done(f.call());
+                assertTrue(junk + ": " + result, result.contains("status: success")); //$NON-NLS-1$ //$NON-NLS-2$
+                assertEquals("root", Files.readString(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+                assertFalse(Files.exists(f.output.resolve(junk)));
+                f.assertOnlyOutput();
+            }
+        }
+    }
+
+    @Test
+    public void folderWithOnlyOsMetadataCountsAsEmpty() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            Files.createDirectory(f.output);
+            Files.writeString(f.output.resolve(".DS_Store"), "finder"); //$NON-NLS-1$ //$NON-NLS-2$
+            String result = f.done(f.call());
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+            f.assertOnlyOutput();
+        }
+    }
+
+    @Test
+    public void osMetadataNameOtherThanAFileStaysForeign() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.seedPrevious();
+            Files.createDirectories(f.output.resolve(".DS_Store/inner")); //$NON-NLS-1$
+            String result = f.done(f.call());
+            assertTrue(result, result.contains("not part of a 1C XML export: .DS_Store")); //$NON-NLS-1$
+            f.assertSettledRefusal(result);
+            f.assertPrevious(f.output);
+            assertTrue(Files.isDirectory(f.output.resolve(".DS_Store/inner"))); //$NON-NLS-1$
+        }
+    }
+
+    /** Creates a symbolic link, or skips the test where the file system or account cannot. */
+    private static void assumeSymlinks(Path link, Path target) throws IOException
+    {
+        try
+        {
+            Files.createSymbolicLink(link, target);
+        }
+        catch (UnsupportedOperationException | FileSystemException unsupported)
+        {
+            org.junit.Assume.assumeNoException(unsupported);
+        }
+    }
+
     private static Map<String, String> snapshot(Path root) throws IOException
     {
         Map<String, String> files = new TreeMap<>();
@@ -570,6 +734,7 @@ public class ExportConfigurationToXmlStagingTest
         int rejectedMove;
         boolean rejectRollback;
         boolean recreateDestination;
+        boolean injectBeforeRename;
         boolean failCleanup;
         boolean throwCleanup;
         boolean holdCleanup;
@@ -645,6 +810,11 @@ public class ExportConfigurationToXmlStagingTest
                         {
                             throw new AtomicMoveNotSupportedException(source.toString(), destination.toString(),
                                 "atomic rename refused at step " + step); //$NON-NLS-1$
+                        }
+                        if (source.equals(output) && injectBeforeRename)
+                        {
+                            // An external writer between the entry listing and the rename.
+                            Files.writeString(output.resolve("README.md"), "late writer"); //$NON-NLS-1$ //$NON-NLS-2$
                         }
                         super.moveDirectory(source, destination);
                         if (source.equals(output) && recreateDestination)

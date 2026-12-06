@@ -356,6 +356,27 @@ public final class McpConstants
             + "Export replaces the whole directory, so it publishes only over an empty directory or a previous XML " //$NON-NLS-1$
             + "export. Use an empty or new directory."; //$NON-NLS-1$
 
+    /**
+     * The existing destination holds top-level links (symbolic links, junctions or other reparse points): a format of
+     * outputPath and the entries. Replacing it could reach content outside the directory, so it is never replaced.
+     */
+    public static final String EXPORT_LINKED_DESTINATION =
+        "outputPath '%s' holds links (symbolic links, junctions or reparse points): %s. " //$NON-NLS-1$
+            + "Export never replaces a directory with links in it. Use an empty or new directory."; //$NON-NLS-1$
+
+    /**
+     * The existing destination has export-like entries but no regular top-level Configuration.xml, so nothing proves it
+     * is a previous export: a format of outputPath.
+     */
+    public static final String EXPORT_NOT_PREVIOUS_EXPORT =
+        "outputPath '%s' is not empty and has no regular top-level Configuration.xml, so it is not a previous 1C XML " //$NON-NLS-1$
+            + "export. Export replaces the whole directory, so it publishes only over an empty directory or a " //$NON-NLS-1$
+            + "previous XML export. Use an empty or new directory."; //$NON-NLS-1$
+
+    /** Prefixes a destination refusal found after the old output was renamed aside and then restored. */
+    public static final String EXPORT_DESTINATION_CHANGED_RESTORED =
+        "outputPath changed while it was being replaced; previous output was restored. "; //$NON-NLS-1$
+
     /** Follows a publication failure whose filesystem state is fully known: nothing of the new export is visible. */
     public static final String EXPORT_NOT_PUBLISHED =
         "The new export was not published: staged files are discarded and outputPath keeps its previous content."; //$NON-NLS-1$

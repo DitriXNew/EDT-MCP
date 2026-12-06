@@ -107,10 +107,20 @@ public class ExportConfigurationToXmlTool implements IMcpTool
     /**
      * Top-level names a 1C XML export writes: the root files, the configuration's {@code Ext} folder and one folder
      * per top-level metadata type (the shared type catalogue's plural names, which are the dump's folder names). A
-     * populated destination is replaced only when every entry is one of these or is written by the new export, so a
-     * previous export may lose a type folder while foreign content (.git, README, CI files) is never deleted.
+     * populated destination is replaced only when it holds a regular Configuration.xml and every entry is one of these
+     * or is written by the new export, so a previous export may lose a type folder while foreign content (.git, README,
+     * CI files) is never deleted.
      */
     static final Set<String> EXPORT_ENTRY_NAMES = exportEntryNames();
+
+    /** The root file that proves a populated destination is a previous XML export. */
+    private static final String ROOT_FILE = "Configuration.xml"; //$NON-NLS-1$
+
+    /**
+     * Files the OS file managers drop into any folder they display (macOS Finder, Windows Explorer); replaceable at
+     * the top level of a previous export despite the hidden-entry rule.
+     */
+    static final List<String> OS_METADATA_NAMES = List.of(".DS_Store", "Thumbs.db", "desktop.ini"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     private static Set<String> exportEntryNames()
     {
@@ -690,7 +700,8 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 return null;
             }
 
-            requireOnlyExportEntries(outputPath, staging);
+            Set<String> staged = stagedNames(staging);
+            requireReplaceable(outputPath, outputPath, staged, ""); //$NON-NLS-1$
             try
             {
                 preserveDestinationAccess(outputPath, staging);
@@ -728,6 +739,8 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 oldRetained = true;
                 try
                 {
+                    // Only this code knows the retired path, so this re-check cannot race an external writer.
+                    requireReplaceable(previous, outputPath, staged, McpConstants.EXPORT_DESTINATION_CHANGED_RESTORED);
                     requireAbsent(outputPath);
                     moveDirectory(staging, outputPath);
                 }
@@ -750,6 +763,10 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                         recovery.addSuppressed(rollbackFailure);
                         throw recovery;
                     }
+                    if (failure instanceof PublicationRefusedException refused)
+                    {
+                        throw refused;
+                    }
                     throw new PublicationRefusedException("Cannot publish outputPath '" + outputPath //$NON-NLS-1$
                         + "'; previous output was restored. Check permissions and retry: " //$NON-NLS-1$
                         + PlatformFailures.describe(failure), failure);
@@ -770,45 +787,112 @@ public class ExportConfigurationToXmlTool implements IMcpTool
 
         boolean cleanRetired(Path retired)
         {
+            // Link-safe: links and junctions inside the old export are removed, never descended into.
             return BinaryToXmlConverter.deleteQuietly(retired);
         }
 
-        /**
-         * Refuses, before anything moves, a populated destination holding an entry the new export would not rewrite:
-         * a hidden entry, or a name that is neither staged now nor an XML export name.
-         */
-        private static void requireOnlyExportEntries(Path outputPath, Path staging) throws IOException
+        /** Whether the local file system ignores letter case (OS metadata names are then matched ignoring case). */
+        boolean foldsCase()
+        {
+            return !WorkspacePaths.projectFoldersAreCaseSensitive();
+        }
+
+        private static Set<String> stagedNames(Path staging) throws IOException
         {
             Set<String> staged = new LinkedHashSet<>();
+            try (Stream<Path> entries = Files.list(staging))
+            {
+                entries.forEach(entry -> staged.add(entry.getFileName().toString()));
+            }
+            catch (IOException | UncheckedIOException failure)
+            {
+                throw new PublicationRefusedException("Cannot list the staged export '" + staging //$NON-NLS-1$
+                    + "': " + PlatformFailures.describe(failure), failure); //$NON-NLS-1$
+            }
+            return staged;
+        }
+
+        private boolean osMetadata(String name)
+        {
+            for (String junk : OS_METADATA_NAMES)
+            {
+                if (junk.equals(name) || junk.equalsIgnoreCase(name) && foldsCase())
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * Refuses a populated directory that is not provably a previous export: any top-level link or reparse point
+         * (junction), a hidden entry or a name that is neither staged now nor an XML export name, or no regular
+         * top-level Configuration.xml. OS metadata files (.DS_Store, Thumbs.db, desktop.ini) are replaceable. Runs on
+         * outputPath before anything moves and again on the renamed-aside copy; {@code shown} names outputPath.
+         */
+        private void requireReplaceable(Path listed, Path shown, Set<String> staged, String prefix) throws IOException
+        {
+            List<String> links = new ArrayList<>();
             List<String> foreign = new ArrayList<>();
+            boolean populated = false;
+            boolean root = false;
             try
             {
-                try (Stream<Path> entries = Files.list(staging))
+                List<Path> entries;
+                try (Stream<Path> listing = Files.list(listed))
                 {
-                    entries.forEach(entry -> staged.add(entry.getFileName().toString()));
+                    entries = listing.sorted().toList();
                 }
-                try (Stream<Path> entries = Files.list(outputPath))
+                for (Path entry : entries)
                 {
-                    entries.map(entry -> entry.getFileName().toString()).sorted().forEach(name -> {
-                        if (name.startsWith(".") || !staged.contains(name) && !EXPORT_ENTRY_NAMES.contains(name)) //$NON-NLS-1$
-                        {
-                            foreign.add(name);
-                        }
-                    });
+                    String name = entry.getFileName().toString();
+                    BasicFileAttributes attributes =
+                        Files.readAttributes(entry, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                    if (attributes.isSymbolicLink() || attributes.isOther())
+                    {
+                        links.add(name);
+                    }
+                    else if (attributes.isRegularFile() && osMetadata(name))
+                    {
+                        continue;
+                    }
+                    else if (name.startsWith(".") || !staged.contains(name) && !EXPORT_ENTRY_NAMES.contains(name)) //$NON-NLS-1$
+                    {
+                        foreign.add(name);
+                    }
+                    else if (name.equals(ROOT_FILE) && attributes.isRegularFile())
+                    {
+                        root = true;
+                    }
+                    populated = true;
                 }
             }
             catch (IOException | UncheckedIOException failure)
             {
-                throw new PublicationRefusedException("Cannot list outputPath '" + outputPath //$NON-NLS-1$
+                throw new PublicationRefusedException(prefix + "Cannot list outputPath '" + shown //$NON-NLS-1$
                     + "' before replacing it: " + PlatformFailures.describe(failure), failure); //$NON-NLS-1$
+            }
+            if (!links.isEmpty())
+            {
+                throw new PublicationRefusedException(prefix + String.format(Locale.ROOT,
+                    McpConstants.EXPORT_LINKED_DESTINATION, shown, shownNames(links)), null);
             }
             if (!foreign.isEmpty())
             {
-                List<String> shown = foreign.size() > 10 ? foreign.subList(0, 10) : foreign;
-                String names = String.join(", ", shown) + (foreign.size() > 10 ? ", ..." : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                throw new PublicationRefusedException(String.format(Locale.ROOT,
-                    McpConstants.EXPORT_FOREIGN_DESTINATION, outputPath, names), null);
+                throw new PublicationRefusedException(prefix + String.format(Locale.ROOT,
+                    McpConstants.EXPORT_FOREIGN_DESTINATION, shown, shownNames(foreign)), null);
             }
+            if (populated && !root)
+            {
+                throw new PublicationRefusedException(prefix + String.format(Locale.ROOT,
+                    McpConstants.EXPORT_NOT_PREVIOUS_EXPORT, shown), null);
+            }
+        }
+
+        private static String shownNames(List<String> names)
+        {
+            List<String> shown = names.size() > 10 ? names.subList(0, 10) : names;
+            return String.join(", ", shown) + (names.size() > 10 ? ", ..." : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
 
         /** Copies the destination's access to staging; a copy the filesystem does not permit is skipped. */

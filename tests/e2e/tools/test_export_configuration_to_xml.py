@@ -556,7 +556,7 @@ def test_invalid_wait_seconds_refuses_before_writing():
 @e2e_test(tool="export_configuration_to_xml", kind="action")
 def test_populated_destination_is_completely_replaced():
     """A fresh dump replaces a pure previous export (root plus a metadata-type folder the new dump does not
-    write), with no obsolete files from the previous export."""
+    write, plus a Finder .DS_Store), with no obsolete files from the previous export."""
     import xml.etree.ElementTree as ET
     parent = tempfile.mkdtemp(prefix="edt_export_populated_e2e_")
     out_dir = os.path.join(parent, "out")
@@ -568,6 +568,9 @@ def test_populated_destination_is_completely_replaced():
         os.mkdir(os.path.join(out_dir, "Bots"))
         with open(os.path.join(out_dir, "Bots", "OldBot.xml"), "wb") as fh:
             fh.write(b"old child")
+        # OS file-manager metadata is replaceable despite the hidden-entry rule.
+        with open(os.path.join(out_dir, ".DS_Store"), "wb") as fh:
+            fh.write(b"finder metadata")
         r = export_call({"projectName": PROJECT, "outputPath": out_dir})
         assert_ok(r, "replace a populated export destination")
         assert_contains(r.text, "status: success", "terminal export success")
@@ -579,6 +582,7 @@ def test_populated_destination_is_completely_replaced():
             root = ET.parse(path).getroot()
             assert any(node.tag.rsplit("}", 1)[-1] == element for node in root.iter()), relative
         assert not os.path.exists(os.path.join(out_dir, "Bots")), "old children must not survive"
+        assert not os.path.exists(os.path.join(out_dir, ".DS_Store")), "OS metadata of the old export is replaced"
         assert os.listdir(parent) == ["out"], "publication must clean staging and the retired export"
         assert_no_diff("replacing an external dump must not modify the source fixture")
     finally:
@@ -631,6 +635,41 @@ def test_foreign_destination_content_refuses_publication_and_stays_intact():
         assert "mutationOutcomeUnknown" not in r.text, "a refusal with known state must be settled: " + r.text
         assert_error_quality(error, names=[out_dir], suggests=["empty or new directory"],
                              ctx="foreign-content refusal names the path and the fix")
+        assert _tree_snapshot(out_dir) == before, "the destination must stay byte-identical"
+        assert os.listdir(parent) == ["out"], "refusal must discard staging and leave no retired directory"
+        assert_no_diff("a refused export must not modify the source fixture")
+    finally:
+        if export_output_settled(out_dir):
+            shutil.rmtree(parent, ignore_errors=True)
+
+
+@e2e_test(tool="export_configuration_to_xml", kind="action")
+def test_export_named_folders_without_root_refuse_publication_and_stay_intact():
+    """Folders that merely carry 1C type names (Documents/, Reports/) without a regular top-level
+    Configuration.xml are not a previous export: the export is refused and the content stays byte-identical."""
+    parent = tempfile.mkdtemp(prefix="edt_export_noroot_e2e_")
+    out_dir = os.path.join(parent, "out")
+    os.mkdir(out_dir)
+    try:
+        for folder, name, data in [("Documents", "taxes.txt", b"personal"), ("Reports", "q1.txt", b"report")]:
+            os.mkdir(os.path.join(out_dir, folder))
+            with open(os.path.join(out_dir, folder, name), "wb") as fh:
+                fh.write(data)
+        before = _tree_snapshot(out_dir)
+        for attempt in range(3):
+            r = export_call({"projectName": PROJECT, "outputPath": out_dir})
+            error = assert_error(r, "export over export-named folders without Configuration.xml")
+            if _API_ABSENT_MARKER in error:
+                assert_error_quality(error, names=["IExportConfigurationFilesApi"],
+                                     ctx="API-absent sentinel")
+                return
+            if not _is_transient_teardown_race(error) or attempt == 2:
+                break
+            time.sleep(3)
+        assert_contains(error, "no regular top-level Configuration.xml", "not-a-previous-export refusal")
+        assert "mutationOutcomeUnknown" not in r.text, "a refusal with known state must be settled: " + r.text
+        assert_error_quality(error, names=[out_dir], suggests=["empty or new directory"],
+                             ctx="not-a-previous-export refusal names the path and the fix")
         assert _tree_snapshot(out_dir) == before, "the destination must stay byte-identical"
         assert os.listdir(parent) == ["out"], "refusal must discard staging and leave no retired directory"
         assert_no_diff("a refused export must not modify the source fixture")
