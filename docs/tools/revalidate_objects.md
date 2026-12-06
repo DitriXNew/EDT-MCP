@@ -31,7 +31,7 @@ more targeted alternative to `clean_project` when you just want fresh validation
 ## What you get
 If unfinished within `waitSeconds`, returns Markdown with `jobId` and `status: running`. Poll `get_job_status` with
 that id until terminal, then inspect its nested Result: `done` can contain a domain error. A duplicate request for
-the same project is refused with the existing jobId, including across full/targeted modes.
+the same project is refused with the existing jobId, including across full/targeted modes and XML export.
 
 When finished within the wait, the original terminal Markdown is returned inline. Success contains a YAML
 front-matter summary (tool, status, project, mode `full`/`objects`, counts) and, for object mode, sections listing
@@ -45,10 +45,11 @@ which FQNs were **Validated**, **Not found**, and **Skipped (no persistent id)**
 - The owner budget is 30 minutes including queue time (`edt.mcp.revalidation.timeoutMs` overrides it).
   All post-commit platform work has a bounded wait plus a deadline-aware monitor. Expiry releases the owner;
   a blocked platform call may outlive it. `mutationOutcomeUnknown` retains only observed stages and any earlier
-  `operationError`. Wait for EDT to settle before retrying.
+  `operationError`. The project stays reserved until the owner and platform job actually end, excluding
+  XML export during late platform work. Wait for EDT to settle before retrying.
 - `cancel_job` can prevent EDT handoff (including queued work). Once the project is resolved, it returns
   `alreadyCommitted`: shared EDT validation cannot be safely recalled, so the owner holds the project until
-  completion or its budget expires. Revalidation does not edit the model; cancellation never cancels workspace job
+  the platform job actually ends, including after its owner budget expires. Revalidation does not edit the model; cancellation never cancels workspace job
   families.
 - After terminal success, read the results with `get_problem_summary` (counts) or `get_project_errors` (per-marker
   detail). To recover from a genuinely stuck/stale state, use `clean_project` instead (it discards unsaved
