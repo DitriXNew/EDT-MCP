@@ -65,6 +65,8 @@ Fixture inventory used (TestConfiguration, English Names): the project itself
 NON-project name to prove the "Project not found" branch echoes the bad value.
 """
 
+import re
+
 from harness import (
     E2EAssertion,
     call,
@@ -76,6 +78,19 @@ from harness import (
     e2e_test,
     PROJECT,
 )
+
+
+def _is_unavailable_sentinel(r):
+    """The server's own sentinel ("LanguageTool I...Api is not available. Install ..."), not a
+    relayed LanguageTool error that happens to contain the phrase."""
+    return r.is_error and r.error_text().startswith("LanguageTool ") and "is not available" in r.error_text()
+
+
+def _languagetool_installed():
+    """get_translation_project_info, another LanguageTool API, answers with its info document. Any other
+    answer (the sentinel, a missing project, a transport error) counts as not installed: fail closed."""
+    info = call("get_translation_project_info", {"projectName": PROJECT})
+    return not info.is_error and "tool: get_translation_project_info" in info.text
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -102,9 +117,7 @@ def test_translate_succeeds_or_reports_languagetool_unavailable():
         "projectName": PROJECT,
         "targetLanguages": ["en"],
     })
-    # The server's own sentinel ("LanguageTool I...Api is not available. Install ..."), not a
-    # relayed LanguageTool error that happens to contain the phrase.
-    if r.is_error and r.error_text().startswith("LanguageTool ") and "is not available" in r.error_text():
+    if _is_unavailable_sentinel(r):
         # LanguageTool absent: the sentinel must name LanguageTool and tell the
         # user how to fix it (install). A blank/generic error fails this branch.
         err = r.error_text()
@@ -115,17 +128,28 @@ def test_translate_succeeds_or_reports_languagetool_unavailable():
         # not set up for translation: "Project ... is not translatable", "None of specified
         # languages found in the project: ..."; the wording differs between LanguageTool
         # versions). The relayed refusal must still say which action failed. Not every LanguageTool
-        # refusal names the project ("Nothing to process" does not), so only the action is required.
-        # "<action> failed: " is produced only when the call reached LanguageTool's code and it threw,
-        # so the text must START with it. A LanguageTool failure relayed the same way also passes here:
-        # the answer is the same, and what tells them apart is the log level, which _edt_log_ratchet
-        # checks at the end of a full e2e run.
+        # refusal names the project ("Nothing to process" does not), so the project is checked only
+        # where the refusal names one. "<action> failed: " is produced only when the call reached
+        # LanguageTool's code and it threw, so the text must START with it, and LanguageTool must be
+        # installed. A LanguageTool failure relayed the same way also passes here: the answer is the
+        # same, and what tells them apart is the log level, which _edt_log_ratchet checks at the end
+        # of a full e2e run. So does a wrong language: LanguageTool refuses this fixture whatever
+        # language is passed.
         err = r.error_text()
         if not err.startswith("Translate configuration failed: "):
             raise E2EAssertion("a LanguageTool refusal must be relayed as 'Translate configuration failed: <reason>', got: %r"
                                % err[:300])
         if "ISynchronizeProjectApi is not available" in err:
             raise E2EAssertion("the not-available sentinel must be returned as is, not wrapped: %r" % err[:300])
+        # Without LanguageTool (CI) only the sentinel is right; an action-prefixed error there is a regression.
+        if not _languagetool_installed():
+            raise E2EAssertion("get_translation_project_info does not answer with its info, so LanguageTool is "
+                               "not usable here and this call must return the not-available sentinel, got: %r"
+                               % err[:300])
+        # The forms LanguageTool names a project in: 'Project "X" ...', '... in the project: X'.
+        named = [a or b for a, b in re.findall(r'[Pp]roject "([^"]+)"|project: ([^\s.,;]+)', err)]
+        if any(n != PROJECT for n in named):
+            raise E2EAssertion("the refusal names another project than %s: %r" % (PROJECT, err[:300]))
         assert_error_quality(err, names=["Translate configuration failed"], suggests=[],
                              ctx="LanguageTool refusal is relayed with the failed action")
     else:
