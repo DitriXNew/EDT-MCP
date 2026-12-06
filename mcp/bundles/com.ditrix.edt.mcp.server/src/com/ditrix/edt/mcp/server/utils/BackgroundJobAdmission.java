@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 DitriX
+package com.ditrix.edt.mcp.server.utils;
+
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.NullProgressMonitor;
+
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobWork;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
+
+/** Atomic resource admission, retained until the owner and its platform jobs have actually ended. */
+public final class BackgroundJobAdmission
+{
+    private static final Map<String, BackgroundJobAdmission> SHARED = new HashMap<>();
+    private static final Map<BackgroundJobs, Map<Object, String>> RESOURCES = new WeakHashMap<>();
+    private final BackgroundJobs jobs;
+    private final String owningTool;
+    private final String acceptedMessage;
+    private final long timeoutMs;
+    private final TimeoutMessages messages;
+    private final Map<Object, String> running;
+
+    public BackgroundJobAdmission(BackgroundJobs jobs, String owningTool, String acceptedMessage)
+    {
+        this(jobs, owningTool, acceptedMessage, Long.MAX_VALUE, null);
+    }
+
+    /** The owner supplies its total budget and recovery text; queue time counts against this budget. */
+    public BackgroundJobAdmission(BackgroundJobs jobs, String owningTool, String acceptedMessage,
+        long timeoutMs, TimeoutMessages messages)
+    {
+        this.jobs = jobs;
+        synchronized (RESOURCES)
+        {
+            running = RESOURCES.computeIfAbsent(jobs, key -> new HashMap<>());
+        }
+        this.owningTool = owningTool;
+        this.acceptedMessage = acceptedMessage;
+        this.timeoutMs = timeoutMs;
+        this.messages = messages;
+    }
+
+    public static synchronized BackgroundJobAdmission shared(String owningTool, String acceptedMessage,
+        long timeoutMs, TimeoutMessages messages)
+    {
+        BackgroundJobs registry = BackgroundJobs.shared();
+        BackgroundJobAdmission admission = SHARED.get(owningTool);
+        if (admission == null || admission.jobs != registry)
+        {
+            admission = new BackgroundJobAdmission(registry, owningTool, acceptedMessage, timeoutMs, messages);
+            SHARED.put(owningTool, admission);
+        }
+        return admission;
+    }
+
+    /** Tool-local keys retain the existing admission contract for other users of this helper. */
+    public Submission start(Object target, JobWork work)
+    {
+        return startResources(List.of(new ToolTarget(owningTool, target)), work);
+    }
+
+    /** Project exclusion is shared across tools; destination exclusion is independent of project. */
+    public Submission startProject(String projectName, Path outputPath, JobWork work)
+    {
+        List<Object> targets = outputPath == null ? List.of(new ProjectTarget(projectName))
+            : List.of(new ProjectTarget(projectName), new Destination(outputPath.toAbsolutePath().normalize()));
+        return startResources(targets, work);
+    }
+
+    private Submission startResources(List<Object> targets, JobWork work)
+    {
+        synchronized (running)
+        {
+            JobSnapshot existing = null;
+            for (Iterator<Map.Entry<Object, String>> entries = running.entrySet().iterator(); entries.hasNext();)
+            {
+                Map.Entry<Object, String> entry = entries.next();
+                JobSnapshot job = jobs.get(entry.getValue());
+                if (job == null || (!job.isClaimed() && !job.isSlotHeld()))
+                {
+                    entries.remove();
+                }
+                else if (targets.contains(entry.getKey()))
+                {
+                    existing = job;
+                }
+            }
+            if (existing != null)
+            {
+                return new Submission(existing, false);
+            }
+            JobSnapshot started = jobs.startWithTimeoutMessages(owningTool, timeoutMs, acceptedMessage, messages, work);
+            for (Object target : targets)
+            {
+                running.put(target, started.getId());
+            }
+            return new Submission(started, true);
+        }
+    }
+
+    private record ToolTarget(String tool, Object target) { }
+    private record ProjectTarget(String projectName) { }
+    private record Destination(Path outputPath) { }
+
+    public JobSnapshot await(String jobId, int waitSeconds)
+    {
+        return BackgroundJobPolling.await(jobs, jobId, waitSeconds);
+    }
+
+    /** Cooperative cancellation follows the total owner budget, including time spent queued. */
+    public static IProgressMonitor deadlineMonitor(ProgressReporter progress)
+    {
+        return new NullProgressMonitor()
+        {
+            @Override
+            public boolean isCanceled()
+            {
+                if (progress.remainingMillis() <= 0 || Thread.currentThread().isInterrupted())
+                {
+                    setCanceled(true);
+                }
+                return super.isCanceled();
+            }
+        };
+    }
+
+    public record Submission(JobSnapshot job, boolean admitted) { }
+}

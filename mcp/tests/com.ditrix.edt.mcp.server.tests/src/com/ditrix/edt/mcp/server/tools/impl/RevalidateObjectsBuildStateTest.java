@@ -165,7 +165,7 @@ public class RevalidateObjectsBuildStateTest
 
         @Override
         BoundedJob.Result runBounded(String name, long timeoutMs, BoundedJob.IBoundedWork work,
-            Runnable beforeCancellation)
+            Runnable beforeCancellation, Runnable completion)
         {
             if (exit != Exit.NO_ENTRY)
             {

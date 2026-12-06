@@ -558,6 +558,13 @@ public final class BoundedJob
         return run(jobName, timeoutMs, work, null, McpJobs::schedule, beforeCancellation);
     }
 
+    /** Bounded waiting and terminal completion have separate lifetimes. */
+    public static Result runWithCancellation(String jobName, long timeoutMs, IBoundedWork work,
+        Runnable beforeCancellation, Runnable completion)
+    {
+        return run(jobName, timeoutMs, work, completion, McpJobs::schedule, beforeCancellation);
+    }
+
     private static Result run(String jobName, long timeoutMs, IBoundedWork work, Runnable completion,
             IJobScheduler scheduler, Runnable beforeCancellation)
     {

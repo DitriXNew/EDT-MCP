@@ -511,9 +511,13 @@ public class ProjectRevalidationJobsTest
                 });
                 String id = first.job().getId();
                 Future<?> worker = worker(jobs, id);
-                Field projects = ProjectRevalidationJobs.class.getDeclaredField("running"); //$NON-NLS-1$
+                Field delegate = ProjectRevalidationJobs.class.getDeclaredField("admission"); //$NON-NLS-1$
+                delegate.setAccessible(true);
+                Field projects = BackgroundJobAdmission.class.getDeclaredField("running"); //$NON-NLS-1$
                 projects.setAccessible(true);
-                projects.set(admission, new AdmissionReadBarrier(id, inspected, returnAdmission));
+                Object projectKey = ((Map<?, ?>)projects.get(delegate.get(admission))).keySet().iterator().next();
+                projects.set(delegate.get(admission),
+                    new AdmissionReadBarrier(projectKey, id, inspected, returnAdmission));
                 FutureTask<Submission> duplicate = new FutureTask<>(() -> admission.start("Test", progress -> { //$NON-NLS-1$
                     duplicateRan.set(true);
                     return "must not run"; //$NON-NLS-1$
@@ -712,16 +716,16 @@ public class ProjectRevalidationJobsTest
     }
 
     /** Pauses after the claim read in both the old two-lookup and the single-pass implementations. */
-    private static final class AdmissionReadBarrier extends HashMap<String, String>
+    private static final class AdmissionReadBarrier extends HashMap<Object, String>
     {
         private static final long serialVersionUID = 1L;
         private final CountDownLatch inspected;
         private final CountDownLatch returnAdmission;
         private final AtomicBoolean armed = new AtomicBoolean(true);
 
-        AdmissionReadBarrier(String id, CountDownLatch inspected, CountDownLatch returnAdmission)
+        AdmissionReadBarrier(Object key, String id, CountDownLatch inspected, CountDownLatch returnAdmission)
         {
-            put("Test", id); //$NON-NLS-1$
+            put(key, id);
             this.inspected = inspected;
             this.returnAdmission = returnAdmission;
         }
@@ -734,18 +738,18 @@ public class ProjectRevalidationJobsTest
         }
 
         @Override
-        public Set<Map.Entry<String, String>> entrySet()
+        public Set<Map.Entry<Object, String>> entrySet()
         {
-            Set<Map.Entry<String, String>> entries = super.entrySet();
+            Set<Map.Entry<Object, String>> entries = super.entrySet();
             return new AbstractSet<>()
             {
                 @Override
                 public int size() { return entries.size(); }
 
                 @Override
-                public Iterator<Map.Entry<String, String>> iterator()
+                public Iterator<Map.Entry<Object, String>> iterator()
                 {
-                    Iterator<Map.Entry<String, String>> iterator = entries.iterator();
+                    Iterator<Map.Entry<Object, String>> iterator = entries.iterator();
                     return new Iterator<>()
                     {
                         @Override
@@ -757,7 +761,7 @@ public class ProjectRevalidationJobsTest
                         }
 
                         @Override
-                        public Map.Entry<String, String> next() { return iterator.next(); }
+                        public Map.Entry<Object, String> next() { return iterator.next(); }
 
                         @Override
                         public void remove() { iterator.remove(); }

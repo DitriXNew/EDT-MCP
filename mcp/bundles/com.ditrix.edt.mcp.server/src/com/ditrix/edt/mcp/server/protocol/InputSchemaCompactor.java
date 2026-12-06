@@ -144,6 +144,8 @@ public final class InputSchemaCompactor
         keep.put("search_in_code", asSet("includeTextTemplates")); //$NON-NLS-1$ //$NON-NLS-2$
         // This opt-in is conditionally required; a bare optional boolean cannot express that.
         keep.put("delete_project", asSet("deleteExternalContent")); //$NON-NLS-1$ //$NON-NLS-2$
+        // Successful XML publication replaces the whole destination, including obsolete files.
+        keep.put("export_configuration_to_xml", asSet("outputPath")); //$NON-NLS-1$ //$NON-NLS-2$
         // Mode-specific requirements, selection semantics and defaults are not structural in these schemas.
         keep.put("get_profiling_results", asSet("mode", "measurementId", "top", "minFrequency", "limit", "offset",
             "baseId", "comparedId", "responseFormat", "applicationId"));

@@ -30,8 +30,8 @@ WHAT THE TOOL DOES (from ExportConfigurationToXmlTool.java):
       - normalized to an absolute path (Paths.get(..).toAbsolutePath().normalize())
       - if it EXISTS but is NOT a directory (a plain file) =>
             "outputPath exists but is not a directory: <abs>"
-      - otherwise Files.createDirectories(outputPath) (a missing dir is created;
-        that is NOT an error)
+      - each attempt writes to fresh sibling staging; whole-directory renames publish
+        success, replacing existing contents without mixing attempts
       - export writes to ANY absolute path; a path outside the workspace is flagged
         (outsideWorkspace: true) but NOT rejected.
 
@@ -72,6 +72,7 @@ import tempfile
 import time
 
 from harness import (
+    export_call, export_output_settled,
     call,
     assert_ok,
     assert_error,
@@ -156,12 +157,12 @@ def test_export_to_temp_dir_succeeds_or_clear_api_sentinel():
         # those orchestrator-teardown signatures (see _is_transient_teardown_race); the
         # API-absent sentinel and every real error fall straight through to the asserts.
         args = {"projectName": PROJECT, "outputPath": out_dir}
-        r = call("export_configuration_to_xml", args)
+        r = export_call(args)
         for _ in range(8):
             if not r.is_error or not _is_transient_teardown_race(r.error_text()):
                 break
             time.sleep(3)
-            r = call("export_configuration_to_xml", args)
+            r = export_call(args)
         if r.is_error:
             # CLI export API not installed in this EDT — the documented env branch.
             err = r.error_text()
@@ -198,7 +199,7 @@ def test_export_to_temp_dir_succeeds_or_clear_api_sentinel():
             old_time_ns = 1_700_000_000_000_000_000
             os.utime(root_xml, ns=(old_time_ns, old_time_ns))
             before = os.stat(root_xml)
-            repeated = call("export_configuration_to_xml", args)
+            repeated = export_call(args)
             assert_ok(repeated, "re-export must rewrite a pre-existing root")
             assert os.stat(root_xml).st_mtime_ns > before.st_mtime_ns, \
                 "success must reflect this export's write, not the pre-existing root"
@@ -208,7 +209,8 @@ def test_export_to_temp_dir_succeeds_or_clear_api_sentinel():
     finally:
         # The temp dir is outside the repo; removing it has no effect on the git
         # fixture. Cleanup keeps the OS temp area tidy across the serial run.
-        shutil.rmtree(out_dir, ignore_errors=True)
+        if export_output_settled(out_dir):
+            shutil.rmtree(out_dir, ignore_errors=True)
 
 
 @e2e_test(tool="export_configuration_to_xml", kind="action")
@@ -233,7 +235,7 @@ def test_export_right_after_clean_project_writes_a_root():
     out_dir = tempfile.mkdtemp(prefix="edt_export_e2e_clean_")
     try:
         # No settle between the clean and the export: the immediate call IS the scenario.
-        r = call("export_configuration_to_xml", {"projectName": PROJECT, "outputPath": out_dir})
+        r = export_call({"projectName": PROJECT, "outputPath": out_dir})
         if r.is_error:
             err = r.error_text()
             if "attempted twice" in err:
@@ -260,7 +262,8 @@ def test_export_right_after_clean_project_writes_a_root():
                 "the dump must contain the fixture catalog's own file (Catalogs/Catalog.xml)"
         assert_no_diff("export writes to an external dir, never into TestConfiguration")
     finally:
-        shutil.rmtree(out_dir, ignore_errors=True)
+        if export_output_settled(out_dir):
+            shutil.rmtree(out_dir, ignore_errors=True)
     settle_or_fail("leaving the project ready for the next test")
 
 
@@ -274,7 +277,7 @@ def test_missing_project_name_errors_clearly():
     guard — not the outputPath guard, and not an export attempt."""
     out_dir = tempfile.mkdtemp(prefix="edt_export_e2e_")
     try:
-        r = call("export_configuration_to_xml", {
+        r = export_call({
             "outputPath": out_dir,
         })
         e = assert_error(r, "missing projectName")
@@ -290,7 +293,8 @@ def test_missing_project_name_errors_clearly():
             "a rejected (missing-arg) call must not export anything"
         assert_no_diff("a rejected call must not touch the project on disk")
     finally:
-        shutil.rmtree(out_dir, ignore_errors=True)
+        if export_output_settled(out_dir):
+            shutil.rmtree(out_dir, ignore_errors=True)
 
 
 @e2e_test(tool="export_configuration_to_xml", kind="action")
@@ -298,7 +302,7 @@ def test_missing_output_path_errors_clearly():
     """Missing required outputPath (projectName present, so the FIRST guard passes
     and the outputPath guard fires). Confirms outputPath is genuinely required and
     that a present projectName does not let the call slip through."""
-    r = call("export_configuration_to_xml", {
+    r = export_call({
         "projectName": PROJECT,
     })
     e = assert_error(r, "missing outputPath")
@@ -324,7 +328,7 @@ def test_output_path_is_a_file_errors_clearly():
     fd, file_path = tempfile.mkstemp(prefix="edt_export_e2e_notdir_", suffix=".txt")
     os.close(fd)
     try:
-        r = call("export_configuration_to_xml", {
+        r = export_call({
             "projectName": PROJECT,
             "outputPath": file_path,
         })
@@ -357,7 +361,7 @@ def test_nonexistent_project_is_named_before_cli_api():
     parent = tempfile.mkdtemp(prefix="edt_export_e2e_")
     out_dir = os.path.join(parent, "out")
     try:
-        r = call("export_configuration_to_xml", {
+        r = export_call({
             "projectName": bad,
             "outputPath": out_dir,
         })
@@ -379,7 +383,7 @@ def test_blank_project_name_rejected_by_required_guard():
     some default/blank project (which would be a silent-success bug)."""
     out_dir = tempfile.mkdtemp(prefix="edt_export_e2e_")
     try:
-        r = call("export_configuration_to_xml", {
+        r = export_call({
             "projectName": "",
             "outputPath": out_dir,
         })
@@ -393,7 +397,8 @@ def test_blank_project_name_rejected_by_required_guard():
             "a blank projectName must not export anything"
         assert_no_diff("a rejected call must not touch the project on disk")
     finally:
-        shutil.rmtree(out_dir, ignore_errors=True)
+        if export_output_settled(out_dir):
+            shutil.rmtree(out_dir, ignore_errors=True)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -433,12 +438,12 @@ def test_designer_xml_carries_form_command_action_and_bar_button():
     out_dir = tempfile.mkdtemp(prefix="edt_export_e2e_form_")
     try:
         args = {"projectName": PROJECT, "outputPath": out_dir}
-        r = call("export_configuration_to_xml", args)
+        r = export_call(args)
         for _ in range(8):
             if not r.is_error or not _is_transient_teardown_race(r.error_text()):
                 break
             time.sleep(3)
-            r = call("export_configuration_to_xml", args)
+            r = export_call(args)
         if r.is_error:
             assert_contains(r.error_text(), _API_ABSENT_MARKER,
                             "an error here must be the not-installed API sentinel")
@@ -482,4 +487,98 @@ def test_designer_xml_carries_form_command_action_and_bar_button():
         # diff is the seeded content; kind=write-metadata resets it). The export-to-external-dir
         # non-mutation contract is covered by the read-only export tests above.
     finally:
-        shutil.rmtree(out_dir, ignore_errors=True)
+        if export_output_settled(out_dir):
+            shutil.rmtree(out_dir, ignore_errors=True)
+
+
+@e2e_test(tool="export_configuration_to_xml", kind="action")
+def test_zero_wait_export_job_round_trip_writes_root_and_catalog():
+    """Require pending -> get_job_status -> done, with immediate structural XML read-back."""
+    from harness import follow_pending, E2ECallTimeout
+    import xml.etree.ElementTree as ET
+    for attempt in range(1, 6):
+        out_dir = tempfile.mkdtemp(prefix="edt_export_job_e2e_")
+        settled = False
+        try:
+            initial = call("export_configuration_to_xml", {
+                "projectName": PROJECT, "outputPath": out_dir, "waitSeconds": 0,
+            })
+            terminal = follow_pending(initial, "zero-wait export round-trip")
+            settled = '"mutationOutcomeUnknown":true' not in terminal.text.replace(" ", "")
+            if not settled:
+                raise E2ECallTimeout("Export completion is unknown; preserve outputPath: " + terminal.text)
+            assert_ok(terminal, "fixture export must complete, not an API-absent sentinel")
+            assert_contains(terminal.text, "status: success", "terminal domain success")
+            assert_contains(terminal.text, "project: " + PROJECT, "terminal project identity")
+            assert_contains(terminal.text, "outputPath: " + out_dir, "terminal destination")
+            # No MCP call between terminal result and these structural byte checks.
+            for relative, element in [("Configuration.xml", "Configuration"),
+                                      ("Catalogs/Catalog.xml", "Catalog")]:
+                path = os.path.join(out_dir, relative)
+                assert os.path.isfile(path), "terminal export must write " + relative
+                root = ET.parse(path).getroot()
+                assert any(node.tag.rsplit("}", 1)[-1] == element for node in root.iter()), relative
+            pending = "\nstatus: running\n" in initial.text and "\njobId: " in initial.text
+            print("export round-trip attempt=%d/5 observed=%s" % (
+                attempt, "pending -> get_job_status -> done" if pending else "inline (retry required)"))
+            assert_no_diff("export must not modify the source fixture")
+            if pending:
+                assert_contains(initial.text, "get_job_status", "polling hint")
+                assert_contains(initial.text, "export_configuration_to_xml", "owner")
+                return
+        finally:
+            if settled:
+                shutil.rmtree(out_dir, ignore_errors=True)
+    raise AssertionError("export completed inline on all 5 attempts; no pending/jobId round-trip was observed")
+
+
+@e2e_test(tool="export_configuration_to_xml", kind="action")
+def test_invalid_wait_seconds_refuses_before_writing():
+    # Out of range: the tool names the accepted range. Wrongly typed: the schema validator refuses
+    # before the tool runs and names the parameter (as in test_revalidate_objects).
+    for bad in (-1, 46, 0.5, True, "invalid"):
+        out_dir = tempfile.mkdtemp(prefix="edt_export_badwait_e2e_")
+        try:
+            r = export_call({"projectName": PROJECT, "outputPath": out_dir, "waitSeconds": bad})
+            error = assert_error(r, "invalid export waitSeconds")
+            if isinstance(bad, int) and not isinstance(bad, bool):
+                assert_error_quality(error, names=["waitSeconds", str(bad)], suggests=["0", "45"])
+            else:
+                assert_error_quality(error, names=["waitSeconds"],
+                                     ctx="wrongly typed wait names the parameter")
+            assert not os.listdir(out_dir), "invalid waitSeconds must not write anything"
+            assert_no_diff("invalid waitSeconds must not change the source fixture")
+        finally:
+            if export_output_settled(out_dir):
+                shutil.rmtree(out_dir, ignore_errors=True)
+
+
+@e2e_test(tool="export_configuration_to_xml", kind="action")
+def test_populated_destination_is_completely_replaced():
+    """A fresh dump replaces old root/children, with no obsolete files from the previous export."""
+    import xml.etree.ElementTree as ET
+    parent = tempfile.mkdtemp(prefix="edt_export_populated_e2e_")
+    out_dir = os.path.join(parent, "out")
+    os.mkdir(out_dir)
+    try:
+        with open(os.path.join(out_dir, "Configuration.xml"), "wb") as fh:
+            fh.write(b"<OldConfiguration/>")
+        os.mkdir(os.path.join(out_dir, "obsolete"))
+        with open(os.path.join(out_dir, "obsolete", "orphan.xml"), "wb") as fh:
+            fh.write(b"old child")
+        r = export_call({"projectName": PROJECT, "outputPath": out_dir})
+        assert_ok(r, "replace a populated export destination")
+        assert_contains(r.text, "status: success", "terminal export success")
+        # Read immediately after completion, before another MCP call can mask an early return.
+        for relative, element in [("Configuration.xml", "Configuration"),
+                                  ("Catalogs/Catalog.xml", "Catalog")]:
+            path = os.path.join(out_dir, relative)
+            assert os.path.isfile(path), "replacement export must write " + relative
+            root = ET.parse(path).getroot()
+            assert any(node.tag.rsplit("}", 1)[-1] == element for node in root.iter()), relative
+        assert not os.path.exists(os.path.join(out_dir, "obsolete")), "old children must not survive"
+        assert os.listdir(parent) == ["out"], "publication must clean staging and the retired export"
+        assert_no_diff("replacing an external dump must not modify the source fixture")
+    finally:
+        if export_output_settled(out_dir):
+            shutil.rmtree(parent, ignore_errors=True)
