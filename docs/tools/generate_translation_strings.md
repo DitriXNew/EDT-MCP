@@ -27,7 +27,7 @@ Generates translation strings (`.lstr` / `.trans` / `.dict`) for a 1C configurat
 
 - **projectName** (string, required) - the configuration project name. Must have V8ConfigurationNature. Passing a dictionary storage project or an extension is rejected.
 - **targetLanguages** (string[], required) - language codes to generate strings for, e.g. `["en"]` or `["en","de"]`. Must be non-empty.
-- **storageId** (string, optional) - the storage to write generated keys into. Defaults to `edit:default`. Call `get_translation_project_info` to list the storages configured for the project.
+- **storageId** (string, optional) - the storage to write generated keys into. Defaults to `edit:default`. Call `get_translation_project_info` to list the storage ids available for the project.
 - **collectInterface** (boolean, optional, default true) - collect interface keys (the `.lstr` strings).
 - **collectModel** (boolean, optional, default true) - collect model keys (the `.trans` strings).
 - **collectModelType** (string, optional, default `ANY`) - how model strings are collected; see the Modes section below.

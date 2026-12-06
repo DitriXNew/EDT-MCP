@@ -13,7 +13,7 @@ MARKDOWN (getResponseType() == MARKDOWN), so the payload is in r.text
     ---
     ## Storages
 
-    - <storage id>        (or "(none)" when no dictionary storage is attached)
+    - <storage id>        (or "(none)" when LanguageTool lists no storage at all)
 
     ## Translation providers
 
@@ -55,6 +55,8 @@ from harness import (
     e2e_test,
     E2EAssertion,
     PROJECT,
+    LANGUAGETOOL_EXPECTED,
+    languagetool_unavailable_sentinel,
 )
 
 
@@ -90,7 +92,7 @@ def test_renders_structured_info_or_clear_unavailable_sentinel():
     get_translation_project_info wraps LanguageTool's IProjectInformationApi.
     - WITH LanguageTool installed: returns the structured MARKDOWN info document
       (FrontMatter tool/project tags + the two fixed section headings).
-    - WITHOUT LanguageTool (CI's EDT): Activator.getProjectInformationApi() is null
+    - WITHOUT LanguageTool (the standard E2E 2026.2 workflow): Activator.getProjectInformationApi() is null
       and the tool returns a CLEAR, ACTIONABLE error: "LanguageTool ... is not
       available. Install LanguageTool in EDT." Both are correct behavior.
 
@@ -102,6 +104,12 @@ def test_renders_structured_info_or_clear_unavailable_sentinel():
     if r.is_error:
         # LanguageTool absent: the sentinel must name LanguageTool and be actionable.
         err = r.error_text()
+        if LANGUAGETOOL_EXPECTED:
+            raise E2EAssertion("this run installs LanguageTool (EDT_MCP_LANGUAGETOOL_E2E), so the "
+                               "not-available sentinel means it did not load: %r" % err[:300])
+        if not (languagetool_unavailable_sentinel(r) and "IProjectInformationApi is not available" in err):
+            raise E2EAssertion("the only error answer without LanguageTool is the server's own "
+                               "IProjectInformationApi sentinel, got: %r" % err[:300])
         assert_error_quality(err, names=["LanguageTool"], suggests=["Install"],
                              ctx="LanguageTool-unavailable sentinel is clear and actionable")
     else:
@@ -114,11 +122,19 @@ def test_renders_structured_info_or_clear_unavailable_sentinel():
                         "body must render the Storages section heading")
         assert_contains(r.text, "## Translation providers",
                         "body must render the Translation providers section heading")
-        # The fixture attaches no storage, but LanguageTool lists its built-in ones too
+        # The fixture attaches no storage, but LanguageTool lists storages of its own
         # (`context:*`, `dictionary:common*`), and their set depends on its version. What holds
         # everywhere: each count in the FrontMatter is the length of the list its section renders.
         _assert_count_matches_section(r.text, "storagesCount", "Storages")
         _assert_count_matches_section(r.text, "providersCount", "Translation providers")
+        if LANGUAGETOOL_EXPECTED:
+            # The LanguageTool workflow installs LanguageTool 1.11; the guide gives the storages it lists for this
+            # fixture, which attaches none, as its example. This list is kept by hand: a release that no longer
+            # lists one of them fails here until this list and the guide are updated.
+            for storage in ("context:interface", "context:model", "dictionary:common",
+                            "dictionary:common-camelcase", "dictionary:common-interface"):
+                assert_contains(r.text, "- `%s`" % storage,
+                                "LanguageTool 1.11 lists its built-in storage %s (named in the guide)" % storage)
 
     assert_no_diff("a read tool must not touch the project on disk")
 

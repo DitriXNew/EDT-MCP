@@ -217,6 +217,14 @@ GitHub-hosted runner it installs a headless EDT 2026.2, imports the four fixture
 `EDT_MCP_IMPORT_PROJECTS`, writes the tool profile above and runs the suite in four shards. No 1C
 platform is installed, so the live-infobase tests skip.
 
+### e2e-2026.2-languagetool.yml → e2e-tests.yml (automatic)
+The same suite on an EDT that also has 1C:LanguageTool installed (`variant`, `extra-p2`, `extra-ius`
+inputs of `e2e-tests.yml`), as a workflow of its own with its own check,
+`E2E Test Results (EDT 2026.2, languagetool)`. There the translation tools reach LanguageTool's code
+and `_edt_log_ratchet` sees what its refusals log; `EDT_MCP_LANGUAGETOOL_E2E=1` makes the translation
+tests fail if LanguageTool did not load. `e2e-2026.2.yml` stays the run without LanguageTool, and
+Coverage still follows it alone.
+
 ### Future: Full CI Pipeline
 For fully automated E2E on GitHub Actions, the plan is:
 1. Build the plugin via `source/compile.sh` (Tycho)
@@ -252,5 +260,6 @@ EDT-MCP/
 └── .github/workflows/
     ├── build.yml                               # CI with unit tests
     ├── e2e-2026.2.yml                          # E2E caller (EDT 2026.2)
+    ├── e2e-2026.2-languagetool.yml             # E2E caller (EDT 2026.2 + LanguageTool)
     └── e2e-tests.yml                           # Reusable E2E workflow
 ```

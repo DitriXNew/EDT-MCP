@@ -68,6 +68,24 @@ on:
         required: false
         default: "[1, 2, 3, 4]"
         type: string
+      variant:
+        description: >-
+          Name of an extra leg that runs as a workflow of its own (e.g. "languagetool"); empty for the
+          standard gate. When set, the published check name carries it; "languagetool" also makes the
+          translation tests fail if LanguageTool did not load.
+        required: false
+        default: ""
+        type: string
+      extra-p2:
+        description: "Comma-separated p2 repositories the extra IUs come from (part of the EDT base cache key)"
+        required: false
+        default: ""
+        type: string
+      extra-ius:
+        description: "Comma-separated extra IUs installed into the EDT base from extra-p2 (part of the cache key)"
+        required: false
+        default: ""
+        type: string
 
 jobs:
   build:
@@ -208,6 +226,9 @@ jobs:
       BP_SCHEME_IU: "com._1c.g5.v8.dt.bp.scheme.feature.feature.group"
       PLUGIN_REPO: "plugin-p2"
       MCP_PORT: "8765"
+      # A variant leg's extra p2 repositories and IUs (inputs.extra-p2 / inputs.extra-ius).
+      EXTRA_P2: ${{ inputs.extra-p2 }}
+      EXTRA_IUS: ${{ inputs.extra-ius }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -294,6 +315,11 @@ jobs:
                 "$PLATFORM_SUPPORT_IU" "$PROFILING_IU" "$BSL_EXTENSION_IU" "$EXTENSION_IU" "$BP_SCHEME_IU" \
                 "$EDT_BUILD" \
                 | sha256sum | cut -c1-16)
+          # A variant's extra repositories and IUs are base inputs too. Folded in only when set, so the
+          # standard gate keeps its key (and its warm cache).
+          if [ -n "$EXTRA_P2$EXTRA_IUS" ]; then
+            H=$(printf '%s|%s|%s' "$H" "$EXTRA_P2" "$EXTRA_IUS" | sha256sum | cut -c1-16)
+          fi
           echo "key=edt-base-${{ runner.os }}-$H" >> "$GITHUB_OUTPUT"
           echo "EDT-base cache key: edt-base-${{ runner.os }}-$H (edt build: $EDT_BUILD)"
 
@@ -314,6 +340,71 @@ jobs:
           tar -xzf "$RUNNER_TEMP/eclipse.tar.gz" -C "$RUNNER_TEMP/edt"
           test -x "$RUNNER_TEMP/edt/eclipse/eclipse"
 
+      - name: "EDT setup 4b/8 · variant p2 metadata without source IUs [VARIANT ONLY]"
+        # A bundle requires its source bundle optionally, under the filter
+        # (org.eclipse.update.install.sources=true), which the Eclipse profile sets. LanguageTool 1.11
+        # lists 63 source bundles whose jars it does not publish (404), so the director would fail on
+        # them. The variant's metadata is therefore read from a local copy without source IUs, and its
+        # artifacts still from the remote repository. Runs on a cache hit too: the overlay below
+        # re-resolves the profile against the same repositories.
+        if: inputs.extra-p2 != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import io
+          import lzma
+          import os
+          import re
+          import time
+          import urllib.error
+          import urllib.request
+          import zipfile
+
+          def fetch(url):
+              # edt.1c.ru is rate-limited at times (see the director retries below); a 404 is final.
+              for attempt in range(1, 6):
+                  try:
+                      return urllib.request.urlopen(url, timeout=120).read()
+                  except urllib.error.HTTPError as e:
+                      if e.code == 404 or attempt == 5:
+                          raise
+                  except OSError:
+                      if attempt == 5:
+                          raise
+                  print("[edt] metadata fetch attempt %d failed: %s; retrying in 30s" % (attempt, url))
+                  time.sleep(30)
+
+
+          out = os.environ["RUNNER_TEMP"] + "/extra-p2-meta"
+          urls = [u for u in os.environ.get("EXTRA_P2", "").split(",") if u.strip()]
+          metas = []
+          for i, url in enumerate(urls):
+              base = url.strip().rstrip("/") + "/"
+              try:
+                  xml = lzma.decompress(fetch(base + "content.xml.xz")).decode("utf-8")
+              except urllib.error.HTTPError:
+                  jar = zipfile.ZipFile(io.BytesIO(fetch(base + "content.jar")))
+                  xml = jar.read("content.xml").decode("utf-8")
+              units = re.findall(r"<unit id=[\"'][^\"']+[\"'].*?</unit>", xml, re.S)
+              # A source bundle is the IU p2 itself marks as one (org.eclipse.equinox.p2.eclipse.type = source),
+              # not any IU whose id merely ends in .source.
+              sources = [u for u in units
+                         if re.search(r"org\.eclipse\.equinox\.p2\.eclipse\.type[\"'] name=[\"']source[\"']", u)]
+              for u in sources:
+                  xml = xml.replace(u, "", 1)
+              m = re.search(r"<units size=[\"'](\d+)[\"']>", xml)
+              assert m and int(m.group(1)) == len(units), "unexpected content.xml shape at " + base
+              xml = xml.replace(m.group(0), m.group(0).replace(m.group(1), str(len(units) - len(sources))), 1)
+              d = os.path.join(out, str(i))
+              os.makedirs(d, exist_ok=True)
+              with open(os.path.join(d, "content.xml"), "w", encoding="utf-8") as f:
+                  f.write(xml)
+              print("[edt] %s: %d IUs, %d source IUs dropped" % (base, len(units), len(sources)))
+              metas.append("file:" + d)
+          open(os.environ["GITHUB_ENV"], "a").write("EXTRA_META=" + ",".join(metas) + "\n")
+          PY
+
       - name: "EDT setup 5/8 · install EDT base via p2 [CACHE MISS ONLY — slow, rate-limited]"
         if: steps.restore-edt.outputs.cache-hit != 'true'
         shell: bash
@@ -326,9 +417,15 @@ jobs:
           if [ -n "$BSL_EXTENSION_IU" ]; then IUS="$IUS,$BSL_EXTENSION_IU"; fi
           if [ -n "$EXTENSION_IU" ]; then IUS="$IUS,$EXTENSION_IU"; fi
           if [ -n "$BP_SCHEME_IU" ]; then IUS="$IUS,$BP_SCHEME_IU"; fi
+          if [ -n "$EXTRA_IUS" ]; then IUS="$IUS,$EXTRA_IUS"; fi
           # edt.1c.ru intermittently 404s artifacts under the burst download (rate-limit;
           # files DO exist). A failed director transaction rolls back cleanly, so retry with
           # a cooldown; p2's own transport retry handles transient read errors per attempt.
+          REPO_ARGS=(-repository "$EDT_P2,$ECLIPSE_P2,$ORBIT_P2,$ORBIT_SIMREL_P2")
+          if [ -n "$EXTRA_P2" ]; then
+            REPO_ARGS=(-metadataRepository "$EDT_P2,$ECLIPSE_P2,$ORBIT_P2,$ORBIT_SIMREL_P2,$EXTRA_META"
+                       -artifactRepository "$EDT_P2,$ECLIPSE_P2,$ORBIT_P2,$ORBIT_SIMREL_P2,$EXTRA_P2")
+          fi
           ok=0
           for attempt in 1 2 3 4 5; do
             echo "[edt] EDT-base p2 director attempt $attempt/5 ..."
@@ -340,7 +437,7 @@ jobs:
             # re-fetches that artifact) instead of blocking the whole attempt.
             if timeout -k 30 1200 "$ECLIPSE/eclipse" -nosplash -consoleLog \
                 -application org.eclipse.equinox.p2.director \
-                -repository "$EDT_P2,$ECLIPSE_P2,$ORBIT_P2,$ORBIT_SIMREL_P2" \
+                "${REPO_ARGS[@]}" \
                 -installIU "$IUS" \
                 -destination "$ECLIPSE" \
                 -profileProperties org.eclipse.update.install.features=true \
@@ -357,7 +454,9 @@ jobs:
           [ "$ok" = 1 ] || { echo "[edt] ERROR: EDT-base p2 director failed after 5 attempts"; exit 1; }
 
       - name: "EDT setup 6/8 · SAVE base cache [CACHE MISS ONLY]"
-        if: steps.restore-edt.outputs.cache-hit != 'true'
+        # A variant's base (with its extra IUs, ~0.8 GB) is saved from master only; pull requests restore that
+        # one instead of each adding its own copy to the repository's cache quota.
+        if: steps.restore-edt.outputs.cache-hit != 'true' && (inputs.variant == '' || github.ref == 'refs/heads/master')
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/edt/eclipse
@@ -372,6 +471,11 @@ jobs:
           LOCAL_REPO="file://$GITHUB_WORKSPACE/$PLUGIN_REPO"
           ls "$GITHUB_WORKSPACE/$PLUGIN_REPO"/content.* >/dev/null 2>&1 \
             || { echo "ERROR: plugin p2 repo not found at $PLUGIN_REPO (build it first)"; exit 1; }
+          REPO_ARGS=(-repository "$LOCAL_REPO,$EDT_P2,$ECLIPSE_P2,$ORBIT_P2,$ORBIT_SIMREL_P2")
+          if [ -n "$EXTRA_P2" ]; then
+            REPO_ARGS=(-metadataRepository "$LOCAL_REPO,$EDT_P2,$ECLIPSE_P2,$ORBIT_P2,$ORBIT_SIMREL_P2,$EXTRA_META"
+                       -artifactRepository "$LOCAL_REPO,$EDT_P2,$ECLIPSE_P2,$ORBIT_P2,$ORBIT_SIMREL_P2,$EXTRA_P2")
+          fi
           ok=0
           for attempt in 1 2; do
             echo "[edt] plugin overlay attempt $attempt/2 ..."
@@ -382,7 +486,7 @@ jobs:
             # the rate-limited edt.1c.ru re-contact.
             if "$ECLIPSE/eclipse" -nosplash -consoleLog \
                 -application org.eclipse.equinox.p2.director \
-                -repository "$LOCAL_REPO,$EDT_P2,$ECLIPSE_P2,$ORBIT_P2,$ORBIT_SIMREL_P2" \
+                "${REPO_ARGS[@]}" \
                 -installIU "com.ditrix.edt.mcp.server.feature.feature.group" \
                 -destination "$ECLIPSE" \
                 -profileProperties org.eclipse.update.install.features=true \
@@ -498,6 +602,9 @@ jobs:
           # the readiness-wait countdown only appears when the process exits — which looks
           # like a hang during the (long) index wait. -u/PYTHONUNBUFFERED stream it live.
           PYTHONUNBUFFERED: "1"
+          # In the LanguageTool leg the "LanguageTool ... is not available" sentinel means the install did
+          # not load, so the translation tests fail on it instead of taking their no-LanguageTool branch.
+          EDT_MCP_LANGUAGETOOL_E2E: ${{ inputs.variant == 'languagetool' && '1' || '' }}
         run: |
           # The divisor comes from strategy.job-total, so the matrix list above is the single
           # place a shard count is written. Report and artifact names carry the shard number
@@ -661,5 +768,5 @@ jobs:
         if: always()
         continue-on-error: true
         with:
-          check_name: "E2E Test Results (EDT ${{ inputs.edt }})"
+          check_name: ${{ inputs.variant != '' && format('E2E Test Results (EDT {0}, {1})', inputs.edt, inputs.variant) || format('E2E Test Results (EDT {0})', inputs.edt) }}
           files: shard-reports/*.xml

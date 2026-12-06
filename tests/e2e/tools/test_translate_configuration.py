@@ -37,12 +37,13 @@ test below isolates exactly ONE bad field):
   8. happy: synchronizeProject(...) -> waitForDerivedData -> FrontMatter status: success
 
 ENVIRONMENT DEPENDENCY (documented, not a bug — mirrors get_translation_project_info):
-  This action REQUIRES EDT with LanguageTool installed. In THIS EDT LanguageTool
-  is NOT installed, so Activator.getSynchronizeProjectApi() returns null and the
+  This action REQUIRES EDT with LanguageTool installed. Without it (the standard
+  E2E 2026.2 workflow) Activator.getSynchronizeProjectApi() returns null and the
   happy call returns the clear, actionable "not available" sentinel (guard #7).
   The happy-path test is therefore ENV-ROBUST: it supplies a fully valid call
   (real open project + a real target language) and accepts EITHER
     - the real success contract (LanguageTool present), OR
+    - a LanguageTool refusal relayed as "Translate configuration failed: ..." (LanguageTool present), OR
     - the LanguageTool-unavailable sentinel (LanguageTool absent),
   asserting the contract of whichever branch the live server actually took. Both
   branches are mutation-sensitive (a no-op / wrong document fails success; a
@@ -65,10 +66,7 @@ Fixture inventory used (TestConfiguration, English Names): the project itself
 NON-project name to prove the "Project not found" branch echoes the bad value.
 """
 
-import re
-
 from harness import (
-    E2EAssertion,
     call,
     assert_ok,
     assert_error,
@@ -77,20 +75,8 @@ from harness import (
     assert_no_diff,
     e2e_test,
     PROJECT,
+    assert_languagetool_error,
 )
-
-
-def _is_unavailable_sentinel(r):
-    """The server's own sentinel ("LanguageTool I...Api is not available. Install ..."), not a
-    relayed LanguageTool error that happens to contain the phrase."""
-    return r.is_error and r.error_text().startswith("LanguageTool ") and "is not available" in r.error_text()
-
-
-def _languagetool_installed():
-    """get_translation_project_info, another LanguageTool API, answers with its info document. Any other
-    answer (the sentinel, a missing project, a transport error) counts as not installed: fail closed."""
-    info = call("get_translation_project_info", {"projectName": PROJECT})
-    return not info.is_error and "tool: get_translation_project_info" in info.text
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -104,7 +90,7 @@ def test_translate_succeeds_or_reports_languagetool_unavailable():
       - WITH LanguageTool installed: synchronizeProject runs and the tool returns
         the FrontMatter success document (tool/project/targetLanguages tags +
         status: success + the "completed" line).
-      - WITHOUT LanguageTool (CI's EDT): getSynchronizeProjectApi() is null and the
+      - WITHOUT LanguageTool (the standard E2E 2026.2 workflow): getSynchronizeProjectApi() is null and the
         tool returns the CLEAR, ACTIONABLE "LanguageTool ... is not available.
         Install LanguageTool in EDT." sentinel.
       - WITH LanguageTool installed, refusing the fixture by its own check ("Project
@@ -117,41 +103,8 @@ def test_translate_succeeds_or_reports_languagetool_unavailable():
         "projectName": PROJECT,
         "targetLanguages": ["en"],
     })
-    if _is_unavailable_sentinel(r):
-        # LanguageTool absent: the sentinel must name LanguageTool and tell the
-        # user how to fix it (install). A blank/generic error fails this branch.
-        err = r.error_text()
-        assert_error_quality(err, names=["LanguageTool"], suggests=["Install"],
-                             ctx="LanguageTool-unavailable sentinel is clear and actionable")
-    elif r.is_error:
-        # LanguageTool installed, but it refuses this project by its own check (the fixture is
-        # not set up for translation: "Project ... is not translatable", "None of specified
-        # languages found in the project: ..."; the wording differs between LanguageTool
-        # versions). The relayed refusal must still say which action failed. Not every LanguageTool
-        # refusal names the project ("Nothing to process" does not), so the project is checked only
-        # where the refusal names one. "<action> failed: " is produced only when the call reached
-        # LanguageTool's code and it threw, so the text must START with it, and LanguageTool must be
-        # installed. A LanguageTool failure relayed the same way also passes here: the answer is the
-        # same, and what tells them apart is the log level, which _edt_log_ratchet checks at the end
-        # of a full e2e run. So does a wrong language: LanguageTool refuses this fixture whatever
-        # language is passed.
-        err = r.error_text()
-        if not err.startswith("Translate configuration failed: "):
-            raise E2EAssertion("a LanguageTool refusal must be relayed as 'Translate configuration failed: <reason>', got: %r"
-                               % err[:300])
-        if "ISynchronizeProjectApi is not available" in err:
-            raise E2EAssertion("the not-available sentinel must be returned as is, not wrapped: %r" % err[:300])
-        # Without LanguageTool (CI) only the sentinel is right; an action-prefixed error there is a regression.
-        if not _languagetool_installed():
-            raise E2EAssertion("get_translation_project_info does not answer with its info, so LanguageTool is "
-                               "not usable here and this call must return the not-available sentinel, got: %r"
-                               % err[:300])
-        # The forms LanguageTool names a project in: 'Project "X" ...', '... in the project: X'.
-        named = [a or b for a, b in re.findall(r'[Pp]roject "([^"]+)"|project: ([^\s.,;]+)', err)]
-        if any(n != PROJECT for n in named):
-            raise E2EAssertion("the refusal names another project than %s: %r" % (PROJECT, err[:300]))
-        assert_error_quality(err, names=["Translate configuration failed"], suggests=[],
-                             ctx="LanguageTool refusal is relayed with the failed action")
+    if r.is_error:
+        assert_languagetool_error(r, "Translate configuration", "ISynchronizeProjectApi", PROJECT)
     else:
         # LanguageTool installed: assert the FrontMatter success contract.
         assert_ok(r, "translate_configuration happy path")

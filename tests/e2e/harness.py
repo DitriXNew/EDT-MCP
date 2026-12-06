@@ -287,6 +287,9 @@ OPTIONAL_FIXTURE_PROJECTS = (EXT_OBJECTS_PROJECT, SUPPORTED_PROJECT)
 # SKIP (E2ESkip) unless this is set, so a normal `run_all.py` stays green without an
 # infobase. Set EDT_MCP_LIVE_INFOBASE=1 (attended) to actually run them.
 LIVE_INFOBASE = os.environ.get("EDT_MCP_LIVE_INFOBASE", "").strip() not in ("", "0", "false", "no")
+# Set by the E2E 2026.2 (LanguageTool) workflow: LanguageTool is installed, so its not-available sentinel is a
+# failure there, not the no-LanguageTool branch of the translation tests.
+LANGUAGETOOL_EXPECTED = os.environ.get("EDT_MCP_LANGUAGETOOL_E2E", "").strip() not in ("", "0", "false", "no")
 # Launch configuration name the live suite drives (a runtime-client config that points
 # at the TestConfiguration infobase). Override with MCP_LIVE_LAUNCH_CONFIG.
 LIVE_LAUNCH_CONFIG = os.environ.get("MCP_LIVE_LAUNCH_CONFIG", "TestConfiguration Thin Client")
@@ -3608,6 +3611,60 @@ def assert_error_quality(err, names=None, suggests=None, ctx=""):
     for s in (suggests or []):
         if s.lower() not in low:
             _fail("error must be actionable / mention %r [%s]: %s" % (s, ctx, e[:300]))
+
+
+def languagetool_unavailable_sentinel(r):
+    """The server's own "LanguageTool I...Api is not available. Install ..." answer, not a relayed
+    LanguageTool error that happens to contain the phrase."""
+    return r.is_error and r.error_text().startswith("LanguageTool ") and "is not available" in r.error_text()
+
+
+def languagetool_installed(project):
+    """get_translation_project_info, a LanguageTool API, answers with its info document (its FrontMatter tag and
+    its Storages section). Any other answer (the sentinel, a missing project, a transport error, a partial
+    document) counts as not installed: fail closed."""
+    info = call("get_translation_project_info", {"projectName": project})
+    return (not info.is_error and "tool: get_translation_project_info" in info.text
+            and "\n## Storages\n" in info.text)
+
+
+def assert_languagetool_error(r, action, api, project):
+    """The error answer of a LanguageTool action tool (translate_configuration, generate_translation_strings).
+
+    Without LanguageTool the server's own not-available sentinel is the only right answer. With it, LanguageTool
+    refuses a project by its own checks ("Project ... is not translatable", "None of specified languages found in
+    the project: ..."; the wording differs between LanguageTool versions), and the server relays the refusal as
+    "<action> failed: <reason>", produced only when the call reached LanguageTool's code and it threw, so the text
+    must START with it. Not every refusal names the project ("Nothing to process" does not), so the project is
+    checked only where the refusal names one. A LanguageTool failure relayed the same way also passes: the answer
+    is the same, and what tells them apart is the log level, which _edt_log_ratchet checks at the end of a full
+    run. So does a wrong language: LanguageTool refuses the e2e fixture whatever language is passed.
+    """
+    err = r.error_text()
+    if languagetool_unavailable_sentinel(r):
+        if LANGUAGETOOL_EXPECTED:
+            raise E2EAssertion("this run installs LanguageTool (EDT_MCP_LANGUAGETOOL_E2E), so the not-available "
+                               "sentinel means it did not load: %r" % err[:300])
+        if api + " is not available" not in err:
+            raise E2EAssertion("the not-available sentinel must name %s, got: %r" % (api, err[:300]))
+        assert_error_quality(err, names=["LanguageTool"], suggests=["Install"],
+                             ctx="LanguageTool-unavailable sentinel is clear and actionable")
+        return
+    prefix = action + " failed: "
+    if not err.startswith(prefix):
+        raise E2EAssertion("a LanguageTool refusal must be relayed as '%s<reason>', got: %r" % (prefix, err[:300]))
+    if api + " is not available" in err:
+        raise E2EAssertion("the not-available sentinel must be returned as is, not wrapped: %r" % err[:300])
+    # Without LanguageTool only the sentinel is right; an action-prefixed error there is a regression.
+    if not languagetool_installed(project):
+        raise E2EAssertion("get_translation_project_info does not answer with its info, so LanguageTool is not "
+                           "usable here and this call must return the not-available sentinel, got: %r" % err[:300])
+    # The forms LanguageTool names a project in: 'Project "X" ...', '... in the project: X'.
+    named = [a or b for a, b in re.findall(r'[Pp]roject "([^"]+)"|project: ([^\s.,;]+)', err)]
+    if any(n != project for n in named):
+        raise E2EAssertion("the refusal names another project than %s: %r" % (project, err[:300]))
+    assert_error_quality(err, names=[action + " failed"], suggests=[],
+                         ctx="LanguageTool refusal is relayed with the failed action")
 
 
 def poll_diff_contains(substr, timeout=10, ctx=""):

@@ -2,16 +2,16 @@ Reports the LanguageTool (translation) setup for one EDT project so you can deci
 
 ## When to use
 - Before translating: confirm a dictionary storage is attached and which providers (Google, Microsoft, Yandex, history, etc.) are available.
-- To diagnose why a translation tool reports no storage: an empty `## Storages` list means the configuration has no dictionary storage attached yet.
+- To diagnose why a translation tool reports no storage: LanguageTool can list storages of its own as well (see Storage IDs), so check whether a storage you attached is listed; an empty list (`(none)`) means no storage at all.
 
 ## Parameter details
 - `projectName` (required) - the EDT project name. Must be an open EDT project; an unknown or closed name returns `Project not found or closed`, and a plain (non-EDT) project returns `Not an EDT project`.
 
 ## Storage IDs
-Storage IDs look like `edit:default`, `dictionary:common-camelcase`, `dictionary:common`, `context:model`, `context:interface`. The exact set depends on what is attached to the configuration. Each storage and provider id is rendered VERBATIM in backticks so you can copy it straight into `generate_translation_strings` (a storage id -> its `storageId`, a provider id -> its `providerId`) without scraping the prose.
+Storage IDs look like `edit:default`, `dictionary:common-camelcase`, `dictionary:common`, `context:model`, `context:interface`. The exact set depends on the LanguageTool version, the project and what is attached to it. For example, with LanguageTool 1.11 a test configuration with nothing attached lists `context:interface`, `context:model`, `dictionary:common`, `dictionary:common-camelcase` and `dictionary:common-interface`. Each storage and provider id is rendered VERBATIM in backticks so you can copy it straight into `generate_translation_strings` (a storage id -> its `storageId`, a provider id -> its `providerId`) without scraping the prose.
 
 ## Attaching a storage (manual, no MCP tool)
-If the storages list is empty, a storage must be set up by the user in EDT - there is no MCP tool for it:
+If no storage of your own is listed, it must be set up by the user in EDT - there is no MCP tool for it:
 1. Create a plain Eclipse project (File -> New -> Project -> General -> Project).
 2. Attach it to the configuration via the configuration project's properties (Translation settings).
 

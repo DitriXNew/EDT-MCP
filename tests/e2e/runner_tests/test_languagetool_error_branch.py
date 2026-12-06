@@ -1,0 +1,125 @@
+"""Offline coverage of harness.assert_languagetool_error (issue #1112); no live server is contacted.
+
+The translation e2e tests accept an EDT with or without LanguageTool, so a wrong answer could pass by looking
+like the other environment's right one. Each case pairs an error answer of the action with what the
+get_translation_project_info probe answers (LanguageTool installed, absent, or another error).
+"""
+
+import os
+import sys
+import unittest
+from unittest import mock
+
+
+E2E_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PROJECT = "TestConfiguration"
+INFO = "---\ntool: get_translation_project_info\nproject: TestConfiguration\n---\n## Storages\n\n(none)\n"
+INFO_SENTINEL = "LanguageTool IProjectInformationApi is not available. Install LanguageTool in EDT."
+
+
+def result(harness, text, is_error=True):
+    return harness.Result({"result": {"isError": is_error, "content": [{"type": "text", "text": text}]}})
+
+
+class LanguageToolErrorBranchTest(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, E2E_DIR)
+        import harness
+        cls.harness = harness
+
+    def run_case(self, action, api, answer, probe, expected=False):
+        h = self.harness
+        probe_result = {"installed": result(h, INFO, is_error=False), "absent": result(h, INFO_SENTINEL),
+                        "error": result(h, "Project not found or closed: " + PROJECT),
+                        "other": result(h, "some other document", is_error=False),
+                        "header only": result(h, "---\ntool: get_translation_project_info\n---\n", is_error=False),
+                        "no tag": result(h, "---\nproject: TestConfiguration\n---\n## Storages\n\n(none)\n", is_error=False),
+                        "error doc": result(h, INFO, is_error=True)}[probe]
+        with mock.patch.object(h, "call", return_value=probe_result), \
+                mock.patch.object(h, "LANGUAGETOOL_EXPECTED", expected):
+            h.assert_languagetool_error(result(h, answer), action, api, PROJECT)
+
+    def accepts(self, answer, probe, expected=False):
+        for action, api in (("Translate configuration", "ISynchronizeProjectApi"),
+                            ("Generate translation strings", "IGenerateTranslationStringsApi")):
+            with self.subTest(action=action):
+                self.run_case(action, api, answer.format(action=action, api=api), probe, expected)
+
+    def rejects(self, answer, probe, expected=False):
+        for action, api in (("Translate configuration", "ISynchronizeProjectApi"),
+                            ("Generate translation strings", "IGenerateTranslationStringsApi")):
+            with self.subTest(action=action), self.assertRaises(self.harness.E2EAssertion):
+                self.run_case(action, api, answer.format(action=action, api=api), probe, expected)
+
+    def test_the_sentinel_passes_without_languagetool(self):
+        self.accepts("LanguageTool {api} is not available. Install LanguageTool in EDT.", "absent")
+
+    def test_languagetool_refusals_pass_with_languagetool(self):
+        self.accepts('{action} failed: Project "TestConfiguration" is not translatable.', "installed")
+        self.accepts("{action} failed: None of specified languages found in the project: TestConfiguration", "installed")
+        self.accepts("{action} failed: Nothing to process", "installed")
+
+    def test_an_action_prefixed_error_fails_without_languagetool(self):
+        # The regression the automated review of PR #1125 found: on an EDT without LanguageTool only the
+        # sentinel is right.
+        self.rejects("{action} failed: LanguageTool unavailable", "absent")
+
+    def test_the_probe_fails_closed(self):
+        self.rejects('{action} failed: Project "TestConfiguration" is not translatable.', "error")
+
+    def test_a_refusal_naming_another_project_fails(self):
+        self.rejects('{action} failed: Project "SupportedConfiguration" is not translatable.', "installed")
+        self.rejects("{action} failed: None of specified languages found in the project: Other", "installed")
+
+    def test_the_action_must_open_the_error(self):
+        self.rejects('Project "TestConfiguration" is not translatable.', "installed")
+        self.rejects("LanguageTool lookup broke; {action} failed: x", "installed")
+
+    def test_a_wrapped_sentinel_fails(self):
+        self.rejects("{action} failed: LanguageTool {api} is not available. Install LanguageTool in EDT.", "installed")
+
+    def test_the_probe_must_answer_with_its_info_document(self):
+        self.rejects('{action} failed: Project "TestConfiguration" is not translatable.', "other")
+        self.rejects('{action} failed: Project "TestConfiguration" is not translatable.', "header only")
+        self.rejects('{action} failed: Project "TestConfiguration" is not translatable.', "no tag")
+        self.rejects('{action} failed: Project "TestConfiguration" is not translatable.', "error doc")
+
+    def test_the_probe_asks_about_the_requested_project(self):
+        h = self.harness
+        with mock.patch.object(h, "call", return_value=result(h, INFO, is_error=False)) as probe:
+            h.assert_languagetool_error(result(h, 'Translate configuration failed: Project "TestConfiguration" '
+                                                  'is not translatable.'),
+                                        "Translate configuration", "ISynchronizeProjectApi", PROJECT)
+        probe.assert_called_once_with("get_translation_project_info", {"projectName": PROJECT})
+
+    def test_a_raw_stack_trace_after_the_prefix_fails(self):
+        self.rejects("{action} failed: java.lang.IllegalStateException: x\n\tat a.B.c(B.java:1)", "installed")
+
+    def test_refusals_pass_where_languagetool_is_expected(self):
+        self.accepts('{action} failed: Project "TestConfiguration" is not translatable.', "installed", expected=True)
+
+    def test_every_project_the_refusal_names_must_be_the_requested_one(self):
+        self.rejects('{action} failed: Project "TestConfiguration" is not translatable; in the project: Other', "installed")
+
+    def test_the_sentinel_must_say_how_to_fix_it(self):
+        self.rejects("LanguageTool {api} is not available.", "absent")
+
+    def test_the_sentinel_must_name_the_api_of_the_action(self):
+        self.rejects("LanguageTool IProjectInformationApi is not available. Install LanguageTool in EDT.", "absent")
+
+    def test_the_refusal_must_name_this_action(self):
+        h = self.harness
+        with mock.patch.object(h, "call", return_value=result(h, INFO, is_error=False)), \
+                self.assertRaises(h.E2EAssertion):
+            h.assert_languagetool_error(
+                result(h, 'Generate translation strings failed: Project "TestConfiguration" is not translatable.'),
+                "Translate configuration", "ISynchronizeProjectApi", PROJECT)
+
+    def test_the_sentinel_fails_where_languagetool_is_expected(self):
+        self.rejects("LanguageTool {api} is not available. Install LanguageTool in EDT.", "absent", expected=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

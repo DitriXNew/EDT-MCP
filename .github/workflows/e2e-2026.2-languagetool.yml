@@ -1,0 +1,37 @@
+name: E2E 2026.2 (LanguageTool)
+
+# The E2E gate (e2e-tests.yml) on an EDT that also has 1C:LanguageTool installed. There the translation
+# tools reach LanguageTool's own code, and the log ratchet checks what its refusals leave in the EDT log.
+# A workflow of its own rather than a second job of e2e-2026.2.yml: its artifacts never share a run with
+# the standard gate's, and Coverage (workflow_run on "E2E 2026.2") keeps depending on the standard gate
+# alone. The standard gate stays the run without LanguageTool.
+#
+# The repository is pinned to the tested LanguageTool release (1.11.0 for EDT 2026.2); it stays valid
+# after newer releases, and testing a newer one means changing it here. The IUs are the seven LanguageTool
+# features of a desktop EDT 2026.2.2 + LanguageTool 1.11.0 install.
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  checks: write
+  pull-requests: write
+
+# Same policy as e2e-2026.2.yml: supersede older runs on a pull request, never on a master push.
+concurrency:
+  group: e2e-2026.2-languagetool-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  e2e:
+    uses: ./.github/workflows/e2e-tests.yml
+    with:
+      edt: "2026.2"
+      variant: "languagetool"
+      extra-p2: "https://edt.1c.ru/downloads/releases/plugins/language-tool/edt-2026.2/1.11.0/repo/"
+      extra-ius: "com.e1c.langtool.v8.dt.feature.feature.group,com.e1c.langtool.feature.feature.group,com.e1c.langtool.v8.dt.thirdparty.feature.feature.group,com.e1c.langtool.license.feature.group,com.e1c.langtool.google.feature.feature.group,com.e1c.langtool.microsoft.feature.feature.group,com.e1c.langtool.yandex.feature.feature.group"

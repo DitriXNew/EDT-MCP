@@ -14,7 +14,7 @@ ENVIRONMENT DEPENDENCY (documented, not a bug — mirrors get_translation_projec
   The tool wraps LanguageTool's CLI API
   (com.e1c.langtool.v8.dt.cli.api.IGenerateTranslationStringsApi) via reflection.
   LanguageTool is installed SEPARATELY (Help -> Install New Software) and is NOT
-  bundled with the EDT base distribution. In THIS EDT it is absent, so
+  bundled with the EDT base distribution. Without it (the standard E2E 2026.2 workflow)
   Activator.getGenerateTranslationStringsApi() returns null and execute() returns
   the sentinel:
     "LanguageTool IGenerateTranslationStringsApi is not available. Install
@@ -27,7 +27,7 @@ WHY THE DESTRUCTIVE HAPPY PATH IS SAFE HERE (no fixture-corruption risk)
   Unlike import_configuration_from_xml / update_database, a successful generate
   writes into the project's declared dictionary STORAGE, never blindly over the
   TestConfiguration source. The TestConfiguration fixture has NO dictionary
-  storage configured, and LanguageTool is absent anyway, so the call cannot mutate
+  storage configured, and LanguageTool, where installed, refuses it before writing, so the call cannot mutate
   the committed fixture. Every test still asserts assert_no_diff() as the on-disk
   guardrail: a tool that secretly wrote into TestConfiguration/ would be caught.
 
@@ -58,10 +58,7 @@ Fixture inventory used (TestConfiguration, English Names): the project itself
 configured.
 """
 
-import re
-
 from harness import (
-    E2EAssertion,
     call,
     assert_ok,
     assert_error,
@@ -70,20 +67,8 @@ from harness import (
     assert_no_diff,
     e2e_test,
     PROJECT,
+    assert_languagetool_error,
 )
-
-
-def _is_unavailable_sentinel(r):
-    """The server's own sentinel ("LanguageTool I...Api is not available. Install ..."), not a
-    relayed LanguageTool error that happens to contain the phrase."""
-    return r.is_error and r.error_text().startswith("LanguageTool ") and "is not available" in r.error_text()
-
-
-def _languagetool_installed():
-    """get_translation_project_info, another LanguageTool API, answers with its info document. Any other
-    answer (the sentinel, a missing project, a transport error) counts as not installed: fail closed."""
-    info = call("get_translation_project_info", {"projectName": PROJECT})
-    return not info.is_error and "tool: get_translation_project_info" in info.text
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -95,7 +80,7 @@ def test_generate_returns_success_doc_or_clear_unavailable_sentinel():
 
     Call with a valid configuration project + a valid target language list. Three
     correct outcomes:
-      - WITHOUT LanguageTool (CI's EDT): api == null -> the tool returns a CLEAR,
+      - WITHOUT LanguageTool (the standard E2E 2026.2 workflow): api == null -> the tool returns a CLEAR,
         ACTIONABLE error naming LanguageTool and telling the caller to Install it.
       - WITH LanguageTool installed: the reflection call runs and the tool returns
         the FrontMatter MARKDOWN document echoing the request (tool/project/
@@ -114,41 +99,8 @@ def test_generate_returns_success_doc_or_clear_unavailable_sentinel():
         "projectName": PROJECT,
         "targetLanguages": ["en"],
     })
-    if _is_unavailable_sentinel(r):
-        # LanguageTool absent: the sentinel must name LanguageTool and be actionable.
-        err = r.error_text()
-        assert_error_quality(
-            err, names=["LanguageTool"], suggests=["Install"],
-            ctx="LanguageTool-unavailable sentinel must be clear + actionable")
-    elif r.is_error:
-        # LanguageTool installed, but it refuses this project by its own check (the fixture is
-        # not set up for translation: "Project ... is not translatable", "None of specified
-        # languages found in the project: ..."; the wording differs between LanguageTool
-        # versions). The relayed refusal must still say which action failed. Not every LanguageTool
-        # refusal names the project ("Nothing to process" does not), so the project is checked only
-        # where the refusal names one. "<action> failed: " is produced only when the call reached
-        # LanguageTool's code and it threw, so the text must START with it, and LanguageTool must be
-        # installed. A LanguageTool failure relayed the same way also passes here: the answer is the
-        # same, and what tells them apart is the log level, which _edt_log_ratchet checks at the end
-        # of a full e2e run. So does a wrong language: LanguageTool refuses this fixture whatever
-        # language is passed.
-        err = r.error_text()
-        if not err.startswith("Generate translation strings failed: "):
-            raise E2EAssertion("a LanguageTool refusal must be relayed as 'Generate translation strings failed: <reason>', got: %r"
-                               % err[:300])
-        if "IGenerateTranslationStringsApi is not available" in err:
-            raise E2EAssertion("the not-available sentinel must be returned as is, not wrapped: %r" % err[:300])
-        # Without LanguageTool (CI) only the sentinel is right; an action-prefixed error there is a regression.
-        if not _languagetool_installed():
-            raise E2EAssertion("get_translation_project_info does not answer with its info, so LanguageTool is "
-                               "not usable here and this call must return the not-available sentinel, got: %r"
-                               % err[:300])
-        # The forms LanguageTool names a project in: 'Project "X" ...', '... in the project: X'.
-        named = [a or b for a, b in re.findall(r'[Pp]roject "([^"]+)"|project: ([^\s.,;]+)', err)]
-        if any(n != PROJECT for n in named):
-            raise E2EAssertion("the refusal names another project than %s: %r" % (PROJECT, err[:300]))
-        assert_error_quality(err, names=["Generate translation strings failed"], suggests=[],
-                             ctx="LanguageTool refusal is relayed with the failed action")
+    if r.is_error:
+        assert_languagetool_error(r, "Generate translation strings", "IGenerateTranslationStringsApi", PROJECT)
     else:
         # LanguageTool installed: assert the FrontMatter success contract. The
         # document must echo the producing tool, the requested project, the
@@ -232,7 +184,7 @@ def test_empty_target_languages_array_errors_clearly():
 def test_from_provider_without_provider_id_errors_clearly():
     """Conditional-required parameter: fillUpType=FROM_PROVIDER but no providerId.
     execute() rejects this BEFORE project resolution and BEFORE the LanguageTool
-    check, so it is env-robust even here (LanguageTool absent). projectName +
+    check, so it is env-robust with or without LanguageTool. projectName +
     targetLanguages are supplied so the failure is isolated to the providerId
     branch. The error is highly actionable: it names the offending combination
     and points at the sibling tool that lists valid providers.
