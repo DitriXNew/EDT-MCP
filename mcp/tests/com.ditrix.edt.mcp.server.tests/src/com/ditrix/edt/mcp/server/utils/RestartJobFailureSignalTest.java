@@ -101,6 +101,33 @@ public class RestartJobFailureSignalTest
         assertFalse(RestartJobFailureSignal.isRestartJob(job(Status.OK_STATUS)));
     }
 
+    @Test
+    public void testAnUnreadableJobQueueCannotProveQuiescence()
+    {
+        IJobManager manager = mock(IJobManager.class);
+        when(manager.find(null)).thenReturn(null);
+        try (RestartJobFailureSignal signal = new RestartJobFailureSignal(manager, job -> true))
+        {
+            assertTrue("unknown queue is pending, not idle", signal.hasPendingRestartJobs());
+            when(manager.find(null)).thenReturn(new Job[0]);
+            assertFalse("an observed empty queue proves idle", signal.hasPendingRestartJobs());
+        }
+    }
+
+    @Test
+    public void testAScopedUnreadableJobQueueRemainsAnError()
+    {
+        IJobManager manager = mock(IJobManager.class);
+        when(manager.find(null)).thenReturn(null);
+        try (RestartJobFailureSignal signal = new RestartJobFailureSignal(manager, job -> true,
+            (job, excluded) -> List.of("Target"), () -> List.of("Target")))
+        {
+            assertThrows(IllegalStateException.class, signal::hasPendingRestartJobs);
+            when(manager.find(null)).thenReturn(new Job[0]);
+            assertFalse(signal.hasPendingRestartJobs());
+        }
+    }
+
     private static IDtProject dtProject(String name)
     {
         IDtProject project = mock(IDtProject.class);

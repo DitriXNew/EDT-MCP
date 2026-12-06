@@ -687,7 +687,7 @@ public class RestartJobFailureSignal implements AutoCloseable
     {
         if (jobs == null)
         {
-            return false;
+            return true; // An unreadable queue cannot prove that no restart is pending.
         }
         for (Job job : jobs)
         {

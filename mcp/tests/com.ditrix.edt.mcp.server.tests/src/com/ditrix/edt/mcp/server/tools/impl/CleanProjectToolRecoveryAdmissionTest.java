@@ -330,6 +330,92 @@ public class CleanProjectToolRecoveryAdmissionTest
     @Test
     public void aDependentLeftUnstartedBeforeTheCleanIsNamedNotPassedOver()
     {
+        for (Boolean started : new Boolean[] {Boolean.FALSE, null, Boolean.TRUE})
+        {
+            JsonObject result = unregisteredDependent(Boolean.TRUE,
+                new ExtensionOriginUtils.DeclaredBase(ExtensionOriginUtils.DeclaredBaseProject.DECLARED, "Target"),
+                started);
+            assertEquals(result.toString(), Boolean.TRUE.equals(started), result.get("success").getAsBoolean());
+            if (!Boolean.TRUE.equals(started))
+            {
+                assertUnstartedDependent(result);
+            }
+        }
+    }
+
+    @Test
+    public void anUnknownNatureStillChecksTheDeclaredTargetBase()
+    {
+        for (Boolean started : new Boolean[] {Boolean.FALSE, null, Boolean.TRUE})
+        {
+            JsonObject result = unregisteredDependent(null,
+                new ExtensionOriginUtils.DeclaredBase(ExtensionOriginUtils.DeclaredBaseProject.DECLARED, "Target"),
+                started);
+            assertEquals(result.toString(), Boolean.TRUE.equals(started), result.get("success").getAsBoolean());
+            if (!Boolean.TRUE.equals(started))
+            {
+                assertUnstartedDependent(result);
+            }
+        }
+    }
+
+    @Test
+    public void anUnknownNatureAndUnreadableManifestCannotExcludeADependent()
+    {
+        assertUnknownDependent(unregisteredDependent(null,
+            new ExtensionOriginUtils.DeclaredBase(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE, null),
+            Boolean.FALSE));
+    }
+
+    @Test
+    public void aKnownBmNatureAndUnreadableManifestCannotExcludeADependent()
+    {
+        assertUnknownDependent(unregisteredDependent(Boolean.TRUE,
+            new ExtensionOriginUtils.DeclaredBase(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE, null),
+            Boolean.FALSE));
+    }
+
+    @Test
+    public void aDefinitelyAbsentBmNatureSkipsTheManifest()
+    {
+        JsonObject result = unregisteredDependent(Boolean.FALSE, null, Boolean.FALSE);
+        assertTrue(result.toString(), result.get("success").getAsBoolean());
+        assertFalse(result.toString(), result.has("notRestarted"));
+    }
+
+    @Test
+    public void anUnknownNatureWithAProvenUnrelatedManifestCanBeExcluded()
+    {
+        for (var declared : List.of(
+            new ExtensionOriginUtils.DeclaredBase(ExtensionOriginUtils.DeclaredBaseProject.NONE, null),
+            new ExtensionOriginUtils.DeclaredBase(ExtensionOriginUtils.DeclaredBaseProject.DECLARED, "Elsewhere")))
+        {
+            JsonObject result = unregisteredDependent(null, declared, Boolean.FALSE);
+            assertTrue(result.toString(), result.get("success").getAsBoolean());
+            assertFalse(result.toString(), result.has("notRestarted"));
+        }
+    }
+
+    private static void assertUnstartedDependent(JsonObject result)
+    {
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("lifecycleRestart", result.get("phase").getAsString());
+        assertEquals("[\"Stranded\"]", result.getAsJsonArray("notRestarted").toString());
+        assertTrue(result.toString(), result.get("error").getAsString().contains("no running context"));
+        assertTrue(result.toString(), result.get("cleanBuildCompleted").getAsBoolean());
+        assertEquals(1, result.get("projectsCleaned").getAsInt());
+    }
+
+    private static void assertUnknownDependent(JsonObject result)
+    {
+        assertUnstartedDependent(result);
+        assertEquals("unknown", result.getAsJsonArray("restartStates").get(0).getAsJsonObject()
+            .get("contextStarted").getAsString());
+    }
+
+    private static JsonObject unregisteredDependent(Boolean nature, ExtensionOriginUtils.DeclaredBase declared,
+        Boolean strandedStarted)
+    {
         Workspace work = new Workspace();
         IProject stranded = mock(IProject.class);
         when(stranded.getName()).thenReturn("Stranded");
@@ -337,45 +423,40 @@ public class CleanProjectToolRecoveryAdmissionTest
         IProject unrelated = mock(IProject.class);
         when(unrelated.getName()).thenReturn("Unrelated");
         when(unrelated.isOpen()).thenReturn(true);
-        for (Boolean strandedStarted : new Boolean[] {Boolean.FALSE, null, Boolean.TRUE})
+        Platform platform = new Platform(work)
         {
-            Platform platform = new Platform(work)
+            @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
             {
-                @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
-                {
-                    receipt = CleanRestartTestJob.receipt(info.name, false, List.of(info.name), List.of());
-                    return receipt;
-                }
-                @Override boolean graphAvailable() { return true; }
-                @Override IProject[] workspaceProjects()
-                {
-                    return new IProject[] {work.target.getWorkspaceProject(), stranded, unrelated};
-                }
-                @Override Boolean bmModelProject(IProject project) { return true; }
-                @Override ExtensionOriginUtils.DeclaredBase declaredBase(IProject project)
-                {
-                    return new ExtensionOriginUtils.DeclaredBase(
-                        ExtensionOriginUtils.DeclaredBaseProject.DECLARED,
-                        project == stranded ? "Target" : "Elsewhere");
-                }
-                @Override Boolean contextStarted(ProjectCleanInfo info)
-                {
-                    return info.project == stranded ? strandedStarted
-                        : info.project == unrelated ? Boolean.FALSE : super.contextStarted(info);
-                }
-            };
-            platform.siblings = List.of();
-            when(platform.failure.hasFailed()).thenReturn(false);
-            JsonObject result = platform.run(5_000);
-            boolean available = Boolean.TRUE.equals(strandedStarted);
-            assertEquals(result.toString(), available, result.get("success").getAsBoolean());
-            if (!available)
-            {
-                assertEquals("[\"Stranded\"]", result.getAsJsonArray("notRestarted").toString());
-                assertTrue(result.toString(), result.get("error").getAsString().contains("no running context"));
-                assertTrue(work.starts.isEmpty());
+                receipt = CleanRestartTestJob.receipt(info.name, false, List.of(info.name), List.of());
+                return receipt;
             }
-        }
+            @Override boolean graphAvailable() { return true; }
+            @Override IProject[] workspaceProjects()
+            {
+                return new IProject[] {work.target.getWorkspaceProject(), stranded, unrelated};
+            }
+            @Override Boolean bmModelProject(IProject project) { return project == stranded ? nature : Boolean.TRUE; }
+            @Override ExtensionOriginUtils.DeclaredBase declaredBase(IProject project)
+            {
+                if (project == stranded)
+                {
+                    assertNotNull("a definitely non-BM project must skip the manifest", declared);
+                    return declared;
+                }
+                return new ExtensionOriginUtils.DeclaredBase(
+                    ExtensionOriginUtils.DeclaredBaseProject.DECLARED, "Elsewhere");
+            }
+            @Override Boolean contextStarted(ProjectCleanInfo info)
+            {
+                return info.project == stranded ? strandedStarted
+                    : info.project == unrelated ? Boolean.FALSE : super.contextStarted(info);
+            }
+        };
+        platform.siblings = List.of();
+        when(platform.failure.hasFailed()).thenReturn(false);
+        JsonObject result = platform.run(5_000);
+        assertTrue("the unregistered project must not be recovered", work.starts.isEmpty());
+        return result;
     }
 
     @Test

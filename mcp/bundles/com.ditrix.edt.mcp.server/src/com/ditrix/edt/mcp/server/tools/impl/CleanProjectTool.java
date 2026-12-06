@@ -1929,8 +1929,10 @@ public class CleanProjectTool implements IMcpTool
         /**
          * The open EDT projects that declare a target as their base and are not part of the scope because EDT has
          * no registered context for them, with their {@link #contextStarted} reading (FALSE, or null when it could
-         * not be read); a started one is left out. {@code null} when the workspace cannot be enumerated. Without
-         * the DT project manager there is no dependent graph to complete, so nothing is reported.
+         * not be read); a started one is left out. An unknown nature still requires a manifest read; an unreadable
+         * manifest cannot exclude a dependent and is reported as unknown. {@code null} when the workspace cannot
+         * be enumerated. Without the DT project manager there is no dependent graph to complete, so nothing is
+         * reported.
          */
         Map<String, Boolean> unstartedDependents(RestartScope scope)
         {
@@ -1948,11 +1950,16 @@ public class CleanProjectTool implements IMcpTool
                 for (IProject project : workspaceProjects())
                 {
                     if (project == null || !project.isOpen() || judged.contains(project.getName())
-                        || !Boolean.TRUE.equals(bmModelProject(project)))
+                        || Boolean.FALSE.equals(bmModelProject(project)))
                     {
                         continue;
                     }
                     ExtensionOriginUtils.DeclaredBase declared = declaredBase(project);
+                    if (declared.state() == ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE)
+                    {
+                        unstarted.put(project.getName(), null);
+                        continue;
+                    }
                     if (declared.state() != ExtensionOriginUtils.DeclaredBaseProject.DECLARED
                         || !targets.contains(declared.name()))
                     {
