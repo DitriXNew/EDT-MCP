@@ -10,7 +10,6 @@ import org.eclipse.debug.core.DebugException;
 import org.eclipse.debug.core.model.IDebugTarget;
 import org.eclipse.debug.core.model.IThread;
 
-import com.ditrix.edt.mcp.server.McpServer;
 
 /**
  * Pauses a running debug target and answers from what is OBSERVED afterwards: a suspended
@@ -28,7 +27,7 @@ public final class DebugPause
     public static final int DEFAULT_TIMEOUT_SECONDS = 10;
 
     /** Hard cap on the wait window, in seconds, leaving room for the HTTP response. */
-    public static final int MAX_TIMEOUT_SECONDS = McpServer.MAX_TOOL_WAIT_SECONDS;
+    public static final int MAX_TIMEOUT_SECONDS = ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS;
 
     /** What the pause attempt observed. */
     public enum State

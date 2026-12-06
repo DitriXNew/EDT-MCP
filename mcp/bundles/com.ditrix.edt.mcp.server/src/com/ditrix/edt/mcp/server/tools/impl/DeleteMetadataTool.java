@@ -596,18 +596,13 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     @Override
     protected long uiThreadBoundMs(Map<String, String> params)
     {
-        if (params.containsKey(MetadataDeleteBatch.OPERATIONS))
-        {
-            return 0L;
-        }
         return resolveDeleteTimeoutMs(params);
     }
 
     @Override
     protected ConsentOperationBudget consentOperationBudget(Map<String, String> params)
     {
-        return !params.containsKey(MetadataDeleteBatch.OPERATIONS)
-            && JsonUtils.extractBooleanArgument(params, "confirm", false) //$NON-NLS-1$
+        return JsonUtils.extractBooleanArgument(params, "confirm", false) //$NON-NLS-1$
                 ? new ConsentOperationBudget(resolveDeleteTimeoutMs(params),
                     com.ditrix.edt.mcp.server.HostKind.current()) : null;
     }
@@ -824,7 +819,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
             // Preserve the existing UI-thread validation/error path for a malformed specialized FQN.
             return null;
         }
-        return cascadeSettler.settle(projectName, SETTLE_TIMEOUT_MS);
+        return com.ditrix.edt.mcp.server.utils.ToolWaitBudget.call(NAME + " preflight", SETTLE_TIMEOUT_MS, //$NON-NLS-1$
+            () -> cascadeSettler.settle(projectName, SETTLE_TIMEOUT_MS), false);
     }
 
     /** Vendor support is checked when the context is resolved (issue #642). */
@@ -1622,6 +1618,7 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
 
     protected BuildUtils.DiskExportState waitForRegistrationRetry(IProject project)
     {
+        com.ditrix.edt.mcp.server.utils.ToolWaitBudget.checkActive();
         return BuildUtils.waitForDiskExport(project, WriteExportBarrier.DEADLINE_MS);
     }
 
@@ -5043,11 +5040,18 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     @Override
     protected String awaitDiskExport(Map<String, String> params, String result, WriteScope scope)
     {
-        String completed = super.awaitDiskExport(params,
-            reportFormFolderRemoval(JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME), result,
-                formFolderCleanup),
-            scope);
-        return preserveBatchOutcome(params, result, completed);
+        String completed = com.ditrix.edt.mcp.server.utils.ToolWaitBudget.call(NAME + " post-delete", //$NON-NLS-1$
+            MetadataCascadeBudget.deletePostMs(com.ditrix.edt.mcp.server.HostKind.current()),
+            () -> completeDiskExport(params, result, scope), scope.hasRecordedWriteOrExport());
+        return preserveBatchOutcome(params, result, scope.markErrorAfterRecordedWrite(completed));
+    }
+
+    private String completeDiskExport(Map<String, String> params, String result, WriteScope scope)
+    {
+        String removal = reportFormFolderRemoval(JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME),
+            result, formFolderCleanup);
+        com.ditrix.edt.mcp.server.utils.ToolWaitBudget.checkActive();
+        return super.awaitDiskExport(params, removal, scope);
     }
 
     /**

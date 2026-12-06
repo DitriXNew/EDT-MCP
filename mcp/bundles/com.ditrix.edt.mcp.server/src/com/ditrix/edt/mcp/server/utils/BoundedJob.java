@@ -80,15 +80,36 @@ public final class BoundedJob
         /** Returns false after expiry, completion or cancellation; never revives an expired phase. */
         public synchronized boolean startPhase(long timeoutMs)
         {
+            return startPhaseNanos(TimeUnit.MILLISECONDS.toNanos(Math.max(1L, timeoutMs)));
+        }
+
+        /** Replaces a live phase without rounding the saved operation remainder to milliseconds. */
+        public synchronized boolean startPhaseNanos(long timeoutNanos)
+        {
             long now = nanoTime.getAsLong();
-            if (closed || completed || endNanos - now <= 0L)
+            if (closed || completed || endNanos - now <= 0L || timeoutNanos <= 0L)
             {
                 cancel();
                 return false;
             }
-            endNanos = now + TimeUnit.MILLISECONDS.toNanos(Math.max(1L, timeoutMs));
+            endNanos = now + timeoutNanos;
             notifyAll();
             return true;
+        }
+
+        /** Atomically saves the exact live remainder and replaces it with the consent deadline. */
+        public synchronized long suspendFor(long timeoutMs)
+        {
+            long now = nanoTime.getAsLong();
+            long remaining = endNanos - now;
+            if (closed || completed || remaining <= 0L)
+            {
+                cancel();
+                return 0L;
+            }
+            endNanos = now + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+            notifyAll();
+            return remaining;
         }
 
         public synchronized long remainingMs()
@@ -379,7 +400,7 @@ public final class BoundedJob
      * window of microseconds (the flag is the first statement of the job body) — so in the normal
      * wedged case this costs nothing, and in the queued case it buys a definite answer.
      */
-    private static final long NOT_STARTED_GRACE_MS = 500;
+    public static final long NOT_STARTED_GRACE_MS = 500;
 
     private BoundedJob()
     {

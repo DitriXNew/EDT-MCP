@@ -14,18 +14,19 @@ import org.eclipse.core.runtime.OperationCanceledException;
 import com.ditrix.edt.mcp.server.HostKind;
 
 /**
- * Three sequential, finite phases, measured by a monotonic clock:
+ * Preflight, pausable operation and separate consent, measured by a monotonic clock:
  * <ol>
  * <li>Preflight has its own {@link #PREFLIGHT_WAIT_MS} limit, starting BEFORE the caller's
- * index/application lookup. UI dispatch and preparation before asking share that limit.</li>
+ * index/application lookup. Only external lookup/index settling belongs here.</li>
  * <li>Consent spends only its actual elapsed time, at most {@link #CONSENT_WAIT_MS} on a
- * windowed host (probe included). Headless consent stays inside the preflight limit.</li>
- * <li>The operation's deadline starts exactly when consent returns. It gets the full
- * {@code operationMs}, regardless of how quickly consent returned; unused consent time is
- * never available to the operation. The caller stops waiting at that deadline.</li>
+ * windowed host (probe included). Headless consent consumes operation time, with no extra allowance.</li>
+ * <li>The operation starts BEFORE scheduling its worker, UI dispatch, model/backend preparation
+ * and native refactoring planning. Windowed consent suspends its exact nanosecond remainder;
+ * return resumes that remainder, never a fresh timeout. Planning plus work after consent gets
+ * exactly {@code operationMs}; neither spent nor unused consent time changes it.</li>
  * </ol>
  * The callers cap operationMs so admission + preflight + maximum consent + operation + any
- * separate export wait is at most 540s, leaving 30s for result assembly before the 570s transport
+ * separate post-phase and cancellation grace is at most 540s, leaving 30s for delivery before the 570s transport
  * deadline. Expiry or interruption closes admission permanently; a late UI callback/Allow
  * cannot restart the clock or start a mutation. Already running native work is not preemptible.
  * A budget belongs to one invocation; its binding is explicitly carried across the UI hand-off.
@@ -47,6 +48,8 @@ public final class ConsentOperationBudget
     private final BoundedJob.Deadline deadline;
     private boolean asking;
     private boolean answered;
+    private boolean operating;
+    private long operationRemainingNanos;
 
     public ConsentOperationBudget(long operationMs, HostKind host)
     {
@@ -64,6 +67,17 @@ public final class ConsentOperationBudget
     public BoundedJob.Deadline deadline()
     {
         return deadline;
+    }
+
+    /** Ends preflight once, before any worker/UI scheduling or non-cancellable planning pass. */
+    public synchronized boolean startOperation()
+    {
+        if (!operating)
+        {
+            operating = true;
+            return deadline.startPhase(operationMs);
+        }
+        return deadline.remainingMs() > 0L;
     }
 
     /** Explicitly propagates this invocation, including to SWT; always restores the prior binding. */
@@ -111,16 +125,20 @@ public final class ConsentOperationBudget
         {
             return new Consent(null);
         }
-        if (budget.answered || budget.deadline.remainingMs() == 0L
-            || (budget.host == HostKind.WINDOWED && !budget.deadline.startPhase(CONSENT_WAIT_MS)))
+        if (budget.answered || !budget.startOperation())
         {
             throw new OperationCanceledException();
+        }
+        if (budget.host == HostKind.WINDOWED)
+        {
+            budget.operationRemainingNanos = budget.deadline.suspendFor(CONSENT_WAIT_MS);
+            if (budget.operationRemainingNanos == 0L) throw new OperationCanceledException();
         }
         budget.asking = true;
         return new Consent(budget);
     }
 
-    /** Closing the outer consent scope starts the operation once, on every return/throw path. */
+    /** Closing the outer consent scope resumes only the operation time planning left, even on refusal. */
     public static final class Consent implements AutoCloseable
     {
         private ConsentOperationBudget owner;
@@ -138,7 +156,9 @@ public final class ConsentOperationBudget
             owner = null;
             budget.asking = false;
             budget.answered = true;
-            if (!budget.deadline.startPhase(budget.operationMs))
+            if (budget.host == HostKind.WINDOWED
+                ? !budget.deadline.startPhaseNanos(budget.operationRemainingNanos)
+                : budget.deadline.remainingMs() == 0L)
             {
                 throw new OperationCanceledException();
             }
@@ -153,6 +173,7 @@ public final class ConsentOperationBudget
         {
             return BoundedJob.run(name, operationMs, work, completion);
         }
+        budget.startOperation();
         return BoundedJob.runWithDeadline(name, budget.deadline, monitor -> {
             // The runnable seam cannot throw checked exceptions; preserve them for BoundedJob.
             Exception[] failure = new Exception[1];

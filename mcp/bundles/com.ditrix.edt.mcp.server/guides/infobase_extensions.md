@@ -41,7 +41,7 @@ Creating an extension only in the infobase, without an EDT project or a `.cfe`, 
   Changed inputs require a fresh preview. A stale hash is rejected before
   consent or mutation; per-session consent allowances do not bypass this check.
   Windowed consent also applies; `confirm=true` does not bypass it. The headless host always allows.
-- `timeoutSeconds` defaults 120 (10..390). Confirm lookups and preparation share 60s; consent takes its actual time, up to 60s windowed (prompt capped at 55s plus its probe). The full operation timeout starts on consent return; unused consent time never extends it. Expiry before consent returns prevents a later mutation; headless never prompts.
+- `timeoutSeconds` defaults 120 (10..388). Application lookups share 60s; connection, inventory/file planning and verification count against timeout; consent takes its actual time, up to 60s windowed (prompt capped at 55s plus its probe). The operation clock pauses only for windowed consent and resumes the exact remainder on return; unused consent time never extends it. Expiry before consent returns prevents a later mutation; headless never prompts.
 
 ## Calls
 

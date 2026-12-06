@@ -34,7 +34,6 @@ import com.ditrix.edt.mcp.server.utils.FormHandlerHints;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
 import com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff;
 import com.ditrix.edt.mcp.server.utils.RenamedModulePaths;
-import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
 import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -135,7 +134,7 @@ public class RenameMetadataObjectTool implements IMcpTool
      * callers that read the preview from the answer keep working on a slow machine.
      */
     private static final int DEFAULT_WAIT_SECONDS = 45;
-    private static final int MAX_WAIT_SECONDS = 45;
+    private static final int MAX_WAIT_SECONDS = MetadataCascadeBudget.RENAME_PREVIEW_WAIT_SECONDS;
     /** Rename previews running at once; counted among rename previews only, not other tools' jobs. */
     private static final int MAX_RUNNING_PREVIEWS = 2;
     /**
@@ -630,10 +629,11 @@ public class RenameMetadataObjectTool implements IMcpTool
         // Drain before confirm too: a busy reference index can produce an incomplete cascade.
         // This narrows the pre-flight window; EDT may queue fresh derived work while preparing.
         ConsentOperationBudget budget = new ConsentOperationBudget(timeoutMs, HostKind.current());
-        String building = cascadeSettler.settle(projectName, SETTLE_TIMEOUT_MS);
+        String building = com.ditrix.edt.mcp.server.utils.ToolWaitBudget.call(NAME + " preflight", //$NON-NLS-1$
+            SETTLE_TIMEOUT_MS, () -> cascadeSettler.settle(projectName, SETTLE_TIMEOUT_MS), false);
         if (building != null)
         {
-            return ToolResult.error(building).toJson();
+            return ToolResult.isErrorPayload(building) ? building : ToolResult.error(building).toJson();
         }
         // The markers before the rename: right after the settle, on this worker thread, outside the UI thread
         // and any transaction. A report only - it never changes the rename or its outcome (#1067 part C).
@@ -642,17 +642,26 @@ public class RenameMetadataObjectTool implements IMcpTool
             ? ProjectMarkerDiff.Observation.of(markerEnvironment) : ProjectMarkerDiff.Observation.unobserved();
         try
         {
-            markers.takeBaseline(projectName, RenamedModulePaths.forRename(objectFqn, newName));
-        }
-        catch (RuntimeException e)
-        {
-            Activator.logWarning("Could not take the marker baseline of the rename: " + e); //$NON-NLS-1$
-        }
-        try
-        {
+            IRenameAction withBaseline = (progress, monitor) -> {
+                try
+                {
+                    markers.takeBaseline(projectName, RenamedModulePaths.forRename(objectFqn, newName));
+                }
+                catch (RuntimeException e)
+                {
+                    Activator.logWarning("Could not take the marker baseline of the rename: " + e); //$NON-NLS-1$
+                }
+                return action.rename(progress, monitor);
+            };
             String result = runRenameBounded(objectFqn, newName, true,
-                timeoutMs, action, null, budget);
-            return appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers);
+                timeoutMs, withBaseline, null, budget);
+            if (result == null || !result.startsWith(EXECUTED_PREFIX)) return result;
+            String report = com.ditrix.edt.mcp.server.utils.ToolWaitBudget.call(NAME + " report", //$NON-NLS-1$
+                MetadataCascadeBudget.RENAME_REPORT_TIMEOUT_MS,
+                () -> appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers),
+                false);
+            return ToolResult.isErrorPayload(report) ? result
+                + "\nValidation report did not complete within its budget; inspect get_project_errors.\n" : report; //$NON-NLS-1$
         }
         finally
         {
@@ -678,7 +687,7 @@ public class RenameMetadataObjectTool implements IMcpTool
         boolean awaitMarkers, boolean uiThread, ProjectMarkerDiff.Observation markers)
     {
         return appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers,
-            WrittenObjectMarkers.VALIDATION_BUDGET_MS);
+            MetadataCascadeBudget.RENAME_REPORT_TIMEOUT_MS);
     }
 
     /**

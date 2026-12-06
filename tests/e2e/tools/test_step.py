@@ -13,7 +13,7 @@ DebugSessionRegistry.java.
 Declared parameters (StepTool.getInputSchema):
   - threadId (integer, REQUIRED) — a thread id from wait_for_break.
   - kind     (enum,    REQUIRED) — one of {over, into, out}.
-  - timeout  (integer, optional, default 30; clamped to [1, 510]).
+  - timeout  (integer, optional, default 30; clamped to [1, 498]).
 
 CONTROL FLOW (StepTool.execute), in branch order — this ordering is itself under test:
   1. threadId <= 0  (absent -> extractLongArgument default -1L; or 0; or negative;
@@ -276,10 +276,10 @@ def test_timeout_above_maximum_is_refused_before_thread_lookup():
     """Oversized waits must be refused rather than silently clamped or reaching the thread lookup."""
     guide = call("get_tool_guide", {"toolName": "step"})
     assert_ok(guide, "step guide")
-    assert_contains(guide.text, "maximum 510; higher values are refused before execution", "timeout contract")
-    for timeout in (511, 590, 100000):
+    assert_contains(guide.text, "maximum 498; higher values are refused before execution", "timeout contract")
+    for timeout in (499, 510, 511, 590, 100000):
         r = call("step", {"threadId": 333333, "kind": "out", "timeout": timeout})
         err = assert_error(r, "oversized step timeout")
-        assert_error_quality(err, names=["timeout", str(timeout)], suggests=["must be at most 510", NOT_STARTED])
+        assert_error_quality(err, names=["timeout", str(timeout)], suggests=["must be at most 498", NOT_STARTED])
         assert_not_contains(err, "stale threadId", "the schema must refuse before thread lookup")
     assert_no_diff("refused waits must not change project files")

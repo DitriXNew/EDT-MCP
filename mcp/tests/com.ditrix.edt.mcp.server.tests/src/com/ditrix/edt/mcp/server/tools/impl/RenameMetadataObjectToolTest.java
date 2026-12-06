@@ -58,17 +58,18 @@ public class RenameMetadataObjectToolTest
     @Test
     public void consentAndCascadeHaveSeparateBudgetsOnConfirm()
     {
-        assertEquals(390_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(Map.of()));
+        assertEquals(378_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(Map.of()));
         java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
         var budget = new ConsentOperationBudget(330_000L, HostKind.WINDOWED, nanos::get);
         var action = RenameMetadataObjectTool.hostedAction("Catalog.Products", "Goods", true, //$NON-NLS-1$ //$NON-NLS-2$
             body -> java.util.concurrent.CompletableFuture.runAsync(body).join(), (progress, monitor) -> {
+                nanos.addAndGet(TimeUnit.SECONDS.toNanos(75));
                 ConsentOperationBudget.consent(() -> {
                     nanos.addAndGet(TimeUnit.SECONDS.toNanos(30));
                     return true;
                 });
-                assertEquals(330_000L, budget.deadline().remainingMs());
-                nanos.addAndGet(TimeUnit.SECONDS.toNanos(301));
+                assertEquals(255_000L, budget.deadline().remainingMs());
+                nanos.addAndGet(TimeUnit.SECONDS.toNanos(254));
                 return "done"; //$NON-NLS-1$
             });
         assertEquals("done", RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -666,9 +667,9 @@ public class RenameMetadataObjectToolTest
     public void testWireTimeoutIsTheOneThatBoundsTheRename()
     {
         Map<String, String> params = new HashMap<>();
-        params.put(RenameMetadataObjectTool.KEY_TIMEOUT, "390"); //$NON-NLS-1$
+        params.put(RenameMetadataObjectTool.KEY_TIMEOUT, "378"); //$NON-NLS-1$
         assertEquals("an explicit timeout must be the bound that is used", //$NON-NLS-1$
-            390_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
+            378_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
 
         assertEquals("no argument falls back to the configured default", //$NON-NLS-1$
             RenameMetadataObjectTool.DEFAULT_RENAME_TIMEOUT_SECONDS * 1000L,
@@ -682,10 +683,10 @@ public class RenameMetadataObjectToolTest
     @Test
     public void testLegacyHourTimeoutIsClampedToTransportSafeBudget()
     {
-        assertEquals(390, RenameMetadataObjectTool.clampTimeoutSeconds(3600));
+        assertEquals(378, RenameMetadataObjectTool.clampTimeoutSeconds(3600));
         Map<String, String> params = new HashMap<>();
         params.put("timeout", "3600"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(390_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
+        assertEquals(378_000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
     }
 
     @Test

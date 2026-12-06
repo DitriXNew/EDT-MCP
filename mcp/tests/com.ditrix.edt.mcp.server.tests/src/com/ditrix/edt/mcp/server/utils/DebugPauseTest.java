@@ -31,7 +31,6 @@ import org.eclipse.debug.core.model.IThread;
 import org.junit.After;
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.McpServer;
 
 /**
  * Headless tests for {@link DebugPause}: the target and its threads are mocks whose state flips the
@@ -55,7 +54,7 @@ public class DebugPauseTest
         assertEquals(1, DebugPause.clampTimeoutSeconds(0));
         assertEquals(1, DebugPause.clampTimeoutSeconds(-5));
         assertEquals(10, DebugPause.clampTimeoutSeconds(10));
-        int max = McpServer.MAX_TOOL_WAIT_SECONDS;
+        int max = ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS;
         assertEquals(max - 1, DebugPause.clampTimeoutSeconds(max - 1));
         assertEquals(max, DebugPause.clampTimeoutSeconds(max));
         assertEquals(max, DebugPause.clampTimeoutSeconds(max + 1));

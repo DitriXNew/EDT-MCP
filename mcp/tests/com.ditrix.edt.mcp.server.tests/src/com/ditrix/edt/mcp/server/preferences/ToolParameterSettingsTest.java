@@ -261,7 +261,7 @@ public class ToolParameterSettingsTest
             {
                 String key = ToolParameterSettings.buildKey(tool, "timeout"); //$NON-NLS-1$
                 store.setValue(key, 3600);
-                int max = "delete_metadata".equals(tool) ? 330 : 390; //$NON-NLS-1$
+                int max = "delete_metadata".equals(tool) ? 328 : 378; //$NON-NLS-1$
                 assertEquals(max, settings.getParametersForTool(tool).get(0).getMaxValue());
                 assertEquals(max, settings.getParameterValue(tool, "timeout", 420)); //$NON-NLS-1$
                 assertEquals(3600, store.getInt(key));

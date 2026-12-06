@@ -38,15 +38,15 @@ def test_action_and_write_validation_precede_platform_access():
         ({"action": "uninstall", "extensionName": "Runtime", "confirm": True}, "expectedHash is required"),
         ({"action": "uninstall", "extensionName": "Runtime", "expectedHash": "stale"},
          "expectedHash is accepted only with confirm=true"),
-        ({"timeoutSeconds": 391}, "10 to 390"),
-        ({"timeoutSeconds": 600}, "10 to 390"),
+        ({"timeoutSeconds": 389}, "10 to 388"),
+        ({"timeoutSeconds": 600}, "10 to 388"),
     ]
     for params, expected in cases:
         error = assert_error(call("infobase_extensions", _args(**params)), "invalid lifecycle request")
         assert_contains(error, expected, "specific actionable validation")
     guide = call("get_tool_guide", {"toolName": "infobase_extensions"})
     assert_ok(guide, "infobase extensions guide")
-    assert_contains(guide.text, "10..390", "publish the transport-safe operation range")
+    assert_contains(guide.text, "10..388", "publish the transport-safe operation range")
     assert_contains(guide.text, "prompt capped at 55s", "publish consent's separate allowance")
     assert_no_diff("invalid extension operations")
 

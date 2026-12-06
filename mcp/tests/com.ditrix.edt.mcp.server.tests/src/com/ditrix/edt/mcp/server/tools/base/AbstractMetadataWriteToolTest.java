@@ -85,7 +85,7 @@ public class AbstractMetadataWriteToolTest
                     @Override
                     protected String executeOnUiThread(Map<String, String> params)
                     {
-                        assertEquals(48_000L, budget.deadline().remainingMs());
+                        assertEquals(operationMs, budget.deadline().remainingMs());
                         ConsentOperationBudget.consent(() -> {
                             nanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(slowConsent ? 30 : 0));
                             return true;

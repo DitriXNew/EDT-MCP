@@ -800,7 +800,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     /** Formats a refusal observed before any UI-thread work starts; existing writers keep their contract. */
     protected String preMutationRefusal(String message)
     {
-        return ToolResult.error(message).toJson();
+        return ToolResult.isErrorPayload(message) ? message : ToolResult.error(message).toJson();
     }
 
     /**

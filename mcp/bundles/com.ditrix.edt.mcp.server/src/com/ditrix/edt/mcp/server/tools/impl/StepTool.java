@@ -15,7 +15,6 @@ import org.eclipse.debug.core.model.IStep;
 import org.eclipse.debug.core.model.IThread;
 
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -25,6 +24,7 @@ import com.ditrix.edt.mcp.server.utils.DebugServerTargetSupport;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
 import com.ditrix.edt.mcp.server.utils.DebugTargetResolver;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 
 /**
  * Steps a suspended thread (over / into / out) and waits for the next SUSPEND
@@ -50,7 +50,7 @@ public class StepTool implements IMcpTool
     private static final int DEFAULT_TIMEOUT = 30;
 
     /** Hard cap on the wait window, leaving room for the HTTP response. */
-    static final int MAX_TIMEOUT = McpServer.MAX_TOOL_WAIT_SECONDS;
+    static final int MAX_TIMEOUT = ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS;
 
     @Override
     public String getName()
@@ -101,9 +101,14 @@ public class StepTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        int timeout = clampTimeout(JsonUtils.extractIntArgument(params, KEY_TIMEOUT, DEFAULT_TIMEOUT));
+        return ToolWaitBudget.debugCall(NAME, timeout * 1000L, () -> executeBounded(params, timeout), true);
+    }
+
+    private String executeBounded(Map<String, String> params, int timeout)
+    {
         long threadId = JsonUtils.extractLongArgument(params, KEY_THREAD_ID, -1L);
         String kind = JsonUtils.extractStringArgument(params, "kind"); //$NON-NLS-1$
-        int timeout = clampTimeout(JsonUtils.extractIntArgument(params, KEY_TIMEOUT, DEFAULT_TIMEOUT));
 
         if (threadId <= 0)
         {
@@ -144,6 +149,7 @@ public class StepTool implements IMcpTool
             return ToolResult.error("could not determine applicationId for thread").toJson(); //$NON-NLS-1$
         }
 
+        ToolWaitBudget.checkActive();
         try
         {
             // Clear the current snapshot so waitForSuspend only catches the new

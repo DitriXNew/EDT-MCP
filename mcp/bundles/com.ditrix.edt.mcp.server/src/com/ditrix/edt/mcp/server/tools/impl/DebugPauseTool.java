@@ -118,9 +118,15 @@ public class DebugPauseTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
         int timeout = DebugPause.clampTimeoutSeconds(
             JsonUtils.extractIntArgument(params, KEY_TIMEOUT, DebugPause.DEFAULT_TIMEOUT_SECONDS));
+        return com.ditrix.edt.mcp.server.utils.ToolWaitBudget.debugCall(NAME, timeout * 1000L,
+            () -> executeBounded(params, timeout), true);
+    }
+
+    private String executeBounded(Map<String, String> params, int timeout)
+    {
+        String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
 
         DebugSessionRegistry registry = DebugSessionRegistry.get();
         registry.ensureListenerRegistered();
@@ -136,6 +142,7 @@ public class DebugPauseTool implements IMcpTool
         DebugPause.Outcome outcome;
         try
         {
+            com.ditrix.edt.mcp.server.utils.ToolWaitBudget.checkActive();
             outcome = DebugPause.pause(res.target, appId, registry, timeout * 1000L,
                 LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
         }

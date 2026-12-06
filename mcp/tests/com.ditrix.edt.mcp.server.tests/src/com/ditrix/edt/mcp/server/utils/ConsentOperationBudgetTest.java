@@ -64,9 +64,9 @@ public class ConsentOperationBudgetTest
                 clock.advance(30_000L);
                 return true;
             }));
-            assertEquals(330_000L, budget.deadline().remainingMs());
+            assertEquals(318_000L, budget.deadline().remainingMs());
             clock.advance(301_000L);
-            assertEquals(29_000L, budget.deadline().remainingMs());
+            assertEquals(17_000L, budget.deadline().remainingMs());
         }, null);
         assertEquals(BoundedJob.Outcome.COMPLETED, result.getOutcome());
         assertNull(result.getFailure());
@@ -79,6 +79,7 @@ public class ConsentOperationBudgetTest
         var budget = clock.budget(390_000L, HostKind.WINDOWED);
         ConsentOperationBudget.bind(budget, () -> {
             clock.advance(ConsentOperationBudget.PREFLIGHT_WAIT_MS - 1L);
+            assertTrue(budget.startOperation());
             ConsentOperationBudget.consent(() -> {
                 clock.advance(ConsentOperationBudget.CONSENT_WAIT_MS - 1L);
                 return true;
@@ -91,6 +92,59 @@ public class ConsentOperationBudgetTest
             + ConsentOperationBudget.CONSENT_WAIT_MS + 390_000L;
         assertTrue(maximum < McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
         assertTrue(maximum + 30_000L <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
+    }
+
+    @Test
+    public void planningLongerThanPreflightUsesTheOperationTimeoutAndConsentOnlyPausesIt()
+    {
+        Clock clock = new Clock();
+        var budget = clock.budget(330_000L, HostKind.WINDOWED);
+        AtomicBoolean asked = new AtomicBoolean();
+        var result = ConsentOperationBudget.run("native planning", 330_000L, budget, monitor -> { //$NON-NLS-1$
+            clock.advance(75_000L);
+            ConsentOperationBudget.consent(() -> {
+                asked.set(true);
+                clock.advance(30_000L);
+                return true;
+            });
+            assertEquals(255_000L, budget.deadline().remainingMs());
+            clock.advance(254_999L);
+            assertEquals(1L, budget.deadline().remainingMs());
+            clock.advance(1L);
+            assertEquals(0L, budget.deadline().remainingMs());
+        }, null);
+        assertEquals(BoundedJob.Outcome.TIMED_OUT, result.getOutcome());
+        assertTrue(asked.get());
+    }
+
+    @Test
+    public void expiredPlanningCannotAskForConsentAndGainAnotherTimeout()
+    {
+        Clock clock = new Clock();
+        var budget = clock.budget(60_000L, HostKind.WINDOWED);
+        AtomicBoolean asked = new AtomicBoolean();
+        assertTrue(budget.startOperation());
+        clock.advance(60_000L);
+        assertThrows(OperationCanceledException.class, () -> ConsentOperationBudget.bind(budget, () ->
+            ConsentOperationBudget.consent(() -> asked.compareAndSet(false, true))).run());
+        assertFalse(asked.get());
+    }
+
+    @Test
+    public void subMillisecondPlanningIsNotGivenBackOnEveryConsentReturn()
+    {
+        AtomicLong nanos = new AtomicLong();
+        var budget = new ConsentOperationBudget(1_000L, HostKind.WINDOWED, nanos::get);
+        assertTrue(budget.startOperation());
+        nanos.addAndGet(123L);
+        ConsentOperationBudget.bind(budget, () -> ConsentOperationBudget.consent(() -> {
+            nanos.addAndGet(TimeUnit.SECONDS.toNanos(20));
+            return true;
+        })).run();
+        nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(1_000L) - 124L);
+        assertEquals(1L, budget.deadline().remainingMs());
+        nanos.incrementAndGet();
+        assertEquals(0L, budget.deadline().remainingMs());
     }
 
     @Test

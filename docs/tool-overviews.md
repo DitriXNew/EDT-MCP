@@ -94,7 +94,7 @@ supplied code/comments; string data is preserved and reported with retained-char
 
 | Tool | Description |
 |------|-------------|
-| [`debug_pause`](tools/debug_pause.md) | Actively suspend a running debug session, then return its thread and stack frames. `applicationId` may be omitted only for a single active session; `timeout` defaults to 10 seconds, maximum 510. |
+| [`debug_pause`](tools/debug_pause.md) | Actively suspend a running debug session, then return its thread and stack frames. `applicationId` may be omitted only for a single active session; `timeout` defaults to 10 seconds, maximum 498. |
 | [`debug_status`](tools/debug_status.md) | List active debug sessions and suspended/running state as JSON; optional `applicationId` narrows the snapshot. Use its session IDs to target pause, resume and breakpoint inspection. |
 | [`evaluate_expression`](tools/evaluate_expression.md) | Evaluate required BSL `expression` in the paused frame selected by `frameRef` and return its typed value. Evaluation executes application code and can mutate state; it is not a read-only watch. |
 | [`get_applications`](tools/get_applications.md) | List a project's infobase applications, IDs and update state as JSON. The response also distinguishes resolved, absent and unknown default-application resolution; use the IDs for launch/update targets. |

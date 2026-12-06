@@ -12,7 +12,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.ditrix.edt.mcp.server.HostKind;
-import com.ditrix.edt.mcp.server.McpServer;
+import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -40,8 +41,7 @@ import com.e1c.g5.dt.applications.IApplication;
 public class InfobaseExtensionsTool implements IMcpTool
 {
     /** Two application lookup windows precede the operation, whose job also reserves consent. */
-    static final int MAX_TIMEOUT_SECONDS = McpServer.MAX_TOOL_WAIT_SECONDS
-        - (int)((2 * ApplicationSupport.LOOKUP_TIMEOUT_MS + ConsentOperationBudget.CONSENT_WAIT_MS) / 1000L);
+    static final int MAX_TIMEOUT_SECONDS = MetadataCascadeBudget.MAX_EXTENSION_TIMEOUT_SECONDS;
 
     public static final String NAME = "infobase_extensions";
 
@@ -80,7 +80,7 @@ public class InfobaseExtensionsTool implements IMcpTool
             .booleanProperty("confirm", "Default false previews; true requests consent and executes the write.")
             .stringProperty("expectedHash", "Required with confirm=true: contentHash from the preview; changed inputs require a fresh preview.")
             .integerProperty("timeoutSeconds", "Operation deadline, 10.." + MAX_TIMEOUT_SECONDS //$NON-NLS-1$ //$NON-NLS-2$
-                + "; default 120; consent has a separate allowance. A timeout does not imply rollback.") //$NON-NLS-1$
+                + "; default 120; includes planning; consent pauses this deadline. A timeout does not imply rollback.") //$NON-NLS-1$
             .build();
     }
 
@@ -175,24 +175,27 @@ public class InfobaseExtensionsTool implements IMcpTool
                     + "; correct it and retry.").toJson(); //$NON-NLS-1$
             }
             ConsentOperationBudget budget = operationBudget(timeout, request.confirm(), HostKind.current());
-            ApplicationSupport.ManagerResult resolved = ApplicationSupport.resolveManager(projectName);
-            if (resolved.errorJson() != null)
-            {
-                return resolved.errorJson();
-            }
-            var read = ApplicationSupport.getApplicationBounded(resolved.manager(), resolved.project(),
-                applicationId, ApplicationSupport.LOOKUP_TIMEOUT_MS);
-            if (!read.concluded())
-            {
-                return ToolResult.error(read.deadlineFailure()).toJson();
-            }
-            var found = read.valueOrRethrow();
-            if (found.isEmpty())
-            {
-                return ToolResult.error("Application '" + applicationId + "' was not found in project '"
-                    + projectName + "'; use get_applications to select the target infobase.").toJson();
-            }
-            IApplication application = found.get();
+            AtomicReference<ApplicationSupport.ManagerResult> manager = new AtomicReference<>();
+            AtomicReference<IApplication> targetApplication = new AtomicReference<>();
+            String lookupError = ToolWaitBudget.call(NAME + " preflight", //$NON-NLS-1$
+                MetadataCascadeBudget.PREFLIGHT_TIMEOUT_MS, () -> {
+                    var resolved = ApplicationSupport.resolveManager(projectName);
+                    if (resolved.errorJson() != null) return resolved.errorJson();
+                    manager.set(resolved);
+                    ToolWaitBudget.checkActive();
+                    var read = ApplicationSupport.getApplicationBounded(resolved.manager(), resolved.project(),
+                        applicationId, ApplicationSupport.LOOKUP_TIMEOUT_MS);
+                    if (!read.concluded()) return ToolResult.error(read.deadlineFailure()).toJson();
+                    var found = read.valueOrRethrow();
+                    if (found.isEmpty()) return ToolResult.error("Application '" + applicationId //$NON-NLS-1$
+                        + "' was not found in project '" + projectName //$NON-NLS-1$
+                        + "'; use get_applications to select the target infobase.").toJson(); //$NON-NLS-1$
+                    targetApplication.set(found.get());
+                    return null;
+                }, false);
+            if (lookupError != null) return lookupError;
+            var resolved = manager.get();
+            IApplication application = targetApplication.get();
             AtomicReference<ToolResult> result = new AtomicReference<>();
             AtomicBoolean mutationEntered = new AtomicBoolean();
             AtomicBoolean sessionsChecked = new AtomicBoolean();
