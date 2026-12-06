@@ -396,6 +396,189 @@ public class CleanProjectToolRecoveryAdmissionTest
         }
     }
 
+    /** The kinds of targets one call cleans. */
+    enum Targets
+    {
+        PLAIN, EDT, MIXED
+    }
+
+    /** The state of one other open project of the workspace that is not part of the scope. */
+    enum Other
+    {
+        /** Unregistered, unknown nature, manifest that cannot be read: it may depend on anything. */
+        UNREADABLE_MANIFEST,
+        /** Unregistered, declares the EDT target as its base, no running context. */
+        DECLARES_EDT_TARGET_NOT_STARTED,
+        /** Unregistered, declares the EDT target, running context. */
+        DECLARES_EDT_TARGET_STARTED,
+        /** Unregistered, declares the PLAIN target's name as its base: a plain project is no EDT base. */
+        DECLARES_PLAIN_TARGET_NOT_STARTED,
+        /** Unregistered, declares another base, no running context. */
+        FOREIGN_BASE_NOT_STARTED,
+        /** Registered; EDT's graph names another parent; its manifest cannot be read. */
+        REGISTERED_FOREIGN_PARENT_UNREADABLE,
+        /** Registered; EDT's graph names the EDT target as its parent; no running context. */
+        REGISTERED_TARGET_PARENT_NOT_STARTED,
+        /** Not BM at all (definite FALSE nature) with an unreadable manifest. */
+        NOT_BM_UNREADABLE
+    }
+
+    /**
+     * P7 applies only to lifecycle-applicable targets and only to projects that can depend on them (section 9 of
+     * stand/work/1106/MODEL.md). Both sides: a plain-only clean never fails on another project's state, and every
+     * project that does or may depend on an EDT target and is not running still refuses success.
+     */
+    @Test
+    public void dependentCheckMatrixByTargetKindAndOtherProjectState()
+    {
+        List<String> failures = new java.util.ArrayList<>();
+        int cases = 0;
+        for (Targets targets : Targets.values())
+        {
+            for (Other other : Other.values())
+            {
+                cases++;
+                String label = targets + "/" + other;
+                JsonObject result = otherProject(targets, other);
+                boolean edt = targets != Targets.PLAIN;
+                Boolean expectedState = switch (other)
+                {
+                    case UNREADABLE_MANIFEST -> null;
+                    case DECLARES_EDT_TARGET_NOT_STARTED, REGISTERED_TARGET_PARENT_NOT_STARTED -> Boolean.FALSE;
+                    default -> Boolean.TRUE; // not a dependent of a cleaned EDT target, or running
+                };
+                boolean refused = edt && !Boolean.TRUE.equals(expectedState);
+                if (result.get("success").getAsBoolean() == refused)
+                {
+                    failures.add(label + ": expected " + (refused ? "refusal" : "success") + ": " + result);
+                    continue;
+                }
+                if (refused)
+                {
+                    try
+                    {
+                        assertEquals("lifecycleRestart", result.get("phase").getAsString());
+                        assertEquals("[\"Other\"]", result.getAsJsonArray("notRestarted").toString());
+                        assertEquals(expectedState == null ? "unknown" : "false", result
+                            .getAsJsonArray("restartStates").get(0).getAsJsonObject().get("contextStarted")
+                            .getAsString());
+                        assertTrue(result.get("cleanBuildCompleted").getAsBoolean());
+                    }
+                    catch (AssertionError e)
+                    {
+                        failures.add(label + ": " + e.getMessage() + ": " + result);
+                    }
+                }
+                else
+                {
+                    if (result.has("notRestarted"))
+                    {
+                        failures.add(label + ": success must not name dependents: " + result);
+                    }
+                    String message = result.has("message") ? result.get("message").getAsString() : result.toString();
+                    if (targets == Targets.PLAIN && !message.contains("not applicable"))
+                    {
+                        failures.add(label + ": a plain-only clean says lifecycle is not applicable: " + result);
+                    }
+                }
+            }
+        }
+        assertEquals(Targets.values().length * Other.values().length, cases);
+        assertTrue(String.join("\n", failures), failures.isEmpty());
+    }
+
+    private static JsonObject otherProject(Targets targets, Other other)
+    {
+        Workspace work = new Workspace();
+        IProject plain = mock(IProject.class);
+        when(plain.getName()).thenReturn("Plain");
+        when(plain.exists()).thenReturn(true);
+        when(plain.isOpen()).thenReturn(true);
+        IProject project = mock(IProject.class);
+        when(project.getName()).thenReturn("Other");
+        when(project.isOpen()).thenReturn(true);
+        boolean registered = other == Other.REGISTERED_FOREIGN_PARENT_UNREADABLE
+            || other == Other.REGISTERED_TARGET_PARENT_NOT_STARTED;
+        var declared = switch (other)
+        {
+            case UNREADABLE_MANIFEST, REGISTERED_FOREIGN_PARENT_UNREADABLE, NOT_BM_UNREADABLE ->
+                new ExtensionOriginUtils.DeclaredBase(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE, null);
+            case DECLARES_EDT_TARGET_NOT_STARTED, DECLARES_EDT_TARGET_STARTED, REGISTERED_TARGET_PARENT_NOT_STARTED ->
+                new ExtensionOriginUtils.DeclaredBase(ExtensionOriginUtils.DeclaredBaseProject.DECLARED, "Target");
+            case DECLARES_PLAIN_TARGET_NOT_STARTED ->
+                new ExtensionOriginUtils.DeclaredBase(ExtensionOriginUtils.DeclaredBaseProject.DECLARED, "Plain");
+            case FOREIGN_BASE_NOT_STARTED ->
+                new ExtensionOriginUtils.DeclaredBase(ExtensionOriginUtils.DeclaredBaseProject.DECLARED, "Elsewhere");
+        };
+        Platform platform = new Platform(work)
+        {
+            @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
+            {
+                assertTrue("a plain target issues no restart request", info.lifecycleApplicable);
+                receipt = CleanRestartTestJob.receipt(info.name, false, List.of(info.name), List.of());
+                return receipt;
+            }
+            @Override boolean graphAvailable() { return true; }
+            @Override IProject[] workspaceProjects()
+            {
+                return new IProject[] {work.target.getWorkspaceProject(), plain, project};
+            }
+            @Override String registeredParent(IProject candidate)
+            {
+                if (candidate != project || !registered)
+                {
+                    return null;
+                }
+                return other == Other.REGISTERED_TARGET_PARENT_NOT_STARTED ? "Target" : "Elsewhere";
+            }
+            @Override Boolean bmModelProject(IProject candidate)
+            {
+                if (candidate == plain)
+                {
+                    return Boolean.FALSE; // a plain Eclipse project
+                }
+                return candidate == project && other == Other.NOT_BM_UNREADABLE ? Boolean.FALSE
+                    : candidate == project ? null : Boolean.TRUE;
+            }
+            @Override ExtensionOriginUtils.DeclaredBase declaredBase(IProject candidate)
+            {
+                if (candidate != project)
+                {
+                    throw new AssertionError("manifest of " + candidate.getName() + " read for " + other);
+                }
+                assertNotEquals("a definitely non-BM project skips its manifest", Other.NOT_BM_UNREADABLE, other);
+                assertFalse("EDT's graph decides a registered project with a parent", registered);
+                return declared;
+            }
+            @Override Boolean contextStarted(ProjectCleanInfo info)
+            {
+                if (info.project == project)
+                {
+                    return other == Other.DECLARES_EDT_TARGET_STARTED;
+                }
+                return super.contextStarted(info);
+            }
+        };
+        platform.siblings = List.of();
+        when(platform.failure.hasFailed()).thenReturn(false);
+        CleanCollection collection = new CleanCollection();
+        if (targets != Targets.EDT)
+        {
+            collection.projectsToClean.add(new ProjectCleanInfo(plain, null, "Plain", false));
+            collection.projectNamesList.add("Plain");
+        }
+        if (targets != Targets.PLAIN)
+        {
+            collection.projectsToClean.add(new ProjectCleanInfo(work.target.getWorkspaceProject(), work.target,
+                "Target"));
+            collection.projectNamesList.add("Target");
+        }
+        JsonObject result = JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 5_000, 0,
+            (info, monitor) -> {}, platform)).getAsJsonObject();
+        assertTrue("no project may be recovered", work.starts.isEmpty());
+        return result;
+    }
+
     private static void assertUnstartedDependent(JsonObject result)
     {
         assertFalse(result.toString(), result.get("success").getAsBoolean());

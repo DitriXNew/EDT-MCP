@@ -65,7 +65,12 @@ public class RestartJobFailureSignal implements AutoCloseable
     public CleanRestartEpoch beginClean(String target, Object queueLock, Map<?, ?> queue,
         BiConsumer<IDtProject, String> enqueue)
     {
-        CleanRestartEpoch epoch = new CleanRestartEpoch(target, queueLock, queue, enqueue);
+        return attach(new CleanRestartEpoch(target, queueLock, queue, enqueue));
+    }
+
+    /** Registers an epoch for the job and lifecycle notifications; package-visible for tests. */
+    CleanRestartEpoch attach(CleanRestartEpoch epoch)
+    {
         cleans.add(epoch);
         return epoch;
     }

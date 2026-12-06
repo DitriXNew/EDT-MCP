@@ -80,6 +80,10 @@ public class CleanRestartEpochTest
         }
     }
 
+    /**
+     * The post-build stamp lands on the target's still-queued native request whoever opened its batch; it never
+     * lands on a changed, duplicated, transferred or already marked request, nor after cancellation.
+     */
     @Test public void assistedSchedulingStampsOnlyTheStillQueuedNativeExtensionClean() throws Exception
     {
         IDtProject extension = mock(IDtProject.class);
@@ -92,14 +96,11 @@ public class CleanRestartEpochTest
             "newBatch", "anotherToken", "overwrittenAfterStamp", "noJob", "noTransition", "canceled"})
         {
             var queue = new HashMap<>(Map.of(extension, "UserStartedProjectCleanup"));
-            Set<Job> active = new HashSet<>(Set.of(watchdog));
             CleanRestartEpoch epoch = new CleanRestartEpoch("Base.tests", lock, queue, (project, reason) -> {
                 assertTrue(Thread.holdsLock(lock));
                 assertNotNull(queue.put(project, reason));
             })
             {
-                @Override Set<Job> activeWatchdogs() { return Set.copyOf(active); }
-
                 @Override StackTraceElement[] builderStack(Thread issuingThread)
                 {
                     return fault.equals("foreign") ? Thread.currentThread().getStackTrace() : enqueueStack(false);
@@ -116,13 +117,13 @@ public class CleanRestartEpochTest
             {
                 epoch.transferred(watchdog, Map.copyOf(queue));
                 queue.clear();
-                active.clear();
             }
             if (fault.equals("newBatch"))
             {
+                // A batch opened after the build's own one was transferred: the job made from it still runs after
+                // this build. The earlier, unmarked transfer is foreign evidence at the signal (I3).
                 queue.clear();
                 queue.put(extension, "UserStartedProjectCleanup");
-                active.add(Job.create("next batch with a delayed notification", m -> {}));
             }
             if (fault.equals("changed")) { queue.put(extension, "CompatibilityModeChange"); }
             if (fault.equals("anotherToken")) { queue.put(extension, new String("UserStartedProjectCleanup")); }
@@ -141,7 +142,7 @@ public class CleanRestartEpochTest
             epoch.observed("Base.tests", job, ServiceState.STARTED);
             assertFalse("events without done cannot confirm " + fault, epoch.confirmed("Base.tests"));
             epoch.finished(done(job, Status.OK_STATUS));
-            assertEquals(fault, fault.equals("none"), epoch.confirmed("Base.tests"));
+            assertEquals(fault, Set.of("none", "foreign", "newBatch").contains(fault), epoch.confirmed("Base.tests"));
         }
     }
 
@@ -188,11 +189,9 @@ public class CleanRestartEpochTest
         final Job foreign = Job.create("other watchdog", monitor -> {});
         final Job restart = Job.create("clean restart", monitor -> {});
         final Map<IDtProject, String> queue = new HashMap<>();
-        final Set<Job> live = new HashSet<>();
         StackTraceElement[] stack = {};
         final CleanRestartEpoch epoch = new CleanRestartEpoch("Ext", lock, queue, queue::put)
         {
-            @Override Set<Job> activeWatchdogs() { return Set.copyOf(live); }
             @Override StackTraceElement[] builderStack(Thread thread) { return stack; }
         };
 
@@ -200,7 +199,6 @@ public class CleanRestartEpochTest
         {
             when(target.getName()).thenReturn("Ext");
             when(other.getName()).thenReturn("Elsewhere");
-            live.add(foreign);
         }
 
         void deliver(ExecutorService worker, Job watchdog) throws Exception
@@ -215,7 +213,6 @@ public class CleanRestartEpochTest
         void enqueue(ExecutorService worker, boolean proxied) throws Exception
         {
             queue.put(target, "UserStartedProjectCleanup");
-            live.add(own);
             stack = enqueueStack(proxied);
             deliver(worker, own);
             stack = new StackTraceElement[0];
@@ -377,29 +374,25 @@ public class CleanRestartEpochTest
         assertFalse(call.epoch.recorded());
     }
 
-    @Test public void aDelayedForeignWatchdogDuringTheNativeScheduleCannotStampANewerBatch() throws Exception
+    @Test public void aReplacementBatchIsStampedAndTheEarlierUnmarkedTransferIsNotOurs() throws Exception
     {
         var worker = Executors.newSingleThreadExecutor();
         try
         {
             Delivery call = new Delivery();
             call.queue.put(call.target, "UserStartedProjectCleanup");
-            call.live.add(call.own);
             call.stack = enqueueStack(true);
             call.deliver(worker, call.foreign);
             call.stack = new StackTraceElement[0];
-            call.live.remove(call.own);
+            Job early = Job.create("the build's own batch, transferred before the build returned", m -> {});
+            assertNull("an unmarked transfer binds nothing", call.epoch.transferred(early, Map.copyOf(call.queue)));
             call.queue.clear();
             call.queue.put(call.target, "UserStartedProjectCleanup");
-            call.live.add(Job.create("replacement for the same native project", m -> {}));
             call.epoch.buildReturned(call.target, new NullProgressMonitor());
-            assertSame("a later same-key batch is foreign", "UserStartedProjectCleanup", call.queue.get(call.target));
+            assertNotSame("the still-queued request runs after this build", "UserStartedProjectCleanup",
+                call.queue.get(call.target));
             call.epoch.endBuild();
-            call.epoch.transferred(call.restart, Map.copyOf(call.queue));
-            call.epoch.observed("Ext", call.restart, ServiceState.STOPPED);
-            call.epoch.observed("Ext", call.restart, ServiceState.STARTED);
-            call.epoch.finished(done(call.restart, Status.OK_STATUS));
-            assertFalse(call.epoch.recorded());
+            call.complete();
         }
         finally
         {

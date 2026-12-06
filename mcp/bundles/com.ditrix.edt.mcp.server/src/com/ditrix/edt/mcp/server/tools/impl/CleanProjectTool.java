@@ -1927,48 +1927,51 @@ public class CleanProjectTool implements IMcpTool
         }
 
         /**
-         * The open EDT projects that declare a target as their base and are not part of the scope because EDT has
-         * no registered context for them, with their {@link #contextStarted} reading (FALSE, or null when it could
-         * not be read); a started one is left out. An unknown nature still requires a manifest read; an unreadable
-         * manifest cannot exclude a dependent and is reported as unknown. {@code null} when the workspace cannot
-         * be enumerated. Without the DT project manager there is no dependent graph to complete, so nothing is
-         * reported.
+         * P7: the open EDT projects that can depend on a lifecycle-applicable target and are not part of the
+         * scope, with their {@link #contextStarted} reading (FALSE, or null when it could not be read); a started
+         * one is left out. Only lifecycle-applicable targets can have EDT dependents: with none (a plain Eclipse
+         * project) nothing is checked. A project's base is read the way EDT restarts by it, as everywhere in the
+         * scope: from the project graph when EDT names a parent for it (a parent that is not a target proves it
+         * unrelated without reading its manifest), otherwise from its manifest. An unknown nature still requires
+         * that read; an unreadable manifest or project cannot exclude a dependent and is reported as unknown.
+         * {@code null} when the workspace cannot be enumerated. Without the DT project manager there is no
+         * dependent graph to complete, so nothing is reported.
          */
         Map<String, Boolean> unstartedDependents(RestartScope scope)
         {
-            if (!graphAvailable())
+            java.util.Set<String> targets = new java.util.HashSet<>();
+            scope.targets.stream().filter(project -> project.info.lifecycleApplicable)
+                .forEach(project -> targets.add(project.info.name));
+            if (targets.isEmpty() || !graphAvailable())
             {
                 return Map.of();
             }
             try
             {
-                java.util.Set<String> targets = new java.util.HashSet<>();
-                scope.targets.forEach(project -> targets.add(project.info.name));
                 java.util.Set<String> judged = new java.util.HashSet<>();
                 scope.all().forEach(project -> judged.add(project.info.name));
                 Map<String, Boolean> unstarted = new LinkedHashMap<>();
                 for (IProject project : workspaceProjects())
                 {
-                    if (project == null || !project.isOpen() || judged.contains(project.getName())
-                        || Boolean.FALSE.equals(bmModelProject(project)))
+                    if (project == null || !project.isOpen() || judged.contains(project.getName()))
                     {
                         continue;
                     }
-                    ExtensionOriginUtils.DeclaredBase declared = declaredBase(project);
-                    if (declared.state() == ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE)
+                    String name = project.getName();
+                    try
                     {
-                        unstarted.put(project.getName(), null);
-                        continue;
+                        if (dependsOnTarget(project, targets))
+                        {
+                            Boolean started = contextStarted(new ProjectCleanInfo(project, null, name));
+                            if (!Boolean.TRUE.equals(started))
+                            {
+                                unstarted.put(name, started);
+                            }
+                        }
                     }
-                    if (declared.state() != ExtensionOriginUtils.DeclaredBaseProject.DECLARED
-                        || !targets.contains(declared.name()))
+                    catch (RuntimeException e)
                     {
-                        continue;
-                    }
-                    Boolean started = contextStarted(new ProjectCleanInfo(project, null, project.getName()));
-                    if (!Boolean.TRUE.equals(started))
-                    {
-                        unstarted.put(project.getName(), started);
+                        unstarted.put(name, null); // Unreadable: it may be a dependent.
                     }
                 }
                 return unstarted;
@@ -1977,6 +1980,49 @@ public class CleanProjectTool implements IMcpTool
             {
                 Activator.logWarning("Could not read the dependents of the cleaned projects: " //$NON-NLS-1$
                     + e.getMessage());
+                return null;
+            }
+        }
+
+        /** Whether the project depends on one of the targets; throws when that cannot be decided. */
+        private boolean dependsOnTarget(IProject project, java.util.Set<String> targets)
+        {
+            String parent = registeredParent(project);
+            if (parent != null)
+            {
+                return targets.contains(parent);
+            }
+            if (Boolean.FALSE.equals(bmModelProject(project)))
+            {
+                return false;
+            }
+            ExtensionOriginUtils.DeclaredBase declared = declaredBase(project);
+            if (declared.state() == ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE)
+            {
+                throw new IllegalStateException("Cannot read the base of " + project.getName()); //$NON-NLS-1$
+            }
+            return declared.state() == ExtensionOriginUtils.DeclaredBaseProject.DECLARED
+                && targets.contains(declared.name());
+        }
+
+        /**
+         * The parent EDT's project graph names for a registered project; null when it is not registered, has no
+         * parent or cannot be read - then only its manifest can decide. A seam for the headless tests.
+         */
+        String registeredParent(IProject project)
+        {
+            if (manager == null)
+            {
+                return null;
+            }
+            try
+            {
+                IDtProject current = manager.getDtProject(project);
+                IDtProject parent = current == null ? null : manager.findParentProject(current);
+                return parent == null ? null : parent.getName();
+            }
+            catch (RuntimeException e)
+            {
                 return null;
             }
         }

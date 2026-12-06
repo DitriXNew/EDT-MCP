@@ -40,7 +40,6 @@ public class CleanRestartEpoch
     private final Map<?, ?> queue;
     private IDtProject root;
     private Thread builder;
-    private final Set<Job> witnessedWatchdogs = new HashSet<>();
     private Job directWatchdog;
     private boolean deferredReceipt;
     private final BiConsumer<IDtProject, String> enqueue;
@@ -73,7 +72,10 @@ public class CleanRestartEpoch
         return job != null && WATCHDOG.equals(job.getClass().getName());
     }
 
-    /** Called inside EDT's enqueue. Replacing the same key in a nonempty queue schedules no second watchdog. */
+    /**
+     * Called inside EDT's enqueue when the builder's request opened an empty queue: stamp it at once. A request
+     * that joins a batch someone else opened schedules no watchdog; {@link #buildReturned} stamps it instead.
+     */
     synchronized void scheduled(Job job)
     {
         if (builder == null || queueLock == null)
@@ -87,45 +89,6 @@ public class CleanRestartEpoch
                 ambiguous |= directWatchdog != null;
                 directWatchdog = job;
             }
-        }
-        else if (Thread.currentThread() != builder && root == null)
-        {
-            // Take this snapshot BEFORE sampling the native enqueue. A later batch gets a fresh watchdog.
-            // Do not acquire EDT's queue monitor here: the scheduling builder still owns it.
-            Set<Job> active = activeWatchdogs();
-            if (active != null && active.contains(job) && schedulingClean(builderStack(builder)))
-            {
-                witnessedWatchdogs.addAll(active);
-            }
-        }
-    }
-
-    Set<Job> activeWatchdogs()
-    {
-        try
-        {
-            Set<Job> active = new HashSet<>();
-            for (Job job : Job.getJobManager().find(null))
-            {
-                if (isWatchdog(job))
-                {
-                    Object owner = ReflectionUtils.getFieldValue(job, "this$0"); //$NON-NLS-1$
-                    Object lock = ReflectionUtils.getFieldValue(owner, "projectRestartQueueLock"); //$NON-NLS-1$
-                    if (lock == null)
-                    {
-                        return null;
-                    }
-                    if (lock == queueLock)
-                    {
-                        active.add(job);
-                    }
-                }
-            }
-            return active;
-        }
-        catch (Exception e)
-        {
-            return null;
         }
     }
 
@@ -215,12 +178,17 @@ public class CleanRestartEpoch
         return match;
     }
 
-    /** On assisted delivery submit our identified request only into the native build's still-open batch. */
+    /**
+     * Stamp the target's still-queued request after the build returned, whoever opened its batch (a foreign
+     * request, or the builder's own watchdog notified on another thread). The job EDT later creates from the
+     * queue is created after this stamp, hence after this CLEAN_BUILD. If the builder's own request was already
+     * transferred unstamped, that job carries no mark of this call and makes it unprovable (I3), never successful.
+     */
     public void buildReturned(IDtProject expected, IProgressMonitor monitor)
     {
         synchronized (this)
         {
-            if (witnessedWatchdogs.isEmpty() || root != null || expected == null || Thread.currentThread() != builder)
+            if (root != null || expected == null || queueLock == null || Thread.currentThread() != builder)
             {
                 return;
             }
@@ -229,11 +197,7 @@ public class CleanRestartEpoch
         {
             synchronized (this)
             {
-                // EDT opens each empty queue with a new one-shot watchdog under this same monitor.
-                // Even if every notification of a replacement batch is delayed, its job is already registered.
-                Set<Job> active = activeWatchdogs();
-                if (builder == Thread.currentThread() && root == null && active != null && !active.isEmpty()
-                    && witnessedWatchdogs.containsAll(active) && !monitor.isCanceled()
+                if (builder == Thread.currentThread() && root == null && !monitor.isCanceled()
                     && !Thread.currentThread().isInterrupted())
                 {
                     claimRequest(expected);
@@ -263,7 +227,6 @@ public class CleanRestartEpoch
     public synchronized void endBuild()
     {
         builder = null;
-        witnessedWatchdogs.clear();
     }
 
     synchronized void finished(IJobChangeEvent event)
