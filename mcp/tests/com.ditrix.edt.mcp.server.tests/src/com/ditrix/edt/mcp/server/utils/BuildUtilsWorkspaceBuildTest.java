@@ -81,8 +81,7 @@ public class BuildUtilsWorkspaceBuildTest
     @Test
     public void testScopedWatchTracksAllBuildsButOnlyTargetFailuresFromTheDoneEvent()
     {
-        IProject target = mock(IProject.class);
-        when(target.getFullPath()).thenReturn(new Path("/Target")); //$NON-NLS-1$
+        IProject target = projectRule("/Target"); //$NON-NLS-1$
         Job job = familyJob(0);
         AtomicReference<IJobChangeListener> listener = new AtomicReference<>();
         IJobChangeEvent event = mock(IJobChangeEvent.class);
@@ -99,7 +98,7 @@ public class BuildUtilsWorkspaceBuildTest
         when(otherFailure.getChildren()).thenReturn(new IStatus[0]);
         try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(
             queueOf(listener, () -> new Job[0]), List.of(family),
-            (ended, result) -> BuildUtils.failedForProject(ended, target, result)))
+            (ended, result) -> BuildUtils.buildOutcomeForProject(ended, target, result)))
         {
             listener.get().scheduled(event);
             assertTrue(watch.snapshot().unfinished());
@@ -115,10 +114,68 @@ public class BuildUtilsWorkspaceBuildTest
             listener.get().done(event);
             assertTrue(watch.snapshot().failed());
             listener.get().scheduled(event);
+            job.setRule(target);
             when(event.getResult()).thenReturn(Status.OK_STATUS);
             listener.get().done(event);
             assertFalse(watch.snapshot().failed());
             assertEquals(6L, watch.snapshot().events());
+        }
+    }
+
+    @Test
+    public void testProjectFailureLatchChangesOnlyOnObservedTargetFailureOrSuccess()
+    {
+        IProject target = projectRule("/Target"); //$NON-NLS-1$
+        IProject other = projectRule("/Other"); //$NON-NLS-1$
+        IWorkspaceRoot root = mock(IWorkspaceRoot.class);
+        when(root.contains(root)).thenReturn(true);
+        when(root.isConflicting(root)).thenReturn(true);
+        Job job = familyJob(0);
+        AtomicReference<IJobChangeListener> listener = new AtomicReference<>();
+        IJobChangeEvent event = mock(IJobChangeEvent.class);
+        when(event.getJob()).thenReturn(job);
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(
+            queueOf(listener, () -> new Job[0]), List.of(family),
+            (ended, result) -> BuildUtils.buildOutcomeForProject(ended, target, result)))
+        {
+            long events = 0;
+            for (ISchedulingRule broad : java.util.Arrays.asList(root,
+                new MultiRule(new ISchedulingRule[] {target, other}), null))
+            {
+                for (int severity : new int[] {IStatus.ERROR, IStatus.CANCEL})
+                {
+                    job.setRule(target);
+                    when(event.getResult()).thenReturn(new Status(severity, "test", "target failed")); //$NON-NLS-1$ //$NON-NLS-2$
+                    listener.get().done(event);
+                    events++;
+                    assertTrue(watch.snapshot().failed());
+                    job.setRule(broad);
+                    for (IStatus unobserved : java.util.Arrays.asList(
+                        resourceFailure(severity, "/Other/src/module.bsl"), //$NON-NLS-1$
+                        new Status(severity, "test", "unattributed"), Status.OK_STATUS, //$NON-NLS-1$ //$NON-NLS-2$
+                        new Status(IStatus.WARNING, "test", "warning"), null)) //$NON-NLS-1$ //$NON-NLS-2$
+                    {
+                        listener.get().scheduled(event);
+                        assertTrue(watch.snapshot().unfinished());
+                        when(event.getResult()).thenReturn(unobserved);
+                        listener.get().done(event);
+                        events += 2;
+                        assertTrue("unattributed run must preserve the target failure", watch.snapshot().failed()); //$NON-NLS-1$
+                        assertFalse(watch.snapshot().unfinished());
+                        assertEquals(events, watch.snapshot().events());
+                    }
+                    job.setRule(other);
+                    when(event.getResult()).thenReturn(Status.OK_STATUS);
+                    listener.get().done(event);
+                    events++;
+                    assertTrue(watch.snapshot().failed());
+                    job.setRule(target);
+                    listener.get().done(event);
+                    events++;
+                    assertFalse("observed successful target run clears its failure", watch.snapshot().failed()); //$NON-NLS-1$
+                    assertEquals(events, watch.snapshot().events());
+                }
+            }
         }
     }
 
@@ -820,7 +877,7 @@ public class BuildUtilsWorkspaceBuildTest
             when(event.getJob()).thenReturn(job);
             try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(
                 queueOf(listener, () -> new Job[0]), List.of(family),
-                (ended, result) -> BuildUtils.failedForProject(ended, target, result)))
+                (ended, result) -> BuildUtils.buildOutcomeForProject(ended, target, result)))
             {
                 long events = 0;
                 for (int severity : new int[] {IStatus.ERROR, IStatus.CANCEL})
@@ -842,6 +899,12 @@ public class BuildUtilsWorkspaceBuildTest
                         assertFalse(watch.snapshot().unfinished());
                         assertEquals(failure == targetFailure || failure == nested, watch.snapshot().failed());
                         assertNull("the done event is the only failure evidence", job.getResult()); //$NON-NLS-1$
+                        job.setRule(target);
+                        when(event.getResult()).thenReturn(Status.OK_STATUS);
+                        listener.get().done(event);
+                        events++;
+                        assertFalse(watch.snapshot().failed());
+                        job.setRule(rule);
                     }
                 }
             }

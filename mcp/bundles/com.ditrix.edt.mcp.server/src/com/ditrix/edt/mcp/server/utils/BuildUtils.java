@@ -1,4 +1,4 @@
-/**
+﻿/**
  * MCP Server for EDT
  * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
  * Licensed under AGPL-3.0-or-later
@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
-import java.util.function.BiPredicate;
+import java.util.function.BiFunction;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -244,6 +244,38 @@ public final class BuildUtils
             || failedInProject(result, project);
     }
 
+    /** Only observed project success clears a prior project failure; absence of failure is not success. */
+    enum BuildOutcome { FAILED, SUCCEEDED, UNATTRIBUTED }
+
+    static BuildOutcome buildOutcomeForProject(Job job, IProject project, IStatus result)
+    {
+        if (failedForProject(job, project, result))
+        {
+            return BuildOutcome.FAILED;
+        }
+        ISchedulingRule rule = job.getRule();
+        return result != null && result.isOK()
+            && ((rule != null && (project.equals(rule) || project.contains(rule)))
+                || statusInProject(result, project)) ? BuildOutcome.SUCCEEDED : BuildOutcome.UNATTRIBUTED;
+    }
+
+    private static boolean statusInProject(IStatus status, IProject project)
+    {
+        if (status instanceof IResourceStatus resource && resource.getPath() != null
+            && project.getFullPath().isPrefixOf(resource.getPath()))
+        {
+            return true;
+        }
+        for (IStatus child : status.getChildren())
+        {
+            if (statusInProject(child, project))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Eclipse builder failures can carry the affected resource path inside a MultiStatus. */
     static boolean failedInProject(IStatus status, IProject project)
     {
@@ -323,7 +355,7 @@ public final class BuildUtils
             /**
              * @param events the number of state changes of workspace build jobs since the watch was opened
              * @param unfinished whether some tracked build has not been reported finished yet
-             * @param failed whether the latest finished run of some build ended canceled or with an error
+             * @param failed whether an observed failure has no subsequent successful run in the watched scope
              */
             public Snapshot(long events, boolean unfinished, boolean failed)
             {
@@ -437,11 +469,11 @@ public final class BuildUtils
         return watchJobFamilies(Job.getJobManager(), WORKSPACE_BUILD_FAMILIES);
     }
 
-    /** Watches all workspace activity, attributing only observed target-project failures to this owner. */
+    /** Watches all workspace activity; only observed target-project success clears a target failure. */
     public static BuildWatch watchWorkspaceBuild(IProject project)
     {
         return watchJobFamilies(Job.getJobManager(), WORKSPACE_BUILD_FAMILIES,
-            (job, result) -> failedForProject(job, project, result));
+            (job, result) -> buildOutcomeForProject(job, project, result));
     }
 
     /**
@@ -454,13 +486,15 @@ public final class BuildUtils
      */
     static BuildWatch watchJobFamilies(IJobManager manager, List<Object> families)
     {
-        return watchJobFamilies(manager, families, (job, result) -> true);
+        return watchJobFamilies(manager, families, (job, result) -> result == null ? BuildOutcome.UNATTRIBUTED
+            : result.matches(IStatus.ERROR | IStatus.CANCEL) ? BuildOutcome.FAILED
+                : result.isOK() ? BuildOutcome.SUCCEEDED : BuildOutcome.UNATTRIBUTED);
     }
 
     static BuildWatch watchJobFamilies(IJobManager manager, List<Object> families,
-        BiPredicate<Job, IStatus> failureApplies)
+        BiFunction<Job, IStatus, BuildOutcome> outcomeOf)
     {
-        FamilyWatch watch = new FamilyWatch(manager, families, failureApplies);
+        FamilyWatch watch = new FamilyWatch(manager, families, outcomeOf);
         // Listening first, then the builds already in the queue: one that ends in between has its end notified to
         // the listener, which is how trackQueued tells it from one that is still to end.
         manager.addJobChangeListener(watch);
@@ -486,12 +520,12 @@ public final class BuildUtils
     {
         private final IJobManager manager;
         private final List<Object> families;
-        private final BiPredicate<Job, IStatus> failureApplies;
+        private final BiFunction<Job, IStatus, BuildOutcome> outcomeOf;
         /** A failed attribution is not evidence that the observed build succeeded. */
         private RuntimeException observationFailure;
         /** Guarded by the watch: how many state changes of watched jobs were notified. */
         private long events;
-        /** Guarded by the watch: the jobs whose latest finished run ended canceled or with an error. */
+        /** Guarded by the watch: failures latched until an observed successful run in the same scope. */
         private final Set<Job> failed = new HashSet<>();
         /**
          * Guarded by the watch: the jobs in the queue at the opening, or seen scheduled, woken, put to sleep or
@@ -504,11 +538,11 @@ public final class BuildUtils
          */
         private Set<Job> endedWhileOpening = new HashSet<>();
 
-        FamilyWatch(IJobManager manager, List<Object> families, BiPredicate<Job, IStatus> failureApplies)
+        FamilyWatch(IJobManager manager, List<Object> families, BiFunction<Job, IStatus, BuildOutcome> outcomeOf)
         {
             this.manager = manager;
             this.families = families;
-            this.failureApplies = failureApplies;
+            this.outcomeOf = outcomeOf;
         }
 
         /**
@@ -593,14 +627,10 @@ public final class BuildUtils
                 return;
             }
             IStatus result = event.getResult();
-            boolean unsuccessful =
-                result != null && (result.getSeverity() == IStatus.CANCEL || result.matches(IStatus.ERROR));
+            BuildOutcome outcome = BuildOutcome.UNATTRIBUTED;
             try
             {
-                if (unsuccessful)
-                {
-                    unsuccessful = failureApplies.test(job, result);
-                }
+                outcome = outcomeOf.apply(job, result);
             }
             catch (RuntimeException e)
             {
@@ -613,11 +643,11 @@ public final class BuildUtils
             {
                 // Counted, its outcome recorded and no longer unfinished in one step: see watchWorkspaceBuild.
                 events++;
-                if (unsuccessful)
+                if (outcome == BuildOutcome.FAILED)
                 {
                     failed.add(job);
                 }
-                else
+                else if (outcome == BuildOutcome.SUCCEEDED)
                 {
                     failed.remove(job);
                 }

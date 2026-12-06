@@ -58,6 +58,19 @@ import com.e1c.g5.v8.dt.check.ICheckScheduler;
  * 2. Find objects by FQN
  * 3. Schedule validation for those objects
  * 4. Wait for validation to complete
+ * <p>
+ * Outcome is a function of two observed facts, never of the owner's commit flag:
+ * <table>
+ * <caption>Observed platform state and retry policy</caption>
+ * <tr><th>Platform work entered</th><th>Settlement observed</th><th>Outcome</th></tr>
+ * <tr><td>No</td><td>No</td><td>EDT_DID_NOT_START / NOTHING_RAN_RETRY_IS_SAFE</td></tr>
+ * <tr><td>Yes</td><td>No</td><td>Mutation outcome unknown; retain actual observations</td></tr>
+ * <tr><td>Yes</td><td>Yes</td><td>Observed success or domain refusal</td></tr>
+ * </table>
+ * Entry is recorded immediately before the first platform boundary (opening the build watch).
+ * Entry and abandonment share one gate: a queued job cannot enter after a no-run result.
+ * Settlement requires the validated DD probe, stable watch snapshots and final empty build queue.
+ * Once published, that fact survives a later deadline, interrupt or watch-close failure.
  */
 public class RevalidateObjectsTool implements IMcpTool
 {
@@ -199,17 +212,15 @@ public class RevalidateObjectsTool implements IMcpTool
 
     private String runRevalidation(String projectName, List<String> objectFqns, ProgressReporter progress)
     {
-        CommittedState state = new CommittedState();
-        boolean committed = false;
+        PlatformState state = new PlatformState();
         try
         {
             progress.add("Resolving project '" + projectName + "'."); //$NON-NLS-1$ //$NON-NLS-2$
             IProject project = support.resolveProject(projectName);
             if (!progress.tryCommit())
             {
-                return null;
+                return state.finish(projectName, null, progress.remainingMillis() <= 0);
             }
-            committed = true;
             IProgressMonitor monitor = ProjectRevalidationJobs.deadlineMonitor(progress);
             try
             {
@@ -220,41 +231,28 @@ public class RevalidateObjectsTool implements IMcpTool
                     progress.remainingMillis(), ignored -> {
                         try
                         {
-                            checkBudget(monitor);
-                            state.result = runCommitted(projectName, project, objectFqns, progress, monitor, state);
+                            if (state.tryEnter(monitor))
+                            {
+                                runCommitted(projectName, project, objectFqns, progress, monitor, state);
+                            }
                         }
                         finally
                         {
                             state.interrupted = Thread.currentThread().isInterrupted();
                         }
-                    }, () -> monitor.setCanceled(true));
-                if (bounded.getOutcome() == BoundedJob.Outcome.TIMED_OUT_BEFORE_START)
+                    }, () -> state.revoke(monitor));
+                if (bounded.getOutcome() == BoundedJob.Outcome.COMPLETED && state.interrupted)
                 {
-                    // BoundedJob proved cancellation before work entry; no watch/refresh could run.
-                    return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START,
-                        NAME, "the revalidation deadline elapsed before its platform job started") //$NON-NLS-1$
-                        + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
-                        + " Check EDT services and retry revalidate_objects.").toJson(); //$NON-NLS-1$
+                    Thread.currentThread().interrupt();
                 }
-                if (bounded.getOutcome() == BoundedJob.Outcome.COMPLETED)
-                {
-                    if (state.interrupted)
-                    {
-                        Thread.currentThread().interrupt();
-                    }
-                    if (bounded.getFailure() == null)
-                    {
-                        return state.result;
-                    }
-                }
-                return state.unknown(projectName, bounded.getFailure(),
-                    bounded.getOutcome() == BoundedJob.Outcome.TIMED_OUT);
+                // Every bounded outcome uses the same observed state, including NOT_RUN and interruption.
+                return state.finish(projectName, bounded.getFailure(),
+                    bounded.getOutcome() == BoundedJob.Outcome.TIMED_OUT || progress.remainingMillis() <= 0);
             }
             finally
             {
-                // Also revokes a NOT_RUN job retained by a suspended manager. If a blocked call returns
-                // late, the next checkpoint refuses further platform stages; its result is never published.
-                monitor.setCanceled(true);
+                // Atomically close entry before a retained NOT_RUN job can start after the owner returns.
+                state.revoke(monitor);
             }
         }
         catch (Exception e)
@@ -263,14 +261,12 @@ public class RevalidateObjectsTool implements IMcpTool
             {
                 Thread.currentThread().interrupt();
             }
-            return committed ? state.unknown(projectName, e, progress.remainingMillis() <= 0)
-                : e instanceof IllegalArgumentException ? ToolResult.error(e.getMessage()).toJson()
-                    : revalidationFailure(projectName, e);
+            return state.finish(projectName, e, progress.remainingMillis() <= 0);
         }
     }
 
-    private String runCommitted(String projectName, IProject project, List<String> objectFqns,
-        ProgressReporter progress, IProgressMonitor monitor, CommittedState state)
+    private void runCommitted(String projectName, IProject project, List<String> objectFqns,
+        ProgressReporter progress, IProgressMonitor monitor, PlatformState state)
     {
         String result = null;
         try
@@ -314,10 +310,8 @@ public class RevalidateObjectsTool implements IMcpTool
                 }
                 // A refusal after refresh still needs settlement; never discard either error.
                 state.operation = result;
-                String unsettled = awaitValidation(projectName, project, progress, monitor, watch, state);
-                result = combineSettlementError(unsettled, result);
+                awaitValidation(projectName, project, progress, monitor, watch, state);
             }
-            return result;
         }
         catch (Exception e)
         {
@@ -325,8 +319,8 @@ public class RevalidateObjectsTool implements IMcpTool
             {
                 Thread.currentThread().interrupt();
             }
-            // Includes a failed watch close: success is no longer independently observable.
-            return state.unknown(projectName, e, false);
+            // A close failure cannot erase settlement already observed inside the watch.
+            state.failure = e;
         }
     }
 
@@ -334,15 +328,59 @@ public class RevalidateObjectsTool implements IMcpTool
     private record SettlementObservation(BuildUtils.BuildWait build, BuildUtils.Validation validation,
         boolean buildFailed) { }
 
-    private static final class CommittedState
+    private static final class PlatformState
     {
+        private boolean enteredPlatformWork;
+        private boolean settled;
+        private boolean revoked;
+        private String settledResult;
+        volatile Throwable failure;
         volatile SettlementObservation observation = new SettlementObservation(null, null, false);
         volatile String operation;
-        String result;
         boolean interrupted;
 
-        String unknown(String projectName, Throwable failure, boolean expired)
+        synchronized boolean tryEnter(IProgressMonitor monitor)
         {
+            if (revoked || monitor.isCanceled())
+            {
+                return false;
+            }
+            enteredPlatformWork = true;
+            return true;
+        }
+
+        synchronized void revoke(IProgressMonitor monitor)
+        {
+            revoked = true;
+            monitor.setCanceled(true);
+        }
+
+        synchronized void observeSettled(String result)
+        {
+            if (!revoked)
+            {
+                settledResult = result;
+                settled = true;
+            }
+        }
+
+        synchronized String finish(String projectName, Throwable cause, boolean expired)
+        {
+            revoked = true;
+            if (!enteredPlatformWork)
+            {
+                String detail = cause == null
+                    ? "the owner deadline or admission ended before platform handoff" //$NON-NLS-1$
+                    : PlatformFailures.describe(cause);
+                return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, NAME, detail)
+                    + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
+                    + " Check EDT services and retry revalidate_objects.").toJson(); //$NON-NLS-1$
+            }
+            if (settled)
+            {
+                return settledResult;
+            }
+            Throwable failure = cause == null ? this.failure : cause;
             SettlementObservation observed = observation;
             String unsettled = expired ? withSettlementObservations(ToolResult.errorWithUnknownMutationOutcome(
                 "Revalidation settlement deadline expired for '" + projectName //$NON-NLS-1$
@@ -465,8 +503,8 @@ public class RevalidateObjectsTool implements IMcpTool
     }
 
     /** Runs inside the bounded platform job; one budget covers joins and final observations. */
-    private String awaitValidation(String projectName, IProject project, ProgressReporter progress,
-        IProgressMonitor monitor, BuildUtils.BuildWatch watch, CommittedState state)
+    private void awaitValidation(String projectName, IProject project, ProgressReporter progress,
+        IProgressMonitor monitor, BuildUtils.BuildWatch watch, PlatformState state)
     {
         boolean buildFailed = false;
         BuildUtils.BuildWait build = null;
@@ -534,22 +572,19 @@ public class RevalidateObjectsTool implements IMcpTool
                 }
                 if (validation == BuildUtils.Validation.UNKNOWN)
                 {
-                    return unobservableSettlement(projectName, null, build, validation, buildFailed);
+                    return;
                 }
                 if (validation == BuildUtils.Validation.VALIDATED)
                 {
-                    return buildFailed ? withSettlementObservations(ToolResult.error(
+                    String refusal = buildFailed ? withSettlementObservations(ToolResult.error(
                         "A project build failed for '" + projectName //$NON-NLS-1$
                             + "'. Check get_project_errors and EDT services before retrying."), //$NON-NLS-1$
                         build, validation, true).toJson() : null;
+                    state.observeSettled(combineSettlementError(refusal, state.operation));
+                    return;
                 }
                 support.pause();
             }
-            return withSettlementObservations(ToolResult.errorWithUnknownMutationOutcome(
-                "Revalidation settlement deadline expired for '" + projectName //$NON-NLS-1$
-                + "'. Validation may still be running in EDT; no shared jobs were cancelled. " //$NON-NLS-1$
-                + "Check get_project_errors and wait for EDT to settle before retrying revalidate_objects."), //$NON-NLS-1$
-                build, validation, buildFailed).toJson();
         }
         catch (Exception e)
         {
@@ -557,7 +592,7 @@ public class RevalidateObjectsTool implements IMcpTool
             {
                 Thread.currentThread().interrupt();
             }
-            return unobservableSettlement(projectName, e, build, validation, buildFailed);
+            state.failure = e;
         }
     }
 

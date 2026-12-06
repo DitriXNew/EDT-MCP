@@ -783,8 +783,8 @@ public class RevalidateObjectsJobTest
             f.failWatchClose = true;
             String result = f.call("45", List.of("Catalog.Products")); //$NON-NLS-1$ //$NON-NLS-2$
             var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
-            assertTrue(error.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
-            assertEquals(com.google.gson.JsonParser.parseString(f.serviceError), error.get("operationError")); //$NON-NLS-1$
+            assertFalse(error.has("mutationOutcomeUnknown")); //$NON-NLS-1$
+            assertEquals(com.google.gson.JsonParser.parseString(f.serviceError), error);
         }
     }
 
@@ -808,7 +808,7 @@ public class RevalidateObjectsJobTest
         }
     }
 
-    private static String run(Fixture f, List<String> objects, ProgressReporter reporter) throws Exception
+    static String run(Fixture f, List<String> objects, ProgressReporter reporter) throws Exception
     {
         var run = RevalidateObjectsTool.class.getDeclaredMethod("runRevalidation", //$NON-NLS-1$
             String.class, List.class, ProgressReporter.class);
@@ -903,7 +903,7 @@ public class RevalidateObjectsJobTest
                     assertFalse(result, error.get("success").getAsBoolean()); //$NON-NLS-1$
                     assertTrue(result, result.contains(String.format(java.util.Locale.ROOT,
                         McpConstants.EDT_DID_NOT_START, RevalidateObjectsTool.NAME,
-                        "the revalidation deadline elapsed before its platform job started"))); //$NON-NLS-1$
+                        "the owner deadline or admission ended before platform handoff"))); //$NON-NLS-1$
                     assertTrue(result, result.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
                     assertTrue(result, result.contains("retry revalidate_objects")); //$NON-NLS-1$
                     for (String key : List.of("mutationOutcomeUnknown", "mutationCommitted", "buildWait", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -955,7 +955,7 @@ public class RevalidateObjectsJobTest
             try
             {
                 String result = f.call("45", null); //$NON-NLS-1$
-                assertTrue(result, result.contains("\"mutationOutcomeUnknown\":true")); //$NON-NLS-1$
+                assertTrue(result, result.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
                 assertNotNull(queued.get());
                 f.barrier();
             }
@@ -1015,19 +1015,27 @@ public class RevalidateObjectsJobTest
             {
                 assertEquals(BackgroundJobs.CancellationOutcome.ALREADY_COMMITTED, f.jobs.cancel(id).getOutcome());
                 String result = String.valueOf(f.done(id).getResult());
-                var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
-                assertTrue(stage + result, error.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
-                assertTrue(stage + result, result.contains("deadline expired")); //$NON-NLS-1$
-                assertEquals(1L, platformDone.getCount());
-                if (f.serviceError != null)
+                if (stage.equals("watch-close")) //$NON-NLS-1$
                 {
-                    assertEquals(com.google.gson.JsonParser.parseString(f.serviceError), error.get("operationError")); //$NON-NLS-1$
-                    assertEquals("VALIDATED", error.get("validation").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+                    assertTrue(result, result.contains("# Revalidation completed")); //$NON-NLS-1$
                 }
-                if (stage.equals("bm-entry") || stage.equals("bm-lookup")) //$NON-NLS-1$ //$NON-NLS-2$
+                else
                 {
-                    assertFalse(error.has("buildWait")); //$NON-NLS-1$
-                    assertFalse(error.has("validation")); //$NON-NLS-1$
+                    var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
+                    assertTrue(stage + result, error.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+                    assertTrue(stage + result, result.contains("deadline expired")); //$NON-NLS-1$
+                    assertEquals(1L, platformDone.getCount());
+                    if (f.serviceError != null)
+                    {
+                        assertEquals(com.google.gson.JsonParser.parseString(f.serviceError),
+                            error.get("operationError")); //$NON-NLS-1$
+                        assertEquals("VALIDATED", error.get("validation").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+                    }
+                    if (stage.equals("bm-entry") || stage.equals("bm-lookup")) //$NON-NLS-1$ //$NON-NLS-2$
+                    {
+                        assertFalse(error.has("buildWait")); //$NON-NLS-1$
+                        assertFalse(error.has("validation")); //$NON-NLS-1$
+                    }
                 }
                 f.barrier();
                 assertFalse(stage, f.jobs.get(id).isClaimed());
@@ -1065,7 +1073,7 @@ public class RevalidateObjectsJobTest
         throw new AssertionError("Expected pending Markdown with jobId: " + pending); //$NON-NLS-1$
     }
 
-    private static final class Fixture extends RevalidateObjectsTool.Support implements AutoCloseable
+    static class Fixture extends RevalidateObjectsTool.Support implements AutoCloseable
     {
         final BackgroundJobs jobs = new BackgroundJobs(100, 1);
         final ProjectRevalidationJobs admission;
