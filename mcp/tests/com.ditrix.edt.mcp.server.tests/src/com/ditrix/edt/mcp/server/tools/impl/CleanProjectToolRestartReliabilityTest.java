@@ -135,7 +135,6 @@ public class CleanProjectToolRestartReliabilityTest
         @Override ProjectRestartWaiter prepare(IDtProject project)
         {
             ProjectRestartWaiter waiter = mock(ProjectRestartWaiter.class);
-            when(waiter.restartObserved()).thenReturn(true);
             when(waiter.awaitUntil(anyLong(), any(), any())).thenReturn(true);
             return waiter;
         }

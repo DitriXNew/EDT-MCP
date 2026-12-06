@@ -429,18 +429,18 @@ public final class LifecycleWaiter
     {
         private final IServicesOrchestrator orchestrator;
         private final String projectName;
-        /** Replaced by {@link #rearm()}: a wait takes the latch that is current when it begins. */
-        private volatile CountDownLatch stoppedLatch = new CountDownLatch(1);
-        private volatile CountDownLatch startedLatch = new CountDownLatch(1);
-        /** Whether STOPPED was seen since the registration or the last {@link #rearm()}; guarded by this. */
-        private boolean seenStopped;
-        /** Identifies the clean boundary at callback entry; guarded by this. */
-        private long restartEpoch;
+        private final CountDownLatch stoppedLatch = new CountDownLatch(1);
+        private final CountDownLatch startedLatch = new CountDownLatch(1);
+        private volatile boolean seenStopped;
         private final IServiceContextLifecycleListener listener;
         private final long registrationTime;
         private volatile BiConsumer<ProjectContext, ServiceState> cleanObserver;
 
-        /** Also deliver source identity to a clean that must distinguish overlapping restart requests. */
+        /**
+         * Also deliver every event with its context to a clean. The clean attributes an event by the marks EDT
+         * carries in the context (its phase origin, its start request), never by this waiter's latches or by the
+         * thread that delivers it.
+         */
         public void observeClean(BiConsumer<ProjectContext, ServiceState> observer)
         {
             cleanObserver = observer;
@@ -461,11 +461,6 @@ public final class LifecycleWaiter
                 @Override
                 public void contextStateChanged(ILifecycleContext context, ServiceState state)
                 {
-                    long epoch;
-                    synchronized (ProjectRestartWaiter.this)
-                    {
-                        epoch = restartEpoch;
-                    }
                     if (context instanceof ProjectContext)
                     {
                         ProjectContext projectContext = (ProjectContext) context;
@@ -474,8 +469,7 @@ public final class LifecycleWaiter
                         if (contextProject != null && projectName.equals(contextProject.getName()))
                         {
                             Activator.logInfo("Lifecycle event for " + projectName + ": " + state); //$NON-NLS-1$ //$NON-NLS-2$
-                            beforeRecordState(state);
-                            recordState(projectContext, state, epoch);
+                            recordState(projectContext, state);
                         }
                     }
                 }
@@ -486,22 +480,13 @@ public final class LifecycleWaiter
             Activator.logInfo("Lifecycle listener registered for: " + projectName); //$NON-NLS-1$
         }
         
-        /** Test seam after the callback captured its epoch, before it records the event. */
-        void beforeRecordState(ServiceState state)
-        {
-            // Production callbacks proceed directly to the synchronized recording below.
-        }
-
-        private synchronized void recordState(ProjectContext context, ServiceState state, long epoch)
+        private void recordState(ProjectContext context, ServiceState state)
         {
             lifecycleEvents.incrementAndGet();
-            if (cleanObserver != null)
+            BiConsumer<ProjectContext, ServiceState> observer = cleanObserver;
+            if (observer != null)
             {
-                cleanObserver.accept(context, state);
-            }
-            if (epoch != restartEpoch)
-            {
-                return; // An older callback still counts as an event, but cannot satisfy the new clean's latches.
+                observer.accept(context, state);
             }
             if (state == ServiceState.STOPPED)
             {
@@ -512,21 +497,6 @@ public final class LifecycleWaiter
             {
                 startedLatch.countDown();
             }
-        }
-
-        /**
-         * Forgets every STOPPED and STARTED seen so far: from now on {@link #restartObserved()} and the waits answer
-         * only for a restart that BEGINS after this call. For a caller whose listener was registered before an
-         * earlier operation that can restart the same project (a clean of its base): a restart latched then is no
-         * evidence for the operation that starts now. {@link #lifecycleEvents()} is not reset. Call it before the
-         * operation and before any wait; a wait already running keeps the latch it began with.
-         */
-        public synchronized void rearm()
-        {
-            restartEpoch++;
-            seenStopped = false;
-            stoppedLatch = new CountDownLatch(1);
-            startedLatch = new CountDownLatch(1);
         }
 
         /**
@@ -606,12 +576,6 @@ public final class LifecycleWaiter
         public long lifecycleEvents()
         {
             return lifecycleEvents.get();
-        }
-
-        /** Whether STOPPED followed by STARTED was observed after registration or the last {@link #rearm()}. */
-        public boolean restartObserved()
-        {
-            return startedLatch.getCount() == 0;
         }
 
         private static long remainingMs(long deadlineNanos)

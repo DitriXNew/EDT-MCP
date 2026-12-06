@@ -107,7 +107,6 @@ public class CleanProjectToolRestartScopeTest
         {
             events.add("prepare:" + project.getName());
             ProjectRestartWaiter waiter = mock(ProjectRestartWaiter.class);
-            when(waiter.restartObserved()).thenReturn(true);
             waiters.put(project, waiter);
             return waiter;
         }
@@ -471,7 +470,6 @@ public class CleanProjectToolRestartScopeTest
             @Override ProjectRestartWaiter prepare(IDtProject project)
             {
                 ProjectRestartWaiter waiter = mock(ProjectRestartWaiter.class);
-                when(waiter.restartObserved()).thenReturn(true);
                 return waiter;
             }
             @Override long restartQuietMs() { return 1; }

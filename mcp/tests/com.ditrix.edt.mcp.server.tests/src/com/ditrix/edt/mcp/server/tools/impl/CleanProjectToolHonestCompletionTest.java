@@ -77,6 +77,8 @@ public class CleanProjectToolHonestCompletionTest
         int cleans;
         boolean missingWaiter;
         boolean failedReceipt;
+        /** Whether the failed job delivered its own STOPPED then STARTED for the project. */
+        boolean targetRestarted, siblingRestarted;
         boolean recovery;
         long now;
         long spendPerWait;
@@ -103,8 +105,8 @@ public class CleanProjectToolHonestCompletionTest
         @Override CleanRestartEpoch beginClean(ProjectCleanInfo info, RestartJobFailureSignal signal)
         {
             List<String> restarted = new ArrayList<>();
-            if (targetWaiter.restartObserved()) { restarted.add(target.name); }
-            if (!failedReceipt || siblingWaiter.restartObserved()) { restarted.add(sibling.name); }
+            if (targetRestarted) { restarted.add(target.name); }
+            if (!failedReceipt || siblingRestarted) { restarted.add(sibling.name); }
             return CleanRestartTestJob.receipt(info.name, failedReceipt, restarted, List.of());
         }
         @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }
@@ -204,7 +206,7 @@ public class CleanProjectToolHonestCompletionTest
     @Test public void aRestartAlreadyPendingThatNeverEndsLeavesTheProjectUncleaned()
     {
         // A restart somebody else asked for is in flight when the call begins: its STOPPED -> STARTED would arrive
-        // after the rearm and pass for the restart this clean owes. The clean must not begin over it.
+        // after the clean begins and pass for the restart this clean owes. The clean must not begin over it.
         Platform platform = new Platform();
         platform.queued = true;
         platform.queuedBeforeClean = true;
@@ -215,7 +217,6 @@ public class CleanProjectToolHonestCompletionTest
         String error = result.get("error").getAsString();
         assertTrue(error, error.startsWith("EDT did not start the clean build: a restart of the project services"));
         assertTrue(error, error.contains(com.ditrix.edt.mcp.server.protocol.McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
-        verify(platform.targetWaiter, never()).rearm();
     }
 
     @Test public void aRestartAlreadyPendingIsWaitedOutBeforeTheCleanBegins()
@@ -227,7 +228,6 @@ public class CleanProjectToolHonestCompletionTest
                 if (Boolean.TRUE.equals(queued))
                 {
                     assertFalse("the earlier restart is drained before the CLEAN_BUILD", cleanRan);
-                    verify(targetWaiter, never()).rearm();
                     queued = false; // The earlier restart ends while the call waits for it.
                 }
                 return super.awaitRestarts(scope, timeoutMs);
@@ -257,7 +257,6 @@ public class CleanProjectToolHonestCompletionTest
         assertFalse(result.has("mutationOutcomeUnknown"));
         assertEquals(0, platform.cleans);
         assertEquals(0, platform.drains);
-        verify(platform.targetWaiter, never()).rearm();
     }
 
     @Test public void falseWaitWithoutFailureForStoppedSiblingIsAnError()
@@ -468,7 +467,6 @@ public class CleanProjectToolHonestCompletionTest
         {
             Thread.interrupted();
         }
-        verify(platform.targetWaiter, never()).rearm();
         verify(platform.targetWaiter, never()).awaitUntil(anyLong(), any(), any());
         verify(platform.failure, never()).hasFailed();
     }
@@ -679,8 +677,8 @@ public class CleanProjectToolHonestCompletionTest
         Platform platform = new Platform();
         platform.failedReceipt = true;
         when(platform.failure.hasFailed()).thenReturn(true);
-        when(platform.targetWaiter.restartObserved()).thenReturn(true);
-        when(platform.siblingWaiter.restartObserved()).thenReturn(true);
+        platform.targetRestarted = true;
+        platform.siblingRestarted = true;
         assertTrue(platform.run().get("success").getAsBoolean());
     }
 

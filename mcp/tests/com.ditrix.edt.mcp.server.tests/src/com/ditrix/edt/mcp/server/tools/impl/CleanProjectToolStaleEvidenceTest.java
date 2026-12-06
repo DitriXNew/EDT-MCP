@@ -235,7 +235,7 @@ public class CleanProjectToolStaleEvidenceTest
     @Test public void theRestartOfAnEarlierTargetIsDrainedBeforeTheNextBuild()
     {
         // CLEAN_BUILD of Base returns with its restart only queued. That restart stops and starts Extension as
-        // well; were Extension rearmed and cleaned first, the STOPPED -> STARTED would arrive after the rearm and
+        // well; were Extension's clean begun first, the STOPPED -> STARTED would arrive after it began and
         // pass for the restart of Extension's own clean - which fails before STOPPED.
         List<String> order = new ArrayList<>();
         Platform platform = new Platform("Base", "Extension")
@@ -275,7 +275,6 @@ public class CleanProjectToolStaleEvidenceTest
         platform.onClean.put("Extension", () -> cleanedProjects.add("Extension"));
         JsonObject result = platform.run();
         assertEquals("no CLEAN_BUILD over a restart still in flight", List.of("Base"), cleanedProjects);
-        verify(platform.waiters.get("Extension"), never()).rearm();
         assertFalse(result.toString(), result.get("success").getAsBoolean());
         assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
         assertEquals("lifecycleRestart", result.get("phase").getAsString());
