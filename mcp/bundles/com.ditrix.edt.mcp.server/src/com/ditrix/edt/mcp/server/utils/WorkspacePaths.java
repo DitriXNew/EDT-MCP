@@ -283,10 +283,12 @@ public final class WorkspacePaths
     }
 
     /**
-     * The workspace root and every project location (open, closed or hidden): folders a destructive
-     * whole-directory write must never equal, contain or lie in.
+     * The workspace metadata folder ({@code .metadata}) and every project location (open, closed or hidden):
+     * folders a destructive whole-directory write must never equal, contain or lie in. A destination equal to
+     * or containing the workspace root also contains {@code .metadata}, so it is guarded too, while a plain
+     * folder inside the workspace root (outside {@code .metadata} and every project) stays a valid destination.
      *
-     * @return the local locations, the workspace root first
+     * @return the local locations, the workspace metadata folder first
      * @throws IllegalStateException when the workspace root has no local location
      */
     public static List<Path> workspaceAndProjectLocations()
@@ -298,7 +300,7 @@ public final class WorkspacePaths
             throw new IllegalStateException("The EDT workspace root has no local location"); //$NON-NLS-1$
         }
         List<Path> locations = new ArrayList<>();
-        locations.add(rootPath);
+        locations.add(rootPath.resolve(".metadata")); //$NON-NLS-1$
         for (IProject project : root.getProjects(IContainer.INCLUDE_HIDDEN))
         {
             Path location = localPath(project.getLocation());

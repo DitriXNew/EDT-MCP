@@ -343,8 +343,9 @@ public final class McpConstants
      * format of outputPath and the location it overlaps.
      */
     public static final String EXPORT_PROTECTED_DESTINATION =
-        "outputPath '%s' equals, contains or lies inside the EDT workspace, an EDT project or the user home " //$NON-NLS-1$
-            + "directory ('%s'). Pass a separate directory outside the workspace and projects."; //$NON-NLS-1$
+        "outputPath '%s' overlaps a protected location ('%s'): it is or contains the EDT workspace, lies inside " //$NON-NLS-1$
+            + "the workspace .metadata or an EDT project, contains a project, or is the user home directory. " //$NON-NLS-1$
+            + "Pass a separate directory outside the projects."; //$NON-NLS-1$
 
     /**
      * The existing destination holds entries a new export would not rewrite: a format of outputPath and the entries.

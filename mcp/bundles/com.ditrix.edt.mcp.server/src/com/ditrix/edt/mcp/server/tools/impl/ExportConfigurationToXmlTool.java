@@ -295,8 +295,9 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                     + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson();
             }
 
-            // Publication replaces outputPath as a whole directory, so it must never be (or hold) the workspace,
-            // a project or the home directory; refused before EDT handoff while a retry is still safe.
+            // Publication replaces outputPath as a whole directory, so it must never be (or hold) the workspace
+            // root, its .metadata, a project or the home directory; refused before EDT handoff while a retry is
+            // still safe. A plain folder inside the workspace root remains a valid destination.
             Path guarded = WorkspacePaths.protectedOverlap(outputPath, support.workspaceLocations(),
                 support.userHome());
             if (guarded != null)

@@ -422,24 +422,27 @@ public class ExportConfigurationToXmlStagingTest
             Files.writeString(project.resolve("keep.txt"), "project"); //$NON-NLS-1$ //$NON-NLS-2$
             Path external = Files.createDirectories(f.parent.resolve("repos/ext/Ext1")); //$NON-NLS-1$
             Path home = Files.createDirectories(f.parent.resolve("home")); //$NON-NLS-1$
-            f.guarded = List.of(workspace, project, external);
+            Path metadata = Files.createDirectories(workspace.resolve(".metadata")); //$NON-NLS-1$
+            f.guarded = List.of(metadata, project, external);
             f.home = home;
             Path link = Files.createSymbolicLink(f.parent.resolve("alias"), workspace).resolve("Proj"); //$NON-NLS-1$ //$NON-NLS-2$
-            for (Path destination : List.of(workspace, project, workspace.resolve("inside"), f.parent.resolve("repos"), //$NON-NLS-1$ //$NON-NLS-2$
+            for (Path destination : List.of(workspace, project, metadata.resolve("inside"), f.parent.resolve("repos"), //$NON-NLS-1$ //$NON-NLS-2$
                 external, f.parent, link, home))
             {
                 String result = f.done(f.call(destination));
-                assertTrue(destination + ": " + result, result.contains("lies inside the EDT workspace")); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(destination + ": " + result, result.contains("overlaps a protected location")); //$NON-NLS-1$ //$NON-NLS-2$
                 assertTrue(result, result.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
                 assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
             }
             assertEquals(0, f.calls.get());
             assertNull(f.staging);
             assertEquals("project", Files.readString(project.resolve("keep.txt"))); //$NON-NLS-1$ //$NON-NLS-2$
-            assertFalse(Files.exists(workspace.resolve("inside"))); //$NON-NLS-1$
-            // Inside home (not home itself) and beside the workspace remain valid destinations.
+            assertFalse(Files.exists(metadata.resolve("inside"))); //$NON-NLS-1$
+            // Inside home (not home itself) and a plain folder inside the workspace root remain valid destinations.
             String allowed = f.done(f.call(home.resolve("export"))); //$NON-NLS-1$
             assertTrue(allowed, allowed.contains("status: success")); //$NON-NLS-1$
+            String inWorkspace = f.done(f.call(workspace.resolve("xml-dump"))); //$NON-NLS-1$
+            assertTrue(inWorkspace, inWorkspace.contains("status: success")); //$NON-NLS-1$
         }
     }
 
