@@ -452,6 +452,18 @@ public class CleanProjectToolTest
     }
 
     @Test
+    public void testCleanAllWithNothingCleanedSaysSo()
+    {
+        String result = CleanProjectTool.cleanCompletedResult(Collections.emptyList(),
+            Collections.singletonList("Gamma")); //$NON-NLS-1$
+        assertTrue("an empty clean-all must say nothing was cleaned: " + result, //$NON-NLS-1$
+            result.contains("Nothing was cleaned")); //$NON-NLS-1$
+        assertFalse("and must not claim a completed clean: " + result, //$NON-NLS-1$
+            result.contains("Clean and revalidation completed") || result.contains("Clean completed")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the skipped project is still named: " + result, result.contains("Gamma")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
     public void testCleanAllWithNothingSkippedKeepsTheOriginalMessage()
     {
         String result = CleanProjectTool.cleanCompletedResult(

@@ -1600,9 +1600,18 @@ public class CleanProjectTool implements IMcpTool
         List<String> dependentsStillBuilding, List<String> recovered, String restartFailure,
         boolean recoveryAttempted, boolean lifecycleApplicable)
     {
-        String completion = lifecycleApplicable ? "Clean and revalidation completed." //$NON-NLS-1$
-            : "Clean completed; EDT lifecycle and derived data are not applicable " //$NON-NLS-1$
-                + "to this Eclipse project."; //$NON-NLS-1$
+        String completion;
+        if (cleanedProjects.isEmpty())
+        {
+            // A clean-all that found nothing to clean must not read as a completed clean or revalidation.
+            completion = "Nothing was cleaned: no project in scope has a started EDT context."; //$NON-NLS-1$
+        }
+        else
+        {
+            completion = lifecycleApplicable ? "Clean and revalidation completed." //$NON-NLS-1$
+                : "Clean completed; EDT lifecycle and derived data are not applicable " //$NON-NLS-1$
+                    + "to this Eclipse project."; //$NON-NLS-1$
+        }
         StringBuilder message = new StringBuilder(completion);
         if (!skippedUnstarted.isEmpty())
         {
