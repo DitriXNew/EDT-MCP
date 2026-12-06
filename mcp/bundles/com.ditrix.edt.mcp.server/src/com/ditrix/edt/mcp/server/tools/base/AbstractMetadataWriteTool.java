@@ -432,6 +432,11 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         }
         BoundedJob.Outcome effective = (outcome == BoundedJob.Outcome.NOT_RUN
             || outcome == BoundedJob.Outcome.TIMED_OUT_BEFORE_START) ? BoundedJob.Outcome.TIMED_OUT : outcome;
+        if (budget != null)
+        {
+            return ToolWaitBudget.markAfterAdmission(budget,
+                scope.markErrorAfterRecordedWrite(uiThreadBoundError(params, timeoutMs, effective)));
+        }
         boolean mayHaveMutated = uiThreadBoundOutcomeMayHaveMutated(params, effective);
         return markUiThreadBoundOutcomeError(scope,
             uiThreadBoundError(params, timeoutMs, effective), mayHaveMutated);

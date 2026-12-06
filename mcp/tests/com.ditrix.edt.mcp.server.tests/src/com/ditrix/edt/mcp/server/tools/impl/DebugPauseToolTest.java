@@ -13,18 +13,24 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.eclipse.core.runtime.Status;
+import org.eclipse.debug.core.DebugException;
 import org.eclipse.debug.core.model.IDebugTarget;
 import org.eclipse.debug.core.model.IStackFrame;
 import org.eclipse.debug.core.model.IThread;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.DebugPause;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
 import com.google.gson.JsonObject;
@@ -103,6 +109,80 @@ public class DebugPauseToolTest
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("No active debug session for applicationId: launch:NoSuchPauseCfg. Use debug_status " //$NON-NLS-1$
             + "to list active sessions and their applicationId.", result.get("error").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void getThreadsFailureBeforeAdmissionIsAnOrdinaryError() throws Exception
+    {
+        IDebugTarget target = mock(IDebugTarget.class);
+        when(target.getThreads()).thenThrow(new DebugException(Status.error("thread lookup failed"))); //$NON-NLS-1$
+
+        JsonObject result = pause(target);
+
+        assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(result.toString(), result.get("error").getAsString().contains("thread lookup failed")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(result.toString(), result.has("mutationOutcomeUnknown")); //$NON-NLS-1$
+        assertFalse(result.toString(), result.has("mutationCommitted")); //$NON-NLS-1$
+        assertFalse(result.toString(), result.get("error").getAsString().contains("unknown")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(result.toString(), result.get("error").getAsString().contains(McpConstants.OUTCOME_UNKNOWN)); //$NON-NLS-1$
+        verify(target, never()).suspend();
+    }
+
+    @Test
+    public void targetSuspendFailureAfterAdmissionIsUnknown() throws Exception
+    {
+        IDebugTarget target = mock(IDebugTarget.class);
+        when(target.getThreads()).thenReturn(new IThread[0]);
+        when(target.canSuspend()).thenReturn(true);
+        doAnswer(call -> { throw new DebugException(Status.error("suspend failed")); }).when(target).suspend(); //$NON-NLS-1$
+
+        assertUnknownPauseFailure(pause(target), "suspend failed"); //$NON-NLS-1$
+        verify(target).suspend();
+    }
+
+    @Test
+    public void threadSuspendFailureAfterAdmissionIsUnknown() throws Exception
+    {
+        IDebugTarget target = mock(IDebugTarget.class);
+        IThread thread = mock(IThread.class);
+        when(target.getThreads()).thenReturn(new IThread[] { thread });
+        when(thread.canSuspend()).thenReturn(true);
+        doAnswer(call -> { throw new DebugException(Status.error("thread suspend failed")); }).when(thread).suspend(); //$NON-NLS-1$
+
+        assertUnknownPauseFailure(pause(target), "thread suspend failed"); //$NON-NLS-1$
+        verify(thread).suspend();
+        verify(target, never()).suspend();
+    }
+
+    @Test
+    public void interruptedWaitAfterAdmissionIsUnknown() throws Exception
+    {
+        IDebugTarget target = mock(IDebugTarget.class);
+        when(target.getThreads()).thenReturn(new IThread[0]);
+        when(target.canSuspend()).thenReturn(true);
+        doAnswer(call -> {
+            Thread.currentThread().interrupt();
+            return null;
+        }).when(target).suspend();
+
+        assertUnknownPauseFailure(pause(target), "Interrupted while pausing"); //$NON-NLS-1$
+        verify(target).suspend();
+    }
+
+    private JsonObject pause(IDebugTarget target)
+    {
+        return json(ToolWaitBudget.debugCall(DebugPauseTool.NAME, 1_000L,
+            () -> DebugPauseTool.pauseResolved(target, APP_ID, false, false, 1, registry)));
+    }
+
+    private static void assertUnknownPauseFailure(JsonObject result, String cause)
+    {
+        assertFalse(result.toString(), result.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(result.toString(), result.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(result.toString(), result.has("mutationCommitted")); //$NON-NLS-1$
+        String error = result.get("error").getAsString(); //$NON-NLS-1$
+        assertTrue(error, error.contains(cause));
+        assertTrue(error, error.contains(McpConstants.OUTCOME_UNKNOWN));
     }
 
     // ==================== render(): the exact shape of each outcome ====================

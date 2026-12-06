@@ -710,7 +710,7 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         case COMPLETED:
         default:
             return ToolResult.error("The deletion of '" + target + "' ended in an unrecognised " //$NON-NLS-1$ //$NON-NLS-2$
-                + "bounded state (" + outcome + "). Whether it applied is unknown; call " //$NON-NLS-1$ //$NON-NLS-2$
+                + "bounded state (" + outcome + "). Call " //$NON-NLS-1$ //$NON-NLS-2$
                 + "get_metadata_details on '" + target + "' before retrying.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
@@ -725,9 +725,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 + "computing the preview, but it cannot apply the deletion. Retry later, or " //$NON-NLS-1$
                 + largerTimeoutAdvice(seconds)).toJson();
         }
-        return ToolResult.error(prefix + " The MCP call stopped waiting, but it did NOT stop EDT's " //$NON-NLS-1$
-            + "UI-thread work: EDT may still finish deleting '" + fqn + "', and the model may " //$NON-NLS-1$ //$NON-NLS-2$
-            + "already have changed. Before retrying, call get_metadata_details on '" + fqn //$NON-NLS-1$
+        // The caller adds uncertainty only from its admission record; this formatter supplies recovery advice.
+        return ToolResult.error(prefix + " Before retrying, call get_metadata_details on '" + fqn //$NON-NLS-1$
             + "'; for a top-level target, also call get_metadata_objects for its metadata type. " //$NON-NLS-1$
             + largerTimeoutAdvice(seconds)).toJson();
     }
@@ -2346,7 +2345,7 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
             }
             // A commit/export failure outside the task body is opaque. Never infer rollback from it.
             Activator.logError("Error applying form delete batch", e);
-            String error = WriteScope.markCurrentErrorAfterRecordedWrite(ToolResult.errorWithUnknownMutationOutcome(
+            String error = WriteScope.markCurrentErrorAfterRecordedWrite(ToolResult.error(
                 "Batch transaction/export failed: " + unwrapCauseMessage(e)
                     + ". Do not blindly repeat operations; inspect the form and disk first.")
                 .put("possibleApplied", batch.indexes()).put("rollbackState", "unknown")

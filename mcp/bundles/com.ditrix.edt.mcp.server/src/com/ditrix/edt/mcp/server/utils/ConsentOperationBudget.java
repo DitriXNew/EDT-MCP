@@ -13,7 +13,6 @@ import java.util.function.Supplier;
 import org.eclipse.core.runtime.OperationCanceledException;
 
 import com.ditrix.edt.mcp.server.HostKind;
-import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /**
  * Preflight, pausable operation and separate consent, measured by a monotonic clock:
@@ -256,7 +255,7 @@ public final class ConsentOperationBudget
     /** An error answered after the mutation was admitted says its outcome is unknown (I3). */
     public static String markAfterAdmission(ConsentOperationBudget budget, String answer)
     {
-        return mutationAdmitted(budget) ? ToolResult.markErrorAfterAdmittedMutation(answer) : answer;
+        return ToolWaitBudget.markAfterAdmission(budget, answer);
     }
 
     /** The operation bound to this thread, to carry it across a hand-off whose thread is not ours. */

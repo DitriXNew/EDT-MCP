@@ -146,6 +146,13 @@ public final class ToolWaitBudget
             .toJson();
     }
 
+    /** The single classifier for errors of a consent operation, using its atomic admission record (I3/I6). */
+    public static String markAfterAdmission(ConsentOperationBudget budget, String answer)
+    {
+        return ConsentOperationBudget.mutationAdmitted(budget)
+            ? ToolResult.markErrorAfterAdmittedMutation(answer) : answer;
+    }
+
     /** The outcome table; package-visible for the matrix test. */
     static ToolResult failure(String name, long timeoutMs, BoundedJob.Outcome outcome, Throwable failure,
         boolean entered, boolean mutating, boolean priorMutation)

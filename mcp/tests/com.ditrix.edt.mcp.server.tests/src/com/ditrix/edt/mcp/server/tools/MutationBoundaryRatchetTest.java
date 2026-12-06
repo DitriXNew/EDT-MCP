@@ -136,6 +136,157 @@ public class MutationBoundaryRatchetTest
         }
     }
 
+    /** Every exception is explicit and count-pinned; capped tools cannot invent uncertainty from a phase/catch. */
+    private record MarkerOwner(int sites, String reason)
+    {
+    }
+
+    private static final Map<String, MarkerOwner> MARKER_OWNERS = Map.ofEntries(
+        Map.entry("protocol/ToolResult.java", new MarkerOwner(12, //$NON-NLS-1$
+            "Generic serialization and strongest-known-state preservation; no admission decision.")), //$NON-NLS-1$
+        Map.entry("tools/base/AbstractMetadataWriteTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Legacy unbudgeted writers; budgeted delete uses ToolWaitBudget first.")), //$NON-NLS-1$
+        Map.entry("tools/base/WriteScope.java", new MarkerOwner(2, //$NON-NLS-1$
+            "Recorded export or opaque write evidence; recorded commit takes precedence.")), //$NON-NLS-1$
+        Map.entry("tools/impl/BuildExternalObjectsTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Build/export evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/CleanProjectTool.java", new MarkerOwner(4, //$NON-NLS-1$
+            "Clean/restart evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/CloneMetadataObjectTool.java", new MarkerOwner(2, //$NON-NLS-1$
+            "Clone transaction and external-file evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/CreateProjectTool.java", new MarkerOwner(3, //$NON-NLS-1$
+            "Import/restart evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/DeleteMetadataTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Reads an existing marker in batch aggregation; no marker construction.")), //$NON-NLS-1$
+        Map.entry("tools/impl/DeleteProjectTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Project deletion evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/GenerateTranslationStringsTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Translation API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/ImportConfigurationFromXmlTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Import API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/ImportExistingProjectTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Project import evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/ImportProjectFromFileTool.java", new MarkerOwner(2, //$NON-NLS-1$
+            "File import evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/InfobaseExtensionsTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Output schema declaration only; no marker construction.")), //$NON-NLS-1$
+        Map.entry("tools/impl/InfobaseSessionsTool.java", new MarkerOwner(4, //$NON-NLS-1$
+            "Session termination evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/LaunchTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Standalone port-reassignment evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/ResyncToDiskTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Disk resave evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/RevalidateObjectsTool.java", new MarkerOwner(2, //$NON-NLS-1$
+            "Validation/settlement evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/SetExtensionBaseProjectTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Parent change/restart evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/SetExtensionObjectMappingTool.java", new MarkerOwner(2, //$NON-NLS-1$
+            "Mapping transaction evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/SetInfobaseCredentialsTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Credential binding evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/StandaloneServerTool.java", new MarkerOwner(6, //$NON-NLS-1$
+            "Standalone lifecycle evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/TranslateConfigurationTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Translation API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/UpdateDatabaseTool.java", new MarkerOwner(3, //$NON-NLS-1$
+            "Database API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/WriteModuleSourceTool.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Module write evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("utils/CloneCallEvidence.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Removes uncertainty after observing clone commit evidence.")), //$NON-NLS-1$
+        Map.entry("utils/CommittedCloneInventory.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Removes uncertainty after observing clone commit evidence.")), //$NON-NLS-1$
+        Map.entry("utils/EdtDialogs.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Independent dialog commit evidence, outside the capped tool paths.")), //$NON-NLS-1$
+        Map.entry("utils/HeadlessInfobaseUpdate.java", new MarkerOwner(2, //$NON-NLS-1$
+            "Independent database update protocol, outside the six capped tools.")), //$NON-NLS-1$
+        Map.entry("utils/ToolWaitBudget.java", new MarkerOwner(6, //$NON-NLS-1$
+            "Admission classifier for the six capped tools and their phases."))); //$NON-NLS-1$
+
+    private static final Pattern UNKNOWN_CONSTRUCTION = Pattern.compile(
+        "\\b(?:errorWithUnknownMutationOutcome|markErrorWithUnknownMutationOutcome|" //$NON-NLS-1$
+            + "markErrorAfterAdmittedMutation)\\s*\\(|\\.(?:put|add|addProperty)\\s*\\([^;]*?" //$NON-NLS-1$
+            + "(?:\"mutationOutcomeUnknown\"|KEY_MUTATION_OUTCOME_UNKNOWN)|\\bMcpConstants\\.OUTCOME_UNKNOWN\\b"); //$NON-NLS-1$
+
+    private static final Pattern UNKNOWN_REFERENCE = Pattern.compile(UNKNOWN_CONSTRUCTION.pattern()
+        + "|\"mutationOutcomeUnknown\"|\\bKEY_MUTATION_OUTCOME_UNKNOWN\\b"); //$NON-NLS-1$
+
+    @Test
+    public void unknownMutationMarkersHaveOnlyExplicitOwners() throws IOException
+    {
+        Map<String, Integer> actual = new java.util.TreeMap<>();
+        Path root = sources();
+        try (Stream<Path> files = Files.walk(root))
+        {
+            for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) //$NON-NLS-1$
+            {
+                String code = withoutComments(Files.readString(file, StandardCharsets.UTF_8));
+                int sites = 0;
+                Matcher matcher = UNKNOWN_REFERENCE.matcher(code);
+                while (matcher.find()) sites++;
+                if (sites > 0) actual.put(root.relativize(file).toString().replace('\\', '/'), sites);
+            }
+        }
+        Map<String, Integer> expected = new java.util.TreeMap<>();
+        MARKER_OWNERS.forEach((source, owner) -> {
+            assertTrue(source, !owner.reason().isBlank());
+            expected.put(source, owner.sites());
+        });
+        assertEquals("marker owners/sites changed: use ToolWaitBudget or justify an explicit exception", //$NON-NLS-1$
+            expected, actual);
+    }
+
+    @Test
+    public void cappedToolsNeverConstructUnknownMutationMarkers() throws IOException
+    {
+        for (String tool : List.of("Step", "DebugPause", "WaitForBreak", "DeleteMetadata", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "RenameMetadataObject", "InfobaseExtensions")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String code = withoutComments(Files.readString(sources().resolve("tools/impl/" + tool + "Tool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+                StandardCharsets.UTF_8));
+            assertTrue(tool + " must use the atomic admission classifier", //$NON-NLS-1$
+                !UNKNOWN_CONSTRUCTION.matcher(code).find());
+        }
+    }
+
+    private static String withoutComments(String source)
+    {
+        // Scan linearly: a regex over long Java string literals can overflow the stack in a full-suite JVM.
+        StringBuilder code = new StringBuilder(source.length());
+        char quote = 0;
+        for (int i = 0; i < source.length(); i++)
+        {
+            char c = source.charAt(i);
+            char next = i + 1 < source.length() ? source.charAt(i + 1) : 0;
+            if (quote != 0)
+            {
+                code.append(c);
+                if (c == '\\' && next != 0) code.append(source.charAt(++i));
+                else if (c == quote) quote = 0;
+            }
+            else if (source.startsWith("\"\"\"", i)) //$NON-NLS-1$
+            {
+                int end = source.indexOf("\"\"\"", i + 3); //$NON-NLS-1$
+                end = end < 0 ? source.length() : end + 3;
+                code.append(source, i, end);
+                i = end - 1;
+            }
+            else if (c == '"' || c == '\'')
+            {
+                quote = c;
+                code.append(c);
+            }
+            else if (c == '/' && (next == '/' || next == '*'))
+            {
+                int end = next == '/' ? source.indexOf('\n', i + 2) : source.indexOf("*/", i + 2); //$NON-NLS-1$
+                i = end < 0 ? source.length() : next == '/' ? end - 1 : end + 1;
+                code.append(' ');
+            }
+            else code.append(c);
+        }
+        return code.toString();
+    }
+
     private static void assertImmediatelyBefore(String source, String boundary) throws IOException
     {
         List<String> lines = Files.readAllLines(sources().resolve(source), StandardCharsets.UTF_8);

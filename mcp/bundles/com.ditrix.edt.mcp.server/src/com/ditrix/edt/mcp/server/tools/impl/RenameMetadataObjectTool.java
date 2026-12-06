@@ -37,6 +37,7 @@ import com.ditrix.edt.mcp.server.utils.RenamedModulePaths;
 import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -1297,9 +1298,8 @@ public class RenameMetadataObjectTool implements IMcpTool
      * elapses whatever the work does. At the deadline the job's monitor - the one handed to the
      * action - is cancelled: a preview's own passes poll it and stop, but EDT's refactoring polls
      * nothing and WILL run to completion on its own, and a confirm is not cut short by it at all.
-     * The error therefore never claims the rename was undone - it reports the
-     * {@link RenameProgress.Phase} the work had reached, which is the difference between "the
-     * model is untouched" and "the model may be half renamed".
+     * Atomic admission decides whether the model could have changed; {@link RenameProgress.Phase} selects
+     * recovery advice and can record a completed apply. An unadmitted mutation cannot start after the answer.
      *
      * @param objectFqn the rename target, for the message
      * @param newName the requested new Name, for the message
@@ -1336,6 +1336,8 @@ public class RenameMetadataObjectTool implements IMcpTool
     static String runRenameBounded(String objectFqn, String newName, boolean confirm, long timeoutMs,
         IRenameAction action, Runnable workEnded, ConsentOperationBudget budget)
     {
+        // The headless action seam has the same admission contract as production, even without an injected budget.
+        if (confirm && budget == null) budget = new ConsentOperationBudget(timeoutMs, HostKind.HEADLESS);
         RenameProgress progress = new RenameProgress();
         AtomicReference<String> resultRef = new AtomicReference<>();
 
@@ -1370,19 +1372,19 @@ public class RenameMetadataObjectTool implements IMcpTool
 
         // I6: with a budget the rename is admitted to its apply phase only against the live deadline, and a wait that
         // ended closed that deadline - an unadmitted rename changed nothing and cannot start after this answer.
-        boolean unadmitted = confirm && budget != null && !budget.mutationAdmitted();
+        boolean admitted = ConsentOperationBudget.mutationAdmitted(budget);
         switch (result.getOutcome())
         {
         case TIMED_OUT:
-            if (unadmitted) return ToolWaitBudget.unadmittedMutation(NAME, timeoutMs).toJson();
-            return timeoutError(objectFqn, newName, confirm, timeoutMs, progress.getPhase());
+            return ToolWaitBudget.markAfterAdmission(budget,
+                timeoutError(objectFqn, newName, confirm, timeoutMs, progress.getPhase(), admitted));
         case TIMED_OUT_BEFORE_START:
             return notStartedError(objectFqn, newName, timeoutMs);
         case INTERRUPTED:
-            if (unadmitted) return ToolWaitBudget.unadmittedMutation(NAME, timeoutMs).toJson();
-            return inFlightMutationError("The rename of '" + objectFqn + "' was interrupted while " //$NON-NLS-1$ //$NON-NLS-2$
-                + "waiting for it. " + stateAdvice(confirm, progress.getPhase(), //$NON-NLS-1$
-                    inspectorFor(objectFqn)), confirm, progress.getPhase());
+            return ToolWaitBudget.markAfterAdmission(budget,
+                ToolResult.error("The rename of '" + objectFqn + "' was interrupted while " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "waiting for it. " + stateAdvice(confirm, progress.getPhase(), //$NON-NLS-1$
+                        inspectorFor(objectFqn), admitted)).toJson());
         case NOT_RUN:
             return ToolResult.error("The rename of '" + objectFqn + "' was cancelled before it " //$NON-NLS-1$ //$NON-NLS-2$
                 + "started, so nothing was renamed. Retry; if it keeps happening, EDT is shutting " //$NON-NLS-1$
@@ -1393,10 +1395,10 @@ public class RenameMetadataObjectTool implements IMcpTool
             // Fail CLOSED on an outcome added to BoundedJob later. The old 'default: break' fell
             // through and returned the (possibly null) payload below, which for a cascade rename
             // means answering an agent with silence about a model it may have changed.
-            return inFlightMutationError("The rename of '" + objectFqn + "' ended in an unrecognised " //$NON-NLS-1$ //$NON-NLS-2$
-                + "state (" + result.getOutcome() + "), so whether it applied is unknown. Check " //$NON-NLS-1$ //$NON-NLS-2$
-                + "the target's name with " + inspectorFor(objectFqn) //$NON-NLS-1$
-                + " before retrying.", confirm, progress.getPhase()); //$NON-NLS-1$
+            return ToolWaitBudget.markAfterAdmission(budget,
+                ToolResult.error("The rename of '" + objectFqn + "' ended in an unrecognised " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "state (" + result.getOutcome() + "). " //$NON-NLS-1$ //$NON-NLS-2$
+                    + stateAdvice(confirm, progress.getPhase(), inspectorFor(objectFqn), admitted)).toJson());
         }
 
         Throwable failure = result.getFailure();
@@ -1406,7 +1408,8 @@ public class RenameMetadataObjectTool implements IMcpTool
             // thread itself failed (a disposed display, a workbench shutting down).
             Activator.logError("Error in rename_metadata_object", failure); //$NON-NLS-1$
             return ConsentOperationBudget.markAfterAdmission(budget,
-                completedMutationError(failure.getMessage(), confirm, progress.getPhase()));
+                markCompletedMutationError(ToolResult.error(failure.getMessage()).toJson(),
+                    confirm, progress.getPhase()));
         }
         String answer = resultRef.get();
         return ConsentOperationBudget.markAfterAdmission(budget,
@@ -1416,10 +1419,7 @@ public class RenameMetadataObjectTool implements IMcpTool
     /**
      * Builds the error for a rename the deadline caught while it was still QUEUED.
      *
-     * <p>Deliberately NOT {@link #timeoutError}: every branch there ends in "it is not cancelled
-     * and may still apply", and here the opposite is true — OUR cancel is what kept the rename
-     * from starting. Telling an agent a cascade may still land when it never began would send it
-     * checking, or worse re-renaming, for nothing.
+     * <p>OUR cancel kept this work from starting. No inspection or mutation recovery is needed.
      *
      * @param objectFqn the rename target
      * @param newName the requested new Name
@@ -1449,7 +1449,7 @@ public class RenameMetadataObjectTool implements IMcpTool
      * @return the error JSON
      */
     private static String timeoutError(String objectFqn, String newName, boolean confirm,
-        long timeoutMs, RenameProgress.Phase phase)
+        long timeoutMs, RenameProgress.Phase phase, boolean admitted)
     {
         long seconds = Math.max(1, Math.round(timeoutMs / 1000.0));
         // At the ceiling there is no larger value to suggest - advising one would be an
@@ -1464,34 +1464,11 @@ public class RenameMetadataObjectTool implements IMcpTool
 
         String message = "Renaming '" + objectFqn + "' to '" + newName + "' did not finish " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "within " + seconds + (seconds == 1 ? " second" : " seconds") + ". " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            + stateAdvice(confirm, phase, inspectorFor(objectFqn)) + " " + lever; //$NON-NLS-1$
-        return inFlightMutationError(message, confirm, phase);
-    }
-
-    /**
-     * A timed-out/interrupted rename is still running. APPLIED proves a mutation boundary; every
-     * earlier confirmed phase is unknown because the Job may advance immediately after we sample
-     * it. A preview can never apply and remains an ordinary error.
-     */
-    private static String inFlightMutationError(String message, boolean confirm,
-        RenameProgress.Phase phase)
-    {
-        if (!confirm)
-        {
-            return ToolResult.error(message).toJson();
-        }
-        return (phase == RenameProgress.Phase.APPLIED
-            ? ToolResult.errorAfterMutation(message)
-            : ToolResult.errorWithUnknownMutationOutcome(message)).toJson();
-    }
-
-    /** The Job ended: its final phase can distinguish pre-apply, applying and applied failures. */
-    private static String completedMutationError(String message, boolean confirm,
-        RenameProgress.Phase phase)
-    {
+            + stateAdvice(confirm, phase, inspectorFor(objectFqn), admitted) + " " + lever; //$NON-NLS-1$
         return markCompletedMutationError(ToolResult.error(message).toJson(), confirm, phase);
     }
 
+    /** An observed completed apply is commit evidence; every other error is classified by admission. */
     private static String markCompletedMutationError(String answer, boolean confirm,
         RenameProgress.Phase phase)
     {
@@ -1503,8 +1480,7 @@ public class RenameMetadataObjectTool implements IMcpTool
         {
             return ToolResult.markErrorAfterMutation(answer);
         }
-        return phase == RenameProgress.Phase.APPLYING
-            ? ToolResult.markErrorWithUnknownMutationOutcome(answer) : answer;
+        return answer;
     }
 
     /**
@@ -1535,25 +1511,11 @@ public class RenameMetadataObjectTool implements IMcpTool
             : "get_metadata_details on it (on its owner for a member)"; //$NON-NLS-1$
     }
 
-    /**
-     * Says what the configuration was left in, per the stage the rename had reached, and what to do
-     * about it.
-     *
-     * <p>Every branch is worded to stay true if the work advanced a stage the instant after the
-     * phase was read: cancellation does not stop a rename already inside EDT's refactoring, so the
-     * only honest claim is about what has ALREADY been touched, never about what will not be.
-     *
-     * @param confirm whether this call was allowed to apply anything at all
-     * @param phase the last phase the rename reported entering
-     * @param inspector the tool that can actually show this target - see {@link #inspectorFor}
-     * @return the state sentence, ending in a full stop
-     */
-    private static String stateAdvice(boolean confirm, RenameProgress.Phase phase, String inspector)
+    /** Phase sampling selects recovery advice only; admission decides whether this call could change the model. */
+    private static String stateAdvice(boolean confirm, RenameProgress.Phase phase, String inspector, boolean admitted)
     {
         if (!confirm)
         {
-            // A preview never reaches the apply path, so NO phase it can be in is able to rewrite
-            // the model - and warning that it "may still apply" would be plainly false.
             return "This was a PREVIEW (confirm was not set): nothing was renamed and this call " //$NON-NLS-1$
                 + "cannot rename anything. EDT did not finish computing the change points in " //$NON-NLS-1$
                 + "time, so the preview was stopped: its own passes end at their next check, but " //$NON-NLS-1$
@@ -1562,25 +1524,13 @@ public class RenameMetadataObjectTool implements IMcpTool
                 + "timeout, is refused until the stopped work has ended. Then retry with a larger " //$NON-NLS-1$
                 + "bound, or rename the object in EDT's metadata editor."; //$NON-NLS-1$
         }
+        if (!admitted)
+        {
+            return McpConstants.CHANGED_NOTHING + " The cascade had not started rewriting the model. " //$NON-NLS-1$
+                + "Retry with a fresh preview when EDT is responsive; inspect with " + inspector + "."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
         switch (phase)
         {
-        case QUEUED:
-            // A job that never started is reported as TIMED_OUT_BEFORE_START and never reaches
-            // here, so this phase means the work IS running and waiting on the UI thread.
-            return "The rename was still waiting for EDT's UI thread - something else is holding " //$NON-NLS-1$
-                + "it - so nothing was renamed yet. It is not cancelled and may still apply once " //$NON-NLS-1$
-                + "that thread frees up: check the target's name with " + inspector //$NON-NLS-1$
-                + " before retrying."; //$NON-NLS-1$
-        case AWAITING_CONSENT:
-            return "The rename was at the destructive-operation consent gate, so nothing had been " //$NON-NLS-1$
-                + "rewritten - but an answer arriving later can still let it start. Set " //$NON-NLS-1$
-                + "EDT_MCP_DESTRUCTIVE_CONSENT=allow for unattended use, and check the target's " //$NON-NLS-1$
-                + "name with " + inspector + " before retrying."; //$NON-NLS-1$ //$NON-NLS-2$
-        case CHECKING_SAFETY:
-            return "Consent was granted and EDT was checking whether it was safe to apply the " //$NON-NLS-1$
-                + "rename. The cascade had not started rewriting the model, but this call is not " //$NON-NLS-1$
-                + "cancelled and may still apply if the check succeeds. Check the target's name with " //$NON-NLS-1$
-                + inspector + " before retrying."; //$NON-NLS-1$
         case APPLYING:
             return "The rename had passed the consent gate into its apply phase, so the " //$NON-NLS-1$
                 + "configuration may be PARTIALLY renamed - do not treat it as unchanged. Inspect " //$NON-NLS-1$
@@ -1591,11 +1541,9 @@ public class RenameMetadataObjectTool implements IMcpTool
                 + "change point that failed or was skipped - the report that would have listed " //$NON-NLS-1$
                 + "those is what was lost. Confirm with " + inspector + " / get_project_errors " //$NON-NLS-1$ //$NON-NLS-2$
                 + "rather than repeating the rename."; //$NON-NLS-1$
-        case PREPARING:
         default:
-            return "EDT had not got past building the refactoring, so the cascade had not started " //$NON-NLS-1$
-                + "rewriting the model - but it is not cancelled and may still apply. Check the " //$NON-NLS-1$
-                + "target's name with " + inspector + " before retrying."; //$NON-NLS-1$ //$NON-NLS-2$
+            return "The mutation was admitted; the last reported stage was " + phase //$NON-NLS-1$
+                + ". Inspect the target with " + inspector + " / get_project_errors before retrying."; //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 

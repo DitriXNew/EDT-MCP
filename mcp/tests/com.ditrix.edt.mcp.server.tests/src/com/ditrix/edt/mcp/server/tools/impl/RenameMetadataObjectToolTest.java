@@ -29,6 +29,7 @@ import org.eclipse.ltk.core.refactoring.NullChange;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.HostKind;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
@@ -424,12 +425,10 @@ public class RenameMetadataObjectToolTest
                     awaitQuietly(release);
                     return WEDGED_PAYLOAD;
                 });
-            assertTrue(error, error.contains("Consent was granted"));
-            assertTrue(error, error.contains("was checking whether it was safe"));
-            assertTrue(error, error.contains("may still apply if the check succeeds"));
-            assertTrue(error, error.contains("\"mutationOutcomeUnknown\":true"));
-            assertFalse(error, error.contains("answer arriving later"));
-            assertFalse(error, error.contains("PARTIALLY renamed"));
+            assertTrue(error, error.contains(com.ditrix.edt.mcp.server.protocol.McpConstants.CHANGED_NOTHING));
+            assertFalse(error, error.contains("may still apply")); //$NON-NLS-1$
+            assertFalse(error, error.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+            assertFalse(error, error.contains("PARTIALLY renamed")); //$NON-NLS-1$
         }
         finally
         {
@@ -453,6 +452,7 @@ public class RenameMetadataObjectToolTest
             String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
                 true, SHORT_TIMEOUT_MS, (progress, monitor) -> {
                     progress.enter(RenameProgress.Phase.PREPARING);
+                    ToolWaitBudget.beginMutation();
                     progress.enter(RenameProgress.Phase.APPLYING);
                     applying.countDown();
                     awaitQuietly(release);
@@ -563,10 +563,9 @@ public class RenameMetadataObjectToolTest
                 error.contains("had not started")); //$NON-NLS-1$
             assertFalse("it must not raise a partial-rename alarm for a cascade that never began: " //$NON-NLS-1$
                 + error, error.contains("PARTIALLY renamed")); //$NON-NLS-1$
-            assertTrue("it must still say the rename is not cancelled and may apply: " + error, //$NON-NLS-1$
-                error.contains("may still apply")); //$NON-NLS-1$
-            assertTrue("a still-running PREPARING job can advance after the sampled phase: " + error, //$NON-NLS-1$
-                error.contains("\"mutationOutcomeUnknown\":true")); //$NON-NLS-1$
+            assertTrue(error, error.contains(com.ditrix.edt.mcp.server.protocol.McpConstants.CHANGED_NOTHING));
+            assertFalse(error, error.contains("may still apply")); //$NON-NLS-1$
+            assertFalse(error, error.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
         }
         finally
         {
@@ -600,6 +599,30 @@ public class RenameMetadataObjectToolTest
             error.contains("report rendering failed")); //$NON-NLS-1$
         assertTrue("APPLIED proves the model moved regardless of the error wording: " + error, //$NON-NLS-1$
             error.contains("\"mutationCommitted\":true")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testApplyingPhaseWithoutAdmissionDoesNotInventUnknownMutation()
+    {
+        String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+            true, WEDGE_CEILING_MS, (progress, monitor) -> {
+                progress.enter(RenameProgress.Phase.APPLYING);
+                return com.ditrix.edt.mcp.server.protocol.ToolResult.error("before admission").toJson(); //$NON-NLS-1$
+            });
+        assertFalse(error, error.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+        assertFalse(error, error.contains(com.ditrix.edt.mcp.server.protocol.McpConstants.OUTCOME_UNKNOWN));
+    }
+
+    @Test
+    public void testAdmissionWithoutPhaseUpdateStillMarksErrorsUnknown()
+    {
+        String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+            true, WEDGE_CEILING_MS, (progress, monitor) -> {
+                ToolWaitBudget.beginMutation();
+                return com.ditrix.edt.mcp.server.protocol.ToolResult.error("after admission").toJson(); //$NON-NLS-1$
+            });
+        assertTrue(error, error.contains("\"mutationOutcomeUnknown\":true")); //$NON-NLS-1$
+        assertTrue(error, error.contains(com.ditrix.edt.mcp.server.protocol.McpConstants.OUTCOME_UNKNOWN));
     }
 
     @Test
@@ -846,6 +869,7 @@ public class RenameMetadataObjectToolTest
             error = RenameMetadataObjectTool.runRenameBounded(objectFqn, "Goods", //$NON-NLS-1$
                 true, SHORT_TIMEOUT_MS, (progress, monitor) -> {
                     ran.set(true);
+                    ToolWaitBudget.beginMutation();
                     progress.enter(RenameProgress.Phase.APPLYING);
                     return WEDGED_PAYLOAD;
                 });

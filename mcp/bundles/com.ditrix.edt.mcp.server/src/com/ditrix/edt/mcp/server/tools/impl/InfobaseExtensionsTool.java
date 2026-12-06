@@ -306,16 +306,16 @@ public class InfobaseExtensionsTool implements IMcpTool
         if (!unknown && budget != null && BoundedJob.isInconclusive(bounded.getOutcome()))
         {
             return ToolWaitBudget.unadmittedMutation(NAME, timeoutMs).put("verification", "notVerified") //$NON-NLS-1$ //$NON-NLS-2$
-                .put("mutationOutcomeUnknown", false).put(McpKeys.APPLICATION_ID, applicationId).toJson(); //$NON-NLS-1$
+                .put(McpKeys.APPLICATION_ID, applicationId).toJson();
         }
         String reason = bounded.getFailure() != null ? PlatformFailures.describeWithRootCause(bounded.getFailure())
             : "operation ended with " + bounded.getOutcome() + " after " + bounded.getElapsedMs() + " ms"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        return ToolResult.error("Infobase extension operation failed: " + reason //$NON-NLS-1$
+        return ToolWaitBudget.markAfterAdmission(budget,
+            ToolResult.error("Infobase extension operation failed: " + reason //$NON-NLS-1$
             + ". Check set_infobase_credentials for authentication, infobase_sessions for locks, " //$NON-NLS-1$
-            + "and the EDT Error Log. Read action=list before retrying. " //$NON-NLS-1$
-            + "A cancelled operation may still be running.") //$NON-NLS-1$
-            .put("verification", "notVerified").put("mutationOutcomeUnknown", unknown) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            .put(McpKeys.APPLICATION_ID, applicationId).toJson();
+            + "and the EDT Error Log. Read action=list before retrying.") //$NON-NLS-1$
+            .put("verification", "notVerified") //$NON-NLS-1$ //$NON-NLS-2$
+            .put(McpKeys.APPLICATION_ID, applicationId).toJson());
     }
 
     /** Unreadable is never an empty inventory; Designer kind alone does not identify EDT ownership. */

@@ -245,7 +245,7 @@ public class DeleteMetadataToolTest
     }
 
     @Test
-    public void testTimedOutConfirmedDeleteWarnsThatEdtMayStillFinishAndNamesInspectors()
+    public void testTimedOutConfirmedDeleteFormatterNamesInspectorsAndLeavesClassificationToTheBudget()
     {
         String error = boundedError(true, BoundedJob.Outcome.TIMED_OUT);
 
@@ -253,10 +253,9 @@ public class DeleteMetadataToolTest
             error.contains("Catalog.Products")); //$NON-NLS-1$
         assertTrue("the error must name the elapsed bound: " + error, //$NON-NLS-1$
             error.contains(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS + " seconds")); //$NON-NLS-1$
-        assertTrue("a running UI delete is not stopped by the caller deadline: " + error, //$NON-NLS-1$
-            error.contains("may still finish deleting")); //$NON-NLS-1$
-        assertTrue("the caller must be told the model may already have changed: " + error, //$NON-NLS-1$
-            error.contains("model may already have changed")); //$NON-NLS-1$
+        assertFalse(error, error.contains("may still finish deleting")); //$NON-NLS-1$
+        assertFalse(error, error.contains("model may already have changed")); //$NON-NLS-1$
+        assertFalse(error, error.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
         assertTrue("a top-level target must name its collection inspector: " + error, //$NON-NLS-1$
             error.contains("get_metadata_objects")); //$NON-NLS-1$
         assertTrue("every target must name the FQN-capable inspector: " + error, //$NON-NLS-1$
@@ -342,7 +341,7 @@ public class DeleteMetadataToolTest
     }
 
     @Test
-    public void testInterruptedConfirmedDeleteWarnsThatEdtMayStillFinish()
+    public void testInterruptedConfirmedDeleteFormatterNamesInspectorsWithoutInventingMutation()
     {
         String error = boundedError(true, BoundedJob.Outcome.INTERRUPTED);
 
@@ -350,8 +349,8 @@ public class DeleteMetadataToolTest
             error.contains("was interrupted")); //$NON-NLS-1$
         assertTrue("the interrupted outcome must name the configured bound: " + error, //$NON-NLS-1$
             error.contains(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS + " seconds")); //$NON-NLS-1$
-        assertTrue("interrupting the waiter cannot preempt the UI delete: " + error, //$NON-NLS-1$
-            error.contains("may still finish deleting")); //$NON-NLS-1$
+        assertFalse(error, error.contains("may still finish deleting")); //$NON-NLS-1$
+        assertFalse(error, error.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
         assertTrue("the interrupted execute must name the FQN-capable inspector: " + error, //$NON-NLS-1$
             error.contains("get_metadata_details on 'Catalog.Products'")); //$NON-NLS-1$
     }
