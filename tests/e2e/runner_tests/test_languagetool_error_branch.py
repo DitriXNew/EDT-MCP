@@ -29,7 +29,7 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         import harness
         cls.harness = harness
 
-    def run_case(self, action, api, answer, probe, expected=False):
+    def run_case(self, action, api, answer, probe, expected=False, project=PROJECT):
         h = self.harness
         probe_result = {"installed": result(h, INFO, is_error=False), "absent": result(h, INFO_SENTINEL),
                         "error": result(h, "Project not found or closed: " + PROJECT),
@@ -39,19 +39,19 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
                         "error doc": result(h, INFO, is_error=True)}[probe]
         with mock.patch.object(h, "call", return_value=probe_result), \
                 mock.patch.object(h, "LANGUAGETOOL_EXPECTED", expected):
-            h.assert_languagetool_error(result(h, answer), action, api, PROJECT)
+            h.assert_languagetool_error(result(h, answer), action, api, project)
 
-    def accepts(self, answer, probe, expected=False):
+    def accepts(self, answer, probe, expected=False, project=PROJECT):
         for action, api in (("Translate configuration", "ISynchronizeProjectApi"),
                             ("Generate translation strings", "IGenerateTranslationStringsApi")):
             with self.subTest(action=action):
-                self.run_case(action, api, answer.format(action=action, api=api), probe, expected)
+                self.run_case(action, api, answer.format(action=action, api=api), probe, expected, project)
 
-    def rejects(self, answer, probe, expected=False):
+    def rejects(self, answer, probe, expected=False, project=PROJECT):
         for action, api in (("Translate configuration", "ISynchronizeProjectApi"),
                             ("Generate translation strings", "IGenerateTranslationStringsApi")):
             with self.subTest(action=action), self.assertRaises(self.harness.E2EAssertion):
-                self.run_case(action, api, answer.format(action=action, api=api), probe, expected)
+                self.run_case(action, api, answer.format(action=action, api=api), probe, expected, project)
 
     def test_the_sentinel_passes_without_languagetool(self):
         self.accepts("LanguageTool {api} is not available. Install LanguageTool in EDT.", "absent")
@@ -124,7 +124,11 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
             self.accepts("{action} failed: " + reason, "installed", expected=True)
         self.rejects("{action} failed: Failed for TestConfiguration", "installed", expected=True)
         self.rejects("{action} failed: TestConfiguration", "installed", expected=True)
-        # Exactly the text: a refusal with a tail is not the refusal.
+        # Exactly the text: a refusal with a tail, a leading space or another case is not the refusal.
+        self.rejects('{action} failed:  Project "TestConfiguration" is not translatable.', "installed",
+                     expected=True)
+        self.rejects('{action} failed: project "TestConfiguration" is not translatable.', "installed",
+                     expected=True)
         self.rejects('{action} failed: Project "TestConfiguration" is not translatable. Failed', "installed",
                      expected=True)
         # Without the pinned version the looser rule holds: the reason names the project.
@@ -132,6 +136,62 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
 
     def test_refusals_pass_where_languagetool_is_expected(self):
         self.accepts('{action} failed: Project "TestConfiguration" is not translatable.', "installed", expected=True)
+
+    def test_a_project_name_with_spaces_or_dots_is_read_whole(self):
+        # The automated review of PR #1125 (fourth round): MCP_PROJECT may name such a project.
+        for name in ("My Configuration", "My.Configuration", "My."):
+            for expected in (False, True):
+                self.accepts("{action} failed: None of specified languages found in the project: " + name,
+                             "installed", expected=expected, project=name)
+                self.accepts('{action} failed: Project "%s" is not translatable.' % name, "installed",
+                             expected=expected, project=name)
+        self.rejects("{action} failed: None of specified languages found in the project: My Configuration",
+                     "installed", project="My")
+        self.rejects("{action} failed: None of specified languages found in the project: My", "installed",
+                     project="My.")
+        self.rejects('{action} failed: Project "My." is not translatable.', "installed", project="My")
+        # A name with regex characters, read whole in both forms.
+        for expected in (False, True):
+            self.accepts("{action} failed: None of specified languages found in the project: My (copy)",
+                         "installed", expected=expected, project="My (copy)")
+            self.accepts('{action} failed: Project "My (copy)" is not translatable.', "installed",
+                         expected=expected, project="My (copy)")
+        # The name as a whole word, in its case.
+        self.rejects("{action} failed: Failed for MyConfiguration", "installed", project="Configuration")
+        self.rejects("{action} failed: Failed for TestConfiguration2", "installed")
+        self.rejects("{action} failed: Failed for testconfiguration", "installed")
+        # Every quoted name, whatever closes it.
+        self.rejects('{action} failed: Project "TestConfiguration" is not translatable; see Project "Other".',
+                     "installed")
+        self.rejects('{action} failed: Project "TestConfiguration" is not translatable (see Project "Other")',
+                     "installed")
+        # A quote before a quote or any letter does not close a quoted name; a quote at the end does.
+        for name in ('a"', 'a"\u0431'):
+            for expected in (False, True):
+                self.accepts('{action} failed: Project "%s" is not translatable.' % name, "installed",
+                             expected=expected, project=name)
+        self.rejects('{action} failed: Project "TestConfiguration" is not translatable; see Project "Other"',
+                     "installed")
+        # A quoted name may itself hold a quote.
+        self.accepts('{action} failed: Project "a"b" is not translatable.', "installed", project='a"b')
+        self.accepts('{action} failed: Project "a"b" is not translatable.', "installed", expected=True, project='a"b')
+        self.rejects('{action} failed: Project "a"b" is not translatable.', "installed", project="a")
+        # The whole name, not its end, and not a word inside a longer one.
+        self.rejects("{action} failed: None of specified languages found in the project: My Configuration",
+                     "installed", project="Configuration")
+        self.rejects('{action} failed: Project "My Configuration" is not translatable.', "installed",
+                     project="Configuration")
+        self.rejects("{action} failed: Failed", "installed", project="a")
+        self.rejects("{action} failed: None of specified languages found in the project: Other\nTestConfiguration",
+                     "installed")
+        # A name may itself hold 'project: '; only the quoted form names it then.
+        self.accepts('{action} failed: Project "a project: b" is not translatable.', "installed", expected=True,
+                     project="a project: b")
+
+    def test_the_languagetool_workflow_compares_the_untrimmed_reason(self):
+        self.rejects('{action} failed: \nProject "TestConfiguration" is not translatable.\n', "installed",
+                     expected=True)
+        self.rejects("{action} failed: No projects to process found. ", "installed", expected=True)
 
     def test_every_project_the_refusal_names_must_be_the_requested_one(self):
         self.rejects('{action} failed: Project "TestConfiguration" is not translatable; in the project: Other', "installed")
