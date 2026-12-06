@@ -7,7 +7,6 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.util.concurrent.atomic.AtomicReference;
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
-import org.eclipse.core.runtime.jobs.Job;
 import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -25,6 +24,8 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.core.lifecycle.ProjectContext;
+import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
@@ -156,10 +157,11 @@ public class CleanProjectToolStaleEvidenceTest
             derivedAsked.add(project.getName());
             return derived.getOrDefault(project.getName(), DerivedDataState.COMPUTED);
         }
-        @Override Collection<IDtProject> recover(List<ProjectCleanInfo> candidates, IProgressMonitor monitor)
+        @Override IDtProject recover(ProjectCleanInfo info, WorkspaceProjectStartRequest request,
+            IProgressMonitor monitor)
         {
             recovery = true;
-            return List.of();
+            return null;
         }
         JsonObject run()
         {
@@ -363,14 +365,15 @@ public class CleanProjectToolStaleEvidenceTest
         var owner = new AtomicReference<CleanRestartEpoch>();
         Platform platform = new Platform(manager, "First", "Second", "Dependent")
         {
-            @Override Collection<IDtProject> recover(List<ProjectCleanInfo> candidates, IProgressMonitor monitor)
+            @Override IDtProject recover(ProjectCleanInfo info, WorkspaceProjectStartRequest request,
+                IProgressMonitor monitor)
             {
-                assertEquals(List.of("Dependent"), candidates.stream().map(candidate -> candidate.name).toList());
+                assertEquals("Dependent", info.name);
                 recovery = true;
                 started.put("Dependent", true);
-                owner.get().observed("Dependent", Job.getJobManager().currentJob(),
+                owner.get().recoveryEvent(CleanRestartTestJob.startContext(info.dtProject, request),
                     ServiceState.STARTED);
-                return List.of(candidates.get(0).dtProject);
+                return info.dtProject;
             }
         };
         platform.targets.addAll(List.of("First", "Second"));
@@ -397,43 +400,43 @@ public class CleanProjectToolStaleEvidenceTest
 
     @Test public void recoveryAttributionCoversOnlyItsOwnStartThroughTheWait()
     {
-        for (String delivery : List.of("inWait", "otherJob", "otherProject", "noEvent", "waitThrows", "noRequest"))
+        for (String delivery : List.of("inWait", "noToken", "otherProject", "noEvent", "waitThrows",
+            "noRequest", "wrongReturn", "waitFailed"))
         {
             var owner = new AtomicReference<CleanRestartEpoch>();
-            var worker = new AtomicReference<Job>();
+            var context = new AtomicReference<ProjectContext>();
             var waited = new AtomicBoolean();
             Platform platform = new Platform("Base", "Dependent")
             {
-                @Override Collection<IDtProject> recover(List<ProjectCleanInfo> candidates, IProgressMonitor monitor)
+                @Override IDtProject recover(ProjectCleanInfo info, WorkspaceProjectStartRequest request,
+                    IProgressMonitor monitor)
                 {
-                    worker.set(Job.getJobManager().currentJob());
-                    if (delivery.equals("noRequest"))
+                    var sent = delivery.equals("noToken")
+                        ? new WorkspaceProjectStartRequest(info.project, request.getStartType()) : request;
+                    var dt = delivery.equals("otherProject") ? projects.get("Base").dtProject : info.dtProject;
+                    context.set(CleanRestartTestJob.startContext(dt, sent));
+                    if (delivery.equals("noRequest") || delivery.equals("wrongReturn"))
                     {
-                        owner.get().observed("Dependent", worker.get(), ServiceState.STARTED);
-                        return List.of();
+                        owner.get().recoveryEvent(context.get(), ServiceState.STARTED);
+                        return delivery.equals("noRequest") ? null : projects.get("Base").dtProject;
                     }
-                    return List.of(candidates.get(0).dtProject);
+                    return info.dtProject;
                 }
 
-                @Override boolean isStarted(IDtProject project) { return false; }
-
-                @Override boolean awaitStarted(IDtProject project, long timeoutMs)
+                @Override boolean awaitStarted(CleanRestartEpoch.Recovery attempt, long timeoutMs)
                 {
                     waited.set(true);
-                    assertSame(projects.get("Dependent").dtProject, project);
                     if (delivery.equals("waitThrows"))
                     {
+                        owner.get().recoveryEvent(context.get(), ServiceState.STARTED);
                         throw new IllegalStateException("wait failed");
                     }
                     started.put("Dependent", true);
                     if (!delivery.equals("noEvent"))
                     {
-                        String name = delivery.equals("otherProject") ? "Elsewhere" : "Dependent";
-                        Job producer = delivery.equals("otherJob") ? Job.create("foreign", m -> {})
-                            : Job.getJobManager().currentJob();
-                        owner.get().observed(name, producer, ServiceState.STARTED);
+                        owner.get().recoveryEvent(context.get(), ServiceState.STARTED);
                     }
-                    return true;
+                    return !delivery.equals("waitFailed");
                 }
             };
             platform.targets.add("Base");
@@ -447,13 +450,13 @@ public class CleanProjectToolStaleEvidenceTest
             });
 
             JsonObject result = platform.run();
-            assertNotNull(delivery, worker.get());
-            assertEquals(delivery, !delivery.equals("noRequest"), waited.get());
+            assertNotNull(delivery, context.get());
+            assertEquals(delivery, !delivery.equals("noRequest") && !delivery.equals("wrongReturn"), waited.get());
             boolean confirmed = delivery.equals("inWait");
             assertEquals(delivery + result, confirmed, result.get("success").getAsBoolean());
             assertEquals(delivery, confirmed ? "[\"Dependent\"]" : "[]", result.getAsJsonArray("recovered").toString());
-            assertFalse("the same worker after exit no longer owns the start",
-                owner.get().observed("Dependent", worker.get(), ServiceState.STARTED));
+            assertFalse("the request is retired after exit",
+                owner.get().recoveryEvent(context.get(), ServiceState.STARTED));
             assertEquals(delivery, confirmed, owner.get().confirmed("Dependent"));
         }
     }

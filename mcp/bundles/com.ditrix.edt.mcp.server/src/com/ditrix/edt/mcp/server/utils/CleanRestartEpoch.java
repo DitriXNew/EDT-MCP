@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.function.BiConsumer;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -16,6 +17,8 @@ import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
 
+import com._1c.g5.v8.dt.core.lifecycle.ProjectContext;
+import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
 
@@ -49,9 +52,9 @@ public class CleanRestartEpoch
     private boolean ambiguous;
     private final Map<String, ServiceState> states = new HashMap<>();
 
-    private String recovering;
-    private Job recoveryJob;
-    private boolean recoveryStarted;
+    static final String RECOVERY_REQUEST = "com.ditrix.edt.mcp.cleanRecovery"; //$NON-NLS-1$
+
+    private Recovery recovery;
     private final Set<String> recovered = new HashSet<>();
 
     CleanRestartEpoch(String target, Object queueLock, Map<?, ?> queue, BiConsumer<IDtProject, String> enqueue)
@@ -277,11 +280,6 @@ public class CleanRestartEpoch
     /** A delayed or foreign callback cannot supply either half of a failed job's transition. */
     public synchronized boolean observed(String project, Job producer, ServiceState state)
     {
-        if (producer != null && producer == recoveryJob && project.equals(recovering) && state == ServiceState.STARTED)
-        {
-            recoveryStarted = true;
-            return true;
-        }
         if (producer != null && producer == restart && result == null)
         {
             if (state == ServiceState.STOPPED || state == ServiceState.STARTED
@@ -290,25 +288,61 @@ public class CleanRestartEpoch
                 states.put(project, state);
             }
         }
-        return producer != null && (producer == restart || producer == recoveryJob && project.equals(recovering));
+        return producer != null && producer == restart;
     }
 
-    /** Recovery belongs to the bounded worker that actually issues this single start. */
-    public synchronized void beginRecovery(String project, Job producer)
+    /** One start request. EDT copies its custom properties into the ProjectContext delivered to listeners. */
+    public static final class Recovery
     {
-        recovering = project;
-        recoveryJob = producer;
-        recoveryStarted = false;
-    }
+        final String project;
+        final CountDownLatch started = new CountDownLatch(1);
 
-    public synchronized void endRecovery(boolean issued)
-    {
-        if (issued && recoveryStarted)
+        private Recovery(String project)
         {
-            recovered.add(recovering);
+            this.project = project;
         }
-        recovering = null;
-        recoveryJob = null;
+    }
+
+    public synchronized Recovery beginRecovery(String project, WorkspaceProjectStartRequest request)
+    {
+        if (recovery != null || !stranded(project))
+        {
+            return null;
+        }
+        recovery = new Recovery(project);
+        request.putCustomProperty(RECOVERY_REQUEST, recovery);
+        return recovery;
+    }
+
+    static Object recoveryRequest(ProjectContext context)
+    {
+        synchronized (context)
+        {
+            return context.getCustomServiceContext(RECOVERY_REQUEST);
+        }
+    }
+
+    public synchronized boolean recoveryEvent(ProjectContext context, ServiceState state)
+    {
+        if (recovery == null || recoveryRequest(context) != recovery
+            || state != ServiceState.STARTED || !recovery.project.equals(context.getProject().getName()))
+        {
+            return false;
+        }
+        recovery.started.countDown();
+        return true;
+    }
+
+    public synchronized void endRecovery(Recovery attempt, boolean completed)
+    {
+        if (attempt != null && attempt == recovery)
+        {
+            if (completed && attempt.started.getCount() == 0)
+            {
+                recovered.add(attempt.project);
+            }
+            recovery = null;
+        }
     }
 
     public synchronized boolean recorded()

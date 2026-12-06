@@ -21,6 +21,7 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap;
+import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.core.platform.IWorkspaceOrchestrator;
@@ -137,10 +138,11 @@ public class CleanProjectToolHonestCompletionTest
             now += TimeUnit.MILLISECONDS.toNanos(Math.min(timeoutMs, spendPerWait));
             return timeoutMs > 0 ? DerivedDataState.COMPUTED : DerivedDataState.PENDING;
         }
-        @Override Collection<IDtProject> recover(List<ProjectCleanInfo> projects, IProgressMonitor monitor)
+        @Override IDtProject recover(ProjectCleanInfo info, WorkspaceProjectStartRequest request,
+            IProgressMonitor monitor)
         {
             recovery = true;
-            return List.of();
+            return null;
         }
         JsonObject run()
         {

@@ -30,6 +30,7 @@ import org.eclipse.core.runtime.jobs.IJobManager;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 
+import com._1c.g5.v8.dt.core.lifecycle.ProjectContext;
 import com._1c.g5.v8.dt.core.lifecycle.ProjectRestartJob;
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
@@ -69,28 +70,49 @@ public class RestartJobFailureSignal implements AutoCloseable
         return epoch;
     }
 
-    /** Called only by a watched member. Membership at done can differ from EDT's graph at STOPPED. */
-    public void lifecycleEvent(String project, Job producer, ServiceState state)
+    /** Only watched projects arrive here. A recovery request and a native phase each carry their own origin. */
+    public void lifecycleEvent(ProjectContext context, ServiceState state)
+    {
+        if (cleans.isEmpty() || state != ServiceState.STARTED && state != ServiceState.STOPPED)
+        {
+            return;
+        }
+        if (CleanRestartEpoch.recoveryRequest(context) == null)
+        {
+            lifecycleEvent(context.getProject().getName(), CleanRestartLifecycle.origin(context, state), state);
+            return;
+        }
+        boolean owned = false;
+        for (CleanRestartEpoch epoch : cleans)
+        {
+            owned |= epoch.recoveryEvent(context, state);
+        }
+        if (!owned)
+        {
+            unownedEvent();
+        }
+    }
+
+    void lifecycleEvent(String project, Job producer, ServiceState state)
     {
         if (producer != null)
         {
             bindRequest(producer, null);
         }
-        if ((state == ServiceState.STOPPED || state == ServiceState.STARTED) && !cleans.isEmpty())
+        boolean owned = false;
+        for (CleanRestartEpoch epoch : cleans)
         {
-            boolean owned = false;
-            for (CleanRestartEpoch epoch : cleans)
-            {
-                owned |= epoch.observed(project, producer, state);
-            }
-            if (!owned)
-            {
-                synchronized (this)
-                {
-                    unknownCompletion = true;
-                }
-            }
+            owned |= epoch.observed(project, producer, state);
         }
+        if (!owned)
+        {
+            unownedEvent();
+        }
+    }
+
+    private synchronized void unownedEvent()
+    {
+        unknownCompletion = true;
     }
 
     /** A completed foreign job cannot supply evidence or authorize recovery, even if the graph grew later. */

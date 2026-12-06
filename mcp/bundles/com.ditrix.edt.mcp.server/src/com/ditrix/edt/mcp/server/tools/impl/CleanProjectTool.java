@@ -27,7 +27,6 @@ import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IncrementalProjectBuilder;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.jobs.Job;
 
 import com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap;
 import com._1c.g5.v8.dt.core.lifecycle.ProjectStartType;
@@ -1091,7 +1090,7 @@ public class CleanProjectTool implements IMcpTool
                 }
                 IProject project = info.project;
                 // Both the candidate snapshot and the earlier restart-job drain can be stale.
-                if (project == null || !project.exists() || !project.isOpen()
+                if (info.dtProject == null || project == null || !project.exists() || !project.isOpen()
                     || !Boolean.FALSE.equals(support.contextStarted(info)))
                 {
                     continue;
@@ -1113,22 +1112,25 @@ public class CleanProjectTool implements IMcpTool
                 {
                     continue;
                 }
-                boolean issued = false;
                 CleanRestartEpoch owner = candidate.recoveryOwner;
-                owner.beginRecovery(info.name, Job.getJobManager().currentJob());
+                var request = new WorkspaceProjectStartRequest(project, ProjectStartType.CLEAN_IMPORT);
+                var attempt = owner.beginRecovery(info.name, request);
+                if (attempt == null)
+                {
+                    continue;
+                }
+                boolean completed = false;
                 try
                 {
-                    issued = support.recover(Collections.singletonList(info), monitor).stream()
-                        .anyMatch(request -> request == info.dtProject);
-                    if (issued && !support.isStarted(info.dtProject))
+                    if (support.recover(info, request, monitor) == info.dtProject)
                     {
                         long remaining = Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
-                        support.awaitStarted(info.dtProject, remaining);
+                        completed = support.awaitStarted(attempt, remaining);
                     }
                 }
                 finally
                 {
-                    owner.endRecovery(issued);
+                    owner.endRecovery(attempt, completed);
                 }
             }
             return ""; //$NON-NLS-1$
@@ -1628,7 +1630,7 @@ public class CleanProjectTool implements IMcpTool
             names.add(info.name);
             if (waiter != null && failure != null)
             {
-                waiter.observeClean((producer, state) -> failure.lifecycleEvent(info.name, producer, state));
+                waiter.observeClean(failure::lifecycleEvent);
             }
             return new RestartProject(info, waiter);
         }
@@ -1956,50 +1958,28 @@ public class CleanProjectTool implements IMcpTool
             return RestartJobFailureSignal.forScope(scope::names);
         }
 
-        boolean isStarted(IDtProject project)
+        IDtProject recover(ProjectCleanInfo info, WorkspaceProjectStartRequest request, IProgressMonitor monitor)
         {
+            if (workspace == null || monitor.isCanceled())
+            {
+                return null;
+            }
             try
             {
-                return workspace != null && workspace.isStarted(project);
+                workspace.startWorkspaceProjects(Collections.singletonList(request), monitor);
+                return info.dtProject;
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not verify restart of '" + project.getName() + "': " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
-                return false;
+                Activator.logWarning("Could not recover dependent project '" + info.name //$NON-NLS-1$
+                    + "': " + e.getMessage()); //$NON-NLS-1$
+                return null;
             }
         }
 
-        Collection<IDtProject> recover(List<ProjectCleanInfo> projects, IProgressMonitor monitor)
+        boolean awaitStarted(CleanRestartEpoch.Recovery attempt, long timeoutMs)
         {
-            List<IDtProject> issued = new ArrayList<>();
-            if (workspace == null)
-            {
-                return issued;
-            }
-            for (ProjectCleanInfo info : projects)
-            {
-                if (monitor.isCanceled())
-                {
-                    break;
-                }
-                try
-                {
-                    workspace.startWorkspaceProjects(Collections.singletonList(
-                        new WorkspaceProjectStartRequest(info.project, ProjectStartType.CLEAN_IMPORT)), monitor);
-                    issued.add(info.dtProject);
-                }
-                catch (RuntimeException e)
-                {
-                    Activator.logWarning("Could not recover dependent project '" + info.name + "': " //$NON-NLS-1$ //$NON-NLS-2$
-                        + e.getMessage());
-                }
-            }
-            return issued;
-        }
-
-        boolean awaitStarted(IDtProject project, long timeoutMs)
-        {
-            return LifecycleWaiter.waitForProjectStarted(project, timeoutMs);
+            return LifecycleWaiter.waitForProjectStarted(timeoutMs, attempt);
         }
 
         long nanoTime()

@@ -16,6 +16,8 @@ import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
 
+import com._1c.g5.v8.dt.core.lifecycle.ProjectContext;
+import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 
@@ -39,6 +41,14 @@ public class CleanRestartTestJob
         };
         synchronized (lock) { epoch.scheduled(watchdog); }
         epoch.transferred(job, Map.copyOf(queue));
+    }
+
+    /** EDT copies the request properties when constructing the workspace start context. */
+    public static ProjectContext startContext(IDtProject project, WorkspaceProjectStartRequest request)
+    {
+        var context = new ProjectContext(project, null, request.getStartType());
+        request.getCustomProperties().forEach(context::putCustomServiceContext);
+        return context;
     }
 
     public void stopped(String name)

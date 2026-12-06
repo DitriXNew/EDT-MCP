@@ -24,7 +24,6 @@ import com._1c.g5.v8.dt.lifecycle.ILifecycleContext;
 import com._1c.g5.v8.dt.lifecycle.IServiceContextLifecycleListener;
 import com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator;
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
-import org.eclipse.core.runtime.jobs.Job;
 import com.ditrix.edt.mcp.server.Activator;
 
 /**
@@ -152,6 +151,12 @@ public final class LifecycleWaiter
         StateWaiter waiter = new StateWaiter(orchestrator, projectName,
             (context, state) -> state == ServiceState.STARTED, alreadyStarted);
         return waiter.await(timeoutMs, reprobeMs);
+    }
+
+    /** The pre-registered clean listener signals only the context bearing this recovery request. */
+    public static boolean waitForProjectStarted(long timeoutMs, CleanRestartEpoch.Recovery attempt)
+    {
+        return awaitState(attempt.started, () -> false, () -> false, attempt.project, timeoutMs, REPROBE_MS);
     }
 
     /** Registers before deletion, including for a project whose DT context is already absent. */
@@ -433,10 +438,10 @@ public final class LifecycleWaiter
         private long restartEpoch;
         private final IServiceContextLifecycleListener listener;
         private final long registrationTime;
-        private volatile BiConsumer<Job, ServiceState> cleanObserver;
+        private volatile BiConsumer<ProjectContext, ServiceState> cleanObserver;
 
         /** Also deliver source identity to a clean that must distinguish overlapping restart requests. */
-        public void observeClean(BiConsumer<Job, ServiceState> observer)
+        public void observeClean(BiConsumer<ProjectContext, ServiceState> observer)
         {
             cleanObserver = observer;
         }
@@ -470,7 +475,7 @@ public final class LifecycleWaiter
                         {
                             Activator.logInfo("Lifecycle event for " + projectName + ": " + state); //$NON-NLS-1$ //$NON-NLS-2$
                             beforeRecordState(state);
-                            recordState(state, epoch);
+                            recordState(projectContext, state, epoch);
                         }
                     }
                 }
@@ -487,12 +492,12 @@ public final class LifecycleWaiter
             // Production callbacks proceed directly to the synchronized recording below.
         }
 
-        private synchronized void recordState(ServiceState state, long epoch)
+        private synchronized void recordState(ProjectContext context, ServiceState state, long epoch)
         {
             lifecycleEvents.incrementAndGet();
             if (cleanObserver != null)
             {
-                cleanObserver.accept(Job.getJobManager().currentJob(), state);
+                cleanObserver.accept(context, state);
             }
             if (epoch != restartEpoch)
             {

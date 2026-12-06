@@ -33,6 +33,7 @@ import org.eclipse.core.runtime.jobs.Job;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
+import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanCollection;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
@@ -150,7 +151,7 @@ public class CleanProjectToolRestartReliabilityTest
         @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }
         @Override Collection<String> queuedNames() { return List.of(); }
         @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
-        @Override boolean isStarted(IDtProject project)
+        boolean isStarted(IDtProject project)
         {
             beforeProbe.run();
             return started.get(project);
@@ -161,19 +162,17 @@ public class CleanProjectToolRestartReliabilityTest
             return DerivedDataState.COMPUTED;
         }
 
-        @Override Collection<IDtProject> recover(List<ProjectCleanInfo> projects, IProgressMonitor monitor)
+        @Override IDtProject recover(ProjectCleanInfo info, WorkspaceProjectStartRequest request,
+            IProgressMonitor monitor)
         {
-            for (ProjectCleanInfo project : projects)
+            recoveryRequests.add(info.name);
+            if (recover)
             {
-                recoveryRequests.add(project.name);
-                if (recover)
-                {
-                    started.put(project.dtProject, true);
-                    receipt.observed(project.name, Job.getJobManager().currentJob(), ServiceState.STARTED);
-                }
+                started.put(info.dtProject, true);
+                receipt.recoveryEvent(CleanRestartTestJob.startContext(info.dtProject, request), ServiceState.STARTED);
             }
             if (throwDuringRecovery) { throw new IllegalStateException("start request failed"); }
-            return recover ? projects.stream().map(project -> project.dtProject).toList() : List.of();
+            return recover ? info.dtProject : null;
         }
 
         JsonObject run(long lifecycleTimeoutMs)

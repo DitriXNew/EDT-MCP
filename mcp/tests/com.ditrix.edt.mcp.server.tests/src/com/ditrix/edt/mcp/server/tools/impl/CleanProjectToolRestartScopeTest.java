@@ -135,32 +135,23 @@ public class CleanProjectToolRestartScopeTest
 
         @Override Collection<String> queuedNames() { return List.of(); }
         @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
-        @Override boolean isStarted(IDtProject project)
+        boolean isStarted(IDtProject project)
         {
             return started.getOrDefault(project, true);
         }
 
 
-        @Override Collection<IDtProject> recover(List<ProjectCleanInfo> projects, IProgressMonitor monitor)
+        @Override IDtProject recover(ProjectCleanInfo info, WorkspaceProjectStartRequest request,
+            IProgressMonitor monitor)
         {
-            List<IDtProject> issued = new ArrayList<>();
-            for (ProjectCleanInfo project : projects)
+            recoveryRequests.add(info.name);
+            if (recover && !recoveryFailures.contains(info.name))
             {
-                recoveryRequests.add(project.name);
-                if (recover && !recoveryFailures.contains(project.name))
-                {
-                    started.put(project.dtProject, true);
-                    receipt.observed(project.name, Job.getJobManager().currentJob(),
-                        ServiceState.STARTED);
-                    issued.add(project.dtProject);
-                }
+                started.put(info.dtProject, true);
+                receipt.recoveryEvent(CleanRestartTestJob.startContext(info.dtProject, request), ServiceState.STARTED);
+                return info.dtProject;
             }
-            return issued;
-        }
-
-        @Override boolean awaitStarted(IDtProject project, long timeoutMs)
-        {
-            throw new AssertionError("synchronous recovered projects must already be started");
+            return null;
         }
 
         @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
@@ -454,10 +445,15 @@ public class CleanProjectToolRestartScopeTest
             return null;
         }).when(workspace).startWorkspaceProjects(anyCollection(), any());
         IDtProject broken = project("Broken"), healthy = project("Healthy");
-        Collection<IDtProject> issued = new RestartSupport(null, workspace).recover(
-            List.of(info(broken), info(healthy)), new NullProgressMonitor());
+        var support = new RestartSupport(null, workspace);
+        for (IDtProject candidate : List.of(broken, healthy))
+        {
+            var request = new WorkspaceProjectStartRequest(candidate.getWorkspaceProject(),
+                ProjectStartType.CLEAN_IMPORT);
+            assertSame(candidate == healthy ? healthy : null,
+                support.recover(info(candidate), request, new NullProgressMonitor()));
+        }
         assertEquals(List.of("Broken", "Healthy"), starts);
-        assertEquals(List.of(healthy), new ArrayList<>(issued));
     }
 
     @Test
@@ -486,17 +482,18 @@ public class CleanProjectToolRestartScopeTest
             @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }
             @Override Collection<String> queuedNames() { return List.of(); }
             @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
-            @Override boolean isStarted(IDtProject project) { return project == target; }
+            boolean isStarted(IDtProject project) { return project == target; }
             @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
             {
                 return DerivedDataState.COMPUTED;
             }
-            @Override Collection<IDtProject> recover(List<ProjectCleanInfo> projects, IProgressMonitor monitor)
+            @Override IDtProject recover(ProjectCleanInfo info, WorkspaceProjectStartRequest request,
+                IProgressMonitor monitor)
             {
                 entered.countDown();
                 try { release.await(10, TimeUnit.SECONDS); }
                 catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-                return List.of();
+                return null;
             }
         };
         try

@@ -12,6 +12,11 @@ import static org.mockito.Mockito.*;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CountDownLatch;
+import org.eclipse.core.resources.IProject;
+import com._1c.g5.v8.dt.core.lifecycle.ProjectStartType;
+import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -437,7 +442,7 @@ public class CleanRestartEpochTest
         verify(services).addListener(listener.capture());
         try (var signal = new RestartJobFailureSignal(Job.getJobManager(), job -> job instanceof ProjectRestartJob))
         {
-            waiter.observeClean((producer, state) -> signal.lifecycleEvent("Base", producer, state));
+            waiter.observeClean(signal::lifecycleEvent);
             CleanRestartEpoch epoch = signal.beginClean("Base", lock, queue, (project, reason) -> {
                 assertTrue(Thread.holdsLock(lock));
                 assertNotNull("a tag must only replace an existing request", queue.put(project, reason));
@@ -449,8 +454,24 @@ public class CleanRestartEpochTest
             {
                 @Override protected IStatus run(IProgressMonitor monitor)
                 {
-                    listener.getValue().contextStateChanged(new ProjectContext(root), ServiceState.STOPPED);
-                    listener.getValue().contextStateChanged(new ProjectContext(root), ServiceState.STARTED);
+                    ProjectContext context = new ProjectContext(root);
+                    var phases = new CleanRestartLifecycle();
+                    phases.disposing(context);
+                    phases.loaded(context);
+                    Job delivery = Job.create("lifecycle dispatcher", unused -> {
+                        listener.getValue().contextStateChanged(context, ServiceState.STOPPED);
+                        listener.getValue().contextStateChanged(context, ServiceState.STARTED);
+                    });
+                    delivery.schedule();
+                    try
+                    {
+                        delivery.join();
+                    }
+                    catch (InterruptedException ex)
+                    {
+                        Thread.currentThread().interrupt();
+                        return Status.CANCEL_STATUS;
+                    }
                     return Status.CANCEL_STATUS;
                 }
             };
@@ -473,6 +494,140 @@ public class CleanRestartEpochTest
         {
             waiter.cleanup();
         }
+    }
+
+    @Test public void recoveryStartedByAnotherEclipseJobReachesTheProductionWaiter() throws Exception
+    {
+        IDtProject extension = mock(IDtProject.class);
+        when(extension.getName()).thenReturn("Extension");
+        var queue = new HashMap<>(Map.of(extension, "UserStartedProjectCleanup"));
+        IServicesOrchestrator services = mock(IServicesOrchestrator.class);
+        var waiter = new LifecycleWaiter.ProjectRestartWaiter(services, "Extension");
+        var registered = ArgumentCaptor.forClass(IServiceContextLifecycleListener.class);
+        verify(services).addListener(registered.capture());
+        try (var signal = new RestartJobFailureSignal(Job.getJobManager(), job -> job instanceof ProjectRestartJob))
+        {
+            waiter.observeClean(signal::lifecycleEvent);
+            var epoch = signal.beginClean("Extension", new Object(), queue, queue::put);
+            assertTrue(epoch.claimRequest(null));
+            epoch.endBuild();
+            Job restart = new ProjectRestartJob(queue, null)
+            {
+                @Override protected IStatus run(IProgressMonitor monitor)
+                {
+                    ProjectContext context = new ProjectContext(extension);
+                    new CleanRestartLifecycle().disposing(context);
+                    registered.getValue().contextStateChanged(context, ServiceState.STOPPED);
+                    return Status.CANCEL_STATUS;
+                }
+            };
+            restart.schedule();
+            restart.join();
+            assertTrue(signal.await(5000));
+            assertTrue(epoch.stranded("Extension"));
+
+            var request = new WorkspaceProjectStartRequest(mock(IProject.class), ProjectStartType.CLEAN_IMPORT);
+            var waitEntered = new CountDownLatch(1);
+            var observed = new AtomicBoolean();
+            Job recovery = Job.create("recovery", monitor -> {
+                var attempt = epoch.beginRecovery("Extension", request);
+                try
+                {
+                    waitEntered.countDown();
+                    observed.set(LifecycleWaiter.waitForProjectStarted(5000, attempt));
+                }
+                finally
+                {
+                    epoch.endRecovery(attempt, observed.get());
+                }
+            });
+            Job emitter = Job.create("asynchronous starter", monitor -> {
+                registered.getValue().contextStateChanged(CleanRestartTestJob.startContext(extension, request),
+                    ServiceState.STARTED);
+            });
+            recovery.schedule();
+            try
+            {
+                assertTrue(waitEntered.await(5, TimeUnit.SECONDS));
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+                Thread worker = recovery.getThread();
+                while (!blockedInStartWait(worker) && System.nanoTime() < deadline)
+                {
+                    java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+                }
+                assertTrue("the recovery worker must already be waiting for STARTED", blockedInStartWait(worker));
+                emitter.schedule();
+                emitter.join();
+                recovery.join();
+                assertTrue("the production waiter received STARTED", observed.get());
+                assertTrue(epoch.confirmed("Extension"));
+                assertFalse(signal.hasForeignCompletion());
+            }
+            finally
+            {
+                recovery.cancel();
+                recovery.join();
+            }
+        }
+        finally
+        {
+            waiter.cleanup();
+        }
+    }
+
+    private static boolean blockedInStartWait(Thread worker)
+    {
+        return worker != null && worker.getState() == Thread.State.TIMED_WAITING
+            && java.util.Arrays.stream(worker.getStackTrace()).anyMatch(frame ->
+                frame.getClassName().equals(LifecycleWaiter.class.getName())
+                    && frame.getMethodName().equals("waitForProjectStarted"));
+    }
+
+    @Test public void lateRegistrationAcceptsOnlyTheDirectNativeDispatch()
+    {
+        String services = "com._1c.g5.v8.dt.internal.lifecycle.ServicesOrchestrator";
+        String workspace = "com._1c.g5.v8.dt.internal.core.platform.WorkspaceOrchestrator";
+        for (ServiceState state : new ServiceState[] {ServiceState.STOPPED, ServiceState.STARTED})
+        {
+            String operation = state == ServiceState.STARTED ? "start" : "stop";
+            var stack = new StackTraceElement[] {
+                frame("listener", "contextStateChanged"), frame(services, "notifyContextListenersIfRequired"),
+                frame(services, "performPhase"), frame(services, operation + "Context"),
+                frame(services, operation + "Services"), frame(workspace, operation + "Context"),
+                frame(workspace, "cleanRestartProjects"), frame(ProjectRestartJob.class.getName(), "doRestart")
+            };
+            assertTrue(CleanRestartLifecycle.inlineRestart(stack, state));
+            var nested = new java.util.ArrayList<>(java.util.Arrays.asList(stack));
+            nested.add(5, frame("com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator$pbryglu", operation + "Services"));
+            assertTrue(CleanRestartLifecycle.inlineRestart(nested.toArray(StackTraceElement[]::new), state));
+            nested.add(0, frame("listener", "contextStateChanged"));
+            assertFalse(CleanRestartLifecycle.inlineRestart(nested.toArray(StackTraceElement[]::new), state));
+            stack[6] = frame(workspace, "startWorkspaceProjects");
+            assertFalse(CleanRestartLifecycle.inlineRestart(stack, state));
+        }
+    }
+
+    @Test public void nativePhaseEvidenceIsSpecificToTheContextAndTheOperation() throws Exception
+    {
+        IDtProject project = mock(IDtProject.class);
+        var context = new ProjectContext(project);
+        var sameProject = new ProjectContext(project);
+        var phases = new CleanRestartLifecycle();
+        var job = new ProjectRestartJob(Map.of(project, "test"), null)
+        {
+            @Override protected IStatus run(IProgressMonitor monitor)
+            {
+                phases.disposing(context);
+                return Status.OK_STATUS;
+            }
+        };
+        job.schedule();
+        job.join();
+        assertSame(job, CleanRestartLifecycle.origin(context, ServiceState.STOPPED));
+        assertNull(CleanRestartLifecycle.origin(context, ServiceState.STARTED));
+        assertNull(CleanRestartLifecycle.origin(sameProject, ServiceState.STOPPED));
+        phases.disposing(context); // A later operation on the context has a different origin.
+        assertNull(CleanRestartLifecycle.origin(context, ServiceState.STOPPED));
     }
 
     @Test public void aFailedJobNeedsBothHalvesFromThatJobAndItsOwnDone()
@@ -498,22 +653,38 @@ public class CleanRestartEpochTest
 
     @Test public void recoveryRequiresItsOwnStartAndReturnedRequest()
     {
-        for (boolean sameWorker : new boolean[] {false, true})
+        IDtProject extension = mock(IDtProject.class);
+        when(extension.getName()).thenReturn("Extension");
+        IDtProject other = mock(IDtProject.class);
+        when(other.getName()).thenReturn("Other");
+        for (boolean returned : new boolean[] {false, true})
         {
-            for (boolean returned : new boolean[] {false, true})
-            {
-                CleanRestartTestJob clean = new CleanRestartTestJob("Base");
-                clean.stopped("Extension");
-                clean.finish(true);
-                assertTrue(clean.epoch.stranded("Extension"));
-                clean.epoch.beginRecovery("Extension", clean.watchdog);
-                assertFalse(clean.epoch.observed("Other", clean.watchdog, ServiceState.STARTED));
-                clean.epoch.observed("Extension", sameWorker ? clean.watchdog : clean.job, ServiceState.STARTED);
-                assertFalse(clean.epoch.confirmed("Extension"));
-                clean.epoch.endRecovery(returned);
-                assertEquals(sameWorker && returned, clean.epoch.confirmed("Extension"));
-                assertFalse(clean.epoch.confirmed("Base"));
-            }
+            var clean = new CleanRestartTestJob("Base");
+            var resource = mock(IProject.class);
+            var oldRequest = new WorkspaceProjectStartRequest(resource, ProjectStartType.CLEAN_IMPORT);
+            assertNull(clean.epoch.beginRecovery("Extension", oldRequest));
+            clean.stopped("Extension");
+            clean.finish(true);
+            var old = clean.epoch.beginRecovery("Extension", oldRequest);
+            var stale = CleanRestartTestJob.startContext(extension, oldRequest);
+            clean.epoch.endRecovery(old, false);
+            var request = new WorkspaceProjectStartRequest(resource, ProjectStartType.CLEAN_IMPORT);
+            var attempt = clean.epoch.beginRecovery("Extension", request);
+            assertNotSame(old, attempt);
+            assertFalse(clean.epoch.recoveryEvent(stale, ServiceState.STARTED));
+            assertFalse(clean.epoch.recoveryEvent(new ProjectContext(extension), ServiceState.STARTED));
+            var wrongProject = CleanRestartTestJob.startContext(other, request);
+            assertFalse(clean.epoch.recoveryEvent(wrongProject, ServiceState.STARTED));
+            var context = CleanRestartTestJob.startContext(extension, request);
+            assertFalse(clean.epoch.recoveryEvent(context, ServiceState.STOPPED));
+            assertFalse(LifecycleWaiter.waitForProjectStarted(0, attempt));
+            clean.epoch.endRecovery(old, true);
+            assertTrue(clean.epoch.recoveryEvent(context, ServiceState.STARTED));
+            assertTrue(clean.epoch.recoveryEvent(context, ServiceState.STARTED));
+            assertFalse(clean.epoch.confirmed("Extension"));
+            clean.epoch.endRecovery(attempt, returned);
+            assertEquals(returned, clean.epoch.confirmed("Extension"));
+            assertFalse(clean.epoch.recoveryEvent(context, ServiceState.STARTED));
         }
     }
 

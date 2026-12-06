@@ -32,7 +32,12 @@ import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.core.lifecycle.ProjectContext;
 import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
+import com._1c.g5.v8.dt.lifecycle.IServiceContextLifecycleListener;
+import com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator;
+import com.ditrix.edt.mcp.server.ActivatorSwap;
+import com.ditrix.edt.mcp.server.utils.LifecycleWaiter;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IWorkspaceOrchestrator;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanCollection;
@@ -148,12 +153,13 @@ public class CleanProjectToolRecoveryAdmissionTest
             return receipt;
         }
         @Override RestartJobFailureSignal watchFailures(CleanProjectTool.RestartScope scope) { return failure; }
-        @Override Collection<IDtProject> recover(List<ProjectCleanInfo> candidates, IProgressMonitor monitor)
+        @Override IDtProject recover(ProjectCleanInfo info, WorkspaceProjectStartRequest request,
+            IProgressMonitor monitor)
         {
-            var issued = super.recover(candidates, monitor);
-            for (IDtProject project : issued)
+            IDtProject issued = super.recover(info, request, monitor);
+            if (issued != null)
             {
-                receipt.observed(project.getName(), Job.getJobManager().currentJob(), ServiceState.STARTED);
+                receipt.recoveryEvent(CleanRestartTestJob.startContext(issued, request), ServiceState.STARTED);
             }
             return issued;
         }
@@ -175,7 +181,7 @@ public class CleanProjectToolRecoveryAdmissionTest
             return result;
         }
         @Override Boolean contextStarted(ProjectCleanInfo info) { return isStarted(info.dtProject); }
-        @Override boolean isStarted(IDtProject project)
+        boolean isStarted(IDtProject project)
         {
             boolean current = workspace.started.get(project);
             onProbe.accept(project);
@@ -191,6 +197,63 @@ public class CleanProjectToolRecoveryAdmissionTest
             collection.projectNamesList.add("Target");
             return JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, timeoutMs, 0,
                 (info, monitor) -> onClean.run(), this)).getAsJsonObject();
+        }
+    }
+
+    @Test
+    public void cleanReportsTheDependentRecoveredAfterItsAsynchronousWorkspaceStart() throws Exception
+    {
+        Workspace work = new Workspace();
+        var services = mock(IServicesOrchestrator.class);
+        var listeners = new CopyOnWriteArrayList<IServiceContextLifecycleListener>();
+        doAnswer(call -> listeners.add(call.getArgument(0))).when(services).addListener(any());
+        doAnswer(call -> listeners.remove((Object)call.getArgument(0))).when(services).removeListener(any());
+        var sent = new AtomicReference<WorkspaceProjectStartRequest>();
+        doAnswer(call -> {
+            Collection<WorkspaceProjectStartRequest> batch = call.getArgument(0);
+            sent.set(batch.iterator().next());
+            return null; // The workspace accepts the request and starts its context later.
+        }).when(work.orchestrator).startWorkspaceProjects(anyCollection(), any());
+        var adapter = new RestartSupport(null, work.orchestrator);
+        Job starter = Job.create("EDT starter", monitor -> {
+            ProjectContext context = CleanRestartTestJob.startContext(work.sibling, sent.get());
+            work.started.put(work.sibling, true);
+            listeners.forEach(listener -> listener.contextStateChanged(context, ServiceState.STARTED));
+        });
+        Platform platform = new Platform(work)
+        {
+            @Override ProjectRestartWaiter prepare(IDtProject project)
+            {
+                return LifecycleWaiter.prepareForRestart(project);
+            }
+
+            @Override IDtProject recover(ProjectCleanInfo info, WorkspaceProjectStartRequest request,
+                IProgressMonitor monitor)
+            {
+                return adapter.recover(info, request, monitor);
+            }
+
+            @Override boolean awaitStarted(CleanRestartEpoch.Recovery attempt, long timeoutMs)
+            {
+                starter.schedule();
+                return super.awaitStarted(attempt, timeoutMs);
+            }
+        };
+        // The fixture already supplies a failed native receipt, including the sibling's own STOPPED.
+        doAnswer(call -> platform.receipt.recoveryEvent(call.getArgument(0), call.getArgument(1)))
+            .when(platform.failure).lifecycleEvent(any(ProjectContext.class), any());
+        try (var swap = ActivatorSwap.install(a -> when(a.getServicesOrchestrator()).thenReturn(services)))
+        {
+            JsonObject result = platform.run(5000);
+            starter.join();
+            assertTrue(result.toString(), result.get("success").getAsBoolean());
+            assertEquals("[\"Sibling\"]", result.getAsJsonArray("recovered").toString());
+            verify(work.orchestrator).startWorkspaceProjects(anyCollection(), any());
+        }
+        finally
+        {
+            starter.cancel();
+            starter.join();
         }
     }
 

@@ -6,6 +6,7 @@ Bundle-Version: 1.0.0.qualifier
 Bundle-SymbolicName: com.ditrix.edt.mcp.server;singleton:=true
 Bundle-Activator: com.ditrix.edt.mcp.server.Activator
 Bundle-ActivationPolicy: lazy
+Service-Component: OSGI-INF/clean-restart-lifecycle.xml
 Bundle-Localization: plugin
 Bundle-License: AGPL-3.0-or-later;link="https://www.gnu.org/licenses/
  agpl-3.0.html"
