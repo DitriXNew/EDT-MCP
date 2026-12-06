@@ -142,8 +142,8 @@ public class MutationBoundaryRatchetTest
     }
 
     private static final Map<String, MarkerOwner> MARKER_OWNERS = Map.ofEntries(
-        Map.entry("protocol/ToolResult.java", new MarkerOwner(12, //$NON-NLS-1$
-            "Generic serialization and strongest-known-state preservation; no admission decision.")), //$NON-NLS-1$
+        Map.entry("protocol/ToolResult.java", new MarkerOwner(15, //$NON-NLS-1$
+            "Generic serialization, idempotent canonical wording and strongest-state preservation.")), //$NON-NLS-1$
         Map.entry("tools/base/AbstractMetadataWriteTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Legacy unbudgeted writers; budgeted delete uses ToolWaitBudget first.")), //$NON-NLS-1$
         Map.entry("tools/base/WriteScope.java", new MarkerOwner(2, //$NON-NLS-1$
@@ -200,8 +200,8 @@ public class MutationBoundaryRatchetTest
             "Independent dialog commit evidence, outside the capped tool paths.")), //$NON-NLS-1$
         Map.entry("utils/HeadlessInfobaseUpdate.java", new MarkerOwner(2, //$NON-NLS-1$
             "Independent database update protocol, outside the six capped tools.")), //$NON-NLS-1$
-        Map.entry("utils/ToolWaitBudget.java", new MarkerOwner(6, //$NON-NLS-1$
-            "Admission classifier for the six capped tools and their phases."))); //$NON-NLS-1$
+        Map.entry("utils/ToolWaitBudget.java", new MarkerOwner(3, //$NON-NLS-1$
+            "One bounded-outcome classifier; observed evidence suppresses retry advice; consent delegates."))); //$NON-NLS-1$
 
     private static final Pattern UNKNOWN_CONSTRUCTION = Pattern.compile(
         "\\b(?:errorWithUnknownMutationOutcome|markErrorWithUnknownMutationOutcome|" //$NON-NLS-1$

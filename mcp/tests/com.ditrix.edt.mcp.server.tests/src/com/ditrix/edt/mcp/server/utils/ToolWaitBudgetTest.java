@@ -20,6 +20,7 @@ import org.eclipse.core.runtime.OperationCanceledException;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -29,29 +30,53 @@ import com.google.gson.JsonParser;
  */
 public class ToolWaitBudgetTest
 {
-    /** The whole outcome table, for every BoundedJob outcome that is not a success. */
+    /** ASnRm: actual completed exceptions never claim that the deadline elapsed or the worker is unfinished. */
     @Test
-    public void outcomeTableCoversEveryNonSuccessOutcome()
+    public void completedFailuresNeverUseDeadlineWording()
     {
-        for (BoundedJob.Outcome outcome : BoundedJob.Outcome.values())
-            for (boolean entered : new boolean[] {false, true})
-                for (boolean mutating : new boolean[] {false, true})
-                    for (boolean prior : new boolean[] {false, true})
-                    {
-                        if (mutating && !entered) continue; // a mutation is admitted only inside entered work
-                        String text = ToolWaitBudget.failure("phase", 10_000L, outcome, null, entered, mutating, prior) //$NON-NLS-1$
-                            .toJson();
-                        JsonObject json = JsonParser.parseString(text).getAsJsonObject();
-                        String where = outcome + " entered=" + entered + " mutating=" + mutating + " prior=" + prior; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                        boolean unknown = mutating || prior;
-                        assertFalse(where, json.get("success").getAsBoolean()); //$NON-NLS-1$
-                        assertEquals(where, unknown, json.has("mutationOutcomeUnknown")); //$NON-NLS-1$
-                        assertEquals(where, unknown, text.contains(McpConstants.OUTCOME_UNKNOWN));
-                        assertEquals(where, !entered && !unknown,
-                            text.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
-                        assertEquals(where, !entered, text.contains("EDT did not start phase")); //$NON-NLS-1$
-                        assertEquals(where, entered, text.contains(McpConstants.ENDS_THE_WAIT));
-                    }
+        for (boolean mutating : new boolean[] {false, true})
+            for (boolean prior : new boolean[] {false, true})
+                for (boolean cancelled : new boolean[] {false, true})
+                {
+                    AtomicInteger ended = new AtomicInteger();
+                    RuntimeException failure = cancelled ? new OperationCanceledException("lookup cancelled") //$NON-NLS-1$
+                        : new IllegalStateException("application lookup failed"); //$NON-NLS-1$
+                    String text = ToolWaitBudget.call("preflight", 60_000L, () -> { //$NON-NLS-1$
+                        if (mutating) ToolWaitBudget.beginMutation();
+                        throw failure;
+                    }, prior, new BoundedJob.Deadline(60_000L, () -> 0L), ended::incrementAndGet);
+                    JsonObject json = JsonParser.parseString(text).getAsJsonObject();
+                    assertTrue(text, json.get(ToolResult.KEY_ERROR).getAsString().contains(failure.getMessage()));
+                    assertFalse(text, text.contains("did not finish within")); //$NON-NLS-1$
+                    assertFalse(text, text.contains(McpConstants.ENDS_THE_WAIT));
+                    assertFalse(text, text.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
+                    assertEquals(mutating || prior, json.has(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN));
+                    assertEquals(mutating || prior, text.contains(McpConstants.OUTCOME_UNKNOWN));
+                    assertEquals("completed work releases its hold immediately", 1, ended.get()); //$NON-NLS-1$
+                }
+    }
+
+    /** ASnRn: opaque-delete evidence is present before the capped caller applies its admission classifier. */
+    @Test
+    public void returnedPremarkedErrorsGetCanonicalWordingOnceAndRetainTheirDetails()
+    {
+        for (boolean admitted : new boolean[] {false, true})
+            for (boolean committed : new boolean[] {false, true})
+            {
+                String answer = ToolWaitBudget.call("post delete", 60_000L, () -> { //$NON-NLS-1$
+                    if (admitted) ToolWaitBudget.beginMutation();
+                    ToolResult error = ToolResult.errorWithUnknownMutationOutcome("refactoring failed") //$NON-NLS-1$
+                        .put("detail", "kept"); //$NON-NLS-1$ //$NON-NLS-2$
+                    if (committed) error.put(ToolResult.KEY_MUTATION_COMMITTED, true);
+                    return error.toJson();
+                }, false);
+                JsonObject json = JsonParser.parseString(answer).getAsJsonObject();
+                assertEquals("kept", json.get("detail").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+                assertEquals(!committed, json.has(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN));
+                assertEquals(committed, json.has(ToolResult.KEY_MUTATION_COMMITTED));
+                assertEquals(!committed, answer.contains(McpConstants.OUTCOME_UNKNOWN));
+                assertEquals(answer, ToolResult.markErrorAfterAdmittedMutation(answer, admitted));
+            }
     }
 
     /** AO1fw: a deadline that closes before the work is admitted proves nothing ran, even for a mutating phase. */

@@ -151,9 +151,19 @@ public class ToolResult
     /**
      * An error answered after the operation was admitted to change something: marked
      * {@code mutationOutcomeUnknown:true} and told so in its text ({@link McpConstants#OUTCOME_UNKNOWN}), unless it
-     * already carries a mutation marker (a recorded commit outranks uncertainty). Success and non-JSON pass unchanged.
+     * carries a recorded commit, which outranks uncertainty. Existing unknown markers receive the canonical text
+     * too, without duplicating it. Success and non-JSON pass unchanged.
      */
     public static String markErrorAfterAdmittedMutation(String result)
+    {
+        return markErrorAfterAdmittedMutation(result, true);
+    }
+
+    /**
+     * Normalizes existing mutation evidence, adding unknown only when {@code admitted} is true. A previously
+     * recorded unknown is evidence in its own right, even if this phase admitted no mutation.
+     */
+    public static String markErrorAfterAdmittedMutation(String result, boolean admitted)
     {
         if (!isErrorPayload(result))
         {
@@ -162,14 +172,19 @@ public class ToolResult
         try
         {
             JsonObject object = JsonParser.parseString(result).getAsJsonObject();
-            if (isTrue(object.get(KEY_MUTATION_COMMITTED)) || isTrue(object.get(KEY_MUTATION_OUTCOME_UNKNOWN)))
+            if (isTrue(object.get(KEY_MUTATION_COMMITTED)))
             {
-                return markErrorWithUnknownMutationOutcome(result);
+                object.remove(KEY_MUTATION_OUTCOME_UNKNOWN);
+                return GsonProvider.toJson(object);
             }
+            if (!admitted && !isTrue(object.get(KEY_MUTATION_OUTCOME_UNKNOWN))) return result;
             JsonElement error = object.get(KEY_ERROR);
             String message = error != null && error.isJsonPrimitive() ? error.getAsString()
                 : McpConstants.UNKNOWN_ERROR;
-            object.addProperty(KEY_ERROR, message + " " + McpConstants.OUTCOME_UNKNOWN); //$NON-NLS-1$
+            if (!message.contains(McpConstants.OUTCOME_UNKNOWN))
+            {
+                object.addProperty(KEY_ERROR, message + " " + McpConstants.OUTCOME_UNKNOWN); //$NON-NLS-1$
+            }
             object.addProperty(KEY_MUTATION_OUTCOME_UNKNOWN, true);
             return GsonProvider.toJson(object);
         }

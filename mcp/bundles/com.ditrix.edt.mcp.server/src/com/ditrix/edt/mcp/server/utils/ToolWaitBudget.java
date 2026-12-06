@@ -15,6 +15,9 @@ import org.eclipse.core.runtime.OperationCanceledException;
 import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 
 /**
  * Envelopes complete caller-side phases, including native lookups and result assembly.
@@ -134,49 +137,66 @@ public final class ToolWaitBudget
             entered = phase.entered;
             mutating = phase.mutating;
         }
-        if (result.isSuccess() || !entered)
+        if (result.getOutcome() == BoundedJob.Outcome.COMPLETED || !entered)
         {
             ended.run();
         }
-        if (result.isSuccess())
-        {
-            return mutating ? ToolResult.markErrorAfterAdmittedMutation(answer.get()) : answer.get();
-        }
-        return failure(name, timeoutMs, result.getOutcome(), result.getFailure(), entered, mutating, priorMutation)
-            .toJson();
+        return classify(name, timeoutMs, result, answer.get(), entered, mutating, priorMutation);
     }
 
     /** The single classifier for errors of a consent operation, using its atomic admission record (I3/I6). */
     public static String markAfterAdmission(ConsentOperationBudget budget, String answer)
     {
-        return ConsentOperationBudget.mutationAdmitted(budget)
-            ? ToolResult.markErrorAfterAdmittedMutation(answer) : answer;
+        return ToolResult.markErrorAfterAdmittedMutation(answer, ConsentOperationBudget.mutationAdmitted(budget));
     }
 
-    /** The outcome table; package-visible for the matrix test. */
-    static ToolResult failure(String name, long timeoutMs, BoundedJob.Outcome outcome, Throwable failure,
+    /**
+     * The whole outcome table (MODEL.md I3/I6): completion chooses the failure text, admission and recorded
+     * evidence choose the mutation marker. An answer sampled after expiry can supply stronger mutation evidence,
+     * never a late success. Package-visible for the parameterized matrix.
+     */
+    static String classify(String name, long timeoutMs, BoundedJob.Result result, String answer,
         boolean entered, boolean mutating, boolean priorMutation)
     {
-        long seconds = Math.max(1L, (timeoutMs + 999L) / 1000L);
-        boolean unknown = mutating || priorMutation;
-        if (!entered)
+        BoundedJob.Outcome outcome = result.getOutcome();
+        Throwable failure = result.getFailure();
+        if (outcome != BoundedJob.Outcome.COMPLETED || failure != null)
         {
-            String why = switch (outcome)
+            boolean errorPayload = ToolResult.isErrorPayload(answer);
+            JsonObject observed = errorPayload ? JsonParser.parseString(answer).getAsJsonObject() : new JsonObject();
+            boolean recorded = new JsonPrimitive(true).equals(observed.get(ToolResult.KEY_MUTATION_COMMITTED))
+                || new JsonPrimitive(true).equals(observed.get(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN));
+            long seconds = Math.max(1L, (timeoutMs + 999L) / 1000L);
+            String head;
+            if (outcome == BoundedJob.Outcome.COMPLETED)
             {
-                case INTERRUPTED -> "the wait for it was interrupted"; //$NON-NLS-1$
-                case NOT_RUN -> "its job was cancelled"; //$NON-NLS-1$
-                default -> "its " + seconds + " s budget elapsed first"; //$NON-NLS-1$ //$NON-NLS-2$
-            };
-            String head = String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, name, why);
-            return unknown ? ToolResult.errorWithUnknownMutationOutcome(head + " " + McpConstants.OUTCOME_UNKNOWN) //$NON-NLS-1$
-                : ToolResult.error(head + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE); //$NON-NLS-1$
+                head = "The EDT operation '" + name + "' failed: " + PlatformFailures.describe(failure) + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            }
+            else if (!entered)
+            {
+                String why = switch (outcome)
+                {
+                    case INTERRUPTED -> "the wait for it was interrupted"; //$NON-NLS-1$
+                    case NOT_RUN -> "its job was cancelled"; //$NON-NLS-1$
+                    default -> "its " + seconds + " s budget elapsed first"; //$NON-NLS-1$ //$NON-NLS-2$
+                };
+                head = String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, name, why);
+                if (!mutating && !priorMutation && !recorded)
+                {
+                    head += " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE; //$NON-NLS-1$
+                }
+            }
+            else
+            {
+                head = String.format(Locale.ROOT, McpConstants.OPERATION_DID_NOT_FINISH, name, seconds)
+                    + McpConstants.ENDS_THE_WAIT
+                    + (failure == null || failure instanceof OperationCanceledException ? "" //$NON-NLS-1$
+                        : " Failure: " + PlatformFailures.describe(failure) + "."); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            answer = (errorPayload ? ToolResult.parse(answer) : ToolResult.error(head))
+                .put(ToolResult.KEY_ERROR, head).toJson();
         }
-        String head = String.format(Locale.ROOT, McpConstants.OPERATION_DID_NOT_FINISH, name, seconds)
-            + McpConstants.ENDS_THE_WAIT
-            + (failure == null || failure instanceof OperationCanceledException ? "" //$NON-NLS-1$
-                : " Failure: " + PlatformFailures.describe(failure) + "."); //$NON-NLS-1$ //$NON-NLS-2$
-        return unknown ? ToolResult.errorWithUnknownMutationOutcome(head + " " + McpConstants.OUTCOME_UNKNOWN) //$NON-NLS-1$
-            : ToolResult.error(head);
+        return ToolResult.markErrorAfterAdmittedMutation(answer, mutating || priorMutation);
     }
 
     /**
