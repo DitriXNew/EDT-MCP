@@ -4568,8 +4568,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     /**
      * Removes a deleted form's resource folder off the UI thread (#763), in two halves that run on two
      * different threads: {@link #start} on the UI thread, inside the delete, only SCHEDULES a workspace
-     * job, so nothing on that thread touches the workspace tree; {@link #await} on the calling thread,
-     * in {@link #awaitDiskExport}, waits for that job (bounded) and reports what the disk shows.
+     * job, so nothing on that thread touches the workspace tree; {@link #await} in the bounded
+     * post-delete worker waits for that job and reports what the disk shows, outside SWT/BM work.
      * <p>
      * The job is the one that removes the folder, not {@link #await}: a call that timed out never
      * reaches {@link #awaitDiskExport}, while its UI work still goes on to commit the model delete.
@@ -4593,9 +4593,10 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
          * @param projectName the owning project
          * @param folderRel the project-relative folder path
          * @param removal what {@link #start} scheduled, or {@code null} when it scheduled nothing
+         * @param mayJoin whether the original caller holds no scheduling rule that could block the job
          * @return the cleanup outcome
          */
-        ResourceCleanup await(String projectName, String folderRel, FolderRemoval removal);
+        ResourceCleanup await(String projectName, String folderRel, FolderRemoval removal, boolean mayJoin);
     }
 
     /** Whether the model holds the form a deleted form's folder path names, as far as it can be read. */
@@ -4907,20 +4908,9 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         }
 
         @Override
-        public ResourceCleanup await(String projectName, String folderRel, FolderRemoval removal)
+        public ResourceCleanup await(String projectName, String folderRel, FolderRemoval removal, boolean mayJoin)
         {
-            boolean running = false;
-            if (removal != null && Job.getJobManager().find(removal.family).length > 0)
-            {
-                // A caller that holds a scheduling rule of its own (an in-process caller running in a job)
-                // would block the removal it joins until the wait ran out; it is told the removal is still
-                // running instead, and the job finishes once that rule is released.
-                if (Job.getJobManager().currentRule() == null)
-                {
-                    join(removal.family);
-                }
-                running = Job.getJobManager().find(removal.family).length > 0;
-            }
+            boolean running = awaitRemoval(removal, mayJoin);
             // Fully qualified: the inherited AbstractMetadataWriteTool.ProjectContext shadows the utils one.
             com.ditrix.edt.mcp.server.utils.ProjectContext context =
                 com.ditrix.edt.mcp.server.utils.ProjectContext.of(projectName);
@@ -4932,6 +4922,24 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
             FormPresence now = folderExists && removal != null && !running
                 ? presence.read(context.project(), removal.ownerFqn, removal.formName) : FormPresence.UNKNOWN;
             return outcome(removal, folderExists, running, now);
+        }
+
+        /** Joins only when neither the original caller nor this worker holds a scheduling rule. */
+        static boolean awaitRemoval(FolderRemoval removal, boolean mayJoin)
+        {
+            boolean running = false;
+            if (removal != null && Job.getJobManager().find(removal.family).length > 0)
+            {
+                // A caller that holds a scheduling rule of its own (an in-process caller running in a job)
+                // would block the removal it joins until the wait ran out; it is told the removal is still
+                // running instead, and the job finishes once that rule is released.
+                if (mayJoin && Job.getJobManager().currentRule() == null)
+                {
+                    join(removal.family);
+                }
+                running = Job.getJobManager().find(removal.family).length > 0;
+            }
+            return running;
         }
 
         /**
@@ -5002,6 +5010,12 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
      */
     static String reportFormFolderRemoval(String projectName, String result, FormFolderCleanup cleanup)
     {
+        return reportFormFolderRemoval(projectName, result, cleanup, Job.getJobManager().currentRule() == null);
+    }
+
+    private static String reportFormFolderRemoval(String projectName, String result, FormFolderCleanup cleanup,
+        boolean mayJoin)
+    {
         if (result == null || !result.contains(KEY_FORM_FOLDER))
         {
             return result;
@@ -5024,32 +5038,35 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         }
         FolderRemoval removal = FolderRemoval.fromJson(object.remove(KEY_FORM_FOLDER_REMOVAL));
         ResourceCleanup outcome = folder.isJsonPrimitive()
-            ? cleanup.await(projectName, folder.getAsString(), removal) : ResourceCleanup.FAILED;
+            ? cleanup.await(projectName, folder.getAsString(), removal, mayJoin) : ResourceCleanup.FAILED;
         String message = resultString(object, McpKeys.MESSAGE);
         object.addProperty(McpKeys.MESSAGE, (message == null ? "" : message) + folderCleanupMessage(outcome)); //$NON-NLS-1$
         return GsonProvider.toJson(object);
     }
 
     /**
-     * Reports a deleted form's folder removal before the export barrier, on the calling thread.
+     * Reports a deleted form's folder removal before the export barrier, in the bounded post-delete worker.
      * <p>
      * Before the barrier rather than in {@link #refreshAfterExportAwait}, because a barrier that refuses
      * on a still-pending export returns without that step, and the internal members would then reach
      * the caller.
+     * The original caller's scheduling-rule state travels to the worker: joining while that caller
+     * holds a rule could block the removal job until the caller returns (#763).
      */
     @Override
     protected String awaitDiskExport(Map<String, String> params, String result, WriteScope scope)
     {
+        boolean mayJoin = Job.getJobManager().currentRule() == null;
         String completed = com.ditrix.edt.mcp.server.utils.ToolWaitBudget.call(NAME + " post-delete", //$NON-NLS-1$
             MetadataCascadeBudget.deletePostMs(com.ditrix.edt.mcp.server.HostKind.current()),
-            () -> completeDiskExport(params, result, scope), scope.hasRecordedWriteOrExport());
+            () -> completeDiskExport(params, result, scope, mayJoin), scope.hasRecordedWriteOrExport());
         return preserveBatchOutcome(params, result, scope.markErrorAfterRecordedWrite(completed));
     }
 
-    private String completeDiskExport(Map<String, String> params, String result, WriteScope scope)
+    private String completeDiskExport(Map<String, String> params, String result, WriteScope scope, boolean mayJoin)
     {
         String removal = reportFormFolderRemoval(JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME),
-            result, formFolderCleanup);
+            result, formFolderCleanup, mayJoin);
         com.ditrix.edt.mcp.server.utils.ToolWaitBudget.checkActive();
         return super.awaitDiskExport(params, removal, scope);
     }
