@@ -160,6 +160,14 @@ public final class WorkspacePaths
         return startsWithIgnoringCase(a, b) || startsWithIgnoringCase(b, a);
     }
 
+    /** Whether {@code path} equals or lies inside {@code prefix} (normalized; case folded when not sensitive). */
+    static boolean startsWith(Path path, Path prefix, boolean caseSensitive)
+    {
+        Path a = path.toAbsolutePath().normalize();
+        Path b = prefix.toAbsolutePath().normalize();
+        return caseSensitive ? a.startsWith(b) : startsWithIgnoringCase(a, b);
+    }
+
     private static boolean startsWithIgnoringCase(Path path, Path prefix)
     {
         if (prefix.getNameCount() > path.getNameCount()
@@ -284,9 +292,10 @@ public final class WorkspacePaths
 
     /**
      * The workspace metadata folder ({@code .metadata}) and every project location (open, closed or hidden):
-     * folders a destructive whole-directory write must never equal, contain or lie in. A destination equal to
-     * or containing the workspace root also contains {@code .metadata}, so it is guarded too, while a plain
-     * folder inside the workspace root (outside {@code .metadata} and every project) stays a valid destination.
+     * folders a destructive whole-directory write must never equal or contain ({@code .metadata}: nor lie in).
+     * A destination equal to or containing the workspace root also contains {@code .metadata}, so it is guarded
+     * too. A plain folder inside the workspace root or inside a project stays a valid destination: replacing it
+     * is limited by the caller's previous-export rule, which a project's own source tree never satisfies.
      *
      * @return the local locations, the workspace metadata folder first
      * @throws IllegalStateException when the workspace root has no local location
@@ -313,8 +322,9 @@ public final class WorkspacePaths
     }
 
     /**
-     * Finds what a whole-directory replacement of {@code destination} would destroy: a guarded location it equals,
-     * contains or lies in, or {@code home} itself. Real locations are compared (links cannot hide an overlap) and any
+     * Finds what a whole-directory replacement of {@code destination} would destroy: a guarded location it equals
+     * or contains (a guarded {@code .metadata} folder also when the destination lies in it), or {@code home}
+     * itself. Real locations are compared (links cannot hide an overlap) and any
      * resolution failure counts as an overlap.
      *
      * @param destination the requested directory
@@ -352,7 +362,11 @@ public final class WorkspacePaths
         {
             try
             {
-                if (overlap(real, realLocation(location), caseSensitive))
+                Path realGuarded = realLocation(location);
+                boolean sealed = location.getFileName() != null
+                    && ".metadata".equals(location.getFileName().toString()); //$NON-NLS-1$
+                if (sealed ? overlap(real, realGuarded, caseSensitive)
+                    : startsWith(realGuarded, real, caseSensitive))
                 {
                     return location;
                 }

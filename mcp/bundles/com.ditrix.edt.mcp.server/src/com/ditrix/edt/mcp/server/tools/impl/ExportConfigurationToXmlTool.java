@@ -307,7 +307,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
 
             // Publication replaces outputPath as a whole directory, so it must never be (or hold) the workspace
             // root, its .metadata, a project or the home directory; refused before EDT handoff while a retry is
-            // still safe. A plain folder inside the workspace root remains a valid destination.
+            // still safe. A subfolder inside the workspace root or a project remains a valid destination.
             Path guarded = WorkspacePaths.protectedOverlap(outputPath, support.workspaceLocations(),
                 support.userHome());
             if (guarded != null)

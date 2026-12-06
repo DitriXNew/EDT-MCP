@@ -443,6 +443,9 @@ public class ExportConfigurationToXmlStagingTest
             assertTrue(allowed, allowed.contains("status: success")); //$NON-NLS-1$
             String inWorkspace = f.done(f.call(workspace.resolve("xml-dump"))); //$NON-NLS-1$
             assertTrue(inWorkspace, inWorkspace.contains("status: success")); //$NON-NLS-1$
+            String inProject = f.done(f.call(project.resolve("xml-dump"))); //$NON-NLS-1$
+            assertTrue(inProject, inProject.contains("status: success")); //$NON-NLS-1$
+            assertEquals("project", Files.readString(project.resolve("keep.txt"))); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
