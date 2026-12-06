@@ -21,6 +21,7 @@ import org.eclipse.debug.core.model.IThread;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
 
@@ -68,8 +69,10 @@ public class StepToolTest
     {
         String schema = new StepTool().getInputSchema();
         assertNotNull(schema);
+        assertTrue(schema, schema.contains("\"maximum\":498")); //$NON-NLS-1$
         assertTrue(schema.contains("\"threadId\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"kind\"")); //$NON-NLS-1$
+        assertTrue(schema, schema.contains("max: " + ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS + ")")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ==================== Argument validation (no live debug session needed) ====================
@@ -116,14 +119,17 @@ public class StepToolTest
     @Test
     public void testClampTimeoutAboveMaxIsCapped()
     {
-        // Unbounded value would block a worker thread for hours -> capped to 600s.
-        assertEquals(600, StepTool.clampTimeout(999999));
+        assertEquals(ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS, StepTool.clampTimeout(Integer.MAX_VALUE));
+        assertEquals(ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS, StepTool.clampTimeout(590));
     }
 
     @Test
     public void testClampTimeoutAtMaxIsUnchanged()
     {
-        assertEquals(600, StepTool.clampTimeout(600));
+        int max = ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS;
+        assertEquals(max - 1, StepTool.clampTimeout(max - 1));
+        assertEquals(max, StepTool.clampTimeout(max));
+        assertEquals(max, StepTool.clampTimeout(max + 1));
     }
 
     @Test

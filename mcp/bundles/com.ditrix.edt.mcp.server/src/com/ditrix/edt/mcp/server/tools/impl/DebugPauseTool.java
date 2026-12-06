@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import java.util.Map;
 
 import org.eclipse.debug.core.DebugException;
+import org.eclipse.debug.core.model.IDebugTarget;
 
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -16,6 +17,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.DebugPause;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
 import com.ditrix.edt.mcp.server.utils.DebugSnapshotResponse;
@@ -74,8 +76,9 @@ public class DebugPauseTool implements IMcpTool
                 "Application id of the running debug session (real, 'attach:<configName>', " //$NON-NLS-1$
                     + "'launch:<configName>', or 'ServerApplication.<app>'). " //$NON-NLS-1$
                     + "Optional if exactly one debug session is active.") //$NON-NLS-1$
-            .integerProperty(KEY_TIMEOUT, "Seconds to wait for the pause to take effect (default: " //$NON-NLS-1$
-                + DebugPause.DEFAULT_TIMEOUT_SECONDS + ", max: " + DebugPause.MAX_TIMEOUT_SECONDS + ")") //$NON-NLS-1$ //$NON-NLS-2$
+            .property(KEY_TIMEOUT, "Seconds to wait for the pause to take effect (default: " //$NON-NLS-1$
+                + DebugPause.DEFAULT_TIMEOUT_SECONDS + ", max: " + DebugPause.MAX_TIMEOUT_SECONDS + ")", //$NON-NLS-1$ //$NON-NLS-2$
+                Map.of("type", "integer", "maximum", DebugPause.MAX_TIMEOUT_SECONDS)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .build();
     }
 
@@ -117,9 +120,14 @@ public class DebugPauseTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
         int timeout = DebugPause.clampTimeoutSeconds(
             JsonUtils.extractIntArgument(params, KEY_TIMEOUT, DebugPause.DEFAULT_TIMEOUT_SECONDS));
+        return ToolWaitBudget.debugCall(NAME, timeout * 1000L, () -> executeBounded(params, timeout));
+    }
+
+    private String executeBounded(Map<String, String> params, int timeout)
+    {
+        String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
 
         DebugSessionRegistry registry = DebugSessionRegistry.get();
         registry.ensureListenerRegistered();
@@ -130,30 +138,34 @@ public class DebugPauseTool implements IMcpTool
         {
             return unresolved(applicationId);
         }
-        String appId = res.canonicalId;
+        return pauseResolved(res.target, res.canonicalId, res.autoResolved, res.isServerTarget(), timeout, registry);
+    }
 
+    /** Resolved-target seam: the real request, exception handling and rendering, inside the caller's budget. */
+    static String pauseResolved(IDebugTarget target, String appId, boolean autoResolved, boolean serverTarget,
+        int timeout, DebugSessionRegistry registry)
+    {
         DebugPause.Outcome outcome;
         try
         {
-            outcome = DebugPause.pause(res.target, appId, registry, timeout * 1000L,
+            // The suspend request inside is this call's mutation, admitted there (I6); so is the wait's clamp (I2).
+            outcome = DebugPause.pause(target, appId, registry, timeout * 1000L,
                 LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
         }
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            return ToolResult.errorWithUnknownMutationOutcome("Interrupted while pausing " + appId //$NON-NLS-1$
-                + "; the suspend request may already be in effect. Check with debug_status or " //$NON-NLS-1$
-                + "wait_for_break.").toJson(); //$NON-NLS-1$
+            return ToolResult.error("Interrupted while pausing " + appId //$NON-NLS-1$
+                + ". Check with debug_status or wait_for_break.").toJson(); //$NON-NLS-1$
         }
         catch (DebugException e)
         {
             Activator.logError("Error in debug_pause", e); //$NON-NLS-1$
-            return ToolResult.errorWithUnknownMutationOutcome("The suspend request for " + appId //$NON-NLS-1$
-                + " failed: " + e.getMessage() + ". Whether the session paused is unknown - check with " //$NON-NLS-1$ //$NON-NLS-2$
-                + "debug_status, or catch a pause with wait_for_break.").toJson(); //$NON-NLS-1$
+            return ToolResult.error("Could not pause " + appId + ": " + e.getMessage() //$NON-NLS-1$ //$NON-NLS-2$
+                + ". Check debug_status, or catch a pause with wait_for_break.").toJson(); //$NON-NLS-1$
         }
 
-        return render(outcome, appId, res.autoResolved, res.isServerTarget(), timeout, registry);
+        return render(outcome, appId, autoResolved, serverTarget, timeout, registry);
     }
 
     /**

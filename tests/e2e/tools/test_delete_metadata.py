@@ -295,7 +295,7 @@ def test_preview_without_confirm_lists_changepoints_and_does_not_mutate():
 def test_preview_accepts_explicit_timeout_and_clamps_out_of_range_value():
     assert_contains(_list_commonmodules(), "Calc", "baseline: CommonModule.Calc must exist")
 
-    for timeout in (600, 1):
+    for timeout in (324, 600, 3600, 1):
         r = call("delete_metadata", {
             "projectName": PROJECT,
             "fqn": "CommonModule.Calc",
@@ -321,6 +321,8 @@ def test_preview_accepts_explicit_timeout_and_clamps_out_of_range_value():
     assert_ok(g, "the delete_metadata guide must be readable")
     assert_contains(g.text, "Timeout, and what the model is left in",
                     "the guide must document what a timed-out delete leaves the model in")
+    assert_contains(g.text, "clamped to 60..324", "publish the transport-safe clamp range")
+    assert_contains(g.text, "prompt capped at 55s", "publish consent's separate allowance")
     assert_contains(g.text, "`timeout`",
                     "the guide's parameter list must name the timeout parameter")
 

@@ -37,7 +37,7 @@ git-tracked project source. EVERY test asserts assert_no_diff() on TestConfigura
 (a read/debug tool that mutated project source would be a bug, and this catches it).
 
 TIMING (verified against WaitForBreakTool.clampTimeout): the requested wait window is
-clamped to [1, MAX_TIMEOUT=600] seconds. timeout:1 -> ~1s wait; timeout:0 is floored
+clamped to [1, MAX_TIMEOUT=498] seconds. timeout:1 -> ~1s wait; timeout:0 is floored
 to 1 (NOT an instant return and NOT an unbounded block). We always pass a tiny timeout
 on the no-session timeout paths so the suite stays fast.
 
@@ -108,6 +108,10 @@ def test_explicit_unknown_app_times_out_with_clean_status():
     A broken tool that invented a suspend, dropped the reason, or swapped the appId
     would fail one of these. timeout:1 keeps the wait ~1s (clampTimeout floor is 1).
     """
+    guide = call("get_tool_guide", {"toolName": "wait_for_break"})
+    assert_ok(guide, "wait_for_break guide")
+    assert_contains(guide.text, "default 60, maximum 498; higher values are refused before execution",
+                    "wait cap leaves room for the HTTP response")
     r = call("wait_for_break", {"applicationId": NO_SUCH_APP, "timeout": 1})
     assert_ok(r, "explicit-unknown-app timeout is a benign success, not an error")
     sc = r.structured or {}
@@ -211,3 +215,13 @@ def test_invalid_timeout_value_is_refused():
     assert_error_quality(err, names=["timeout", "abc"], suggests=["must be an integer", NOT_STARTED],
                          ctx="the argument check refuses the value instead of using the default")
     assert_no_diff("a refused call must not touch the project on disk")
+
+
+@e2e_test(tool="wait_for_break", kind="read")
+def test_timeout_above_maximum_is_refused_before_waiting():
+    """The schema must reject the old maximum without starting a long wait."""
+    for timeout in (499, 510, 511, 590, 600):
+        r = call("wait_for_break", {"applicationId": NO_SUCH_APP, "timeout": timeout})
+        err = assert_error(r, "oversized breakpoint timeout")
+        assert_error_quality(err, names=["timeout", str(timeout)], suggests=["must be at most 498", NOT_STARTED])
+    assert_no_diff("refused waits must not change project files")

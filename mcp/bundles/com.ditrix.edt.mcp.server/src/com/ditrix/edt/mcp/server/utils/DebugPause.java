@@ -10,6 +10,7 @@ import org.eclipse.debug.core.DebugException;
 import org.eclipse.debug.core.model.IDebugTarget;
 import org.eclipse.debug.core.model.IThread;
 
+
 /**
  * Pauses a running debug target and answers from what is OBSERVED afterwards: a suspended
  * thread (registered as the session's snapshot), the target ending, or nothing within the window.
@@ -25,8 +26,8 @@ public final class DebugPause
     /** Default wait window, in seconds. */
     public static final int DEFAULT_TIMEOUT_SECONDS = 10;
 
-    /** Hard cap on the wait window, in seconds. */
-    public static final int MAX_TIMEOUT_SECONDS = 600;
+    /** Hard cap on the wait window, in seconds, leaving room for the HTTP response. */
+    public static final int MAX_TIMEOUT_SECONDS = ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS;
 
     /** What the pause attempt observed. */
     public enum State
@@ -120,7 +121,8 @@ public final class DebugPause
         {
             return new Outcome(target.isTerminated() ? State.TERMINATED : State.REFUSED, null, false);
         }
-        long deadline = System.currentTimeMillis() + timeoutMs;
+        // I2: the wait after the request is clamped to the live phase remainder, measured after the request itself.
+        long deadline = System.currentTimeMillis() + ToolWaitBudget.innerWaitMs(timeoutMs);
         while (true)
         {
             DebugSessionRegistry.SuspendSnapshot observed = currentSuspension(target, applicationId, registry);
@@ -178,8 +180,10 @@ public final class DebugPause
      */
     private static boolean requestSuspend(IDebugTarget target) throws DebugException
     {
+        // Each suspend request is the call's mutation boundary (I6): admitted against the live deadline first.
         if (target.canSuspend())
         {
+            ToolWaitBudget.beginMutation();
             target.suspend();
             return true;
         }
@@ -188,6 +192,7 @@ public final class DebugPause
         {
             if (thread != null && thread.canSuspend())
             {
+                ToolWaitBudget.beginMutation();
                 thread.suspend();
                 requested = true;
             }

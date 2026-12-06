@@ -8,8 +8,10 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.util.Timer;
 import java.util.TimerTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -52,6 +54,114 @@ import com.ditrix.edt.mcp.server.Activator;
  */
 public final class BoundedJob
 {
+    /**
+     * A monotonic, replaceable phase deadline. Moving it wakes the caller, so a shorter phase
+     * takes effect immediately. Expiry/cancellation permanently closes it: late work cannot
+     * reopen admission. The clock seam lets phase transitions be tested without sleeping.
+     */
+    public static final class Deadline
+    {
+        private final LongSupplier nanoTime;
+        private long endNanos;
+        private boolean closed;
+        private boolean completed;
+
+        public Deadline(long timeoutMs)
+        {
+            this(timeoutMs, System::nanoTime);
+        }
+
+        Deadline(long timeoutMs, LongSupplier nanoTime)
+        {
+            this.nanoTime = nanoTime;
+            endNanos = nanoTime.getAsLong() + TimeUnit.MILLISECONDS.toNanos(Math.max(1L, timeoutMs));
+        }
+
+        /** Returns false after expiry, completion or cancellation; never revives an expired phase. */
+        public synchronized boolean startPhase(long timeoutMs)
+        {
+            return startPhaseNanos(TimeUnit.MILLISECONDS.toNanos(Math.max(1L, timeoutMs)));
+        }
+
+        /** Replaces a live phase without rounding the saved operation remainder to milliseconds. */
+        public synchronized boolean startPhaseNanos(long timeoutNanos)
+        {
+            long now = nanoTime.getAsLong();
+            if (closed || completed || endNanos - now <= 0L || timeoutNanos <= 0L)
+            {
+                cancel();
+                return false;
+            }
+            endNanos = now + timeoutNanos;
+            notifyAll();
+            return true;
+        }
+
+        /** Atomically saves the exact live remainder and replaces it with the consent deadline. */
+        public synchronized long suspendFor(long timeoutMs)
+        {
+            long now = nanoTime.getAsLong();
+            long remaining = endNanos - now;
+            if (closed || completed || remaining <= 0L)
+            {
+                cancel();
+                return 0L;
+            }
+            endNanos = now + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+            notifyAll();
+            return remaining;
+        }
+
+        public synchronized long remainingMs()
+        {
+            long remaining = endNanos - nanoTime.getAsLong();
+            if (closed || remaining <= 0L)
+            {
+                closed = true;
+                notifyAll();
+                return 0L;
+            }
+            return TimeUnit.NANOSECONDS.toMillis(remaining - 1L) + 1L;
+        }
+
+        /**
+         * Admits an action only while the phase is live. Synchronize on this deadline around the call and
+         * the caller's own entry flag: {@link #close()} then separates "entered before" from "never will".
+         */
+        public synchronized boolean admit()
+        {
+            return !completed && remainingMs() > 0L;
+        }
+
+        /** Closes admission permanently; idempotent. */
+        public synchronized void close()
+        {
+            cancel();
+        }
+
+        private synchronized void complete()
+        {
+            completed = remainingMs() > 0L;
+            notifyAll();
+        }
+
+        private synchronized void cancel()
+        {
+            closed = true;
+            notifyAll();
+        }
+
+        private synchronized boolean await() throws InterruptedException
+        {
+            long remaining;
+            while (!completed && (remaining = remainingMs()) > 0L)
+            {
+                wait(remaining);
+            }
+            return completed;
+        }
+    }
+
     /**
      * Evidence around a platform call, shared with set_extension_base_project (#1091).
      * Entry and revocation each use one CAS: a revoked queued job cannot mutate later.
@@ -305,7 +415,7 @@ public final class BoundedJob
      * window of microseconds (the flag is the first statement of the job body) — so in the normal
      * wedged case this costs nothing, and in the queued case it buys a definite answer.
      */
-    private static final long NOT_STARTED_GRACE_MS = 500;
+    public static final long NOT_STARTED_GRACE_MS = 500;
 
     private BoundedJob()
     {
@@ -558,13 +668,27 @@ public final class BoundedJob
         return run(jobName, timeoutMs, work, null, McpJobs::schedule, beforeCancellation);
     }
 
+    /** Runs against a phase deadline shared with the work, rather than a fixed join timeout. */
+    public static Result runWithDeadline(String jobName, Deadline deadline, IBoundedWork work,
+        Runnable completion)
+    {
+        return run(jobName, 0L, work, completion, McpJobs::schedule, null, deadline);
+    }
+
     private static Result run(String jobName, long timeoutMs, IBoundedWork work, Runnable completion,
             IJobScheduler scheduler, Runnable beforeCancellation)
+    {
+        return run(jobName, timeoutMs, work, completion, scheduler, beforeCancellation, null);
+    }
+
+    private static Result run(String jobName, long timeoutMs, IBoundedWork work, Runnable completion,
+            IJobScheduler scheduler, Runnable beforeCancellation, Deadline deadline)
     {
         Runnable cancelAdmission = beforeCancellation == null ? () -> { } : beforeCancellation;
         long startMs = System.currentTimeMillis();
         // Written by the job thread, read by the calling thread only after join() reports the job
-        // finished — that report is the happens-before edge. On the TIMED_OUT path they are not
+        // finished (or the deadline's synchronized completion notification does) — that report
+        // is the happens-before edge. On the TIMED_OUT path they are not
         // read at all, precisely because the job may still be writing them.
         final Throwable[] failureHolder = new Throwable[1];
         // Atomic, not a boolean[]: on the TIMEOUT path this is read by the waiting thread with no
@@ -593,6 +717,10 @@ public final class BoundedJob
             @Override
             protected void canceling()
             {
+                if (deadline != null)
+                {
+                    deadline.cancel();
+                }
                 cancelAdmission.run();
             }
 
@@ -612,9 +740,18 @@ public final class BoundedJob
             }
         };
         CompletionListener completionListener = null;
-        if (completion != null)
+        if (completion != null || deadline != null)
         {
-            completionListener = new CompletionListener(jobName, completion);
+            completionListener = new CompletionListener(jobName, () -> {
+                if (deadline != null)
+                {
+                    deadline.complete();
+                }
+                if (completion != null)
+                {
+                    completion.run();
+                }
+            });
             completionListener.attach(job);
         }
         job.setUser(false);
@@ -635,18 +772,34 @@ public final class BoundedJob
         boolean finished;
         try
         {
-            finished = job.join(Math.max(1L, timeoutMs), new NullProgressMonitor());
+            finished = deadline == null ? job.join(Math.max(1L, timeoutMs), new NullProgressMonitor())
+                : deadline.await();
         }
         catch (InterruptedException e)
         {
-            Thread.currentThread().interrupt();
-            cancelAdmission.run();
-            job.cancel();
+            try
+            {
+                if (deadline != null)
+                {
+                    deadline.cancel();
+                }
+                cancelAdmission.run();
+                job.cancel();
+            }
+            finally
+            {
+                // Eclipse cancellation may consume the flag while acquiring its internal locks.
+                Thread.currentThread().interrupt();
+            }
             return new Result(Outcome.INTERRUPTED, System.currentTimeMillis() - startMs, e);
         }
 
         if (!finished)
         {
+            if (deadline != null)
+            {
+                deadline.cancel();
+            }
             // Ask the platform call to unwind at its next monitor poll. It may never poll —
             // hence the caller already stopped waiting, and the job may outlive this call.
             cancelAdmission.run();

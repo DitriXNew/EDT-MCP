@@ -58,6 +58,7 @@ import com._1c.g5.v8.dt.refactoring.core.IRefactoringItem;
 import com._1c.g5.v8.dt.refactoring.core.IRefactoringProblem;
 import com._1c.g5.v8.dt.refactoring.core.RefactoringStatus;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -3283,6 +3284,9 @@ public class MetadataRenameService
         // outcome it must not mistake for "nothing happened". Entered before applyDisableIndices
         // (which only flips in-memory LTK flags) deliberately: erring towards the warning costs a
         // check, erring the other way costs a silent half-renamed configuration.
+        // The mutation boundary (I6): admitted atomically with the operation deadline, so a caller already told
+        // that the rename timed out before this point is never followed by a rename that starts afterwards.
+        ToolWaitBudget.beginMutation();
         progress.enter(RenameProgress.Phase.APPLYING);
 
         // Apply disableIndices by traversing items and their native changes. Malformed entries cannot

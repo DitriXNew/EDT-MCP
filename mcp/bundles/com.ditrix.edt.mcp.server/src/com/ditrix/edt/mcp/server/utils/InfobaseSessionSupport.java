@@ -52,6 +52,9 @@ public final class InfobaseSessionSupport
     /** Outer bound includes forced process cleanup and output collection. */
     private static final long JOB_TIMEOUT_MS = 15_000L;
 
+    /** The own bound of {@link #listSessions(IApplication)}; a caller inside a phase passes less (I2). */
+    public static final long LIST_TIMEOUT_MS = JOB_TIMEOUT_MS;
+
     /** Recognises the ambiguous Designer kind by both parsed kind flag and raw app-id. */
     public static boolean isDesignerSession(SessionInfo session)
     {
@@ -212,13 +215,30 @@ public final class InfobaseSessionSupport
      */
     public static ReadResult listSessions(IApplication application)
     {
+        return listSessions(application, LIST_TIMEOUT_MS);
+    }
+
+    /**
+     * {@link #listSessions(IApplication)} within {@code timeoutMs}: a caller's phase remainder, so the list's own
+     * "cannot verify" answer reaches the caller instead of the phase's generic timeout.
+     *
+     * @param application the target application
+     * @param timeoutMs the bound of the read; at most {@link #LIST_TIMEOUT_MS} is used, none left reads as unreachable
+     * @return readable sessions, or an unreachable result with a named reason
+     */
+    public static ReadResult listSessions(IApplication application, long timeoutMs)
+    {
+        if (timeoutMs <= 0L)
+        {
+            return ReadResult.unreachable("no time was left in the operation's deadline to read them"); //$NON-NLS-1$
+        }
         try
         {
             AtomicReference<CommandExecution> execution = new AtomicReference<>();
             AtomicReference<String> preparationError = new AtomicReference<>();
             CallerState callerAnswered = new CallerState();
             BoundedJob.Result bounded = BoundedJob.run("Read standalone-server infobase sessions", //$NON-NLS-1$
-                JOB_TIMEOUT_MS, monitor ->
+                Math.min(timeoutMs, LIST_TIMEOUT_MS), monitor ->
                 {
                     PreparedTarget target = prepare(application);
                     if (target.error != null)

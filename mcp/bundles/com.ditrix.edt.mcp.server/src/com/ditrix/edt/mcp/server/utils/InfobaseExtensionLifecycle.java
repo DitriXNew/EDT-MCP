@@ -384,20 +384,20 @@ public final class InfobaseExtensionLifecycle
                     : verified ? ToolResult.success()
                     : matches && othersUnchanged && versionUnreported ? ToolResult.error("The Designer operation returned, "
                         + "but expectedVersion cannot be checked: the infobase's Designer agent did not report extension "
-                        + "versions (versionReported:false). Check the version in the infobase before relying on this operation; "
-                        + "the infobase may already have changed.")
+                        + "versions (versionReported:false). Check the version in the infobase " //$NON-NLS-1$
+                        + "before relying on this operation.") //$NON-NLS-1$
                         .put("verificationReason", VERSION_UNREPORTED)
                     : matches && othersUnchanged && transitionUnreported ? ToolResult.error("The Designer operation returned "
                         + "and the extension reports expectedVersion, but the update cannot be verified: the version before the "
                         + "update was not reported (versionReported:false), so the transition to expectedVersion was not observed. "
-                        + "Check the infobase before relying on this operation; the infobase may already have changed.")
+                        + "Check the infobase before relying on this operation.") //$NON-NLS-1$
                         .put("verificationReason", TRANSITION_UNREPORTED)
                     : matches && othersUnchanged ? ToolResult.error("The Designer operation returned, but the update cannot be verified "
-                        + "without an expectedVersion different from the installed version. Inspect action=list before retrying; "
-                        + "the infobase may already have changed.")
+                        + "without an expectedVersion different from the installed version. " //$NON-NLS-1$
+                        + "Inspect action=list before retrying.") //$NON-NLS-1$
                     : ToolResult.error("The Designer operation returned, but extension read-back mismatched the request"
                         + mismatchDetail(request, previous, actual, safe, protection, afterUnknown, othersUnchanged, uninstall)
-                        + ". Inspect action=list and the EDT Error Log before retrying; the infobase may already have changed.");
+                        + ". Inspect action=list and the EDT Error Log before retrying."); //$NON-NLS-1$
                 return result.put("verification", verified ? "verified" : flagsOnly ? "verifiedFlagsOnly"
                         : matches && othersUnchanged ? "notVerified" : "mismatched")
                     .put("extensionInstalled", actual != null).put("actualState", actual == null ? null : actual.details())
@@ -407,9 +407,9 @@ public final class InfobaseExtensionLifecycle
             }
             catch (Exception failure)
             {
-                ToolResult failed = ToolResult.errorWithUnknownMutationOutcome("Designer extension operation failed: "
+                ToolResult failed = ToolResult.error("Designer extension operation failed: " //$NON-NLS-1$
                     + PlatformFailures.describeWithRootCause(failure)
-                    + ". Inspect action=list and the EDT Error Log before retrying; the infobase may already have changed.")
+                    + ". Inspect action=list and the EDT Error Log before retrying.") //$NON-NLS-1$
                     .put("verification", "notVerified");
                 try
                 {
